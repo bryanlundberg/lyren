@@ -49,13 +49,13 @@ register of the first one. A function with a call keeps them apart, since the va
 need a register that the function has to save. At most four literals of a function are shared.
 
 A literal that a loop uses would still be made in every turn. So [early.lyr](early.lyr) first
-looks for the outermost loops without a call, also in a function that calls something elsewhere.
-It moves one literal of each number to the end of the block that leads to the loop, see
-[upward.lyr](upward.lyr), and all uses in the loop read that one. If several blocks lead to it,
-only a function without any call takes the block above them all, since a value would have to live
-across a call elsewhere. A loop gets up to four registers for words and eight for the literals of
-floats, first for the numbers of its deepest loops and then for those whose uses take the most
-instructions. A function of more than 1,024 blocks or 4,095 edges stays as it is.
+takes the outermost loops without a call. It moves a literal of each number to the end of the
+block that leads to the loop, see [upward.lyr](upward.lyr), and all uses in the loop read it. A
+loop gets up to four registers for words and eight for literals of floats, first for the numbers
+of its deepest loops and then for those whose uses take the most instructions. A loop with a
+call, the innermost ones first, can keep words in registers that the function has to save. So a
+number gets one only if the uses that every turn runs save four instructions, which pays for
+saving, restoring and making it. A function of more than 1,024 blocks or 4,095 edges stays as it is.
 
 `and`, `or` and `xor` hold a literal in themselves if it is a run of ones that repeats, as
 `0x00ff00ff`, `0x7f7f7f7f` or `0xfffffff0`. [patterns.lyr](patterns.lyr) finds the 12 bits

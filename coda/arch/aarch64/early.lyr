@@ -10,6 +10,12 @@
 // a value could have to live across a call between them and the block above them all, so
 // only a function without any call takes that one.
 //
+// A loop with a call can only keep words, in a register that the function has to save. That
+// takes two instructions in each run of the function, and the loop can end after one turn.
+// So a number gets one only if the uses that no turn passes by save `least_gain`
+// instructions, which pays for that and for the literal at once. Here the innermost loops
+// count, since the blocks around them have the calls of all others too.
+//
 // Words come first in alike.lyr too, which shares those that are left. A float has no
 // register as a literal, so the table of constants.lyr says which ones have to get one.
 //
@@ -67,6 +73,9 @@ let most_floats  := 8
 
 let most_entries := 4096
 
+// Making a literal takes two instructions at most, and so do saving and restoring.
+let least_gain := 4
+
 // The tables here end before needs.lyr begins with its own in the same room, and
 // within.lyr is done with it. A block has the last stamp that it got, and how many loops
 // it is in. The stamp is the number of a loop head and one more, and once the loops are
@@ -108,8 +117,8 @@ let way_count := tables.lists + 11592
 let way_in : u32 -> u32 :=
   | e -> tables.lists + 11596 + 4 * e
 
-// Whether a block is in a loop whose literals have been looked at, and whether it has a
-// call: 0 if nobody has asked, 1 for none and 2 for one.
+// One more than the head of the loop for which the literals of a block have been looked at,
+// or 0. Whether the block has a call: 0 if nobody has asked, 1 for none and 2 for one.
 let settled : u32 -> u32 :=
   | n -> tables.lists + 28000 + 2 * n
 
@@ -118,6 +127,12 @@ let calling : u32 -> u32 :=
 
 // How many entries needs.lyr has already got from here.
 let entries := tables.lists + 32096
+
+// Whether this is about the loops with a call.
+let is_busy := tables.lists + 32098
+
+let busy : bytes -> bool :=
+  | b -> cells.load b is_busy = 1
 
 // The tables have a place for each block by its number, also for one that is not
 // reached.
@@ -152,8 +167,13 @@ let look : bytes -> u32 -> u32 -> u32 :=
           let _    := cells.load b places.value_count |> constants.forget b;
           let _    := define b reached 0;
           let leaf := alike.is_leaf b reached;
+          let _    := cells.store b is_busy 0;
           let _    := loops b reached leaf 0 most_steps;
-          let _    := upward.finish b total;
+          let _    := cells.store b is_busy 1;
+          let _    := match leaf with
+            | true  -> 0
+            | false -> loops_inside b reached reached most_steps;
+          let _ := upward.finish b total;
           hand_over b leaf 0
         )
   )
@@ -322,30 +342,40 @@ let define_from : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // The head of a loop comes before those of the loops inside of it, so the outermost loop
-// without a call is found first. The blocks that a head dominates follow it, and the whole
-// loop is among them.
+// without a call is found first.
 let loops : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
   | b reached leaf k left -> match k with
     | _ when k = reached -> 0
-    | _ when left = 0    -> 0
-    | _ -> (
-      let n    := flow.nth b reached k;
-      let next := match cells.load b (headed n) with
-        | 0 -> left
-        | _ when 0 < cells.load b (settled n) -> left
-        | _ -> (
-          let _     := cells.store b (marked n) (n + 1 + most_blocks);
-          let rest  := gather b n most_blocks left;
-          let below := flow.weight b n;
-          match rest < below + 1 with
-            | true  -> 0
-            | false -> (
-              let _ := loop b reached leaf n k (k + below);
-              rest - below
-            )
-        );
-      loops b reached leaf (k + 1) next
-    )
+    | _ -> look_at b reached leaf k left |> loops b reached leaf (k + 1)
+
+// The innermost loops first. They all have a call, or two blocks lead to them.
+let loops_inside : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k left -> match k with
+    | 0 -> 0
+    | _ ->
+      look_at b reached false (k - 1) left |> loops_inside b reached (k - 1)
+
+// Look at the loop whose head comes at this place of the order, if there is one that is
+// not done. The blocks that a head dominates follow it, and the whole loop is among them.
+// Return the steps that are left.
+let look_at : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b reached leaf k left -> (
+    let n := flow.nth b reached k;
+    match cells.load b (headed n) with
+      | 0 -> left
+      | _ when 0 < cells.load b (settled n) -> left
+      | _ -> (
+        let _     := cells.store b (marked n) (n + 1 + most_blocks);
+        let rest  := gather b n most_blocks left;
+        let below := flow.weight b n;
+        match rest < below + 1 with
+          | true  -> 0
+          | false -> (
+            let _ := loop b reached leaf n k (k + below);
+            rest - below
+          )
+      )
+  )
 
 let is_in : bytes -> u32 -> u32 -> bool :=
   | b head n -> cells.load b (marked n) = head + 1 + most_blocks
@@ -378,10 +408,13 @@ let door : bytes -> u32 -> u32 -> u32 -> u32 :=
           | _                    -> 0
     )
 
+// Whether the literals of a loop can be looked at now, since no block of it has a call or
+// this is about those that have one.
 let is_quiet : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> bool :=
   | b reached leaf head k stop -> match k with
     | _ when k = stop -> true
     | _ when leaf     -> true
+    | _ when busy b   -> true
     | _ -> (
       let n := flow.nth b reached k;
       match is_in b head n with
@@ -405,41 +438,51 @@ let has_call : bytes -> u32 -> u32 :=
 // uses of their numbers in the loop read them. They live in so many blocks at most.
 let settle : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reached head to k stop span -> (
-    let _     := cells.store b row_count 0;
-    let _     := each_block b reached head to k stop;
-    let taken := cells.load b entries;
-    let room  := (most_entries - taken) / span;
-    let first := take b to 0 (least most_words room);
-    let more  := least most_floats (room - first) |> take b to 1;
-    let _     := cells.store b entries (taken + (first + more) * span);
-    let _     := cells.store b (settled head) 2;
-    each_block b reached head to k stop
+    let _      := cells.store b row_count 0;
+    let _      := each_block b reached head to false k stop;
+    let taken  := cells.load b entries;
+    let room   := (most_entries - taken) / span;
+    let first  := take b to 0 (least most_words room);
+    let floats := match busy b with
+      | true  -> 0
+      | false -> least most_floats (room - first);
+    let more := take b to 1 floats;
+    let _    := cells.store b entries (taken + (first + more) * span);
+    each_block b reached head to true k stop
   )
+
+let needed : bytes -> u32 :=
+  | b -> match busy b with
+    | true  -> least_gain
+    | false -> 0
 
 let least : u32 -> u32 -> u32 :=
   | x y -> match x < y with
     | true  -> x
     | false -> y
 
-// Note the uses in the blocks of the loop. Once the head is settled let them read the
-// literals that move.
-let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b reached head to k stop -> match k with
+// Note the uses in the blocks of the loop that belong to no other one, and at the end let
+// them read the literals that move.
+let each_block : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b reached head to ends k stop -> match k with
     | _ when k = stop -> 0
     | _ -> (
       let n := flow.nth b reached k;
       let _ := match is_in b head n with
         | false -> 0
-        | true  -> (
-          let _ := match n with
-            | _ when n = head -> 0
-            | _               -> cells.store b (settled n) 1;
-          let from := flow.start b n |> code.after_list b;
-          let ends := cells.load b (settled head) = 2;
-          body b head to n ends from (flow.ending b n)
-        );
-      each_block b reached head to (k + 1) stop
+        | true  -> match cells.load b (settled n) with
+          | 0 -> own_block b head to ends n
+          | m when m = head + 1 -> own_block b head to ends n
+          | _                   -> 0;
+      each_block b reached head to ends (k + 1) stop
     )
+
+let own_block : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b head to ends n -> (
+    let _    := cells.store b (settled n) (head + 1);
+    let from := flow.start b n |> code.after_list b;
+    body b head to n ends from (flow.ending b n)
+  )
 
 let body : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
   | b head to n ends at stop -> match at with
@@ -462,14 +505,28 @@ let each : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
       let v := cells.load b place;
       let _ := match is_literal_of b head v with
         | false -> 0
-        | true  -> seen b to n ends place v;
+        | true  -> seen b head to n ends place v;
       each b head to n ends (place + 2) stop
     )
 
-let seen : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
-  | b to n ends place v -> match ends with
-    | false -> used b to n v
+let seen : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b head to n ends place v -> match ends with
     | true  -> redirect b place v
+    | false -> match busy b with
+      | false -> used b to n v
+      | true  -> match in_each_turn b head n 0 with
+        | true  -> used b to n v
+        | false -> 0
+
+// Whether block n comes before every way back to the head.
+let in_each_turn : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b head n i -> match i with
+    | _ when i = cells.load b back_count -> true
+    | _ -> match cells.load b (back i) = head with
+      | false -> in_each_turn b head n (i + 1)
+      | true  -> match cells.load b (back i + 2) |> flow.dominates b n with
+        | true  -> in_each_turn b head n (i + 1)
+        | false -> false
 
 let is_literal_of : bytes -> u32 -> u32 -> bool :=
   | b head v -> match constants.is_known b v with
@@ -564,6 +621,7 @@ let best : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let next := match cells.load b (row k + 6) with
         | 0 -> found
+        | gain when gain < needed b -> found
         | _ -> match cells.load b (row k + 2) = for_floats with
           | true  -> first_of b k found
           | false -> found;
