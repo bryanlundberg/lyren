@@ -235,6 +235,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    Without the check in [applied.lyr](../../../../lyren/coda/applied.lyr) the program
    runs and prints `value (2, 2)`, since its two boxes share a place.
    [`inst_constructors`](instance_programs.txt) is the control, whose guesses are right.
+   In `ended_length` the length of an array with a failing part is an index. The code
+   behind the failure is refused in [builder.lyr](../../../../lyren/coda/builder.lyr).
+   Without that, the constant length was the index and the program gave 7.
 6. [formats.lyr](formats.lyr) asks `next_coda` for each program above in Wire v2 too and
    compares it with what `//coda/graph:convert` makes of the JSON, byte by byte. The
    cases in `refusals.txt` have to fail alike. [Suite 84](../api/README.md) checks
