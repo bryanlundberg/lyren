@@ -4,7 +4,7 @@
 // no effects and can share a span with another one, so break ties by node.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, size)
 
 let dictionary_input : bytes -> u32 -> bool :=
   | b pattern -> match true with
@@ -59,6 +59,37 @@ let next_given :
         | true  -> next_given b next after previous (i + 1) pattern argument i
         | false -> next_given b next after previous (i + 1) best    chosen   position
     )
+
+// Leave the live entries in acquisition order until every argument succeeds.
+// Move each input to the front of the remaining entries. The rest stay in
+// source order, so only earlier arguments in that suffix precede this one.
+let order_given : bytes -> bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b memory argument start widths i count -> match i + 1 < count with
+    | false -> 0
+    | true  -> (
+      let next := next_sibling b argument;
+      let from := given_position b argument next start widths (i + 1) count;
+      let step := given_width widths i;
+      let _    := insert_given memory start from step;
+      order_given b memory next (start + step) widths (i + 1) count
+    )
+
+let given_position : bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b chosen argument start widths i count -> match i = count with
+    | true  -> start
+    | false -> (
+      let after := match given_before b argument chosen with
+        | true  -> start + given_width widths i
+        | false -> start;
+      given_position b chosen (next_sibling b argument) after widths (i + 1) count
+    )
+
+// The evaluator has one 16-byte binding per input. The generator records
+// the size in bytes of each input's unwind entries in declaration order.
+let given_width : bytes -> u32 -> u32 :=
+  | widths i -> match size widths with
+    | 0 -> 16
+    | _ -> load_word widths (i * 4)
 
 // Insert a new block into a row of hidden bindings or unwind entries. Each
 // word moves over the same gap, leaving both blocks in their original order.
