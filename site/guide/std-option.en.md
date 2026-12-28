@@ -1,6 +1,6 @@
-# When a value may be missing
+# Options and results
 
-A text may have no colon, and a word may be no number. In Lyren the type says so: an `option` holds a value or nothing, and a `result` holds a value or the reason why there is none. This page builds a small clock with both, one step at a time.
+An `option` holds a value or nothing. A `result` holds a value or the reason why there is none. This page builds a small clock with both, one step at a time.
 
 ## Cut a text {#option}
 
@@ -37,7 +37,7 @@ value ()
 
 ## Use a default {#default}
 
-A time without minutes is no mistake. It means the full hour. `option.or_value` says so in one line:
+A time without minutes means the full hour. `option.or_value` takes the pair to use in that case:
 
 ```lyren
 let env.core.text.(str, string)
@@ -61,11 +61,11 @@ hour 7, minute 30
 hour 7, minute 0
 ```
 
-It takes the pair out of the option. If there is none, it gives the pair that stands behind it.
+If the option holds a pair, `option.or_value` gives that one. If it holds nothing, the answer is `(time, "0")`.
 
 ## Read a number {#result}
 
-`7x` is a mistake, and whoever typed it wants to know why. `parse.natural 23` reads a number from 0 to 23 and gives a `result`:
+`parse.natural 23` reads a number from 0 to 23. It gives a `result`, so the program can say what is wrong with `7x`:
 
 ```lyren
 let env.core.result.(err, ok)
@@ -135,7 +135,7 @@ let minutes : str -> u64 / fail problem :=
 
 `(parse.natural 23 hour)?` takes the number out. If there is a problem instead, `minutes` ends there and hands it on. That is what `/ fail problem` in its type says. `attempt problem` turns the outcome back into a `result`, so `told` handles a bad hour and a bad minute in one place.
 
-## Forget a case {#forget}
+## A missing case {#forget}
 
 Delete the line that starts with `| err what`, save the file as `forgotten.lyr` and check it.
 
@@ -149,11 +149,11 @@ forgotten.lyr:19:13  error[N30] Some values match nothing here, such as err _. A
   |             ^
 ```
 
-You learn about the missing case before the program runs.
+The checker finds the missing case before the program runs.
 
 ## Functions for options {#options}
 
-They read well behind a `|>`, since the option comes last.
+The option is the last input, so each function can stand behind a `|>`.
 
 | Name | Type | What it does |
 | --- | --- | --- |

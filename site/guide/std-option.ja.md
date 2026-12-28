@@ -1,6 +1,6 @@
-# 値がないかもしれないとき
+# option と result
 
-テキストにコロンがないことも，単語が数でないこともあります．Lyren ではそれが型に表れます．`option` は値を 1 つ持つか，何も持ちません．`result` は値を持つか，値がない理由を持ちます．この 2 つを使って，小さな時計を 1 歩ずつ作ります．
+`option` は値を 1 つ持つか，何も持ちません．`result` は値を持つか，値がない理由を持ちます．この 2 つを使って，小さな時計を 1 歩ずつ作ります．
 
 ## テキストを切る {#option}
 
@@ -37,7 +37,7 @@ value ()
 
 ## 代わりの値を使う {#default}
 
-分のない時刻は間違いではなく，ちょうどの時刻を表します．`option.or_value` なら 1 行で書けます．
+分のない時刻は，ちょうどの時刻を表します．`option.or_value` には，そのときに使う組を渡します．
 
 ```lyren
 let env.core.text.(str, string)
@@ -61,11 +61,11 @@ hour 7, minute 30
 hour 7, minute 0
 ```
 
-option の中の組を取り出し，何もなければ後ろに書いた組を使います．
+option に組があれば，`option.or_value` はそれを返します．なければ `(time, "0")` を返します．
 
 ## 数を読む {#result}
 
-`7x` は間違いです．入力した人は理由を知りたいはずです．`parse.natural 23` は 0 から 23 までの数を読み，`result` を返します．
+`parse.natural 23` は 0 から 23 までの数を読みます．`result` を返すので，`7x` のどこが間違っているかを表示できます．
 
 ```lyren
 let env.core.result.(err, ok)
@@ -135,7 +135,7 @@ let minutes : str -> u64 / fail problem :=
 
 `(parse.natural 23 hour)?` は数を取り出します．数の代わりに問題があれば，`minutes` はそこで終わり，問題を呼び出し元に渡します．型の `/ fail problem` はそのことを表しています．`attempt problem` が結末を `result` に戻すので，`told` は時の間違いも分の間違いも 1 か所で扱えます．
 
-## 場合を書き忘れる {#forget}
+## 場合の書き忘れ {#forget}
 
 `| err what` で始まる行を消し，`forgotten.lyr` として保存して検査します．
 
@@ -149,7 +149,7 @@ forgotten.lyr:19:13  error[N30] Some values match nothing here, such as err _. A
   |             ^
 ```
 
-足りない場合があることは，プログラムを動かす前に分かります．
+足りない場合は，プログラムを動かす前に検査で見つかります．
 
 ## option の関数 {#options}
 

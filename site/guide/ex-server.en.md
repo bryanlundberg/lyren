@@ -1,9 +1,9 @@
 # An HTTP server
 
-A web server is a function: it takes a request and gives a reply. This one counts votes for tea and coffee, and the library does the rest.
+This program is a web server that counts votes for tea and coffee. The function `app` takes a request and gives the reply. The library `env.std.http` reads the requests, calls `app` and sends the replies.
 
-:::hint Who changes the votes?
-Nobody does. The reply to a vote carries the next count with it, and the library hands that count to the next request.
+:::hint How the server keeps the votes
+The reply to a vote contains the new count, and the library gives this count to `app` with the next request. The program changes no variable.
 :::
 
 [Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/server)
@@ -56,9 +56,9 @@ $ curl -d milk http://127.0.0.1:8080/vote
 no milk here
 ```
 
-## Ask it without a port {#script}
+## Test it without a network {#script}
 
-`app` only answers. It opens nothing and writes nothing, so the same function also answers a text. Give the program this `main` instead and each line of the script becomes a request. [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/server/script.lyr) is that program:
+`app` opens no port and writes no file, so a test can call it too. With this `main` in place of the first one, the program reads its requests from a text, one on each line. [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/server/script.lyr) is that program:
 
 ```lyren
 let env.std.http
@@ -106,19 +106,19 @@ try GET, HEAD
 nothing is here
 ```
 
-That is a test of the whole server without a network. `DELETE` and `/tea` have no line in `app`, and still get the right answers.
+`DELETE` and `/tea` have no line in `app`. The library answers them with 405 and 404.
 
-## Read the routes {#routes}
+## Routes {#routes}
 
 Each line of `app` is a request on the left and its reply on the right. A `post` has a path and a body, and the pattern looks at both at once: `("/vote", "tea")` is a vote for tea, and `("/vote", other)` is a vote for anything else. Whatever no line takes is `missing`.
 
-## Keep the votes {#state}
+## State {#state}
 
-A vote builds the next `votes` from the old one. `http.keeping v` puts it into the reply, and the library keeps it for the request that comes next. A handler that only reads, such as `/score`, says nothing about the state. All requests are answered one after another, so no vote gets lost and nobody needs a lock.
+A vote builds the next `votes` from the old one. `http.keeping v` puts it into the reply, and the library keeps it for the request that comes next. The line for `/score` only reads the votes, so it does not need `http.keeping`. The server answers one request after another, so no vote gets lost and the program needs no lock.
 
 ## What the library does {#library}
 
-| You never write | Because the library |
+| Task | What the library does |
 | --- | --- |
 | The bytes of a request | Reads them, also when they come in pieces |
 | The length of a reply | Counts it, and sends no body to a `HEAD` |

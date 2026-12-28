@@ -10,7 +10,7 @@
 
 ## 値の有無を扱う option と原因を伝える result {#results}
 
-初めてなら，この 2 つで小さな時計を作る[値がないかもしれないとき](/ja/learn/std-option/)から読んでください．
+[option と result](/ja/learn/std-option/) のページでは，この 2 つを使って小さな時計を作ります．
 
 値があるときだけ変換するには [option.map](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/option.lyr) を，次の操作自体も `none` を返し得るなら `option.and_then` を使います．[option_effects.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/option_effects.lyr) の `some 3` は変換と判定に進みます．`none` のときは `or_else` が代わりの値を用意する関数を呼び，`some 7` を得ます．[記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/transcript.txt) ではこの呼び出しは 1 回で，合計は 10 です．
 

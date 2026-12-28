@@ -1,9 +1,9 @@
 # An interactive frontend
 
-A web page is a function of its state, and a click is a value. This page counts votes for tea and coffee, and nothing in it handles HTML as text.
+This program shows a web page with two buttons and counts votes for tea and coffee. The function `view` makes the page from the current votes, and `change` counts a click. The program does not handle HTML as text.
 
-:::hint Where is the JavaScript?
-There is none. A click sends a form to the program, which counts the vote and shows the page again.
+:::hint A page without JavaScript
+A click sends a form to the program. The program counts the vote and answers with the new page.
 :::
 
 [Open the project](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/frontend)
@@ -71,9 +71,9 @@ http://127.0.0.1:8080/
 
 Two buttons appear, each with a bar and a count. Click one, and the page shows the new votes. Only browsers on this computer reach the page, and all of them see the same votes.
 
-## Click it without a browser {#script}
+## Test it without a browser {#script}
 
-`view` and `change` know nothing of a browser, so a script can click too. Give the program this `main` instead. [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/frontend/script.lyr) is that program:
+`view` and `change` do not need a browser, so a test can call them too. With this `main` in place of the first one, a script clicks the buttons. [script.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/examples/frontend/script.lyr) is that program:
 
 ```lyren
 let env.std.html
@@ -90,7 +90,7 @@ let script := """
   """
 ```
 
-It prints what a person reads at first and after each click:
+The program prints the text of the page at first and after each click:
 
 ```text
 Tea or coffee?
@@ -112,15 +112,15 @@ Tea or coffee?
 no button has this name
 ```
 
-That is a test of the whole page, buttons included. Nobody defined a button for milk, and the script says so.
+The page has no button for milk, and the last lines say so.
 
-## Read the page {#view}
+## The page {#view}
 
-`with` opens an element, and the lines below it are what stands inside. `row` is a component: a function that is called once for tea and once for coffee. A component can take anything a function can take, here a name, a message and two numbers.
+`with` opens an element, and the lines below it are what stands inside. `row` is a component: a function that is called once for tea and once for coffee. Its inputs are a name, a message and two numbers.
 
-`css` takes a style sheet as you know it. It can stand next to what it belongs to, and the page has it once, however often a component is used.
+`css` takes an ordinary style sheet. It can stand next to the elements that it belongs to. The page contains the sheet once, also if a component is used several times.
 
-## Follow a click {#click}
+## What a click does {#click}
 
 1. `button vote` says which `message` the button means. For the first row that is `tea`.
 2. A click on it calls `change` with `tea` and the current votes.
@@ -131,13 +131,13 @@ The type `() / html message` says that a page can send a `message` and nothing e
 
 ## What the library does {#library}
 
-| You never write | Because the library |
+| Task | What the library does |
 | --- | --- |
 | `&lt;` for `<` | Escapes every text and every attribute |
 | Closing tags | Closes an element where its block ends |
 | Names that join a button to its code | Finds the message of the button that was clicked |
 | Routes and forms | Makes the page one form and reads what comes back |
-| Defenses | Refuses clicks that another site sends, and answers to no foreign host name |
+| Defenses | Refuses clicks that another site sends and requests for a foreign host name |
 
 :::sources
 [env.std.html](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/html.md) · [The attacks that it is tested with](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/html/attacks.lyr) · [An HTTP server](/learn/ex-server/)
