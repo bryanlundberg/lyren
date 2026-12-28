@@ -1,7 +1,7 @@
 # Proofs
 
-Proofs that a program can pass on as values. The files about paths, propositions, sets
-and subsets are modules for the [dependent checker](../../compiler/dependent/modules.md).
+Proofs that a program can pass on as values. The files about paths, propositions, sets,
+subsets and quotients are modules for the [dependent checker](../../compiler/dependent/modules.md).
 A proof imports them by name:
 
 ```lyren
@@ -97,6 +97,30 @@ do not convert. [The programs](../../../tests/dependent/library/transcript.txt) 
 One of them proves that excluded middle for a level makes its propositions
 [small](../../../tests/dependent/library/resized.lyr). The hypothesis is an input there, and
 the library assumes neither.
+
+## Set quotients
+
+[quotient.lyr](quotient.lyr) groups elements of `a : type u` by a relation
+`r : a -> a -> type u`. For example, two entries with the same key can represent
+the same class even when their values differ. A function on classes may read
+the key. To read the value it would have to prove that equal keys imply equal
+values. See [the key](../../../tests/dependent/library/classes.lyr) and
+[the rejected projection](../../../tests/dependent/library/distinguished.lyr).
+
+| Name in `env.std.proof.quotient` | Result |
+| --- | --- |
+| `quotient a r` | The type of classes in `type u` |
+| `mk a r x` | The class of `x` |
+| `sound a r x y w` | A path from the class of `x` to that of `y`, given `w : r x y` |
+| `quotient_is_set a r` | Any two paths between the same classes are equal |
+| `lift a r b h f respects` | A map from the quotient into `b`, given `h : is_set b` and a proof that `f` takes related elements to equal values |
+| `lift_mk a r b h f respects x` | The lifted map on `mk a r x` computes to `f x` by `refl` |
+
+The target can live at [another level](../../../tests/dependent/library/large_classes.lyr).
+The [circle construction](../../compiler/dependent/cubical.md#quotients) makes
+the quotient a set using sums with paths. It needs no new kernel rule.
+The relation need not be an equivalence, so a path between classes gives
+no general way to recover a witness of `r`.
 
 ## Laws of numbers
 

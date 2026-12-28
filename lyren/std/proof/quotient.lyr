@@ -1,0 +1,137 @@
+// Set quotients by a relation, using sums with paths. This generalizes the
+// construction of tests/dependent/theorems/quotient.lyr to arbitrary levels.
+let env.core.(
+  path.(path),
+  proof.(elim, refl),
+  universe.(level, type),
+)
+
+let env.std.proof.path.(start, symm, trans)
+let env.std.proof.prop.(is_set, over)
+
+let circle : type 0 := (
+  | base
+  | loop : base = base
+)
+
+// Contract each map from the circle by a spoke from every point to its hub.
+// The public operations below keep the circle and these constructors private.
+let classes :=
+  | {u : level} (a : type u) (r : a -> a -> type u) : type u -> (
+    | class   a
+    | related {x y : a} (r x y) : class x = class y
+    | hub     (circle -> classes a r)
+    | spoke   {f : circle -> classes a r} {t : circle} : f t = hub f
+  )
+
+// Related elements of a give equal classes.
+let {pub} quotient : ∀ {u : level} (a : type u) -> (a -> a -> type u) -> type u :=
+  | a r -> classes a r
+
+// Induction shows that | i -> x and refl are equal even though they do not
+// convert, as in lyren/compiler/examples/dependent/constant.lyr.
+let still : ∀ {u : level} {a : type u} (x : a) -> x = x :=
+  | x i -> x
+
+let copy : ∀ {u : level} {a : type u} {x y : a} -> x = y -> x = y :=
+  | h -> elim (| (z : a) (q : x = z) -> x = z) refl h
+
+let closed : ∀ {u : level} {a : type u} {x y : a} -> x = y -> x = x :=
+  | h -> elim (| (z : a) (q : x = z) -> x = x) refl h
+
+let copied : ∀ {u : level} {a : type u} {x y : a} (h : x = y) -> copy h = h := opaque
+  | h -> elim (| (z : a) (q : x = z) -> copy q = q) refl h
+
+let settled :
+  ∀ {u : level} {a : type u} {x y : a} (h : x = y) -> closed h = refl := opaque
+  | h -> elim (| (z : a) (q : x = z) -> closed q = refl) refl h
+
+let still_is : ∀ {u : level} {a : type u} (x : a) -> still x = start x := opaque
+  | x -> trans (symm (copied (still x))) (settled (still x))
+
+// A path is the one by its points.
+let along : ∀ {u : level} {a : type u} {x y : a} -> x = y -> x = y :=
+  | p -> (| i -> p i)
+
+let along_is : ∀ {u : level} {a : type u} {x y : a} (p : x = y) -> along p = p := opaque
+  | p -> elim (| (z : a) (q : x = z) -> along q = q) (still_is x) p
+
+let returned :
+  ∀ {u : level} {a : type u} {x y : a} (p : x = y) -> start x = trans p (symm p) :=
+  opaque
+    | p -> elim (| (z : a) (q : x = z) -> start x = trans q (symm q)) refl p
+
+// If k joins each value of f to c, then f takes every path to the way over c.
+let over_hub :
+  ∀ {u : level} {b : type u} (f : circle -> b) (c : b)
+      (k : ∀ (t : circle) -> f t = c) {s t : circle}
+      (w : s = t) ->
+    path {| i -> f s = f t} (| i -> f (w i)) (trans (k s) (symm (k t))) := opaque
+      | f c k w ->
+        elim (
+          | (t : circle) (w : s = t) ->
+            path {| i -> f s = f t} (| i -> f (w i)) (trans (k s) (symm (k t)))
+        ) (trans (still_is (f s)) (returned (k s))) w
+
+let around : ∀ {u : level} {b : type u} (x : b) -> x = x -> circle -> b :=
+  | x p -> elim (| (t : circle) -> b) x p
+
+// A path from x to itself is the loop of a map. The way over its hub goes back at once.
+let contracted :
+  ∀ {u : level} {a : type u} {r : a -> a -> type u} (x : quotient a r) (p : x = x) ->
+    p = start x :=
+  opaque
+    | x p ->
+      trans (symm (along_is p)) (
+        trans (
+          over_hub (around x p) (hub (around x p)) (
+            | (t : circle) -> spoke {a := a} {r := r} {f := around x p} {t := t}
+          ) loop
+        ) (symm (returned (spoke {a := a} {r := r} {f := around x p} {t := base})))
+      )
+
+// Induction on q reduces equality of arbitrary parallel paths to contraction of a loop.
+let {pub} quotient_is_set :
+  ∀ {u : level} (a : type u) (r : a -> a -> type u) -> is_set (quotient a r) :=
+  opaque
+    | a r x y p q ->
+      elim (
+        | (z : quotient a r) (q : x = z) -> ∀ (p : x = z) -> p = q
+      ) (contracted x) q p
+
+// The class of an element.
+let {pub} mk : ∀ {u : level} (a : type u) (r : a -> a -> type u) -> a -> quotient a r :=
+  | a r x -> class x
+
+// A witness of the relation gives a path between classes.
+let {pub} sound :
+  ∀ {u : level} (a : type u) (r : a -> a -> type u) (x y : a) ->
+    r x y -> mk a r x = mk a r y :=
+  | a r x y h -> related h
+
+// A map of the circle into a set has one value.
+let one_value :
+  ∀ {u : level} {b : type u} (h : is_set b) (g : circle -> b) (t : circle) ->
+    g t = g base := opaque
+    | h g ->
+      elim (| (t : circle) -> g t = g base) refl (
+        over (| (s : circle) -> h (g s) (g base)) loop refl refl
+      )
+
+// A map into a set that takes related elements to one.
+let {pub} lift :
+  ∀ {u v : level} (a : type u) (r : a -> a -> type u) (b : type v)
+      (h : is_set b) (f : a -> b) ->
+    (∀ (x y : a) -> r x y -> f x = f y) -> quotient a r -> b :=
+  | a r b h f respects ->
+    elim (| (x : quotient a r) -> b) f (| {x y : a} (w : r x y) -> respects x y w) (
+      | (g : circle -> quotient a r) (k : circle -> b) -> k base
+    ) (| {g : circle -> quotient a r} (k : circle -> b) {t : circle} -> one_value h k t)
+
+// Applying the lifted map to a class computes on its representative.
+let {pub} lift_mk :
+  ∀ {u v : level} (a : type u) (r : a -> a -> type u) (b : type v)
+      (h : is_set b) (f : a -> b)
+      (respects : ∀ (x y : a) -> r x y -> f x = f y) (x : a) ->
+    lift a r b h f respects (mk a r x) = f x :=
+  | a r b h f respects x -> refl
