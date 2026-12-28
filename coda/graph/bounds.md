@@ -94,6 +94,15 @@ edges remain, exclude each impossible case from the join. A reachable
 case can share its target with an impossible one and pass different
 arguments.
 
+When several edges remain, count the distinct named keys that pass
+both tests. At most `high - low + 1` numbers lie in the interval and
+at most `2^k` fit the masks, where `k` counts the bits free to vary.
+If the named keys fill either set, leave the default out of the join.
+For example, 0, 1, 1024 and 1025 cover `x & 1025`. Replacing 1025 by
+512 leaves a hole, even though the number of cases stays the same.
+Cap both bounds at one more than the case count, before adding one
+to the width or doubling a count that has reached the cap.
+
 ## Scalar evolution
 
 [affine.lyr](affine.lyr) writes an i32 as `scale * base + offset` modulo 2^32.

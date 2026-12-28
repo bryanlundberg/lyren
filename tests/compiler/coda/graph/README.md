@@ -472,6 +472,13 @@ out 3. In `filtered` an even key can be 8 or take the default. Only 9
 would pass 2 to the join, so its low bits are always `01`. Change 9
 to 10 to restore the check. Keep the traps in `possible` and `free`.
 
+[Covered switches](modules/covered_switches.coda) pass zero on the default.
+In `dense`, `both` and `path` the named cases cover the interval. In
+`sparse`, `sign` and `join` they cover every assignment to the free bits,
+including the sign bit in `sign`. In `hole`, 512 is impossible and
+1025 still takes the default. In `full` a width of 2^32 must not wrap
+to zero. Keep both traps and the first check in `path`.
+
 [Loop bounds](loops.md) covers the seed intervals, coupled steps,
 relative indices and guards used to remove checks from counted loops.
 It includes the first visit to an equality target across wrap.

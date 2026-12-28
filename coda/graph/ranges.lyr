@@ -28,6 +28,8 @@ let env.package.graph.number.(truth)
 
 let env.package.graph.bounds
 
+let env.package.graph.bit_facts
+
 let env.package.graph.notes
 
 let env.package.graph.window
@@ -474,7 +476,22 @@ let switch : bytes -> u32 -> u32 -> access -> u32 :=
       | seen   -> open_ways b at key
       | unseen -> open_ways b at key
       | barred -> no_way;
-    let _ := cells.load b (at + 4) |> each_case b n at key open (at + 6);
+    let count := cells.load b (at + 4);
+    // A single case with both edges open needs no counting. Otherwise
+    // bound the possible keys by both the interval and the free bits.
+    // Cap the width before adding one, even for the full word.
+    let left := match open with
+      | any    -> match count with
+        | 1 -> 2
+        | _ -> (
+          let width := notes.greatest b key - notes.least b key;
+          let limit := bounds.lesser count width + 1;
+          let (must, may) := value_facts.bits b key;
+          bit_facts.combinations (may - must) 1 limit
+        )
+      | only _ -> count + 1
+      | no_way -> count + 1;
+    let _ := each_case b n at key open (at + 6) count left;
     match open with
       | any    -> 0
       | no_way -> 0
@@ -530,15 +547,26 @@ let word := (
   | no_case
 )
 
-let each_case : bytes -> u32 -> u32 -> u32 -> ways -> u32 -> u32 -> u32 :=
-  | b n from key open at left -> match left with
-      | 0 -> take b n from open at no_case
+// Cases are distinct. Count only those inside the interval that also
+// fit the masks. If they fill either set, no key can take the default.
+let each_case : bytes -> u32 -> u32 -> u32 -> ways -> u32 -> u32 -> u32 -> u32 :=
+  | b n from key open at count left -> match count with
+      | 0 -> match left with
+        | 0 -> bar b at
+        | _ -> take b n from open at no_case
       | _ -> (
-        let k := cells.load4 b at;
-        let _ := match value_facts.look b key k with
-          | notes.possible -> take b n from open (at + 4) (number k)
-          | notes.left_out -> bar b (at + 4);
-        each_case b n from key open (code.after_edge b (at + 4)) (left - 1)
+        let k    := cells.load4 b at;
+        let rest := match value_facts.look b key k with
+          | notes.possible -> (
+            let _ := take b n from open (at + 4) (number k);
+            left - 1
+          )
+          | notes.left_out -> (
+            let _ := bar b (at + 4);
+            left
+          );
+        let next := code.after_edge b (at + 4);
+        each_case b n from key open next (count - 1) rest
       )
 
 let take : bytes -> u32 -> u32 -> ways -> u32 -> word -> u32 :=
