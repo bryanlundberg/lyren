@@ -81,7 +81,8 @@ An input written as an arrow in parentheses is a
 [callback](../.x/spec/35-abi.md#foreign-target-arms-and-callback-loans), as in
 `let apply : (u32 -> u32) -> u32 := foreign (...)`. Its inputs and its result need a
 place in a C signature too, and its row is empty or names `unsafe`. Any other effect
-is an error at that row, and an effect letter is unsupported. If the row names `unsafe`
+is an error at that row, and so is an effect letter, which could stand for any of them.
+A letter in the row of the function itself is unsupported. If the row names `unsafe`
 or the callback gives C a raw pointer, the signature names `unsafe` too, since only the
 caller knows what the function that it passes asks for, see
 [chapter 30](../.x/spec/30-execution.md#no-implicit-permission-for-undefined-behavior).
