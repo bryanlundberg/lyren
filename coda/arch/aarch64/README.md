@@ -547,6 +547,40 @@ runs. Input and output went through a buffer.
 All of them wrote the same bytes and left the same fuel. For 40 other sources
 the first and the third did so as well.
 
+### Threads
+
+[crew.json](../../examples/crew.json) writes 16,000,000 numbers into its memory and adds them
+up. The first byte of its input says how many threads share the work, and `main` is one of them.
+On 28 December 2026 an Apple M3 Pro with 11 cores ran it 105 times with each number of threads,
+after all passes. The runs took turns. Other work kept the load between 330 and 340, so the
+times are those of a crowded machine:
+
+| Threads | Median | Half of the runs | Fastest | M instructions | M cycles |
+| --- | ---: | --- | ---: | ---: | ---: |
+| 1 | 232 ms | 185 to 287 ms | 51 ms | 399.3 | 107.1 |
+| 2 | 92 ms | 68 to 116 ms | 20 ms | 398.5 | 105.8 |
+| 4 | 49 ms | 34 to 73 ms | 14 ms | 397.1 | 107.1 |
+
+The work stays the same, within 1 % of the instructions. Four threads were faster than one in 104
+of the 105 rounds, 4.5 times in the median and 3.1 to 6.7 times in half of them. That is more than
+four since a crowded system also gives more of its time to a program with more threads. In 227
+rounds a little earlier the fastest runs took 29 and 12 ms, 2.4 times.
+
+Build the [program](#programs) of the module and give it a number:
+
+```sh
+"$P/aarch64_macos" < coda/examples/crew.json > "$P/crew.o"
+cc "$P/crew.o" -o "$P/crew"
+printf 4 | /usr/bin/time -l "$P/crew"
+```
+
+It prints `34359729837768192` for each number from 1 to 8.
+
+A `spawn` of a function that does nothing, with its `join`, takes 99,600 instructions. A loop in C
+with `pthread_create`, `pthread_join` and one `mprotect` takes 98,000. A byte that a program with threads
+writes takes 12 to 14 instructions while no other thread is there. Beside three others that write all
+the time it takes 340 to 590, for the lock and for the registers that the library may change.
+
 ## Files
 
 The programs for this processor are in [targets](../../targets/README.md#programs).
