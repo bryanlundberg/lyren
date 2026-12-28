@@ -58,6 +58,14 @@ for the numbers that it learns last. It says whether everything fits before it w
 first byte, so a refusal stands alone. The tables take 5 MiB, for which it asks only behind
 a `2`.
 
+For a call, a return or an edge, the [walk](body.lyr) and the
+[joins](joins.lyr) can skip a whole operand list when each visit would
+do nothing. In Wire v2 literals are operands, so neither round needs
+to give them instruction numbers. JSON can assign numbers even in the
+first round. Both formats write the operands only in the second round.
+The first round still compares the values at joins and counts the work
+of each segment.
+
 During the walk, [wire.lyr](wire.lyr) gives each distinct 32-bit word one
 row. Constants at a regular spacing can land in just a few initial slots.
 On a collision the search moves from `s` to `5 * s + d` modulo 32,768,

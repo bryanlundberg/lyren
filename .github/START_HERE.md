@@ -268,6 +268,9 @@ without passing through the literal. The [stack](../coda/lift/values.lyr)
 updates its height and the value count together in that case.
 [Two edits to turns](../tests/compiler/coda/lift/changed.txt) keep
 words under a store, a read, an exchange and a call.
+The [output routines](../coda/lift/out.lyr) tell the walk when it can
+skip an operand list. [One call](../tests/compiler/coda/lift/programs/operands.lyr)
+uses a shared literal and an input of the preceding join.
 The [constant search](../coda/lift/wire.lyr) uses an odd increment per
 key. [Four colliding words](../tests/compiler/coda/lift/programs/collisions.lyr)
 exercise the wrap from the last slot to the first and repeated lookups.

@@ -37,6 +37,13 @@ the second changes `d` and `e` and the last changes `b` and `e`. The
 `b`, `d`, `e`. Count `e` only once and keep the shared `c` between inputs.
 The three calls print `12345`, `12367` and `18349`.
 
+[operands.lyr](programs/operands.lyr) keeps 100 on the stack while
+the second argument takes one of two ways. The join needs only that
+argument. In JSON each way gives its literal a number before the jump,
+and 100 gets its number at the call. Wire v2 uses literals directly.
+The subtraction gives 100 − 29 = 71 (`G`) for `A` and 100 − 23 = 77
+(`M`) for `B`. Reversing the arguments would trap at the write.
+
 [byte_keys.lyr](programs/byte_keys.lyr) puts all 256 octets in alternating
 order from the two ends, then four pairs that sum to zero modulo 2^32.
 The total is 32640, which leaves 1 modulo 127, so it writes ASCII 65.
