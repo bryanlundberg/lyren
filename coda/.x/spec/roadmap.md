@@ -115,7 +115,8 @@ it." The first user is the full-dialect lowering path **`lyren` → `next_coda`*
    producer slated to lower full-dialect ownership, multi-outcome calls, and recursive
    shapes (P3/F2/F4). Persisting its lowered module as stripped `.cw` (without
    `0x80 NAMES`) in `.work/next/.cache/` and LYRA Kind 4 gives a concrete, canonical
-   artifact identity (`ADR-046`) ~4–6× smaller than Wire v1 JSON.
+   artifact identity (`ADR-046`) ~4–6× smaller than Wire v1 JSON. It comes
+   [later](#when-is-a-module-kept).
 3. **Low blast radius for bootstrap.** Starting with `next_coda` keeps the S0/B0
    bootstrap path (`coda/lift`) untouched until the `.cw` reader, optimizer, and native
    lowerers are proven across [Suite 75](../../../tests/compiler/coda/next/README.md) and
@@ -160,9 +161,23 @@ formats permanently.
 | **1. Core reader + tools** (done) | `coda/graph` | Add `.cw` reader (format-detected on byte 0: `0x43` `"CODA\r\n\x1a\n"` vs `0x7B` `"{"`) and `.cw` writer in `coda/graph`, plus `coda_asm` and `coda_dis`, for the profiles that `coda/graph` has, with [constants in the graph](wire-v2-binary.md#constants-in-a-graph). F2, F3 owned sync, F4, F5, `wait` and `wake` answered `unsupported` in this phase. All 17 downstream tools inherit `.cw` input automatically | [CW01, CW03, CW05–CW12, CW15–CW19 and CW21](../tests/wire-v2.md) pass; `coda_asm`/`coda_dis` round-trip byte-identical; all existing Wire v1 suites stay green |
 | **2. First user (`next_coda`)** (done) | `lyren/coda`, `lyren/build/optimize.lyr`, `lyren/cli/{program,world}.lyr` | Switch `next_coda` to emit `.cw`; update driver turn detection (`0x43` vs `"["`/`"some"`), still taking JSON from `lift`. Up to 0.3 ms more for a small program is accepted, a [second run](../../../lyren/coda/README.md#wire-v2) for a refusal is not | Suite 75, Suite 84, and `coda_native` pass on Linux and Apple silicon (`mac.yml`) over `.cw` |
 | **3. Bootstrap producer (`lift`)** | `coda/lift` | Emit `.cw` from `lift`, which it does [on request](../../lift/README.md#wire-v2). `./x boot`, `lyr build` and `coda_tools.lyr` ask for it, with JSON for what a tool refuses | Bit-identical or differentially verified native/Wasm outputs across all compiler filters and drawn programs |
-| **4. F2/F4 & LYRA Kind 4** | `coda/graph`, `coda/ownership`, `lyren/std/artifact` | Fold F2 owned-memory verification into the single `coda/graph` Wire v2 verifier, with F3 owned sync and F4; store stripped `.cw` (no `0x80 NAMES`) in LYRA Kind 4 and `.work/next/.cache/` | CW14 and CW20 pass; `coda/ownership` standalone reader retired; cache hit identity verified across stripped `.cw` |
+| **4. F2/F4 & LYRA Kind 4** | `coda/graph`, `coda/ownership`, `lyren/std/artifact` | Fold F2 owned-memory verification into the single `coda/graph` Wire v2 verifier, with F3 owned sync and F4; a stripped `.cw` in LYRA Kind 4 and `.work/next/.cache/` [waits](#when-is-a-module-kept) | CW14 and CW20 pass; `coda/ownership` standalone reader retired |
 | **5. Retire Wire v1** | `coda/graph`, `tests/compiler/coda/`, docs | Convert the 255 test fixtures and 4 examples to `.coda`/`.cw` via `coda_dis`/`coda_asm`; update remaining 18 doc/guide files; delete Wire v1 JSON reader/printer from `coda/graph` | Zero `"version":1` producers or readers remain in-tree; full CI (`check.yml` + `mac.yml`) passes with one verifier and one exchange format |
 | **6. F5, `wait` and `wake`** | `coda/graph` | The F5 forms are done, and so are [`wait` and `wake`](../../graph/threads.md#sleep), which Wire v1 lacks. No compiler or lowerer has threads yet | [CW22 to CW25](../tests/wire-v2.md#cw22-vectors-beside-the-other-flat-profiles) pass. CW02, CW04 and CW13 pass too, once phase 4 has added the F2 and F4 that they also have |
+
+### When is a module kept?
+
+Once one module can serve several programs, as when `next_coda` makes one for each library
+module or for each unit of a workspace. An unchanged part then hits after every ordinary
+edit. [Items 54 to 59 of #3819](https://github.com/ubugeeei-prod/lyren/issues/3819#issuecomment-8130591299)
+stay the design for how: a bare `.cw` before `optimize`, without a target, whose key has the
+source and the tools up to `next_coda`, and the container only once Kind 1 has a codec.
+
+With one module for each program it does not pay. [#4184](https://github.com/ubugeeei-prod/lyren/pull/4184)
+measured 3 ms saved per program, and only after a change of `optimize` or a lowerer. A pass
+that changes code widely changes the tools in the key too, so then nothing hits. The
+implementation is on the branch
+[feat/kept-coda-modules](https://github.com/ubugeeei-prod/lyren/tree/feat/kept-coda-modules).
 
 ### When does Wire v1 end?
 
