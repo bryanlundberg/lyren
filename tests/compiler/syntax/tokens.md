@@ -32,6 +32,8 @@ indentation than the closing line, `syntax_indent`, or with a tab where
 the closing line has spaces makes the literal one error token. An
 unclosed literal is one error token up to the end of input, including a
 declaration after it, and a run of three on one line is one error token.
+A blank behind the opening run is no line break, so in `open_blank` that
+run and the one that would close it stay an error token each.
 A quote inside a line is text, so in a line `x"""""` the run after the
 first quote closes nothing. A lexer that ended the line at that quote,
 as an ordinary string ends, read the run as a closing line and failed.
@@ -225,6 +227,6 @@ other byte fails. The runner compares the summary lines of the halves
 with [tokens.out](tokens.out):
 
 ```text
-tokens: 137 cases, 1 edit, 2000 random
+tokens: 138 cases, 1 edit, 2000 random
 tokens: 8000 holes and 15000 lines in one literal, 10000 unclosed
 ```
