@@ -12,7 +12,8 @@
 // that the first check lets pass.
 //
 // Such a load cannot trap. So it goes if nobody reads its result, as for a field that a
-// program does not need, and `dead` then takes the sum that was its address.
+// program does not need, and `dead` then takes the sum that was its address. accesses.lyr
+// lets more of them go.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -34,6 +35,8 @@ let env.package.graph.affine
 
 let env.package.graph.dead
 
+let env.package.graph.accesses
+
 // Two bytes for each value: 1 more than the block with the last check of it, or 0.
 let checked := stand.charge_stop
 
@@ -43,35 +46,64 @@ let readers := checked + 2 * places.value_room
 // The sum of two words does not wrap if neither is above this one, and one is below it.
 let half := 2147483648
 
-// Return how many checks and loads go.
+// Return how many checks and loads go. accesses.lyr looks at a module without threads only.
+// There a function needs no check for it.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b reached count values -> match find_check b reached 0 with
-      | false -> 0
-      | true  -> (
-        let last := flow.ending b (count - 1);
-        let _    := code.after_ending b last |> stand.open_fronts b;
-        let _    := cells.clear b checked (checked + 2 * values);
-        let _    := cells.clear b readers (readers + values + values % 2);
-        let _    := cells.clear b stand.spare (stand.spare + 2 * values);
-        let same := again b reached 0 0;
-        blocks b reached 0 same
-      )
+  | b reached count values -> (
+    let has_check := find_one b 0 reached 0;
+    match get (b, places.threads) with
+      | 0 -> match has_check with
+        | true  -> joined b reached count values
+            |> accesses.function b reached values readers checked
+        | false -> match find_one b 1 reached 0 with
+          | false -> 0
+          | true  -> (
+            let same := counted b reached count values;
+            accesses.function b reached values readers checked same
+          )
+      | _ -> match has_check with
+        | true  -> joined b reached count values
+        | false -> 0
+  )
 
-let find_check : bytes -> u32 -> u32 -> bool :=
-  | b reached k -> match k with
+let joined : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> counted b reached count values |> blocks b reached 0
+
+// Fill the tables. Return how many checks ask again.
+let counted : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> (
+    let last := flow.ending b (count - 1);
+    let _    := code.after_ending b last |> stand.open_fronts b;
+    let _    := cells.clear b checked (checked + 2 * values);
+    let _    := cells.clear b readers (readers + values + values % 2);
+    let _    := cells.clear b stand.spare (stand.spare + 2 * values);
+    again b reached 0 0
+  )
+
+// Look for a check, or with 1 for a load.
+let find_one : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b wanted reached k -> match k with
     | _ when k = reached -> false
     | _ -> (
-      let n := flow.nth b reached k;
-      match has_check b (flow.start b n |> code.after_list b) (flow.ending b n) with
+      let n  := flow.nth b reached k;
+      let at := flow.start b n |> code.after_list b;
+      match has_one b wanted at (flow.ending b n) with
         | true  -> true
-        | false -> find_check b reached (k + 1)
+        | false -> find_one b wanted reached (k + 1)
     )
 
-let has_check : bytes -> u32 -> u32 -> bool :=
-  | b at last -> match at with
-    | _ when at = last                -> false
-    | _ when code.operation b at = 31 -> true
-    | _                               -> has_check b (code.after b at) last
+let has_one : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b wanted at last -> match at with
+    | _ when at = last          -> false
+    | _ when is_one b wanted at -> true
+    | _                         -> has_one b wanted (code.after b at) last
+
+let is_one : bytes -> u32 -> u32 -> bool :=
+  | b wanted at -> match wanted with
+    | 0 -> code.operation b at = 31
+    | _ -> match width_of_load b at with
+      | 0 -> false
+      | _ -> true
 
 // Drop the checks that ask again, and count who reads a value.
 let again : bytes -> u32 -> u32 -> u32 -> u32 :=

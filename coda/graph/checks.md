@@ -176,7 +176,26 @@ r = add p 12; y = load32 r
 ```
 
 The lowerers leave such a load out by themselves, but they had computed its address by
-then. A load behind a call stays, since the pass does not look back over one.
+then.
+
+[accesses.lyr](accesses.lyr) lets more of them go. If every way to the load passes an earlier
+load or store at the same address, with as many bytes or more, then that one did not trap. The
+memory never gets smaller, so this one cannot trap either, whatever a call or a store in
+between did:
+
+```text
+x = load32 p;  store32 p y;  z = load32 p      nobody reads z
+```
+
+A copy of a record in a loop does this for each field that it does not use. So `nbody` of
+[Are We Fast Yet](../../.x/bench/awfy/README.md) took 43 % fewer instructions on x86-64, and
+`bounce` 18 %. The address has to be the same value. A load at `p + 4` stays, and so does one
+with more bytes, one behind an access that only some ways pass, and the first one of all.
+In a module with [threads](threads.md) all of them stay, since the interpreter tells of a race at
+such a load.
+
+A load behind a call stays if only a check in front of the call covers its address, since the
+pass does not look back over one for that.
 
 ## Checks in front of a loop
 

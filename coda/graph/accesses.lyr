@@ -1,0 +1,113 @@
+// Let a load go that nobody reads if the program was at its address before.
+//
+// A copy of a record reads all of its words, and then only one of them is used. Where an
+// earlier load or store of the same address, with as many bytes or more, stands on every way
+// to the load, that one did not trap. The address is the same value and the memory never
+// gets smaller, so the load cannot trap either. See checks.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+// Two bytes for each value: 1 more than the block with the last access at this address, and
+// from this bit on how many bytes that had, or 0.
+let sizes := 8192
+
+// Go over the blocks in an order where each one comes behind those that dominate it. READERS
+// has a byte for each value and TABLE has the room for two. Return how many loads go with
+// those in FOUND.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached values readers table found -> (
+    let _ := cells.clear b table (table + 2 * values);
+    blocks b reached readers table 0 found
+  )
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached readers table k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start b n;
+      let v    := flow.first_value b n + cells.load b list;
+      let at   := code.after_list b list;
+      instructions b readers table n (flow.ending b n) at v found
+        |> blocks b reached readers table (k + 1)
+    )
+
+let instructions :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b readers table n last at v found -> match at with
+    | _ when at = last -> found
+    | _ -> (
+      let (next, w) := code.step b at v;
+      let gone := access b readers table n at v;
+      instructions b readers table n last next w (found + gone)
+    )
+
+// Return 1 for a load that goes, and note any other access.
+let access : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b readers table n at v -> match code.form b at with
+    | words.acting -> match code.operation b at |> words.action_of |> kind_of with
+      | 0 -> 0
+      | _ when stand.is_settled b at -> 0
+      | kind -> (
+        let place := table + 2 * (cells.load b (at + 2) |> stand.carrier b);
+        match cells.load b place |> is_known b n (kind % store) with
+          | false -> note b place n (kind % store)
+          | true  -> drop_unread b at kind (get (b, readers + v))
+      )
+    | _            -> 0
+
+let drop_unread : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at kind reads -> match reads with
+    | 0 when kind < store -> (
+      let _ := stand.settle b at;
+      1
+    )
+    | _                   -> 0
+
+// The later ones on the same way tell no more than this one.
+let note : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b place n size -> (
+    let _ := cells.store b place (sizes * size + n + 1);
+    0
+  )
+
+let is_known : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n size before -> match before with
+    | 0 -> false
+    | _ when before / sizes < size -> false
+    | _                            -> flow.dominates b (before % sizes - 1) n
+
+// A number that grows with the bytes of a plain access, and this one more for a store. All
+// other actions have 0.
+let store := 8
+
+let kind_of : words.action -> u32 :=
+  | it -> match it with
+    | words.load8     -> 1
+    | words.load16    -> 2
+    | words.load32    -> 3
+    | words.load64    -> 4
+    | words.load128   -> 5
+    | words.store8    -> store + 1
+    | words.store16   -> store + 2
+    | words.store32   -> store + 3
+    | words.store64   -> store + 4
+    | words.store128  -> store + 5
+    | words.input     -> 0
+    | words.output    -> 0
+    | words.room_left -> 0
+    | words.check     -> 0
+    | words.sending   -> 0
+    | words.stopping  -> 0
+    | words.copying   -> 0
+    | words.filling   -> 0
