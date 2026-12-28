@@ -25,7 +25,7 @@ bash .x/join.sh "$c"/{layout_wide,lexer,modules,image,signatures,expressions}.ly
 chmod 700 "$work/c0_wide"
 common=(lyren/syntax/{memory.lyr,parser.files,output.lyr,observe.lyr})
 helpers=(tests/compiler/syntax/{checks,trees}.lyr)
-bash .x/join.sh lyren/syntax/{memory.lyr,lexer.files,output.lyr,text.lyr} \
+bash .x/join.sh lyren/syntax/{memory.lyr,lexer.files,output.lyr,characters.lyr,text.lyr} \
   tests/compiler/syntax/checks.lyr \
   lyren/.x/runner/{summary,ir,claims,cases,lists,runs,aliases,previews,pairs}.lyr |
   "$work/c0_wide" | "$work/lower" > "$work/cases"
@@ -41,7 +41,7 @@ t=$(dirname "$(cat .work/boot-path)")/workspace-tools
 cp "$t/next_collect" "$work/collect"
 cp "$t/next_generate" "$work/generate"
 g=lyren/generate d=lyren/compiler/dependent
-bash .x/join.sh "$d"/{dialect,arena,syntax,terms,faces,substitution,arithmetic}.lyr \
+bash .x/join.sh "$d"/{dialect,arena,syntax,trust,terms,faces,substitution,arithmetic}.lyr \
   "$d"/{monomials,products,composition,transport,glue,rows,kernel{,_paths,_sums},higher}.lyr \
   "$d"/{kernel_{glue,ends,uses,calls},calls,uses,numbers,paths,univalence,modules,pairs}.lyr \
   "$d"/{sums,nested{,_maps,_inductions},groups,written_rows,check,solutions}.lyr \
@@ -98,7 +98,8 @@ while read -r leaf <&3; do
         head -n 1 "$work/table" >> "$work/lines"
       elif printf V | cat - "$work/staged" "$work/table" "$work/solved" |
         "$work/generate" > "$work/program"; then
-        runtime=("$g"/runtime{,_texts,_integers,_quotients,_elements,_vecs,_turns,_counts,_utf8,_events}.lyr)
+        runtime=("$g"/runtime{,_texts,_integers,_quotients,_elements,_vecs,_turns}.lyr
+          "$g"/runtime_{counts,utf8,events,trace}.lyr)
         if head -n 1 "$work/program" | grep -q 'with floats'; then
           runtime+=("$g"/runtime_{floats,fused}.lyr)
         fi
