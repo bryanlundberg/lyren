@@ -36,6 +36,11 @@ let main :=
 - `let env.path.(local := name)` imports `name` and calls it `local`, so two
   modules may give one name. Types, constructors and prelude words take a new
   name the same way. An element of a list is either of the two forms.
+- `let env.path.(first.(name, ...), second)` holds a list for each of several modules, by
+  [chapter 17](../.x/spec/17-library.md#lists-of-imports). [nested.lyr](nested.lyr) writes
+  an import of its own for each element into the tree before anything else reads it, so
+  every filter sees the flat form. Each keeps the place of its element for the errors.
+  A new name for a whole module or for a list is the missing feature `import`.
 - `let {pub} env.path.(name, ...)` imports the names and gives them to
   other modules too. Each keeps the declaration that it had. A narrower
   [scope](#scopes) gives them to fewer modules.

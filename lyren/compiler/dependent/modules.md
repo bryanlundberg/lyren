@@ -15,7 +15,9 @@ let around : ∀ {a : type 0} {x y : a} -> x = y -> x = x :=
 
 `lyr check` and `lyr types` find the files of the modules and their imports. An import of
 a module gives its name, here `path`, and one with a list gives the names in it. Only a
-`{pub}` declaration can be imported, and a sum gives its constructors too.
+`{pub}` declaration can be imported, and a sum gives its constructors too. One import may
+hold a list for each of several modules, as `let env.(core.num.(nat), std.proof.(path))`,
+by the [rules of the full dialect](../../.x/spec/17-library.md#lists-of-imports).
 
 - **One unit.** The [linker](../../build/interfaces/) puts the modules in front of the file and
   closes each with a header, `let env.module := env.std.proof.path`. The checker reads the
