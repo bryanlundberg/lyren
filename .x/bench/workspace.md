@@ -98,7 +98,7 @@ the facade. Both calls to `answer` reach the private helper `increment`.
 
 The test compares each product and its key before and after `lyr test` and
 checks the byte the program writes. The [consumer keys](../../lyren/build/body_keys.lyr)
-gave these results with the B0 `dev` profile on macOS arm64 and Linux x86-64.
+must give these results with the B0 `dev` profile.
 
 | Edit | Direct | Through facade | Identity only |
 | --- | --- | --- | --- |
@@ -109,7 +109,16 @@ gave these results with the B0 `dev` profile on macOS arm64 and Linux x86-64.
 | Restore after a rejected edit | Reused | Reused | Reused |
 | Add public `extra` to the facade | Reused | Rebuilt same | Rebuilt same |
 | Change its result from 42 to 123 | Reused | Reused | Reused |
-| Change its result from 123 to true | Reused | Rebuilt same | Rebuilt same |
+| Change its result from 123 to `"x"` | Reused | Rebuilt same | Rebuilt same |
+| Change the unused text to `"\x79"` | Reused | Reused | Reused |
+| Add an escaped quote to that text | Reused | Reused | Reused |
+| Change `identity` after the text | Reused | Reused | Changed |
+| Change the text to `"\\"` | Reused | Rebuilt same | Rebuilt same |
+
+The [lexer](../../lyren/bootstrap/c0/core/lexer.lyr) decodes the literal in place.
+The [body filter](../../lyren/compiler/body_key.lyr) looks for the closing quote
+in the bytes left intact. In the last row the filter cannot tell where a run
+of backslashes began, so it keeps the whole declaration in the comparison.
 
 `Rebuilt same` means the key changed and the image stayed byte for byte
 the same. At `641dc1208` the first three body edits caused five such rebuilds.

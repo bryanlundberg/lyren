@@ -76,12 +76,30 @@ let expression_end : bytes -> u32 -> u32 :=
   | b p -> (
     let at := word b (p + 8);
     match word b p with
-      | 146 -> at + word b (p + 4) + 2
+      | 146 -> quoted_end b (at + word b (p + 4))
       | 41 when get (b, at) = 41 -> at + 1
       | 41 -> at
       | 93 -> at + 1
       | _  -> word_end b at
   )
+
+// The lexer decodes in place from the opening quote. The first untouched
+// byte i is still before the closing quote. If a run of backslashes there
+// leads straight to a quote, its beginning may be lost. Return zero to
+// keep the whole declaration when the quote is ambiguous.
+let quoted_end : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 92 when get (b, i + 1) = 34 -> 0
+    | 92 -> quoted_end b (i + 1)
+    | _  -> quote_tail b (i + 1)
+
+// After a byte other than a backslash, each backslash starts an escape.
+// The two digits after \x cannot be quotes or backslashes.
+let quote_tail : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 34 -> i + 1
+    | 92 -> quote_tail b (i + 2)
+    | _  -> quote_tail b (i + 1)
 
 let word_end : bytes -> u32 -> u32 :=
   | b i -> match letter (get (b, i)) with
@@ -90,7 +108,8 @@ let word_end : bytes -> u32 -> u32 :=
 
 let unused_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b p end dst -> match p with
-    | _ when p = end -> dst
+    | _ when p = end            -> dst
+    | _ when word b (p + 8) = 0 -> unused_rows b (p + 12) end dst
     | _ when get (b, live_rows + word b (word b p + 16)) = 0 -> (
       let result := word b (word b p + 12);
       let tag    := match result < 6 with
