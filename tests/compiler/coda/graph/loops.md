@@ -124,8 +124,9 @@ Keep the checks for unsigned order in `ordered` and distinct inputs in
 of a loop. In `copies` the two corresponding pairs have the same distance.
 Moving one destination by four bytes needs another test. In `orders` the
 last store puts both directions at risk for the second pair. With inputs
-`16 4 0` dropping that test gives 5 instead of 4. In `clash` distances
-16,384 apart have the same hash. Dropping the second test gives 3
+`16 4 0` keeping just the first direction gives 5 instead of 4.
+In `clash` distances 16,384 apart have the same hash.
+Dropping the second test gives 3
 instead of 1 for `16 16384 4`.
 
 Run the same requests on the [original](flat.txt) and
@@ -136,6 +137,17 @@ In `forty` the last pair has the same gap as an earlier pair,
 `(194 - 185) * x = (185 - 176) * x`. The table is already full.
 Changing the earlier multiplier 117 to 118 gives 41 distinct tests.
 Keep that loop scalar, as well as `independent` with 55 distinct tests.
+
+In [directions](modules/directions.coda) the first two stores of
+`facing` need a test of `y - x`. The last two need `x - y`. Check
+both orders in [one test](modules/directions_less.coda). Keeping just
+the first would give 6 instead of 5 for `16 4 0`. Moving the fourth
+address by four bytes needs a separate test.
+
+The 16 streams of `zigzag` give 41 different signed gaps to test.
+Pairing opposites leaves 20 tests of both orders and one of a single
+order. A multiplier of 94 in place of 24 leaves enough extra tests
+to exceed the limit on code growth. Only `facing` then changes.
 
 ## Equal starts
 

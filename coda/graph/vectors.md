@@ -185,16 +185,27 @@ most `4294967295 - i` rounds. Equality with the minimum still admits the loop.
   Two remaining pairs can need the same test. For loads from `x`
   and `x + 64` followed by stores to `y` and `y + 64`, four pairs
   give just three distances, `y - x` and that word plus or minus 64.
-  Keep the first pair for each distance and order. Subtract the offsets
-  and collect coefficients of each base modulo 2^32. Sort the two
-  bases by value number, keeping the sign of each coefficient.
+  Subtract the offsets and collect coefficients of each base modulo
+  2^32. Sort the two bases by value number, keeping the sign of each
+  coefficient.
+
+  Keep the first pair for each distance up to sign. If another pair
+  needs the opposite direction, check both orders on that first pair.
+  The unsafe distances for the two single tests on `d` and `-d` are
+  exactly 1 through 15 and -15 through -1. Both allow zero. Remember
+  whether zero is possible even for a single test, where it shifts to
+  2^32 - 1, so a later pair can use that fact.
 
   A [hash table](abreast.lyr) in the last 64 bytes of the shared
-  scratch space narrows the search. Compare both base numbers, both
-  coefficients, the whole offset and the order before sharing. Even
-  after 40 tests a matching pair still fits. The next distinct test
-  keeps the loop scalar. Count only tests actually emitted when
-  deciding how many turns make a vector loop worthwhile.
+  scratch space narrows the search. A linear combination of the two
+  coefficients and the offset changes sign when the pair is reversed.
+  Take the smaller of the word and its negative before mixing in the
+  base numbers. Compare both bases, both coefficients and the whole
+  offset before sharing. The coefficients and offset must all agree
+  or all be negated. Even after 40 tests a matching pair still fits.
+  The next distinct test keeps the loop scalar. Count only tests
+  actually emitted when deciding how many turns make a vector loop
+  worthwhile.
 - A store waits until the next load or the end of the block, so that
   [one test](#one-nan) finds a NaN in all of them. Each lane gets the bits that the round
   would have written.

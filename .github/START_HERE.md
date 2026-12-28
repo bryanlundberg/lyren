@@ -450,7 +450,7 @@ with path bounds for switches, binary operations, block arguments and
 `share` and `checks` [count readers](../coda/graph/use_counts.lyr) on each edge.
 [Loop copies](../coda/graph/vectors.md#loops-in-lanes) reuse block value ranges.
 `abreast` [shares tests](../tests/compiler/coda/graph/loops.md#shared-tests)
-for equal affine distances and orders, and allows equal starts in both orders.
+for equal or opposite affine distances and allows equal starts in both orders.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
 loops in the two frame records. The [reader](../coda/lift/image.lyr)

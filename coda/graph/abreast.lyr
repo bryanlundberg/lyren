@@ -78,8 +78,8 @@ let most_streams  := 16
 
 let buckets       := streams + stream_size * most_streams
 
-// Two streams per test. The third cell holds the order in its low
-// two bits, eight bits of the hash and a six-bit link to an earlier test.
+// Two streams per test. The third cell holds whether equality is possible,
+// whether both orders count, eight hash bits and a six-bit link.
 let {pub} tests       := width + 16
 
 let test_size         := 6
@@ -465,9 +465,9 @@ let is_before : bytes -> u32 -> u32 -> bool :=
 // Shift 1..15 or -15..15 to [0, most]. Equal starts are safe even
 // with both orders. Each lane touches only its own word, in order.
 let {pub} window : u32 -> (u32, u32) :=
-  | key -> match key % 4 with
-    | 0 -> (4294967295, 14)
-    | _ -> (15, 30)
+  | key -> match key % 4 < both_orders with
+    | true  -> (4294967295, 14)
+    | false -> (15, 30)
 
 let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b x y i k ways -> (
@@ -482,12 +482,12 @@ let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
       | _ when low = 15        -> true
       | _ when high < most + 1 -> false
       | _ -> (
-        // With both orders, equality means a shifted gap of 15.
-        // Below 15 the residue can reach it exactly when all fixed
-        // low bits are ones, so the maximum is the all-ones word.
-        let key := match both (ways = both_orders) (high = 4294967295) with
-          | true  -> allow_equal
-          | false -> ways;
+        // Equal starts shift to all ones for a single order. With both
+        // orders they shift to 15, reachable from a lower minimum exactly
+        // when all fixed bits are ones. Remember this for a later pair.
+        let key := match high with
+          | 4294967295 -> ways + 1
+          | _          -> ways;
         match cells.load b stream_count with
           | 2 -> note_test b i k key 0
           | _ -> share_test b i k key (affine.gap left right)
@@ -500,13 +500,16 @@ let saved : bytes -> u32 -> (u32, u32, u32) :=
     (base, cells.load4 b (row + 16), cells.load4 b (row + 12))
   )
 
-// Equal affine distances have the same test on every turn. Keep the
-// first pair for the writer. Look for it even when the table is full.
+// Send a distance and its negative to the same bucket. Keep the first
+// pair for the writer. Look for it even when the table is full.
 let share_test : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> bool :=
   | b i k ways gap -> (
     let count := cells.load b test_count;
     let (bases, m, n, d) := gap;
-    let word := bases + 17 * m + 31 * n + d;
+    let sum  := 17 * m + 31 * n + d;
+    let word := match sum < 0 - sum with
+      | true  -> bases + sum
+      | false -> bases - sum;
     let hash := word + word / 65536;
     let at   := buckets + 2 * (hash % 32);
     let key  := ways + 4 * (hash / 32 % 256);
@@ -544,14 +547,35 @@ let seen : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> bool :=
     | _ -> (
       let row  := test (left - 1);
       let tag  := cells.load b (row + 4);
-      let same := match tag % 1024 with
-        | k when k = key -> (
-          let (a, m, n, p) := gap;
-          let (c, r, s, q) := distance b (cells.load b row) (cells.load b (row + 2));
-          both (both (a = c) (m = r)) (both (n = s) (p = q))
-        )
-        | _              -> false;
+      let same := match tag / 4 % 256 = key / 4 with
+        | true  -> combine b gap key row tag
+        | false -> false;
       match same with
         | true  -> true
         | false -> seen b gap key (tag / 1024)
     )
+
+// A single test for both orders excludes the union of the distances
+// at risk for d and -d. Both still allow d = 0.
+let combine : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> bool :=
+  | b gap key row tag -> (
+    let (a, m, n, p) := gap;
+    let (c, r, s, q) := distance b (cells.load b row) (cells.load b (row + 2));
+    match a = c with
+      | false -> false
+      | true  -> match both (m = r) (both (n = s) (p = q)) with
+        | true  -> match key % 4 < both_orders with
+          | true  -> true
+          | false -> require_both b row tag
+        | false -> match both (m + r = 0) (both (n + s = 0) (p + q = 0)) with
+          | true  -> require_both b row tag
+          | false -> false
+  )
+
+let require_both : bytes -> u32 -> u32 -> bool :=
+  | b row tag -> (
+    let _ := match tag % 4 < both_orders with
+      | true  -> cells.store b (row + 4) (tag + both_orders)
+      | false -> 0;
+    true
+  )
