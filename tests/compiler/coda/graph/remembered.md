@@ -20,7 +20,7 @@ grow with the text of its types, and the mistake shows in that work alone.
 
 | Part | Where the mistake shows |
 | --- | --- |
-| `passes`, `memory`, `threads`, `level_calls` | The setting: other passes, a larger memory, a thread, a call that keeps some room |
+| `passes`, `memory`, `threads`, `vectors`, `level_calls` | The setting: other passes, a larger memory, a thread, a vector in another function, a call that keeps some room |
 | `pure_callee`, `telling_callee`, `own_call`, `results`, `room_left`, `order` | What the function sees of the ones that it calls |
 | `features`, `types_of_blocks`, `types_of_results`, `too_large` | A function that may have no entry |
 | `some_functions`, `other_passes_between`, `refused_group`, `refusing_function` | A group that stops or is taken back, and code that changes without the log |

@@ -11,8 +11,10 @@
 //   l   so many literals that a block behind the loop reads too
 //   m   the same behind a sum, which takes one of the twelve places in front of the loop
 //   x   two sets of bytes that live together, with equal masks in the two sets
+//   y   the same with a vector in another function
+//   h   a new root and a quotient that compete for the remaining places
 //   g   two uses of a sum and one of a quotient, then a peak that folding lowers
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(bytes)
@@ -23,7 +25,9 @@ let main : u32 -> u32 :=
     | 115 -> switches (number 0)
     | 108 -> literals (number 0) 0
     | 109 -> literals (number 0) 1
-    | 120 -> masked_bytes (number 0)
+    | 120 -> masked_bytes (number 0) false
+    | 121 -> masked_bytes (number 0) true
+    | 104 -> competing (number 0)
     | 103 -> reused (number 0)
     | c   -> sums_before (number (c - 48))
 
@@ -113,21 +117,30 @@ let uses : u32 -> u32 -> u32 :=
 
 // The sums of the first byte and a number die after each xor.
 // Sharing them with the loop keeps them alive beside both sets of results.
-let masked_bytes : u32 -> u32 :=
-  | 0 -> 1
-  | n -> (
-    let _ := show "{\"version\":1,\"memory\":1,\"exports\":[\"main\"],\"functions\":[";
-    let _ := show "{\"name\":\"main\",\"results\":[],\"blocks\":[";
-    let _ := show "{\"args\":[],\"body\":[[\"const\",\"i32\",0],[\"load8\",0],";
-    let _ := with_masks 2 0 n;
-    let _ := show "],\"end\":[\"jump\",[1]]},{\"args\":[],\"body\":[";
-    let _ := with_masks (5 * n + 2) 0 n;
-    let _ := write 44;
-    let _ := check_bytes (5 * n + 6) n;
-    let _ := show "],\"end\":[\"switch\",1,[[1,1]],[2]]},{\"args\":[],\"body\":[";
-    let _ := check_bytes 6 n;
-    show "],\"end\":[\"return\"]}]}]}\n"
-  )
+let masked_bytes : u32 -> bool -> u32 :=
+  | n vector -> match n with
+    | 0 -> 1
+    | _ -> (
+      let _ := show "{\"version\":1,\"memory\":1,\"exports\":[\"main\"],";
+      let _ := show "\"functions\":[";
+      let _ := show "{\"name\":\"main\",\"results\":[],\"blocks\":[";
+      let _ := show "{\"args\":[],\"body\":[[\"const\",\"i32\",0],[\"load8\",0],";
+      let _ := with_masks 2 0 n;
+      let _ := show "],\"end\":[\"jump\",[1]]},{\"args\":[],\"body\":[";
+      let _ := with_masks (5 * n + 2) 0 n;
+      let _ := write 44;
+      let _ := check_bytes (5 * n + 6) n;
+      let _ := show "],\"end\":[\"switch\",1,[[1,1]],[2]]},{\"args\":[],\"body\":[";
+      let _ := check_bytes 6 n;
+      let _ := show "],\"end\":[\"return\"]}]}";
+      let _ := match vector with
+        | false -> 0
+        | true  -> (
+          let _ := show ",{\"name\":\"other\",\"results\":[],\"blocks\":[";
+          show "{\"args\":[\"v128\"],\"body\":[],\"end\":[\"return\"]}]}"
+        );
+      show "]}\n"
+    )
 
 let with_masks : u32 -> u32 -> u32 -> u32 :=
   | v i n -> (
@@ -160,6 +173,24 @@ let check_bytes : u32 -> u32 -> u32 :=
         let _ := write 44;
         check_bytes (v + 5) (left - 1)
       )
+  )
+
+// Rewriting (x + 1) + (y + 2) needs both x and y again. With just one
+// place left it stays as written, and the quotient can give the remainder.
+let competing : u32 -> u32 :=
+  | 0 -> 1
+  | n -> (
+    let _ := show "{\"version\":1,\"exports\":[\"main\"],\"functions\":[";
+    let _ := show "{\"name\":\"main\",\"results\":[],\"blocks\":[";
+    let _ := show "{\"args\":[],\"body\":[";
+    let _ := repeat "[\"read\"]," 4;
+    let _ := show "[\"div_u\",0,1],[\"write\",4],";
+    let _ := show "[\"const\",\"i32\",1],[\"add\",2,5],";
+    let _ := show "[\"const\",\"i32\",2],[\"add\",3,7],[\"add\",6,8],[\"write\",9],";
+    let _ := show "[\"rem_u\",0,1],[\"write\",10],";
+    let _ := repeat "[\"read\"]," n;
+    let _ := uses 11 (10 + n);
+    show "],\"end\":[\"return\"]}]}]}\n"
   )
 
 // The sum at 5 can serve both additions, so it takes one extra place.
