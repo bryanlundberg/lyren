@@ -26,10 +26,22 @@ Every other tool still answers `unsupported profile` at the end of a module with
 
 ## Rules of ownership
 
-These come behind the ones of the graph, function by function. The
-[codes](../.x/spec/verification.md) from `F3` to `F16` are those of the
-[standalone verifier](../ownership/README.md). A block is examined behind the one that
-dominates it, and one that nobody reaches is held to its own types.
+These come behind the ones of the graph, function by function. A block is examined behind
+the one that dominates it, and one that nobody reaches is held to its own types.
+
+| Code | Reason |
+| --- | --- |
+| `F3` | Linear `state` or `own` used twice on a path (stale state, duplicate edge arg, double free, outer linear value consumed in loop) |
+| `F4` | Linear `state` or `own` never consumed on a path |
+| `F6` | Grant mismatch: overlapping `merge`, [two names](../.x/spec/memory.md#two-names-for-the-same-bytes) for the same bytes where a list may not have them, invalid range order (`from > to` or `> 2^63-1`), or join/return losing a grant or initialization fact |
+| `F8` | Alignment literal is not a power of two, or pointer alignment is weaker than required |
+| `F10` | Read of uninitialized or moved-out (`w`) bytes |
+| `F11` | Access or split range not proved inside the object bounds (or offset arithmetic may wrap) |
+| `F12` | Access, split or call range not granted by the current `state` (wrong object, missing bytes, suspended parent grant, or writing through `r`) |
+| `F13` | Object not proved live (use after `free` or stale generation pointer) |
+| `F15` | Invalid `free` (no grants to write for the whole object, surviving split grant, wrong/non-zero pointer, cross-object bytes, or foreign/import object), an `own` that is not what a type says about it, or an import that gets an `own` without the whole object |
+| `F16` | Local `slot` escapes its function, crosses `tail` frame destruction, or is re-entered while live |
+| `F17` | The second one of a [pair of modules](../ownership/README.md#pairs-of-modules) does something else as seen from outside. No single module gets this |
 
 The [specification](../.x/spec/memory.md#5-splitting-merging-and-joins) says that all edges
 to a block bring the same. For a block with several edges this means:
@@ -58,9 +70,7 @@ to a block bring the same. For a block with several edges this means:
   until [types.md](../.x/spec/types.md) has a rule for such references. Both are held to the
   rules of the graph above.
 
-The standalone verifier says `unsupported profile` for some modules that these rules can
-judge, such as `loop_pointer`, `join_two_unlisted`, `split_unknown` and `tail_gives_less` in
-[rules.txt](../../tests/compiler/coda/ownership/rules.txt). The rows there show what would go
+The rows of [rules.txt](../../tests/compiler/coda/ownership/rules.txt) show what would go
 wrong without each rule: a program could read or free what is not there.
 
 ## Shared grants
@@ -101,8 +111,7 @@ believes what the results say only as far as nothing in the caller speaks agains
 
 The [specification](../.x/spec/host.md#6-checks) refuses an import that ends objects if its
 types do not take all of one. A call shows that here, and an import that nothing calls is
-not examined for it. The standalone verifier has only the first of these rules and knows no
-`choose`. It accepts programs that read an object behind its end.
+not examined for it.
 
 ## Limits
 
@@ -113,9 +122,9 @@ objects, and a state 256 ranges. More than that is `unsupported size`. The table
 behind those of all other tools, so `verify` takes 13 MiB. `convert` has 15 MiB, since it
 puts the tables of the writer there once a module is valid.
 
-An export can take and give the types of F2. The tables of
-[suite 82](../../tests/compiler/coda/ownership/README.md) compare both verifiers, and each
-of its drawn modules that one of them accepts has to run without a trap.
+An export can take and give the types of F2. Each module that
+[suite 82](../../tests/compiler/coda/ownership/README.md) draws and `verify` accepts has to
+run without a trap.
 
 ## In the interpreter
 

@@ -1,231 +1,252 @@
-// Observable event-order extraction and comparison for F2.15 transformation pairs.
-// Externally visible events (host read/write, calls, alloc, free, check/trap) must
-// preserve exact program order across rewrites of independent state edges.
+// What a module does that can be seen from outside, for the rule F17 about two modules: the
+// second one has to do the same as the first one in the same order. States that do not
+// depend on each other leave the order of such steps open, so the rules for one module
+// cannot show this.
+//
+// The first module leaves a record, and the second one is compared with that while the same
+// code goes over it. The record has the names of the exports and then each function: its
+// name and its steps in the order of its text.
+//
+//   call, tail, invoke, spawn    the name of the function, and where an import comes from
+//   a call through a reference   that it is one
+//   write, stop, alloc           the number, if the rules of ownership know it
+//   read, send, check, free,     that it is this one
+//   trap, join, the atomic
+//   accesses, wait and wake
+//
+// A call can become a tail call or an `invoke`. Every other step stays what it is.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
-let env.package.ownership.places
+let env.package.graph.places
 
-let env.package.ownership.cells
+let env.package.graph.cells
 
-let env.package.ownership.words
+let env.package.graph.words
 
-let env.package.ownership.names
+let env.package.graph.names
 
-let env.package.ownership.code
+let env.package.graph.code
 
-let env.package.ownership.flow
+let env.package.graph.flow
 
-let env.package.ownership.check
+let env.package.graph.imports
 
-let env.package.ownership.bounds
+let env.package.graph.check
 
-// Event record format in places.before_ev / places.after_ev:
-//   For each function:
-//     [fn_marker = 0xff (1B), fn_name_bytes..., 0 (1B)]
-//     followed by observable events:
-//       ev_write (1): [1, val_known (1B), lo (4B)]
-//       ev_read  (2): [2]
-//       ev_call  (3): [3, callee_name_bytes..., 0]
-//       ev_alloc (4): [4, size_known (1B), lo (4B)]
-//       ev_free  (5): [5]
-//       ev_trap  (6): [6]
-//       ev_check (7): [7]
-//   End of stream: [0]
+let env.package.graph.owned_check
 
-let {pub} reset_before : bytes -> u32 :=
-  | b -> (
-    let _ := cells.store4 b places.before_ev_end places.before_ev;
-    cells.store4 b places.before_ex_end places.before_ex
-  )
+let env.package.graph.owned_space
 
-let {pub} reset_after : bytes -> u32 :=
-  | b -> cells.store4 b places.after_ev_end places.after_ev
+let env.package.graph.owned_sets
 
-// Record exports of the "before" module for export-interface preservation check.
-let {pub} record_before_exports : bytes -> u32 :=
-  | b -> (
-    let count := cells.load b places.export_count;
-    let _     := cells.store b places.before_ex count;
-    let end   := copy_exports b 0 count (places.before_ex + 2);
-    cells.store4 b places.before_ex_end end
-  )
+let env.package.graph.owned_sums
 
-let copy_exports : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k count dst -> match k = count with
-    | true  -> dst
-    | false -> (
-      let sp  := names.exported b k |> names.spelling b;
-      let nxt := copy_cstr b sp dst places.before_ex_s;
-      copy_exports b (k + 1) count nxt
-    )
+let env.package.graph.sight
 
-// Compare "after" module exports against recorded "before" exports.
-let {pub} verify_exports_match : bytes -> u32 :=
-  | b -> (
-    let c1 := cells.load b places.before_ex;
-    let c2 := cells.load b places.export_count;
-    match c1 = c2 with
-      | false -> check.refuse_f b 17
-      | true  -> compare_exports b 0 c1 (places.before_ex + 2)
-  )
+// What the reader and the rules need ends here, and the record begins behind three numbers:
+// where to write or to compare next, whether to compare, and whether something differs.
+let {pub} kept   := 12991616
 
-let compare_exports : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b k count at -> match k = count with
-    | true  -> 0
-    | false -> (
-      let sp := names.exported b k |> names.spelling b;
-      match cells.is_same b at sp with
-        | false -> check.refuse_f b 17
-        | true  -> compare_exports b (k + 1) count (cstr_after b at)
-    )
+let next         := 12991616
 
-let cstr_after : bytes -> u32 -> u32 :=
-  | b at -> match get (b, at) with
-    | 0 -> at + 1
-    | _ -> cstr_after b (at + 1)
+let compares     := 12991620
 
-// Record all observable events of the current function into the active trace buffer.
-let {pub} record_function : bytes -> u32 -> u32 -> u32 :=
-  | b fn_at is_after -> (
-    let ptr_slot := match is_after with
-      | 0 -> places.before_ev_end
-      | _ -> places.after_ev_end;
-    let stop := match is_after with
-      | 0 -> places.before_stop
-      | _ -> places.after_stop;
-    let p0 := cells.load4 b ptr_slot;
-    let p1 := emit_byte b p0 stop 255;
-    let sp := code.fn_name b fn_at |> names.spelling b;
-    let p2 := copy_cstr b sp p1 stop;
-    let bc := cells.load b places.block_count;
-    let p3 := record_blocks b 0 bc p2 stop;
-    cells.store4 b ptr_slot p3
-  )
+let differs      := 12991621
 
-let record_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b blk bc dst stop -> match blk = bc with
-    | true  -> dst
-    | false -> (
-      let start := flow.start b blk |> code.after_list b;
-      let end_a := flow.ending b blk;
-      let d1    := record_body b start end_a dst stop;
-      let d2    := record_ending b end_a d1 stop;
-      record_blocks b (blk + 1) bc d2 stop
-    )
+let first_byte   := 12991624
 
-let record_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at end_a dst stop -> match at = end_a with
-    | true  -> dst
-    | false -> (
-      let d1 := record_inst b at dst stop;
-      record_body b (code.after_inst b at) end_a d1 stop
-    )
+let {pub} extent := 15204352
 
-let record_inst : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at dst stop -> match code.op_of b at with
-    | 32 -> (
-      let v  := cells.load b (at + 2);
-      let d1 := emit_byte b dst stop 1;
-      emit_val_sig b v d1 stop
-    )
-    | 29 -> emit_byte b dst stop 2
-    | 21 -> (
-      let sp := cells.load b (at + 2) |> names.spelling b;
-      let d1 := emit_byte b dst stop 3;
-      copy_cstr b sp d1 stop
-    )
-    | 45 -> emit_byte b dst stop 5
-    | 31 -> emit_byte b dst stop 7
-    | _  -> dst
+// What stands in the record beside the bytes of names and numbers.
+let function_starts := 255
 
-let record_ending : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b end_a dst stop -> match code.op_of b end_a with
-    | 25 -> (
-      let sp := cells.load b (end_a + 2) |> names.spelling b;
-      let d1 := emit_byte b dst stop 3;
-      copy_cstr b sp d1 stop
-    )
-    | 58 -> (
-      let sp := cells.load b (end_a + 2) |> names.spelling b;
-      let d1 := emit_byte b dst stop 3;
-      copy_cstr b sp d1 stop
-    )
-    | 56 -> (
-      let v  := cells.load b (end_a + 2);
-      let d1 := emit_byte b dst stop 4;
-      emit_val_sig b v d1 stop
-    )
-    | 26 -> emit_byte b dst stop 6
-    | _  -> dst
+let module_ends     := 254
 
-let emit_val_sig : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v dst stop -> (
-    let e := cells.load4 b (places.val_expr + v * 4);
-    match bounds.is_const b e with
-      | true  -> (
-        let d1 := emit_byte b dst stop 1;
-        emit_u32 b d1 stop (bounds.const_lo b e)
-      )
-      | false -> (
-        let d1 := emit_byte b dst stop 0;
-        emit_u32 b d1 stop 0
-      )
-  )
+let steps_end       := 0
 
-let emit_byte : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b dst stop byte -> match dst < stop with
-    | false -> (
-      let _ := check.refuse_f b 1;
-      dst
-    )
-    | true  -> (
-      let _ := put (b, dst, byte);
-      dst + 1
-    )
+let {pub} record : bytes -> u32 -> u32 :=
+  | b work -> module b work 0
 
-let emit_u32 : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b dst stop w -> match dst + 4 < stop + 1 with
-    | false -> (
-      let _ := check.refuse_f b 1;
-      dst
-    )
-    | true  -> (
-      let _ := cells.store4 b dst w;
-      dst + 4
-    )
+// A valid module that does something else ends here with the place of the first step that is
+// not the same.
+let {pub} compare : bytes -> u32 -> u32 :=
+  | b work -> module b work 1
 
-let copy_cstr : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b src dst stop -> (
-    let x  := get (b, src);
-    let d1 := emit_byte b dst stop x;
-    match x with
-      | 0 -> d1
-      | _ -> copy_cstr b (src + 1) d1 stop
-  )
-
-// Compare full before and after observable event streams byte-for-byte.
-// Sets location to the first exported function on mismatch and refuses with F17.
-let {pub} verify_order_preserved : bytes -> u32 :=
-  | b -> (
-    let _  := verify_exports_match b;
-    let l1 := cells.load4 b places.before_ev_end - places.before_ev;
-    let l2 := cells.load4 b places.after_ev_end  - places.after_ev;
-    let eq := match l1 = l2 with
-      | false -> false
-      | true  -> bytes_equal b places.before_ev places.after_ev l1;
-    match eq with
+let module : bytes -> u32 -> u32 -> u32 :=
+  | b work second -> (
+    let _ := match owned_space.stop = kept with
       | true  -> 0
-      | false -> (
-        let _ := cells.store b places.at_function (names.exported b 0);
-        let _ := check.stand b 0 0;
-        check.refuse_f b 17
+      | false -> owned_space.too_large b;
+    let _ := cells.store4 b places.grants_left work;
+    let _ := cells.store4 b next first_byte;
+    let _ := put (b, compares, second);
+    let _ := cells.load b places.export_count |> exports b 0;
+    let _ := functions b (imports.stop b);
+    let _ := emit b module_ends;
+    first_function b |> must_agree_at b
+  )
+
+let emit : bytes -> u32 -> u32 :=
+  | b byte -> (
+    let at := cells.load4 b next;
+    match get (b, compares) with
+      | 0 -> match at with
+        | _ when at = extent -> owned_space.too_large b
+        | _ -> (
+          let _ := put (b, at, byte);
+          cells.store4 b next (at + 1)
+        )
+      | _ -> match get (b, at) with
+        | _ when get (b, at) = byte -> cells.store4 b next (at + 1)
+        | _                         -> put (b, differs, 1)
+  )
+
+let emit_cell : bytes -> u32 -> u32 :=
+  | b cell -> (
+    let _ := emit b (cell % 256);
+    emit b (cell / 256)
+  )
+
+let emit_name : bytes -> u32 -> u32 :=
+  | b n -> names.spelling b n |> emit_from b
+
+let emit_from : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := get (b, at) |> emit b;
+    match get (b, at) with
+      | 0 -> 0
+      | _ -> emit_from b (at + 1)
+  )
+
+// Neither module has another export or function, or these in another order. The refusal
+// names a function of the second one alone.
+let must_agree_at : bytes -> u32 -> u32 :=
+  | b n -> match get (b, differs) with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.store b places.at_function n;
+      let _ := sight.stand b 0 0;
+      stop b
+    )
+
+let stop : bytes -> u32 :=
+  | b -> (
+    let _ := sight.refuse b 17;
+    check.stop_as b 70
+  )
+
+let first_function : bytes -> u32 :=
+  | b -> imports.stop b |> cells.load b
+
+let exports : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = count -> (
+      let _ := emit b function_starts;
+      first_function b |> must_agree_at b
+    )
+    | _ -> (
+      let _ := names.exported b k |> emit_name     b;
+      let _ := names.exported b k |> must_agree_at b;
+      exports b (k + 1) count
+    )
+
+// The rules go over a function once more for the tables of its blocks and what is known
+// about its values, which the next function takes away.
+let functions : bytes -> u32 -> u32 :=
+  | b f -> match f with
+    | _ when f = cells.load4 b places.code_end -> 0
+    | _ -> (
+      let _     := emit b function_starts;
+      let _     := cells.load b f |> emit_name     b;
+      let _     := cells.load b f |> must_agree_at b;
+      let after := owned_check.function b f;
+      let _     := block b 0 (code.blocks b f |> cells.load b);
+      functions b after
+    )
+
+let block : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> (
+    let last := flow.ending b n;
+    let _    := body b n last (flow.start b n |> code.after_list b) 0;
+    match n + 1 with
+      | _ when n + 1 = count -> (
+        let _ := emit b steps_end;
+        must_agree b
+      )
+      | _                    -> block b (n + 1) count
+  )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n last at index -> (
+    let _ := sight.stand b n index;
+    let _ := code.operation b at |> step b at;
+    let _ := must_agree b;
+    match at with
+      | _ when at = last -> 0
+      | _                -> body b n last (code.after b at) (index + 1)
+  )
+
+let must_agree : bytes -> u32 :=
+  | b -> match get (b, differs) with
+    | 0 -> 0
+    | _ -> stop b
+
+let step : bytes -> u32 -> u32 -> u32 :=
+  | b at op -> match op with
+    | 21                 -> called b at 21
+    | 25                 -> called b at 21
+    | 158                -> called b at 21
+    | 70                 -> called b at op
+    | 63                 -> emit b 63
+    | 64                 -> emit b 63
+    | 159                -> emit b 63
+    | 32                 -> counted b at op
+    | 39                 -> counted b at op
+    | 156                -> counted b at op
+    | 26                 -> emit b op
+    | 29                 -> emit b op
+    | 31                 -> emit b op
+    | 38                 -> emit b op
+    | 71                 -> emit b op
+    | 145                -> emit b op
+    | _ when op - 65 < 5 -> emit b op
+    | _ when op - 160 < 4        -> emit b op
+    | _ when words.is_parking op -> emit b op
+    | _                          -> 0
+
+let called : bytes -> u32 -> u32 -> u32 :=
+  | b at kind -> (
+    let n := cells.load b (at + 2);
+    let f := names.code b n;
+    let _ := emit b kind;
+    let _ := emit_name b n;
+    match code.is_import b f with
+      | false -> emit b 0
+      | true  -> (
+        let _ := emit b 1;
+        emit_cells b (imports.origin b f) (imports.after b f)
       )
   )
 
-let bytes_equal : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b p1 p2 left -> match left with
-    | 0 -> true
-    | _ -> match get (b, p1) = get (b, p2) with
-      | false -> false
-      | true  -> bytes_equal b (p1 + 1) (p2 + 1) (left - 1)
+let emit_cells : bytes -> u32 -> u32 -> u32 :=
+  | b at last -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let _ := cells.load b at |> emit_cell b;
+      emit_cells b (at + 2) last
+    )
+
+let counted : bytes -> u32 -> u32 -> u32 :=
+  | b at op -> (
+    let _   := emit b op;
+    let sum := cells.load b (at + 2) |> owned_sets.sum_of b;
+    match owned_sums.is_const b sum with
+      | false -> emit b 0
+      | true  -> (
+        let _  := emit b 1;
+        let lo := owned_sums.const_lo b sum;
+        let _  := emit_cell b (lo % 65536);
+        emit_cell b (lo / 65536)
+      )
+  )

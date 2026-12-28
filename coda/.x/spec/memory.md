@@ -8,7 +8,8 @@ stack and budgets. It replaces chapters 09, 11 and 12, and sections 5 to 8 of ch
 where they are about memory.
 
 Flat memory, `enter`, `leave`, `room` and `spend` exist in [upstream Wire v1][graph]
-today. Sections 2 to 9 are only proposed: no tool reads their forms. F1 to F4, M2 and M3
+today. The [verifier](../../graph/owned.md) and the interpreter of the graph have sections 2
+to 7. No tool reads the forms of sections 8 and 9. F1 to F4, M2 and M3
 are steps of the [order of work](overview.md). What each form does stands in the
 [instruction tables](instructions.md#6-owned-memory).
 

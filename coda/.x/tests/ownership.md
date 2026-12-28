@@ -1,18 +1,18 @@
 # F2 verifier scenarios
 
 [Graph contract](../spec/ownership.md). All fifteen rows below are verified by
-the standalone F2 verifier
-[`//coda/ownership:verify`](../../ownership/README.md) in
-[Suite 82](../../../tests/compiler/coda/ownership/README.md), while Wire v1
-[`//coda/graph:verify`](../../graph/README.md) continues to refuse every F2
-module. Each row starts with fresh state. Read ranges as half-open. The refusal
+[`//coda/graph:verify`](../../graph/owned.md) in
+[Suite 82](../../../tests/compiler/coda/ownership/README.md), in both formats. F2.15 is about
+two modules, which [`//coda/ownership:pair`](../../ownership/README.md#pairs-of-modules)
+compares. Each row starts with fresh state. Read ranges as half-open. The refusal
 column changes only the indicated part of the valid case.
 
 ## Verified rows
 
 Every row has an accept/refuse pair in
 [cases.txt](../../../tests/compiler/coda/ownership/cases.txt) and its JSON
-modules under [modules](../../../tests/compiler/coda/ownership/modules/).
+modules under [modules](../../../tests/compiler/coda/ownership/modules/). F2.15 is in
+[pairs.txt](../../../tests/compiler/coda/ownership/pairs.txt).
 
 | ID | Accept | Refuse | Cases |
 | --- | --- | --- | --- |

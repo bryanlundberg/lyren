@@ -223,8 +223,8 @@ each of them passes the `state` on.
 
 The codes P1 to P9 and G1 to G7 and G9 (`G8` is unused) are [upstream's][refusals]. The new
 forms need these reasons besides. Those of owned memory have the codes of the
-[standalone verifier](../../ownership/README.md#build-and-run), in both formats and with the
-same place, as in `F12@get.0.1`. The last column is the number of the old registry.
+[verifier](../../graph/owned.md#rules-of-ownership), in both formats and with the same
+place, as in `F12@get.0.1`. The last column is the number of the old registry.
 
 | Reason | Code | Old code |
 | --- | --- | --- |

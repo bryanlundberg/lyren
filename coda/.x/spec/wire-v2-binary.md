@@ -314,7 +314,7 @@ that the framing reaches exactly EOF.
   (`G1..G7`, `G9..G12` from Wire v1 including thread restrictions, `G13`
   exported vector, `G14` F5 unguarded `needs` call or `ref`, `G15` function flags, `G16` shape fault).
   Owned memory (F2) keeps the codes `F3` to `F16` of the
-  [standalone verifier](../../ownership/README.md#build-and-run).
+  [verifier](../../graph/owned.md#rules-of-ownership).
 - **Fuel.** Constant `ValRef` operands cost 0 fuel; every instruction and block ending
   costs one interpreter fuel unit before execution, including float operations.
   Starting an export costs zero. Separately, `spend 100` consumes 100 program

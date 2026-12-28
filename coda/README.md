@@ -189,7 +189,7 @@ the changed file, and reads only the configuration that changed.
 | `coda/lift` | `graph` | `lift` |
 | `coda/component` | `graph` | `compile_component` |
 | `coda/machine`, `coda/machine/flagless` | `graph` | |
-| `coda/ownership` | `graph` | `verify`, `lower` |
+| `coda/ownership` | `graph` | `lower`, `pair` |
 | `coda/system`, with one package for each system | `graph`, `machine` | |
 | `coda/arch`, with one package for each processor | `graph`, `machine`, `system` | |
 | `coda/targets` | `graph`, `machine`, `system`, `arch` | One for each [target](targets/README.md), `exports` and `spots` |

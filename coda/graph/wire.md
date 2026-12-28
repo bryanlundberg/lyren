@@ -235,8 +235,7 @@ reader has found no fault. [owned_types.lyr](owned_types.lyr) has the form of th
 the end of the room for code, and `unsupported size` says that the code has reached them.
 
 The [records](../.x/spec/wire-v2-records.md#types-and-grants) say what an entry is. For
-what they leave open the reader takes the rules of the
-[standalone verifier](../ownership/README.md) where that has one:
+what they leave open the reader takes the rules of Wire v1 where that has one:
 
 | Rule | Reason |
 | --- | --- |
