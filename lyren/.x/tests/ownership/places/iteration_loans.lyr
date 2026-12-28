@@ -1,0 +1,589 @@
+// MEM.PLACE - Chapters 02 and 26. Loans carried by the loop state.
+
+// The state may borrow a different outer place on the next iteration.
+let retarget := (
+  id := "MEM.PLACE.258",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        let y := mut 9;
+        loop (n, ref x) with
+          | (0, r) -> get r
+          | (k, _) -> next (k - 1, ref y)
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    native := pending,
+  ),
+)
+
+// Only a back edge gives r a loan of y. Revisit the earlier arm.
+let later_write := (
+  id := "MEM.PLACE.259",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        let y := mut 9;
+        loop (n, ref x) with
+          | (0, r) -> (
+            y := 3;
+            get r
+          )
+          | (k, _) -> next (k - 1, ref y)
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "y := 3"),
+    message := "The incoming r may borrow y.",
+  ),
+)
+
+// A local of the arm dies before the next state is matched.
+let local_loan := (
+  id := "MEM.PLACE.260",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        loop (n, ref x) with
+          | (0, r) -> get r
+          | (k, _) -> (
+            let z := mut 4;
+            next (k - 1, ref z)
+          )
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 11, text := "next"),
+    message := "The loan of z cannot enter the next iteration.",
+  ),
+)
+
+// A bare loan lets the first arm test the number it lends.
+let direct := (
+  id := "MEM.PLACE.261",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut n;
+        let y := mut 9;
+        loop (ref x) with
+          | 7 -> next (ref y)
+          | r -> get r
+      )
+
+    let main :=
+      | () -> go 7
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    native := pending,
+  ),
+)
+
+// The next arm may write through the same exclusive loan.
+let exclusive := (
+  id := "MEM.PLACE.262",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        loop (n, mut x) with
+          | (0, r) -> get r
+          | (k, r) -> (
+            r := get r + 1;
+            next (k - 1, r)
+          )
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    native := pending,
+  ),
+)
+
+// Reading y conflicts with the exclusive loan that will write it.
+let exclusive_read := (
+  id := "MEM.PLACE.263",
+  source := raw """
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        let y := mut 9;
+        loop (n, mut x) with
+          | (0, r) -> (
+            let t := y + 0;
+            r := 3;
+            t
+          )
+          | (k, _) -> next (k - 1, mut y)
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 7, text := "y + 0"),
+    message := "The final assignment through r needs exclusive access to y.",
+  ),
+)
+
+// Sending the old loan after the write is another use of it.
+let stale_state := (
+  id := "MEM.PLACE.264",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        loop (n, ref x) with
+          | (0, r) -> get r
+          | (k, r) -> (
+            x := get r + 1;
+            next (k - 1, r)
+          )
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "x := get r + 1"),
+    message := "The transition keeps r alive across the write.",
+  ),
+)
+
+// Reading the old loan before the write and taking a fresh one is sound.
+let fresh_state := (
+  id := "MEM.PLACE.265",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        loop (n, ref x) with
+          | (0, r) -> get r
+          | (k, r) -> (
+            x := get r + 1;
+            next (k - 1, ref x)
+          )
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    native := pending,
+  ),
+)
+
+// The first transition puts y in the third component. The second moves it into r.
+let second_turn := (
+  id := "MEM.PLACE.266",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        let y := mut 9;
+        loop (n, ref x, ref x) with
+          | (0, r, _) -> (
+            y := 3;
+            get r
+          )
+          | (k, _, b) -> next (k - 1, b, ref y)
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "y := 3"),
+    message := "Two transitions can bring the loan of y to r.",
+  ),
+)
+
+// The unused third component never lends y to the second.
+let separate_parts := (
+  id := "MEM.PLACE.267",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        let y := mut 9;
+        loop (n, ref x, ref y) with
+          | (0, r, _) -> (
+            y := 3;
+            get r
+          )
+          | (k, a, b) -> next (k - 1, a, b)
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pending,
+  ),
+)
+
+// The incoming loan of a field leaves its sibling writable.
+let other_field := (
+  id := "MEM.PLACE.268",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 1;
+        let p := mut (x := 7, y := 8);
+        loop (n, ref x) with
+          | (0, r) -> (
+            p.y := 3;
+            get r
+          )
+          | (k, _) -> next (k - 1, ref p.x)
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pending,
+  ),
+)
+
+// A transition inside a final match sends its loans to the same header.
+let inner_match := (
+  id := "MEM.PLACE.269",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        let y := mut 9;
+        loop (n, ref x) with
+          | (0, r) -> (
+            y := 3;
+            get r
+          )
+          | (k, r) -> match k with
+            | 1 -> next (0, ref y)
+            | _ -> next (k - 1, r)
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "y := 3"),
+    message := "The nested transition lends y to r.",
+  ),
+)
+
+// A nested pattern binding dies on the back edge too.
+let inner_name := (
+  id := "MEM.PLACE.270",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        loop (n, ref x) with
+          | (0, r) -> get r
+          | (k, _) -> match k with
+            | 1 -> next (0, ref x)
+            | v -> next (k - 1, ref v)
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 11, text := "next"),
+    message := "The pattern binding v cannot lend to the next iteration.",
+  ),
+)
+
+// A nested loop keeps its own incoming loans.
+let inner_loop := (
+  id := "MEM.PLACE.271",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        let y := mut 9;
+        loop (n, ref x) with
+          | (0, r) -> (
+            y := 3;
+            get r
+          )
+          | (k, r) -> (
+            let _ := loop (k, ref x) with
+              | (0, a) -> get a
+              | (j, _) -> next (j - 1, ref y);
+            next (k - 1, r)
+          )
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pending,
+  ),
+)
+
+// A returning arm may carry the incoming loan out of the loop.
+let borrowed_result := (
+  id := "MEM.PLACE.272",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        let y := mut 9;
+        let r := loop (n, ref x) with
+          | (0, r) -> r
+          | (k, _) -> next (k - 1, ref y);
+        y := 3;
+        get r
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 11, text := "y := 3"),
+    message := "The result can borrow y even after the loop ends.",
+  ),
+)
+
+// A loan sent only to the next state does not become a result loan.
+let separate_exit := (
+  id := "MEM.PLACE.273",
+  source := raw """
+    let get : ref u32 -> u32 :=
+      | r -> r + 0
+
+    let go : u32 -> u32 / diverge, state :=
+      | n -> (
+        let x := mut 7;
+        let y := mut 9;
+        let r := loop (n, ref x) with
+          | (0, _) -> ref x
+          | (k, _) -> next (k - 1, ref y);
+        y := 3;
+        get r
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pending,
+  ),
+)
+
+// A later state may still need the owner at the move.
+let move_before_read := (
+  id := "MEM.PLACE.274",
+  source := raw """
+    let get : ref (box u32) -> u32 :=
+      | (box a) -> a
+
+    let go : u32 -> u32 / diverge, alloc, fail oom :=
+      | n -> (
+        let x := box 7;
+        let y := box 9;
+        loop (n, ref x) with
+          | (0, r) -> (
+            let z := y;
+            get r + get z
+          )
+          | (k, _) -> next (k - 1, ref y)
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "y"),
+    message := "The incoming loan of y is read after y moves into z.",
+  ),
+)
+
+// Moving after the last read leaves one drop for each box.
+let move_after_read := (
+  id := "MEM.PLACE.275",
+  source := raw """
+    let get : ref (box u32) -> u32 :=
+      | (box a) -> a
+
+    let go : u32 -> u32 / diverge, alloc, fail oom :=
+      | n -> (
+        let x := box 7;
+        let y := box 9;
+        loop (n, ref x) with
+          | (0, r) -> (
+            let v := get r;
+            let z := y;
+            v + get z
+          )
+          | (k, _) -> next (k - 1, ref y)
+      )
+
+    let main :=
+      | () -> go 2
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "18",
+    drops := ("go", "go"),
+    destroys := ("box", "box"),
+    native := pending,
+  ),
+)

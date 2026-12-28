@@ -562,14 +562,14 @@ have the rules for [guards and patterns](guards.md) and for
   and the loans below.
 - **Borrow-checking boundary.** The call checks below cover a fragment of
   the [target algorithm](../.x/spec/26-destruction.md#borrow-checking).
-  They follow loans forward through one clause, by place and not by field:
-  lending a field lends the place that owns it. The loans that a value keeps
-  are known by [its parts](loans.md#parts).
+  They follow loans forward through one clause, including
+  [loans of fields](loans.md#what-keeps-a-loan). The loans that a value
+  keeps are known by [its parts](loans.md#parts).
   General region inference is missing: a cell of this computation that
   [takes on a loan](loans.md#what-a-call-stores), and what a function's type
-  leaves open, need it. A loop is a recursive call, whose loans its signature
-  bounds. See
-  [Suite 48](../../tests/compiler/destruction/).
+  leaves open, need it. A recursive call bounds loans by its signature.
+  A [loop header](updates.md#loop-headers) joins the loans of its initial
+  state and each reachable `next`. See [Suite 48](../../tests/compiler/destruction/).
 - **Loans.** A local lent to a call, perhaps in parentheses, stays lent
   until the call returns, after its later arguments. While it is lent it
   may be lent shared again or copied: moving it and lending it

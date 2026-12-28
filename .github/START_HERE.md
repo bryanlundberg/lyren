@@ -98,8 +98,9 @@ in the two-function loop and the limits for one to four inputs.
 
 The checker joins [loop back edges](../lyren/elaborate/updates.md#loop-headers)
 separately from exits. Replay [MEM.PLACE.231–242](../lyren/.x/tests/ownership/places/iterations.lyr)
-for moves and loans and [243–257](../lyren/.x/tests/ownership/places/iteration_states.lyr)
-for state transfer. Native lowering and states carrying loans remain open.
+for moves and loans, [243–257](../lyren/.x/tests/ownership/places/iteration_states.lyr)
+for state transfer and [258–275](../lyren/.x/tests/ownership/places/iteration_loans.lyr)
+for shared and exclusive loans in the state. Native lowering remains open.
 
 The [names of the checker](../lyren/elaborate/limits.md#local-names) are found by a row
 for each spelling, which also keeps the newest binding and the declaration. Suite 43
