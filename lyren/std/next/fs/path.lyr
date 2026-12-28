@@ -5,11 +5,12 @@
 // folder that has its name.
 //
 // join and clean build a text. Everything else gives a part of the path that it reads.
+let env.core.array.(slice)
 let env.core.bool.(bool, decide_bool, false, true)
 let env.core.num.(u32)
 let env.core.option.(none, option, some)
-let env.core.text.(str, string)
-let env.std.text
+let env.core.result.(err, ok)
+let env.core.text.(bytes, str, string)
 
 // Where a path starts: at the root, or in the folder where the program runs.
 let {pub} origin := (
@@ -18,102 +19,233 @@ let {pub} origin := (
 )
 
 let {pub} origin_of : str -> origin :=
-  | path -> match text.starts "/" path with
+  | path -> match leading_slash (str.bytes path) with
     | true  -> root
     | false -> here
 
 // The last name of a path, as main.lyr for src/main.lyr. It is empty for a path that
 // ends with /.
 let {pub} name : str -> str :=
-  | path -> match text.cut_last "/" path with
-    | none           -> path
-    | some (_, last) -> last
+  | path -> (
+    let data := str.bytes path;
+    part (last_slash data (slice.len data)) (str.len path) path
+  )
 
 // What stands before the last name, without the / between them. It is empty for a path
 // of one name, and / for one that stands in the root.
 let {pub} folder : str -> str :=
-  | path -> match text.cut_last "/" path with
-    | none            -> ""
-    | some (front, _) -> or_root (unslashed (str.len front) front)
+  | path -> (
+    let data := str.bytes path;
+    match last_slash data (slice.len data) with
+      | 0  -> ""
+      | at -> (
+        let end := strip_slashes data (at - 1);
+        match end with
+          | 0 -> "/"
+          | _ -> part 0 end path
+      )
+  )
 
 // What stands behind the last point of the name, as gz for a.tar.gz. The points at the
 // start of a name are a part of it, so .profile and .. have no ending.
 let {pub} ending : str -> option str :=
-  | path -> match pointed (name path) with
-    | none           -> none
-    | some (_, last) -> some last
+  | path -> (
+    let data := str.bytes path;
+    let at   := last_slash data (slice.len data);
+    let dot  := dot_of data at;
+    match dot with
+      | 0 -> none
+      | _ -> some (part dot (str.len path) path)
+  )
 
 // The last name without its ending and the point before it.
 let {pub} stem : str -> str :=
-  | path -> match pointed (name path) with
-    | none            -> name path
-    | some (front, _) -> front
+  | path -> (
+    let data := str.bytes path;
+    let at   := last_slash data (slice.len data);
+    let dot  := dot_of data at;
+    match dot with
+      | 0 -> part at (str.len path) path
+      | _ -> part at (dot - 1) path
+  )
 
 // The path that a later one names in a folder, as in "src" |> join "main.lyr". One that
 // starts at the root stays as it is, and an empty folder adds nothing.
 let {pub} join : str -> str -> string :=
-  | later front -> match (origin_of later, str.len front, text.ends "/" front) with
-    | (root, _, _)     -> "${later}"
-    | (here, 0, _)     -> "${later}"
-    | (here, _, true)  -> "${front}${later}"
-    | (here, _, false) -> "${front}/${later}"
+  | later front -> match origin_of later with
+    | root -> "${later}"
+    | here -> match str.len front with
+      | 0 -> "${later}"
+      | _ -> glued later front
 
 // The shortest path that leads to the same file. It has no empty name and no . name,
 // and .. only at the start of a path from here. The folder itself is a point.
 let {pub} clean : str -> string :=
-  | path -> match origin_of path with
-    | root -> "/${text.split "/" from_root "" path}"
-    | here -> or_point (text.split "/" from_here "" path)
+  | path -> (
+    let data := str.bytes path;
+    match leading_slash data with
+      | true  -> clean_root path data
+      | false -> clean_here path data
+  )
 
 // The path from a folder to a path below it, or none if the path is not there. It is
 // empty for the folder itself. A path with a name .. is never below, since only clean
 // tells where it leads.
 let {pub} below : str -> str -> option str :=
-  | front path -> match (text.split "/" climbs false path, str.len front) with
-    | (true, _)  -> none
-    | (false, 0) -> from_nowhere path
-    | (false, _) -> match text.drop_start front path with
-      | none      -> none
-      | some rest -> behind (text.ends "/" front) rest
+  | front path -> match climbs_from (str.bytes path) 0 0 true with
+    | true  -> none
+    | false -> match str.len front with
+      | 0 -> from_nowhere path
+      | _ -> prefix_rest front path
 
-let or_root : str -> str :=
-  | path when str.len path = 0 -> "/"
-  | path -> path
+let clean_root : str -> bytes -> string :=
+  | path data -> clean_root_step (slice.len data + 1) path data 0 false ""
 
-let or_point : string -> string :=
-  | path when str.len (string.view path) = 0 -> "."
-  | path -> path
+let clean_here : str -> bytes -> string :=
+  | path data -> clean_here_step (slice.len data + 1) path data 0 true false ""
 
-let unslashed : u32 -> str -> str :=
-  | 0 path -> path
-  | n path -> match text.drop_end "/" path with
-    | none       -> path
-    | some front -> unslashed (n - 1) front
+let clean_root_step : u32 -> str -> bytes -> u32 -> bool -> string -> string :=
+  | 0 _ _ _ _ _ -> ""
+  | left path data from changed made -> (
+    let stop := next_slash data from;
+    let kind := piece_kind data from stop;
+    match (kind, from) with
+      | (0, 0) -> clean_root_step (left - 1) path data (stop + 1) changed made
+      | _ -> (
+        let (next_changed, next_made) :=
+          root_piece path data from stop kind changed made;
+        match stop < slice.len data with
+          | true  ->
+            clean_root_step (left - 1) path data (stop + 1) next_changed next_made
+          | false -> finish_root path next_changed next_made
+      )
+  )
 
-// A name cut at its last point, unless there are only points before it.
-let pointed : str -> option (str, str) :=
-  | name -> match text.cut_last "." name with
-    | none -> none
-    | some (front, last) -> match points 0 (str.len front) front with
-      | true  -> none
-      | false -> some (front, last)
+let clean_here_step : u32 -> str -> bytes -> u32 -> bool -> bool -> string -> string :=
+  | 0 _ _ _ _ _ _ -> ""
+  | left path data from leading changed made -> (
+    let stop := next_slash data from;
+    let kind := piece_kind data from stop;
+    let (next_leading, next_changed, next_made) :=
+      here_piece path data from stop kind leading changed made;
+    match stop < slice.len data with
+      | true  ->
+        clean_here_step (left - 1) path data (
+          stop + 1
+        ) next_leading next_changed next_made
+      | false -> finish_here path next_changed next_made
+  )
 
-let points : u32 -> u32 -> str -> bool :=
-  | i stop name -> match (i < stop, str.get i name) with
-    | (true, some 46) -> points (i + 1) stop name
-    | (short, _)      -> ¬short
+let root_piece :
+  str -> bytes -> u32 -> u32 -> u32 -> bool -> string -> (bool, string) :=
+  | path data from stop kind changed made -> match kind with
+    | 0 -> (true, root_before path changed made from)
+    | 1 -> (true, root_before path changed made from)
+    | 2 -> (
+      let prior := root_before path changed made from;
+      (true, "${without_last (string.view prior)}")
+    )
+    | _ -> (
+      match changed with
+        | true  -> (true, added made (part from stop path))
+        | false -> (false, made)
+    )
 
-let from_root : string -> str -> string :=
-  | made ""   -> made
-  | made "."  -> made
-  | made ".." -> "${folder_of (string.view made)}"
-  | made part -> added made part
+let here_piece :
+  str -> bytes -> u32 -> u32 -> u32 -> bool -> bool -> string -> (bool, bool, string) :=
+  | path data from stop kind leading changed made -> match kind with
+    | 0 -> (false, true, here_before path changed made from)
+    | 1 -> (false, true, here_before path changed made from)
+    | 2 -> (
+      match (leading, changed) with
+        | (_, true)      -> (false, true, climbed made)
+        | (true,  false) -> (true, false, made)
+        | (false, false) -> (false, true, climbed (here_prefix path from))
+    )
+    | _ -> (
+      match changed with
+        | true  -> (false, true, added made (part from stop path))
+        | false -> (false, false, made)
+    )
 
-let from_here : string -> str -> string :=
-  | made ""   -> made
-  | made "."  -> made
-  | made ".." -> climbed made
-  | made part -> added made part
+let finish_root : str -> bool -> string -> string :=
+  | path false _ -> "${path}"
+  | _ true made  -> "/${made}"
+
+let finish_here : str -> bool -> string -> string :=
+  | path false _ -> "${path}"
+  | _ true made  -> or_point made
+
+let root_before : str -> bool -> string -> u32 -> string :=
+  | path changed made from -> match changed with
+    | true  -> made
+    | false -> root_prefix path from
+
+let here_before : str -> bool -> string -> u32 -> string :=
+  | path changed made from -> match changed with
+    | true  -> made
+    | false -> here_prefix path from
+
+let root_prefix : str -> u32 -> string :=
+  | _ 0       -> ""
+  | _ 1       -> ""
+  | path from -> "${part 1 (from - 1) path}"
+
+let here_prefix : str -> u32 -> string :=
+  | _ 0       -> ""
+  | path from -> "${part 0 (from - 1) path}"
+
+let next_slash : bytes -> u32 -> u32 :=
+  | data at when at < slice.len data -> (
+    match data[at] with
+      | 47 -> at
+      | _  -> next_slash data (at + 1)
+  )
+  | _ at -> at
+
+let piece_kind : bytes -> u32 -> u32 -> u32 :=
+  | data from stop -> match stop - from with
+    | 0 -> 0
+    | 1 -> (
+      match byte_at from data with
+        | 46 -> 1
+        | _  -> 3
+    )
+    | 2 -> (
+      match (byte_at from data, byte_at (from + 1) data) with
+        | (46, 46) -> 2
+        | _        -> 3
+    )
+    | _ -> 3
+
+// The position behind the last point of the last name that is not only points, or 0.
+let dot_of : bytes -> u32 -> u32 :=
+  | data at -> (
+    let found := last_dot data (slice.len data) at;
+    match found with
+      | 0 -> 0
+      | _ -> match only_dots data at (found - 1) with
+        | true  -> 0
+        | false -> found
+  )
+
+// The position behind the last point from stop on, or 0.
+let last_dot : bytes -> u32 -> u32 -> u32 :=
+  | data at stop when stop < at ∧ at - 1 < slice.len data -> (
+    match data[at - 1] with
+      | 46 -> at
+      | _  -> last_dot data (at - 1) stop
+  )
+  | _ _ _ -> 0
+
+// Whether every byte from at up to stop is a point.
+let only_dots : bytes -> u32 -> u32 -> bool :=
+  | data at stop when at < stop ∧ at < slice.len data -> (
+    match data[at] with
+      | 46 -> only_dots data (at + 1) stop
+      | _  -> false
+  )
+  | _ _ _ -> true
 
 let added : string -> str -> string :=
   | made part when str.len (string.view made) = 0 -> "${part}"
@@ -122,18 +254,46 @@ let added : string -> str -> string :=
 // A step up from a path from here: without its last name, or with one more .. if there
 // is no name to leave.
 let climbed : string -> string :=
-  | made -> match name (string.view made) with
-    | ""   -> ".."
-    | ".." -> "${made}/.."
-    | _    -> "${folder_of (string.view made)}"
+  | made -> (
+    let text := string.view made;
+    let at   := last_slash (str.bytes text) (str.len text);
+    match part at (str.len text) text with
+      | ""   -> ".."
+      | ".." -> "${made}/.."
+      | _    -> match at with
+        | 0 -> ""
+        | _ -> "${part 0 (at - 1) text}"
+  )
 
-let folder_of : str -> str :=
-  | made -> match text.cut_last "/" made with
-    | none            -> ""
-    | some (front, _) -> front
+let without_last : str -> str :=
+  | text -> match last_slash (str.bytes text) (str.len text) with
+    | 0  -> ""
+    | at -> part 0 (at - 1) text
 
-let climbs : bool -> str -> bool :=
-  | found part -> found ∨ decide_bool (part = "..")
+let or_point : string -> string :=
+  | path when str.len (string.view path) = 0 -> "."
+  | path -> path
+
+let glued : str -> str -> string :=
+  | later front -> match trailing_slash (str.bytes front) with
+    | true  -> "${front}${later}"
+    | false -> "${front}/${later}"
+
+// Whether a path has a name made of two points. A slash begins and ends a name.
+let climbs_from : bytes -> u32 -> u32 -> bool -> bool :=
+  | data at count dots when at < slice.len data -> (
+    match data[at] with
+      | 47 -> (
+        match (count, dots) with
+          | (2, true) -> true
+          | _         -> climbs_from data (at + 1) 0 true
+      )
+      | 46 -> climbs_from data (at + 1) (count + 1) dots
+      | _  -> climbs_from data (at + 1) (count + 1) false
+  )
+  | _ _ count dots -> match (count, dots) with
+    | (2, true) -> true
+    | _         -> false
 
 let from_nowhere : str -> option str :=
   | path -> match origin_of path with
@@ -142,9 +302,88 @@ let from_nowhere : str -> option str :=
 
 // The rest of a path behind the text of a folder. A name that only starts with the one
 // of the folder, as srcs for src, is not below it.
-let behind : bool -> str -> option str :=
-  | true rest -> some rest
-  | false rest when str.len rest = 0 -> some rest
-  | false rest -> text.drop_start "/" rest
+let prefix_rest : str -> str -> option str :=
+  | front path -> (
+    let part_bytes := str.bytes front;
+    let whole      := str.bytes path;
+    match str.len path < str.len front with
+      | true  -> none
+      | false -> match same_bytes 0 part_bytes whole with
+        | false -> none
+        | true  -> rest_after front path
+  )
+
+let rest_after : str -> str -> option str :=
+  | front path -> (
+    let at := str.len front;
+    match trailing_slash (str.bytes front) with
+      | true  -> some (part at (str.len path) path)
+      | false -> match str.len path with
+        | size when size = at -> some (part at at path)
+        | _ -> match slash_at (str.bytes path) at with
+          | true  -> some (part (at + 1) (str.len path) path)
+          | false -> none
+  )
+
+let slash_at : bytes -> u32 -> bool :=
+  | data at when at < slice.len data -> (
+    match data[at] with
+      | 47 -> true
+      | _  -> false
+  )
+  | _ _ -> false
+
+let same_bytes : u32 -> bytes -> bytes -> bool :=
+  | at part data when at < slice.len part ∧ at < slice.len data -> (
+    match data[at] with
+      | octet when octet = part[at] -> same_bytes (at + 1) part data
+      | _                           -> false
+  )
+  | at part _ -> decide_bool (at = slice.len part)
+
+let trailing_slash : bytes -> bool :=
+  | data when 0 < slice.len data ∧ slice.len data - 1 < slice.len data -> (
+    match data[slice.len data - 1] with
+      | 47 -> true
+      | _  -> false
+  )
+  | _                                                                  -> false
+
+let leading_slash : bytes -> bool :=
+  | data -> (
+    match byte_at 0 data with
+      | 47 -> true
+      | _  -> false
+  )
+
+// A byte of a text, or 256 behind its end.
+let byte_at : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at]
+  | _ _ -> 256
+
+// The position behind the last slash from at down, or 0.
+let last_slash : bytes -> u32 -> u32 :=
+  | _ 0 -> 0
+  | data at when at - 1 < slice.len data -> (
+    match data[at - 1] with
+      | 47 -> at
+      | _  -> last_slash data (at - 1)
+  )
+  | _ _ -> 0
+
+// How many bytes of a front remain when its slashes at the end are left out.
+let strip_slashes : bytes -> u32 -> u32 :=
+  | _ 0 -> 0
+  | data at when at - 1 < slice.len data -> (
+    match data[at - 1] with
+      | 47 -> strip_slashes data (at - 1)
+      | _  -> at
+  )
+  | _ at -> at
+
+let part : u32 -> u32 -> str -> str :=
+  | from to text -> match str.slice from to text with
+    | ok found -> found
+    | err _    -> ""
 
 let env.module := env.std.fs.path
