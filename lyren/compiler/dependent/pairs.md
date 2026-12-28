@@ -45,6 +45,22 @@ let witness : ∀ (n : nat) (p : singleton n) -> n = p.0 :=
 - **Code.** The [specializer](specialize.md) takes no pair as input or result
   of `main`. Every other one reduces to the components that `main` uses.
 
+## Inferring a long pair
+
+In `(a, b, c)`, inference of a finishes before inference of `(b, c)`.
+Keeping a call frame for every comma can leave too little space to
+reach c. Once the checker records the expected type for the editor,
+[`placed`](check.lyr) can make a [tail call](../../.x/spec/s0/nested-calls.md#loops)
+to synthesis for pair syntax. Its result has a pair type or a universe.
+Neither can need overload selection or implicit arguments. Synthesis
+still visits both components and checks an expected pair type.
+
+The [wide pair cases](../../../tests/compiler/evidence/rows.lyr) use 192
+components. A change from `nat` to `usage` in the last field of the
+expected type must fail at the argument. An unknown name at the end
+of a pair of values must fail at that name. The syntax nesting limit
+and the reserve for checking a term still apply.
+
 ## Structures
 
 A pair type with labels is a structure: its data come first, and the laws about them are
