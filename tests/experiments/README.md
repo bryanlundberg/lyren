@@ -17,6 +17,30 @@ inputs beside the report, which the next experiment removes. After a change that
 meant, copy the report. The experiments change no compiler policy or library
 implementation.
 
+## [3988](https://github.com/ubugeeei-prod/lyren/issues/3988) · Growth failures
+
+Run the short experiments with `-- 3988`. [grow.lyr](grow.lyr) starts with zero
+or one item in a fresh arena of seven slots. Capacities 1, 2 and 4 exhaust it.
+The fifth push would fail, but `make` runs first and may itself fail at the
+zero-based index `stop`. Both failures give `oom`.
+
+The model predicts the status from the inputs. On success the length is fixed.
+On failure the weak rule allows any length from the initial length through
+the length just before the failed step. Intersect this interval with the
+applicable guarantee. A [refused push](../../lyren/.x/spec/46-library-laws.md#items-in-place)
+removes the new items. A [failed callback](../../lyren/std/next/vec.md)
+leaves all earlier items in place.
+
+In the [report](reports/3988.txt), five inputs have an `uncovered` outcome.
+For example, growing by four behind one item permits `oom` with length 1
+under the weak rule even when `make` fails at index 4 and must leave four
+items. Adding rollback on **every** `oom` as a control gives three empty
+intersections (`conflict`). Failure on the first call has no such conflict.
+A `violation` means the observed status or length falls outside the required
+outcomes. The evaluator and native code agreed on all eight inputs with
+zero violations. The model covers only status and length for these inputs.
+Item contents, drops and other allocation policies remain unchecked.
+
 ## [4071](https://github.com/ubugeeei-prod/lyren/issues/4071) · Search contracts
 
 [search.lyr](search.lyr) compares the first match from `vec.search`

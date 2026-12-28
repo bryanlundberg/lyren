@@ -1,0 +1,92 @@
+// 3988. A fresh arena grants capacities 1, 2 and 4. At index 4 a failing
+// callback takes precedence over the push that would run out of room.
+let env.core.array.(vec)
+let env.core.bool.(bool, false, true)
+let env.core.effect.(attempt, diverge, fail, log, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, mut)
+let env.core.num.(u32)
+let env.core.result.(err, ok)
+let env.core.text.(string)
+let env.std.cmp.(max, min)
+let env.std.io.(println)
+let env.std.vec
+
+let main :=
+  | () -> (
+    trial 0 0 0;
+    trial 0 4 4;
+    trial 0 5 5;
+    trial 0 5 4;
+    trial 1 4 5;
+    trial 1 4 4;
+    trial 1 4 3;
+    trial 1 4 1
+  )
+
+// Start with zero or one item, ask for n more and fail make at index stop.
+let trial : u32 -> u32 -> u32 -> () / alloc, fail oom, state, diverge, log :=
+  | start n stop -> (
+    let r  := arena 7;
+    let xs := mut (vec.empty_in r ());
+    match start with
+      | 0 -> ()
+      | _ -> match vec.push (u32 9) xs with
+        | ok _  -> ()
+        | err _ -> fail (oom ());
+    let result := with (attempt oom) (vec.grow n (make stop) xs);
+    let failed := match result with
+      | ok _  -> false
+      | err _ -> true;
+    println "start ${start} grow ${n} stop ${stop}";
+    observed (model start (start + n) stop) failed (vec.len xs)
+  )
+
+let make : u32 -> u32 -> u32 / fail oom :=
+  | stop i when i = stop -> fail (oom ())
+  | _ i -> i
+
+// Predict the exit from the inputs alone. A successful call has one outcome.
+// On failure, bound the length by the number of items before the failed step.
+let model : u32 -> u32 -> u32 -> (bool, u32, u32) / log :=
+  | _ end stop when end ≤ 4 ∧ end ≤ stop -> (false, end, end)
+  | start end stop when stop ≤ 4 ->
+    failure "callback" (start, stop) (stop, end)
+  | start _ _ -> failure "provider" (start, 4) (0, start)
+
+// The second interval says to keep earlier items on a callback failure,
+// or to remove all new items on a refused push.
+let failure : string -> (u32, u32) -> (u32, u32) -> (bool, u32, u32) / log :=
+  | cause (start, last) rule -> (
+    let (low, high) := intersect (start, last) rule;
+    println "  ${cause}: weak oom ${start}..${last}";
+    match true with
+      | _ when high < low  -> println "  conflicting guarantees"
+      | _ when start < low -> println "  uncovered oom ${start}"
+      | _ when high < last -> println "  uncovered oom ${last}"
+      | _                  -> ();
+    // Negative control. Also demand rollback on every oom.
+    let (a, b) := intersect (low, high) (start, start);
+    match low ≤ high ∧ b < a with
+      | true  -> println "  conflict with rollback on every oom"
+      | false -> ();
+    (true, low, high)
+  )
+
+let intersect : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | (a, b) (c, d) -> (max a c, min b d)
+
+let observed : (bool, u32, u32) -> bool -> u32 -> () / log :=
+  | (expected, low, high) failed size -> (
+    let verdict := match (expected, failed) with
+      | _ when high < low -> "conflict"
+      | (false, false) when low ≤ size ∧ size ≤ high -> "agrees"
+      | (true,  true)  when low ≤ size ∧ size ≤ high -> "agrees"
+      | _                                            -> "violation";
+    println "  required ${status expected} ${low}..${high}";
+    println "  observed ${status failed} ${size} ${verdict}"
+  )
+
+let status : bool -> string :=
+  | true  -> "oom"
+  | false -> "ok"
