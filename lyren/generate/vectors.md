@@ -187,17 +187,22 @@ unused. A program for a user keeps the first buffer there, if it has 12 bytes at
 to three words, or twelve octets. Then a short vector needs one block instead of two, and
 its elements lie beside its length. The next buffer has room for 32 bytes and serves each
 capacity up to that, so a vector of words that grows to eight elements copies them once.
-`buffer_new`, `buffer_fits` and `buffer_drop` in
-[program_vectors.lyr](program_vectors.lyr) decide it. The capacity and the slots of the
-arena stay the same, and a test has a block for each buffer.
+Blocks lie one below another. So a larger buffer that is the last block takes the words
+below it when it grows, and its elements move down. A vector that grows while nothing
+else asks for a new block leaves no smaller buffers behind. A free block of the new size
+goes first, as for every other request. So no program takes more words than if each
+buffer moved: it only lacks free blocks whose words it never took. `buffer_new`,
+`buffer_kept` and `buffer_drop` in [program_vectors.lyr](program_vectors.lyr) decide all
+this. The capacity and the slots of the arena stay the same, and a test has a block for
+each buffer.
 
 A machine of a test has 64 KiB for all blocks, that of a user [158 MB](program.md) for
 the blocks and the built texts. Without room a test ends with `fault: array space full`
 and a program with `Not completed: the array space is full`. A block takes a power of
-two of words and its header, and the old and the new buffer live together for a moment.
-So a vector of words grows to 4,096 elements in a test and to 16,777,216 for a user, who
-has room for two of these. Three words for each element let it grow to 4,194,304, and
-one byte to 67,108,864.
+two of words and its header. In a test the old and the new buffer live together for a
+moment, so a vector of words grows to 4,096 elements. For a user it grows to 33,554,432,
+or to half of that if its buffer is not the last block. Three words for each element let
+it grow to 8,388,608, and one byte to 134,217,728.
 
 A test prints an event for each buffer: `r+[4]` for four slots that `r` granted,
 `r![8]` for eight that it refused and `r-[4]` for a buffer that went. The end of a

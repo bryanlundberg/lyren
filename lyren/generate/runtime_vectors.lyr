@@ -117,16 +117,14 @@ let part_start : bytes -> u32 -> u32 -> u32 -> u32 :=
 // The provider grants the new buffer before the old one goes, so a refusal changes
 // nothing. All blocks together have 1 GiB at most, and so have the elements that a slice
 // lends, so the bytes of twice a buffer fit a word. The elements stay where they are if
-// their block has room for all that the provider granted, see buffer_fits.
+// their block has room for all that the provider granted, see buffer_kept.
 let grow_vector : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m vector extent count -> (
     let provider := block_word m vector 3;
     match grant_room m provider count with
       | false -> 1
       | true  -> (
-        let _ := match buffer_fits vector (block_word m vector 0) (count * extent) with
-          | true  -> 0
-          | false -> move_buffer m vector extent count;
+        let _ := move_buffer m vector extent count;
         let _ := block_put m vector 2 count;
         0
       )
@@ -135,17 +133,18 @@ let grow_vector : bytes -> u32 -> u32 -> u32 -> u32 :=
 // The elements move in order and none of them is dropped.
 let move_buffer : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m vector extent count -> (
-    let old    := block_word m vector 0;
-    let length := vector_length m vector;
-    let new    := buffer_new m vector (count * extent);
-    let _      := match length with
-      | 0 -> 0
-      | _ -> (
-        let from := block_start m old;
-        copy_words m from (block_start m new) ((length * extent + 3) / 4)
-      );
-    let _ := end_buffer m vector;
-    block_put m vector 0 new
+    let words := (vector_length m vector * extent + 3) / 4;
+    let old   := block_word m vector 0;
+    match buffer_kept m vector old (count * extent) words with
+      | 0   -> (
+        let new := buffer_new m vector (count * extent);
+        let _   := match words with
+          | 0 -> 0
+          | _ -> copy_words m (block_start m old) (block_start m new) words;
+        let _ := end_buffer m vector;
+        block_put m vector 0 new
+      )
+      | new -> block_put m vector 0 new
   )
 
 let end_buffer : bytes -> u32 -> u32 :=
