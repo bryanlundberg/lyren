@@ -2,7 +2,8 @@
 // Append this file after outline.lyr, whose positions and output it uses.
 // A fix inserts the one spelling a missing node can take, or replaces a = that stands
 // for := or a character that the lexer rejects: an invisible one, a fullwidth form
-// or a curly double quote.
+// or a curly double quote. In the text of a string it doubles a backslash that starts
+// no escape.
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
@@ -45,11 +46,13 @@ let count_visit : bytes -> u32 :=
 
 let fix_limit := 64
 
-// Offer a fix for a node that starts inside the range, at most 64 of them.
+// Offer a fix for a node that starts inside the range, at most 64 of them. A string may
+// start before the range and still hold a backslash in it.
 let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b uri state cursor node parent -> (
     let at := node_start b node;
     match node_kind b node with
+      | 3 -> backslash_fixes b uri state cursor node
       | _ when at < load_word state 0         -> 0
       | _ when load_word state 4 < at         -> 0
       | _ when fix_limit = load_word state 12 -> 0
@@ -62,6 +65,67 @@ let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | 4 -> invalid_fix b uri state cursor node at
       | _ -> 0
   )
+
+// A backslash before a character that starts no escape, as in C:\data, mostly stands
+// for one in the text, which the checker rejects. Its fix doubles the backslash. A raw
+// string keeps every backslash, and a hole holds code, whose strings are nodes of their
+// own.
+let backslash_fixes : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b uri state cursor node -> (
+    let start := node_start b node;
+    let end   := node_end   b node;
+    let hole  := first_child b node;
+    match source_byte b start with
+      | 114 -> 0
+      | _   -> text_backslashes b uri state cursor start end hole
+  )
+
+// The backslashes from i to end outside the hole and those after it.
+let text_backslashes :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b uri state cursor i end hole -> match i with
+    | _ when end < i + 2 -> 0
+    | _ when hole_reached b hole i ->
+      text_backslashes b uri state cursor (node_end b hole) end (next_sibling b hole)
+    | _ when source_byte b i = 92  -> (
+      let _ := match known_escape (source_byte b (i + 1)) with
+        | true  -> 0
+        | false -> double_fix b uri state cursor i;
+      text_backslashes b uri state cursor (i + 2) end hole
+    )
+    | _ -> text_backslashes b uri state cursor (i + 1) end hole
+
+let hole_reached : bytes -> u32 -> u32 -> bool :=
+  | b hole i -> match hole with
+    | 0 -> false
+    | _ -> node_start b hole < i + 1
+
+// The characters after a backslash that start an escape, \x of a byte literal included,
+// whose other mistakes have no fix.
+let known_escape : u32 -> bool :=
+  | c -> match c with
+    | 92  -> true
+    | 34  -> true
+    | 39  -> true
+    | 36  -> true
+    | 110 -> true
+    | 114 -> true
+    | 116 -> true
+    | 48  -> true
+    | 117 -> true
+    | 120 -> true
+    | _   -> false
+
+let double_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b uri state cursor at -> match true with
+    | _ when at < load_word state 0         -> 0
+    | _ when load_word state 4 < at         -> 0
+    | _ when fix_limit = load_word state 12 -> 0
+    | _ -> (
+      let _ := fix_opening state;
+      let _ := say_text "Double the backslash" 0;
+      fix_edit b uri state cursor at at "\\\\"
+    )
 
 let missing_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b uri state cursor node parent at -> (
