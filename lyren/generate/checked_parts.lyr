@@ -204,7 +204,8 @@ let reads_behind : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ when clause_changes g b (find_local g b (part_root b path) - 1) -> true
     | _ -> only_called b (held_code g b (load_word g 92 - 1))
 
-// Whether a clause has a name, and everything behind that calls it by the name.
+// Whether a clause has a name, and everything behind that calls it by the name with all
+// that it takes.
 let only_called : bytes -> u32 -> bool :=
   | b clause -> (
     let last    := nodes_at b (node_start b clause);
@@ -213,7 +214,9 @@ let only_called : bytes -> u32 -> bool :=
       | 0 -> false
       | _ -> (
         let (name, _) := pattern_parts b (first_child b binding);
-        opposite (used_as_value b name (node_end b binding) last last)
+        let (first, _, _) := code_parts b clause;
+        let inputs := siblings b first 0;
+        opposite (used_as_value b name inputs (node_end b binding) last last)
       )
   )
 
@@ -230,27 +233,30 @@ let final_child : bytes -> u32 -> u32 :=
     | 0    -> child
     | next -> final_child b next
 
-let used_as_value : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b name from last node -> match true with
+let used_as_value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b name inputs from last node -> match true with
     | _ when node = 0 -> false
     | _ when node_start b node < from ->
-      used_as_value b name from last (node_before b node)
+      used_as_value b name inputs from last (node_before b node)
     | _ when opposite (node_kind b node = tree_name) ->
-      used_as_value b name from last (node_before b node)
+      used_as_value b name inputs from last (node_before b node)
     | _ when opposite (same_spelling b node name)    ->
-      used_as_value b name from last (node_before b node)
+      used_as_value b name inputs from last (node_before b node)
     | _ when kept_for_later b node from last -> true
-    | _ when names_callee b node last ->
-      used_as_value b name from last (node_before b node)
-    | _                               -> true
+    | _ when names_callee b node inputs last ->
+      used_as_value b name inputs from last (node_before b node)
+    | _                                      -> true
 
-let names_callee : bytes -> u32 -> u32 -> bool :=
-  | b name node -> match true with
+// Whether a call has name in front and an argument for each input. One with fewer gives a
+// function that holds what the clause holds and may leave.
+let names_callee : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b name inputs node -> match true with
     | _ when node = 0 -> false
     | _ when opposite (node_kind b node = tree_apply) ->
-      names_callee b name (node_before b node)
-    | _ when first_child b node = name -> true
-    | _                                -> names_callee b name (node_before b node)
+      names_callee b name inputs (node_before b node)
+    | _ when first_child b node = name ->
+      siblings b (next_sibling b name) 0 = inputs
+    | _ -> names_callee b name inputs (node_before b node)
 
 // Whether a call stands in a clause or a future behind from, which may run later.
 let kept_for_later : bytes -> u32 -> u32 -> u32 -> bool :=
