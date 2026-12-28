@@ -120,21 +120,39 @@ let block_indent : bytes -> u32 -> u32 -> u32 :=
       | 32 -> block_indent b (i - 1) first
       | _  -> block_indent b (i - 1) (i - 1)
 
-// Note the outermost open group at the end of a declaration, unless its source was read
-// again already.
-let block_unclosed : bytes -> u32 -> bool :=
-  | b entry -> match entry with
-    | _ when load_word b block_innermost < entry -> false
-    | _ when block_column b entry = 0 -> (
-      let opening := token_start b (load_word b (entry + 4));
-      match opening < load_word b block_repaired with
-        | true  -> false
-        | false -> (
-          let _ := store_word b block_left_open entry;
-          true
-        )
-    )
-    | _                               -> block_unclosed b (entry + block_entry_size)
+// A token at the start of a line at the column of no block is an error. A line
+// further left than the step or the arm that it continues keeps its token and
+// gives it the column to reach, so that the parser finds what stands there. It
+// reads that column at a bar, a pipe and the first token of a body.
+let block_token : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b kind start end -> (
+    let _ := match start < load_word b block_repaired with
+      | true  -> block_return b kind (block_line b start start 0)
+      | false -> 0;
+    let entry := load_word b block_innermost;
+    let armed := load_word b block_armed;
+    let line  := match kind with
+      | 12  -> block_line b start start 0
+      | 124 -> block_line b start start 0
+      | _ when 0 < armed + block_column b entry -> block_line b start start 0
+      | _                                       -> 0;
+    let _     := store_word b block_armed   0;
+    let _     := store_word b block_reached start;
+    let place := block_stand b kind line armed;
+    match kind with
+      | 12  -> block_add b kind start end (block_short b entry line)
+      | 124 -> block_add b kind start end (block_bar   b entry line)
+      | _   -> (
+        let margin := match armed with
+          | 0 -> 0
+          | _ -> block_short b entry line;
+        let _ := block_follow b kind place;
+        match place with
+          | step_inside -> block_add b kind       start end margin
+          | step_first  -> block_add b kind       start end margin
+          | step_lost   -> block_add b token_lost start end 0
+      )
+  )
 
 // End the open groups that a line leaves.
 let block_return : bytes -> u32 -> u32 -> u32 :=
@@ -210,40 +228,6 @@ let block_swap : bytes -> u32 -> u32 -> u32 :=
     let _     := block_sign b token_unclosed place;
     let _     := block_add b kind start end 0;
     block_separate b kind (load_word b block_innermost)
-  )
-
-// A token at the start of a line at the column of no block is an error. A line
-// further left than the step or the arm that it continues keeps its token and
-// gives it the column to reach, so that the parser finds what stands there. It
-// reads that column at a bar, a pipe and the first token of a body.
-let block_token : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b kind start end -> (
-    let _ := match start < load_word b block_repaired with
-      | true  -> block_return b kind (block_line b start start 0)
-      | false -> 0;
-    let entry := load_word b block_innermost;
-    let armed := load_word b block_armed;
-    let line  := match kind with
-      | 12  -> block_line b start start 0
-      | 124 -> block_line b start start 0
-      | _ when 0 < armed + block_column b entry -> block_line b start start 0
-      | _                                       -> 0;
-    let _     := store_word b block_armed   0;
-    let _     := store_word b block_reached start;
-    let place := block_stand b kind line armed;
-    match kind with
-      | 12  -> block_add b kind start end (block_short b entry line)
-      | 124 -> block_add b kind start end (block_bar   b entry line)
-      | _   -> (
-        let margin := match armed with
-          | 0 -> 0
-          | _ -> block_short b entry line;
-        let _ := block_follow b kind place;
-        match place with
-          | step_inside -> block_add b kind       start end margin
-          | step_first  -> block_add b kind       start end margin
-          | step_lost   -> block_add b token_lost start end 0
-      )
   )
 
 // Add a token with the margin that its line does not reach, or zero. The
@@ -372,6 +356,22 @@ let block_follow : bytes -> u32 -> block_place -> u32 :=
       | 125 -> block_leave b entry
       | _   -> 0
   )
+
+// Note the outermost open group at the end of a declaration, unless its source was read
+// again already.
+let block_unclosed : bytes -> u32 -> bool :=
+  | b entry -> match entry with
+    | _ when load_word b block_innermost < entry -> false
+    | _ when block_column b entry = 0 -> (
+      let opening := token_start b (load_word b (entry + 4));
+      match opening < load_word b block_repaired with
+        | true  -> false
+        | false -> (
+          let _ := store_word b block_left_open entry;
+          true
+        )
+    )
+    | _                               -> block_unclosed b (entry + block_entry_size)
 
 // A let that starts a step or an element of a sequence binds a local name, and so
 // does one inside a group further right than column 0, which lacks its separator.
