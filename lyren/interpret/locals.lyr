@@ -422,26 +422,34 @@ let evaluate_linear : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Run the input of a pipeline, or none for zero. Its value waits as a
 // hidden owner, which evaluate gives to the call in its turn, and which
 // drops with the call's bindings when the stage fails first. An element
-// stays with its vec and only waits as a loan. The same pipeline may run
-// again inside the stage, so the call puts back the input that waited before,
-// which this gives.
+// stays with its vec and only waits as a loan. Of a place that the stage may
+// write a copy waits. One with a resource in it stays where it is, as no stage
+// may write what the call then takes. The same pipeline may run again inside the
+// stage, so the call puts back the input that waited before, which this gives.
 let run_input : bytes -> bytes -> u32 -> u32 :=
   | b v input -> (
     let outer  := load_word v 68;
     let _      := put4 (v, 68, 0);
     let before := load_word v 76;
-    let stays  := match input with
+    let place  := match input with
       | 0 -> false
-      | _ -> stays_put b v input;
+      | _ -> in_place b v input;
+    let stays := match input with
+      | 0            -> false
+      | _ when place -> false
+      | _            -> stays_put b v input;
+    let waits := match place with
+      | true  -> waits_as_copy b v input
+      | false -> 0 < input;
     let (mode, state) := match stays with
       | true  -> (take_loan, held_pending)
       | false -> (take_consume, held_owner);
-    let value := match input with
-      | 0 -> 0
-      | _ -> evaluate b v input mode;
-    let _ := match input with
-      | _ when run_halted v -> 0
-      | 0 -> 0
+    let value := match waits with
+      | false -> 0
+      | true  -> evaluate b v input mode;
+    let _ := match true with
+      | _ when run_halted v   -> 0
+      | _ when opposite waits -> 0
       | _ -> (
         let holder := bind_value v 0 value state (node_start b input);
         let _      := keep_arenas v before;
@@ -453,17 +461,35 @@ let run_input : bytes -> bytes -> u32 -> u32 :=
 let waiting_input : bytes -> u32 :=
   | v -> load_word v 68 / run_binding_limit
 
+// Whether a use of the place copies all of it.
+let waits_as_copy : bytes -> bytes -> u32 -> bool :=
+  | b v input -> (
+    let value := lent_value v (evaluate b v input take_loan);
+    match run_halted v with
+      | true  -> false
+      | false -> opposite (bears_resource v value)
+  )
+
 // A stage that halted takes nothing, so the input keeps its holder and drops with the
-// call's bindings.
-let take_input : bytes -> u32 :=
-  | v -> match run_halted v with
-    | true  -> 0
-    | false -> (
+// call's bindings. A call that lends a place takes no copy of it.
+let take_input : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v node how -> match true with
+    | _ when run_halted v -> 0
+    | _ when lends_waiting b v node how -> (
+      let _ := store_word v 68 0;
+      evaluate b v node how
+    )
+    | _ -> (
       let holder := load_word v 68 % run_binding_limit;
       let _      := store_word v 68 0;
       let _      := give_up v holder;
       run_binding_value v holder
     )
+
+let lends_waiting : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v node how -> match how = take_consume with
+    | true  -> false
+    | false -> in_place b v node
 
 // Whether a call is the literal bytes "...", see literals.lyr of the checker.
 let byte_literal : bytes -> bytes -> u32 -> u32 -> bool :=

@@ -164,18 +164,41 @@ let calls_named : bytes -> bytes -> u32 -> u32 -> bool :=
     | _                                              -> 0 < local_use b v head
 
 // The input x of a pipeline x |> f a when it must run before f and a, as
-// chapter 02 asks, or zero. A place runs nothing: the call lends or takes
-// it in its turn. A stage that only names a function runs nothing before
-// its input either, and that name may be a type that reads a record field
-// by field, or future, which delays its input.
+// chapter 02 asks, or zero. A place runs nothing, but the stage may write it
+// before the call takes a copy, see stage_writes. A stage that only names a
+// function runs nothing before its input either, and that name may be a type
+// that reads a record field by field, or future, which delays its input.
 let early_input : bytes -> bytes -> u32 -> u32 :=
   | b v call -> (
     let input := piped_input b call;
     let head  := first_child b call;
     match true with
-      | _ when input = 0          -> 0
-      | _ when in_place b v input -> 0
-      | _ when opposite (first_argument b head = input)            -> input
+      | _ when input = 0 -> 0
+      | _ when stays_unwritten b v head input           -> 0
+      | _ when opposite (first_argument b head = input) -> input
       | _ when node_kind b (inside_parentheses b head) = tree_name -> 0
       | _                                                          -> input
   )
+
+let stays_unwritten : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v head input -> match in_place b v input with
+    | true  -> opposite (stage_writes b v head input)
+    | false -> false
+
+// Whether the stage may write a place that is its input before the call takes a copy of
+// it. That needs a write in the unit and an operand that is no name or number. The
+// checker marks an input that the call lends for writing.
+let stage_writes : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v head input -> match true with
+    | _ when opposite (run_marked v mark_writes)       -> false
+    | _ when marks_loan v (inside_parentheses b input) -> false
+    | _                                                -> stage_runs b head input
+
+let stage_runs : bytes -> u32 -> u32 -> bool :=
+  | b node input -> match true with
+    | _ when node = 0     -> false
+    | _ when node = input -> stage_runs b (next_sibling b node) input
+    | _ -> match node_kind b (inside_parentheses b node) with
+      | 1 -> stage_runs b (next_sibling b node) input
+      | 2 -> stage_runs b (next_sibling b node) input
+      | _ -> true

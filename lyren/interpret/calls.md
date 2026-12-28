@@ -7,7 +7,10 @@ the caller's scope, then runs the clause in a frame of its own. As
 - The input of a pipeline `x |> f a` runs before `f` and `a` and waits as
   a temporary owner of the caller's frame until the call takes it as its
   last argument, so it drops once if the stage fails first. A place runs
-  nothing: the call lends or takes it in its turn.
+  nothing, so the call lends or takes it in its turn. But if the stage may write
+  the place, as in `i |> f (up i)`, a copy of it waits for an input that takes a
+  value. A place with a resource needs none, as the checker lets no stage use it
+  before the call takes it.
 - A clause called where it is made, as in `(| () -> drop h) ()`, has no
   local to drop its captures. The call drops its remaining arguments
   first, then its remaining captures. This also holds when an argument
