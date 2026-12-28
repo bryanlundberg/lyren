@@ -13,6 +13,9 @@ the error output has the highest bit of its length.
 Request `P` asks for it. The entry ends with that value and then the program:
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(alloc)
+
 let main : u32 -> u32 :=
   | _ -> (
     let m := alloc machine_size;
@@ -243,6 +246,9 @@ pass the machine on. The programs are these, and `sum` folds the tree that
 functions such as `grow_2` double:
 
 ```lyren
+let env.core.effect.(diverge)
+let env.core.num.(u32, u64)
+
 let fib : u32 -> u32 / diverge :=
   | (n : u32) -> match n with
     | 0 -> 0

@@ -7,6 +7,10 @@
 完全版の方言の [tasks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) を開きます．上半分を隠して，最後の宣言から読んでみましょう．
 
 ```lyren
+let env.core.effect.(log)
+let env.core.num.(u32)
+let env.core.text.(string)
+
 let work : string -> u32 -> u32 / log :=
   | name n ->
     log "${name} works"
@@ -18,6 +22,8 @@ let work : string -> u32 -> u32 / log :=
 ## 二つの計算をスコープに渡す {#scope}
 
 ```lyren
+let env.core.task.(fork, future, scope)
+
 let main :=
   | () -> with scope (
     let left  := fork (future (work "left"  3));
@@ -47,6 +53,11 @@ let main :=
 `lyr check lyren/compiler/examples/next/reject/tasks.lyr` を実行します．[拒否される例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/tasks.lyr) では，閉じ括弧の位置に注目してください．
 
 ```lyren
+let env.core.num.(u32)
+let env.core.task.(fork, future, scope)
+
+let main :=
+  | () ->
     let job := with scope (fork (future (u32 1)))
     job.await
 ```

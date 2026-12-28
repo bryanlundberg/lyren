@@ -60,6 +60,8 @@ well-founded argument. These arguments in the place of
 | `rem m n` or `mod m n` for any `m` | `0 < n` | 0 |
 
 ```lyren
+let env.core.num.(u32, u64)
+
 let factorial : u64 -> u64 :=
   | 0 -> 1
   | n -> n * factorial (n - 1)

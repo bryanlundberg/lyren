@@ -7,6 +7,10 @@
 レコードはすべてのフィールドがコピーできるときにコピーできます．[owners.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/owners.lyr) の本は，ページ数を `u32` で持ち，書名を文字列の内容を所有する `string` で持ちます．本全体を値で渡すと所有権が移ります．関数が実際に読むフィールドが一つでも，呼び出しの扱いは引数の型で決まります．
 
 ```lyren
+let env.core.mem.(ref)
+let env.core.num.(u32)
+let env.core.text.(str, string)
+
 let title : ref book -> str :=
   | b -> string.view b.title
 
@@ -39,6 +43,9 @@ let shred : book -> u32 :=
 [arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arenas.lyr) は二つの割り当てに使うメモリの供給元を選びます．容量の単位はスロットです．ボックスは中身を所有し，一つのスロットを使います．
 
 ```lyren
+let env.core.mem.(alloc, arena, box)
+let env.core.num.(u32)
+
 let main :=
   | () ->
     let scratch := arena 4

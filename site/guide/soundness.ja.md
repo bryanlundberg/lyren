@@ -7,6 +7,11 @@
 検査に通ったことから導いた結論が，実行時にも成り立つかを問うのが健全性です．次の [次期方言の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/numbers/divide_unhandled.lyr) では，戻り値の型に続くスラッシュの先まで読んでください．
 
 ```lyren
+let env.core.arith.(div)
+let env.core.effect.(fail)
+let env.core.failure.(zero_divisor)
+let env.core.num.(u32)
+
 let main : () -> u32 / fail zero_divisor :=
   | () -> half 0
 

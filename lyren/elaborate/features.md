@@ -4,6 +4,8 @@ A function that needs an instruction which not every processor has takes evidenc
 [chapter 35](../.x/spec/35-abi.md#features-of-the-processor) says:
 
 ```lyren
+let env.core.num.(u32)
+let env.core.option.(none, some)
 let env.std.cpu
 let env.std.cpu.(avx2, feature, has)
 

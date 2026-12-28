@@ -48,6 +48,9 @@ A symbolic maximum drops a term only when another always bounds it. `max (u + 1)
 In [ranks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/ranks.lyr) the caller supplies a choice and the body decides which types to use it at.
 
 ```lyren
+let env.core.bool.(bool)
+let env.core.num.(u32)
+
 let choice : type 1 := ∀ (a : type 0) -> a -> a -> a
 
 let pick : choice -> (u32, bool) -> (u32, bool) -> (u32, bool) :=

@@ -11,6 +11,8 @@ runtime. A first-class function obtained from a schema has instantiated
 levels. Higher-rank type quantification still works at checked levels.
 
 ```lyren
+let env.core.num.(nat)
+
 let id : {u : level} -> {a : type u} -> a -> a :=
   | x -> x
 

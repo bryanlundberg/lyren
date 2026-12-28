@@ -19,6 +19,9 @@
 [ports.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/parse/ports.lyr) は各欄を独立に検査します．[text.split](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.lyr) は末尾のコンマの後にある空欄にも処理を適用します．ここでは結果をログに書くので，累積値は `()` です．
 
 ```lyren
+let env.core.effect.(log)
+let env.core.result.(err, ok)
+let env.core.text.(str)
 let env.std.parse
 let env.std.text
 
@@ -49,6 +52,9 @@ let told : () -> str -> () / log :=
 `u32` でサイズを計算する場合，[num.arithmetic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/num/arithmetic.lyr) には `fail overflow` を持つ演算があります．次の [bitmap.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/arithmetic/bitmap.lyr) の抜粋では，画素ごとに 4 バイト，ヘッダーに 54 バイトを計上します．
 
 ```lyren
+let env.core.effect.(fail)
+let env.core.num.(u32)
+
 let bitmap : u32 -> u32 -> u32 / fail overflow :=
   | width height ->
     width

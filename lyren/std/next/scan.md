@@ -70,6 +70,16 @@ A `scanner` holds what has come and nobody has taken yet. Each function takes an
 This adds up the numbers in what it reads:
 
 ```lyren
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, mut)
+let env.core.num.(u64)
+let env.core.option.(none, some)
+let env.core.result.(err, ok, result)
+let env.std.host.(io_error, read_input_into)
+let env.std.parse
+let env.std.text.scan
+
 let total :
   u64 -> mut scan.scanner ->
     result u64 io_error / alloc, fail oom, io, state, diverge :=

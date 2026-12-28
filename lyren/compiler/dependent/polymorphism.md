@@ -14,6 +14,8 @@ holds when it runs. The [specializer](specialize.md) removes every level,
 type and function argument, and all three programs become this one:
 
 ```lyren
+let env.core.num.(u32)
+
 let main : u32 -> u32 :=
   | x0 -> x0
 ```
@@ -24,6 +26,8 @@ let main : u32 -> u32 :=
 `id` on the type `u32`, which lives in `type 0`, and on a word:
 
 ```lyren
+let env.core.num.(u32)
+
 let id : ∀ {u : level} {a : type u} -> a -> a :=
   | x -> x
 
@@ -74,6 +78,8 @@ passes the type `u32` instead and fails with E37.
 for a function that works at every type, and uses it at two:
 
 ```lyren
+let env.core.num.(u32)
+
 let apply_both : (∀ (a : type 0) -> a -> a) -> (u32 -> u32) -> u32 -> u32 :=
   | f step x ->
     f (u32 -> u32) step (f u32 x)

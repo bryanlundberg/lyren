@@ -40,6 +40,11 @@ apart, since the proof of `i` at most `i + 4` shows that the sum does not wrap.
 index or a range:
 
 ```lyren
+let env.core.array.(slice)
+let env.core.bool.(decide_bool)
+let env.core.num.(u8, u32)
+let env.core.text.(bytes)
+
 let after : u8 -> bytes -> u32 -> bytes :=
   | mark text i when i < slice.len text ∧ decide_bool (text[i] = mark) ->
     text[i + 1..slice.len text]
@@ -64,6 +69,9 @@ replay](../../tests/compiler/judgments/adjacent.md) has what is not.
 prove or to fail:
 
 ```lyren full
+let env.core.array.(slice)
+let env.core.num.(u32)
+
 let fourth : slice u32 -> u32 -> u32 :=
   | xs i when i ≤ slice.len xs ∧ 4 ≤ slice.len xs - i -> slice.at 3 xs[i..i + 4] + 0
   | _ _ -> 0

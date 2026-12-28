@@ -20,6 +20,7 @@ Read the last line backwards. It closes the declarations above it under the path
 The final module has no closing header. This is where the checker looks for `main`. In [uses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/uses.lyr) the import precedes the first declaration.
 
 ```lyren
+let env.core.effect.(log)
 let env.demo.scale.(double)
 
 let main :=
@@ -60,6 +61,8 @@ The workspace linker checks access before C0 and can issue E26. A standalone C0 
 A client depends directly on the `facade` library in [shared](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/tests/packages/shared/.config.lyr). Can it call `answer`? Can it import the helper `increment`? Start with [facade.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/tests/packages/shared/facade.lyr).
 
 ```lyren
+let env.core.num.(u32)
+
 let {pub} env.package.constant.(answer)
 
 let {pub} identity : u32 -> u32 :=

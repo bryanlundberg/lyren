@@ -70,6 +70,9 @@ nanoseconds of the second.
 `entries` folds, so it needs no list. This one counts the directories:
 
 ```lyren
+let env.core.num.(u32)
+let env.core.text.(str)
+
 let folders : fs.listing -> u32 :=
   | found -> fs.entries counted 0 found
 
@@ -90,6 +93,18 @@ it only reads, which is an effect error.
 bytes:
 
 ```lyren
+let env.core.array.(vector)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, arena, mut, ref)
+let env.core.num.(u8, u32)
+let env.core.result.(err, ok, result)
+let env.core.text.(string)
+let env.std.checksum.crc32
+let env.std.fs
+let env.std.host.(io_error)
+let env.std.vector
+
 // The checksum of a file of any size.
 let sum_of :
   ref string -> result u32 io_error / alloc, fail oom, fs.read, state, diverge :=

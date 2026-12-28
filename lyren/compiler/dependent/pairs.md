@@ -5,6 +5,9 @@ the first. [Chapter 12](../../.x/spec/12-kernel.md#dependent-pairs) gives the
 contract that [pairs.lyr](pairs.lyr) and the [kernel](kernel.lyr) implement.
 
 ```lyren
+let env.core.num.(nat)
+let env.core.proof.(refl)
+
 let singleton : nat -> type 0 :=
   | n -> (m : nat, n = m)
 
@@ -47,6 +50,9 @@ A pair type with labels is a structure: its data come first, and the laws about 
 components like any other.
 
 ```lyren full
+let env.core.num.(nat)
+let env.core.proof.(refl)
+
 let monoid : type 1 := (
   carrier : type 0,
   op      : carrier -> carrier -> carrier,

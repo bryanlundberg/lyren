@@ -7,6 +7,11 @@ Use the full dialect on your machine to read a two-byte length. A single guard t
 The caller lends part of an array. The type `ref (slice u8)` lets the function read that view. Its result `option u16` distinguishes a valid length of zero from a header that is too short to decode.
 
 ```lyren
+let env.core.array.(slice)
+let env.core.mem.(ref)
+let env.core.num.(u8, u16)
+let env.core.option.(none, option, some)
+
 let length : ref (slice u8) -> option u16 :=
  // ^?
   | xs when 2 ≤ slice.len xs -> some ((u16 xs[0] << 8) | u16 xs[1])

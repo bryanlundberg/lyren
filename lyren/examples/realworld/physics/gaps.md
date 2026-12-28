@@ -63,6 +63,10 @@ checker also knows the largest sum of two masked numbers. So the arrays now have
 row behind the last one, and an access is in range like this:
 
 ```lyren
+let env.core.array.(array)
+let env.core.mem.(ref)
+let env.core.num.(u32)
+
 let words := 65600
 
 let word : ref (array u32 words) -> u32 -> u32 -> u32 :=
@@ -165,6 +169,11 @@ A loan of an array should cost one word. This loop copies the array for each tur
 because two clauses match on it:
 
 ```lyren
+let env.core.array.(array)
+let env.core.effect.(diverge, state)
+let env.core.mem.(mut, ref, stack)
+let env.core.num.(u32)
+
 let words := 4096
 
 let {pub} run : u32 -> u32 / (state, diverge) :=
@@ -203,6 +212,11 @@ words, floats, vectors and arrays. This one builds on x86-64 and aarch64, and pr
 [refuse vectors](../../../../coda/graph/vectors.md#the-other-tools), and then it is `N38`:
 
 ```lyren
+let env.core.effect.(diverge, state)
+let env.core.mem.(mut, stack)
+let env.core.num.(u32)
+let env.core.simd.(simd)
+
 let main : () -> u32 / (state, diverge) :=
   | () -> (
     let w := mut (stack.array u32 16);

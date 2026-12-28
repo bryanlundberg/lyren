@@ -20,6 +20,7 @@ let env.module := env.demo.scale
 最後のモジュールには閉じる行がありません．検査器はここで `main` を探します．[uses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/uses.lyr) では最初の宣言より前にインポートを書いています．
 
 ```lyren
+let env.core.effect.(log)
 let env.demo.scale.(double)
 
 let main :=
@@ -60,6 +61,8 @@ let main :=
 利用側は [shared](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/tests/packages/shared/.config.lyr) の `facade` ライブラリに直接依存しています．`answer` を呼べるでしょうか．補助関数 `increment` もインポートできるでしょうか．[facade.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/tests/packages/shared/facade.lyr) から追います．
 
 ```lyren
+let env.core.num.(u32)
+
 let {pub} env.package.constant.(answer)
 
 let {pub} identity : u32 -> u32 :=

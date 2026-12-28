@@ -5,10 +5,10 @@ values and back, by the rules of RFC 9110 and RFC 9112. A program brings the byt
 itself, since nothing here opens a connection.
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(size)
 let env.std.encoding.mime.fields
-
 let env.std.io.print
-
 let env.std.net.http
 
 let text := "GET /tea HTTP/1.1\r\nHost: example.org\r\nAccept-Language: en\r\n\r\n"
@@ -101,8 +101,9 @@ the program.
 server starts a session and reads what the browser sends later:
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.io.print
-
 let env.std.net.http.cookie
 
 // A session that lasts for a day, which no script of the page can read.

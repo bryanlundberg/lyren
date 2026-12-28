@@ -7,6 +7,10 @@ Compute two squares and add them. Keep a separate record of what each task print
 Open [tasks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tasks.lyr) in the full dialect. Cover the top half and read the last declaration first.
 
 ```lyren
+let env.core.effect.(log)
+let env.core.num.(u32)
+let env.core.text.(string)
+
 let work : string -> u32 -> u32 / log :=
   | name n ->
     log "${name} works"
@@ -18,6 +22,8 @@ Write two lines on paper, one for each call. For `work "left" 3` the text is `le
 ## Give both futures to a scope {#scope}
 
 ```lyren
+let env.core.task.(fork, future, scope)
+
 let main :=
   | () -> with scope (
     let left  := fork (future (work "left"  3));
@@ -47,6 +53,11 @@ The answer is 5. The second wait retrieves 9 even though you have already collec
 Run `lyr check lyren/compiler/examples/next/reject/tasks.lyr`. The [rejected program](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/tasks.lyr) puts the closing parenthesis in a consequential place.
 
 ```lyren
+let env.core.num.(u32)
+let env.core.task.(fork, future, scope)
+
+let main :=
+  | () ->
     let job := with scope (fork (future (u32 1)))
     job.await
 ```

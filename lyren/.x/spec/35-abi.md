@@ -76,6 +76,9 @@ outside this profile. No silent fallback to preview1.
 A function of another language has a signature and a body that names its symbol:
 
 ```lyren
+let env.core.num.(u8, u32)
+let env.core.ptr.(ptr, unsafe)
+
 let ly_add : u32 -> u32 -> u32 := foreign (
   symbol     := "ly_add",
   target     := "x86_64-linux-none",
@@ -128,6 +131,9 @@ A row is an upper bound. So a wrapper tells its callers that it reaches the outs
 its own signature names the effect, although its body asks nobody:
 
 ```lyren
+let env.core.num.(u32)
+let env.core.ptr.(unsafe)
+
 let ly_put : u32 -> u32 / unsafe := foreign (
   symbol     := "ly_put",
   target     := "x86_64-linux-none",
@@ -244,6 +250,10 @@ A function that needs an instruction which not every processor of the target has
 for evidence. Two functions give it, and a program chooses with an ordinary match:
 
 ```lyren
+let env.core.array.(slice)
+let env.core.mem.(ref)
+let env.core.num.(f32)
+let env.core.option.(none, some)
 let env.std.cpu
 let env.std.cpu.(avx2, has)
 

@@ -46,6 +46,8 @@ let mask :=
    lists use the existing declaration grammar.
 
 ```lyren
+let env.core.option.(none, some)
+
 let select :=
   | x y -> match x with
     | some a -> (

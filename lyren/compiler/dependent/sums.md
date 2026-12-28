@@ -7,6 +7,8 @@ choose indices. `elim` proves and computes by induction over it.
 that [sums.lyr](sums.lyr) and the [kernel](kernel_sums.lyr) implement.
 
 ```lyren
+let env.core.proof.(refl)
+
 let num : type 0 := (
   | zero
   | succ num
@@ -74,6 +76,8 @@ both cases and a method with a captured variable.
 ## Parameters and indices
 
 ```lyren
+let env.core.num.(succ, u32)
+
 let vec :=
   | (a : type 0) : (num -> type 0) -> (
     | nil : vec a zero
@@ -156,6 +160,10 @@ Sums that need each other belong together. The checker finds them by their
 names, so nothing marks a group, and `forest` below can follow `tree`:
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(nat)
+let env.core.proof.(refl)
+
 let tree :=
   | (a : type 0) : type 0 -> (
     | node (a, forest a)

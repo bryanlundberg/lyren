@@ -103,6 +103,8 @@ as the body of each arm, see
 [chapter 35](../.x/spec/35-abi.md#foreign-target-arms-and-callback-loans):
 
 ```lyren
+let env.core.num.(u32)
+
 let send : u32 -> u32 := match env.target.name with
   | "x64_linux" ->
     foreign (

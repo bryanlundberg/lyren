@@ -28,6 +28,9 @@ same bytes, so no read copies any, and a text that starts with a hole goes on be
 the text in that hole if nothing was written since:
 
 ```lyren
+let env.core.num.(u32)
+let env.core.text.(string)
+
 let stars : u32 -> string -> string :=
   | n made -> match n with
     | 0 -> made
@@ -61,6 +64,9 @@ the word, and so does a part of one, over the same octets: a printable ASCII oct
 `bytes "a\xc3\xa9"`.
 
 ```lyren
+let env.core.num.(u32)
+let env.core.text.(bytes, str)
+
 let title : str -> u32 -> bytes :=
   | rule line -> """
     rule ${rule}

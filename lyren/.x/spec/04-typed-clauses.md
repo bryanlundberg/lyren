@@ -88,6 +88,8 @@ signature is needed, put it on the binding and check the same bare patterns
 against it. This keeps the input shape visible in both forms.
 
 ```lyren
+let env.core.num.(u8)
+
 let first : u8 -> u8 -> u8 :=
   | x y -> x
 
@@ -108,6 +110,9 @@ hold a type of pairs, so `(x : a, y : b x) -> c` has one input and `c` does not 
 `x`. A group with a type and no comma needs an arrow or another group behind it.
 
 ```lyren
+let env.core.num.(nat)
+let env.core.proof.(refl)
+
 let apply : {a b : type 0} (f : (x : a) -> b) (x : a) -> b :=
   | f x -> f x
 
@@ -126,6 +131,9 @@ same way. It can be a proof about them and use their names, which are nearer tha
 a definition outside:
 
 ```lyren
+let env.core.num.(nat)
+let env.core.proof.(refl)
+
 let same : ∀ {a : type 0} {x : a} -> x = x := refl
 
 let own : ∀ {n : nat} -> nat := n
@@ -183,6 +191,8 @@ must still be legal at its site. Use the enclosing grammar to identify a
 pattern before resolving names or consulting the expected type.
 
 ```lyren
+let env.core.num.(u8, u32)
+
 let project : (u8, u32) -> u8 :=
   | (x, y) -> x
 
@@ -205,6 +215,8 @@ In a **type**, `(x : u8, y : u32)` declares two labeled fields. In a
 explicit field assignment selects a label in a pattern.
 
 ```lyren
+let env.core.num.(u8, u32)
+
 let read_left : (left : u8, right : u32) -> u8 :=
   | (left := (x : u8), right := y) -> x
 ```
@@ -364,6 +376,9 @@ change behavior when later specialized by the optimizer.
 ## Checked subset
 
 ```lyren
+let env.core.bool.(bool, false)
+let env.core.num.(u32)
+
 let convert :=
   | (x : u32)  : u32 -> x
   | (b : bool) : u32 -> 1
@@ -410,6 +425,8 @@ a signature. The set is the one function of the first step above, a match on
 the inputs that have patterns, whose arms are the clauses:
 
 ```lyren
+let env.core.option.(none, option, some)
+
 let map : (a -> b) -> option a -> option b :=
   | f none     -> none
   | f (some x) -> some (f x)

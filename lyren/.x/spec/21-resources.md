@@ -20,6 +20,11 @@ An update to region r has effect `state r`. Hide it at a function boundary only 
 ### Typed failure composition
 
 ```lyren
+let env.core.effect.(attempt)
+let env.core.num.(u8, u16, u32)
+let env.core.result.(result)
+let env.core.unit.(unit)
+
 let combine :=
   | (read : unit -> result u8 u16 / io) (parse : u8 -> result u8 u32) -> (
     let bytes := read ()?;
@@ -52,9 +57,13 @@ type. It cannot inhabit a pure proof or install an unchecked assumption.
 with fresh binders and the standard resolved operations. Local names cannot redirect the expansion.
 
 ```lyren
-match input with
-  | ok value  -> value
-  | err cause -> fail cause
+let env.core.effect.(fail)
+let env.core.result.(err, ok)
+
+let propagate :=
+  | input -> match input with
+    | ok value  -> value
+    | err cause -> fail cause
 ```
 
 1. Evaluate the operand once. Keep its effects and select exactly one
@@ -268,6 +277,8 @@ asks for it.
 | Value of a type parameter | Copies where the type that a use puts there does |
 
 ```lyren
+let env.core.num.(u32, u64)
+
 let color := (
   | red
   | blue

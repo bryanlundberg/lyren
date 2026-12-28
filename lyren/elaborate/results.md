@@ -35,6 +35,9 @@ a sum, no chapter gives a variance, so two results agree both ways.
 `inl` makes and matches the first one and `inr` the second one:
 
 ```lyren
+let env.core.num.(u16, u32)
+let env.core.result.(inl, inr)
+
 let pick : (u16 | u32) -> u32 :=
   | (inl _) -> 1
   | (inr n) -> n
@@ -139,6 +142,11 @@ raises literals alone, so what they lend it may be dropped, see
 The error of a kept scope may hold a `str`, alone or in a record or a sum:
 
 ```lyren
+let env.core.effect.(attempt, fail)
+let env.core.num.(u32)
+let env.core.result.(err, ok)
+let env.core.text.(str)
+
 let check : str -> u32 -> u32 / fail str :=
   | name 0 -> fail name
   | _ n    -> n
@@ -168,6 +176,13 @@ and of three types `(a | (b | c))`, as
 [chapter 21](../.x/spec/21-resources.md#typed-failure-composition) builds it:
 
 ```lyren
+let env.core.array.(array)
+let env.core.effect.(attempt, fail)
+let env.core.failure.(bounds, oom)
+let env.core.mem.(alloc, box)
+let env.core.num.(u32, u64)
+let env.core.result.(err, inl, inr, ok)
+
 let work : u64 -> u32 / alloc, fail oom, fail bounds :=
   | i -> (
     let xs : array u32 3 := [1, 2, 3];
@@ -237,6 +252,10 @@ An effect variable in the body may stand for `fail e`, and then the scope is uns
 `effects`. It may not if some input names the failure beside it:
 
 ```lyren
+let env.core.effect.(attempt, fail)
+let env.core.num.(u8, u32)
+let env.core.result.(err, ok)
+
 let retry : (u32 -> u32 / (fail u8, e)) -> u32 -> u32 / fail u8, e :=
   | f n -> match with (attempt u8) (f n) with
     | ok x  -> x

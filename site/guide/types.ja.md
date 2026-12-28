@@ -5,6 +5,9 @@
 ## 数とその証明を組にする {#section-1}
 
 ```lyren
+let env.core.num.(nat)
+let env.core.proof.(refl)
+
 let own_double : (n : nat, 2 * n = n) := (0, refl)
  // ^?
 ```
@@ -16,6 +19,8 @@ let own_double : (n : nat, 2 * n = n) := (0, refl)
 ## 結果の型に長さを書く {#section-2}
 
 ```lyren
+let env.core.num.(u32)
+
 let pair : vec u32 2 := cons (7, cons (8, nil))
 
 let one  : vec u32 1 := cons (9, nil)

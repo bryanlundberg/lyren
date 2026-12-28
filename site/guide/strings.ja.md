@@ -7,6 +7,9 @@
 `string` は文字列を所有し，`str` は正しい UTF-8 の文字列を借用します．[owners.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/owners.lyr) では本が題名を所有します．次の関数が返す題名を使えるのは，呼び出し側が本を借りていられる間です．
 
 ```lyren
+let env.core.mem.(ref)
+let env.core.text.(str, string)
+
 let title : ref book -> str :=
   | b -> string.view b.title
 ```
@@ -38,6 +41,10 @@ let title : ref book -> str :=
 `let env.std.text` で取り込む [text.find と text.find_last](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.lyr) はバイト位置を `option` で返します．`"café été"` から `"é"` を探す[例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/text/places.lyr) では最初が 3，最後が 9 です．最初の一致の前後を取り出すには `text.cut` を使います．
 
 ```lyren
+let env.core.option.(none, some)
+let env.core.text.(str, string)
+let env.std.text
+
 let setting : string -> str -> string :=
   | shown line -> match text.cut "=" line with
     | none               -> shown

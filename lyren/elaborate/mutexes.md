@@ -5,6 +5,13 @@ What the [checker](README.md) asks of `mutex a` and its guards, after
 [MEM.SHARE](../.x/tests/ownership/sharing/guards.lyr) shows the rules.
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.effect.(state)
+let env.core.mem.(mut, ref)
+let env.core.num.(u32)
+let env.core.proof.(refine)
+let env.core.result.(err, ok)
+
 let ledger :=
   refine (u32, u32) (| (free, used) -> (free + used = 8) ∧ (free < 9) ∧ (used < 9))
 
@@ -113,6 +120,12 @@ the whole error keeps the loan and follows the guard rules below. Matching
 `mutex.write` just like a guard. Only a recovery handle admits `repair`.
 
 ```lyren
+let env.core.bool.(bool, decide_bool, false)
+let env.core.effect.(state)
+let env.core.mem.(mut, ref)
+let env.core.num.(u32)
+let env.core.result.(err)
+
 let valid : u32 -> bool :=
   | n -> decide_bool (n = 8)
 

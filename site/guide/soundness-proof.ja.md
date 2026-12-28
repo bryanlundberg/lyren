@@ -7,6 +7,9 @@
 この[依存型チェッカーの例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/order_never_holds_refuted.lyr)は受理を期待しています．
 
 ```lyren
+let env.core.bool.(false, true)
+let env.core.num.(nat)
+
 let right : ∀ (n : nat) -> n < n -> true = false :=
   | n h -> elim (| (_h : n < n) -> true = false) h
 ```
@@ -22,6 +25,9 @@ let right : ∀ (n : nat) -> n < n -> true = false :=
 この[次期方言の例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md)では，ガードから得た事実を使えるのはその分岐の中だけです．
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(u8, u32)
+
 let xs : array u8 4 := [10, 20, 30, 40]
 
 let after : u32 -> u8 :=

@@ -21,6 +21,8 @@ let coin := (
 `main` の下にある `worth` の宣言を探してください．各行の矢印の右側を隠して，そこに入る数を考えます．銀貨 1 枚で銅貨 20 枚，金貨 1 枚で銀貨 20 枚と交換できるとします．すべての金額を銅貨に換算しましょう．
 
 ```lyren
+let env.core.num.(u32)
+
 let worth : coin -> u32 :=
   | copper -> 1
   | silver -> 20
@@ -34,6 +36,8 @@ let worth : coin -> u32 :=
 ここまでに写した 2 つの宣言の間に，プログラムの入り口を入れます．字下げした行を上から順に読み，最初の計算の行でいったん止めて，銀貨の分だけ先に計算してみましょう．
 
 ```lyren
+let env.core.effect.(log)
+
 let main :=
   | () ->
     let total := worth gold + worth silver * 3
@@ -51,6 +55,9 @@ let main :=
 表示の 2 行目を決める関数を末尾に書き足せば完成です．財布全体の計算に戻る前に，引数として 0，1，20 を順に渡し，どの節が選ばれるかを確かめましょう．
 
 ```lyren
+let env.core.num.(u32)
+let env.core.text.(string)
+
 let spoken : u32 -> string :=
   | 0 -> "nothing"
   | 1 -> "one"

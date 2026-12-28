@@ -15,6 +15,8 @@ that need one word. The next dialect has its [own module](../next/bits.md)
 of this name. A module imports it and writes `bits.count`.
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
 let env.std.num.bits
 
 let main : u32 -> u32 :=
@@ -86,6 +88,9 @@ held in a word. `int w` and `uint w` make a format for widths 1 through
 above them. Bind a format once, since making it doubles a weight per bit.
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let main : u32 -> u32 :=
   | _ -> (
     let byte := int 8;

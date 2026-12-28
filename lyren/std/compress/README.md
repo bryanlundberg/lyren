@@ -22,8 +22,9 @@ The limit is the most bytes that the program is ready to hold. It needs one,
 since a thousand packed bytes can stand for a million.
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.compress.deflate
-
 let env.std.io.print
 
 let tell : bytes -> u32 :=

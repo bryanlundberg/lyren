@@ -8,6 +8,9 @@ The last use of the result releases the loan. When `ref` reborrows an exclusive
 loan, writes through the parent must wait until that last use.
 
 ```lyren
+let env.core.mem.(mut)
+let env.core.num.(u32)
+
 let main :=
   | () ->
     let i := mut (u32 1)
@@ -93,6 +96,9 @@ without a copy. The places may stand in nested products, as in `(x, (p.y, z)) :=
 ## Functions in a place
 
 ```lyren full
+let env.core.mem.(mut)
+let env.core.num.(u32)
+
 let main :=
   | () -> (
     let f : u32 -> u32 := mut (| n -> n + 1);
@@ -137,6 +143,9 @@ the value has an exclusive loan of `x`, or of the field or the element that it w
 from where it is made to its last use.
 
 ```lyren full
+let env.core.mem.(mut)
+let env.core.num.(u32)
+
 let main :=
   | () -> (
     let x : u32 := mut 1;
@@ -170,6 +179,11 @@ mem.swap    : mut {r} a -> mut {s} a -> () / state r, state s
 ```
 
 ```lyren
+let env.core.effect.(state)
+let env.core.mem.(box, mem, mut)
+let env.core.num.(u32)
+let env.core.option.(none, option)
+
 let take : mut (option (box u32)) -> option (box u32) / state :=
   | slot -> mem.replace slot none
 ```

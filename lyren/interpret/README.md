@@ -1,29 +1,25 @@
 # Reference evaluator
 
-This library runs a next-dialect unit that the
-[next-dialect checker](../elaborate/) accepted and observes it from
-outside the program: each guard entry, the arm each guarded match
-selects, each resource it destroys and where. It is the evaluator that
-[pure guards](../.x/spec/06-guards.md) and the built-in interpreter of
-[checked execution](../.x/spec/30-execution.md) describe, for the
-checker's fragment. It trusts the checker's verdict, so run the checker
-first.
+This library runs a next-dialect unit that the [next-dialect checker](../elaborate/)
+accepted and observes it from outside the program: each guard entry, the arm each
+guarded match selects, each resource it destroys and where. It is the evaluator that
+[pure guards](../.x/spec/06-guards.md) and the built-in interpreter of [checked
+execution](../.x/spec/30-execution.md) describe, for the checker's fragment. It trusts
+the checker's verdict, so run the checker first.
 
-Like the checker, the evaluator loads the tree image that the parse
-filter wrote. It is two filters, each one C0 unit, so that running a
-unit and reporting what it did each have room within C0's limits: the
-run filter `interpret` runs the unit and writes what it observed as a
-trace, and the observer filter `observe` prints that trace in one line.
+Like the checker, the evaluator loads the tree image that the parse filter wrote. It is
+two filters, each one C0 unit, so that running a unit and reporting what it did each
+have room within C0's limits: the run filter `interpret` runs the unit and writes what
+it observed as a trace, and the observer filter `observe` prints that trace in one line.
 The lists [run.files](run.files) and [observe.files](observe.files) name their files.
-For either, concatenate `lyren/syntax/arena.lyr`, then `tree.lyr`,
-`words.lyr` and `print.lyr` from [lyren/elaborate](../elaborate/), then
-[arena.lyr](arena.lyr), which holds the registers, tables, limits,
-outcomes, events and value records that both filters read, and
-[numbers.lyr](numbers.lyr), which reads the words of an integer and names
-the scalars, and [trace.lyr](trace.lyr), which lays out what the run leaves for the
-observer, with one LF between files. [memory.lyr](memory.lyr) stands before all
-of them and asks for the memory that either filter needs. For the run filter, then
-join these files in this order.
+For either, concatenate `lyren/syntax/arena.lyr`, then `tree.lyr`, `words.lyr` and
+`print.lyr` from [lyren/elaborate](../elaborate/), then [arena.lyr](arena.lyr), which
+holds the registers, tables, limits, outcomes, events and value records that both
+filters read, and [numbers.lyr](numbers.lyr), which reads the words of an integer and
+names the scalars, and [trace.lyr](trace.lyr), which lays out what the run leaves for
+the observer, with one LF between files. [memory.lyr](memory.lyr) stands before all of
+them and asks for the memory that either filter needs. For the run filter, then join
+these files in this order.
 
 1. [values.lyr](values.lyr) makes values, resources, captures and texts
    with the values of their holes, and wraps integers.
@@ -38,13 +34,11 @@ join these files in this order.
    of a whole value found, see [What a run keeps](#what-a-run-keeps).
 4. [frames.lyr](frames.lyr) runs a body in the frame of its call, and a
    [call in last position](calls.md#calls-in-last-position) in the same frame.
-5. [guards.lyr](guards.lyr) runs matches and their guards, selects the
-   clause that an argument takes, through the guards of its group, and
-   reads the width that a written type names.
-   [lent_patterns.lyr](lent_patterns.lyr) lends the parts that a pattern
-   names with a type `mut t`. An input that is a name alone
-   and a clause without a result have the types that the parse filter took
-   from the signature.
+5. [guards.lyr](guards.lyr) runs matches and their guards, selects the clause that an
+   argument takes, through the guards of its group, and reads the width that a written
+   type names. [lent_patterns.lyr](lent_patterns.lyr) lends the parts that a pattern
+   names with a type `mut t`. An input that is a name alone and a clause without a
+   result have the types that the parse filter took from the signature.
 6. [numerals.lyr](numerals.lyr) tests a numeral pattern against a number and
    reads the integer scalar that a name spells.
 7. [floats.lyr](floats.lyr) gives a numeral the scalar that a written type
@@ -276,26 +270,21 @@ their places, and where that is unsupported are on
 
 ## Construction
 
-A nominal value is a new resource that holds its representation. A plain
-`new u32` takes the representation as given, a number in its written width.
-With constructor clauses, as in `new u8 with | () -> 3 | (n : u8) -> n`, the
-argument selects the clause as it selects a candidate of an overload set, see
-[Calls](calls.md):
-`()` takes unit, `u8` and `u32` take a number, an `option` input takes
-`none` and `some`, and a nominal input the value of its declaration.
-That clause runs in a frame of the nominal declaration, which owns the
-argument, and its body gives the representation. `main` reports such a
-value with its declaration and representation, as `value retry_count
-3`. The scalar constructors `u32` and `u8` give their argument, which
-then carries its width.
+A nominal value is a new resource that holds its representation. A plain `new u32` takes
+the representation as given, a number in its written width. With constructor clauses, as
+in `new u8 with | () -> 3 | (n : u8) -> n`, the argument selects the clause as it
+selects a candidate of an overload set, see [Calls](calls.md): `()` takes unit, `u8` and
+`u32` take a number, an `option` input takes `none` and `some`, and a nominal input the
+value of its declaration. That clause runs in a frame of the nominal declaration, which
+owns the argument, and its body gives the representation. `main` reports such a value
+with its declaration and representation, as `value retry_count 3`. The scalar
+constructors `u32` and `u8` give their argument, which then carries its width.
 
-The checker selects a clause by the argument's type, which this
-evaluator does not keep. When a number fits two heads, as a numeral
-without a constructor fits both a u8 and a u32 input, the call is
-unsupported rather than guessed.
-Constructor clauses of one head are a group too, whose guards run in
-the nominal declaration's frame, as in `new u32 with | (n : u32) when
-big n -> 3 | (m : u32) -> m`.
+The checker selects a clause by the argument's type, which this evaluator does not keep.
+When a number fits two heads, as a numeral without a constructor fits both a u8 and a
+u32 input, the call is unsupported rather than guessed. Constructor clauses of one head
+are a group too, whose guards run in the nominal declaration's frame, as in `new u32
+with | (n : u32) when big n -> 3 | (m : u32) -> m`.
 
 A `default ()` call that the checker resolved constructs its target
 exactly as applying that type to `()` does, through the same unit entry
@@ -303,17 +292,15 @@ and with no dictionary in between, so `default ()` at `retry_count`
 reports `value retry_count 3` like `retry_count ()`. Without its
 resolution the name `default` has no value and the run is unsupported.
 
-A record runs its construction in two passes. The explicit fields are
-evaluated once, in source order, in the caller's scope. Then each field
-in declaration order either keeps its explicit value or runs its
-initializer, in a frame of the record's declaration that sees only the
-fields bound before it, so an overridden initializer never runs. The
-record holds the field values. It owns something while a field does, so a
-write can begin or end that, also through a loan. For a record with a
-[local destructor](../elaborate/declarations.md#destructors), the parse filter
-supplies the call that consumes it. Its remaining fields drop from the last
-one declared to the first, as
-[partial moves and destruction](../.x/spec/26-destruction.md#exit-paths)
+A record runs its construction in two passes. The explicit fields are evaluated once, in
+source order, in the caller's scope. Then each field in declaration order either keeps
+its explicit value or runs its initializer, in a frame of the record's declaration that
+sees only the fields bound before it, so an overridden initializer never runs. The
+record holds the field values. It owns something while a field does, so a write can
+begin or end that, also through a loan. For a record with a [local
+destructor](../elaborate/declarations.md#destructors), the parse filter supplies the
+call that consumes it. Its remaining fields drop from the last one declared to the
+first, as [partial moves and destruction](../.x/spec/26-destruction.md#exit-paths)
 orders them, so a field that owns fields drops them the same way.
 
 For a [counted payload](../elaborate/sharing.md#payload-destruction),
@@ -333,28 +320,25 @@ as written, as in `value some -1`. A payload that is itself `some`, a nominal va
 `bytes` takes parentheses, as in `value some (some 255)`. Any other value, such as a
 function or a cell, prints as `value other`.
 
-A field holds the number its initializer or argument gave with the width
-its declaration writes, as the checker typed it there, so
-`size (width := 512,)` holds a `u32` 512 for `width : u32`. A later
-initializer reads that width too, so `height : u32 := width + 1` adds as
-a `u32`. `p.name` reads the field `name` of the record that `p` holds, as
-[field projection](../.x/spec/26-destruction.md#field-projection-functions)
-does. A receiver that is a place, a name in parentheses too, or a path of
-projections from one, as `f.inner` in `f.inner.width`, stays where it is,
-lent for the read, and each field of the path is read in place. Any other
-receiver is a temporary, which the running frame drops once its field is
-read, so `(size (width := 7,)).width + 1` gives 8, or which ends with the
-[call that borrows the field](ownership.md#parts-of-temporaries). A field of a
-place that an argument lends to a `ref` or `mut` input is lent in place, so `peek s.h` for `h : handle` gives `peek` a
-view of the handle that `s` keeps, and the frame that owns `s` drops the
-record and then the handle, as INF.PROJ.027 runs. Any other field read
-must copy: one that holds a resource, read by value or from a temporary,
-needs a place inside the record, so such a run is unsupported 1. So
-`| (f : frame) -> f.inner.width`, for a `frame` whose `inner` is a
-`size (width := 512,)`, gives 512 with request `D` as `drops - value 512`:
-both records copy, so the run destroys neither. And a rule renders its
-fields through the holes of a text, as RUN.UNIT.014 gives
-`"title: Reading\nlimit: 3"`.
+A field holds the number its initializer or argument gave with the width its declaration
+writes, as the checker typed it there, so `size (width := 512,)` holds a `u32` 512 for
+`width : u32`. A later initializer reads that width too, so `height : u32 := width + 1`
+adds as a `u32`. `p.name` reads the field `name` of the record that `p` holds, as [field
+projection](../.x/spec/26-destruction.md#field-projection-functions) does. A receiver
+that is a place, a name in parentheses too, or a path of projections from one, as
+`f.inner` in `f.inner.width`, stays where it is, lent for the read, and each field of
+the path is read in place. Any other receiver is a temporary, which the running frame
+drops once its field is read, so `(size (width := 7,)).width + 1` gives 8, or which ends
+with the [call that borrows the field](ownership.md#parts-of-temporaries). A field of a
+place that an argument lends to a `ref` or `mut` input is lent in place, so `peek s.h`
+for `h : handle` gives `peek` a view of the handle that `s` keeps, and the frame that
+owns `s` drops the record and then the handle, as INF.PROJ.027 runs. Any other field
+read must copy: one that holds a resource, read by value or from a temporary, needs a
+place inside the record, so such a run is unsupported 1. So `| (f : frame) ->
+f.inner.width`, for a `frame` whose `inner` is a `size (width := 512,)`, gives 512 with
+request `D` as `drops - value 512`: both records copy, so the run destroys neither. And
+a rule renders its fields through the holes of a text, as RUN.UNIT.014 gives `"title:
+Reading\nlimit: 3"`.
 
 ## Failure
 
@@ -437,6 +421,9 @@ the scopes, and EFF.FAIL.264 and 265 take tuples.
 both.
 
 ```lyren full
+let env.core.effect.(attempt, fail, log)
+let env.core.num.(u32)
+
 let handle := new u32
 
 let reason := new u32
@@ -478,13 +465,11 @@ source offset, as in `invalid 2@318`.
 | `unsupported` | 1 an expression, 2 a call, also of a function whose body is [foreign](../elaborate/bindings.md#foreign-functions), 3 a loan that another value would keep, 4 no `main` of unit or a foreign one, 5 a capture or a supplied argument that owns a resource or holds a future, 6 an [operation of the host](record.md) that no recorded run answers, 7 a value that `debug` has no text for |
 | `limit` | 1 declarations, 2 bindings, 3 events, 4 resources, 5 values, 6 steps, 7 depth |
 
-An invalid outcome means the checker accepted a unit it should have
-rejected. A missing feature and an exhausted limit never count as a
-completed run or a failure. An outcome or a failure of a
-[value at build time](stages.md) has the word `comptime` before
-it. Once a run raised a failure or ended, a
-missing feature that only reflects the value it did not give is no new
-outcome.
+An invalid outcome means the checker accepted a unit it should have rejected. A missing
+feature and an exhausted limit never count as a completed run or a failure. An outcome
+or a failure of a [value at build time](stages.md) has the word `comptime` before it.
+Once a run raised a failure or ended, a missing feature that only reflects the value it
+did not give is no new outcome.
 
 ## Reports for lyr
 
@@ -522,21 +507,19 @@ decides the exit status.
 | resolutions | 256 resolved `default` calls, read before the run |
 
 Both filters have 15 MiB of memory, and the arena takes 14,333,984 bytes beside the
-syntax arena. Its tables start as zeros and the values lie at the end, so a run
-touches only the memory that it uses: a small unit takes 3.6 MiB and as long as it
-took with an arena of 0.7 MB. Three words for each node of the tree, the type that
-the checker gave a numeral and the two of [facts.lyr](facts.lyr), have no use in the
-observer. Behind the arena the run filter alone has 299,016 bytes more, for the bodies
-that began and [what it keeps](#what-a-run-keeps). About 4 KiB are left. A value is never
-freed during a run. Unit, the Booleans, none and each prelude word have
-one shared value, and a function, a constructor or a top-level value is
-made at its first use and shared by every later one, so a call or a
-discarded result takes no record and reading a top-level value never
-runs its initializer again.
-Each capture takes a value record, so making a clause value in a frame
-of n named bindings takes n records. A number that needs more than two
-words takes a record more for each four of them, so 2^65535 - 1 takes 513,
-see [Wide numbers](operators.md#wide-numbers).
+syntax arena. Its tables start as zeros and the values lie at the end, so a run touches
+only the memory that it uses: a small unit takes 3.6 MiB and as long as it took with an
+arena of 0.7 MB. Three words for each node of the tree, the type that the checker gave a
+numeral and the two of [facts.lyr](facts.lyr), have no use in the observer. Behind the
+arena the run filter alone has 299,016 bytes more, for the bodies that began and [what
+it keeps](#what-a-run-keeps). About 4 KiB are left. A value is never freed during a run.
+Unit, the Booleans, none and each prelude word have one shared value, and a function, a
+constructor or a top-level value is made at its first use and shared by every later one,
+so a call or a discarded result takes no record and reading a top-level value never runs
+its initializer again. Each capture takes a value record, so making a clause value in a
+frame of n named bindings takes n records. A number that needs more than two words takes
+a record more for each four of them, so 2^65535 - 1 takes 513, see [Wide
+numbers](operators.md#wide-numbers).
 
 A name lookup compares only the declarations whose names hash to the
 same bucket, as the checker's lookups do, and only when the run meets the name

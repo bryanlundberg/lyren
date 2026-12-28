@@ -11,8 +11,10 @@ HTTP have [a package of their own](http/README.md).
 This program lets the clients of a local network in:
 
 ```lyren
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.io.print
-
 let env.std.net.address
 let env.std.net.block
 
@@ -70,8 +72,9 @@ a link leads to, all by RFC 3986. [query.lyr](query.lyr) has the names and value
 that forms and queries hold. This program follows the links on a page:
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.io.print
-
 let env.std.net.query
 let env.std.net.url
 

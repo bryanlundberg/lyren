@@ -219,6 +219,9 @@ functions ran.
 No function joins two options, since a match reads both:
 
 ```lyren
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+
 let sum : option u32 -> option u32 -> option u32 :=
   | x y -> match (x, y) with
     | (some a, some b) -> some (a + b)
@@ -435,6 +438,9 @@ them hides what it computes. `env.std.num.arithmetic` has `plus`, `less` and `ti
 a `u32` that fail with an `overflow` instead:
 
 ```lyren
+let env.core.effect.(fail)
+let env.core.num.(u32)
+
 let bitmap : u32 -> u32 -> u32 / fail overflow :=
   | width height ->
     width

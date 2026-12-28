@@ -7,6 +7,10 @@ Divide an unsigned integer into four equal parts. If a division would leave a re
 Start at the bottom of [failures.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/failures.lyr). Copy the smallest operation first. Try 6 and 3 by writing their binary digits side by side.
 
 ```lyren
+let env.core.effect.(fail)
+let env.core.num.(u32)
+let env.core.text.(string)
+
 let halve : u32 -> u32 / fail string :=
   | n -> match n & 1 with
     | 0 -> n >> 1
@@ -22,6 +26,10 @@ Shifting 3 directly would give 1 and lose the remainder. Testing the bit before 
 Place this definition above `halve`. Read the part after the slash in both signatures. Each function can give a `u32` on success or fail with a `string`.
 
 ```lyren
+let env.core.effect.(fail)
+let env.core.num.(u32)
+let env.core.text.(string)
+
 let quarter : u32 -> u32 / fail string :=
   | n -> halve (halve n)
 ```
@@ -35,6 +43,8 @@ With 6, the first call gives 3. The outer call then fails on 3. With 5, the inne
 Put the entry point at the top. Locate the closing parenthesis paired with the one immediately before each `quarter`. That entire calculation runs inside `with attempt`.
 
 ```lyren
+let env.core.effect.(attempt, log)
+
 let main :=
   | () ->
     log (told (with attempt (quarter 12)))
@@ -50,6 +60,10 @@ Try enclosing only the inner `halve` in an attempt on paper. Its output would be
 Insert the missing definition of `told` between `main` and `quarter`. Follow the two values through its clauses.
 
 ```lyren
+let env.core.num.(u32)
+let env.core.result.(err, ok, result)
+let env.core.text.(string)
+
 let told : result u32 string -> string :=
   | ok n      -> "a quarter is ${n}"
   | err cause -> cause

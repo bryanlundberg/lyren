@@ -54,6 +54,8 @@ A scan takes its start last and answers with the index where it stops, so a
 pipe goes over the parts of a line. A run that nothing stops ends with the text.
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.text.scan
 
 // The end of the value in a line such as key = 12.
@@ -80,8 +82,9 @@ reads the text once.
 index after it. A pipe carries the index from one part to the next.
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.num.digits
-
 let env.std.text.copy
 
 let assignment : bytes -> u32 -> u32 :=
@@ -101,10 +104,9 @@ them share the type of [text.maybe](maybe.lyr). A program that has a text for th
 second case says so with `or_value`:
 
 ```lyren
+let env.core.num.(u32)
 let env.std.io.print
-
 let env.std.net.query
-
 let env.std.text.maybe
 
 let main : u32 -> u32 :=
@@ -138,8 +140,9 @@ These functions answer like that:
 for names. This program prints the names that one of them stands for:
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.io.print
-
 let env.std.text.pattern
 
 let sources := ["fmt.lyr", "README.md", "tests/a.lyr", "tests/old/b.lyr"]
@@ -204,8 +207,8 @@ alternatives `{a,b}` of a shell are two patterns here.
 each other:
 
 ```lyren
+let env.core.num.(u32)
 let env.std.io.print
-
 let env.std.text.table
 
 let stock := [
@@ -258,6 +261,7 @@ needs a larger `env.memory`.
 texts, and never more of them than necessary:
 
 ```lyren
+let env.core.num.(u32)
 let env.std.io.print
 let env.std.num.digits
 let env.std.text.diff
@@ -317,8 +321,9 @@ program has fuel for about 1,200 such changes, and in 15 MiB for about 4,500.
 [template.lyr](template.lyr) fills the holes of a text. This program writes a bill:
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.io.print
-
 let env.std.text.copy
 let env.std.text.template
 

@@ -48,6 +48,9 @@ let grid : square := ((1, 2), (3, 4))
 [ranks.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/ranks.lyr) では呼び出し側が選択関数を渡し，受け取った側がどの型に適用するかを決めます．
 
 ```lyren
+let env.core.bool.(bool)
+let env.core.num.(u32)
+
 let choice : type 1 := ∀ (a : type 0) -> a -> a -> a
 
 let pick : choice -> (u32, bool) -> (u32, bool) -> (u32, bool) :=

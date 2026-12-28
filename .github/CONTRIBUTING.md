@@ -239,6 +239,8 @@ bindings that merely pass a result along.
   each input, and its clauses name the inputs without types:
 
   ```lyren full
+  let env.core.num.(u32)
+
   let clamp : u32 -> u32 -> u32 -> u32 :=
     | low high n when n    < low -> low
     | low high n when high < n   -> high
@@ -248,6 +250,8 @@ bindings that merely pass a result along.
   A type names an input only if a later part speaks of it, as in a theorem:
 
   ```lyren
+  let env.core.num.(nat)
+
   let singleton : ∀ (n : nat) (p : (m : nat, n = m)) -> n = p.0 :=
     | n p -> p.1
   ```

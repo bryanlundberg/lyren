@@ -6,6 +6,10 @@ rules](rules.md). [vectors.lyr](vectors.lyr) checks the part of
 page names, and the [evaluator](../interpret/storage.md#vectors) runs it.
 
 ```lyren
+let env.core.array.(vector)
+let env.core.mem.(arena, mut)
+let env.core.num.(u8)
+
 let r := arena 9
 
 let main :=
@@ -139,6 +143,11 @@ let main :=
 ## Proofs about a length
 
 ```lyren
+let env.core.array.(vector)
+let env.core.effect.(diverge, state)
+let env.core.mem.(mut)
+let env.core.num.(u32)
+
 let double : mut (vector u32) -> u32 -> () / state, diverge :=
   | xs i when i < vector.len xs -> (
     xs[i] := xs[i] * 2;

@@ -5,6 +5,11 @@ value may follow another one in the same place. So the type of a place can be a 
 machine, and the checker refuses a write that takes a step the machine does not have:
 
 ```lyren
+let env.core.effect.(state)
+let env.core.mem.(mut)
+let env.core.num.(u32)
+let env.core.proof.(refine)
+
 let phase   := refine u32 (| s -> s < 4) (| old new -> (new = old) ∨ (new = old + 1))
 
 let machine := (now : phase, count : u32)
@@ -31,6 +36,12 @@ The states can be the constructors of a sum, if none has a payload and the sum h
 parameter:
 
 ```lyren
+let env.core.bool.(true)
+let env.core.effect.(state)
+let env.core.mem.(mut)
+let env.core.num.(u32)
+let env.core.proof.(refine)
+
 let phase := (
   | idle
   | running
@@ -67,6 +78,12 @@ A constructor may have an integer as its payload, or a product of integers witho
 Then a condition is written in clauses, as a table of the steps:
 
 ```lyren
+let env.core.bool.(false, true)
+let env.core.effect.(state)
+let env.core.mem.(mut)
+let env.core.num.(u32)
+let env.core.proof.(refine)
+
 let job := (
   | idle
   | running u32
@@ -109,6 +126,9 @@ A state that one owner hands on fits a type for each state. `linear` makes sure 
 value is used once and that the last state is reached:
 
 ```lyren
+let env.core.mem.(linear)
+let env.core.num.(u32)
+
 let opened := new u32
 
 let closed := new u32
@@ -149,6 +169,9 @@ written lately. A read is an operand, the subject of a `match` or the value of a
 two fields of a record can take their steps in one arm:
 
 ```lyren
+let env.core.effect.(state)
+let env.core.mem.(mut)
+
 let pair := (left : run, right : run)
 
 let start : mut pair -> () / state :=
@@ -181,6 +204,9 @@ what is known of every other local, since two names may stand for one place. But
 both of them on:
 
 ```lyren
+let env.core.effect.(state)
+let env.core.mem.(mut)
+
 let both : mut run -> mut run -> () / state :=
   | a b -> match a with
     | idle -> (match b with
@@ -208,6 +234,11 @@ An input or a local that holds a value itself, and no loan, never changes. So wh
 says about it holds at each later use in the arm:
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.mem.(ref)
+let env.core.result.(err, ok)
+let env.core.sync.(acq_rel, atomic, relaxed)
+
 let start : ref (atomic run) -> run -> bool / sync :=
   | c old -> match old with
     | idle -> (
@@ -221,8 +252,12 @@ let start : ref (atomic run) -> run -> bool / sync :=
 A local that gets a new record starts with what stands there, so this needs no read:
 
 ```lyren
-let m := mut (machine (now := 0, count := 1));
-m.now := 1;
+let env.core.mem.(mut)
+
+let begin :=
+  | () ->
+    let m := mut (machine (now := 0, count := 1))
+    m.now := 1
 ```
 
 It holds for each field with such a type where a numeral, a state or a constant stands, see

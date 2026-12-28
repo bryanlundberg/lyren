@@ -39,6 +39,8 @@ S0 has no generic callback entry here.
   Its creator names its identity and the address of its first byte.
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
 let env.std.ptr.origin.(address, with_address, derived, derive_refused)
 let env.std.ptr.pool
 

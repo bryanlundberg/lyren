@@ -7,6 +7,10 @@ When can a caller reuse a value, and when can its storage disappear? In the full
 A record copies if all its fields copy. In [owners.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/owners.lyr), the page count is a `u32`, but the title is a `string` that owns its text. Passing the whole book by value moves it. The parameter type tells you what happens even when the function reads only one field.
 
 ```lyren
+let env.core.mem.(ref)
+let env.core.num.(u32)
+let env.core.text.(str, string)
+
 let title : ref book -> str :=
   | b -> string.view b.title
 
@@ -39,6 +43,9 @@ In [frames.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/
 [arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arenas.lyr) selects a provider for two allocations. The capacity counts slots. A box owns its payload and uses one slot.
 
 ```lyren
+let env.core.mem.(alloc, arena, box)
+let env.core.num.(u32)
+
 let main :=
   | () ->
     let scratch := arena 4

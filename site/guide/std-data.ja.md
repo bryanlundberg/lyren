@@ -26,6 +26,8 @@ train, bus   340
 [expenses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/expenses.lyr) の入力を見てみましょう．バックスラッシュは Lyren の文字列リテラルに引用符を書くためのものです．CSV を読む時点では `train, bus` の両側に二重引用符が一つずつあります．
 
 ```lyren
+let env.std.text.copy
+
 let spent := copy.concat [
   "date,for,yen\n",
   "2026-12-01,tea,1200\n",
@@ -43,6 +45,11 @@ let spent := copy.concat [
 処理の入り口で，形式に誤りがある場合，行が一つもない場合，先頭行がある場合に分けます．先頭行を列名として使うのは，このプログラムが決めた約束です．
 
 ```lyren
+let env.core.num.(u32)
+let env.std.encoding.csv
+let env.std.io.print
+let env.std.text.table
+
 let main : u32 -> u32 :=
   | _ -> match csv.parse csv.comma spent with
     | csv.wrong (flaw := why, ..) -> csv.explain why |> print.line
@@ -62,6 +69,10 @@ let main : u32 -> u32 :=
 集計に使うセルは名前で探します．次の関数のパイプを左から右へ追ってみてください．
 
 ```lyren
+let env.s0.mem.(bytes)
+let env.std.encoding.csv
+let env.std.text.maybe
+
 let cell : bytes -> [bytes] -> [bytes] -> bytes :=
   | name names cells -> csv.under name names cells |> maybe.or_value ""
 ```
@@ -81,9 +92,17 @@ let cell : bytes -> [bytes] -> [bytes] -> bytes :=
 [notes.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/notes.lyr) の入力は 1 行に一つの JSON オブジェクトです．個数が先に書かれた行でも，`name`，`cups` の順で値を取り出します．先頭に見出しを加えたら，同じ行の並びを二つの関数に渡します．
 
 ```lyren
-      let all := [["name", "cups"], ..rows doc start end]
-      let _   := table.markdown [table.left, table.right] all |> print.text
-      csv.encode csv.comma all |> show
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.std.encoding.csv
+let env.std.io.print
+let env.std.text.table
+
+let show_both : [[bytes]] -> u32 :=
+  | rows ->
+    let all := [["name", "cups"], ..rows]
+    let _   := table.markdown [table.left, table.right] all |> print.text
+    csv.encode csv.comma all |> print.text
 ```
 
 Markdown では先頭行が見出しになります．セル内の縦棒はエスケープされ，改行は `<br>` に変わります．CSV では，もう一度読み込んだときにセルの中身を復元できる形で書き出します．二つ目のプログラムの出力の末尾を見てください．

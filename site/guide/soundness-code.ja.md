@@ -36,6 +36,12 @@ let _ := bump xs 1000;
 [proved_index_then_cut](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/code/proved_index_then_cut.lyr) ではベクタの要素は 1 と 2，添字は 1 です．1 は長さの 2 より小さいので最初の枝に入ります．
 
 ```lyren
+let env.core.array.(vector)
+let env.core.effect.(fail, state)
+let env.core.failure.(bounds)
+let env.core.mem.(mut)
+let env.core.num.(u32)
+
 let f : mut (vector u32) -> u32 -> u32 / state, fail bounds :=
   | xs i when i < vector.len xs -> (
     let _ := cut xs;

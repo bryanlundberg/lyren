@@ -5,6 +5,9 @@ a result or an array, and how it calls one from there. [Function
 values](lowering.md) that a function only takes or gives need none of this.
 
 ```lyren full
+let env.core.num.(u32)
+let env.core.text.(string)
+
 let pass := (
   name : string,
   run  : u32 -> u32
@@ -84,6 +87,9 @@ in places of one arrow are such a choice.
 ## Arms that give different functions
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+
 let pick : bool -> u32 -> u32 :=
   | b -> match b with
     | true  -> inc
@@ -121,12 +127,20 @@ A function that holds another place stays unsupported on purpose. A place is a r
 one size, so `g` in
 
 ```lyren
-let f := some (| (n : u32) -> n + 1);
-let g := some (
-  | (n : u32) -> match f with
-    | some h -> h n * 2
-    | none   -> 0
-)
+let env.core.num.(u32)
+let env.core.option.(none, some)
+
+let main :=
+  | () ->
+    let f := some (| (n : u32) -> n + 1)
+    let g := some (
+      | (n : u32) -> match f with
+        | some h -> h n * 2
+        | none   -> 0
+    )
+    match g with
+      | some h -> h 4
+      | none   -> 0
 ```
 
 would be a row that contains another of its own size, and a loop could nest them without
@@ -146,8 +160,10 @@ tuple and a record hold no other owner here either.
 ### From the build
 
 ```lyren
-let add : u32 -> (u32 :=
-  | a -> u32) -> (| (b : u32) : u32 -> a + b)
+let env.core.num.(u32)
+
+let add : u32 -> u32 -> u32 :=
+  | a -> (| b -> a + b)
 
 let three := comptime (add 3)
 
@@ -175,6 +191,9 @@ there as many again, so a local literal of a table is short. A [constant
 table](arrays.md#constant-tables) that the unit declares takes no names:
 
 ```lyren full
+let env.core.array.(array)
+let env.core.num.(u32)
+
 let passes : array pass 2 := [
   pass (name := "inc", run := inc),
   pass (

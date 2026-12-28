@@ -12,9 +12,9 @@ complete and open no connection.
 | [encoding.mime.multipart](multipart.lyr) | [Several parts](#several-parts) in one text: `parse`, `encode`, `packed`, `content` |
 
 ```lyren
+let env.core.num.(u32)
 let env.std.encoding.mime.media
 let env.std.encoding.mime.multipart
-
 let env.std.io.print
 
 let note  := [("Content-Type", "text/plain; charset=utf-8")]

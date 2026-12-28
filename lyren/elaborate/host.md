@@ -4,6 +4,12 @@ What the [checker](README.md) makes of a declaration that has a type and no valu
 as [chapter 28](../.x/spec/28-computation.md#operations) describes it.
 
 ```lyren
+let env.core.mem.(ref)
+let env.core.num.(u32)
+let env.core.result.(result)
+let env.core.text.(string)
+let env.std.fs
+
 let take_text : ref string -> result string u32 / fs.read
 
 let load : ref string -> result string u32 / fs.read :=

@@ -49,6 +49,8 @@ hyperfine --warmup 3 --runs 20 -N \
 The five lines are these. Save them outside the workspace:
 
 ```lyren
+let env.core.num.(u32)
+
 let f : u32 -> u32 :=
   | x -> x + 1
 

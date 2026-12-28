@@ -78,14 +78,20 @@ A world is an array of its bodies and an array of its pairs, both of zeros.
 [flat_scene.lyr](flat_scene.lyr) and [solid_scene.lyr](solid_scene.lyr) build
 larger ones.
 
-```lyr
-let w := mut (stack.array u32 flat_words);
-let c := mut (stack.array u32 pair_words);
-flat_world.start w 0.0 (-10.0) 0.016666668 true;
-let floor := flat_world.add w 0.0 (-1.0) 0.0 50.0 1.0 0.0 0.0;
-let ball := flat_world.add w 0.0 5.0 0.0 0.0 0.0 0.5 1.0;
-flat_world.set_material w ball 0.6 0.8;
-flat_step.steps w c 60
+```lyren full
+let env.core.bool.(true)
+let env.core.mem.(mut, stack)
+let env.core.num.(u32)
+
+let fall :=
+  | () ->
+    let w := mut (stack.array u32 flat_words)
+    let c := mut (stack.array u32 pair_words)
+    flat_world.start w 0.0 (-10.0) 0.016666668 true
+    let floor := flat_world.add w 0.0 (-1.0) 0.0 50.0 1.0 0.0 0.0
+    let ball  := flat_world.add w 0.0 5.0 0.0 0.0 0.0 0.5 1.0
+    flat_world.set_material w ball 0.6 0.8
+    flat_step.steps w c 60
 ```
 
 A shape in the plane is a box with rounded corners. Without a size of its own

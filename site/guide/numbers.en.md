@@ -23,6 +23,11 @@ For the same byte inputs 255 and 1, `checked.add` gives `none`, `overflowing.add
 ## Bit operations and shift counts {#shifts}
 
 ```lyren
+let env.core.array.(slice)
+let env.core.mem.(ref)
+let env.core.num.(u8, u16)
+let env.core.option.(none, option, some)
+
 let length : ref (slice u8) -> option u16 :=
   | xs when 2 ≤ slice.len xs -> some ((u16 xs[0] << 8) | u16 xs[1])
   | _                        -> none

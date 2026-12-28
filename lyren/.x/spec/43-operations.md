@@ -79,26 +79,24 @@ cannot secretly provide an extra operation inside that body.
 
 #### Implementing a source
 
-`derive advance` packages an owned state S and a function from S to
-`step S A` with its latent effects. Use the existing `done`, `skip s`
-and `emit (a, s)` constructors. The input of `from` supplies the initial
-state. Derive map, filter, take and folds from advance alone when their
-usage and cleanup obligations hold. For a reusable buffer, `derive_lending`
-takes a producer checked with a fresh step lifetime for each advance.
-Its success continuation receives the view and exclusive permission to
-resume **after** that lifetime ends. An implementation must keep the
-backing state stable during the loan. Do not move a referenced buffer
-into the successor. The continuation can be inlined.
+`derive advance` packages an owned state S and a function from S to `step S A` with its
+latent effects. Use the existing `done`, `skip s` and `emit (a, s)` constructors. The
+input of `from` supplies the initial state. Derive map, filter, take and folds from
+advance alone when their usage and cleanup obligations hold. For a reusable buffer,
+`derive_lending` takes a producer checked with a fresh step lifetime for each advance.
+Its success continuation receives the view and exclusive permission to resume **after**
+that lifetime ends. An implementation must keep the backing state stable during the
+loan. Do not move a referenced buffer into the successor. The continuation can be
+inlined.
 
-More generally the item is a family A indexed by the fresh step lifetime.
-A constant family gives ordinary iteration, including references into
-independently borrowed storage. A mutable view requires an exclusive loan
-and an independent proof of disjointness for any simultaneous views.
-An issued step packages the item and suspended successor together.
-The successor cannot be advanced, moved out or destroyed through another
-path while a dependent view is live. Discarding a step releases the item
-before closing its successor. Closing consumes the remaining state once.
-No extra allocation, reference count or dynamic loan flag is required.
+More generally the item is a family A indexed by the fresh step lifetime. A constant
+family gives ordinary iteration, including references into independently borrowed
+storage. A mutable view requires an exclusive loan and an independent proof of
+disjointness for any simultaneous views. An issued step packages the item and suspended
+successor together. The successor cannot be advanced, moved out or destroyed through
+another path while a dependent view is live. Discarding a step releases the item before
+closing its successor. Closing consumes the remaining state once. No extra allocation,
+reference count or dynamic loan flag is required.
 
 #### Retaining an item
 
@@ -111,35 +109,30 @@ its type, captures and cleanup have no such dependency.
   identity over a loan keeps the loan. Copying a field can detach it.
   Never synthesize a clone. Filter borrows for the predicate and forwards
   the original item on success. Rejection discharges it before the next pull.
-- Take and enumerate retain the input restriction. Zip ties a pair to
-  both steps and holds the left loan over right skips or suspension.
-  Reject an overlapping pull. Chain checks both sources against the same
-  output contract.
-- Fold must return an accumulator independent of the current step. A
-  short-circuit predicate may inspect a loan. Find cannot return a
-  reference to a cursor it closes. Collect, buffering, sending and
-  returning a residual cursor require the same escape check. References
-  into an external slice may survive if that slice's loan does.
-- A disjoint mutable slice iterator may yield independently retained
-  references. A sliding mutable window with overlap must lend each window
-  only until its next advance. Equal element types do not imply equal
-  retention rights.
+- Take and enumerate retain the input restriction. Zip ties a pair to both steps and
+  holds the left loan over right skips or suspension. Reject an overlapping pull. Chain
+  checks both sources against the same output contract.
+- Fold must return an accumulator independent of the current step. A short-circuit
+  predicate may inspect a loan. Find cannot return a reference to a cursor it closes.
+  Collect, buffering, sending and returning a residual cursor require the same escape
+  check. References into an external slice may survive if that slice's loan does.
+- A disjoint mutable slice iterator may yield independently retained references. A
+  sliding mutable window with overlap must lend each window only until its next advance.
+  Equal element types do not imply equal retention rights.
 
 #### Suspension and cancellation
 
-An advance with the async effect can suspend in the current computation.
-Use `future` to defer the terminal and postfix `.await` to drive it.
-A map callback returning a future produces a future **as data**. Await
-in the callback to sequence the work. Neither the source nor a collection
-of futures becomes awaitable by derivation.
+An advance with the async effect can suspend in the current computation. Use `future` to
+defer the terminal and postfix `.await` to drive it. A map callback returning a future
+produces a future **as data**. Await in the callback to sequence the work. Neither the
+source nor a collection of futures becomes awaitable by derivation.
 
-At most one advance per cursor is outstanding. Pending preserves the
-same suspended operation, registered wake and remaining extent. Repoll
-that operation without replaying its prefix. Skip completes an advance.
-It cannot stand for pending. A step loan crossing suspension obeys
-[frame and migration checks](28-computation.md). A consumer may await
-while holding a view only when the lender remains stable and inaccessible
-for conflicting uses. No background prefetch.
+At most one advance per cursor is outstanding. Pending preserves the same suspended
+operation, registered wake and remaining extent. Repoll that operation without replaying
+its prefix. Skip completes an advance. It cannot stand for pending. A step loan crossing
+suspension obeys [frame and migration checks](28-computation.md). A consumer may await
+while holding a view only when the lender remains stable and inaccessible for
+conflicting uses. No background prefetch.
 
 On cancellation stop demand, cancel and join outstanding work, unwind
 consumers before their lenders and finish mandatory close. Never free a
@@ -162,61 +155,55 @@ remaining emissions the following rules apply on normal exhaustion.
 | chain | n + m |
 | filter | between zero and n, exact zero for n zero |
 
-A checked cardinality proof can refine the interval. A size hint cannot.
-Neither an upper bound nor a finite exact count proves termination,
-absence of skips or permission to duplicate a callback. Use an upper
-bound on actual calls for [one-shot captures](21-resources.md). In
-particular `filter f |> take 1` can invoke f many times. Revalidate extent
-after every transition. Checked conversion to a target index and checked
-byte size precede allocation. A reserved slot becomes initialized only
-after a successful write. On failure destroy just the initialized
-prefix and release all remaining duties. A proved count can remove a
-growth check, never a required pull, allocation failure or destructor.
+A checked cardinality proof can refine the interval. A size hint cannot. Neither an
+upper bound nor a finite exact count proves termination, absence of skips or permission
+to duplicate a callback. Use an upper bound on actual calls for [one-shot
+captures](21-resources.md). In particular `filter f |> take 1` can invoke f many times.
+Revalidate extent after every transition. Checked conversion to a target index and
+checked byte size precede allocation. A reserved slot becomes initialized only after a
+successful write. On failure destroy just the initialized prefix and release all
+remaining duties. A proved count can remove a growth check, never a required pull,
+allocation failure or destructor.
 
 #### Partition, parallel execution and SIMD
 
-`split_at k` consumes `splittable A n` with checked evidence that k is
-at most n. Return two splittable traversals of k and n minus k in that
-order. Either may be empty. The provider proves coverage without gaps
-or duplication, independent state and cleanup, and disjoint writable
-storage. Concatenating their emissions must reproduce the remaining
-input. A shared immutable backing allocation may be borrowed by both.
-Splitting must not run user callbacks. Exact length, reverse traversal
-and contiguity alone grant no split. Filter generally loses the split
-by output index. Split the input first if output ranks are unknown.
+`split_at k` consumes `splittable A n` with checked evidence that k is at most n. Return
+two splittable traversals of k and n minus k in that order. Either may be empty. The
+provider proves coverage without gaps or duplication, independent state and cleanup, and
+disjoint writable storage. Concatenating their emissions must reproduce the remaining
+input. A shared immutable backing allocation may be borrowed by both. Splitting must not
+run user callbacks. Exact length, reverse traversal and contiguity alone grant no split.
+Filter generally loses the split by output index. Split the input first if output ranks
+are unknown.
 
-Parallel work is explicit through [scoped tasks](29-concurrency.md) on
-the partitions. Check transfer, shared access, exclusive loans, callback
-usage and budgets per task. Preserve partition order for ordered output
-regardless of completion order. Track initialized prefixes separately
-until joining. On failure join all users before reclaiming any shared
-backing store. Do not silently introduce a scheduler or a heap in a
-freestanding build. A compiler transformation must preserve every
-observable pull, failure, cancellation, cleanup and effect. No speculative
-poll across a short circuit unless the extra work is unobservable and safe.
+Parallel work is explicit through [scoped tasks](29-concurrency.md) on the partitions.
+Check transfer, shared access, exclusive loans, callback usage and budgets per task.
+Preserve partition order for ordered output regardless of completion order. Track
+initialized prefixes separately until joining. On failure join all users before
+reclaiming any shared backing store. Do not silently introduce a scheduler or a heap in
+a freestanding build. A compiler transformation must preserve every observable pull,
+failure, cancellation, cleanup and effect. No speculative poll across a short circuit
+unless the extra work is unobservable and safe.
 
-For a contiguous partition of length p and supported positive lane width
-w, issue at most floor(p / w) full blocks and handle p modulo w remaining
-items locally. Prove range, alignment or legal unaligned access, aliasing
-and target support per block. A masked tail requires inactive lanes
-to perform no observable access, arithmetic fault or callback. Otherwise
-use a scalar tail. No load may cross into a neighboring partition.
-For length eight split at three with width four, the left side has three
-scalar items and the right has one full block and one scalar item.
+For a contiguous partition of length p and supported positive lane width w, issue at
+most floor(p / w) full blocks and handle p modulo w remaining items locally. Prove
+range, alignment or legal unaligned access, aliasing and target support per block. A
+masked tail requires inactive lanes to perform no observable access, arithmetic fault or
+callback. Otherwise use a scalar tail. No load may cross into a neighboring partition.
+For length eight split at three with width four, the left side has three scalar items
+and the right has one full block and one scalar item.
 
-Fusion, vectorization and parallel scheduling are separate choices.
-Preserve lane order and first-failure behavior. Regrouping a reduction
-requires [checked associativity](02-language.md#laws-and-optimization)
-and the appropriate identity for empty
-partitions. Permutation also needs commutativity. These laws must include
-overflow, rounding and effects. Keep the specified sequential fold for
-ordinary IEEE addition. Report surviving buffers, calls, checks, task
-costs and scalar tails in [inspection](45-inspection.md).
+Fusion, vectorization and parallel scheduling are separate choices. Preserve lane order
+and first-failure behavior. Regrouping a reduction requires [checked
+associativity](02-language.md#laws-and-optimization) and the appropriate identity for
+empty partitions. Permutation also needs commutativity. These laws must include
+overflow, rounding and effects. Keep the specified sequential fold for ordinary IEEE
+addition. Report surviving buffers, calls, checks, task costs and scalar tails in
+[inspection](45-inspection.md).
 
-See the [traversal fixtures](../tests/operations/traversal/) and
-[model boundaries](../tests/models.md#traversal-models). These are
-full-language obligations. The [word library](../../std/iter/)
-implements a stage-specific subset.
+See the [traversal fixtures](../tests/operations/traversal/) and [model
+boundaries](../tests/models.md#traversal-models). These are full-language obligations.
+The [word library](../../std/iter/) implements a stage-specific subset.
 
 ## Functions
 
@@ -234,9 +221,8 @@ See [pair operations](46-library-laws.md#pairs) and the
 | function.on | A to B / E, B to B to C / F, A, A | C / E union F |
 | function.tap | ref A to unit / F, A | A / F |
 
-Compose runs its second function first. On takes the part of its first value
-before that of the second one. Tap lends its value to the callback and then
-gives the same one.
+Compose runs its second function first. On takes the part of its first value before that
+of the second one. Tap lends its value to the callback and then gives the same one.
 
 ```text
 same x           = x
@@ -261,10 +247,9 @@ on (compose q p) f = on p (on q f)
 tap (constant ()) = same
 ```
 
-The two laws of constant drop a call of f or move it, and the last law of on
-changes the order of the calls. These three hold for pure functions that end.
-The others hold with effects too. The
-[laws](../../../tests/next/function_laws.lyr) of the
+The two laws of constant drop a call of f or move it, and the last law of on changes the
+order of the calls. These three hold for pure functions that end. The others hold with
+effects too. The [laws](../../../tests/next/function_laws.lyr) of the
 [module](../../std/next/README.md#functions) run in the reference evaluator.
 
 ## Optional values
@@ -306,10 +291,9 @@ filter (constant true) = same
 filter (constant false) = constant none
 ```
 
-Here `nothing ()` is none. Both sides of a law run the same callbacks in the
-same order, so it holds with their effects too. The
-[laws](../../../tests/next/option_laws.lyr) of the [module](../../std/next/README.md#optional-values)
-run in the reference evaluator.
+Here `nothing ()` is none. Both sides of a law run the same callbacks in the same order,
+so it holds with their effects too. The [laws](../../../tests/next/option_laws.lyr) of
+the [module](../../std/next/README.md#optional-values) run in the reference evaluator.
 
 ## Results
 
@@ -362,11 +346,10 @@ compose (from_option e) to_option = map_err (constant e)
 compose (fold (option.map ok) (compose some err)) transpose = same
 ```
 
-The three laws of swap carry those of map and and_then over to map_err and
-or_else. The last line has the way back from transpose. These laws hold with
-the effects of the callbacks, as those of an option do. The
-[laws](../../../tests/next/result_laws.lyr) of the
-[module](../../std/next/README.md#results) run in the reference evaluator.
+The three laws of swap carry those of map and and_then over to map_err and or_else. The
+last line has the way back from transpose. These laws hold with the effects of the
+callbacks, as those of an option do. The [laws](../../../tests/next/result_laws.lyr) of
+the [module](../../std/next/README.md#results) run in the reference evaluator.
 
 ## Integers
 
@@ -419,11 +402,10 @@ The [laws](../../../tests/next/num/unsigned_laws.lyr) of the
 
 ## Storage, text and services
 
-[Bracket indexing](30-execution.md#indexing) may request `fail bounds`.
-For optional lookup use `slice.get`. For a statically bounded borrow
-use `slice.at`. Neither library operation adds that failure effect.
-The prelude has [operations on a `str`](14-data.md#operations-of-the-prelude)
-beside them.
+[Bracket indexing](30-execution.md#indexing) may request `fail bounds`. For optional
+lookup use `slice.get`. For a statically bounded borrow use `slice.at`. Neither library
+operation adds that failure effect. The prelude has [operations on a
+`str`](14-data.md#operations-of-the-prelude) beside them.
 
 | Path | Inputs | Result or requirement |
 | --- | --- | --- |
@@ -465,13 +447,15 @@ independence. Decision evidence must produce one of the two checked alternatives
 
 ## Collection storage
 
-A vector owns a prefix of live values and the right to use the remaining
-slots. Capacity measures slots. Length counts live, published values.
-An exclusive writer can temporarily own a second, unpublished prefix.
-Storage policy changes where slots come from. It leaves element ownership,
-iteration order and the meaning of insertion alone.
+A vector owns a prefix of live values and the right to use the remaining slots. Capacity
+measures slots. Length counts live, published values. An exclusive writer can
+temporarily own a second, unpublished prefix. Storage policy changes where slots come
+from. It leaves element ownership, iteration order and the meaning of insertion alone.
 
 ```lyren
+let env.core.array.(vector)
+let env.core.mem.(mut)
+let env.core.num.(u8)
 let env.std.vector.(fixed, try_push, push, reserve, spare, put, finish)
 
 let bounded :=
@@ -523,13 +507,12 @@ owner cannot acquire growth from an ambient allocation handler.
 | put | A, mut guard with a free slot | unit |
 | finish | owned guard | unit |
 
-Fixed construction checks inline layout and initializes no A. Empty dynamic
-construction fixes the provider and starts at capacity zero without requesting
-storage. Infer A from uses. An unresolved A needs context. Moving an owner transfers
-its provider obligation. Changing the surrounding [handler](25-placement.md) never
-redirects growth or release. A provider borrow must cover the last release, including
-after moves across tasks. Sharing and transfer require the corresponding element
-**and** provider evidence.
+Fixed construction checks inline layout and initializes no A. Empty dynamic construction
+fixes the provider and starts at capacity zero without requesting storage. Infer A from
+uses. An unresolved A needs context. Moving an owner transfers its provider obligation.
+Changing the surrounding [handler](25-placement.md) never redirects growth or release. A
+provider borrow must cover the last release, including after moves across tasks. Sharing
+and transfer require the corresponding element **and** provider evidence.
 
 `try_push x xs` checks room, writes once and increments length, or returns x intact.
 It never requests storage. `push x xs` reserves one additional slot then inserts,
@@ -559,22 +542,19 @@ including byte and pointer-offset limits. For zero stride M is the index limit. 
 2. For zero stride set capacity to M on growth. Keep distinct logical
    slots, moves, loans and destructor counts. Empty and zero-byte views
    require a live aligned origin under [provenance](23-provenance.md).
-3. Otherwise the default vector requests exactly s times
-   `max(n + k, min(M, 2 * c))` bytes at the element alignment. Compute
-   doubling with saturation at M. The requested slot count becomes the
-   visible capacity even if the provider rounds up. No implicit retry,
-   provider change or hidden fallback to a smaller request.
-4. Perform one logical growth transaction. A provider may renew the block
-   or supply a replacement. On refusal retain the old origin, capacity,
-   length, values and release duty. Provider effects already performed
-   remain observable. A provider that destroys the old block on refusal
-   cannot implement renewal directly.
-5. Preflight relocation and release before committing. Transfer each live
-   value once, in order, with no user callback, cancellation point, read
-   of unused slots or destructor on a moved source. Publish the new block
-   and retire the old duty once. Renewal consumes the old token itself.
-   Replacement releases through the original instance and layout. A bulk
-   arena can defer physical reclamation under its own contract.
+3. Otherwise the default vector requests exactly s times `max(n + k, min(M, 2 * c))`
+   bytes at the element alignment. Compute doubling with saturation at M. The requested
+   slot count becomes the visible capacity even if the provider rounds up. No implicit
+   retry, provider change or hidden fallback to a smaller request.
+4. Perform one logical growth transaction. A provider may renew the block or supply a
+   replacement. On refusal retain the old origin, capacity, length, values and release
+   duty. Provider effects already performed remain observable. A provider that destroys
+   the old block on refusal cannot implement renewal directly.
+5. Preflight relocation and release before committing. Transfer each live value once, in
+   order, with no user callback, cancellation point, read of unused slots or destructor
+   on a moved source. Publish the new block and retire the old duty once. Renewal
+   consumes the old token itself. Replacement releases through the original instance and
+   layout. A bulk arena can defer physical reclamation under its own contract.
 
 Successful growth of a backing block renews authority even at the same address. A no-op
 reserve preserves it. Require exclusive access even for a no-op. A live slice, iterator
@@ -607,34 +587,30 @@ producer needs separately checked initialization evidence.
 
 ### Sinks and costs
 
-- `collect` selects the default provider at construction under the active
-  allocation handler. `collect_in r` selects r explicitly. For a checked
-  exact extent reserve that count once before the first pull. Zero still
-  runs the source protocol. For unknown extent grow on each emission
-  that needs space. Hints authorize no speculative request. Preserve
-  this order under fusion, including observable failure before a pull.
-- On a failed insertion discharge the uninserted value first, then
-  close the residual source and clean up the private builder. A failed
-  initial reservation closes the untouched source. Default collect
-  reports capacity overflow or refusal through its declared oom channel.
-  Use explicit reserve for the precise cause. A retaining sink requires
-  independently owned or sufficiently long-lived items.
-- `fill_into` remains bounded and leaves the residual source available.
-  A full destination causes no pull. `collect_as` uses the selected
-  sink's contract. A ring preserves logical order across wrap and
-  relocation. A spill requires an explicit growable policy. Hashed
-  insertion checks for an existing key before capacity failure, even
-  when full. Finish fallible hashing, equality and placement planning
-  before moving entries. Preserve resident entries on refusal.
-- Charge actual mutation, provider and cleanup effects. A proved fit
-  removes the request path before checking allocation restrictions.
-  A dynamic request in a fixed arena still counts as allocation.
-  Specializing a known provider needs no vtable, per-element tag,
-  allocation for evidence or runtime loan flag. Retain stateful provider
-  data when needed. A statically known write count can erase w. Dynamic
-  rollback may require a live counter. Cost reports distinguish bounds
-  checks, requests, bytes, transferred elements and cleanup. No rewrite
-  may erase observable provider calls or change failure order.
+- `collect` selects the default provider at construction under the active allocation
+  handler. `collect_in r` selects r explicitly. For a checked exact extent reserve that
+  count once before the first pull. Zero still runs the source protocol. For unknown
+  extent grow on each emission that needs space. Hints authorize no speculative request.
+  Preserve this order under fusion, including observable failure before a pull.
+- On a failed insertion discharge the uninserted value first, then close the residual
+  source and clean up the private builder. A failed initial reservation closes the
+  untouched source. Default collect reports capacity overflow or refusal through its
+  declared oom channel. Use explicit reserve for the precise cause. A retaining sink
+  requires independently owned or sufficiently long-lived items.
+- `fill_into` remains bounded and leaves the residual source available. A full
+  destination causes no pull. `collect_as` uses the selected sink's contract. A ring
+  preserves logical order across wrap and relocation. A spill requires an explicit
+  growable policy. Hashed insertion checks for an existing key before capacity failure,
+  even when full. Finish fallible hashing, equality and placement planning before moving
+  entries. Preserve resident entries on refusal.
+- Charge actual mutation, provider and cleanup effects. A proved fit removes the request
+  path before checking allocation restrictions. A dynamic request in a fixed arena still
+  counts as allocation. Specializing a known provider needs no vtable, per-element tag,
+  allocation for evidence or runtime loan flag. Retain stateful provider data when
+  needed. A statically known write count can erase w. Dynamic rollback may require a
+  live counter. Cost reports distinguish bounds checks, requests, bytes, transferred
+  elements and cleanup. No rewrite may erase observable provider calls or change failure
+  order.
 
 [Storage cases](../tests/operations/storage/) cover the bounded models
 and source contracts. The [model protocol](../tests/models.md#storage-models)
@@ -655,12 +631,11 @@ combine (combine x y) z = combine x (combine y z)
 
 ## Publishing an operation
 
-For every [inventory member](20-std-crosswalk.md), expand the canonical
-path, strip inventory markers and record the origin, member, design status,
-required or derived role, complete binder telescope, result, usage, effect
-rows by phase, laws, safety and target predicates. Resolve aliases by
-origin identity. A target-only operation needs a positive target witness.
-Reject ambiguous paths and derived dependency cycles without a primitive
-base. Require valid and invalid client fixtures and a no_std capability
-check. A missing signature remains unavailable. A family schema does not publish all
-members of the Rust inventory. The single declarations remain a task of the library.
+For every [inventory member](20-std-crosswalk.md), expand the canonical path, strip
+inventory markers and record the origin, member, design status, required or derived
+role, complete binder telescope, result, usage, effect rows by phase, laws, safety and
+target predicates. Resolve aliases by origin identity. A target-only operation needs a
+positive target witness. Reject ambiguous paths and derived dependency cycles without a
+primitive base. Require valid and invalid client fixtures and a no_std capability check.
+A missing signature remains unavailable. A family schema does not publish all members of
+the Rust inventory. The single declarations remain a task of the library.

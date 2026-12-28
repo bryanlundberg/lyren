@@ -7,6 +7,9 @@
 [Lyren の証明器の例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md)にある 4 バイトの配列から始めます．この関数は位置 `i` の一つ先のバイトを返します．
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(u8, u32)
+
 let xs : array u8 4 := [10, 20, 30, 40]
 
 let after : u32 -> u8 :=

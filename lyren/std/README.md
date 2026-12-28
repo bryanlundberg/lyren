@@ -3,10 +3,9 @@
 A program names the modules that it uses and gives values from one to the next:
 
 ```lyren
+let env.core.num.(u32)
 let env.std.encoding.csv
-
 let env.std.io.print
-
 let env.std.text.table
 
 let cups := "tea,cups\nsencha,3\n\"oolong, cold\",12\n"

@@ -14,6 +14,8 @@ left, so `g comptime x` gives `g` two arguments. The rule is one for types
 too, so `(o : comptime option u32)` needs none.
 
 ```lyren
+let env.core.num.(u32)
+
 let scale : comptime u32 -> u32 -> u32 :=
   | n x -> x * n
 

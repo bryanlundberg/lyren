@@ -25,10 +25,15 @@ Here `one` wraps a number in an owned value. The signature of `shut` takes that 
 In [the array example](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/array_owner_moved_under_loan.lyr), `peek` takes a `ref (box u32)` and returns the number inside. The function `eat` takes the entire array by value and adds the two numbers. Trace these lines from the body of `main`.
 
 ```lyren
-let xs   := [box (u32 1), box 2];
-let part := xs[0..2];
-let n    := eat xs;
-n + peek part[0]
+let env.core.mem.(box)
+let env.core.num.(u32)
+
+let main :=
+  | () ->
+    let xs   := [box (u32 1), box 2]
+    let part := xs[0..2]
+    let n    := eat xs
+    n + peek part[0]
 ```
 
 The range selects both elements. Neither box was copied into `part`. The last line still needs the first box, so the move at `eat xs` conflicts with a live loan. The expected verdict is `rejected ownership`.
@@ -48,11 +53,15 @@ A loan can also survive a return. In [result_kept_in_cell](https://github.com/ub
 An arena supplies storage for other values. In [array_owner_leaves_arena](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/array_owner_leaves_arena.lyr) only the second box uses the local arena.
 
 ```lyren
-let xs := (
-  let r := arena 3;
-  [box (u32 1), with (alloc r) (box 2)]
-);
-peek xs[1]
+let env.core.mem.(alloc, arena, box)
+let env.core.num.(u32)
+
+let main :=
+  | () ->
+    let xs :=
+      let r := arena 3
+      [box (u32 1), with (alloc r) (box 2)]
+    peek xs[1]
 ```
 
 Moving the array out would carry the second box beyond the end of `r`. The array does not own the arena. In [the twin](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/array_owner_leaves_arena_twin.lyr), the read happens inside the block and only the number 2 leaves. The [region checker](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/regions.md) distinguishes this situation from moving a value that itself owns its arena.

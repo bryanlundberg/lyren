@@ -161,6 +161,8 @@ An operation that several types have is one general function. A protocol names w
 type has to bring, and the general function takes that dictionary as an implicit input:
 
 ```lyren
+let env.core.mem.(ref)
+
 let {pub} sized :=
   | t -> (len : ref t -> index,)
 
@@ -172,6 +174,9 @@ A program imports the general name, and the type of the data chooses the
 implementation. The data comes last, so a nested call can be a pipeline:
 
 ```lyren
+let env.core.array.(slice)
+let env.core.mem.(ref)
+let env.core.num.(u8)
 let env.std.sized.(len)
 
 let payload : ref (slice u8) -> index :=
@@ -202,6 +207,8 @@ In the full dialect, the same typed braces that request an implicit
 argument introduce evidence at a definition. No new keyword is needed.
 
 ```lyren
+let env.core.num.(u32)
+
 let {pub} ticket := new u32
 
 let {pub} score :=

@@ -69,6 +69,8 @@ let {pub} project := package (targets := [constant, facade])
 its name and has its own `.config.lyr`.
 
 ```lyren
+let env.std.build.(package)
+
 let {pub} std := package (packages := ["num", "text"],)
 ```
 
@@ -178,6 +180,9 @@ A profile for `native`, `aarch64_macos`, `x64_linux ()`, `wasip1` or `wasip2` ca
 for faster programs:
 
 ```lyren
+let env.core.bool.(true)
+let env.std.build.(native, profile)
+
 let release := profile (name := "release", backend := native, optimize := true)
 ```
 
@@ -192,6 +197,8 @@ any other backend, or with a linker of the profile, `optimize := true` is refuse
 program and its arguments:
 
 ```lyren
+let env.std.build.(profile, x64_linux)
+
 let link    := ["lyr", "exec", "tools/link driver.lyr"]
 
 let release := profile (name := "release", backend := x64_linux (linker := link))
@@ -207,6 +214,8 @@ Each WebAssembly backend takes the
 forbids and leaves every other one to the backend. `wasip2 ()` decides none.
 
 ```lyren
+let env.std.build.(forbid, profile, wasip1)
+
 let scalar := [forbid "simd", forbid "threads"]
 
 let wasi   := profile (name := "wasip1", backend := wasip1 (features := scalar))

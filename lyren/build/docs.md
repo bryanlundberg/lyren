@@ -6,6 +6,8 @@ Write a block of `///` comments immediately above a top-level `let`.
 Start both the comments and the declaration in column one.
 
 ```lyren
+let env.core.num.(u32)
+
 /// Return the input without changing it.
 /// The argument is an unsigned word.
 let identity : u32 -> u32 :=
@@ -32,6 +34,9 @@ A long type may continue on indented lines and keeps their indentation.
 Trailing `//` comments and lines holding only a comment are left out.
 
 ```lyren
+let env.core.num.(u8)
+let env.core.proof.(refl)
+
 /// Folding two literals agrees with the evaluator.
 let fold_literals :
   ∀ (a b : u8) ->
@@ -54,6 +59,9 @@ page shows its head there already. Later lines of such a head keep their
 indentation as written.
 
 ```lyren
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+
 /// The checked sum of two words.
 let checked_add : (u32, u32) -> checked_u32 :=
   | (a, b) -> (

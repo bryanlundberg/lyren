@@ -234,6 +234,8 @@ operation where neither shows it stays unsupported 1 rather than guess the
 width. Its operands run before that is known.
 
 ```lyren
+let env.core.num.(u8)
+
 let bump : (u8 -> u8) -> u8 :=
   | f -> f (u8 255) + 1
 

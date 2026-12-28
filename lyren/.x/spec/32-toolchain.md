@@ -128,6 +128,8 @@ the signature onto the clause in application order. Descend into products
 by checked projection. Instantiate dependencies with the actual binders.
 
 ```lyren
+let env.s0.mem.(size)
+
 let length : (n : nat) -> array u8 n -> nat :=
   | size xs -> size
 ```

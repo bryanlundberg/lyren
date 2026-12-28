@@ -25,10 +25,15 @@ let work : one -> u32 :=
 [配列の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/array_owner_moved_under_loan.lyr) で，`peek` は `ref (box u32)` を受け取り，中の数を返します．`eat` は配列全体を値で受け取り，2 つの数を足します．`main` の次の部分を追います．
 
 ```lyren
-let xs   := [box (u32 1), box 2];
-let part := xs[0..2];
-let n    := eat xs;
-n + peek part[0]
+let env.core.mem.(box)
+let env.core.num.(u32)
+
+let main :=
+  | () ->
+    let xs   := [box (u32 1), box 2]
+    let part := xs[0..2]
+    let n    := eat xs
+    n + peek part[0]
 ```
 
 範囲には両方の要素が含まれます．どちらのボックスも `part` にコピーされていません．最終行で最初のボックスが必要なので，`eat xs` での移動は有効な借用と衝突します．期待する判定は `rejected ownership` です．
@@ -48,11 +53,15 @@ n + peek part[0]
 アリーナは他の値に記憶領域を提供します．[array_owner_leaves_arena](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/array_owner_leaves_arena.lyr) で局所的なアリーナを使うのは 2 個目のボックスだけです．
 
 ```lyren
-let xs := (
-  let r := arena 3;
-  [box (u32 1), with (alloc r) (box 2)]
-);
-peek xs[1]
+let env.core.mem.(alloc, arena, box)
+let env.core.num.(u32)
+
+let main :=
+  | () ->
+    let xs :=
+      let r := arena 3
+      [box (u32 1), with (alloc r) (box 2)]
+    peek xs[1]
 ```
 
 配列を外に出すと，`r` の寿命が尽きた後も 2 個目のボックスが残ります．配列はアリーナを所有していません．[対の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/ownership/array_owner_leaves_arena_twin.lyr) はブロック内で読み取り，数の 2 だけを外に出します．[領域の検査](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/regions.md) では，値が自分のアリーナを所有して一緒に移動する場合も区別します．

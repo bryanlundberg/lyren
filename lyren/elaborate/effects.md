@@ -222,6 +222,11 @@ the program runs, if the row around it names the failure. The row is the one tha
 clause or its signature writes:
 
 ```lyren
+let env.core.array.(array)
+let env.core.effect.(fail)
+let env.core.failure.(bounds)
+let env.core.num.(u32)
+
 let xs : array u32 4 := [1, 2, 3, 4]
 
 let at : u32 -> u32 / fail bounds :=

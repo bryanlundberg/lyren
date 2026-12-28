@@ -91,6 +91,8 @@ If the variants differ in more than one module, give each a directory. The
 package names the directory around them in its configuration:
 
 ```lyren
+let env.std.build.(package)
+
 let {pub} kit := package (targets := [linux_say, darwin_say], variants := ["system"])
 ```
 
@@ -241,6 +243,8 @@ The [shared package](tests/packages/shared/) of the fixture has two libraries.
 own.
 
 ```lyren
+let env.core.num.(u32)
+
 let {pub} env.package.constant.(answer)
 
 let {pub} identity : u32 -> u32 :=

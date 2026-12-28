@@ -7,6 +7,9 @@
 [tables.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tables.lyr) はプログラムの実行前に四つのグレイコードを計算します．`array u32 4` から要素の型と配列の長さを読み取れます．
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(u32)
+
 let codes : array u32 4 := comptime [gray 0, gray 1, gray 2, gray 3]
 
 let gray : u32 -> u32 :=
@@ -26,6 +29,12 @@ let gray : u32 -> u32 :=
 [電話帳の例](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/map/phones.lyr)は `env.std.map` を読み込み，`map.empty ()` から始めます．比較関数 `by_name` は二つの `ref string` を受け取り，それぞれのビューを `texts` で比較します．検索にも更新にも同じ順序を使います．途中で比較関数を変えても木はそれを検出できず，登録済みのキーを見落とすことがあります．
 
 ```lyren
+let env.core.effect.(log)
+let env.core.mem.(ref)
+let env.core.option.(none, some)
+let env.core.text.(string)
+let env.std.map
+
 let asked : string -> ref (map string string) -> () / log :=
   | name book -> match map.get by_name name book with
     | some phone -> log "${name} has ${string.view phone}"

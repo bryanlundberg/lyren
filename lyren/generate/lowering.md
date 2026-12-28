@@ -5,68 +5,59 @@ The [generator](README.md) lowers checked units to S0 for this [runtime](runtime
 Every generated function takes the machine and returns a status and two words of
 its value. Status 1 means it failed and already dropped what it held.
 
-- **Order.** Evaluate a constructor's fields once, left to right, then
-  request one slot from the selected provider and move the fields into
-  it. A slot has two payload words, which the fields take one after the
-  other. Where they need more, a field of several words goes into a block
-  of its own first, as the elements of an [array](arrays.md) do, and its
-  payload word names the block. A constructor without a payload requests
-  no slot: its value is an immediate tag, as chapter 25 permits, so
-  `cons (1, nil)` costs one slot and `nil` alone none, even under
-  `no_alloc`.
+- **Order.** Evaluate a constructor's fields once, left to right, then request one slot
+  from the selected provider and move the fields into it. A slot has two payload words,
+  which the fields take one after the other. Where they need more, a field of several
+  words goes into a block of its own first, as the elements of an [array](arrays.md) do,
+  and its payload word names the block. A constructor without a payload requests no
+  slot: its value is an immediate tag, as chapter 25 permits, so `cons (1, nil)` costs
+  one slot and `nil` alone none, even under `no_alloc`.
 - **Sums that copy.** This is so for a sum that names itself or holds an owner. The
   value of any other one is a row of words that copies, see [sums](sums.md), and
   its constructors request nothing.
-- **Unwinding.** An owned field, an owned local and an installed
-  provider each push an entry. A request or a call that fails opens a
-  group whose first arm undoes the live entries newest first: it drops
-  handles and restores providers, then returns the failure. The rest of
-  the function nests in the second arm.
+- **Unwinding.** An owned field, an owned local and an installed provider each push an
+  entry. A request or a call that fails opens a group whose first arm undoes the live
+  entries newest first: it drops handles and restores providers, then returns the
+  failure. The rest of the function nests in the second arm.
 - **Handlers.** A handler is an ordinary value. `alloc p` evaluates `p`
   once and holds its number, so it copies and can be bound, reused and
   returned, and it reaches what `p` reaches. Making or binding it
   requests nothing and installs nothing. `attempt` holds nothing.
-- **Scopes.** `with h (e)` evaluates `h` once under the surrounding
-  provider. For `alloc p` it installs `p`, evaluates `e` right there and
-  restores the previous provider on success and in every failure arm.
-  Nothing delays `e` in a thunk, wraps its value or moves a value that
-  `e` merely names to `p`. `let _ := with h;` does the same for the rest
-  of its sequence, and `alloc.in p e` is `with (alloc p) (e)`. A value
-  of another type is no handler: rejected for type.
-- **Failure handlers.** `attempt` runs what it protects in a group of its
-  own. A failure arm inside it ends that group instead of the function
-  and undoes only what the protected part acquired, so the enclosing
-  provider and locals survive. The status and the value form a
-  [result](results.md). One that a sequence discards drops its owned value
-  only when the handled computation succeeded.
-  An outer local may move between two steps that can fail. On failure
-  the machine holds the error and the unused value word gives the number
-  of outer entries still live at that step. Since the entries can only
-  leave, this count and the move order tell which drops the caller still
-  owes. Each stays in its original place on the unwind stack. See
-  [the four exits of one attempt](../../tests/compiler/program/count_attempt.lyr).
-  If arms of a match inside the attempt already made an outer drop
-  conditional, the count alone cannot identify it.
+- **Scopes.** `with h (e)` evaluates `h` once under the surrounding provider. For `alloc
+  p` it installs `p`, evaluates `e` right there and restores the previous provider on
+  success and in every failure arm. Nothing delays `e` in a thunk, wraps its value or
+  moves a value that `e` merely names to `p`. `let _ := with h;` does the same for the
+  rest of its sequence, and `alloc.in p e` is `with (alloc p) (e)`. A value of another
+  type is no handler: rejected for type.
+- **Failure handlers.** `attempt` runs what it protects in a group of its own. A failure
+  arm inside it ends that group instead of the function and undoes only what the
+  protected part acquired, so the enclosing provider and locals survive. The status and
+  the value form a [result](results.md). One that a sequence discards drops its owned
+  value only when the handled computation succeeded. An outer local may move between two
+  steps that can fail. On failure the machine holds the error and the unused value word
+  gives the number of outer entries still live at that step. Since the entries can only
+  leave, this count and the move order tell which drops the caller still owes. Each
+  stays in its original place on the unwind stack. See [the four exits of one
+  attempt](../../tests/compiler/program/count_attempt.lyr). If arms of a match inside
+  the attempt already made an outer drop conditional, the count alone cannot identify
+  it.
 - **Ownership.** A use of an owned local moves it and clears its entry,
   and a second use is rejected. An owned local still held when its scope
   ends is dropped there. A discarded owned value is dropped at once.
-- **Calls.** Arguments are evaluated once, left to right, under the
-  caller's provider, before the callee runs. Each waits on the unwind
-  stack, an owned one as a live entry and a copy as a dead one, so the
-  call reads them in order from the top. From the call on the callee owns
-  them: their entries leave before the failure arm, and the callee drops
-  an owned input on every exit where it still holds it, the last input
-  first. A declared provider used as a value is its number. The input of a
-  pipeline runs before the other arguments, and its operand and its type
-  wait below them in two entries until the call takes it as the last one, so
-  a failure of the stage drops it. A numeral there runs nothing, so it takes
-  its turn and the type that the arguments before it give it, a `u8` in
-  `3 |> pick (u8 1)`.
-- **Unit.** `()` holds nothing, so its operand is zero, a unit input
-  takes no parameter of the generated function and a unit argument
-  passes none: `five ()` for `| () : u32 -> 5` calls `lr_five m`. A
-  word where unit is expected, as `five 3`, and unit where a word is, as
-  `next ()` for `| (n : u32) : u32 -> n + 1`, are type errors at the
+- **Calls.** Arguments are evaluated once, left to right, under the caller's provider,
+  before the callee runs. Each waits on the unwind stack, an owned one as a live entry
+  and a copy as a dead one, so the call reads them in order from the top. From the call
+  on the callee owns them: their entries leave before the failure arm, and the callee
+  drops an owned input on every exit where it still holds it, the last input first. A
+  declared provider used as a value is its number. The input of a pipeline runs before
+  the other arguments, and its operand and its type wait below them in two entries until
+  the call takes it as the last one, so a failure of the stage drops it. A numeral there
+  runs nothing, so it takes its turn and the type that the arguments before it give it,
+  a `u8` in `3 |> pick (u8 1)`.
+- **Unit.** `()` holds nothing, so its operand is zero, a unit input takes no parameter
+  of the generated function and a unit argument passes none: `five ()` for `| () : u32
+  -> 5` calls `lr_five m`. A word where unit is expected, as `five 3`, and unit where a
+  word is, as `next ()` for `| (n : u32) : u32 -> n + 1`, are type errors at the
   argument, where the checker rejects them too.
 - **Options.** An option of a word is a value of two words, its tag and
   its payload, in two consecutive variables, and it requests no slot:
@@ -86,13 +77,11 @@ its value. Status 1 means it failed and already dropped what it held.
   three words. `some e` tells `e` the type that is expected of it, and a `none`
   keeps its own type as an array literal does. One without any is an
   `option u32`, and where that turns out wrong the program is unsupported.
-- **Bools.** A bool is the word 0 or 1, since S0's own `bool` cannot be a
-  generated function's value. `true` and `false` stand for `1` and `0` and
-  take no variable. S0 compares unsigned words with `<` alone, so
-  `a > b` is `b < a` after both operands ran in order, and `a <= b`
-  negates `b < a`:
-  `let v3 := match v2 < v1 with | true -> 0 | false -> 1;`. `!a` is
-  `1 - a`.
+- **Bools.** A bool is the word 0 or 1, since S0's own `bool` cannot be a generated
+  function's value. `true` and `false` stand for `1` and `0` and take no variable. S0
+  compares unsigned words with `<` alone, so `a > b` is `b < a` after both operands ran
+  in order, and `a <= b` negates `b < a`: `let v3 := match v2 < v1 with | true -> 0 |
+  false -> 1;`. `!a` is `1 - a`.
 - **Integers.** A value of `u8`, `u16`, `i8`, `i16` or `i32` is one S0
   word, so it passes, returns and binds as a `u32` does. An unsigned one
   is its number. A signed one is its bits in two's complement, extended by
@@ -183,54 +172,49 @@ its value. Status 1 means it failed and already dropped what it held.
   scope. The checker allows it no effect, so nobody can tell that it runs at each
   use. A value that uses another one twice doubles the work and the text: a chain
   of six such values reaches limit 7.
-- **Floating numbers.** S0 has none, so the program computes on the bits of
-  IEEE 754. An `f32` is a word and an `f64` is two, which pass, return and land
-  as the halves of a `u64` do. The generator rounds the exact value of a
-  numeral once, to nearest with ties to even, as the
-  [evaluator](../interpret/floats.md#literals) does and with the same code, and
-  spells its bits: `f32 0.1` is `1036831949`. `f32_order` and `f64_order` give 0
-  for the first number below the second, 1 for equal ones, as the two zeros
-  are, 2 for the first above and 3 with a NaN. A comparison calls one of three
-  functions on them: `let v5 := f64_at_most v1 v2 v3 v4;` is `x ≤ y`, which is
-  not the negation of `y < x`, since a NaN stands in no order, and `y ≥ x` is
-  the same call. `ieee.equal` is `f64_equal`, and `bits.equal` compares the
-  words. A number is its bits, so `bits.u64 x` and its siblings take no step but for a
-  numeral, whose operand spells the type that it has there.
-  `let v3 := f32_sum v1 v2;` and `let (v5, v6) := f64_product v1 v2 v3 v4;` call
-  the operators. Each opens the exponents and the significands, computes with
-  more bits below than a format keeps and rounds once. A program that goes
-  through Coda has [one instruction](../../coda/lift/README.md#floating-numbers)
-  in place of each of these calls, and the counts here are those of B0. A bit
-  lost under those sets the lowest one, so a tie still differs from what lies above it. The
-  exponent counts from 4096, since S0 has no negative number. A quotient comes
-  eight bits at a time at `f32` and eleven at `f64`, as many as fit above a
-  remainder in one word and in two, and the last remainder counts as a bit lost.
-  A numeral counts the work on its digits, a step for each eight bytes of the
-  long integers. One of 2,000 digits fits, and one of 4,000 reaches limit 4. An
-  order of two `f32`s takes about 1,060 B0 instructions and one of two `f64`s
-  3,040. A sum or a difference takes about 5,900 and 11,500, and a product 6,700
-  and 17,600, where `wide_product` of two `u64`s takes 2,000. A quotient takes
-  6,900 and 34,500. A program with one sum or product at `f64` has about 1,050
-  more, one with a quotient 1,310, and one that prints an `f64` 740 more than one
-  that prints a `u64`.
-- **Numerals.** A numeral has the type it is checked against, and its sign
-  counts before the range, as chapter 14 asks: `i8 (-128)` is a value,
-  while `i8 128`, `u8 256` and `u8 (-1)` are type errors. A written result,
-  an input, a local's written type and an integer type such as `u8` check
-  their value, through parentheses, the end of a sequence, the body of a
-  scope and the arms of a match. Of two operands one that is no numeral
-  gives the type, as `u8` in `256 - u8 1`, a type error at `256`. A later
-  arm of a match is checked against the type of the earlier ones. Where no such
-  type meets a numeral, it has the one that the checker found from its uses and
-  names in its answer to request `E`: the `0` of `let n := 0; u8 1 + n` is a `u8`,
-  and the arm `1` before an arm `i64 3` an `i64`. The answer has no row for a `fin`
-  or for an `int`, which only a comparison or a hole of numerals alone computes
-  with. Without a row a numeral is a word, as is `1 + 2`, and a negative one is
-  unsupported. Once the generator took one for a word, two integer types
-  that differ are unsupported in the rest of the program instead of rejected,
-  even where both are written, and so are a numeral that a `u32`
-  does not hold, as in `n + (-1)`, and a count that it does not shift by, as
-  in `n << 40`.
+- **Floating numbers.** S0 has none, so the program computes on the bits of IEEE 754. An
+  `f32` is a word and an `f64` is two, which pass, return and land as the halves of a
+  `u64` do. The generator rounds the exact value of a numeral once, to nearest with ties
+  to even, as the [evaluator](../interpret/floats.md#literals) does and with the same
+  code, and spells its bits: `f32 0.1` is `1036831949`. `f32_order` and `f64_order` give
+  0 for the first number below the second, 1 for equal ones, as the two zeros are, 2 for
+  the first above and 3 with a NaN. A comparison calls one of three functions on them:
+  `let v5 := f64_at_most v1 v2 v3 v4;` is `x ≤ y`, which is not the negation of `y < x`,
+  since a NaN stands in no order, and `y ≥ x` is the same call. `ieee.equal` is
+  `f64_equal`, and `bits.equal` compares the words. A number is its bits, so `bits.u64
+  x` and its siblings take no step but for a numeral, whose operand spells the type that
+  it has there. `let v3 := f32_sum v1 v2;` and `let (v5, v6) := f64_product v1 v2 v3
+  v4;` call the operators. Each opens the exponents and the significands, computes with
+  more bits below than a format keeps and rounds once. A program that goes through Coda
+  has [one instruction](../../coda/lift/README.md#floating-numbers) in place of each of
+  these calls, and the counts here are those of B0. A bit lost under those sets the
+  lowest one, so a tie still differs from what lies above it. The exponent counts from
+  4096, since S0 has no negative number. A quotient comes eight bits at a time at `f32`
+  and eleven at `f64`, as many as fit above a remainder in one word and in two, and the
+  last remainder counts as a bit lost. A numeral counts the work on its digits, a step
+  for each eight bytes of the long integers. One of 2,000 digits fits, and one of 4,000
+  reaches limit 4. An order of two `f32`s takes about 1,060 B0 instructions and one of
+  two `f64`s 3,040. A sum or a difference takes about 5,900 and 11,500, and a product
+  6,700 and 17,600, where `wide_product` of two `u64`s takes 2,000. A quotient takes
+  6,900 and 34,500. A program with one sum or product at `f64` has about 1,050 more, one
+  with a quotient 1,310, and one that prints an `f64` 740 more than one that prints a
+  `u64`.
+- **Numerals.** A numeral has the type it is checked against, and its sign counts before
+  the range, as chapter 14 asks: `i8 (-128)` is a value, while `i8 128`, `u8 256` and
+  `u8 (-1)` are type errors. A written result, an input, a local's written type and an
+  integer type such as `u8` check their value, through parentheses, the end of a
+  sequence, the body of a scope and the arms of a match. Of two operands one that is no
+  numeral gives the type, as `u8` in `256 - u8 1`, a type error at `256`. A later arm of
+  a match is checked against the type of the earlier ones. Where no such type meets a
+  numeral, it has the one that the checker found from its uses and names in its answer
+  to request `E`: the `0` of `let n := 0; u8 1 + n` is a `u8`, and the arm `1` before an
+  arm `i64 3` an `i64`. The answer has no row for a `fin` or for an `int`, which only a
+  comparison or a hole of numerals alone computes with. Without a row a numeral is a
+  word, as is `1 + 2`, and a negative one is unsupported. Once the generator took one
+  for a word, two integer types that differ are unsupported in the rest of the program
+  instead of rejected, even where both are written, and so are a numeral that a `u32`
+  does not hold, as in `n + (-1)`, and a count that it does not shift by, as in `n <<
+  40`.
 - **Conversions.** `u32 n` for a `u8`, or `u8 n` below a guard, is a number of
   another integer type. The checker alone finds the
   [evidence](../elaborate/conversions.lyr) that the number fits. Its answer to request
@@ -340,29 +324,25 @@ its value. Status 1 means it failed and already dropped what it held.
   word that differs, or fewer than four bytes, take a step for each byte. `part_same`
   only compares the lengths and leaves the rest to `octets_same`, so Coda copies it to its
   calls. A literal beside a `str` lends its text on either side.
-- **Holes.** A literal with holes makes a new `string` each time it runs,
-  each hole's value rendered between its fragments, as chapter 14 asks.
-  The values come first, left to right. Then
-  `text_open` starts the string, a step for each fragment and each
-  value adds to it in source order and `text_close` ends it, so nothing else builds
-  in between and the string lies in one piece. `text_put` copies a text, `put_bool`
-  writes `true` or `false`, and `put_decimal`, `put_signed`, `put_wide` or `put_wide_signed`
-  writes an integer in decimal. A `u128` goes through `put_u128`, which the program writes for itself. A
-  literal that starts with a text in a hole starts with `text_extend`
-  instead, if this is the last use of that text. The new text then goes on behind its bytes.
-  So a loop that gives `"${made}${part}"` to its next turn does not copy all of it again. A fragment is a text under
-  the node of the hole after it, or of the literal for the last one, and
-  an empty one puts nothing. A hole of another type is unsupported, and
-  so is a literal with holes where a `str` is checked, which cannot hold
-  new text, as in the checker. `str` and `string` stay
-  two types, as the checker reads them. A literal is a `string` unless the answers of
-  the checker name it, and
-  where a `str` is checked, a literal in any parentheses lends its text
-  and is a `str`, as `greet "Lyren"` for a `str` input. So does one in the arms of a
-  match or at the end of a sequence there. Any other `string` from one of
-  these is unsupported, and
-  any other `string`, as an input of `string` passed on, is a type error.
-  `log`, `print` and `println` take either one.
+- **Holes.** A literal with holes makes a new `string` each time it runs, each hole's
+  value rendered between its fragments, as chapter 14 asks. The values come first, left
+  to right. Then `text_open` starts the string, a step for each fragment and each value
+  adds to it in source order and `text_close` ends it, so nothing else builds in between
+  and the string lies in one piece. `text_put` copies a text, `put_bool` writes `true`
+  or `false`, and `put_decimal`, `put_signed`, `put_wide` or `put_wide_signed` writes an
+  integer in decimal. A `u128` goes through `put_u128`, which the program writes for
+  itself. A literal that starts with a text in a hole starts with `text_extend` instead,
+  if this is the last use of that text. The new text then goes on behind its bytes. So a
+  loop that gives `"${made}${part}"` to its next turn does not copy all of it again. A
+  fragment is a text under the node of the hole after it, or of the literal for the last
+  one, and an empty one puts nothing. A hole of another type is unsupported, and so is a
+  literal with holes where a `str` is checked, which cannot hold new text, as in the
+  checker. `str` and `string` stay two types, as the checker reads them. A literal is a
+  `string` unless the answers of the checker name it, and where a `str` is checked, a
+  literal in any parentheses lends its text and is a `str`, as `greet "Lyren"` for a
+  `str` input. So does one in the arms of a match or at the end of a sequence there. Any
+  other `string` from one of these is unsupported, and any other `string`, as an input
+  of `string` passed on, is a type error. `log`, `print` and `println` take either one.
 - **Values to look at.** `debug e` leaves the words of `e` where they are, calls the
   helper of their type and gives them on. It shows what `main` could give as its result,
   and any other type is unsupported, so a sum in a slot is, and a function. `debug`
@@ -376,35 +356,32 @@ its value. Status 1 means it failed and already dropped what it held.
   body checks each arm against it, as the checker does, so under `: str`
   the arm `"b"` lends its text. Any other mismatch rejects the function
   for type.
-- **Instances.** A generic function is a template that is never typed or
-  written itself. A call lowers its arguments in order, reads from their
-  types what each parameter stands for and calls the template's instance at
-  those types: `same 3` and `same "a"` call `lr1_same` and `lr2_same`, each
-  a function of its own, and a second `same 4` calls `lr1_same` again. An
-  instance owns, drops and fails as a function that writes its types does,
-  so `first (sample ()) (leaf 3)` drops the leaf in `first`. A parameter
-  that stands for unit takes no parameter of the generated function. A tuple
-  is read part by part: at `label (true, 200, "n")` the first part of
-  `(a, u8, str)` tells `a`, and the others check their literals. An input
-  whose type is written nowhere is a parameter of its own, so `let id := | x -> x`
-  is a template as well.
-  A numeral without a row in the answer to request `E` is a word here, while the
-  checker may take `same 3` as a `fin 5` from what surrounds it. So once a call gave a
-  parameter the type `u32`, two integer types that differ are unsupported
-  `expression` and no type error. The same holds for `str` and `string` once a
-  parameter took `string`, since the text may be a literal, which the checker
-  lends as a `str`. In `ref a` the letter stands for what a copied loan lends, so
-  `ref a -> ref a -> bool` takes a function of two `ref point`. A `ref string`,
-  `ref (box t)` or `ref (vector t)` gives `a` its type, and `pick x y` reads the letter
-  from its arguments, see `gives_letter_loan`. A loan of another owner gives none: it
-  holds no region here, so two that the checker tells apart in `(x : a) (y : a)` would pass as one type. For
-  `mut a` the [place](pointers.lyr) that the argument names tells what `a` is.
-  A call that needs a further instance of a function while one of its
-  instances is still being typed, as `grow (leaf n) (n - 1)` inside
-  `grow : a -> u32 -> u32`, is unsupported recursion at that call: its types
-  could grow without end, which nothing here bounds but limit 14.
-  Before the arguments the type around a call tells, as `str` does in
-  `greet (same "hey")` for `greet : str -> str`. [Sums](sums.md) have instances too.
+- **Instances.** A generic function is a template that is never typed or written itself.
+  A call lowers its arguments in order, reads from their types what each parameter
+  stands for and calls the template's instance at those types: `same 3` and `same "a"`
+  call `lr1_same` and `lr2_same`, each a function of its own, and a second `same 4`
+  calls `lr1_same` again. An instance owns, drops and fails as a function that writes
+  its types does, so `first (sample ()) (leaf 3)` drops the leaf in `first`. A parameter
+  that stands for unit takes no parameter of the generated function. A tuple is read
+  part by part: at `label (true, 200, "n")` the first part of `(a, u8, str)` tells `a`,
+  and the others check their literals. An input whose type is written nowhere is a
+  parameter of its own, so `let id := | x -> x` is a template as well. A numeral without
+  a row in the answer to request `E` is a word here, while the checker may take `same 3`
+  as a `fin 5` from what surrounds it. So once a call gave a parameter the type `u32`,
+  two integer types that differ are unsupported `expression` and no type error. The same
+  holds for `str` and `string` once a parameter took `string`, since the text may be a
+  literal, which the checker lends as a `str`. In `ref a` the letter stands for what a
+  copied loan lends, so `ref a -> ref a -> bool` takes a function of two `ref point`. A
+  `ref string`, `ref (box t)` or `ref (vector t)` gives `a` its type, and `pick x y`
+  reads the letter from its arguments, see `gives_letter_loan`. A loan of another owner
+  gives none: it holds no region here, so two that the checker tells apart in `(x : a)
+  (y : a)` would pass as one type. For `mut a` the [place](pointers.lyr) that the
+  argument names tells what `a` is. A call that needs a further instance of a function
+  while one of its instances is still being typed, as `grow (leaf n) (n - 1)` inside
+  `grow : a -> u32 -> u32`, is unsupported recursion at that call: its types could grow
+  without end, which nothing here bounds but limit 14. Before the arguments the type
+  around a call tells, as `str` does in `greet (same "hey")` for `greet : str -> str`.
+  [Sums](sums.md) have instances too.
 - **Function values.** Chapter 28 asks for direct application of known code
   and inline storage of a known environment, so the type of a function value
   names its code and the types that it holds, and its value is the held words
@@ -437,20 +414,18 @@ its value. Status 1 means it failed and already dropped what it held.
   An element that is no number, bool, text, option or tuple without an owner is
   unsupported `expression`. A clause that writes an element holds the loan and reads the
   others through it. So does one that reads an element of a vector or a box in an element.
-- **Arrows.** A function meets an arrow where one is written: at an input, a
-  result or a binding. It is typed there, whether anything calls it or not, and
-  the two tell each other what their type parameters stand for. In
-  `pick greet "hey" "you"` with `pick : (a -> b) -> a -> b -> b`, `greet` gives
-  a `str`, so the literal `"you"` is lent as one. A clause that writes no result
-  is asked for the one that the arrow gives, so the numeral in
-  `(| (x : u32) -> 4294967296)` is a `u64` for `(f : u32 -> u64)`. A generic
-  function that the arrow does not settle, as `same` in `apply same 3`, stays
-  open. Its type keeps what it has learned, and it meets the arrow again after
-  the last argument, as does `apply same` in `apply (apply same) 3`. One that is
-  still open then is unsupported `instance`. So is one that a binding names
-  without an arrow, as in
-  `let f := same;`: the checker finds the one type of all its uses, which may
-  make a `u8` of a numeral, and the generator does not look ahead.
+- **Arrows.** A function meets an arrow where one is written: at an input, a result or a
+  binding. It is typed there, whether anything calls it or not, and the two tell each
+  other what their type parameters stand for. In `pick greet "hey" "you"` with `pick :
+  (a -> b) -> a -> b -> b`, `greet` gives a `str`, so the literal `"you"` is lent as
+  one. A clause that writes no result is asked for the one that the arrow gives, so the
+  numeral in `(| (x : u32) -> 4294967296)` is a `u64` for `(f : u32 -> u64)`. A generic
+  function that the arrow does not settle, as `same` in `apply same 3`, stays open. Its
+  type keeps what it has learned, and it meets the arrow again after the last argument,
+  as does `apply same` in `apply (apply same) 3`. One that is still open then is
+  unsupported `instance`. So is one that a binding names without an arrow, as in `let f
+  := same;`: the checker finds the one type of all its uses, which may make a `u8` of a
+  numeral, and the generator does not look ahead.
 - **One function for a result.** Code that a call reaches is known, so a match whose arms
   give two functions gives a value of a [place](stored.md#arms-that-give-different-functions).
   A recursive function that gives a function is typed until its passes agree: a call of
@@ -489,23 +464,20 @@ its value. Status 1 means it failed and already dropped what it held.
   with a join behind its first child. A child can return a direct `rc` or
   `arc`. A join that an arm, an `attempt` or a function gives is still limited
   by the scope of its records.
-- **Recursion.** A call of a function whose typing is still running, its
-  own or that of a function it calls, needs the callee's result type
-  written, in its clause or its signature. Without one the call is
-  unsupported recursion. A function's call of itself reads what the previous
-  pass found: the first requests and the regions that the result may
-  reach. Typing repeats until those stop changing. A first request
-  changes once and regions only grow, so a few passes settle them, and
-  limit 4 stops a function that has not settled in 40. A function `turn`
-  with providers `p`, `q` and `t` that calls `turn q t p 0` settles in
-  four passes, and its result may reach all three. When a function calls
-  another one that is still being typed, the whole unit is typed again
-  until no function's requests and regions change, since each may have read
-  too little of the other. Termination is not checked:
-  [chapter 08](../.x/spec/08-recursion.md) certifies total recursion by
-  a descending argument, or lets a runtime definition carry `diverge`,
-  while the generator accepts `build`, whose argument grows toward its
-  arm `3`, with neither.
+- **Recursion.** A call of a function whose typing is still running, its own or that of
+  a function it calls, needs the callee's result type written, in its clause or its
+  signature. Without one the call is unsupported recursion. A function's call of itself
+  reads what the previous pass found: the first requests and the regions that the result
+  may reach. Typing repeats until those stop changing. A first request changes once and
+  regions only grow, so a few passes settle them, and limit 4 stops a function that has
+  not settled in 40. A function `turn` with providers `p`, `q` and `t` that calls `turn
+  q t p 0` settles in four passes, and its result may reach all three. When a function
+  calls another one that is still being typed, the whole unit is typed again until no
+  function's requests and regions change, since each may have read too little of the
+  other. Termination is not checked: [chapter 08](../.x/spec/08-recursion.md) certifies
+  total recursion by a descending argument, or lets a runtime definition carry
+  `diverge`, while the generator accepts `build`, whose argument grows toward its arm
+  `3`, with neither.
 - **Calls that cannot fail.** Such a call has no failure arm and opens no group. The
   program names its callee, which is typed, may not pause, is in no group of functions
   that call each other with the caller and has no step that may give the status 1.
@@ -549,52 +521,46 @@ its value. Status 1 means it failed and already dropped what it held.
   serves, a call reaching its callee's at the call. Under `no_alloc` any
   request main reaches is rejected for effect, under `no_heap` one the
   heap would serve. An unreached function never counts.
-- **Regions.** A local provider closes when its scope ends, on every
-  exit. Each variable has the set of providers its value may reach: the
-  local providers its function opened, its inputs and the provider its
-  caller selected. A slot's handle reaches the provider that granted it
-  and whatever its fields reach, and moving a handle to another provider,
-  as `with (alloc r) (x)` does, changes nothing. A handler `alloc a`
-  reaches `a`, so it cannot outlive a local `a` even when it was never
-  installed. A call's result reaches what
-  its callee's summary names, with the arguments and the selected
-  provider in place of the inputs and the caller's provider. A value that
-  reaches a local provider when the provider's scope ends is rejected for
-  region, whatever outlives it, so a longer-lived parent never prolongs a
-  child. The provider of `with (alloc (arena 1)) (e)` has no name: it opens before
-  `e`, closes after it and is called `arena` in the events. That of
-  `let h := alloc (arena 1);` lasts for the rest of the sequence. Any other `arena n`
-  without a name is unsupported, as an argument is.
-  For a product with several owners, [result places](result_places.lyr)
-  keep a mask per word. A direct call that
-  [selects an arm](../elaborate/regions.md#boxes-returned-in-a-product)
-  of a word match uses the masks of that arm in this function instance.
-  For a countdown, the number of calls before the first reachable exit
-  determines whether to exchange the two provider bits before substituting
-  the arguments. The shared [arm selection](../elaborate/literal_arms.lyr)
-  counts each function's visits using its starting word and the total
-  decrement per cycle. It tests guards in source order with wrapping
-  word arithmetic. For [a compound guard](../../tests/compiler/placement/values/call_compound.lyr),
-  it skips visits only while the guard keeps its answer. For example,
-  [one false conjunct](../../tests/compiler/placement/values/call_decisive.lyr)
-  rules out the arm even if the other conjunct depends on another input.
-  [Negation](../../tests/compiler/placement/values/call_negated_range.lyr)
-  reverses the answer and preserves the number of visits it covers.
-  For [a right shift](../../tests/compiler/placement/values/call_bits_shift.lyr),
-  the generator skips visits only while the retained bits stay fixed.
-  It checks a [changing XOR](../../tests/compiler/placement/values/call_bits_xor.lyr)
-  at every visit.
-  A [product of two changing words](../../tests/compiler/placement/values/call_square.lyr)
-  can change by a different amount at each visit. Use the bounds on
-  those changes even when the first two products are equal.
-  An unfinished search on either side leaves the arm unknown.
-  If [another function](../../tests/compiler/placement/values/call_mutual_stop.lyr)
-  returns the boxes, use its arm row only when all three input words
-  have the same region marks in both functions. The ambient and shared
-  bits stay in place.
-  The whole result keeps the function summary. When the arm is unknown
-  or its masks did not fit in the table, each word keeps the union over
-  the arms.
+- **Regions.** A local provider closes when its scope ends, on every exit. Each variable
+  has the set of providers its value may reach: the local providers its function opened,
+  its inputs and the provider its caller selected. A slot's handle reaches the provider
+  that granted it and whatever its fields reach, and moving a handle to another
+  provider, as `with (alloc r) (x)` does, changes nothing. A handler `alloc a` reaches
+  `a`, so it cannot outlive a local `a` even when it was never installed. A call's
+  result reaches what its callee's summary names, with the arguments and the selected
+  provider in place of the inputs and the caller's provider. A value that reaches a
+  local provider when the provider's scope ends is rejected for region, whatever
+  outlives it, so a longer-lived parent never prolongs a child. The provider of `with
+  (alloc (arena 1)) (e)` has no name: it opens before `e`, closes after it and is called
+  `arena` in the events. That of `let h := alloc (arena 1);` lasts for the rest of the
+  sequence. Any other `arena n` without a name is unsupported, as an argument is. For a
+  product with several owners, [result places](result_places.lyr) keep a mask per word.
+  A direct call that [selects an
+  arm](../elaborate/regions.md#boxes-returned-in-a-product) of a word match uses the
+  masks of that arm in this function instance. For a countdown, the number of calls
+  before the first reachable exit determines whether to exchange the two provider bits
+  before substituting the arguments. The shared [arm
+  selection](../elaborate/literal_arms.lyr) counts each function's visits using its
+  starting word and the total decrement per cycle. It tests guards in source order with
+  wrapping word arithmetic. For [a compound
+  guard](../../tests/compiler/placement/values/call_compound.lyr), it skips visits only
+  while the guard keeps its answer. For example, [one false
+  conjunct](../../tests/compiler/placement/values/call_decisive.lyr) rules out the arm
+  even if the other conjunct depends on another input.
+  [Negation](../../tests/compiler/placement/values/call_negated_range.lyr) reverses the
+  answer and preserves the number of visits it covers. For [a right
+  shift](../../tests/compiler/placement/values/call_bits_shift.lyr), the generator skips
+  visits only while the retained bits stay fixed. It checks a [changing
+  XOR](../../tests/compiler/placement/values/call_bits_xor.lyr) at every visit. A
+  [product of two changing words](../../tests/compiler/placement/values/call_square.lyr)
+  can change by a different amount at each visit. Use the bounds on those changes even
+  when the first two products are equal. An unfinished search on either side leaves the
+  arm unknown. If [another
+  function](../../tests/compiler/placement/values/call_mutual_stop.lyr) returns the
+  boxes, use its arm row only when all three input words have the same region marks in
+  both functions. The ambient and shared bits stay in place. The whole result keeps the
+  function summary. When the arm is unknown or its masks did not fit in the table, each
+  word keeps the union over the arms.
 - **Local state.** `cell e` evaluates `e` and calls `cell_new`, which keeps the value in
   a record of the machine's table. A cell is a place of its computation and no slot, so
   it requests nothing, prints no event and counts under neither `no_heap` nor
@@ -630,6 +596,10 @@ its value. Status 1 means it failed and already dropped what it held.
   a leaf of `r` in any cell:
 
   ```lyren full
+  let env.core.effect.(state)
+  let env.core.mem.(alloc, cell, ref)
+  let env.core.num.(u32)
+
   let swap : ref {q} (cell t) -> u32 / state q :=
     | c -> (
       let _ := with (alloc r);

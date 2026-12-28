@@ -8,6 +8,9 @@ A path is `refl` or is given by [its points](#points-of-a-path), and
 [`refl`](../../.x/spec/09-types.md#propositions-and-equality) inhabits a path type.
 
 ```lyren
+let env.core.num.(nat)
+let env.core.proof.(refl)
+
 let id : nat -> nat :=
   | n -> n
 
@@ -135,6 +138,8 @@ breaks each premise of the kernel once.
 the function `| (d : p x refl) {z : a} (h : x = z) : p z h`.
 
 ```lyren
+let env.core.num.(nat)
+
 let carry : ∀ (f : nat -> type 0) (x y : nat) -> x = y -> f x -> f y :=
   | f x y h w ->
     elim (| (z : nat) (q : x = z) -> f z) w h
@@ -182,6 +187,8 @@ each point of the path the motive gives one type of that line.
 [Chapter 12](../../.x/spec/12-kernel.md#transport) has the rules.
 
 ```lyren
+let env.core.num.(nat)
+
 let fun_ext : ∀ (f g : nat -> nat) -> (∀ (n : nat) -> f n = g n) -> f = g :=
   | f g h -> (| i n -> h n i)
 
@@ -215,6 +222,9 @@ let carry : ∀ (f g : nat -> nat) -> (∀ (n : nat) -> f n = g n) -> f 2 = 5 ->
 value that nobody was allowed to use, and the count has to come where the end is read:
 
 ```lyren
+let env.core.num.(nat)
+let env.core.proof.(refl)
+
 let same : ∀ (n @ 0 : nat) -> n = n :=
   | (n @ 0 : nat) -> refl
 
@@ -276,6 +286,8 @@ equivalence is a map f with an inverse g and three proofs. They say that each y 
 from one x alone, which is g y.
 
 ```lyren full
+let env.core.proof.(refl)
+
 let itself : ∀ (a : type 0) -> a = a :=
   | a -> (
     ua (| (x : a) -> x) (| (x : a) -> x) (| (y : a) -> refl) (

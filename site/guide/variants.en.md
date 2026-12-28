@@ -21,6 +21,8 @@ The parentheses group the alternatives of a sum type. Each vertical bar introduc
 Find the declaration of `worth` below `main`. Cover the right side of each clause and try to fill in the prices if one silver buys twenty coppers and one gold buys twenty silvers. Use copper as the unit.
 
 ```lyren
+let env.core.num.(u32)
+
 let worth : coin -> u32 :=
   | copper -> 1
   | silver -> 20
@@ -34,6 +36,8 @@ The signature reads from left to right. Supply a `coin` and get a `u32`, an unsi
 Now insert the entry point between those declarations. Read the indented steps in order. Before going past the first line of the body, work out the silver part separately.
 
 ```lyren
+let env.core.effect.(log)
+
 let main :=
   | () ->
     let total := worth gold + worth silver * 3
@@ -51,6 +55,9 @@ The first `log` inserts the number into the text at `${total}`. The second takes
 Finish the file with the rule for the second line of the receipt. Try each of 0, 1 and 20 as the argument before tracing the whole purse.
 
 ```lyren
+let env.core.num.(u32)
+let env.core.text.(string)
+
 let spoken : u32 -> string :=
   | 0 -> "nothing"
   | 1 -> "one"

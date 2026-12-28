@@ -333,6 +333,9 @@ unsupported `region`, also in some correct programs:
   forked in an `attempt` inside the scope, since a failure may drop it.
 
 ```lyren full
+let env.core.mem.(alloc, arena, box)
+let env.core.task.(fork, future, scope)
+
 let main :=
   | () -> with scope (
     let p := arena 1;

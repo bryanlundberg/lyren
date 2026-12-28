@@ -45,6 +45,8 @@ verifier can recheck.
 | Prior work | [Perceus][perceus], [Counting Immutable Beans][beans], [FP²][fp2] |
 
 ```lyren
+let env.core.num.(u32)
+
 let tree :=
   | a -> (
     | leaf a
@@ -79,6 +81,11 @@ unsupported today, because it reads no storage under a pure signature.
 | Prior work | [Stacked Borrows][stacked], which gives such optimizations a dynamic meaning for Rust |
 
 ```lyren full
+let env.core.bool.(bool)
+let env.core.effect.(state)
+let env.core.mem.(cell, mut, ref)
+let env.core.num.(u32)
+
 let slot := (
   value : u32,
   limit : u32,
@@ -109,6 +116,8 @@ turning it into a promise about a whole function, which is what `noalias` is.
 | Prior work | [Quantitative type theory][qtt] |
 
 ```lyren
+let env.core.num.(nat, u32)
+
 let pick :=
   | (a : type 0) (n @ 0 : nat) (x : a) : a -> x
 
@@ -132,6 +141,10 @@ a sortedness proof and a permission cost nothing at run time in the same way.
 | Prior work | [Dependent types for bounds checks][xi], [proof-carrying code][pcc], [ABCD][abcd] without proofs |
 
 ```lyren
+let env.core.array.(array)
+let env.core.mem.(ref)
+let env.core.num.(fin, nat, u8)
+
 let byte_at :=
   | {n @ 0 : nat} (xs : ref (array u8 n)) (i : fin n) : u8 -> xs[i]
 ```
@@ -153,6 +166,10 @@ effect `fail bounds`.
 | Prior work | [ABCD][abcd] |
 
 ```lyren
+let env.core.arith.(checked)
+let env.core.num.(u32)
+let env.core.option.(none, option)
+
 let next_page : u32 -> option u32 :=
   | n -> match n with
     | _ when n < 1000 -> checked.add n 1
@@ -176,6 +193,9 @@ intervals choose 32-bit registers for indices and 8-bit lanes for vectors.
 | Prior work | [Effect-dependent optimisations][effects] |
 
 ```lyren
+let env.core.effect.(log)
+let env.core.num.(u32)
+
 let square : u32 -> u32 :=
   | n -> n * n
 
@@ -209,6 +229,8 @@ Each use needs its own part of the row:
 | Prior work | [Effect-dependent optimisations][effects] for the reordering |
 
 ```lyren
+let env.core.num.(u32)
+
 let square : u32 -> u32 :=
   | n -> n * n
 
@@ -236,6 +258,10 @@ stays inside one thread: scheduling (G6) and vector lanes (V1, V2).
 | Prior work | [Bit-Stealing Made Legal][bits], the [representation][option] of `Option` in Rust |
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(fin)
+let env.core.option.(none, option, some)
+
 let index := new (fin 200)
 
 let find : bool -> option index :=
@@ -261,6 +287,8 @@ on a profile or on the time that the compiler had.
 | Prior work | [Compile-time parameters in Zig][zig] |
 
 ```lyren
+let env.core.num.(u32)
+
 let twice : (a -> a) -> a -> a :=
   | f x -> f (f x)
 
@@ -289,6 +317,9 @@ operations, cleanup, effects and identity
 | Prior work | [Stream fusion][stream], [Stream fusion, to completeness][complete] |
 
 ```lyren
+let env.core.num.(nat)
+let env.core.proof.(refl)
+
 let compose : (nat -> nat) -> (nat -> nat) -> nat -> nat :=
   | f g x -> f (g x)
 
@@ -313,6 +344,8 @@ equation without a proof changes nothing.
 | Prior work | [egg][egg] for the search among equal forms |
 
 ```lyren full
+let env.core.num.(u32)
+
 let associative :=
   | (f : u32 -> u32 -> u32) : type 0 -> ∀ (a b c : u32) -> f (f a b) c = f a (f b c)
 
@@ -337,6 +370,8 @@ time (F3). With it a reduction may run as a balanced tree, in vector lanes
 | Prior work | [Region-based memory management][regions] |
 
 ```lyren
+let env.core.mem.(alloc, arena)
+
 let tree :=
   | a -> (
     | leaf a
@@ -366,6 +401,8 @@ the example. Whether a request may disappear is [Q9](order.md#questions).
 | Prior work | [Compile-time evaluation in Zig][zig] |
 
 ```lyren
+let env.core.num.(u32)
+
 let area : u32 -> u32 -> u32 :=
   | width height -> width * height
 
@@ -389,6 +426,9 @@ checker accepts the example.
 | Prior work | [Generalized evidence passing][evidence] |
 
 ```lyren
+let env.core.effect.(attempt, fail)
+let env.core.num.(u32)
+
 let positive : u32 -> u32 / fail :=
   | n -> match n with
     | 0 -> fail "zero"
@@ -417,6 +457,9 @@ and no closure is made. The next checker accepts the example.
 | Prior work | – |
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u16)
+
 let port  := new u16
 
 let state := (

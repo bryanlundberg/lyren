@@ -8,6 +8,11 @@ change a part, and it changes the whole.
 **Target**
 
 ```lyren
+let env.core.effect.(fail)
+let env.core.text.(str)
+let env.std.list
+let env.std.list.(list)
+
 let focus :=
   | (s a : type) -> ∀ {e : effect} -> (a -> a / e) -> s -> s / e
 
@@ -84,6 +89,11 @@ and count. The counter is local, so the function is pure from outside.
 **Target**
 
 ```lyren
+let env.core.mem.(mut)
+let env.core.num.(nat)
+let env.std.tree
+let env.std.tree.(tree)
+
 let numbered : tree a -> tree (nat, a) :=
   | t -> (
     let next := mut (nat 0);
@@ -104,6 +114,8 @@ cannot be copied, such as an open file.
 **Target**
 
 ```lyren
+let env.core.text.(str)
+
 let lens :=
   | (s a : type) -> s -> (part : a, close : a -> s)
 

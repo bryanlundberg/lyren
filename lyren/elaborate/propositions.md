@@ -4,6 +4,10 @@ A function may ask whoever calls it for a proof, as [chapter
 10](../.x/spec/10-elaboration.md#inferred-erasure-and-explicit-zero) writes it:
 
 ```lyren
+let env.core.array.(array)
+let env.core.mem.(ref)
+let env.core.num.(nat, u32)
+
 let at :=
   | {n @ 0 : nat} (xs : ref (array u32 n)) (i : u32) {h @ 0 : i < n} : u32 -> xs[i]
 ```
@@ -41,6 +45,9 @@ since `x ≤ y ∧ y ≤ x` holds for the two zeros, which differ.
 repeated entry say nothing, and a wider row makes another type:
 
 ```lyren
+let env.core.effect.(log)
+let env.core.num.(u32)
+
 let run :=
   | (f : u32 -> u32 / log)
     {h @ 0 : (u32 -> u32 / (log, log)) = (u32 -> u32 / log)} -> f 7

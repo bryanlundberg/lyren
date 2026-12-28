@@ -53,6 +53,9 @@ The first `true` is a pattern. If the input matches, the result is 43. Trace `si
 ## When does a number become a character? {#evaluation}
 
 ```lyren
+let env.core.bool.(false)
+let env.s0.io.(write)
+
 let _ := write (signal false);
 write 10
 ```
@@ -66,6 +69,9 @@ Replace the inner expression by 45. What remains is `write 45`. This is the poin
 A bar begins a clause. Read across the arrow from what arrives to what the program does next. These lines come from three separate contexts.
 
 ```lyren
+let env.core.bool.(true)
+let env.core.option.(some)
+
 | true        -> 43
 | some n      -> n
 | (rate () k) -> k percent

@@ -7,6 +7,9 @@ Use an array when the key is a position, a map when a key selects a value and a 
 [tables.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tables.lyr) calculates four Gray codes before the program runs. The element type and length are both visible in `array u32 4`.
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(u32)
+
 let codes : array u32 4 := comptime [gray 0, gray 1, gray 2, gray 3]
 
 let gray : u32 -> u32 :=
@@ -26,6 +29,12 @@ The [staging rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elabo
 The [phone book](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/map/phones.lyr) imports `env.std.map` and starts with `map.empty ()`. Its comparator `by_name` takes two `ref string` inputs and compares their views with `texts`. Use the same order on every search and update. The tree cannot detect a switch of comparator and a search can miss an existing key.
 
 ```lyren
+let env.core.effect.(log)
+let env.core.mem.(ref)
+let env.core.option.(none, some)
+let env.core.text.(string)
+let env.std.map
+
 let asked : string -> ref (map string string) -> () / log :=
   | name book -> match map.get by_name name book with
     | some phone -> log "${name} has ${string.view phone}"

@@ -62,6 +62,8 @@ can be consistently renamed without changing how callers apply the function.
 There is no call-site lookup by explicit parameter name.
 
 ```lyren
+let env.core.num.(u32)
+
 let add :=
   | (x : u32) (y : u32) -> x + y
 
@@ -104,6 +106,7 @@ already has one value, for example an item from zip. Both conventions
 can use the same implementation.
 
 ```lyren
+let env.core.num.(u8)
 let env.std.function.(curry, uncurry)
 
 let difference : u8 -> u8 -> u8 :=
@@ -351,6 +354,8 @@ See [stage trees](../tests/inference/pipelines/stages.lyr),
 ## Products, sums and nominal identity
 
 ```lyren
+let env.core.num.(f64, u64, uint)
+
 let byte    := uint 8
 
 let user_id := new u64
@@ -514,6 +519,8 @@ supplies two successive inputs in source order. The parenthesized
 operator names the same binding with both inputs still open.
 
 ```lyren
+let env.core.num.(u8)
+
 let subtract : u8 -> u8 -> u8 := (_ - _)
 
 let from_ten := subtract 10

@@ -118,6 +118,8 @@ small form can associate its submit control with two sources. Only the first
 `take` after either field changes returns true.
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
 let env.std.reactive.signal
 let env.std.text.validate
 let env.std.text.validate.(required, minimum, maximum, slug)

@@ -53,6 +53,9 @@ let signal : bool -> u32 :=
 ## 数値が文字として表示されるまで {#evaluation}
 
 ```lyren
+let env.core.bool.(false)
+let env.s0.io.(write)
+
 let _ := write (signal false);
 write 10
 ```
@@ -66,6 +69,9 @@ write 10
 `|` で節が始まり，`->` を境に，受け取るものから計算へ読み進めます．次の三行はそれぞれ別の場所から取り出した節です．
 
 ```lyren
+let env.core.bool.(true)
+let env.core.option.(some)
+
 | true        -> 43
 | some n      -> n
 | (rate () k) -> k percent

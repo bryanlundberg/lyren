@@ -86,6 +86,8 @@ is the induction hypothesis.
 **Target**
 
 ```lyren
+let env.core.proof.(refl)
+
 let list :=
   | a -> (
     | nil
@@ -144,8 +146,9 @@ lives in the module of its type, and a caller writes it down.
 **Target**
 
 ```lyren
+let env.core.num.(nat)
+let env.core.text.(str)
 let env.std.fold.gather
-
 let env.std.nat
 
 let item := (
@@ -175,6 +178,8 @@ a semigroup whose law is true by computation.
 **Checked**
 
 ```lyren
+let env.core.proof.(refl)
+
 let semigroup :=
   | {u : level} (a : type u) : type u -> (f : a -> a -> a, associative f)
 
@@ -225,6 +230,10 @@ Rankings combine like values, since they are values:
 **Target**
 
 ```lyren
+let env.core.num.(nat)
+let env.std.list.(sort)
+let env.std.text
+
 let roster :=
   | people -> (
     let by_age := by .age nat.ranking |> then (by .name text.ranking);
@@ -255,6 +264,8 @@ folds run side by side in one pass, and the caller sees no pair of states.
 **Target**
 
 ```lyren
+let env.core.num.(nat)
+
 let fold :=
   | (a b : type) -> (
     state  : type,
@@ -291,6 +302,8 @@ constructor by name.
 **Target**
 
 ```lyren
+let env.core.num.(nat)
+
 let expr := (
   | number nat
   | add    (expr, expr)
@@ -338,6 +351,7 @@ A parser is a function that reads from a cursor and may fail. Choice is
 **Target**
 
 ```lyren
+let env.core.num.(nat)
 let env.std.parser.(chain, number, parse, parser, peek, symbol, within)
 
 let atom : parser nat :=
@@ -368,6 +382,8 @@ shrunk value still satisfies whatever the generator guarantees.
 **Target**
 
 ```lyren full
+let env.core.num.(nat, u8)
+
 let outcome :=
   | (claim : a -> prop) -> (
     | held   nat
@@ -405,6 +421,10 @@ and it already does what conduit, streaming, fs2 and ZIO streams are for.
 **Target**
 
 ```lyren
+let env.core.effect.(fail, log)
+let env.std.fs
+let env.std.host.(io_error)
+
 let first_errors : fs.path -> () / fs.read, log, fail io_error :=
   | path ->
     fs.open path

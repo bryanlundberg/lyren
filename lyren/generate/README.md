@@ -1,20 +1,17 @@
 # Next-dialect code generation
 
-This library translates a complete next-dialect unit from the
-[syntax library](../syntax/) to S0 source, which C0 compiles to B0 and
-the native backends to machine code. It covers the fragment that
-[construction in place](../.x/spec/25-placement.md) needs: recursive
-sums, constructors, functions of typed inputs that may call
-themselves, local bindings, integers of 8, 16, 32, 64 and 128 bits, `bool`,
-unit, providers as values, preallocated providers and the
-[first-class handlers](../.x/spec/28-computation.md#handler-values)
-`alloc p` and `attempt` with their scopes `with h (e)` and
-`let _ := with h;`. The generated program requests each payload slot
-from the selected provider, in evaluation order, and undoes what it
-holds on every failure. The [next-dialect checker](../elaborate/)
-reads only a part of this fragment, for one no function that calls itself
-without a written signature, so the generator resolves it itself and refuses
-everything else.
+This library translates a complete next-dialect unit from the [syntax
+library](../syntax/) to S0 source, which C0 compiles to B0 and the native backends to
+machine code. It covers the fragment that [construction in
+place](../.x/spec/25-placement.md) needs: recursive sums, constructors, functions of
+typed inputs that may call themselves, local bindings, integers of 8, 16, 32, 64 and 128
+bits, `bool`, unit, providers as values, preallocated providers and the [first-class
+handlers](../.x/spec/28-computation.md#handler-values) `alloc p` and `attempt` with
+their scopes `with h (e)` and `let _ := with h;`. The generated program requests each
+payload slot from the selected provider, in evaluation order, and undoes what it holds
+on every failure. The [next-dialect checker](../elaborate/) reads only a part of this
+fragment, for one no function that calls itself without a written signature, so the
+generator resolves it itself and refuses everything else.
 
 The [checker](../elaborate/duties.lyr) enforces the single use of a
 `linear` value. Its payload has the same representation when a function
@@ -31,29 +28,28 @@ checks that the caller releases the record's fields when a read fails.
 [placement.jsonl](../.x/tests/placement.jsonl) still uses it, and it
 lowers the same way.
 
-The generator does not parse. The checker's parse filter writes a tree
-image and the generator loads it, so its units carry only the parser's
-arena. Generation runs in two filters, since one unit would not fit C0: the
-collect filter reads the image and writes the table of the unit's
-declarations, and the generator reads the image and that table and
-writes the program. The lists [collect.files](collect.files) and
+The generator does not parse. The checker's parse filter writes a tree image and the
+generator loads it, so its units carry only the parser's arena. Generation runs in two
+filters, since one unit would not fit C0: the collect filter reads the image and writes
+the table of the unit's declarations, and the generator reads the image and that table
+and writes the program. The lists [collect.files](collect.files) and
 [generate.files](generate.files) [name their files](../elaborate/README.md#add-a-file).
 Both start with the parser's arena, the tree loader and [shared.files](shared.files):
-[arena.lyr](arena.lyr), which holds the registers, tables, limits and
-verdicts, [names.lyr](names.lyr), which finds names and reads numerals and the
-prelude's words, [declarations.lyr](declarations.lyr), which reads the results and fields
-that the unit writes, [written_types.lyr](written_types.lyr), which reads written types,
+[arena.lyr](arena.lyr), which holds the registers, tables, limits and verdicts,
+[names.lyr](names.lyr), which finds names and reads numerals and the prelude's words,
+[declarations.lyr](declarations.lyr), which reads the results and fields that the unit
+writes, [written_types.lyr](written_types.lyr), which reads written types,
 [rows.lyr](rows.lyr), which keeps what type parameters stand for,
 [applied.lyr](applied.lyr), which makes the instances of sums with type parameters,
-[kinds.lyr](kinds.lyr), which interns and applies type constructors for `{f : type -> type}`,
-[products.lyr](products.lyr), which keeps the types of tuples and records,
+[kinds.lyr](kinds.lyr), which interns and applies type constructors for `{f : type ->
+type}`, [products.lyr](products.lyr), which keeps the types of tuples and records,
 [labels.lyr](labels.lyr), which tells tuples apart by their labels,
 [composed.lyr](composed.lyr), which reads the types of cells, arrays and `fin`s,
-[indices.lyr](indices.lyr), which computes the lengths in them,
-[usages.lyr](usages.lyr) and [proofs.lyr](../syntax/proofs.lyr), which take erased inputs out,
-[letters.lyr](letters.lyr), which reads what a type parameter stands for and
-the names of number types, and [report.lyr](report.lyr), which writes the
-output and a verdict. These files follow.
+[indices.lyr](indices.lyr), which computes the lengths in them, [usages.lyr](usages.lyr)
+and [proofs.lyr](../syntax/proofs.lyr), which take erased inputs out,
+[letters.lyr](letters.lyr), which reads what a type parameter stands for and the names
+of number types, and [report.lyr](report.lyr), which writes the output and a verdict.
+These files follow.
 
 | Collect filter | Generator |
 | --- | --- |
@@ -133,10 +129,10 @@ Join both units with [join.sh](../../.x/join.sh), as the workspace builder does.
 collect filter reads an image on standard input and writes the table: the bytes `LTD6`,
 how many words a function in a place has, the numbers of declarations and of declared
 providers and whether a type of the unit is a floating one as words, the declaration
-records, the name buckets, the numbers of texts and
-of their bytes as words, the text records, the text bytes, the product types of the
-constructors' fields and the types that the parameters of sums stand for, as they lie in the generator's arena. A recovered tree or
-one without declarations gives an empty table, so the generator reports it. The
+records, the name buckets, the numbers of texts and of their bytes as words, the text
+records, the text bytes, the product types of the constructors' fields and the types
+that the parameters of sums stand for, as they lie in the generator's arena. A recovered
+tree or one without declarations gives an empty table, so the generator reports it. The
 generator reads a request byte, the image and the table, and prints the program. What
 request `E` of the [settling filter](../elaborate/settle.lyr) wrote for the same unit
 may follow the table. It names the types that the checker found for numerals, the
@@ -148,26 +144,23 @@ no partial table or program escapes, and a verdict of the collect filter is the
 generator's: the first verdict wins, as in one filter. The request names the build
 restriction: `G` none, `H` `no_heap`, `A` `no_alloc`. `V` has none, and its program also
 prints main's value after the outcome, see [Values](#values). These four write the
-program of a test. Join [runtime.lyr](runtime.lyr), [runtime_texts.lyr](runtime_texts.lyr),
-[runtime_integers.lyr](runtime_integers.lyr),
+program of a test. Join [runtime.lyr](runtime.lyr),
+[runtime_texts.lyr](runtime_texts.lyr), [runtime_integers.lyr](runtime_integers.lyr),
 [runtime_quotients.lyr](runtime_quotients.lyr), [runtime_utf8.lyr](runtime_utf8.lyr),
 [runtime_elements.lyr](runtime_elements.lyr),
 [runtime_vectors.lyr](runtime_vectors.lyr), [runtime_turns.lyr](runtime_turns.lyr),
-[runtime_counts.lyr](runtime_counts.lyr),
-[runtime_events.lyr](runtime_events.lyr)
-and the program with one LF between them and compile the result with C0. If the first
-line of the program says `with floats`, also join
-the files of [floats.files](floats.files) after runtime_quotients.lyr, and if it ends in
-`with host` the files of a [recorded run](../interpret/record.md#who-reads-it) before
-the program. `P` has no restriction either and writes the program of a user, which joins
-[another runtime](program.md). The small letters ask for the same programs without
-[drafts](drafts.lyr), so a test can compare the two. A malformed image, table or answer
-of `E` is an unsupported tree, and a table's links are not checked, as an image's are
-not.
-For example, if the table ends partway through a declaration, the generator
-reports `unsupported tree@0` before emitting any program.
-[Suite 41](../../tests/compiler/placement/) checks this verdict with the same
-image and table that generate a complete program.
+[runtime_counts.lyr](runtime_counts.lyr), [runtime_events.lyr](runtime_events.lyr) and
+the program with one LF between them and compile the result with C0. If the first line
+of the program says `with floats`, also join the files of [floats.files](floats.files)
+after runtime_quotients.lyr, and if it ends in `with host` the files of a [recorded
+run](../interpret/record.md#who-reads-it) before the program. `P` has no restriction
+either and writes the program of a user, which joins [another runtime](program.md). The
+small letters ask for the same programs without [drafts](drafts.lyr), so a test can
+compare the two. A malformed image, table or answer of `E` is an unsupported tree, and a
+table's links are not checked, as an image's are not. For example, if the table ends
+partway through a declaration, the generator reports `unsupported tree@0` before
+emitting any program. [Suite 41](../../tests/compiler/placement/) checks this verdict
+with the same image and table that generate a complete program.
 
 ```text
 $ printf I | cat - unit.lyr | parse > unit.image
@@ -177,11 +170,10 @@ $ printf E | cat - unit.checked unit.image | settle > unit.solved
 $ printf G | cat - unit.image unit.table unit.solved | generate > program.lyr
 ```
 
-A unit whose group line ends in ` comptime` first goes through request `K`
-of the [evaluator](../interpret/stages.md), which puts
-the values of its `comptime` expressions into the image that both filters
-read. The collect filter refuses an image that still has one as an
-`unsupported expression`.
+A unit whose group line ends in ` comptime` first goes through request `K` of the
+[evaluator](../interpret/stages.md), which puts the values of its `comptime` expressions
+into the image that both filters read. The collect filter refuses an image that still
+has one as an `unsupported expression`.
 
 ```text
 $ printf K | cat - unit.image unit.solved | interpret > unit.staged
@@ -192,6 +184,8 @@ $ printf K | cat - unit.image unit.solved | interpret > unit.staged
 The chapter's tree, with a counting arena of three slots:
 
 ```lyren
+let env.core.mem.(alloc, arena)
+
 let tree :=
   | a -> (
     | leaf a
@@ -207,14 +201,16 @@ let main :=
   | -> with (alloc r) (sample ())
 ```
 
-`sample` becomes this function. Both leaves are built before the parent
-requests its slot, and a failed request drops the fields it held right to
-left. A comment names the constructor of each request, so the layout and
-tag codes that `slot_place` takes need no lookup. A name of S0 has only
-lowercase letters, digits and underscores. So a function with another name, as
-`readFile` or `α`, is `lrx_` and the offset of that name.
+`sample` becomes this function. Both leaves are built before the parent requests its
+slot, and a failed request drops the fields it held right to left. A comment names the
+constructor of each request, so the layout and tag codes that `slot_place` takes need no
+lookup. A name of S0 has only lowercase letters, digits and underscores. So a function
+with another name, as `readFile` or `α`, is `lrx_` and the offset of that name.
 
 ```lyren full
+let env.core.num.(u32)
+let env.core.text.(bytes)
+
 let lr_sample :=
   | (m : bytes) : (u32, u32, u32) -> (
     // leaf
@@ -244,32 +240,33 @@ let lr_sample :=
   )
 ```
 
-The program prints `r+1`, `r+2`, `r+N`, `heap 0` and `success`. With
-two slots it prints `r+1`, `r+2`, `r!N`, `r-2`, `r-1`, `heap 0` and
-`fail oom`.
+The program prints `r+1`, `r+2`, `r+N`, `heap 0` and `success`. With two slots it prints
+`r+1`, `r+2`, `r!N`, `r-2`, `r-1`, `heap 0` and `fail oom`.
 
 A function that writes its result type may call itself, and functions may
 call each other:
 
 ```lyren
+let env.core.num.(u32)
+
 let build : u32 -> tree u32 :=
   | n -> match n with
     | 3 -> leaf 3
     | _ -> node (leaf n, build (n + 1))
 ```
 
-With seven slots in `r`, `with (alloc r) (build 0)` prints `r+0`,
-`r+1`, `r+2`, `r+3`, then `r+N` three times, each parent after its
-children. With five, the second parent fails, and each call drops what
-it holds: `r-N`, `r-3`, `r-2`, then `r-1` and `r-0`.
+With seven slots in `r`, `with (alloc r) (build 0)` prints `r+0`, `r+1`, `r+2`, `r+3`,
+then `r+N` three times, each parent after its children. With five, the second parent
+fails, and each call drops what it holds: `r-N`, `r-3`, `r-2`, then `r-1` and `r-0`.
 
 ## Values
 
-The [next-dialect checker](../elaborate/) and the
-[reference evaluator](../interpret/) read a program whose `main` takes
-unit. The same image runs natively:
+The [next-dialect checker](../elaborate/) and the [reference evaluator](../interpret/)
+read a program whose `main` takes unit. The same image runs natively:
 
 ```lyren
+let env.core.num.(u32)
+
 let add : u32 -> u32 -> u32 :=
   | a b -> a + b
 
@@ -291,6 +288,9 @@ A unit input binds nothing and takes no parameter, so `lr_main` takes
 the machine alone. Request `V` ends the entry with a report:
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(alloc)
+
 let main : u32 -> u32 :=
   | _ -> (
     let m := alloc machine_size;
@@ -301,16 +301,15 @@ let main : u32 -> u32 :=
   )
 ```
 
-The program prints `heap 0`, `success` and `value 5`. A value is reported as
-the evaluator prints it, an integer in decimal, a bool as `true` or `false`,
-unit as `()`, text between quotes, as `value "hello Lyren"` for RUN.UNIT.002,
-an option as its constructor applies, `none`, `some 3` or `some (some 3)`, a
-result as `ok 7` or `err "zero"`, a tuple as its parts between parentheses,
-`(74, (true, ()))` or `(3,)`, a record with its name and labels,
-`point (x 3, y 4)`, and an array as its literal, but only after a success. A
-value of another type has no report yet, so `V` leaves such a `result`
-unsupported. A product with labels prints as `(a := 1, b := 2)`. Requests
-`G`, `H` and `A` print no value, and the programs they give are the same as before `V`
+The program prints `heap 0`, `success` and `value 5`. A value is reported as the
+evaluator prints it, an integer in decimal, a bool as `true` or `false`, unit as `()`,
+text between quotes, as `value "hello Lyren"` for RUN.UNIT.002, an option as its
+constructor applies, `none`, `some 3` or `some (some 3)`, a result as `ok 7` or `err
+"zero"`, a tuple as its parts between parentheses, `(74, (true, ()))` or `(3,)`, a
+record with its name and labels, `point (x 3, y 4)`, and an array as its literal, but
+only after a success. A value of another type has no report yet, so `V` leaves such a
+`result` unsupported. A product with labels prints as `(a := 1, b := 2)`. Requests `G`,
+`H` and `A` print no value, and the programs they give are the same as before `V`
 existed.
 
 The evaluator's [panic-free fallback](../.x/tests/execution/interpret/panic_free_fallback.lyr)
@@ -318,6 +317,9 @@ matches an option of a word, and its `payload none` reports `value 0`
 natively too. An option is a value, never a slot:
 
 ```lyren full
+let env.core.num.(u32)
+let env.core.text.(bytes)
+
 let lr_payload : bytes -> u32 -> u32 -> (u32, u32, u32) :=
   | m v1 v2 -> (
     match v1 with
@@ -326,9 +328,8 @@ let lr_payload : bytes -> u32 -> u32 -> (u32, u32, u32) :=
   )
 ```
 
-Its input `o` is the parameters `v1`, the tag, and `v2`, the payload,
-and the arm `some x` reads `x` from `v2`, as [Lowering](lowering.md)
-describes for options.
+Its input `o` is the parameters `v1`, the tag, and `v2`, the payload, and the arm `some
+x` reads `x` from `v2`, as [Lowering](lowering.md) describes for options.
 
 ## Fragment
 
@@ -357,18 +358,17 @@ own and write its binding scope, as `let {pub} f := ...` does.
 
 An input's type is `u8`, `u16`, `u32`, `u64`, `u128`, `i8`, `i16`, `i32`, `i64`, `i128`,
 `f32`, `f64`, `float 32`, `float 64`, `bool`, `str`, `string`, `option t`, `provider`, a
-cell `cell t` or `atomic t`, a box `box t` of anything but unit,
-`rc t`, `arc t`, `mutex t`, `guard t` or a declared sum,
-applied or not, or the input is `()`, which matches unit. A loan is `ref t` or `ref {r}
-t`, or `mut t` of anything but a cell. The prelude's other types take no argument, so
-`str u32` is unsupported, as the checker reads it. A `u64`, an `i64` and an `f64` take
-two words, a `u128` and an `i128` four, an option one more than what it holds, unit none
-and any other input one. The inputs of a function hold at most 14 owners,
-wherever they lie among the words. An option, a result or a sum in line that owns something
-counts as one, and so does a provider.
-The types `array t n`, `slice t` and `fin n`, the literal `[x, y]`, the index `xs[i]`
-and the range `xs[a..b]` have [a page of their own](arrays.md), and so have [`result t
-e`, `ok x`, `err x`, `fail e` and `x?`](results.md) and [`vector t`](vectors.md).
+cell `cell t` or `atomic t`, a box `box t` of anything but unit, `rc t`, `arc t`, `mutex
+t`, `guard t` or a declared sum, applied or not, or the input is `()`, which matches
+unit. A loan is `ref t` or `ref {r} t`, or `mut t` of anything but a cell. The prelude's
+other types take no argument, so `str u32` is unsupported, as the checker reads it. A
+`u64`, an `i64` and an `f64` take two words, a `u128` and an `i128` four, an option one
+more than what it holds, unit none and any other input one. The inputs of a function
+hold at most 14 owners, wherever they lie among the words. An option, a result or a sum
+in line that owns something counts as one, and so does a provider. The types `array t
+n`, `slice t` and `fin n`, the literal `[x, y]`, the index `xs[i]` and the range
+`xs[a..b]` have [a page of their own](arrays.md), and so have [`result t e`, `ok x`,
+`err x`, `fail e` and `x?`](results.md) and [`vector t`](vectors.md).
 
 The parts of a tuple type, `(t, u)` or `(t,)`, and the fields of a record, as `let point
 := (x : u32, y : u32)`, are numbers, `bool`, `()`, `str`, `string`, options, results,
@@ -404,15 +404,14 @@ where the function meets one, as `u32` for `(f : u32 -> u32)`, and that of the
 argument otherwise. The argument alone tells no type that owns storage, since only
 the checker knows whether the body takes the value or borrows it.
 
-An input whose type is an arrow, as `(f : u32 -> u32)`, takes a function value:
-the name of a function, a clause in parentheses, as `(| (x : u32) -> x + k)`, or
-a call with too few arguments, as `add 4`. A result, a binding, an arm of a match
-and the end of a sequence may be one too, and a local or an expression in
-parentheses is applied like a function. [Function values](lowering.md) says what
-one may hold and what is unsupported. An operator in parentheses is the clause
-`| x y -> x - y` that the parse filter makes of `(_ - _)`, so `(_ - _) (u8 7)` is
-the function that subtracts its input from 7. The operand gives the type of both
-inputs, as in the [checker](../elaborate/operators.md).
+An input whose type is an arrow, as `(f : u32 -> u32)`, takes a function value: the name
+of a function, a clause in parentheses, as `(| (x : u32) -> x + k)`, or a call with too
+few arguments, as `add 4`. A result, a binding, an arm of a match and the end of a
+sequence may be one too, and a local or an expression in parentheses is applied like a
+function. [Function values](lowering.md) says what one may hold and what is unsupported.
+An operator in parentheses is the clause `| x y -> x - y` that the parse filter makes of
+`(_ - _)`, so `(_ - _) (u8 7)` is the function that subtracts its input from 7. The
+operand gives the type of both inputs, as in the [checker](../elaborate/operators.md).
 
 `future e` runs nothing and is a value as a clause without an input is. `f.await`
 runs its `e`, as in `let later := future (log "body"; k + 1); later.await`. See
@@ -430,25 +429,24 @@ and that of a test has one worker.
 `with unsafe (e)` runs `e`, which may read and write through pointers, as `ptr.read p`
 and `ptr.write p 7`. See [pointers](lowering.md).
 
-A signature is an arrow from each input's type, `()` for a unit input, to the
-result, as `string -> string` for `| (t : string) -> body`. An input that is a
-name alone and a clause that writes no result have the types of the signature,
-which the parse filter put into the image. The collect filter compares the
-signature with what the clause writes, and the generator checks the body
-against the result, so `let f : u32 -> string := | x -> x` is rejected for type
-at the body, where the checker rejects it too. The result may name the effects
-`log`, `state`, `state r`, `fail e`, `async`, `sync`, `diverge`, `alloc`, `unsafe`,
-those of the [host](../elaborate/host.md) and effect parameters, one or several, as in
-`ref {r} (cell u32) -> u32 / log, state r` or `(a -> b / e) -> a -> b / e`. The
-generator only takes the type of a failure from them: the checker decides
-whether the body stays within them. A signature that differs from its clause,
-one with another effect, one of several clauses without a pattern and one of
-anything but a function are unsupported. When such a signature names a type
-parameter, only a use of its function is, as of
-`uncurry : (a -> b -> c) -> (a, b) -> c`. So a unit may join a library for the
-functions whose types are read here. One with `{n : nat}` has an instance for
-[each length](arrays.md#lengths-that-a-call-finds), and one with a longer name of a
-type, as `item` in `{item : type} -> item -> item`, has none yet, so its use waits.
+A signature is an arrow from each input's type, `()` for a unit input, to the result, as
+`string -> string` for `| (t : string) -> body`. An input that is a name alone and a
+clause that writes no result have the types of the signature, which the parse filter put
+into the image. The collect filter compares the signature with what the clause writes,
+and the generator checks the body against the result, so `let f : u32 -> string := | x
+-> x` is rejected for type at the body, where the checker rejects it too. The result may
+name the effects `log`, `state`, `state r`, `fail e`, `async`, `sync`, `diverge`,
+`alloc`, `unsafe`, those of the [host](../elaborate/host.md) and effect parameters, one
+or several, as in `ref {r} (cell u32) -> u32 / log, state r` or `(a -> b / e) -> a -> b
+/ e`. The generator only takes the type of a failure from them: the checker decides
+whether the body stays within them. A signature that differs from its clause, one with
+another effect, one of several clauses without a pattern and one of anything but a
+function are unsupported. When such a signature names a type parameter, only a use of
+its function is, as of `uncurry : (a -> b -> c) -> (a, b) -> c`. So a unit may join a
+library for the functions whose types are read here. One with `{n : nat}` has an
+instance for [each length](arrays.md#lengths-that-a-call-finds), and one with a longer
+name of a type, as `item` in `{item : type} -> item -> item`, has none yet, so its use
+waits.
 
 Every constructor of a sum has no payload, one field or a parenthesized pair of
 them, as in `( | nil | cons (a, list a) )`. A sum that names itself, or that holds
@@ -456,58 +454,53 @@ one that does, owns a slot. Any other sum copies and requests nothing, so a tupl
 record, an option, a result, an array and a failure may hold it, and `main` may give
 it. The page on [sums](sums.md) says what a field may be and how a value lies.
 
-An expression is an integer literal, a text literal, ordinary, multiline or
-raw, whose holes hold an integer or a text, a `string`, `()`, a local, a
-declared provider, `c e` or `c (e, e)` for a constructor, `none` and `some e` of a word
-`e`, a tuple `(e, e)` or `(e,)`, `log t` of a string `t`, whose value is unit,
-`f ()` or `f a b` with every argument and no more,
-as `f () 3` for a nullary `f` would apply a word, a pipeline `b |> f a`,
-which runs `b` before `a`, `u32 e` of a `u32` `e` and so on for each number type, `a + b`, `a - b`
-and `a * b` of two integers of one type, which wrap at its width as
-chapter 14 asks, so `0 - 1` is 4294967295 and `i8 100 + 100` is -56,
-`checked.add a b`, `overflowing.add a b` and `saturating.add a b` of two
-integers of one type and the same forms of `sub` and `mul`, `div a b`,
-`mod a b`, `quot a b` and `rem a b`, whose `b` is no numeral 0, a
-[layout query](../elaborate/layouts.md#layout-queries) as `mem.size_of t`,
-which is a `u64` numeral in the program, `a & b`, `(a | b)`, `a ^ b` and
-`~a` of two integers of one type, `a << 3` and, where they have no sign, `a >> 3`
-by a numeral below the width,
-`a < b`, `a > b`, `a <= b` and `a >= b` of two numbers of one type,
-`ieee.equal a b` and `bits.equal a b` of two `f32`s or two `f64`s,
-`bits.u32 x`, `bits.u64 x`, `bits.f32 n` and `bits.f64 n`, `true`,
-`false`, `a && b`, `a || b` and `!a` of bools, `decide_bool (a = b)` of two
-integers of one type or two bools, `cell e`, `cell.set c e`, `cell.replace c e`,
-the [operations on an atomic cell](../elaborate/atomics.md#operations),
-the [operations on a mutex](../elaborate/mutexes.md#operations),
-`mem.replace x e` and `mem.swap x y` of words, also where a call gives the place, of
-arrays, of options and results with owners and of elements of a vector with owners,
-`cell.get c` of a word, a record of numbers or an [array](arrays.md#values)
-whose elements own no storage, `box e`, `box.init e`, the handler `alloc p` for
-any provider expression `p`, the handler `attempt`, a scope `with h (e)`
-for any handler expression `h`, `alloc.in p e`, a parenthesized
-expression or a sequence of `let x := e;` and `let _ := e;` bindings and
-discarded expressions that ends with an expression. `let x : t := e;`
-checks `e` against the written type `t`, as a body is checked against a
-written result, so `let b : bool := 3;` is rejected for type at `3` and
-`let s : str := "a";` lends the literal's text. In a sequence,
-`let _ := with h;` protects the rest of the sequence with the handler
-`h`, as `let _ := with (alloc r);` and `let _ := with attempt;` do, and
-`let a := arena 3;` opens a [local provider](lowering.md) for the rest. A match takes an
-integer subject and arms, guarded or not: numerals of its type that no
-earlier arm without a guard names, then a final `_` or name, which binds
-the value for its arm, as in `match k with | 0 -> leaf 7 | n -> leaf n`. A text and a
-function take names alone, and so does a loan of anything but a declared sum. A match on
-a local of a declared sum or on a loan of one reads it through a shared loan, as in
-`match t with | leaf x -> leaf x | node (_, _) -> leaf 0`: each arm
-names a constructor of the sum with a pattern for each field, or is a
-final `_` or name. The pattern of a field is what its type takes, to any
-depth, in parentheses or not: a numeral, `some n`, a pattern for
-each part of a tuple or a record, a constructor of its sum, a name or `_`. The
-name of a field without a handle binds a copy of its words. A handle's
-name takes the field, or the whole sum for a final name, so the match
-consumes its subject, as `mirror` does:
+An expression is an integer literal, a text literal, ordinary, multiline or raw, whose
+holes hold an integer or a text, a `string`, `()`, a local, a declared provider, `c e`
+or `c (e, e)` for a constructor, `none` and `some e` of a word `e`, a tuple `(e, e)` or
+`(e,)`, `log t` of a string `t`, whose value is unit, `f ()` or `f a b` with every
+argument and no more, as `f () 3` for a nullary `f` would apply a word, a pipeline `b |>
+f a`, which runs `b` before `a`, `u32 e` of a `u32` `e` and so on for each number type,
+`a + b`, `a - b` and `a * b` of two integers of one type, which wrap at its width as
+chapter 14 asks, so `0 - 1` is 4294967295 and `i8 100 + 100` is -56, `checked.add a b`,
+`overflowing.add a b` and `saturating.add a b` of two integers of one type and the same
+forms of `sub` and `mul`, `div a b`, `mod a b`, `quot a b` and `rem a b`, whose `b` is
+no numeral 0, a [layout query](../elaborate/layouts.md#layout-queries) as `mem.size_of
+t`, which is a `u64` numeral in the program, `a & b`, `(a | b)`, `a ^ b` and `~a` of two
+integers of one type, `a << 3` and, where they have no sign, `a >> 3` by a numeral below
+the width, `a < b`, `a > b`, `a <= b` and `a >= b` of two numbers of one type,
+`ieee.equal a b` and `bits.equal a b` of two `f32`s or two `f64`s, `bits.u32 x`,
+`bits.u64 x`, `bits.f32 n` and `bits.f64 n`, `true`, `false`, `a && b`, `a || b` and
+`!a` of bools, `decide_bool (a = b)` of two integers of one type or two bools, `cell e`,
+`cell.set c e`, `cell.replace c e`, the [operations on an atomic
+cell](../elaborate/atomics.md#operations), the [operations on a
+mutex](../elaborate/mutexes.md#operations), `mem.replace x e` and `mem.swap x y` of
+words, also where a call gives the place, of arrays, of options and results with owners
+and of elements of a vector with owners, `cell.get c` of a word, a record of numbers or
+an [array](arrays.md#values) whose elements own no storage, `box e`, `box.init e`, the
+handler `alloc p` for any provider expression `p`, the handler `attempt`, a scope `with
+h (e)` for any handler expression `h`, `alloc.in p e`, a parenthesized expression or a
+sequence of `let x := e;` and `let _ := e;` bindings and discarded expressions that ends
+with an expression. `let x : t := e;` checks `e` against the written type `t`, as a body
+is checked against a written result, so `let b : bool := 3;` is rejected for type at `3`
+and `let s : str := "a";` lends the literal's text. In a sequence, `let _ := with h;`
+protects the rest of the sequence with the handler `h`, as `let _ := with (alloc r);`
+and `let _ := with attempt;` do, and `let a := arena 3;` opens a [local
+provider](lowering.md) for the rest. A match takes an integer subject and arms, guarded
+or not: numerals of its type that no earlier arm without a guard names, then a final `_`
+or name, which binds the value for its arm, as in `match k with | 0 -> leaf 7 | n ->
+leaf n`. A text and a function take names alone, and so does a loan of anything but a
+declared sum. A match on a local of a declared sum or on a loan of one reads it through
+a shared loan, as in `match t with | leaf x -> leaf x | node (_, _) -> leaf 0`: each arm
+names a constructor of the sum with a pattern for each field, or is a final `_` or name.
+The pattern of a field is what its type takes, to any depth, in parentheses or not: a
+numeral, `some n`, a pattern for each part of a tuple or a record, a constructor of its
+sum, a name or `_`. The name of a field without a handle binds a copy of its words. A
+handle's name takes the field, or the whole sum for a final name, so the match consumes
+its subject, as `mirror` does:
 
 ```lyren
+let env.core.num.(u32)
+
 let mirror : tree u32 -> tree u32 :=
   | t -> match t with
     | leaf x      -> leaf x
@@ -532,6 +525,8 @@ constructor of another type is a type error in any of them and in a match on a
 word. Arms are tried in order, so several may name one constructor:
 
 ```lyren
+let env.core.num.(u32)
+
 let last : list u32 -> u32 :=
   | l -> match l with
     | cons (x, nil)  -> x
@@ -539,15 +534,13 @@ let last : list u32 -> u32 :=
     | nil            -> 0
 ```
 
-The arms of a bool, an option, a product and a sum must cover every value, or
-the match is rejected for coverage where the checker rejects it: `leaf 0`
-leaves `leaf 1` over, and `cons (x, nil)` a list of two. A guarded arm
-covers nothing. A local that has a constructor's name hides the constructor
-in a pattern, as in the checker.
-A function, a provider or a sum of that name does not. The prelude gives
-`option`, `some` and `none`, unless the unit declares constructors of these
-names, as the cases of the
-[placement replay](../../tests/compiler/placement/README.md) do.
+The arms of a bool, an option, a product and a sum must cover every value, or the match
+is rejected for coverage where the checker rejects it: `leaf 0` leaves `leaf 1` over,
+and `cons (x, nil)` a list of two. A guarded arm covers nothing. A local that has a
+constructor's name hides the constructor in a pattern, as in the checker. A function, a
+provider or a sum of that name does not. The prelude gives `option`, `some` and `none`,
+unless the unit declares constructors of these names, as the cases of the [placement
+replay](../../tests/compiler/placement/README.md) do.
 
 ## Lowering
 
@@ -562,40 +555,35 @@ machine with its slots, texts and providers and checks each drop in a test.
 
 ## Verdicts
 
-The first verdict wins and the filter prints it with its source offset,
-as in `rejected type@312`. A missing feature or an exhausted limit is
-never a rejection, and neither is a recovered tree, since a construct
-that the parser does not read yet leaves repairs too. The one exception
-is a scope without its body: chapter 28 gives every scope a
-parenthesized body, and the parser keeps a missing body where the
-handler is not followed by one, as in `with (alloc r)`. Such a tree is
-rejected for `syntax` at the first such scope, whatever else the parser
-repaired, while `(let x := with (alloc r))`, a binding without the rest
-it scopes over, stays an unsupported tree.
+The first verdict wins and the filter prints it with its source offset, as in `rejected
+type@312`. A missing feature or an exhausted limit is never a rejection, and neither is
+a recovered tree, since a construct that the parser does not read yet leaves repairs
+too. The one exception is a scope without its body: chapter 28 gives every scope a
+parenthesized body, and the parser keeps a missing body where the handler is not
+followed by one, as in `with (alloc r)`. Such a tree is rejected for `syntax` at the
+first such scope, whatever else the parser repaired, while `(let x := with (alloc r))`,
+a binding without the rest it scopes over, stays an unsupported tree.
 
-A name that no local, declaration or word of this generator gives a
-meaning is rejected for `scope`, as `missing 3` is, at the same offset
-where the checker rejects it. A word of the
-[prelude](../elaborate/words.lyr) that this generator does not read yet,
-as `nat` or `await`, is unsupported `name` instead, never out of
-scope, and so is an integer type of another width, as `u24`. The parse filter
-leaves the code of its prelude word with each name, so a new word is
-unsupported here without a list to extend. Only a word that means nothing
-where it stands, as `add` alone or `some` as a type, stays out of scope.
-A type parameter that no argument gives a type, as `a` in
-`let empty := | () : option a -> none`, has the one that the checker
-[hands over](../elaborate/handlers.md#entries-with-parameters). It is unsupported
-`instance` where the checker found none, as in `empty () |> size`, or where a function
-only passes an entry on, as `u32 -> () / say s` does. A `none` at the start of a pipeline
-has the checker's type too. In `let x := keep none` it is an option of a `u32`, so a later
-use of `x` as another option is unsupported `instance`.
-So is an argument that does not fit what earlier ones gave, as `true` in
-`unwrap none true`: the checker may know the type from what surrounds the
-call, so the generator does not reject it. A function whose body is
-[foreign](../elaborate/bindings.md#foreign-functions) is unsupported `expression`
-where a program names it, since no call of foreign code is lowered yet. Whoever
-lowers one keeps [rule 7](../.x/spec/35-abi.md#foreign-functions): it leaves the mark
-of `note_effect`, and a top-level value that reaches one is not computed at each use.
+A name that no local, declaration or word of this generator gives a meaning is rejected
+for `scope`, as `missing 3` is, at the same offset where the checker rejects it. A word
+of the [prelude](../elaborate/words.lyr) that this generator does not read yet, as `nat`
+or `await`, is unsupported `name` instead, never out of scope, and so is an integer type
+of another width, as `u24`. The parse filter leaves the code of its prelude word with
+each name, so a new word is unsupported here without a list to extend. Only a word that
+means nothing where it stands, as `add` alone or `some` as a type, stays out of scope. A
+type parameter that no argument gives a type, as `a` in `let empty := | () : option a ->
+none`, has the one that the checker [hands
+over](../elaborate/handlers.md#entries-with-parameters). It is unsupported `instance`
+where the checker found none, as in `empty () |> size`, or where a function only passes
+an entry on, as `u32 -> () / say s` does. A `none` at the start of a pipeline has the
+checker's type too. In `let x := keep none` it is an option of a `u32`, so a later use
+of `x` as another option is unsupported `instance`. So is an argument that does not fit
+what earlier ones gave, as `true` in `unwrap none true`: the checker may know the type
+from what surrounds the call, so the generator does not reject it. A function whose body
+is [foreign](../elaborate/bindings.md#foreign-functions) is unsupported `expression`
+where a program names it, since no call of foreign code is lowered yet. Whoever lowers
+one keeps [rule 7](../.x/spec/35-abi.md#foreign-functions): it leaves the mark of
+`note_effect`, and a top-level value that reaches one is not computed at each use.
 
 | Verdict | Detail |
 | --- | --- |

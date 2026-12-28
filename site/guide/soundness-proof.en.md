@@ -7,6 +7,9 @@ A proof can end in `true = false` without breaking consistency. Read the inputs 
 The [dependent checker example](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/kernel/order_never_holds_refuted.lyr) expects acceptance.
 
 ```lyren
+let env.core.bool.(false, true)
+let env.core.num.(nat)
+
 let right : ∀ (n : nat) -> n < n -> true = false :=
   | n h -> elim (| (_h : n < n) -> true = false) h
 ```
@@ -22,6 +25,9 @@ A hypothesis comes from a binder. An [opaque definition](https://github.com/ubug
 In this [next-dialect example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/prove/README.md), the guard supplies a fact only inside its arm.
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(u8, u32)
+
 let xs : array u8 4 := [10, 20, 30, 40]
 
 let after : u32 -> u8 :=

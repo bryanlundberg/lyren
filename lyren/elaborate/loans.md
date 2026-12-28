@@ -89,6 +89,8 @@ tells nothing, and `x` alone decides. A callback with an effect that holds a loa
 A function may also pass on a callback that it was given. In
 
 ```lyren
+let env.core.mem.(ref)
+
 let run : (ref {r} t -> ref {r} t) -> ref {r} t -> ref {r} t :=
   | f x -> thru f x
 ```
@@ -218,6 +220,8 @@ A scope may run a task until it ends, after the names of its body are gone. So
 where a task is dropped, its scope takes over its loans:
 
 ```lyren
+let env.s0.mem.(size)
+
 let main :=
   | () -> with scope (
     let h := handle 1;

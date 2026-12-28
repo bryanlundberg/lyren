@@ -10,6 +10,8 @@ lacks one. A text in a pattern, as in `name "lyr"`, is a guard here too.
   guard held:
 
   ```lyren
+  let env.core.bool.(false, true)
+
   let v2 := match true with
     | _ when (
       let (v3, v4, v5) := (

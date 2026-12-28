@@ -37,6 +37,9 @@ width of a constant: `size + size` is 400 where `size` is the `u8` 200.
 total, transparent definitions, so an endpoint may also call functions:
 
 ```lyren
+let env.core.num.(nat, succ)
+let env.core.proof.(refl)
+
 let double :=
   | (k : nat) -> k + k
 
@@ -75,6 +78,10 @@ fix it before the call takes `i`. A guard against 4 says too little if
 `{n : nat}` before the inputs makes `n` an index that no call writes:
 
 ```lyren
+let env.core.array.(array)
+let env.core.mem.(ref)
+let env.core.num.(fin, nat, u32)
+
 let at : {n : nat} -> ref (array u32 n) -> fin n -> u32 :=
   | xs i -> xs[i]
 ```
@@ -98,6 +105,10 @@ unsupported. [Its cases](../.x/tests/types/indices/inputs.lyr) show what runs.
 `n` may stand in a sum and in a product with a number, as in `array u8 (2 * n + 1)`:
 
 ```lyren
+let env.core.array.(array)
+let env.core.mem.(ref)
+let env.core.num.(nat, u32)
+
 let first : {n : nat} -> ref (array u32 (n + 1)) -> u32 :=
   | xs -> xs[0]
 ```
@@ -123,6 +134,9 @@ the same checked image and tree as for `C`. Given this source, including
 the line break between the two declarations,
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(nat, u8)
+
 let shape := {n @ 0 : nat} -> array u8 (n * n) -> array u8 n
 
 let target :=
@@ -154,6 +168,9 @@ Ask the checker for `M` and the [settling filter](README.md#run-the-filters-by-h
 for `J`. Here the first input gives the area and the second gives one side.
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(nat, u8)
+
 let shape :=
   {n @ 0 : nat} -> {m @ 0 : nat} -> array u8 (n * m) -> array u8 m -> array u8 n
 
@@ -193,6 +210,9 @@ Ask the checker for `K` and the settling filter for `J`. A third array
 gives a length the checker can already predict.
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(nat, u8)
+
 let shape :=
   {n @ 0 : nat} -> {m @ 0 : nat} -> array u8 (n * m) -> array u8 m -> array u8 n -> u8
 
@@ -238,6 +258,9 @@ The result of a call meets its expected type before the arguments are
 checked. Ask for `K` and `J` on this [matrix product](../.x/tests/inference/indices/products.lyr).
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(f32, nat)
+
 let product :=
   {m @ 0 : nat} -> {k @ 0 : nat} -> {n @ 0 : nat} ->
     array (array f32 k) m -> array (array f32 n) k -> array (array f32 n) m
@@ -303,6 +326,9 @@ may ask for every type, see
 [polymorphic inputs](declarations.md#polymorphic-inputs):
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(nat, u8, u32)
+
 let both : ({n : nat} -> array u8 n -> u32) -> u32 :=
   | f -> f [1, 2, 3] + f [4]
 ```

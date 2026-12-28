@@ -48,6 +48,8 @@ The prelude defines `other` by a split. `decide y x` is a program by induction o
 numbers, and the refutation of `1 ≤ 0` closes the arm of the negated goal:
 
 ```lyren
+let env.core.num.(nat)
+
 let either : nat -> nat -> type 0 :=
   | x y -> (
     | low  (x ≤ y)
@@ -90,6 +92,8 @@ for a number and what counts against it. The [second replay](../lyren/audit/READ
 counts in the same way:
 
 ```lyren
+let env.core.num.(nat)
+
 let int : type 0 := (nat, nat)
 
 let whole : nat -> int :=
@@ -126,6 +130,8 @@ prelude proves it by a split. If `p ≤ m` holds, the product of this proof with
 is the claim, and otherwise `m < p` gives it:
 
 ```lyren
+let env.core.num.(int)
+
 let square := opaque
   | (x : int) : most (whole 0) (mul x x) ->
     elim (
@@ -139,7 +145,12 @@ The proof names each square that is left over. So `0 <= x * x` becomes this one,
 says that `x * x` is less than zero:
 
 ```lyren
-other_int (whole 0) (mul x x) (| n0 -> 1 * n0 + given (0 ≤ 1) refl * square x)
+let env.core.num.(int)
+let env.core.proof.(refl)
+
+let zero_most_square : ∀ (x : int) -> most (whole 0) (mul x x) :=
+  | x ->
+    other_int (whole 0) (mul x x) (| n0 -> 1 * n0 + given (0 ≤ 1) refl * square x)
 ```
 
 The certificate does not say how many squares are left, so here the adapter does count. It
@@ -185,6 +196,8 @@ proof for its own type, so it cannot use a proof that leaves out one of its
 constructors:
 
 ```lyren full
+let env.core.proof.(refl)
+
 let num : type 0 := (
   | zero
   | succ num

@@ -72,6 +72,7 @@ cannot stand in for a borrowing method. No implicit copy, integer
 widening or conversion through an unrelated type is permitted.
 
 ```lyren
+let env.core.num.(u8)
 let env.std.iter.(exact, fold)
 
 let parity : exact u8 3 -> u8 :=

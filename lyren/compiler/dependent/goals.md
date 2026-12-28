@@ -71,6 +71,8 @@ goes on to the next command after a failed one, so the cursor keeps its context
 when another declaration is rejected.
 
 ```lyren
+let env.core.num.(u32)
+
 let a : type 0 := 7
 
 let b : u32 -> u32 :=

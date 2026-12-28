@@ -9,6 +9,9 @@ it follows what a program computes, compares and knows, and asks
 [Tono](../../tono/README.md) for a proof of each place.
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(u8, u32)
+
 let xs : array u8 4 := [10, 20, 30, 40]
 
 let after : u32 -> u8 :=

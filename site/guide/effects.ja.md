@@ -5,6 +5,9 @@
 ## 関数の型からエフェクトを読み取る {#section-1}
 
 ```lyren
+let env.core.arith.(div)
+let env.core.num.(u32)
+
 let rate : () -> u32 / rate
 
 let total : u32 -> u32 / rate :=
@@ -17,6 +20,8 @@ let total : u32 -> u32 / rate :=
 ## ハンドラで応答する {#section-2}
 
 ```lyren
+let env.core.num.(u32)
+
 let taxed : u32 -> (() -> a / (rate, e)) -> a / e :=
  // ^?
   | percent -> (

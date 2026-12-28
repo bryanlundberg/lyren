@@ -4,6 +4,11 @@ An Apple M3 Pro with other work on it. This program sums up to 1,024 words a mil
 and takes four in a round:
 
 ```lyren
+let env.core.array.(slice)
+let env.core.effect.(diverge, state)
+let env.core.mem.(mut, stack)
+let env.core.num.(u32)
+
 let fill : mut (slice u32) -> u32 -> () / state :=
   | xs i when i < slice.len xs -> (
     xs[i] := i * 2654435761;

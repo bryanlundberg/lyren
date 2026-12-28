@@ -7,6 +7,11 @@ How a program holds the vectors of
 [runtime_vectors.lyr](runtime_vectors.lyr) is their runtime.
 
 ```lyren
+let env.core.array.(vector)
+let env.core.effect.(state)
+let env.core.mem.(alloc, arena, mut)
+let env.core.num.(u8)
+
 let r := arena 15
 
 let fill : mut (vector u8) -> u8 -> () / alloc, state :=

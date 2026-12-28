@@ -61,6 +61,14 @@ This makes the eleven goals of an array, up to four at a time, and stops at the 
 that fails:
 
 ```lyren
+let env.core.arith.(mod)
+let env.core.effect.(diverge, fail, state)
+let env.core.num.(u32)
+let env.core.result.(ok)
+let env.core.task.(async)
+let env.std.host.(tool, with_argument)
+let env.std.process
+
 let make_all : () -> () / async, process, state, fail u32, diverge :=
   | () -> process.spread 4 11 (| i -> goal i)
 

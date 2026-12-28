@@ -7,6 +7,9 @@
 完全版の方言で書かれた [arenas.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arenas.lyr) を開きます．この版のドライバーを用意して，リポジトリのルートで `lyr exec lyren/compiler/examples/next/arenas.lyr` を実行します．元の例と比べられるように，同じ場所に複製を作り，そちらで実験しましょう．
 
 ```lyren
+let env.core.mem.(alloc, arena, box)
+let env.core.num.(u32)
+
 let main :=
   | () ->
     let scratch := arena 4
@@ -41,9 +44,14 @@ let count : box u32 -> box u32 -> u32 :=
 `lyr check lyren/compiler/examples/next/reject/arenas.lyr` を実行します．[拒否される例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/arenas.lyr) が `scratch` に要求するのは一枠だけで，容量は足りています．どの変数が先に役目を終えるか，束縛を下から上へ読んでみましょう．
 
 ```lyren
+let env.core.mem.(alloc, arena, box, cell)
+let env.core.num.(u32)
+
+let main :=
+  | () ->
     let kept    := cell (box (u32 0))
     let scratch := arena 4
-    let _       := with (alloc scratch) (cell.set kept (box 1))
+    let _       := with (alloc scratch) (box 1 |> cell.set kept)
     u32 1
 ```
 

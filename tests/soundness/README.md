@@ -29,6 +29,8 @@ One program is one file, `AREA/NAME.lyr`. The areas are `kernel`, `types`, `owne
 // attack: an owner that is given away twice
 // source: rust-lang/rust#25860
 // expect: rejected ownership
+let env.core.num.(u32)
+
 let one := new u32
 ```
 

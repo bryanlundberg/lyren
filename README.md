@@ -29,6 +29,13 @@ The packet declares a length of 300 in its first two bytes. Give the parser the
 whole header, then lend it just one byte.
 
 ```lyren
+let env.core.array.(array, slice)
+let env.core.effect.(log)
+let env.core.mem.(ref)
+let env.core.num.(u8, u16)
+let env.core.option.(none, option, some)
+let env.core.text.(string)
+
 let main :=
   | () ->
     let packet : array u8 4 := [1, 44, 7, 9]
@@ -76,6 +83,11 @@ Two tasks square their arguments. Both are started before either result is
 awaited. The enclosing scope owns their lifetimes.
 
 ```lyren
+let env.core.effect.(log)
+let env.core.num.(u32)
+let env.core.task.(fork, future, scope)
+let env.core.text.(string)
+
 let main :=
   | () -> with scope (
     let left  := fork (future (work "left"  3));
@@ -100,6 +112,10 @@ Whatever a function does besides giving a result stands behind the slash of its 
 Here it asks for a tax rate, and the caller answers:
 
 ```lyren
+let env.core.arith.(div)
+let env.core.effect.(log)
+let env.core.num.(u32)
+
 let main :=
   | () ->
     log "Japan:   ${with (taxed 10) (total 200)}"
@@ -133,6 +149,9 @@ Here the compiler builds a four-entry Gray code table. Only the four values
 `[0, 1, 3, 2]` need to survive into the program.
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(u32)
+
 let codes : array u32 4 := comptime [gray 0, gray 1, gray 2, gray 3]
 
 let gray : u32 -> u32 :=
@@ -169,6 +188,8 @@ that they agree for every pair of lengths.
 </p>
 
 ```lyren
+let env.core.num.(nat, u32)
+
 let doubled :
   ∀ {a : type 0} {m : nat} -> vec a m -> ∀ {n : nat} -> vec a n ->
     vec a (2 * (n + m)) :=
@@ -188,6 +209,9 @@ Change the final `6` to `5` and the declaration fails to type-check.
 The same checker accepts a polynomial identity by normalization.
 
 ```lyren
+let env.core.num.(nat)
+let env.core.proof.(refl)
+
 let square : ∀ (m n : nat) -> (m + n) * (m + n) = m * m + 2 * m * n + n * n :=
   | m n -> refl
 ```

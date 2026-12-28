@@ -12,6 +12,10 @@ come from another one. The RUN.PTR cases, for
 [execution suite](../../tests/compiler/execution/README.md) observe them.
 
 ```lyren
+let env.core.mem.(mut)
+let env.core.num.(u32)
+let env.core.ptr.(ptr, unsafe)
+
 let main :=
   | () -> (
     let x := mut (u32 42);

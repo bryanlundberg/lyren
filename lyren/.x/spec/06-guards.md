@@ -6,6 +6,8 @@ This is the next-dialect contract for every clause with `when`, including
 ordinary functions and match arms. See [decisions and evidence](10-elaboration.md#decidable-guards-and-relation-laws).
 
 ```lyren
+let env.core.option.(none, some)
+
 let take_if_ready :=
   | some x when ready x -> some x
   | _                   -> none
@@ -64,10 +66,13 @@ the indicated predicate in the following template. The miss predicate
 returns false, the hit predicate true. Both inspect by shared loan.
 
 ```lyren
-match subject with
-  | some x when probe x -> use x
-  | some x              -> recover x
-  | none                -> empty
+let env.core.option.(none, some)
+
+let run :=
+  | subject -> match subject with
+    | some x when probe x -> use x
+    | some x              -> recover x
+    | none                -> empty
 ```
 
 Both payload bodies consume once. For accepted rows check evaluator

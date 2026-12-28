@@ -27,6 +27,9 @@ In this fragment each step removes constructors. That termination argument does 
 This [next-dialect test](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/types/cover_guarded_payload.lyr) expects `rejected coverage`. Both constructors appear. Follow the payload.
 
 ```lyren
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+
 let below : option u32 -> u32 :=
   | some n when n < 9 -> n
   | none              -> 0
@@ -45,6 +48,9 @@ Coverage asks whether there is an arm to take. Checking each result lets a calle
 The [effect rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/effects.md) charge a call for the arrow it finishes applying. In this [partial application](https://github.com/ubugeeei-prod/lyren/blob/main/tests/soundness/effects/effect_of_partial_call_twin.lyr), count the arguments before the log can occur.
 
 ```lyren
+let env.core.effect.(log)
+let env.core.num.(u32)
+
 let late : u32 -> u32 -> u32 / log :=
   | n m -> (
     log "late";

@@ -5,6 +5,10 @@
 ## 引数の型を読む {#section-1}
 
 ```lyren
+let env.core.mem.(ref)
+let env.core.num.(u32)
+let env.core.text.(string)
+
 let book := (
   title : string,
   pages : u32,
@@ -23,6 +27,8 @@ let shred : book -> u32 :=
 ## 所有権が移るタイミング {#section-2}
 
 ```lyren
+let env.core.effect.(log)
+
 let main :=
   | () ->
     let novel := book (title := "Lyra", pages := 212)

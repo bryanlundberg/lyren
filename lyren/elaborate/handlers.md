@@ -5,6 +5,8 @@ What the [checker](README.md) and the [evaluator](../interpret/) support of
 [handlers by clauses](../.x/spec/28-computation.md#handlers-by-clauses).
 
 ```lyren
+let env.core.num.(u32)
+
 let ask : () -> u32 / ask
 
 let give : u32 -> (() -> a / (ask, e)) -> a / e :=

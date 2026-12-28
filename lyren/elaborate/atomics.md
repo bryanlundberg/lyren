@@ -5,6 +5,10 @@ What the [checker](README.md) asks of `atomic t` and its operations, after
 [MEM.ATOMIC](../.x/tests/ownership/atomics/orders.lyr) shows the rules.
 
 ```lyren
+let env.core.mem.(ref)
+let env.core.num.(u16)
+let env.core.sync.(acquire, atomic, release)
+
 let publish : ref (atomic u16) -> u16 -> () / sync :=
   | a n -> atomic.store a n release
 
@@ -84,6 +88,12 @@ order means between threads.
 `t` may be a sum whose constructors have no payload, if it has no type parameter:
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.mem.(ref)
+let env.core.proof.(refine)
+let env.core.result.(err, ok)
+let env.core.sync.(acq_rel, atomic, relaxed)
+
 let phase := (
   | idle
   | running
@@ -118,6 +128,14 @@ thread reads there meets its condition, whatever the orders are, as nobody can w
 another one:
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.effect.(diverge)
+let env.core.mem.(ref)
+let env.core.num.(u32)
+let env.core.proof.(refine)
+let env.core.result.(err, ok)
+let env.core.sync.(acq_rel, atomic, relaxed)
+
 let seats := refine u32 (| n -> n < 9)
 
 let take : ref (atomic seats) -> bool / (sync, diverge) :=

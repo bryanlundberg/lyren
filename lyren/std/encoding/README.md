@@ -65,10 +65,10 @@ Spreadsheets and databases export such files. This program prints a column of
 one, says where another one is wrong and writes a third:
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.encoding.csv
-
 let env.std.io.print
-
 let env.std.text.lines
 
 let orders := "item,count,note\r\ntea,3,\"green, 100 g\"\r\ncups,12,\r\n"
@@ -139,8 +139,8 @@ end of the cell at LF, just as the guard does.
 and writes such a tree:
 
 ```lyren
+let env.core.num.(u32)
 let env.std.encoding.xml
-
 let env.std.io.print
 
 let menu := "<menu><tea price='3'>Assam &amp; milk</tea><tea>Sencha</tea></menu>"
@@ -201,6 +201,8 @@ the text once, leaves it as it is and makes a table of its values. A value is a
 row of this table, and `json.root` is the whole text.
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.encoding.json
 
 // The line of a position in a request, or 0.
@@ -243,8 +245,8 @@ Files in JSON Lines hold most of the cases of this repository. `inside` gives
 the lines of such a text, and `after` goes from one to the next:
 
 ```lyren
+let env.core.num.(u32)
 let env.std.encoding.json
-
 let env.std.io.print
 
 // Print the name of each line.

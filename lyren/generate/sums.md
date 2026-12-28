@@ -4,6 +4,8 @@ How the [generator](README.md) lays out a value of a declared sum. Matches and
 patterns are in [lowering](lowering.md#lowering).
 
 ```lyren
+let env.core.num.(u32)
+
 let hue := (
   | red
   | green
@@ -96,6 +98,9 @@ unsupported in the checker.
 ## Records with type parameters
 
 ```lyren
+let env.core.bool.(bool)
+let env.core.text.(string)
+
 let entry :=
   | k v -> (key : k, value : v)
 

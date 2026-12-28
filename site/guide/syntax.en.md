@@ -15,6 +15,8 @@ let coin := (
 ```
 
 ```lyren
+let env.core.num.(u32)
+
 let worth : coin -> u32 :=
   | copper -> 1
   | silver -> 20
@@ -28,6 +30,8 @@ The signature tells the checker to interpret `gold` as a case of `coin` and chec
 ## Application and sequence layout {#layout}
 
 ```lyren
+let env.core.effect.(log)
+
 let main :=
   | () ->
     let total := worth gold + worth silver * 3
@@ -43,6 +47,9 @@ A clause arrow or a definition sign at the end of a line can open a block. Align
 ## Patterns, guards and fallbacks {#patterns}
 
 ```lyren
+let env.core.num.(u8, u32)
+let env.core.option.(none, option, some)
+
 let in_month : u32 -> option u8 :=
   | m when m < 12 -> some days[m]
   | _             -> none
@@ -55,6 +62,9 @@ Try moving the wildcard first. It would take even valid months. An earlier uncon
 ## Match arms and payloads {#match}
 
 ```lyren
+let env.core.effect.(log)
+let env.core.option.(none, some)
+
 let main :=
   | () ->
     log "${in_some_month 9}"

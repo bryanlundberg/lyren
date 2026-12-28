@@ -421,6 +421,9 @@ each export is the `{pub}` function of the last file with this name, `_` for `-`
 the same types:
 
 ```lyren
+let env.core.num.(u32)
+let env.core.text.(string)
+
 let env.module := env.demo.greet
 
 let {pub} greet : string -> string :=

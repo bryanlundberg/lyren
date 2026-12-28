@@ -7,6 +7,9 @@ A file can contain any bytes. A title must be valid UTF-8. In the full dialect, 
 A `string` owns text. A `str` borrows valid UTF-8. In [owners.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/owners.lyr) the book owns its title. This accessor lends the title for as long as the caller can borrow the book.
 
 ```lyren
+let env.core.mem.(ref)
+let env.core.text.(str, string)
+
 let title : ref book -> str :=
   | b -> string.view b.title
 ```
@@ -38,6 +41,10 @@ Import `let env.std.text.utf8` for [scalar operations](https://github.com/ubugee
 With `let env.std.text`, [text.find and text.find_last](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.lyr) return optional byte offsets. For `"é"` in `"café été"` the [searches](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/text/places.lyr) give 3 and 9. Use `text.cut` when you need the two views around the first match.
 
 ```lyren
+let env.core.option.(none, some)
+let env.core.text.(str, string)
+let env.std.text
+
 let setting : string -> str -> string :=
   | shown line -> match text.cut "=" line with
     | none               -> shown

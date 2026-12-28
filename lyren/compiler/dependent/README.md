@@ -17,11 +17,10 @@ share its parser and checker. Start with the [examples](../examples/README.md).
 
 ## Checker source order
 
-The [compiler package](../.config.lyr) assembles `//compiler:dependent_core`
-in this order. Each file is a module that imports what it uses by name, also
-from a later one, and all share the same arena. Other packages can import the
-`{pub}` names. To make a unit by hand, give its files in this order to
-[join.sh](../../../.x/join.sh).
+The [compiler package](../.config.lyr) assembles `//compiler:dependent_core` in this
+order. Each file is a module that imports what it uses by name, also from a later one,
+and all share the same arena. Other packages can import the `{pub}` names. To make a
+unit by hand, give its files in this order to [join.sh](../../../.x/join.sh).
 
 1. [arena.lyr](arena.lyr) holds the registers, the first error and the records.
 2. [syntax.lyr](syntax.lyr) contains the lexer, parser and natural numbers. It
@@ -91,87 +90,77 @@ suites. The adapter joins `arena.lyr` through `declarations.lyr` with the
 files of [solver](solver/). `lyr build` uses that compiler for every target. Its
 image equals that of the plain C0 for a unit that both read.
 
-The term, substitution and display helpers take curried inputs, as in
-`level b 0 0`. The core writes `: u32` as a result type where C0 needs one, on
-a function that an earlier definition or the function itself calls (E28). A
-`: bool` or product result stays written. A record's tag is read with
-`tag_of b term`, which costs one call: the level case of thirteen wraps took
-0.23 to 0.24 s instead of 0.22 s on darwin-01. A byte inside a record, such as
-the binder marks at `record + 2`, is still read with `get`. `facts.next`,
-`origin_of`, `print_slice`, `report_error`, `display_type` and
-`type_fields` keep one product input, since the editor's renderer and
-overload test call them too. The overload test finds a declaration's
-value with `lookup` and `bucket` itself, so the core keeps no helper for
-it.
+The term, substitution and display helpers take curried inputs, as in `level b 0 0`. The
+core writes `: u32` as a result type where C0 needs one, on a function that an earlier
+definition or the function itself calls (E28). A `: bool` or product result stays
+written. A record's tag is read with `tag_of b term`, which costs one call: the level
+case of thirteen wraps took 0.23 to 0.24 s instead of 0.22 s on darwin-01. A byte inside
+a record, such as the binder marks at `record + 2`, is still read with `get`.
+`facts.next`, `origin_of`, `print_slice`, `report_error`, `display_type` and
+`type_fields` keep one product input, since the editor's renderer and overload test call
+them too. The overload test finds a declaration's value with `lookup` and `bucket`
+itself, so the core keeps no helper for it.
 
 S delegates the original source to S0 before checking. Successful checks
 return D, followed by TSV for T. Successful specialization returns an S0
 program. A dependent error ends the request without a success marker.
 
-The checker accepts a source fragment without an entry point. It checks all
-declarations and never runs the input. Success is silent. For the error that
-stands first in the text the standalone entry writes `E<code>@<offset>\n` and
-calls `write 256` to trap. Offsets count bytes from zero in the original input.
-The CLI renders the diagnostic with a source location on stderr.
-Add `--ai` before `check` for one JSON object per diagnostic.
+The checker accepts a source fragment without an entry point. It checks all declarations
+and never runs the input. Success is silent. For the error that stands first in the text
+the standalone entry writes `E<code>@<offset>\n` and calls `write 256` to trap. Offsets
+count bytes from zero in the original input. The CLI renders the diagnostic with a
+source location on stderr. Add `--ai` before `check` for one JSON object per diagnostic.
 
 ## Selecting a grammar
 
-Ordinary `lyr check`, `lyr types` and editor snapshots use the same
-[token scan](dialect.lyr). The scan skips line comments, escaped
-quoted bytes and whitespace. It recognizes a ranked `type`, a `: level`
-annotation, `∀ (` or `forall (`. S0 has no `@` or braces, so either one selects
-dependent checking at once. So does `:= opaque` in front of a clause.
-S0 has no `nat` or `usage` type either, so
-`: nat` and `: usage` count like `: level`. S0 declarations can bind these
-names, including forward references. For example, `let level := u32`
-keeps `: level` an S0 annotation and a function called `type` can still
-take a number. Binding any of `level`, `nat` or `usage` keeps all three
-annotations in S0, as in the [contract fragment](../../.x/spec/contracts.lyr)
-that defines `usage`. An input without a type binds `type` too: `| b type x -> x`.
-A ranked annotation such as `: type 0` selects dependent checking even in
-mixed input. See [S0 names](../../../tests/dependent/s0_names.lyr).
+Ordinary `lyr check`, `lyr types` and editor snapshots use the same [token
+scan](dialect.lyr). The scan skips line comments, escaped quoted bytes and whitespace.
+It recognizes a ranked `type`, a `: level` annotation, `∀ (` or `forall (`. S0 has no
+`@` or braces, so either one selects dependent checking at once. So does `:= opaque` in
+front of a clause. S0 has no `nat` or `usage` type either, so `: nat` and `: usage`
+count like `: level`. S0 declarations can bind these names, including forward
+references. For example, `let level := u32` keeps `: level` an S0 annotation and a
+function called `type` can still take a number. Binding any of `level`, `nat` or `usage`
+keeps all three annotations in S0, as in the [contract
+fragment](../../.x/spec/contracts.lyr) that defines `usage`. An input without a type
+binds `type` too: `| b type x -> x`. A ranked annotation such as `: type 0` selects
+dependent checking even in mixed input. See [S0
+names](../../../tests/dependent/s0_names.lyr).
 
-A later typed clause can belong to either grammar. The scan keeps that
-choice open until it has seen the rest of the unit. Literal patterns,
-wildcards, untyped arms, strings, commas, semicolons and arithmetic select
-S0 in the absence of a stronger marker. A lone `_` is a wildcard even in
-`(_ : u32)`. A name such as `_input` is a binder.
+A later typed clause can belong to either grammar. The scan keeps that choice open until
+it has seen the rest of the unit. Literal patterns, wildcards, untyped arms, strings,
+commas, semicolons and arithmetic select S0 in the absence of a stronger marker. A lone
+`_` is a wildcard even in `(_ : u32)`. A name such as `_input` is a binder.
 
-A [block](../../.x/spec/s0/blocks.md) leaves out the parentheses around its steps
-and the semicolons between them. The scan finds them with the [reader of
-columns](../steps.lyr) that other tools use too. So both spellings of a unit
-select the same grammar, and the second step of a block selects S0 like a
-semicolon.
+A [block](../../.x/spec/s0/blocks.md) leaves out the parentheses around its steps and
+the semicolons between them. The scan finds them with the [reader of
+columns](../steps.lyr) that other tools use too. So both spellings of a unit select the
+same grammar, and the second step of a block selects S0 like a semicolon.
 
-For otherwise ambiguous rows, the scanner remembers the first occurrence
-of each name. An application before a later declaration selects S0, as
-does a first use of `size` or `alloc` as a function. A parameter with that
-spelling takes precedence, including in a group like `(next x : u32)`.
-The scan compares exact spellings and probes at most 16 slots per name.
-It reserves 384 bytes below 512 source bytes and 6,144 bytes otherwise, and
-1,036 bytes for the open blocks.
-It does not resolve scopes. An earlier unrelated binder or a full probe
-can hide a forward call. Without a positive S0 marker the dependent
-checker resolves the overload or reports an error. So the order of such a
-unit still selects its grammar, although both checkers read the whole top
-level first. One ranked type, such as `: type 0`, settles it.
+For otherwise ambiguous rows, the scanner remembers the first occurrence of each name.
+An application before a later declaration selects S0, as does a first use of `size` or
+`alloc` as a function. A parameter with that spelling takes precedence, including in a
+group like `(next x : u32)`. The scan compares exact spellings and probes at most 16
+slots per name. It reserves 384 bytes below 512 source bytes and 6,144 bytes otherwise,
+and 1,036 bytes for the open blocks. It does not resolve scopes. An earlier unrelated
+binder or a full probe can hide a forward call. Without a positive S0 marker the
+dependent checker resolves the overload or reports an error. So the order of such a unit
+still selects its grammar, although both checkers read the whole top level first. One
+ranked type, such as `: type 0`, settles it.
 
-Unmarked fragments keep S0 semantics. Use `--dependent` to check one
-explicitly as a dependent fragment. The choice applies to the entire
-unit and a rejection ends the check. The two fragments do not combine
-S0 arithmetic or execution with dependent terms. A file named
-`.config.lyr` uses the [configuration front end](../build/).
+Unmarked fragments keep S0 semantics. Use `--dependent` to check one explicitly as a
+dependent fragment. The choice applies to the entire unit and a rejection ends the
+check. The two fragments do not combine S0 arithmetic or execution with dependent terms.
+A file named `.config.lyr` uses the [configuration front end](../build/).
 
-`lyr types` and hover publish occurrences only after every declaration
-checks. The [proof example](../../../tests/dependent/proof.lyr) instantiates
-a polymorphic identity at `p n`. Changing the index of the witness
-[breaks the result](../../../tests/dependent/reject/proof.lyr). A separate
-[negative example](../../../tests/dependent/reject/result.lyr) checks the
-outer signature even when the body satisfies its local annotation.
-Path types, `refl`, [paths by points](paths.md#points-of-a-path), `elim` and the
-[order of numbers](numbers.md) with the sums and products of its proofs are the only
-proof [primitives](paths.md).
+`lyr types` and hover publish occurrences only after every declaration checks. The
+[proof example](../../../tests/dependent/proof.lyr) instantiates a polymorphic identity
+at `p n`. Changing the index of the witness [breaks the
+result](../../../tests/dependent/reject/proof.lyr). A separate [negative
+example](../../../tests/dependent/reject/result.lyr) checks the outer signature even
+when the body satisfies its local annotation. Path types, `refl`, [paths by
+points](paths.md#points-of-a-path), `elim` and the [order of numbers](numbers.md) with
+the sums and products of its proofs are the only proof [primitives](paths.md).
 
 ## Grammar
 
@@ -233,11 +222,10 @@ let compose : ∀ (a b c : type 0) -> (b -> c) -> (a -> b) -> a -> c :=
       (f x)
 ```
 
-This fragment has no sequences, so a block holds one expression. Its later lines
-stand further right than the first one, or start with a bar, `|>` or a closing
-sign. Any other line at the column of the block or further left is misplaced
-(E65). The arrow of a type opens no block, and outside of blocks a line break
-means nothing.
+This fragment has no sequences, so a block holds one expression. Its later lines stand
+further right than the first one, or start with a bar, `|>` or a closing sign. Any other
+line at the column of the block or further left is misplaced (E65). The arrow of a type
+opens no block, and outside of blocks a line break means nothing.
 
 ## Checking rules
 
@@ -247,28 +235,25 @@ means nothing.
   declaration hides the built-in name in the whole unit, also above it.
 - Definitions are transparent, unless they are [opaque](#opaque-definitions), and
   nonrecursive. Only [sums](sums.md#groups) can need themselves or each other. In any
-  other cycle the use that closes it has
-  no value yet (E32). For `let f := g` above `let g := f` that is the `f` in
-  the second line. Two declarations that use each other through a type are such
-  a cycle too.
+  other cycle the use that closes it has no value yet (E32). For `let f := g` above `let
+  g := f` that is the `f` in the second line. Two declarations that use each other
+  through a type are such a cycle too.
 - A parameter may shadow a definition. Repeating a name in one binder sequence
   or at top level is an error at the later one (E33). All names in a group
   share a domain checked before the group enters scope.
-- An error rejects its declaration and the others are still checked. The unit
-  reports the error that stands first in the text. The use of a rejected
-  declaration is none of its own. Neither is an unknown name if a part of the
-  text could not be read, since that part can declare any name. A limit (E39)
-  is reported in place while reading, by a check at the name of its declaration
-  and by the kernel at the end of the text.
-- Leading `level` parameters form a prenex schema as in
-  [the level rules](../../.x/spec/09-types.md#levels-and-dependent-terms).
-  They can be specialized one at a time or aliased. An ordinary Pi cannot
-  quantify over levels or return a schema. Levels cannot be passed as
-  values. Numerals in level positions denote constants. A numeral checked
-  against `nat` keeps its exact value there, as in `let big : nat :=
-  4294967296`. Elsewhere it inhabits `u32`, including when nothing is
-  expected, so `let n := 7` gives `n : u32`. Use `let zero : level := 0`
-  for a named level. No letter follows the digits: `42u32` is wrong as a whole (E31).
+- An error rejects its declaration and the others are still checked. The unit reports
+  the error that stands first in the text. The use of a rejected declaration is none of
+  its own. Neither is an unknown name if a part of the text could not be read, since
+  that part can declare any name. A limit (E39) is reported in place while reading, by a
+  check at the name of its declaration and by the kernel at the end of the text.
+- Leading `level` parameters form a prenex schema as in [the level
+  rules](../../.x/spec/09-types.md#levels-and-dependent-terms). They can be specialized
+  one at a time or aliased. An ordinary Pi cannot quantify over levels or return a
+  schema. Levels cannot be passed as values. Numerals in level positions denote
+  constants. A numeral checked against `nat` keeps its exact value there, as in `let big
+  : nat := 4294967296`. Elsewhere it inhabits `u32`, including when nothing is expected,
+  so `let n := 7` gives `n : u32`. Use `let zero : level := 0` for a named level. No
+  letter follows the digits: `42u32` is wrong as a whole (E31).
 - `type u` inhabits `type (u + 1)`. `u32` and `bool` inhabit `type 0`.
   Pi formation takes the maximum of the domain and codomain levels, the
   same level that `max` writes. A maximum drops a level that the other
@@ -303,6 +288,9 @@ For example, the following declarations exercise grouped parameters,
 type-valued functions, partial application and a value-dependent domain.
 
 ```lyren
+let env.core.bool.(bool, false)
+let env.core.num.(u32)
+
 let first : ∀ (u : level) (a b : type u) -> a -> b -> a :=
   | u a b x y -> x
 
@@ -348,16 +336,15 @@ let euclidean :
       trans y x z (sym x y h) k
 ```
 
-A use instantiates the quantifiers by application, as `trans y x z`
-does. A wrong proof fails where its term stops fitting: E37 at an
-argument outside its domain, such as a second `h` where `trans x y x`
-needs `r y x`, E38 at a body that proves another proposition, and E32 at
-a name that the statement does not bind, as in a proof of reflexivity
-from symmetry and transitivity alone. The [deduction cases](../../.x/tests/evidence/relations/deductions.lyr)
-check these and apply the laws to implication on `type 0` and to Leibniz
-equality on `u32`, deducing `same 2 3` from `same 1 2` and `same 1 3`.
-The fragment has no `prop`, so a relation takes its values in `type u`.
-`elim` gives induction over a [declared sum](sums.md), but not over `nat`.
+A use instantiates the quantifiers by application, as `trans y x z` does. A wrong proof
+fails where its term stops fitting: E37 at an argument outside its domain, such as a
+second `h` where `trans x y x` needs `r y x`, E38 at a body that proves another
+proposition, and E32 at a name that the statement does not bind, as in a proof of
+reflexivity from symmetry and transitivity alone. The [deduction
+cases](../../.x/tests/evidence/relations/deductions.lyr) check these and apply the laws
+to implication on `type 0` and to Leibniz equality on `u32`, deducing `same 2 3` from
+`same 1 2` and `same 1 3`. The fragment has no `prop`, so a relation takes its values in
+`type u`. `elim` gives induction over a [declared sum](sums.md), but not over `nat`.
 Each input of a `∀` needs a type.
 
 ## Opaque definitions
@@ -366,6 +353,8 @@ Each input of a `∀` needs a type.
 Conversion then knows the name by its type alone:
 
 ```lyren
+let env.core.num.(u32)
+
 let idle := opaque
   | (n : u32) -> n
 
@@ -401,6 +390,8 @@ Braces mark an implicit input, a level or a type, as in the
 [motivating example](../../.x/spec/11-levels.md) of universe schemas:
 
 ```lyren
+let env.core.num.(nat)
+
 let id : ∀ {u : level} {a : type u} -> a -> a :=
   | x -> x
 
@@ -409,41 +400,35 @@ let small  := id nat
 let larger := id (type 0)
 ```
 
-A positional argument fills the first explicit input. The checker infers
-that argument once, at that input's multiplier, and reads each implicit
-input before it off the argument's type. If the explicit domain is the
-implicit `a`, then `a` is that type. If the domain is `type u`, then `u`
-is the level of that type. A function type is read through its domain,
-then through a codomain that is the same at every input, so `(f : a -> b)`
-fixes both. A domain `path x y` fixes its carrier and both endpoints. A
-domain `vec a n` is read against another call of `vec` argument by argument,
-so it fixes `a` and `n`, and so is `succ n` against `succ zero`. A
-level `u` in the domain of an implicit `{a : type u}` is the sort of `a`'s
-value: one above the level of a universe, zero for a primitive type, the
-level that a type variable or an applied family has, as `v` for
-`t : type v`, and for a function type the maximum of both sides, its input
-bound to its domain. So `small` fixes `a` as `type 0` and `u` as 1, and
-`larger` fixes `a` as `type 1` and `u` as 2. Each use instantiates the
-schema afresh.
+A positional argument fills the first explicit input. The checker infers that argument
+once, at that input's multiplier, and reads each implicit input before it off the
+argument's type. If the explicit domain is the implicit `a`, then `a` is that type. If
+the domain is `type u`, then `u` is the level of that type. A function type is read
+through its domain, then through a codomain that is the same at every input, so `(f : a
+-> b)` fixes both. A domain `path x y` fixes its carrier and both endpoints. A domain
+`vec a n` is read against another call of `vec` argument by argument, so it fixes `a`
+and `n`, and so is `succ n` against `succ zero`. A level `u` in the domain of an
+implicit `{a : type u}` is the sort of `a`'s value: one above the level of a universe,
+zero for a primitive type, the level that a type variable or an applied family has, as
+`v` for `t : type v`, and for a function type the maximum of both sides, its input bound
+to its domain. So `small` fixes `a` as `type 0` and `u` as 1, and `larger` fixes `a` as
+`type 1` and `u` as 2. Each use instantiates the schema afresh.
 
-A filled type must inhabit its domain (E37). The argument is then checked
-against the filled domain (E37). An implicit input that no rule
-determines is never guessed: the argument reports E36. The filled values
-become ordinary arguments of the call, so the kernel rechecks them with
-the call's other inputs. A level can no longer be passed positionally to
-an implicit `{u : level}`. Write `(u : level)` for that.
+A filled type must inhabit its domain (E37). The argument is then checked against the
+filled domain (E37). An implicit input that no rule determines is never guessed: the
+argument reports E36. The filled values become ordinary arguments of the call, so the
+kernel rechecks them with the call's other inputs. A level can no longer be passed
+positionally to an implicit `{u : level}`. Write `(u : level)` for that.
 
-A first-class use of such a function where an explicit function type is
-expected, as in `let on_nat : ∀ (x : nat) -> nat := id` or as an
-argument, reads its implicit inputs off that type's domain in the same
-way. Without an expected function type it keeps its schema. Conversely, a
-clause checked against an implicit input that it does not bind takes the
-input from the expected type under the signature's name, so
-`let pick : ∀ {a : type 0} -> ∀ (x : a) -> a := | (x : a) -> x`
-checks. The leading level binders of a signature form a schema, as those
-of a clause do, so the chapter's `id` can be declared as
-`∀ {u : level} -> ∀ {a : type u} -> ∀ (x : a) -> a` with
-the clause `| (x : a) -> x`. Schemas convert binder by binder.
+A first-class use of such a function where an explicit function type is expected, as in
+`let on_nat : ∀ (x : nat) -> nat := id` or as an argument, reads its implicit inputs off
+that type's domain in the same way. Without an expected function type it keeps its
+schema. Conversely, a clause checked against an implicit input that it does not bind
+takes the input from the expected type under the signature's name, so `let pick : ∀ {a :
+type 0} -> ∀ (x : a) -> a := | (x : a) -> x` checks. The leading level binders of a
+signature form a schema, as those of a clause do, so the chapter's `id` can be declared
+as `∀ {u : level} -> ∀ {a : type u} -> ∀ (x : a) -> a` with the clause `| (x : a) -> x`.
+Schemas convert binder by binder.
 
 The expected type comes first for a constructor of a [declared sum](sums.md).
 In `let xs : vec nat (succ zero) := cons (1, nil)` it fixes `a` and `n`, so
@@ -452,44 +437,38 @@ the payload checks against `(nat, vec nat zero)`, the numeral as a `nat` and
 `nil`, takes them from the type that is expected of it.
 
 [Eligible signature names](../../.x/spec/10-elaboration.md#which-names-can-be-omitted)
-abbreviate level binders. While a declaration's signature checks, a
-one-letter name `a` to `z` in a level that no local or declaration of the unit
-binds becomes a level parameter at its first occurrence, so
-`∀ {a : type u} -> ∀ (x : a) -> a` declares the same schema as
-`∀ {u : level} -> ∀ {a : type u} -> ∀ (x : a) -> a`. Such
-names become implicit level binders after the written leading ones, in
-the order of their first occurrence, and later occurrences share them.
-A binder of the signature reserves its name, so a level inserted for that
-name, even in the binder's own domain, was a forward reference (E32
-there). A longer name stays unbound, a known binding of another kind is
-not reinterpreted (E34) and an inserted level cannot also be a type
-(E34). The word `levels` of the arena holds the chain of inserted levels, which ends
-at 1, and zero there means no signature.
+abbreviate level binders. While a declaration's signature checks, a one-letter name `a`
+to `z` in a level that no local or declaration of the unit binds becomes a level
+parameter at its first occurrence, so `∀ {a : type u} -> ∀ (x : a) -> a` declares the
+same schema as `∀ {u : level} -> ∀ {a : type u} -> ∀ (x : a) -> a`. Such names become
+implicit level binders after the written leading ones, in the order of their first
+occurrence, and later occurrences share them. A binder of the signature reserves its
+name, so a level inserted for that name, even in the binder's own domain, was a forward
+reference (E32 there). A longer name stays unbound, a known binding of another kind is
+not reinterpreted (E34) and an inserted level cannot also be a type (E34). The word
+`levels` of the arena holds the chain of inserted levels, which ends at 1, and zero
+there means no signature.
 
-The typed inputs of a clause are a handwritten signature too, so a
-declaration given by one clause inserts the levels of its inputs in the
-same way: `let pick := | {a : type u} (x : a) : a -> x` has the interface
-`∀ {u : level} -> ∀ {a : type u} -> ∀ (x : a) -> a`, and
-its value takes `u` as a leading implicit level. The chain is paused
-while the clause's body checks, since a body is no signature, so
-`| (n : u32) -> type v` still reports E32 at `v`. The levels that the
-inputs inserted are locals of the result and the body, as in
-`| {a : type u} (x : a) : type u -> a`. The scope of a call begins with them,
-since the type of an input can name one. A typed result, a pair of
-clauses and a clause inside an expression insert no levels yet, and
-neither does a free type name such as `a` in `a -> a`. Bare `type`
-without a level, generalization and constraints between unknown levels
-are not supported.
+The typed inputs of a clause are a handwritten signature too, so a declaration given by
+one clause inserts the levels of its inputs in the same way: `let pick := | {a : type u}
+(x : a) : a -> x` has the interface `∀ {u : level} -> ∀ {a : type u} -> ∀ (x : a) -> a`,
+and its value takes `u` as a leading implicit level. The chain is paused while the
+clause's body checks, since a body is no signature, so `| (n : u32) -> type v` still
+reports E32 at `v`. The levels that the inputs inserted are locals of the result and the
+body, as in `| {a : type u} (x : a) : type u -> a`. The scope of a call begins with
+them, since the type of an input can name one. A typed result, a pair of clauses and a
+clause inside an expression insert no levels yet, and neither does a free type name such
+as `a` in `a -> a`. Bare `type` without a level, generalization and constraints between
+unknown levels are not supported.
 
-A [named argument](../../.x/spec/10-elaboration.md#binding-update-and-equality)
-such as `keep {u := 2} 3` or `id {u := 1} {a := type 0} nat` fills the
-next input instead. That input must be implicit and carry the same name,
-else E36. A level is read as written, and a type is checked against the
-input's domain (E37). The label's fact is that domain. A named argument
-may also skip one implicit level `u` when the named input follows it and
-has the domain `type u`: in `id {a := nat} 42`, `u` is the level of
-`nat`'s type and `nat` then fills `a`. A named argument only follows a
-function, so `{a := u32}` alone is a syntax error (E31).
+A [named argument](../../.x/spec/10-elaboration.md#binding-update-and-equality) such as
+`keep {u := 2} 3` or `id {u := 1} {a := type 0} nat` fills the next input instead. That
+input must be implicit and carry the same name, else E36. A level is read as written,
+and a type is checked against the input's domain (E37). The label's fact is that domain.
+A named argument may also skip one implicit level `u` when the named input follows it
+and has the domain `type u`: in `id {a := nat} 42`, `u` is the level of `nat`'s type and
+`nat` then fills `a`. A named argument only follows a function, so `{a := u32}` alone is
+a syntax error (E31).
 
 ## Usage annotations
 
@@ -499,6 +478,8 @@ domains. Braces mark implicit binders. The prelude supplies `nat` and
 `usage` in `type 0` after every lexical and global name.
 
 ```lyren
+let env.core.num.(nat)
+
 let ignore :=
   | (n @ 0 : nat) -> 7
 
@@ -509,9 +490,8 @@ let shared :=
   | {q : usage} (f : ∀ (v @ q : nat) -> nat) (x @ q : nat) -> f x
 ```
 
-- In `(x @ 1 y : nat)` only `x` has a usage. A missing quantity, a second
-  `@`, any other literal and the superseded prefix `(0 x : nat)` are
-  syntax errors (E31).
+- In `(x @ 1 y : nat)` only `x` has a usage. A missing quantity, a second `@`, any other
+  literal and the superseded prefix `(0 x : nat)` are syntax errors (E31).
 - A name after `@` resolves before its own binder and must be an earlier
   `usage` parameter. An unknown or later name reports E32, any other kind
   E48. Level binders take no usage.
@@ -529,15 +509,14 @@ let shared :=
   determines an implicit usage parameter, so a call through one reports
   E36, see [implicit inputs](#implicit-inputs). Clauses split only at an
   explicit input whose shared prefix agrees in usage and braces (E41).
-- After its body checks, an unannotated clause input without runtime
-  demand is inferred as zero, for implicit inputs too. Bit 1 of byte two
-  of its key records that. A call through this binder supplies the
-  argument at multiplier zero, so a zero also flows through a chain of
-  unannotated functions. A function parameter or a declared signature
-  publishes its own binders, which stay unrestricted. So do the binders of a type
-  that fills an implicit input or is the carrier of `x = y`, since other functions
-  have that type too. A common input of two clauses keeps an inferred zero only if
-  both clauses infer it. The kernel [checks the bit against demand](trusted.md#inferred-erasure).
+- After its body checks, an unannotated clause input without runtime demand is inferred
+  as zero, for implicit inputs too. Bit 1 of byte two of its key records that. A call
+  through this binder supplies the argument at multiplier zero, so a zero also flows
+  through a chain of unannotated functions. A function parameter or a declared signature
+  publishes its own binders, which stay unrestricted. So do the binders of a type that
+  fills an implicit input or is the carrier of `x = y`, since other functions have that
+  type too. A common input of two clauses keeps an inferred zero only if both clauses
+  infer it. The kernel [checks the bit against demand](trusted.md#inferred-erasure).
   Conversion ignores it, so the function still fits an unannotated type.
 - Request X prints the same facts as T and adds `@ 0` after the name of
   each input with an inferred zero, as the expanded preview. T, hover and
@@ -558,32 +537,27 @@ arms have fresh scopes. The checker can carry alternatives through a
 common prefix of a call, but every value use must resolve uniquely.
 Only input types participate. The result is checked after selection.
 
-Syntax tag 27 groups one or two clauses. A checked set pairs a value
-(tag 28, two checked entries) with its type (tag 29, two signatures and
-the number of shared inputs remaining). On a parsed name, the second
-field holds the type. The third holds the name hash on a declaration and
-the normal value on a use. The global table keeps both alternatives.
-A selected occurrence keeps the full ordinary function and its signature.
-Application uses `apply` and `instance` as usual.
-Specialization can consume the resulting normal term without inspecting
-an overload set or generating a type test.
+Syntax tag 27 groups one or two clauses. A checked set pairs a value (tag 28, two
+checked entries) with its type (tag 29, two signatures and the number of shared inputs
+remaining). On a parsed name, the second field holds the type. The third holds the name
+hash on a declaration and the normal value on a use. The global table keeps both
+alternatives. A selected occurrence keeps the full ordinary function and its signature.
+Application uses `apply` and `instance` as usual. Specialization can consume the
+resulting normal term without inspecting an overload set or generating a type test.
 
 ## Diagnostics and tests
 
-Rechecking begins only after source checks succeed. First the kernel walks over
-all records to find what it has to check. Every reference must name a record, so
-that nothing stays out of sight. Then it visits definitions in source order,
-including unused ones. It checks each signature and derives the value's type
-without looking up source names.
-For a source application that reduces a lambda, the root substitution
-retains the lambda, argument and result entry. Each result entry holds
-the local context and identifies the call that produced it. Even two
-calls returning the same value must keep their own evidence.
-The kernel checks the body with a fresh parameter before
-substituting the argument. For example, a constant function could erase
-an invalid application. Consecutive calls under the same binders share
-a reconstructed scope. If they also apply the same lambda, the kernel
-checks its body once.
+Rechecking begins only after source checks succeed. First the kernel walks over all
+records to find what it has to check. Every reference must name a record, so that
+nothing stays out of sight. Then it visits definitions in source order, including unused
+ones. It checks each signature and derives the value's type without looking up source
+names. For a source application that reduces a lambda, the root substitution retains the
+lambda, argument and result entry. Each result entry holds the local context and
+identifies the call that produced it. Even two calls returning the same value must keep
+their own evidence. The kernel checks the body with a fresh parameter before
+substituting the argument. For example, a constant function could erase an invalid
+application. Consecutive calls under the same binders share a reconstructed scope. If
+they also apply the same lambda, the kernel checks its body once.
 
 Each argument must still satisfy its domain. The kernel repeats the
 substitution and compares the result with the retained value. It checks

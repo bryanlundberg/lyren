@@ -41,6 +41,9 @@ Use `&`, `|`, `^` and `~` for strict bit operations and `**` for power. Keep log
 Round literals directly to their destination. Strict binary32 and binary64 round after each operation, with nearest ties to even. Thus 16777217 rounds to 16777216 at `f32`. Preserve the sign of zero even in constant pools. Reciprocals can observe it. IEEE comparison with NaN differs from path reflexivity. A finite float converted back to a rational yields its stored binary value.
 
 ```lyren
+let env.core.arith.(fma)
+let env.core.num.(f32)
+
 let x        := f32 4097
 
 let separate := x * x - 16785408
@@ -70,8 +73,9 @@ time, constant folding and editor previews. Profile 1 pins Unicode
 Do not inherit host locale or operating system segmentation.
 
 ```lyren
-let env.std.text.(byte_len, chars, graphemes, slice, cut)
+let env.core.array.(slice)
 let env.std.iter.(count)
+let env.std.text.(byte_len, chars, graphemes, slice, cut)
 
 let s      := "か\u{3099}"
 

@@ -5,6 +5,8 @@ the declarations of [construction and derived defaults](../../spec/07-defaults.m
 Its first line names the row. `retry_count` is the chapter's
 
 ```lyren
+let env.core.num.(u8)
+
 let retry_count := new u8 with
   | ()       -> 3
   | (n : u8) -> n

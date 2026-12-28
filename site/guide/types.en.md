@@ -5,6 +5,9 @@ A type can refer to a value. Lyren’s separate dependent checker uses that rela
 ## A number and a proof {#section-1}
 
 ```lyren
+let env.core.num.(nat)
+let env.core.proof.(refl)
+
 let own_double : (n : nat, 2 * n = n) := (0, refl)
  // ^?
 ```
@@ -16,6 +19,8 @@ Try `(1, refl)` on paper. The second component would need to establish `2 = 1`. 
 ## Lengths in the result type {#section-2}
 
 ```lyren
+let env.core.num.(u32)
+
 let pair : vec u32 2 := cons (7, cons (8, nil))
 
 let one  : vec u32 1 := cons (9, nil)

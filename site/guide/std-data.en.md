@@ -26,6 +26,8 @@ train, bus   340
 Here is the input from [expenses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/expenses.lyr). The backslashes belong to the Lyren string literal. The CSV reader sees an ordinary double quote on either side of `train, bus`.
 
 ```lyren
+let env.std.text.copy
+
 let spent := copy.concat [
   "date,for,yen\n",
   "2026-12-01,tea,1200\n",
@@ -43,6 +45,11 @@ The [CSV tests](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encod
 The entry point separates malformed input, an empty file and a table with a first row. Only the program assigns that first row the role of column names.
 
 ```lyren
+let env.core.num.(u32)
+let env.std.encoding.csv
+let env.std.io.print
+let env.std.text.table
+
 let main : u32 -> u32 :=
   | _ -> match csv.parse csv.comma spent with
     | csv.wrong (flaw := why, ..) -> csv.explain why |> print.line
@@ -62,6 +69,10 @@ If varying widths are intentional, start with `csv.next csv.comma text 0`. For e
 The example asks for a column by name. Follow the pipe in this helper from left to right.
 
 ```lyren
+let env.s0.mem.(bytes)
+let env.std.encoding.csv
+let env.std.text.maybe
+
 let cell : bytes -> [bytes] -> [bytes] -> bytes :=
   | name names cells -> csv.under name names cells |> maybe.or_value ""
 ```
@@ -81,9 +92,17 @@ The [layout tests](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/te
 In [notes.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/notes.lyr), the input is one JSON object per line. The program looks up `name` and `cups` in that order, even when the count comes first in the object. It adds a heading and passes the same rows to two writers.
 
 ```lyren
-      let all := [["name", "cups"], ..rows doc start end]
-      let _   := table.markdown [table.left, table.right] all |> print.text
-      csv.encode csv.comma all |> show
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.std.encoding.csv
+let env.std.io.print
+let env.std.text.table
+
+let show_both : [[bytes]] -> u32 :=
+  | rows ->
+    let all := [["name", "cups"], ..rows]
+    let _   := table.markdown [table.left, table.right] all |> print.text
+    csv.encode csv.comma all |> print.text
 ```
 
 The Markdown writer treats the first row as headings. It escapes a vertical bar in a cell and turns an internal line break into `<br>`. The CSV writer preserves the cell contents for another reader. Here is the end of the second run.

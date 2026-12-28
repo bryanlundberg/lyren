@@ -7,6 +7,8 @@
 [functions.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/functions.lyr) を開いて，`main` の中で最初に名前を付けている行を探しましょう．まずはここまでを書き写します．`grow` の下には，後で 2 通りの入力を試すための場所を空けておきます．
 
 ```lyren
+let env.core.num.(u32)
+
 let main :=
   | () ->
     let grow := compose (| (n : u32) -> n + 1) (| (n : u32) -> n * 10)
@@ -32,6 +34,8 @@ let compose : (b -> c) -> (a -> b) -> a -> c :=
 次の 2 つの定義を足します．どちらも最後の引数で値の有無を調べます．それぞれの 2 番目の節を隠し，`none` を渡したときに何が起きるかを追ってください．
 
 ```lyren
+let env.core.option.(none, option, some)
+
 let map : (a -> b) -> option a -> option b :=
   | f none     -> none
   | f (some x) -> some (f x)
@@ -50,6 +54,12 @@ let or : a -> option a -> a :=
 `main` に戻り，`grow` のすぐ下に次の行を入れて本体を仕上げます．新しい 2 つの `let` は，`grow` を定義した行と字下げをそろえます．
 
 ```lyren
+let env.core.num.(u32)
+let env.core.option.(none, some)
+
+let main :=
+  | () ->
+    let grow := compose (| (n : u32) -> n + 1) (| (n : u32) -> n * 10)
     let four :=
       some 4
         |> map grow

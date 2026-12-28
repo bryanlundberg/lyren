@@ -5,6 +5,11 @@ A failure may carry a value. [Chapter 21](../.x/spec/21-resources.md) gives
 gives:
 
 ```lyren
+let env.core.effect.(attempt, fail)
+let env.core.num.(u32)
+let env.core.result.(err, ok, result)
+let env.core.text.(string)
+
 let checked : u32 -> result u32 string :=
   | n -> match n with
     | 0 -> err "zero"

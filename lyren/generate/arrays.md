@@ -5,6 +5,11 @@ below `n` the type `fin n`. [Chapter 21](../.x/spec/21-resources.md) gives the
 types and [chapter 30](../.x/spec/30-execution.md#indexing) the index:
 
 ```lyren
+let env.core.array.(array)
+let env.core.effect.(diverge)
+let env.core.mem.(ref)
+let env.core.num.(u32)
+
 let sum : ref (array u32 3) -> u32 -> u32 / diverge :=
   | xs n -> match n with
     | k when k < 3 -> xs[k] + sum xs (k + 1)
@@ -139,6 +144,9 @@ skips empty slots. See [runtime_elements.lyr](runtime_elements.lyr) and the
 [vector](vectors.md) that a local or an input holds, or of another slice:
 
 ```lyren
+let env.core.array.(array, slice)
+let env.core.num.(u32)
+
 let last : slice u32 2 -> u32 :=
   | s -> s[1]
 
@@ -296,6 +304,10 @@ elements into the block that the array already has, see
 the new one:
 
 ```lyren
+let env.core.array.(array, slice)
+let env.core.mem.(mut)
+let env.core.num.(u32)
+
 let set :=
   | (s : mut (slice u32 2)) (n : u32) -> (
     s[0] := n;
@@ -361,6 +373,9 @@ let main :=
 `stack.array t n` makes an array of `n` integers for the local that a `let` binds:
 
 ```lyren
+let env.core.mem.(mut, stack)
+let env.core.num.(u32)
+
 let main :=
   | () -> (
     let buf := mut (stack.array u32 4);
@@ -473,6 +488,9 @@ after its type as in `u8 7` or `bits.f64 7`, a truth value, a text without holes
 a clause, or a tuple, a record, an option, a result or a sum of these:
 
 ```lyren
+let env.core.array.(array)
+let env.core.num.(u32)
+
 let primes : array u32 5 := [2, 3, 5, 7, 11]
 
 let main :=

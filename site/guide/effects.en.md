@@ -5,6 +5,9 @@ A function can ask its caller for a value. In the full dialect, the type records
 ## Trace the request {#section-1}
 
 ```lyren
+let env.core.arith.(div)
+let env.core.num.(u32)
+
 let rate : () -> u32 / rate
 
 let total : u32 -> u32 / rate :=
@@ -17,6 +20,8 @@ The input to `total` is a price. The result is a number. The part after the slas
 ## Supply an answer {#section-2}
 
 ```lyren
+let env.core.num.(u32)
+
 let taxed : u32 -> (() -> a / (rate, e)) -> a / e :=
  // ^?
   | percent -> (

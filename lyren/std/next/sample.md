@@ -61,6 +61,14 @@ A function that draws is a generator, so there is no type of generators to learn
 `draw` in its row, and `match`, a loop and other functions work in it as anywhere else:
 
 ```lyren
+let env.core.bool.(false, true)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, mut)
+let env.core.num.(u32)
+let env.std.testing.sample.(draw)
+let env.std.text.builder.(builder)
+
 let word : u32 -> mut {r} builder -> () / draw, alloc, fail oom, state r, diverge :=
   | 0 _ -> ()
   | n b -> match flag () with

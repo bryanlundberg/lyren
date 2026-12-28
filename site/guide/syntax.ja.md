@@ -15,6 +15,8 @@ let coin := (
 ```
 
 ```lyren
+let env.core.num.(u32)
+
 let worth : coin -> u32 :=
   | copper -> 1
   | silver -> 20
@@ -28,6 +30,8 @@ let worth : coin -> u32 :=
 ## 関数適用と式の並べ方 {#layout}
 
 ```lyren
+let env.core.effect.(log)
+
 let main :=
   | () ->
     let total := worth gold + worth silver * 3
@@ -43,6 +47,9 @@ let main :=
 ## パターンとガードと既定の節 {#patterns}
 
 ```lyren
+let env.core.num.(u8, u32)
+let env.core.option.(none, option, some)
+
 let in_month : u32 -> option u8 :=
   | m when m < 12 -> some days[m]
   | _             -> none
@@ -55,6 +62,9 @@ let in_month : u32 -> option u8 :=
 ## match の分岐と中身の取り出し {#match}
 
 ```lyren
+let env.core.effect.(log)
+let env.core.option.(none, some)
+
 let main :=
   | () ->
     log "${in_some_month 9}"

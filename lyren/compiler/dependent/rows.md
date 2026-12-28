@@ -5,6 +5,10 @@ and compares them by conversion. A row counts as a set, so its order and a repea
 entry make no other type:
 
 ```lyren
+let env.core.effect.(log)
+let env.core.num.(u32)
+let env.core.proof.(refl)
+
 let same : (u32 -> u32 / (log, io)) = (u32 -> u32 / (io, log, io)) := refl
 ```
 

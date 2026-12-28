@@ -62,8 +62,10 @@ scratch slot for the next revision. This example keeps the broken text in
 `old` and publishes a repaired revision only after a successful edit.
 
 ```lyren
+let env.core.num.(u32)
 let env.deps.document
 let env.deps.document.(accepted)
+let env.s0.io.(write)
 
 let main : u32 -> u32 :=
   | _ -> (

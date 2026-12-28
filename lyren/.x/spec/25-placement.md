@@ -7,6 +7,8 @@ to select the allocation provider. A scope can protect one expression or
 the remaining block. Both forms forward the final destination.
 
 ```lyren
+let env.core.mem.(alloc)
+
 let tree :=
   | a -> (
     | leaf a
@@ -33,6 +35,8 @@ slots and a provider that permits repeated use, the following constructs
 two leaves in `r` with the previous provider restored between calls.
 
 ```lyren
+let env.s0.mem.(alloc)
+
 let local  := alloc r
 
 let first  := with local (leaf 1)
@@ -49,6 +53,8 @@ It neither allocates a wrapper for the result nor relocates earlier
 allocations. In particular these expressions differ.
 
 ```lyren
+let env.core.mem.(alloc)
+
 let x := leaf 42
 
 let y := with (alloc r) (x)
@@ -113,6 +119,11 @@ inferred contract shows both. A written one must name them, or the constructor
 is an error there, since nothing at `cons (x, xs)` looks like a request.
 
 ```lyren
+let env.core.effect.(fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc)
+let env.core.num.(u32)
+
 let list := (
   | nil
   | cons (u32, list)

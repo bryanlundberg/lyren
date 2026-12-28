@@ -103,6 +103,9 @@ rules. A local target, a catalog field, a supplied input and a helper
 result all use this rule.
 
 ```lyren
+let env.std.build.(lib, target)
+let env.workspace.catalog
+
 let inputs := (
   json    := catalog.formats.json,
   backend := choose_backend target,
@@ -150,6 +153,8 @@ during name resolution. Nested products support named groups. The following frag
 use the same [dependency labels](#dependency-labels) as local targets.
 
 ```lyren
+let env.std.build.(github, member, workspace)
+
 let catalog := (
   json  := github "acme/json"  "1.2.0",
   trace := github "acme/trace" "2.0.0",
@@ -162,6 +167,7 @@ In the member configuration, a feature descriptor can select a dependency
 and its source unit together. Here the feature belongs to the member.
 
 ```lyren
+let env.std.build.(lib)
 let env.workspace.catalog
 
 let tracing := feature (deps := (trace := catalog.trace,), sources := ["trace.lyr"],)

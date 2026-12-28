@@ -48,6 +48,9 @@ show each case.
 ## Text patterns
 
 ```lyren
+let env.core.num.(u32)
+let env.core.text.(str)
+
 let price : (str, u32) -> u32 :=
   | ("tea", n) when n < 3 -> n * 4
   | ("tea", n)            -> n * 3
@@ -76,6 +79,10 @@ What follows from that:
 ## Extractors
 
 ```lyren
+let env.core.arith.(div, mod)
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+
 let half : u32 -> option u32 :=
   | n -> match mod n 2 with
     | 0 -> some (div n 2)
@@ -95,6 +102,9 @@ writes the `match` out, so no later stage has a rule for it, see
 [extractors.lyr](extractors.lyr):
 
 ```lyren
+let env.core.num.(u32)
+let env.core.option.(some)
+
 let halves : u32 -> u32 :=
   | 0 -> 0
   | x -> match half x with
@@ -167,6 +177,11 @@ By [chapter 26](../.x/spec/26-destruction.md#patterns-through-a-loan) a match on
 looks at the value through it and moves nothing out.
 
 ```lyren full
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, mut)
+let env.core.num.(u32)
+
 let append : mut list -> u32 -> () / state, alloc, fail oom, diverge :=
   | xs n -> match xs with
     | cons (_, (rest : mut list)) -> append rest n
@@ -199,6 +214,12 @@ let append : mut list -> u32 -> () / state, alloc, fail oom, diverge :=
 `box` is a name, and a local or a declaration named `box` hides the word.
 
 ```lyren
+let env.core.effect.(fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, box)
+let env.core.num.(u32)
+let env.core.option.(none, option, some)
+
 let first : option (box (box u32)) -> box u32 / alloc, fail oom :=
   | some (box b) -> b
   | none         -> box 9

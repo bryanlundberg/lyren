@@ -5,6 +5,9 @@ An input may take a function that works for every type, see what the
 `{a : type} -> a -> a`:
 
 ```lyren
+let env.core.bool.(bool, true)
+let env.core.num.(u32)
+
 let use : ({a : type} -> a -> a) -> (u32, bool) :=
   | f -> (f (u32 7), f true)
 
@@ -39,6 +42,9 @@ A [local function](../elaborate/declarations.md#local-functions) with letters of
 stays open in the same way, and each use finds its instance:
 
 ```lyren full
+let env.core.bool.(bool, true)
+let env.core.num.(u32)
+
 let main : () -> (u32, bool) :=
   | () -> (
     let base := 5;

@@ -186,6 +186,10 @@ One clause that writes the type of each input and of its result says as much as 
 signature, so it may call itself, alone or in a circle:
 
 ```lyren
+let env.core.array.(array)
+let env.core.mem.(ref)
+let env.core.num.(nat, u32)
+
 let sum :=
   | {n @ 0 : nat} (xs : ref (array u32 n)) (stop i total : u32) {h @ 0 : stop ≤ n}
     : u32 -> match i with
@@ -294,6 +298,10 @@ place, as [chapter 08](../.x/spec/08-recursion.md#stable-projections) asks. A pl
 size as any other value until something may write there:
 
 ```lyren full
+let env.core.effect.(state)
+let env.core.mem.(mut)
+let env.core.num.(u32)
+
 let double : mut list -> u32 / state :=
   | nil -> 0
   | cons ((x : mut u32), (rest : mut list)) -> (

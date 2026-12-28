@@ -115,6 +115,10 @@ A declaration of the kind `effect` names a row. Its name stands for the entries 
 that row wherever an effect may stand, also in another row:
 
 ```lyren
+let env.core.effect.(fail, log)
+let env.core.num.(u16)
+let env.core.text.(string)
+
 let web : effect := (io, fail u16)
 
 let retry : (string -> string / (web, e)) -> string -> string / web, log, e
@@ -165,6 +169,11 @@ An operation is a function that has a type and no value. A `let` may end after
 its type if that is a function type whose last result has a row:
 
 ```lyren
+let env.core.result.(result)
+let env.core.text.(string)
+let env.std.fs
+let env.std.host.(io_error)
+
 let read_file : string -> result string io_error / fs.read
 
 let write_file : string -> string -> result () io_error / fs.write
@@ -200,6 +209,8 @@ An operation that the host does not know belongs to the program. Its row names t
 operation itself, with the parameters that tell two of its requests apart:
 
 ```lyren
+let env.core.num.(u32)
+
 let ask : () -> u32 / ask
 
 let get : () -> s / get s
@@ -252,6 +263,8 @@ has its own one-shot continuation. Reject a handler that outlives a loan
 in its environment, even if it has never been installed.
 
 ```lyren
+let env.s0.mem.(alloc)
+
 let local := alloc r
 
 let one   := with local (leaf 42)
@@ -304,6 +317,9 @@ column is the call of an operation with one more name for the *rest* of the
 computation. Any other pattern there matches the final value:
 
 ```lyren
+let env.core.num.(u32)
+let env.core.result.(err, ok, result)
+
 let give : u32 -> (() -> a / (ask, e)) -> a / e :=
   | n -> (
     | (ask () k) -> k n
@@ -380,6 +396,8 @@ A test gives a program its input by rule 10. This handler answers the time, whic
 the only operation of `clock`, so nothing is left for the host:
 
 ```lyren
+let env.core.num.(u32)
+
 let take_time : () -> (u32, u32) / clock
 
 let ticking : u32 -> (() -> a / (clock, e)) -> a / e :=
@@ -402,6 +420,8 @@ A sum that counts the requests shows rule 9. Here `main` is `3 + 1 + 1`, and wit
 `k n * 10 + n` in the place of `k n + 1` it is `(3 * 10 + 2) * 10 + 1`:
 
 ```lyren
+let env.core.num.(u32)
+
 let ask : u32 -> u32 / ask
 
 let give : (() -> u32 / (ask, e)) -> u32 / e :=

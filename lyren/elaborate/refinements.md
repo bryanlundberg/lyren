@@ -4,6 +4,10 @@ A refinement is an integer type, a sum of [states](transitions.md#states-with-na
 product of these, with a condition on its values:
 
 ```lyren
+let env.core.arith.(div)
+let env.core.num.(u32)
+let env.core.proof.(refine)
+
 let positive := refine u32 (| x -> x > 0)
 
 let share : u32 -> positive -> u32 :=
@@ -22,6 +26,9 @@ it was made. [refinements.lyr](refinements.lyr) checks the types,
 The condition of a product relates its components. It names each of them:
 
 ```lyren
+let env.core.num.(u32)
+let env.core.proof.(refine)
+
 let ledger :=
   refine (u32, u32) (| (free, used) -> (free + used = 8) ∧ (free < 9) ∧ (used < 9))
 

@@ -6,6 +6,9 @@ is an error even if the total pixel count happens to be the same. Each image
 is tightly packed in row order, with straight alpha and no padding.
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, size)
+
 let changes : bytes -> bytes -> (u32, bytes) :=
   | before after -> (
     let mask := alloc (size before / 4);

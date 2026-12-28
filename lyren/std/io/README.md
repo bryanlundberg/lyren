@@ -75,6 +75,7 @@ output of the program and needs no storage. Each function is a step without a
 result and answers with 0, so a sum of calls prints one after the other.
 
 ```lyren
+let env.core.num.(u32)
 let env.std.io.print
 
 let main : u32 -> u32 :=

@@ -7,6 +7,7 @@ says where each name is from:
 
 ```lyren
 let {pub} env.builtin.(none, option, some)
+let env.core.num.(u32)
 
 let {pub} or_one : option u32 -> u32 :=
   | (value : option u32) -> match value with
@@ -101,7 +102,8 @@ let {pub} just : a -> option a := env.builtin.some
 
 let env.module := env.core.option
 
-let env.core.option.(just)
+let env.core.num.(u32)
+let env.core.option.(just, option)
 
 let read : option u32 -> u32 :=
   | (just x) -> x

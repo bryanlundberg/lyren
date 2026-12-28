@@ -12,6 +12,9 @@ with [layouts.lyr](../../elaborate/layouts.lyr). Callers build them with the
 constructors, which spell the types as the specification does:
 
 ```lyren
+let env.core.num.(fin)
+let env.core.option.(option)
+
 let probe := option (option (fin 254))
 ```
 

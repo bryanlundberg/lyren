@@ -6,6 +6,9 @@ function that is being written, that one ends with a call and the rest of the se
 follows in the next:
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
 let lr_main : bytes -> (u32, u32, u32) :=
   | m -> (
     let v1 := 1;

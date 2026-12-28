@@ -81,6 +81,8 @@ This program computes the middle of a search by halves. The proof says that it i
 greater than `hi`, although `lo + hi` could be too large for 32 bits:
 
 ```lyren
+let env.core.num.(nat)
+
 let half : nat -> nat -> nat :=
   | lo hi -> shift_right (sub 32 hi lo) 1
 
@@ -162,6 +164,8 @@ signed number, for example from -2^31 to 2^31 - 1. It still stands for the diffe
 which fits as an unsigned number, and so does its half:
 
 ```lyren
+let env.core.num.(nat)
+
 let gap := opaque
   | {lo m t : nat} (a : reads 31 lo m t) {hi n u : nat} (b : reads 31 hi n u)
     (h : m + u ≤ n + t) : means (sub 32 hi lo) (n + t) (u + m) ->

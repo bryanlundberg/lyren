@@ -35,6 +35,8 @@ Hé
 `full` の例から，処理の入り口を抜き出します．ここで呼ぶ `read` の定義は次の節で見ていきます．
 
 ```lyren
+let env.core.effect.(log)
+let env.core.text.(str)
 let env.std.encoding.hex
 
 let main :=
@@ -53,6 +55,12 @@ let main :=
 ## 失敗をメッセージに変える {#failure}
 
 ```lyren
+let env.core.effect.(attempt)
+let env.core.mem.(alloc)
+let env.core.result.(err, ok)
+let env.core.text.(str, string)
+let env.std.encoding.hex
+
 let read : str -> string / alloc :=
   | digits -> match with (attempt hex.problem) (hex.text digits) with
     | ok found -> found
@@ -84,6 +92,8 @@ let read : str -> string / alloc :=
 [S0 の例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/packed.lyr)では，16 進数を記した 2 つの文字列を `copy.concat` でつなぎます．次の束縛で圧縮されたバイト列を取り出します．
 
 ```lyren
+let env.std.encoding.hex
+
 let packed := match hex.decode digits with
   | hex.means data -> data
   | hex.wrong _    -> ""

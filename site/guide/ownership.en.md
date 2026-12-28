@@ -5,6 +5,10 @@ Read the same book twice, then hand it over. A change to one parameter type dete
 ## Read the signatures {#section-1}
 
 ```lyren
+let env.core.mem.(ref)
+let env.core.num.(u32)
+let env.core.text.(string)
+
 let book := (
   title : string,
   pages : u32,
@@ -23,6 +27,8 @@ The full dialect treats this record as an owned value. `title` borrows the book 
 ## Follow the owner {#section-2}
 
 ```lyren
+let env.core.effect.(log)
+
 let main :=
   | () ->
     let novel := book (title := "Lyra", pages := 212)

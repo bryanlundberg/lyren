@@ -9,6 +9,8 @@ internal milestones, with one source language and no mode switch.
 ## Direct construction
 
 ```lyren
+let env.core.num.(u8)
+
 let retry_count := new u8 with
   | ()       -> 3
   | (n : u8) -> n

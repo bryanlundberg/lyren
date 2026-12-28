@@ -48,6 +48,14 @@ The program has the streams of this one. Its environment is empty unless
 `with_environment` passes that of this program on:
 
 ```lyren
+let env.core.mem.(ref)
+let env.core.num.(u8)
+let env.core.result.(result)
+let env.core.task.(async)
+let env.core.text.(string)
+let env.std.host.(io_error, program, with_argument)
+let env.std.process
+
 let listed : ref string -> result u8 io_error / async, process :=
   | dir ->
     program "/bin/ls"
@@ -61,6 +69,12 @@ passes the environment on, and a name that is nowhere ends with the status 127. 
 gives the names that git knows, one on each line:
 
 ```lyren
+let env.core.result.(err, ok, result)
+let env.core.task.(async)
+let env.core.text.(string)
+let env.std.host.(io_error, tool, with_argument)
+let env.std.process
+
 let tracked : () -> result string io_error / async, process :=
   | () -> (
     let listing := tool "git" |> with_argument "ls-files";
@@ -82,6 +96,13 @@ More of these functions change a command before it runs:
 | `with_output_to path` | A file for its output, which is new or loses what it held, as with `>` |
 
 ```lyren
+let env.core.mem.(ref)
+let env.core.result.(result)
+let env.core.task.(async)
+let env.core.text.(string)
+let env.std.host.(finished, io_error, tool, with_input, with_variable)
+let env.std.process
+
 let sorted : ref string -> result finished io_error / async, process :=
   | text ->
     tool "sort"

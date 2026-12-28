@@ -26,6 +26,8 @@ The [desktop example](desktop.lyr) uses the same [multiline expressions](../../c
 as the website. Try replacing its `workspace` function with this smaller window.
 
 ```lyren
+let env.core.bool.(bool)
+
 let workspace : bool -> view :=
   | ja -> (
     let buf := buffer ();
@@ -122,8 +124,11 @@ To use constructors directly, add these imports alongside the existing ones
 and replace both `desktop` and `workspace` with this definition.
 
 ```lyren
-let env.package.native.widgets.(row, column, inset, expand, label, button, web_view)
+let env.core.bool.(bool)
+let env.core.num.(u32)
+
 let env.package.native.widgets.(back, reload, visit)
+let env.package.native.widgets.(row, column, inset, expand, label, button, web_view)
 
 let desktop : bool -> u32 :=
   | ja -> (

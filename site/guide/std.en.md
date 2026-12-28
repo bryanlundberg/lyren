@@ -35,6 +35,8 @@ The transcript ends this run with `value ()` and status zero. The last two messa
 Here is the entry point from the full example. The helper `read` appears below.
 
 ```lyren
+let env.core.effect.(log)
+let env.core.text.(str)
 let env.std.encoding.hex
 
 let main :=
@@ -53,6 +55,12 @@ Try changing `hex.lower` to `hex.upper` on paper. The first line becomes `48C3A9
 ## Turn a failure into a message {#failure}
 
 ```lyren
+let env.core.effect.(attempt)
+let env.core.mem.(alloc)
+let env.core.result.(err, ok)
+let env.core.text.(str, string)
+let env.std.encoding.hex
+
 let read : str -> string / alloc :=
   | digits -> match with (attempt hex.problem) (hex.text digits) with
     | ok found -> found
@@ -84,6 +92,8 @@ The second example holds its own sample response. Redirect standard input from `
 The [S0 example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/packed.lyr) starts with two strings of digits joined by `copy.concat`. It recovers the compressed bytes with this binding.
 
 ```lyren
+let env.std.encoding.hex
+
 let packed := match hex.decode digits with
   | hex.means data -> data
   | hex.wrong _    -> ""

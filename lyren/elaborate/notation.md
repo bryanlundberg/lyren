@@ -6,6 +6,9 @@ Save either example as `example.lyr`. Run it with
 ## An interval test
 
 ```lyren
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+
 let band := precedence (above := sum, below := product, associativity := nonassoc)
 
 let (_ ∈ _ to _) := mixfix band contains
@@ -46,6 +49,9 @@ At the outer depth of a clause body, a bare bar ends the clause.
 ## One name, two inputs
 
 ```lyren
+let env.core.bool.(bool, true)
+let env.core.num.(u8, u32)
+
 let apply : (a -> a -> b) -> a -> b :=
   | f x -> f x x
 

@@ -44,6 +44,9 @@ A new value that an input only lends is an owner that the prefix holds, since no
 has it, so its one call ends it:
 
 ```lyren
+let env.core.mem.(ref)
+let env.core.num.(u32)
+
 let handle := new u32
 
 let add : ref handle -> u32 -> u32 :=

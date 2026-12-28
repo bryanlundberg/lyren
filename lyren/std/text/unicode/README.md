@@ -15,8 +15,9 @@ pins it. No answer depends on the machine or on a language that it is set to.
 | [text.unicode.codes](codes.lyr) | Texts from code points in hexadecimal, for the suites |
 
 ```lyren
+let env.core.bool.(false, true)
+let env.core.num.(u32)
 let env.std.io.print
-
 let env.std.text.unicode
 
 // How many of the code points below 256 are letters.
@@ -74,8 +75,9 @@ With a limit of 3 it ends at 3. With a limit of 4 the cut mark leaves one
 damaged byte, so the two ends are 3 and 4.
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(size)
 let env.std.io.print
-
 let env.std.text.unicode.cluster
 
 let family := "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa7"
@@ -136,8 +138,8 @@ East Asian Width calls ambiguous. A program has to decide itself what a tab does
 | `fold` | `to_folded` | A form that is the same for two texts that differ only in case |
 
 ```lyren
+let env.core.num.(u32)
 let env.std.io.print
-
 let env.std.text.unicode.case
 
 let main : u32 -> u32 :=
@@ -179,8 +181,9 @@ if it has no case, as in Japanese, and about 650 ns otherwise.
 | `combining_class` | Canonical_Combining_Class, by which the accents of a letter are in order |
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(size)
 let env.std.io.print
-
 let env.std.text.unicode.normal
 
 let main : u32 -> u32 :=

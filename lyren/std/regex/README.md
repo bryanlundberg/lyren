@@ -5,10 +5,10 @@ expression once and searches texts with it. This one takes the days out of a log
 and writes its dates in another order:
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.io.print
-
 let env.std.regex
-
 let env.std.text.maybe
 
 let log := "2026-12-24 start\n2026-12-25 late: 7 tests\n"
@@ -116,10 +116,10 @@ No function of `env.std.regex` goes over to this engine by itself: who wants it 
 its name.
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
 let env.std.io.print
-
 let env.std.regex
-
 let env.std.regex.backtrack
 
 let text := "it was the the best of of times"

@@ -35,6 +35,8 @@ evaluating host and the product target, separated by tabs. The program does
 what this entry would do behind the unit:
 
 ```lyren
+let env.core.num.(u32)
+
 let main : u32 -> u32 :=
   | _ -> (
     let pinned := pinned_request 0;

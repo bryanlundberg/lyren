@@ -54,6 +54,9 @@ unread, since a line that starts with `let` begins another declaration.
 The library and a lemma stay:
 
 ```lyren
+let env.core.num.(nat)
+let env.core.proof.(refl)
+
 let twice : nat -> nat :=
   | n -> 2 * n
 
@@ -67,6 +70,8 @@ let doubled := opaque
 Then each goal is a unit that ends, and all of them can have the same name:
 
 ```lyren
+let env.core.num.(nat)
+
 let goal := opaque
   | (x y : nat) (h : x ≤ y) : x ≤ twice y -> grows x + doubled h
 ```

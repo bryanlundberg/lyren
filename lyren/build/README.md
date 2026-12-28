@@ -519,6 +519,8 @@ emitter. The `linker` field replaces the native lowering and the final
 link with a program of the project:
 
 ```lyren
+let env.std.build.(member, profile, workspace, x64_linux)
+
 let link   := ["lyr", "exec", "native driver.lyr"]
 
 let custom := profile (name := "custom", backend := x64_linux (linker := link))

@@ -17,6 +17,9 @@ operations of [arithmetic.lyr](../num/arithmetic.lyr).
 | [reverse](reverse.lyr), [ends](ends.lyr), [rposition](rposition.lyr) | Pulls from the back |
 
 ```lyren
+let env.core.num.(u32)
+let env.s0.io.(write)
+
 let main : u32 -> u32 :=
   | _ -> (
     let evens := filter (multiple_of 2) (span 2 7);

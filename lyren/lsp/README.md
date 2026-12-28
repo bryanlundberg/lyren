@@ -61,6 +61,9 @@ reads above a declaration, so the comment of `pick` below appears at its
 declaration and at every call. Binders have no documentation.
 
 ```lyren
+let env.core.bool.(bool)
+let env.core.num.(u32)
+
 let word : type 0 := u32
 
 /// Pick a word.
@@ -315,6 +318,7 @@ needs no type, so they also work in a document with a type error. A syntax
 error leaves no answer until it is repaired. Take this source:
 
 ```lyren
+let env.core.num.(u32)
 let env.std.option
 
 let shape := (

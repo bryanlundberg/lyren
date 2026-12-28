@@ -4,6 +4,9 @@ How the [generator](README.md) keeps a tuple or a record with a part that owns a
 block or a vector, and who drops it. [owners.lyr](owners.lyr) has the code.
 
 ```lyren
+let env.core.mem.(box)
+let env.core.num.(u32)
+
 let keep :=
   | (n : u32) -> (box n, n + 1)
 
@@ -49,6 +52,9 @@ A function value is a product of what it holds, see [lowering.md](lowering.md), 
 holds any number of owners, also tuples and records with owners and other functions:
 
 ```lyren
+let env.core.mem.(box)
+let env.core.num.(u32)
+
 let later : box u32 -> box u32 -> u32 :=
   | a b -> (| () -> eat a + eat b)
 ```
@@ -116,6 +122,9 @@ loan. The same holds for an [option or a result](holders.md#places). A box or a 
 slot has one record, and only where the scope writes it by `b := e;`.
 
 ```lyren full
+let env.core.mem.(box, mut)
+let env.core.num.(u32)
+
 let pair := (
   left  : box u32,
   right : box u32

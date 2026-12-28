@@ -8,6 +8,8 @@ The four imports are in [thread_process.lyr](thread_process.lyr). The module
 few workers and hands the results back in order.
 
 ```lyren
+let env.core.num.(u32)
+
 let start_job : u32 -> u32 :=
   | job -> (
     let handle := host_spawn 0;
