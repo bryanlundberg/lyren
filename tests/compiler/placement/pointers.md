@@ -15,6 +15,8 @@ say of them.
 | place_kept | 100,000 turns with a written local around the match or in its arm. | `value (705082704, 705082705)` |
 | place_moved | 20,000 turns that also pass a box on. | `heap+3 heap-3`, then `value 60003` |
 | place_owner | A box that lives across the match goes after the last call, so its turns keep their frames. | `heap+3 heap+2 heap+1 heap+0 heap-0 heap-1 heap-2 heap-3`, then `value 12` |
+| place_partial | An empty record acquires y then x. They end newest first. | `heap+2 heap+1 heap-1 heap-2`, then `value 7` |
+| place_complete | Writing z publishes the same record. Its fields end in reverse declaration order. | `heap+2 heap+1 heap-2 heap-1`, then `value 7` |
 | place_lent | A last call takes a loan of a field, the address of a place or a function that holds it. The place ends after the call. | `value (7, 4, 4, (7, 6))` |
 | place_tries | A match and a call end an attempt, and the place around it is written later. | `value (11100, 16004, 18007)` |
 | array_ends | 20,000 turns each: an array with a lent element, around a match, passed on and copied. | `value (200030000, 3, 180001, 12)` |

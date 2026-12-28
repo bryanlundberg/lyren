@@ -217,8 +217,16 @@ owner reaches more, so a cell that reaches the whole set takes any of them.
 
 `let b : box u32 := mut mem.uninit;` gives `b` the records that a move leaves behind: each
 word of an owner has a constructor without a payload, for which a drop does nothing, and
-any other word is zero, see [empty_places.lyr](empty_places.lyr). So the first write and
-the end of the scope need no test of their own. A type with an array is unsupported.
+any other word is zero, see [empty_places.lyr](empty_places.lyr). A type with an array
+is unsupported.
+
+Before the last field arrives, the live fields end in reverse order of acquisition.
+When two owners can be live before then, a private cell follows the records of the
+place. Its digits name the fields, newest first. A move removes a digit and a write
+puts it first once the right side succeeds. Writing the last field retires the order
+for good. A whole replacement drops the saved words in their previous order.
+The [placement programs](../../tests/compiler/placement/pointers.md) compare the
+same two boxes before and after the write that completes the record.
 
 ## Fields that move
 

@@ -50,3 +50,152 @@ let gone_owner : bytes -> u32 -> u32 :=
     let _    := emit_text    g "immediate_base;";
     word
   )
+
+// Only an unfinished record with at least two live owners can need a different
+// drop order. Give its unwind entry a separate range above the ten spread rows.
+// The cell just past its words follows them across branches, but is never lent.
+let unfinished_offset := 16777216
+
+let assembling : u32 -> bool :=
+  | action -> is_spread (action - unfinished_offset)
+
+let begin_fields : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b name ty -> match true with
+    | _ when opposite (is_product ty) -> 0
+    | _ when part_count g ty < 3      -> 0
+    | _ when 6 < part_count g ty      -> 0
+    | _ when owners_of g ty < 2       -> 0
+    | _ when first_field g b ty = 0   -> 0
+    | _ when local_count g = 0        -> 0
+    | _ -> (
+      let index := local_count g - 1;
+      let entry := local_entry g index;
+      match true with
+        | _ when opposite (local_name g index = name) -> 0
+        | _ when entry = 0 -> 0
+        | _ when opposite (places_owner (local_type g index)) -> 0
+        | _ -> (
+          let order := fresh_variable g (node_start b name);
+          let _     := emit_binding g order;
+          let _     := emit_text    g "cell_new m 0 1;";
+          store_word g (unwind_record entry) (unwind_action g entry + unfinished_offset)
+        )
+    )
+
+let order_cell : bytes -> u32 -> u32 :=
+  | g local -> match local with
+    | 0 -> 0
+    | _ -> match local_entry g (local - 1) with
+      | 0     -> 0
+      | entry -> match assembling (unwind_action g entry) with
+        | false -> 0
+        | true  -> local_operand g (local - 1) + words_of (local_type g (local - 1))
+
+// Only a direct write or move changes which top-level fields have arrived.
+// The caller has already checked the field and evaluated the right hand side.
+let change_order : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b local node cell written -> match true with
+    | _ when cell = 0 -> 0
+    | _ when opposite (node_kind b node = tree_select) -> 0
+    | _ when opposite (node_kind b (unwrapped b (first_child b node)) = tree_name) -> 0
+    | _ -> (
+      let ty    := owned_in (local_type g (local - 1));
+      let label := next_sibling b (first_child b node);
+      let i     := field_position b (first_field g b ty) label 0;
+      let _     := reserve_wildcard g (node_start b node);
+      let _     := emit_on_line g 0 "let _ := place_put m ";
+      let _     := emit_variable g cell;
+      let _     := emit_text     g " (field_order (cell_read m ";
+      let _     := emit_variable g cell;
+      let _     := emit_text     g ") ";
+      let _     := emit_decimal  g i;
+      let _     := emit_byte     g 32;
+      let _     := match written with
+        | false -> emit_byte g 48
+        | true  -> emit_decimal g (part_count g ty);
+      emit_text g ");"
+    )
+
+let field_position : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b field label i -> match true with
+    | _ when field = 0 -> i
+    | _ when same_spelling b label (field_label b field) -> i
+    | _ -> field_position b (next_sibling b field) label (i + 1)
+
+// On a whole replacement the saved words still need the old order. The new
+// value is complete, so later moves and refills keep ordinary record order.
+let replace_fields : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g ty old cell at -> (
+    let _ := reserve_wildcard g at;
+    let _ := emit_on_line g 0 "let _ := ";
+    let _ := emit_field_finish g ty cell;
+    let _ := emit_whole g old (words_of ty);
+    let _ := emit_byte g 59;
+    let _ := reserve_wildcard g at;
+    let _ := emit_on_line g 0 "let _ := place_put m ";
+    let _ := emit_variable g cell;
+    emit_text g " 0;"
+  )
+
+let emit_field_finish : bytes -> u32 -> u32 -> u32 :=
+  | g ty cell -> (
+    let _ := note_cell_use g uses_read;
+    let _ := call_helper g helper_finish (dropped_form ty);
+    let _ := emit_text     g " m (cell_read m ";
+    let _ := emit_variable g cell;
+    emit_byte g 41
+  )
+
+let end_fields : bytes -> u32 -> u32 -> u32 :=
+  | g place record -> (
+    let count := words_of place;
+    let _     := emit_field_finish g (owned_in place) (record + count);
+    let _     := field_contents g record count;
+    let _     := emit_text g " + ";
+    emit_place_drop g record (count + 1)
+  )
+
+let field_contents : bytes -> u32 -> u32 -> u32 :=
+  | g record count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := emit_text     g " (cell_read m ";
+      let _ := emit_variable g record;
+      let _ := emit_byte     g 41;
+      field_contents g (record + 1) (count - 1)
+    )
+
+// An order of zero means published, one means empty. Each remaining digit
+// names the next field to drop, whose own parts follow ordinary drop order.
+let emit_finisher : bytes -> u32 -> u32 :=
+  | g form -> (
+    let ty := dropped_type g form;
+    let _  := emit_text g "m : bytes) (order ";
+    let _  := emit_letters g " " 118 (words_of ty) 0;
+    let _  := emit_text g " : u32) : u32 -> match order with\n    | 0 -> ";
+    let _  := emit_product_drop g ty 0;
+    let _  := emit_text g "\n    | 1 -> 0\n    | _ -> (";
+    let _  := emit_text g "\n      let _ := match order % 8 with";
+    let _  := emit_field_drops g ty 0 0;
+    let _  := emit_text g "\n        | _ -> 0;\n      ";
+    let _  := emit_helper_name g helper_finish form;
+    let _  := emit_text g " m (order / 8)";
+    let _  := emit_whole g 0 (words_of ty);
+    emit_text g "\n    )\n"
+  )
+
+let emit_field_drops : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty i word -> match i = part_count g ty with
+    | true  -> 0
+    | false -> (
+      let part := part_type g ty i;
+      let _    := match owned part with
+        | false -> 0
+        | true  -> (
+          let _ := emit_text    g "\n        | ";
+          let _ := emit_decimal g i;
+          let _ := emit_text    g " -> ";
+          emit_undoing g (drop_action g part) word
+        );
+      emit_field_drops g ty (i + 1) (word + words_of part)
+    )
