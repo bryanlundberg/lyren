@@ -1,0 +1,166 @@
+// The modules of suite 82 that draw.lyr and draw_foreign.lyr write, and how they are judged.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+// Modules that draw.lyr writes. Both verifiers may refuse each of them. But one that is
+// accepted has to run in the evaluator without a verifier, which looks at every access
+// itself. Among these numbers is a module for each rule of a call, a join and a tail call
+// that shows if a verifier leaves that rule out.
+let first_drawn := 2800
+
+let last_drawn  := 3899
+
+let build_drawer : bytes -> bytes -> bytes -> u32 :=
+  | dir names tool -> (
+    let shared := source_paths (graph_file "") "output dice";
+    let paths  := source_paths (own_file "") names |> append_bytes shared;
+    build_tool dir paths tool
+  )
+
+let every_drawn : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | dir seed last own graph -> match last < seed with
+    | true  -> (
+      let _ := report own " drawn modules were accepted by the standalone verifier,\n";
+      let _ := report graph " by the one of the graph, and none trapped\n";
+      let _ := enough_drawn own;
+      enough_drawn graph
+    )
+    | false -> (
+      let pid  := checked (host_fork 0) "drawn module fork";
+      let code := match pid with
+        | 0 -> judge_drawn dir seed |> process_exit
+        | _ -> exit_code pid (digits seed);
+      match code - 10 with
+        | _ when code - 10 < 4 ->
+          every_drawn dir (seed + 1) last (own + code % 2) (graph + (code - 10) / 2)
+        | _                    -> unexpected (digits seed) " drawn module " code
+    )
+
+let enough_drawn : u32 -> u32 :=
+  | accepted ->
+    require (last_drawn - first_drawn < 6 * accepted) "too few drawn modules were accepted\n"
+
+// The code is 10, 1 more if the standalone verifier accepts the module and 2 more if that of
+// the graph does. If one of them does, it has to run until its fuel is gone. No drawn module
+// has a trap of its own that it can reach.
+let judge_drawn : bytes -> u32 -> u32 :=
+  | dir seed -> (
+    let module := drawn dir seed;
+    let own    := accepts dir "own_verify" module;
+    let graph  := accepts dir "check" module;
+    match own + graph with
+      | 0 -> 10
+      | _ -> (
+        let request := with_request dir "2000 main 12" module;
+        let exe     := append_bytes dir "eval_unchecked";
+        let _       := observe_file dir exe request 0 "inconclusive fuel\n";
+        10 + own + 2 * graph
+      )
+  )
+
+let accepts : bytes -> bytes -> bytes -> u32 :=
+  | dir tool module -> (
+    let verdict := append_bytes dir "drawn.verdict";
+    match status_of dir tool module verdict with
+      | 0 -> 1
+      | _ -> (
+        let _ := require (0 < size (load verdict)) "a drawn module got no verdict\n";
+        0
+      )
+  )
+
+let drawn : bytes -> u32 -> bytes :=
+  | dir seed -> drawn_by dir "draw" "" seed
+
+let drawn_by : bytes -> bytes -> bytes -> u32 -> bytes :=
+  | dir tool letter seed -> (
+    let input  := append_bytes dir "seed";
+    let _      := joined [letter, digits seed, "\n"] |> save input;
+    let module := append_bytes dir "drawn.json";
+    let _      := run dir (append_bytes dir tool) input module 0;
+    module
+  )
+
+// The shared grants that draw.lyr writes. Only the verifier of the graph knows them. One that
+// is valid is so without the sharing too, where every atomic access is a plain one, and that
+// module has to run until its fuel is gone.
+let shared_drawn := 700
+
+let every_shared : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | dir seed last graph -> match last < seed with
+    | true  -> (
+      let _ := report graph " drawn modules with shared grants were accepted\n";
+      require (last < 8 * graph) "too few modules with shared grants were accepted\n"
+    )
+    | false -> (
+      let pid  := checked (host_fork 0) "drawn sharing fork";
+      let code := match pid with
+        | 0 -> judge_shared dir seed |> process_exit
+        | _ -> exit_code pid (digits seed);
+      match code - 10 with
+        | 0 -> every_shared dir (seed + 1) last graph
+        | 1 -> every_shared dir (seed + 1) last (graph + 1)
+        | _ -> unexpected (digits seed) " drawn sharing " code
+    )
+
+let judge_shared : bytes -> u32 -> u32 :=
+  | dir seed -> match drawn_by dir "draw" "s" seed |> accepts dir "check" with
+    | 0 -> 10
+    | _ -> (
+      let module  := drawn_by dir "draw" "e" seed;
+      let _       := expect_verdict dir (append_bytes dir "check") module "valid";
+      let request := with_request dir "2000 main 12" module;
+      let exe     := append_bytes dir "eval_unchecked";
+      let _       := observe_file dir exe request 0 "inconclusive fuel\n";
+      11
+    )
+
+// Judge the calls of imports that draw_foreign.lyr writes. The standalone verifier believes
+// more of what an import says, so only the one of the graph is held to the runs. Those have
+// functions that do what the imports permit.
+let calls_drawn := 1100
+
+let every_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | dir seed last graph -> match last < seed with
+    | true  -> (
+      let _ := report graph " drawn calls of imports were accepted, and none trapped\n";
+      require (last < 6 * graph) "too few drawn calls were accepted\n"
+    )
+    | false -> (
+      let pid  := checked (host_fork 0) "drawn call fork";
+      let code := match pid with
+        | 0 -> judge_call dir seed |> process_exit
+        | _ -> exit_code pid (digits seed);
+      match code - 10 with
+        | _ when code - 10 < 2 -> every_call dir (seed + 1) last (graph + code - 10)
+        | _                    -> unexpected (digits seed) " drawn call " code
+    )
+
+let judge_call : bytes -> u32 -> u32 :=
+  | dir seed -> (
+    let tool   := "draw_foreign";
+    let module := drawn_by dir tool "i" seed;
+    match accepts dir "check" module with
+      | 0 -> 10
+      | _ -> (
+        let model   := drawn_by dir tool "m" seed;
+        let request := with_request dir "2000 main" model;
+        let exe     := append_bytes dir "eval_unchecked";
+        let _       := observe_file dir exe request 0 "inconclusive fuel\n";
+        11
+      )
+  )
+
+let status_of : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir tool input output -> (
+    let command := arg (append_bytes dir tool, no_args);
+    let pid     := spawn command input output (append_bytes dir "stderr") false;
+    exit_code pid tool
+  )
+
+let exit_code : u32 -> bytes -> u32 :=
+  | pid name -> match wait_process pid with
+    | failed n   -> unexpected name " errno "  n
+    | signaled n -> unexpected name " signal " n
+    | exited n   -> n

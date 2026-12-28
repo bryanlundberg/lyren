@@ -7,6 +7,10 @@ let env.package.graph.places
 
 let env.package.graph.orders
 
+let env.package.graph.owned_code
+
+let env.package.graph.wire_terms
+
 let env.package.graph.wire
 
 let env.package.graph.wire_calls
@@ -36,8 +40,8 @@ let {pub} instruction : bytes -> u32 :=
       | _ when op - 128 < 5 -> atomic b (op - 63)
       | 133                 -> wire_calls.spawn b
       | 134                 -> wire_calls.join  b
-      | _ when words.is_parking op -> parking b op
-      | _ when op - 144 < 12       -> wire_objects.instruction b op
+      | _ when words.is_parking op          -> parking b op
+      | _ when owned_code.is_instruction op -> wire_objects.instruction b op
       | 240 -> wire_lanes.instruction b
       | _   -> match action_of op with
         | 0 -> foreign op at
@@ -122,8 +126,6 @@ let charge : bytes -> u32 -> u32 :=
     wire_cells.finish_instruction b
   )
 
-// What a read-modify-write computes stands in front of the width, and a compare-and-swap
-// has a second order.
 let atomic : bytes -> u32 -> u32 :=
   | b op -> (
     let _ := wire.needs b wire.has_atomics;
@@ -131,17 +133,7 @@ let atomic : bytes -> u32 -> u32 :=
     let _ := match op with
       | 69 -> 0
       | _  -> wire_flags.note b wire_flags.memory;
-    let computes := match op with
-      | 67 -> computed b
-      | _  -> 0;
-    let width := match op with
-      | 69 -> 0
-      | _  -> below b 4;
-    let how     := below b 5;
-    let failure := match op with
-      | 68 -> below b 5
-      | _  -> 0;
-    let terms := orders.pack width how failure computes;
+    let terms := wire_terms.take b op orders.flat_choices;
     let _     := wire_cells.put_cell b (op + 256 * orders.type terms);
     let _     := wire_cells.put_cell b terms;
     let _     := words.atomic_taken op |> wire_cells.operands b;
@@ -169,29 +161,10 @@ let parking : bytes -> u32 -> u32 :=
     wire_cells.define b 0
   )
 
-// The last four operations need owned memory, and so do not stand here.
-let computed : bytes -> u32 :=
-  | b -> match below b 6 with
-    | 0 -> 0
-    | 1 -> 1
-    | 2 -> 2
-    | 3 -> 8
-    | 4 -> 9
-    | _ -> 10
-
-// Read the byte of an enumeration that has so many values here.
-let below : bytes -> u32 -> u32 :=
-  | b count -> (
-    let at := wire.position b;
-    let x  := wire.byte     b;
-    let _  := wire.must (x < count) 6 at;
-    x
-  )
-
 // An instruction that the format has and the graph does not, or none at all.
 let foreign : u32 -> u32 -> u32 :=
   | op at -> match op with
-    | _ when op - 160 < 8 -> wire.unsupported 0
+    | _ when op - 166 < 2 -> wire.unsupported 0
     | _ when op - 176 < 5 -> match op with
       | 178 -> wire.refuse 6 at
       | _   -> wire.unsupported 0

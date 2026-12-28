@@ -208,7 +208,7 @@ These lines are no verdict about a module:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | The header claims F3 with owned memory or F4, or the module has a part of these. Also a module with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `convert` and `coda_dis` |
+| `unsupported profile` | The header claims F4, or the module has a part of it or a [volatile access](owned.md#shared-grants). Also a module with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `convert` and `coda_dis` |
 | `unsupported feature` | A feature with a right name that the graph does not have |
 | `unsupported export` | An export for C. The graph has no such form |
 | `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than those of Wire v1 |

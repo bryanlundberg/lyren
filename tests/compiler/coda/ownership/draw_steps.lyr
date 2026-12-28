@@ -37,9 +37,11 @@ let read_half : bytes -> u32 -> u32 -> u32 :=
       | false -> 0
       | true  -> (
         let at := address b name half;
-        let _  := step b "[\"load_at\",\"i32\",4";
-        let _  := then b at;
-        let _  := fresh b;
+        let _  := match load b sharing * load b within with
+          | 1 -> step b "[\"atomic_load_at\",\"i32\",\"relaxed\""
+          | _ -> step b "[\"load_at\",\"i32\",4";
+        let _ := then b at;
+        let _ := fresh b;
         through b thing
       )
   )
@@ -83,14 +85,37 @@ let change : bytes -> u32 -> u32 :=
     match load b (thing + half) |> can_write with
       | false -> 0
       | true  -> (
-        let at := address b name half;
-        let _  := step b "[\"store_at\",\"i32\",4";
-        let _  := then b at;
-        let _  := then b (load b five);
-        let _  := through b thing;
+        let at    := address b name half;
+        let alone := match is_inside b with
+          | false -> true
+          | true  -> one_in b 3;
+        let _ := match alone with
+          | true  -> alone_begins b thing
+          | false -> 0;
+        let _ := match alone with
+          | true  -> step b "[\"store_at\",\"i32\",4"
+          | false -> match load b sharing with
+            | 1 -> step b "[\"atomic_store_at\",\"i32\",\"release\""
+            | _ -> step b "[\"store_at\",\"i32\",4";
+        let _ := then b at;
+        let _ := then b (load b five);
+        let _ := through b thing;
+        let _ := match alone with
+          | true  -> alone_ends b thing
+          | false -> 0;
         store b (thing + half) changes
       )
   )
+
+let alone_begins : bytes -> u32 -> u32 :=
+  | b thing -> match is_inside b with
+    | false -> 0
+    | true  -> turn b (state_of b thing) "[\"unshare\""
+
+let alone_ends : bytes -> u32 -> u32 :=
+  | b thing -> match is_inside b with
+    | false -> 0
+    | true  -> turn b (state_of b thing) "[\"share\""
 
 let can_write : u32 -> bool :=
   | mode -> match mode with
@@ -106,6 +131,7 @@ let touch_nothing : bytes -> u32 -> u32 :=
       | 0    -> 0
       | 6    -> 0
       | mode -> (
+        let _ := alone_begins b thing;
         let _ := match mode with
           | 1 -> copy_text b name
           | 5 -> copy_text b name
@@ -115,7 +141,8 @@ let touch_nothing : bytes -> u32 -> u32 :=
             then b (load b five)
           );
         let _ := then b (load b zero);
-        through b thing
+        let _ := through b thing;
+        alone_ends b thing
       )
   )
 
@@ -134,10 +161,19 @@ let free : bytes -> u32 -> u32 :=
       | owning -> match load b thing with
         | 0 -> 0
         | _ -> (
+          let alone := match is_inside b with
+            | false -> false
+            | true  -> 0 < pick b 8;
+          let _ := match alone with
+            | true  -> alone_begins b thing
+            | false -> 0;
           let _ := step b "[\"free\"";
           let _ := then b (load b name);
           let _ := then b owning;
           let _ := through b thing;
+          let _ := match alone with
+            | true  -> alone_ends b thing
+            | false -> 0;
           let _ := store b (thing + 8) 0;
           modes b thing 0 0
         )
@@ -148,10 +184,12 @@ let fill : bytes -> u32 :=
   | b -> match load b (thing_at 1) = counted with
     | false -> 0
     | true  -> (
+      let _ := thing_at 1 |> alone_begins b;
       let _ := step b "[\"fill_at\",1";
       let _ := then b (load b five);
       let _ := then b (load b length);
-      thing_at 1 |> through b
+      let _ := thing_at 1 |> through b;
+      thing_at 1 |> alone_ends b
     )
 
 // Go on only if the length is at most 8, and else forever. A trap of the module itself would
@@ -301,8 +339,5 @@ let write_later : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := match high with
         | 0 -> say b "4,"
         | _ -> say b "8,";
-      match low with
-        | 1 -> say b "\"r\"]"
-        | 2 -> say b "\"w\"]"
-        | _ -> say b "\"rw\"]"
+      write_mode b low
     )

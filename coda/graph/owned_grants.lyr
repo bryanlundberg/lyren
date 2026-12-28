@@ -3,7 +3,8 @@
 // To take a range out of a set, a walk goes from its start to its end. Each step takes the
 // next part from a grant that is known to have it, and leaves there what is known to lie
 // around it. No other grant changes, also if nobody knows where it lies. That is right,
-// since no two ranges of a state overlap unless both only read.
+// since no two ranges of a state overlap unless both only read. A shared grant is never
+// enough for an exclusive one or the other way round.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -16,6 +17,8 @@ let env.package.graph.owned_facts
 let env.package.graph.owned_sums
 
 let env.package.graph.owned_types.(by_import, changes, reads, writes)
+
+let env.package.graph.owned_types.(shared_changes, shared_reads)
 
 let env.package.graph.owned_sets
 
@@ -42,7 +45,9 @@ let enough : u32 -> u32 -> bool :=
     | _ when alike_only < want -> have = want - alike_only
     | _ when have = want       -> true
     | _ when have = changes    -> want < changes
-    | _                        -> false
+    | _ -> match have = shared_changes with
+      | true  -> want = shared_reads
+      | false -> false
 
 // Look for a range in a set without a change to it. Return one of the three above.
 let {pub} look : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -147,13 +152,14 @@ let goes_from : bytes -> u32 -> u32 -> u32 -> bool :=
       | true  -> false
       | false -> owned_facts.prove_le b (owned_sets.grant_from b at) from
 
-// A grant to write is there where one to read is missing: the bytes have no values.
+// A grant to write is there where one to read is missing: the bytes have no values. Where a
+// shared one is missing, the mode is wrong first.
 let lacking : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at want found -> match owned_sets.grant_mode b at with
     | 2 -> match want % alike_only with
-      | 0 -> found
-      | 2 -> found
-      | _ -> no_values
+      | 1 -> no_values
+      | 3 -> no_values
+      | _ -> found
     | _ -> found
 
 // Move what grant k has between two places. What it has beside them stays.
@@ -327,6 +333,61 @@ let {pub} free : bytes -> u32 -> u32 -> u32 -> u32 :=
           )
       )
   )
+
+// Make each grant of a set a shared one, or each one exclusive again. A mode that is wrong
+// counts before bytes without a value. The mark of an empty object is no grant.
+let {pub} turn : bytes -> u32 -> bool -> u32 :=
+  | b set shares -> (
+    let _ := owned_sets.count b set |> owned_space.spend b;
+    match can_turn b set shares 0 granted |> holds b with
+      | false -> set
+      | true  -> (
+        let _ := owned_sets.open b owned_space.first_set;
+        let _ := turned b set 0;
+        owned_sets.close b owned_space.first_set
+      )
+  )
+
+let can_turn : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b set shares k found -> match k < owned_sets.count b set with
+    | false -> found
+    | true  -> (
+      let mode := owned_sets.item set k |> owned_sets.grant_mode b;
+      match told mode shares found with
+        | 1 -> not_there
+        | n -> can_turn b set shares (k + 1) n
+    )
+
+let told : u32 -> bool -> u32 -> u32 :=
+  | mode shares found -> match mode = owned_sets.lives with
+    | true  -> found
+    | false -> match is_turned mode shares with
+      | true  -> not_there
+      | false -> match mode = writes with
+        | true  -> no_values
+        | false -> found
+
+// Whether a mode is one that the turn leads to.
+let is_turned : u32 -> bool -> bool :=
+  | mode shares -> match shares with
+    | true  -> changes < mode
+    | false -> mode < shared_reads
+
+let turned : bytes -> u32 -> u32 -> u32 :=
+  | b set k -> match k < owned_sets.count b set with
+    | false -> 0
+    | true  -> (
+      let at   := owned_sets.item set k;
+      let mode := match owned_sets.grant_mode b at with
+        | 1 -> shared_reads
+        | 3 -> shared_changes
+        | 4 -> reads
+        | 5 -> changes
+        | n -> n;
+      let _ := owned_sets.add b owned_space.first_set (owned_sets.grant_object b at)
+        mode (owned_sets.grant_from b at) (owned_sets.grant_to b at);
+      turned b set (k + 1)
+    )
 
 let has_whole : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b set v id span -> match id with

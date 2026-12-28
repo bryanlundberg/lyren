@@ -4,7 +4,8 @@
 [Suite 82](../../tests/compiler/coda/ownership/README.md)
 
 `verify` reads the [types](../.x/spec/types.md#31-grants-in-a-type) and the
-[instructions and endings](../.x/spec/instructions.md) of the profile F2 in both formats.
+[instructions and endings](../.x/spec/instructions.md) of the profile F2 in both formats, and
+those of F3 for [shared grants](#shared-grants).
 It holds them to the rules of the [graph](README.md#refusals), to those below and to the
 [rules of ownership](../.x/spec/memory.md). A fault gets its `P`, `G` or `F` code.
 [`convert`](wire.md#the-way-back) does the same and then writes the module in the other
@@ -61,6 +62,27 @@ judge, such as `loop_pointer`, `join_two_unlisted`, `split_unknown` and `tail_gi
 [rules.txt](../../tests/compiler/coda/ownership/rules.txt). The rows there show what would go
 wrong without each rule: a program could read or free what is not there.
 
+## Shared grants
+
+`share` and `unshare` turn all grants of a state, and an [atomic form](atomics.md) with a
+state reaches bytes through a shared one. The
+[specification](../.x/spec/memory.md#7-sharing-and-atomic-access) has the rules and codes.
+Where it leaves something open, the graph does this:
+
+| Question | Answer |
+| --- | --- |
+| A grant has the wrong mode and its bytes have no value | F12, as for each other access. So an atomic access through `w` is F12, and so is `unshare` of it |
+| Several grants, one of which is shared and one `w` | `share` is F12 too |
+| A state without a grant | `share` and `unshare` give one back |
+| A function lists `shared.r` and gets `shared.rw` | The caller has what the results say, so `shared.r` from then on. A list for [exclusive grants](../.x/spec/memory.md#6-lending-to-a-call) gives the caller its own mode back, and there is no such row for shared ones |
+| The operation of `atomic_rmw_at` | Also `min_u`, `max_u`, `min_s` and `max_s`, which the [flat form](atomics.md#not-yet) does not have |
+
+The access has the width of its type, and the pointer has to be known to be aligned for it
+(F8). An order that the form does not permit is G11, before any rule of ownership.
+
+`volatile_load`, `volatile_store` and what goes with a mapping are `unsupported profile`. So
+is a thread that takes a state, so a valid module has one thread for each shared grant.
+
 ## Imports
 
 An [import](imports.md#owned-memory) has no body that its types could be held to. So a call
@@ -108,5 +130,6 @@ of its drawn modules that one of them accepts has to run without a trap.
 | [owned_grants.lyr](owned_grants.lyr), [owned_sets.lyr](owned_sets.lyr) | Accesses, `split`, `merge` and `free` in a set of grants, and the sets, objects, pointers and owners |
 | [owned_facts.lyr](owned_facts.lyr), [owned_sums.lyr](owned_sums.lyr), [owned_num.lyr](owned_num.lyr) | The [bounds](../.x/spec/memory.md#how-a-bound-is-shown): what is known about words, their sums, and signed numbers of 64 bits |
 | [owned_space.lyr](owned_space.lyr) | Where all tables stand |
+| [named_terms.lyr](named_terms.lyr), [wire_terms.lyr](wire_terms.lyr), [asm_terms.lyr](asm_terms.lyr) | The width, orders and operation of an atomic form, as they are read from Wire v1, Wire v2 and the text. [print_terms.lyr](print_terms.lyr), [sink_terms.lyr](sink_terms.lyr) and [dis_terms.lyr](dis_terms.lyr) write them. The [flat forms](atomics.md) use these too |
 | [print_types.lyr](print_types.lyr), [print_owned.lyr](print_owned.lyr) | The types, and the instructions and endings, as text |
 | [wire_grants.lyr](wire_grants.lyr), [wire_deeds.lyr](wire_deeds.lyr) | The same in Wire v2 |

@@ -14,11 +14,15 @@ let env.package.graph.flow
 
 let env.package.graph.names
 
+let env.package.graph.orders
+
 let env.package.graph.signatures
 
 let env.package.graph.text
 
 let env.package.graph.owned_space
+
+let env.package.graph.owned_code
 
 let env.package.graph.owned_num
 
@@ -29,6 +33,8 @@ let env.package.graph.owned_facts
 let env.package.graph.owned_types
 
 let env.package.graph.owned_types.(by_free, by_slot, reads, writes)
+
+let env.package.graph.owned_types.(shared_changes, shared_reads)
 
 let env.package.graph.owned_sets
 
@@ -196,7 +202,10 @@ let instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
       let right := takes b (at + 4);
       owned_grants.merge b left right |> gives b v
     )
-    | _   -> match code.operation b at with
+    | 164 -> owned_grants.turn b (takes b (at + 2)) true  |> gives b v
+    | 165 -> owned_grants.turn b (takes b (at + 2)) false |> gives b v
+    | _ when code.operation b at |> owned_code.is_atomic -> atomic b at v
+    | _ -> match code.operation b at with
       | 151 -> filled b at v
       | 153 -> filled b at v
       | _   -> code.defined b at |> new_words b v
@@ -209,6 +218,21 @@ let new_words : bytes -> u32 -> u32 -> u32 :=
       let _ := new_word b v;
       new_words b (v + 1) (left - 1)
     )
+
+// The bytes of an atomic form have values, and keep some. So its state stays as it is.
+let atomic : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let set   := code.after b at - 2 |> takes b;
+    let count := code.terms b at |> orders.extent;
+    let mode  := match code.operation b at with
+      | 160 -> shared_reads
+      | _   -> shared_changes;
+    let _ := owned_sums.make_const b count 0
+      |> asks b set (value b (at + 4)) count mode;
+    let last := code.defined b at - 1;
+    let _    := new_words b v last;
+    gives b (v + last) set
+  )
 
 // `fill_at` and `copy_out` write as many bytes as they say.
 let filled : bytes -> u32 -> u32 -> u32 :=

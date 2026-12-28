@@ -17,6 +17,10 @@ let env.package.graph.names
 
 let env.package.graph.owned_code
 
+let env.package.graph.orders
+
+let env.package.graph.named_terms
+
 let env.package.graph.owned_text
 
 let env.package.graph.parts.(append, append_word, bounded)
@@ -25,7 +29,7 @@ let env.package.graph.parts.(edge, inputs, open_list, operand, operands)
 
 let {pub} instruction : bytes -> u32 -> u32 :=
   | b word -> (
-    let op := known b word owned_code.first owned_code.allocate;
+    let op := operation b word;
     let _  := match op with
       | 144 -> (
         let _ := append b op;
@@ -35,12 +39,22 @@ let {pub} instruction : bytes -> u32 -> u32 :=
       )
       | 148 -> access b op 2
       | 149 -> access b op 3
-      | _   -> (
+      | _ when owned_code.is_atomic op -> atomic b op
+      | _ -> (
         let _ := append b op;
         inputs_of op |> operands b
       );
     text.take b 93
   )
+
+let operation : bytes -> u32 -> u32 :=
+  | b word -> match word - words.first_shared with
+    | _ when word - words.first_shared < 6 -> (
+      let _ := owned_text.note b;
+      word - owned_code.below_shared
+    )
+    | _ when word - words.first_mapped < 2 -> text.stop "unsupported profile"
+    | _ -> known b word owned_code.first owned_code.allocate
 
 // The operation of a word if it is one from the first to that in front of the last.
 let known : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -61,7 +75,19 @@ let inputs_of : u32 -> u32 :=
     | 147 -> 1
     | 154 -> 3
     | 155 -> 2
+    | 164 -> 1
+    | 165 -> 1
     | _   -> 4
+
+// The width stands both in the terms and where that of a plain access is.
+let atomic : bytes -> u32 -> u32 :=
+  | b op -> (
+    let flat  := op - orders.above_flat;
+    let terms := named_terms.take b flat orders.owned_choices;
+    let _     := append b (op + 256 * orders.width terms);
+    let _     := append b terms;
+    operands b (words.atomic_taken flat + 1)
+  )
 
 let literal : bytes -> u32 :=
   | b -> text.next_amount b |> append_word b

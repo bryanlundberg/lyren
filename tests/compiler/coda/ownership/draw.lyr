@@ -10,6 +10,11 @@
 // objects. The number also says what is drawn more often than chance has it. In the end
 // `main` reads all that it believes to have, and goes on forever. So a run that traps shows
 // a module that no verifier may accept.
+//
+// With an `s` in front of the number, `main` shares its state around each call, and `g` has
+// shared grants and atomic accesses. An `e` in front of the same number gives the same
+// module with nothing shared: each atomic access is a plain one, and no `share` is there. If
+// the first one is valid, the second one is too.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
@@ -17,18 +22,25 @@ let env.s0.mem.(alloc, bytes)
 
 let main : u32 -> u32 :=
   | _ -> (
-    let b    := alloc 4096;
-    let seed := number (read 0) 0;
-    let _    := store b random (seed * 7919 + 17);
-    let _    := store b subject (seed % 7);
-    let _    := draw_inputs b;
-    let _    := say b "{\"version\":1,\"exports\":[\"main\"],\"functions\":[\n";
-    let _    := say b "{\"name\":\"stay\",\"results\":[],\"blocks\":[\n";
-    let _    := say b "{\"args\":[],\"body\":[],\"end\":[\"jump\",[1]]},\n";
-    let _    := say b "{\"args\":[],\"body\":[],\"end\":[\"jump\",[1]]}\n]},\n";
-    let _    := write_callee  b;
-    let _    := write_wrapper b;
-    let _    := write_main    b;
+    let b := alloc 4096;
+    let x := read 0;
+    let _ := match x with
+      | 115 -> store b sharing 1
+      | 101 -> store b sharing 2
+      | _   -> store b sharing 0;
+    let seed := match load b sharing with
+      | 0 -> number x 0
+      | _ -> number (read 0) 0;
+    let _ := store b random (seed * 7919 + 17);
+    let _ := store b subject (seed % 7);
+    let _ := draw_inputs b;
+    let _ := say b "{\"version\":1,\"exports\":[\"main\"],\"functions\":[\n";
+    let _ := say b "{\"name\":\"stay\",\"results\":[],\"blocks\":[\n";
+    let _ := say b "{\"args\":[],\"body\":[],\"end\":[\"jump\",[1]]},\n";
+    let _ := say b "{\"args\":[],\"body\":[],\"end\":[\"jump\",[1]]}\n]},\n";
+    let _ := write_callee  b;
+    let _ := write_wrapper b;
+    let _ := write_main    b;
     say b "]}\n"
   )
 
@@ -49,7 +61,7 @@ let draw_inputs : bytes -> u32 :=
       | 1 -> modes b (callee + first) reads   reads
       | 2 -> modes b (callee + first) changes 0
       | 3 -> modes b (callee + first) changes reads
-      | 4 -> modes b (callee + first) writes  writes
+      | 4 -> modes b (callee + first) (unwritten b) (unwritten b)
       | _ -> modes b (callee + first) changes changes;
     let other := match load b subject with
       | 1 -> 4
@@ -79,6 +91,12 @@ let draw_inputs : bytes -> u32 :=
       | false -> store b (callee + apart) (pick b 4 / 3)
   )
 
+// No grant of bytes without a value can be shared.
+let unwritten : bytes -> u32 :=
+  | b -> match load b sharing with
+    | 0 -> writes
+    | _ -> changes
+
 // The callee. Its results stand in front of its body and are only known behind it. So it is
 // drawn twice from the same number, the first time without a word.
 let write_callee : bytes -> u32 :=
@@ -100,6 +118,7 @@ let write_body : bytes -> u32 :=
     let _ := store b small  0;
     let _ := store b length 2;
     let _ := store b value  3;
+    let _ := store b within 1;
     let _ := add_thing b (callee + first) 0 |> add_name b 0;
     let _ := add_thing b (callee + second) (load b (callee + apart)) |> add_name b 1;
     let _ := store b states (fresh b);
@@ -279,6 +298,7 @@ let write_main : bytes -> u32 :=
   | b -> (
     let _ := store b names  0;
     let _ := store b things 0;
+    let _ := store b within 0;
     let _ := say b "{\"name\":\"main\",\"results\":[\"state\"],\"blocks\":[\n";
     let _ := say b "{\"args\":[\"i32\",\"state\"],\"body\":[[\"const\",\"i64\",8,0]],";
     let _ := say b "\"end\":[\"alloc\",2,8,1,[2],[1]]},\n";
@@ -447,6 +467,7 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b left right sig -> (
     let one         := thing_of b left;
     let two         := thing_of b right;
+    let _           := turn b states "[\"share\"";
     let apart_state := match load b (sig + apart) with
       | 0 -> 0
       | _ -> split_off b right;
@@ -479,6 +500,7 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := match load b (sig + cut) with
       | 2 -> fresh b |> merge b
       | _ -> 0;
+    let _ := turn b states "[\"unshare\"";
     match made with
       | 0 -> 0
       | v -> (
@@ -517,7 +539,7 @@ let give_owner : bytes -> u32 -> u32 -> u32 :=
     )
 
 // What the caller believes behind the call. A range that was only lent to read is as before
-// if it came back.
+// if it came back, but for a shared one.
 let take_back : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b thing sig got -> (
     let _ := match load b (got + owner) with
@@ -530,6 +552,6 @@ let take_back : bytes -> u32 -> u32 -> u32 -> u32 :=
 let take_half : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at sig got -> match load b sig with
     | 0 -> 0
-    | 1 when load b got = reads   -> 0
-    | _ when load b sig < nothing -> load b got |> store b at
-    | _                           -> 0
+    | 1 when load b got + load b sharing = reads -> 0
+    | _ when load b sig < nothing                -> load b got |> store b at
+    | _                                          -> 0

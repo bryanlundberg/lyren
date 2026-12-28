@@ -46,6 +46,9 @@ NAME | RESULTS | ARGS | BODY | END | MORE | EXPECT_OWN | EXPECT_GRAPH
   `convert` writes as a number.
 - In `factor_large_none` a test shows that the index is 0. In `factor_large_one` it can be
   1, and only a wrong quotient by a factor above 2^31 would say otherwise.
+- The rows from `shared_store` on are about
+  [shared grants](../../../../coda/graph/owned.md#shared-grants), which the standalone
+  verifier does not have.
 
 Each line of [foreign.txt](foreign.txt) has the same columns and then the list of the
 [imports](../../../../coda/graph/owned.md#imports) that `f` can call. EXPECT_OWN is also `-`
@@ -83,6 +86,13 @@ the modules, and many of the others are nearly right. An accepted one runs in
 `eval_unchecked`, the evaluator without its verifier. No drawn module can reach a `trap`
 of its own, so one that traps shows a hole in a verifier. The number in the message is the
 input of `draw.lyr` for that module.
+
+An `s` in front of the number adds `share`, `unshare`, atomic access and shared grants in
+types. An `e` writes that same module without them: a shared grant is exclusive there and an
+atomic access is a plain one. Rules that let a program reach memory which is gone or never
+written would do so in both. So of 700 such pairs each second one has to be valid if the
+first one is, and has to run without a trap. [drawn.lyr](drawn.lyr) has the loops for all
+drawn modules.
 
 [draw_foreign.lyr](draw_foreign.lyr) does the same for calls of imports. Its `main` opens two
 objects, passes two pointers to an import whose types are drawn, and then reads what these say

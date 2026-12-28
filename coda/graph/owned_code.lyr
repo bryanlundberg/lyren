@@ -1,5 +1,5 @@
 // The cells of the instructions and endings for owned memory. Their operations have the
-// numbers of Wire v2, but for the endings, which come behind them. code.lyr goes over them
+// numbers of Wire v2, but for the endings, which stand between them. code.lyr goes over them
 // like over others, except that they have no form and are no ending there.
 //
 //   slot        144  size  align  state           a size and an alignment take two cells
@@ -12,6 +12,12 @@
 //   fill_at, copy_in, copy_out                    151 to 153, the same
 //   split       154  value  value  value
 //   merge       155  value  value
+//   atomic_load_at   160  terms  value  value     the width as above, and the terms of
+//   atomic_store_at  161  terms  value...         orders.lyr
+//   atomic_rmw_at    162  terms  value...
+//   atomic_cas_at    163  terms  value...
+//   share            164  value
+//   unshare          165  value
 //
 //   alloc       156  value  align  value  EDGE  EDGE
 //   return_as   157  number  LIST of values
@@ -19,41 +25,83 @@
 //   invoke_ref  159  value  signature  LIST of values  count  (0  0  EDGE)...  EDGE
 //
 // The edges of an `invoke` have the places of those of a switch, so one walk does for both.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 
-let {pub} first      := 144
+let {pub} first       := 144
 
-let {pub} load       := 148
+let count             := 12
 
-let {pub} store      := 149
+let {pub} load        := 148
 
-let {pub} allocate   := 156
+let {pub} store       := 149
 
-let {pub} return_as  := 157
+let {pub} allocate    := 156
 
-let {pub} invoke     := 158
+let {pub} return_as   := 157
 
-let {pub} invoke_ref := 159
+let {pub} invoke      := 158
 
-// So much below the number of its word is that of an operation.
-let {pub} below_word := 6
+let {pub} invoke_ref  := 159
+
+let {pub} atomic_load := 160
+
+let {pub} atomic_cas  := 163
+
+let {pub} share       := 164
+
+let {pub} unshare     := 165
+
+let shared_count      := 6
+
+let {pub} is_instruction : u32 -> bool :=
+  | op -> match op - first < count with
+    | true  -> true
+    | false -> op - atomic_load < shared_count
+
+let {pub} is_atomic : u32 -> bool :=
+  | op -> op - atomic_load < 4
+
+// The instructions by their numbers from 0 on, for a table that has nothing between them.
+let {pub} instructions := 18
+
+let {pub} nth : u32 -> u32 :=
+  | k -> match k with
+    | _ when k < count -> first + k
+    | _                -> atomic_load + k - count
+
+let {pub} index : u32 -> u32 :=
+  | op -> match op with
+    | _ when op < atomic_load -> op - first
+    | _                       -> op - atomic_load + count
+
+// So much below the number of its word is that of an operation, and of one for shared
+// grants.
+let {pub} below_word   := 6
+
+let {pub} below_shared := 17
+
+let {pub} word : u32 -> u32 :=
+  | op -> match op with
+    | _ when op < atomic_load -> op + below_word
+    | _                       -> op + below_shared
 
 // Give the tables of vocabulary.lyr what they say about these: the length of an instruction
 // and how many values it defines. Neither depends on the types.
 let {pub} measured : bytes -> u32 -> u32 :=
   | b made -> (
     let _ := put (b, places.lists + return_as, 4);
-    measured_from b "LHFDJLJJJJHF" "CAAABAAAAABA" 0 made
+    measured_from b "LHFDJLJJJJHFHJJLDD" "CAAABAAAAABABABCAA" 0 made
   )
 
 // A letter of the texts counts from 64.
 let measured_from : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b long given k made -> match first + k with
-    | _ when first + k = allocate -> made
+  | b long given k made -> match k with
+    | _ when k = instructions -> made
     | _ -> (
-      let op     := first + k;
+      let op     := nth k;
       let length := get (long, k) - 64;
       let _      := put (b, places.lengths + op, length);
       let _      := put (b, places.lengths + 256 + op, length);
@@ -67,8 +115,10 @@ let {pub} first_value : bytes -> u32 -> u32 :=
     | 144 -> at + 10
     | 148 -> at + 6
     | 149 -> at + 6
-    | _   -> at + 2
+    | _ when get (b, at) |> is_atomic -> at + 4
+    | _                               -> at + 2
 
-// The width of an access: i8, i16, i32, i64, f32, f64 or v128.
+// The width of an access: i8, i16, i32, i64, f32, f64 or v128. An atomic one has the first
+// four.
 let {pub} width : bytes -> u32 -> u32 :=
   | b at -> get (b, at + 1)

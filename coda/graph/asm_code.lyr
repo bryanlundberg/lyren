@@ -16,6 +16,8 @@ let env.package.graph.notation
 
 let env.package.graph.orders
 
+let env.package.graph.asm_terms
+
 let env.package.graph.owned_code
 
 let env.package.graph.wire_cells
@@ -369,11 +371,11 @@ let parking_word : bytes -> u32 -> u32 :=
 
 let owned_word : bytes -> u32 -> u32 :=
   | b at -> (
-    let k := asm_words.find b notation.first_owned 12;
+    let k := asm_words.find b notation.first_owned owned_code.instructions;
     let _ := match k < asm_words.none with
       | true  -> 0
       | false -> foreign b at;
-    owned_code.first + k
+    owned_code.nth k
   )
 
 // The number of a lane stands behind the vector that has it, and belongs to the cell of
@@ -409,25 +411,11 @@ let on_vectors : bytes -> u32 -> u32 -> u32 :=
   )
 
 // Instructions that the format has and the graph does not.
-let of_owners := "ald_at ast_at armw_at acas_at share unshare "
-
-let of_trees  := "empty pack null some unpack if_some "
-
 let foreign : bytes -> u32 -> u32 :=
-  | b at -> match is_foreign b with
-    | true  -> asm_text.unsupported b "unsupported profile"
-    | false -> asm_text.refuse b asm_text.bad_word at
-
-let is_foreign : bytes -> bool :=
-  | b ->
-    asm_words.is_among b of_owners
-      |> or (asm_words.is_among b of_trees)
-      |> or (asm_words.is_among b "vld vst ")
-
-let or : bool -> bool -> bool :=
-  | one other -> match one with
-    | true  -> true
-    | false -> other
+  | b at ->
+    match asm_words.is_among b "empty pack null some unpack if_some vld vst " with
+      | true  -> asm_text.unsupported b "unsupported profile"
+      | false -> asm_text.refuse b asm_text.bad_word at
 
 // Four operations name the type of their result.
 let on_floats : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -459,21 +447,9 @@ let charge : bytes -> u32 -> u32 :=
     0
   )
 
-// What a read-modify-write computes stands in front of the width, and a
-// compare-and-swap has a second order.
 let atomic : bytes -> u32 -> u32 -> u32 :=
   | b k op -> (
-    let computes := match op with
-      | 67 -> part b notation.first_compute 6 |> compute_number
-      | _  -> 0;
-    let width := match op with
-      | 69 -> 0
-      | _  -> part b notation.first_width 4;
-    let how     := part b notation.first_order 5;
-    let failure := match op with
-      | 68 -> part b notation.first_order 5
-      | _  -> 0;
-    let terms := orders.pack width how failure computes;
+    let terms := asm_terms.take b op orders.flat_choices;
     let _     := wire_cells.put_cell b (op + 256 * orders.type terms);
     let _     := wire_cells.put_cell b terms;
     let _     := asm_text.spaces b;
@@ -491,15 +467,3 @@ let parking : bytes -> u32 -> u32 -> u32 :=
     let _ := listed b k (words.atomic_taken op) 1;
     words.atomic_given op
   )
-
-// A word behind a dot, as its place in a group.
-let part : bytes -> u32 -> u32 -> u32 :=
-  | b first count -> (
-    let _ := asm_text.take b 46;
-    asm_words.one_of b first count
-  )
-
-let compute_number : u32 -> u32 :=
-  | n -> match n with
-    | _ when n < 3 -> n
-    | _            -> n + 5

@@ -171,10 +171,12 @@ of the words. The form is `words.atomic`, and a compare-and-swap defines two val
   was approved, but the format has [no field](../.x/spec/types.md#9-open-points) for one, and
   the [proposed forms](../.x/spec/instructions.md#7-atomic-volatile-and-device-access) take a
   pointer to owned memory, which Flat F3 does not have. So `volatile_load` and
-  `volatile_store` are P8. [Issue 3537](https://github.com/ubugeeei-prod/lyren/issues/3537)
+  `volatile_store` are `unsupported profile`. [Issue 3537](https://github.com/ubugeeei-prod/lyren/issues/3537)
   has the questions of this list.
 - **`min_u`, `max_u`, `min_s` and `max_s`.** The proposed table and the memory model have them,
-  and the list of the contract does not. They are P8. A loop with `atomic_cas` does the same.
+  and the list of the contract does not. They are P8 here, and a loop with
+  `atomic_cas` does the same. `atomic_rmw_at` on [owned memory](owned.md#shared-grants) has
+  them.
 - **The Cortex-M3 lowerer.** It passes on [atomicless.lyr](../machine/atomicless.lyr) and
   refuses atomic forms via `kinds.lyr`. Any future target that adds atomics has to check
   the address before the access and keep each order or a stronger one; no instruction may

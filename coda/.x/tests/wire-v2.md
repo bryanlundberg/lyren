@@ -9,8 +9,9 @@ Given each source, assemble and compare every byte below. Disassemble the bytes 
 Require byte equality again. Offsets below are decimal from byte zero.
 
 A case belongs to the [phase](../spec/roadmap.md#4-phased-migration-plan) that adds
-all profiles of its module. CW14 and CW20 need phase 4. CW02, and CW04 and CW13,
-which change it, need phase 6 on top of phase 4. CW22 to CW25 need phase 6 alone.
+all profiles of its module. CW20 needs the first half of phase 4, which is done, and CW14
+the other half. CW02, and CW04 and CW13, which change it, need phase 6 on top of phase 4.
+CW22 to CW25 need phase 6 alone.
 Until then a tool answers `unsupported`. All other cases belong to phase 1.
 
 ## CW01. Return a constant

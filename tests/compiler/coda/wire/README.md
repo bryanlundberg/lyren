@@ -37,7 +37,7 @@ In a dump a constant is its type and its two halves. A function has the eight fi
 row in the directory. The tables of constants do not outlive the names of values.
 
 The cases `cw01` to `cw25` are those of the vectors, and `02 00` in numbers.txt is CW05. CW02,
-CW04, CW13, CW14 and CW20 need profiles that the graph does not have. The other cases about
+CW04, CW13 and CW14 need a profile that the graph does not have. The other cases about
 one rule differ from a valid module only in what breaks it.
 
 Last, two modules of [limits.lyr](../graph/limits.lyr) are at the

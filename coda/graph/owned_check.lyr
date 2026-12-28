@@ -18,6 +18,8 @@ let env.package.graph.signatures
 
 let env.package.graph.owned_code
 
+let env.package.graph.orders
+
 let env.package.graph.owned_types
 
 let env.package.graph.owned_types.(owner, pointer, state)
@@ -174,7 +176,7 @@ let any : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ -> code.signature b at |> signatures.results b |> one_way b;
       next
     )
-    | _  -> match code.operation b at - owned_code.first < 12 with
+    | _  -> match code.operation b at |> owned_code.is_instruction with
       | true  -> instruction b n at values
       | false -> check.instruction b n at values
 
@@ -240,7 +242,46 @@ let instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := expect b n values state (at + 4);
       define b n state values
     )
-    | _   -> range b n at values
+    | 164 -> (
+      let _ := expect b n values state (at + 2);
+      define b n state values
+    )
+    | 165 -> (
+      let _ := expect b n values state (at + 2);
+      define b n state values
+    )
+    | _ when code.operation b at |> owned_code.is_atomic -> atomic b n at values
+    | _                                                  -> range b n at values
+
+// The orders come first, since no value can mend them, like for flat memory.
+let atomic : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at values -> (
+    let op    := code.operation b at - orders.above_flat;
+    let terms := code.terms b at;
+    let type  := orders.type terms;
+    let _     := match orders.permits op terms with
+      | true  -> 0
+      | false -> refuse b 11;
+    let _    := expect b n values pointer (at + 4);
+    let stop := code.after b at - 2;
+    let _    := words_from b n values type (at + 6) stop;
+    let _    := expect b n values state stop;
+    let old  := match op with
+      | 66 -> values
+      | _  -> define b n type values;
+    let wrote := match op with
+      | 68 -> define b n word old
+      | _  -> old;
+    define b n state wrote
+  )
+
+let words_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n values type at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := expect b n values type at;
+      words_from b n values type (at + 2) stop
+    )
 
 // What an access of a width gives or takes: i8, i16, i32, i64, f32, f64 or v128.
 let of_width : u32 -> u32 :=
