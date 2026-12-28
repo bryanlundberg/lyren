@@ -23,7 +23,7 @@ let env.std.vector
 // Eight seats beside each other. The join has a function of its own, since the generator
 // stops at one of six in serve and takes this one.
 let {pub} table :
-  tcp.listener -> ref lines -> () / net, async, state, alloc, fail oom, diverge :=
+  ref tcp.listener -> ref lines -> () / net, async, state, alloc, fail oom, diverge :=
   | at wired_up -> (
     let _ := (
       join (
@@ -41,21 +41,22 @@ let {pub} table :
   )
 
 let seat_of :
-  tcp.listener -> ref lines -> u32 ->
+  ref tcp.listener -> ref lines -> u32 ->
     () / net, async, state, alloc, fail oom, diverge :=
   | at wired_up place -> seat at (desk.seat_end place wired_up)
 
 let {pub} seat :
-  tcp.listener -> line -> () / net, async, state, alloc, fail oom, diverge :=
+  ref tcp.listener -> line -> () / net, async, state, alloc, fail oom, diverge :=
   | at owner -> (
-    let _ := match tcp.accept at (| peer -> served peer owner) with
+    let _ := match tcp.accept at (| (peer : ref tcp.stream) -> served peer owner) with
       | ok _  -> ()
       | err _ -> rest 100;
     seat at owner
   )
 
 // The bytes of a connection lie in an arena of its own, which ends with it.
-let served : tcp.stream -> line -> () / net, async, state, alloc, fail oom, diverge :=
+let served :
+  ref tcp.stream -> line -> () / net, async, state, alloc, fail oom, diverge :=
   | peer owner -> (
     let desk := arena 400000;
     let data := mut (vector.empty_in desk ());
@@ -65,7 +66,7 @@ let served : tcp.stream -> line -> () / net, async, state, alloc, fail oom, dive
 // Answer the requests of one connection, one after another. data holds what came and has no
 // answer yet, and parts is how often the client was read for this request.
 let talk :
-  tcp.stream -> line -> mut (vector u8) -> u32 ->
+  ref tcp.stream -> line -> mut (vector u8) -> u32 ->
     () / net, async, state, alloc, fail oom, diverge :=
   | peer owner data parts -> match input.head_size data with
     | none when 8192 < vector.len data -> refuse peer 431 "the head is too long"
@@ -83,7 +84,7 @@ let talk :
 
 // Wait for the body, which comes behind the head, and answer.
 let reply_to :
-  tcp.stream -> line -> string -> head -> mut (vector u8) -> u32 ->
+  ref tcp.stream -> line -> string -> head -> mut (vector u8) -> u32 ->
     () / net, async, state, alloc, fail oom, diverge :=
   | peer owner top asked data parts -> (
     let n := str.len (string.view top);
@@ -107,13 +108,13 @@ let reply_to :
         )
   )
 
-let refuse : tcp.stream -> u32 -> string -> () / net, async, diverge :=
+let refuse : ref tcp.stream -> u32 -> string -> () / net, async, diverge :=
   | peer status why -> (
     let cause := message.refusal (status := status, more := "", why := why);
     hang_up peer (message.refused cause)
   )
 
-let hang_up : tcp.stream -> reply -> () / net, async, diverge :=
+let hang_up : ref tcp.stream -> reply -> () / net, async, diverge :=
   | peer answer -> (
     let _ := send peer (message.written answer false false) false;
     ()
@@ -121,7 +122,7 @@ let hang_up : tcp.stream -> reply -> () / net, async, diverge :=
 
 // Send a reply, and tell whether the connection goes on. An empty one says that the owner
 // of the notes gave none.
-let send : tcp.stream -> string -> bool -> bool / net, async, diverge :=
+let send : ref tcp.stream -> string -> bool -> bool / net, async, diverge :=
   | _ "" _ -> false
   | peer text keep -> match tcp.write peer (str.bytes (string.view text)) with
     | ok _  -> keep
@@ -136,7 +137,8 @@ let pass_time : u32 -> u32 -> () / async
 // Whether more bytes of a client came, unless it says nothing for ten seconds. An error and
 // the end of the connection count as silence, and so does a request in too many parts.
 let hear :
-  tcp.stream -> mut (vector u8) -> u32 -> bool / net, async, state, alloc, fail oom :=
+  ref tcp.stream -> mut (vector u8) -> u32 ->
+    bool / net, async, state, alloc, fail oom :=
   | _ _ parts when 500 < parts -> false
   | peer data _ -> (
     let news  := future (listen_to peer data);
@@ -145,7 +147,7 @@ let hear :
   )
 
 let listen_to :
-  tcp.stream -> mut (vector u8) -> bool / net, async, state, alloc, fail oom :=
+  ref tcp.stream -> mut (vector u8) -> bool / net, async, state, alloc, fail oom :=
   | peer data -> match tcp.read_into peer 16384 data with
     | ok n when 0 < n -> true
     | _               -> false

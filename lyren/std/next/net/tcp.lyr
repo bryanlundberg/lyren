@@ -2,7 +2,8 @@
 //
 // Each successful acquisition registers a close before calling the function.
 // The number belongs to this scope even when the function fails or its task
-// loses a race. See tcp.md for the proposed owned form.
+// loses a race. The function has the listener or the stream on loan and may not
+// keep it. See tcp.md for the proposed owned form.
 //
 // What waits for another program has the effect async, so the other tasks run then.
 //
@@ -30,12 +31,13 @@ let {pub} stream := (
 // Listen at an address of this machine, as "127.0.0.1", while the function runs. The
 // port 0 stands for one that is free, which port_of tells.
 let {pub} listen :
-  ref string -> u32 -> (listener -> a / e) -> result a io_error / (net, e) :=
+  ref string -> u32 -> (ref listener -> a / e) -> result a io_error / (net, e) :=
   | host port body -> match open_port host port with
     | err cause -> err (named cause)
     | ok number -> (
       let _      := with defer (drop_peer number);
-      let answer := body (listening number);
+      let port   := listening number;
+      let answer := body (ref port);
       ok answer
     )
 
@@ -44,7 +46,7 @@ let open_port : ref string -> u32 -> result u32 u32 / net
 let drop_peer : u32 -> result () u32 / net
 
 // The number of the port.
-let {pub} port_of : listener -> result u32 io_error / net :=
+let {pub} port_of : ref listener -> result u32 io_error / net :=
   | (listening number) -> match read_port number with
     | err cause -> err (named cause)
     | ok port   -> ok port
@@ -55,7 +57,7 @@ let read_port : u32 -> result u32 u32 / net
 // row names state for the vector of read_into. A function that waits takes
 // no other function that hides state behind the letter e.
 let {pub} accept :
-  listener -> (stream -> a / (state, e)) ->
+  ref listener -> (ref stream -> a / (state, e)) ->
     result a io_error / (async, net, state, e) :=
   | (listening number) body -> match take_peer number with
     | err cause -> err (named cause)
@@ -63,16 +65,18 @@ let {pub} accept :
 
 let take_peer : u32 -> result u32 u32 / async, net
 
-let served : u32 -> (stream -> a / (state, e)) -> result a io_error / (net, state, e) :=
+let served :
+  u32 -> (ref stream -> a / (state, e)) -> result a io_error / (net, state, e) :=
   | peer body -> (
     let _      := with defer (drop_peer peer);
-    let answer := body (connected peer);
+    let end    := connected peer;
+    let answer := body (ref end);
     ok answer
   )
 
 // Call a port and lend the connection to the function.
 let {pub} connect :
-  ref string -> u32 -> (stream -> a / (state, e)) ->
+  ref string -> u32 -> (ref stream -> a / (state, e)) ->
     result a io_error / (async, net, state, e) :=
   | host port body -> match call_peer host port with
     | err cause -> err (named cause)
@@ -86,7 +90,7 @@ let call_peer : ref string -> u32 -> result u32 u32 / async, net
 // its provider for the room of all that may come. If that refuses, the function fails with
 // oom, and the bytes are there for the next read.
 let {pub} read_into :
-  stream -> u32 -> mut (vector u8) ->
+  ref stream -> u32 -> mut (vector u8) ->
     result u32 io_error / alloc, async, fail oom, net, state :=
   | (connected peer) most data -> match pour_peer peer most data with
     | err 12    -> fail (oom ())
@@ -98,7 +102,7 @@ let pour_peer : u32 -> u32 -> mut (
 ) -> result u32 u32 / alloc, async, net, state
 
 // Send all bytes. The task waits while the other end has no room for them.
-let {pub} write : stream -> bytes -> result () io_error / async, net, diverge :=
+let {pub} write : ref stream -> bytes -> result () io_error / async, net, diverge :=
   | (connected peer) data -> match send peer data 0 with
     | err cause -> err (named cause)
     | ok _      -> ok ()

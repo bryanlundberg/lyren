@@ -14,11 +14,11 @@ let env.std.host.(io_error)
 // Answer one caller with the bytes that it sent.
 let main :=
   | () -> tcp.listen "127.0.0.1" 7000 (
-    | port -> tcp.accept port (| peer -> answered peer)
+    | (port : ref tcp.listener) -> tcp.accept port answered
   )
 
 let answered :
-  tcp.stream -> result () io_error / alloc, async, fail oom, net, state, diverge :=
+  ref tcp.stream -> result () io_error / alloc, async, fail oom, net, state, diverge :=
   | peer -> (
     let desk := arena 5000;
     let data := mut (vector.empty_in desk ());
@@ -30,10 +30,10 @@ let answered :
 
 | Function | What it does |
 | --- | --- |
-| `listen host port body` | Listens at an address of this machine while `body` runs, which gets the `listener`. The port 0 stands for one that is free |
+| `listen host port body` | Listens at an address of this machine while `body` runs, which gets the `listener` on loan. The port 0 stands for one that is free |
 | `port_of listener` | The number of the port |
-| `accept listener body` | Waits for the next caller and gives `body` the `stream` to it |
-| `connect host port body` | Calls a port and gives `body` the `stream` |
+| `accept listener body` | Waits for the next caller and lends `body` the `stream` to it |
+| `connect host port body` | Calls a port and lends `body` the `stream` |
 | `read_into stream most data` | Puts the next bytes, at least one, behind those of the vector `data`. The answer is how many came, and 0 is the end. If `most` is 0, the answer is 0 at once. The vector first makes room for `most` more bytes, or for 65,536 if that is less. If its provider refuses that, `read_into` fails with `oom` and has taken nothing |
 | `write stream data` | Sends all bytes, and waits while the other end has no room |
 
@@ -67,22 +67,43 @@ Their recorded runs also check the order of the calls.
 [The two ends](../../../tests/next/tcp/peers.run) reuse one number for different
 connections.
 
+## Nothing may leave its scope
+
+`body` has the listener or the stream on loan, as a `ref`, and the loan ends when `body`
+does. No program may use one after that. The check of loans is a help here and no proof.
+It stops programs that try
+
+- [to return the stream](../../../tests/next/tcp/returned.lyr), also in a tuple, an option
+  or a future;
+- [to return a function that keeps it](../../../tests/next/tcp/captured.lyr);
+- [to raise it as a failure](../../../tests/next/tcp/raised.lyr);
+- [to return the listener](../../../tests/next/tcp/unbound.lyr).
+
+Within `body` the loan goes to other functions and to the tasks of a `join`, a `race` or a
+`scope`, and a listener to other workers too. A function without a name has to write the
+type of its input, as in `| (peer : ref tcp.stream) -> ...`.
+
+The checker cannot tell yet that an answer holds another loan than that of the stream. So
+it also stops a program that uses a `str`, `bytes`, a `ref`, a function or a future that
+`body` gave, even if it has nothing to do with the connection, by the rule for
+[callbacks](../../elaborate/loans.md#open-parts). Give an owned value instead,
+such as a `string` or a number. `fs.open` and `channel.open` ask for the same.
+
 ## What this version does not do
 
-Use a listener or stream only inside its `body`. The checker still lets a callback
-return a stream. The number then names a closed connection or a later one that
-received the same number.
+**A number is no proof.** The constructors `listening` and `connected` are public, so
+`tcp.connected 5` stands for whatever connection has that number. A `body` that takes the
+number out of its stream can make another one after the close. To hide them needs
+[opaque types](https://github.com/ubugeeei-prod/lyren/issues/72).
 
-The proposed API distinguishes a scoped loan from an ownership transfer. A test
-for the loan should reject returning it or keeping it in a closure. A separate
-test for the owned form should move the stream out, use it there and observe
-one close when the new owner ends. This needs
-[destruction](../../.x/spec/26-destruction.md) of values that a program defines.
+**No scope gives its stream away.** A program that wants to keep one needs a form that
+moves the stream out, and one close when its new owner ends. That needs
+[destruction](../../.x/spec/26-destruction.md) of a value that comes out of a `result`,
+which the [checker](../../elaborate/declarations.md#destructors) does not have yet.
 
 1. `listener` and `stream` become types with a destructor that calls `drop_peer`.
-2. `accept` and `connect` get forms that give the stream itself. `read_into` and `write` borrow
-   it and keep their names.
-3. The forms with a `body` become short functions over those, so programs go on to work
-   until they change.
+2. `accept` and `connect` get forms that give the stream itself. `read_into` and `write`
+   take a loan already and stay as they are.
+3. The forms with a `body` become short functions over those.
 
 The [operations of the host](../../elaborate/host.md#connections) stay as they are.

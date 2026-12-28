@@ -308,7 +308,7 @@ A task with `net` in its row waits in a loop of its own, with its own `epoll`, `
 their callers from one port:
 
 ```lyren
-let serve : tcp.listener -> () / async, net, diverge :=
+let serve : ref tcp.listener -> () / async, net, diverge :=
   | at -> with (scope 4) (
     let first  := fork (future (answer_all at));
     let second := fork (future (answer_all at));

@@ -13,15 +13,19 @@ let main : () -> exit / io, clock, net, async, state, alloc, fail oom, diverge :
     )
 
 let run : bool -> exit / io, clock, net, async, state, alloc, fail oom, diverge :=
-  | slow -> match tcp.listen "127.0.0.1" 0 (| socket -> visit socket slow) with
-    | ok true -> success
-    | _ -> (
-      let _ := print_error "loopback exchange failed or timed out\n";
-      failure 1
-    )
+  | slow ->
+    match tcp.listen "127.0.0.1" 0 (
+      | (socket : ref tcp.listener) -> visit socket slow
+    ) with
+      | ok true -> success
+      | _ -> (
+        let _ := print_error "loopback exchange failed or timed out\n";
+        failure 1
+      )
 
 let visit :
-  tcp.listener -> bool -> bool / clock, net, async, state, alloc, fail oom, diverge :=
+  ref tcp.listener -> bool ->
+    bool / clock, net, async, state, alloc, fail oom, diverge :=
   | socket slow -> match tcp.port_of socket with
     | err _   -> false
     | ok port -> (
@@ -37,7 +41,7 @@ let probe := (
 
 // Start timing before accept. A premature close must not count as a timeout.
 let exercise :
-  tcp.listener -> u32 -> bool ->
+  ref tcp.listener -> u32 -> bool ->
     bool / clock, net, async, state, alloc, fail oom, diverge :=
   | socket port false -> exchange_once socket port echo
   | socket port true  -> (
@@ -50,17 +54,21 @@ let exercise :
   )
 
 let exchange_once :
-  tcp.listener -> u32 -> probe -> bool / net, async, state, alloc, fail oom, diverge :=
+  ref tcp.listener -> u32 -> probe ->
+    bool / net, async, state, alloc, fail oom, diverge :=
   | socket port kind -> (
     let server := future (tcp.accept socket connection.serve);
-    let client := future (tcp.connect "127.0.0.1" port (| peer -> check peer kind));
+    let client := future (
+      tcp.connect "127.0.0.1" port (| (peer : ref tcp.stream) -> check peer kind)
+    );
     match (join (server, client)).await with
       | (ok _, ok true) -> true
       | _               -> false
   )
 
 // Only the declared length changes. Keep the write side open in both cases.
-let check : tcp.stream -> probe -> bool / net, async, state, alloc, fail oom, diverge :=
+let check :
+  ref tcp.stream -> probe -> bool / net, async, state, alloc, fail oom, diverge :=
   | peer kind -> (
     let length := match kind with
       | stalled -> 4
@@ -79,14 +87,15 @@ let check : tcp.stream -> probe -> bool / net, async, state, alloc, fail oom, di
   )
 
 let silent_close :
-  tcp.stream -> mut (vector u8) -> bool / net, async, state, alloc, fail oom :=
+  ref tcp.stream -> mut (vector u8) -> bool / net, async, state, alloc, fail oom :=
   | peer data -> match tcp.read_into peer 1 data with
     | ok 0 -> true
     | _    -> false
 
 // Small reads exercise response assembly without relying on packet boundaries.
 let receive :
-  tcp.stream -> mut (vector u8) -> bool / net, async, state, alloc, fail oom, diverge :=
+  ref tcp.stream -> mut (vector u8) ->
+    bool / net, async, state, alloc, fail oom, diverge :=
   | _ data when 256 < vector.len data -> false
   | peer data -> match tcp.read_into peer 17 data with
     | err _ -> false
