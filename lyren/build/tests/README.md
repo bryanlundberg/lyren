@@ -18,7 +18,10 @@ with the system linker.
 * [cache.lyr](cache.lyr) checks ordered tool calls, damaged artifacts,
   changed sources and names, lint cache and library inspection.
 * [contracts.lyr](contracts.lyr) checks entry ownership, private names,
-  version pins and package graph isolation.
+  version pins and package graph isolation. It checks the closing header
+  when another file imports the root and the suite suffix when it stays
+  open. A unit of 160 files repeats an import near the end of the list
+  to catch a second search for the root within the filter's step budget.
 * [records.lyr](records.lyr) checks the [record store](../native/README.md#records) with
   room for small ones: joins, cuts and comparisons of records in memory and in the file.
 * [filter_io.lyr](filter_io.lyr) checks copy boundaries, EOF, exit

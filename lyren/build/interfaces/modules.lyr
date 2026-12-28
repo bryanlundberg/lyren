@@ -49,8 +49,8 @@ let {super} module_paths := at_names + 131072
 
 let {super} join_modules : bytes -> u32 -> u32 -> u32 :=
   | b mode root -> (
-    let _ := check_modules b;
-    let _ := match mode with
+    let left := check_modules b root;
+    let _    := match mode with
       | 76 -> print_functions b (load b (root + 18))
       | _  -> 0;
     let _     := scan.print_memory b;
@@ -58,7 +58,7 @@ let {super} join_modules : bytes -> u32 -> u32 -> u32 :=
     let first := load b 0;
     let open  := match mode with
       | 84 -> root
-      | _  -> open_file b first root;
+      | _  -> left;
     let _ := print_files b open first;
     match mode with
       | 84 -> (
@@ -68,13 +68,13 @@ let {super} join_modules : bytes -> u32 -> u32 -> u32 :=
       | _  -> 0
   )
 
-let {super} check_modules : bytes -> u32 :=
-  | b -> (
+let check_modules : bytes -> u32 -> u32 :=
+  | b root -> (
     let _ := name_files b 12 module_paths;
     let _ := directories.check b 12;
     let _ := check_paths b 12;
     let _ := enter_files b 12;
-    check_files b 12
+    check_files b 12 root
   )
 
 // Write the paths from to on and return the place behind the last one.
@@ -282,22 +282,25 @@ let holds_name : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when load b (row + 3) = p -> equal b name (load b row)
     | _                           -> false
 
-let check_files : bytes -> u32 -> u32 :=
-  | b p -> match p with
-    | 0 -> 0
+// A program can end in a file whose path names no module. Leave it open
+// unless some file imports it. Once such an import has cleared open, keep
+// checking the rest of the unit in the same order.
+let check_files : bytes -> u32 -> u32 -> u32 :=
+  | b p open -> match p with
+    | 0 -> open
     | _ -> (
-      let start := check_imports b p (load b (p + 9));
-      let _     := check_uses b p start;
-      check_files b (load b p)
+      let (start, left) := check_imports b p (load b (p + 9)) open;
+      let _ := check_uses b p start;
+      check_files b (load b p) left
     )
 
 // An import needs a file at its path, an edge to it from another package,
 // and names that reach this file.
-let check_imports : bytes -> u32 -> u32 -> u32 :=
-  | b p i -> (
+let check_imports : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b p i open -> (
     let path := import_at b i;
     match path with
-      | 0 -> i
+      | 0 -> (i, open)
       | _ -> (
         let end  := path_end b path;
         let from := file_at b p path end 12;
@@ -308,7 +311,10 @@ let check_imports : bytes -> u32 -> u32 -> u32 :=
         let _ := match list with
           | 0 -> 0
           | _ -> check_names b p from list (scope_at b p (skip b i));
-        check_imports b p (import_end b end)
+        let left := match from with
+          | _ when from = open -> 0
+          | _                  -> open;
+        check_imports b p (import_end b end) left
       )
   )
 
@@ -582,28 +588,6 @@ let relink : bytes -> u32 -> u32 :=
     match next with
       | 0 -> 0
       | _ -> relink b next
-  )
-
-// Return the root file if it stays open, else 0. The path of a program can hold
-// a word that names no module, as in tools/read.lyr. So its file gets a header
-// only if one of the files from p on imports it.
-let {super} open_file : bytes -> u32 -> u32 -> u32 :=
-  | b p root -> match p with
-    | 0 -> root
-    | _ when imports b p (load b (p + 9)) root -> 0
-    | _                                        -> open_file b (load b p) root
-
-let imports : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b p i root -> (
-    let path := import_at b i;
-    match path with
-      | 0 -> false
-      | _ -> (
-        let end := path_end b path;
-        match root with
-          | _ when file_at b p path end 12 = root -> true
-          | _                                     -> imports b p (import_end b end) root
-      )
   )
 
 // Print the files from p on, each with the header that closes it. The file

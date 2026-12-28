@@ -30,7 +30,51 @@ let link_suite : u32 -> u32 :=
     let twice     := cat call (lf 0) (literal "let visible := 42\n");
     let _         := reject_link tools 2 lib  twice "2\tE15@68\n";
     let _         := reject_link tools 1 both 0     "2\tE22@0\n";
+    let _         := root_imports tools;
+    let _         := late_imports tools;
     many_files tools
+  )
+
+// Even a file that the program does not use can import its root. A suite
+// must still leave that file open. If a later name is hidden, report it.
+let root_imports : u32 -> u32 :=
+  | tools -> (
+    let side  := numbered 1 (literal "let y := 2\n");
+    let root  := numbered 2 (literal "let z := 3\n");
+    let last  := append side root;
+    let first := literal "let env.package.p2\n";
+    let both  := append first (literal "let env.package.p1\n");
+    let files := append (numbered 0 both) last;
+    let plan  := append (literal "B") files;
+    let unit  := filter_case tools "interfaces" plan 0;
+    let tail  := "\nlet z := 3\n\nlet env.module := env.deps.kit.p2\n";
+    let _     := ends_with_unit unit tail;
+    let suite := append (literal "T") files;
+    let open  := filter_case tools "interfaces" suite 0;
+    let _     := ends_with_unit open "\nlet z := 3\n\n\x01p2.lyr\t9\t9\n";
+    let bad   := append first (literal "let env.package.p1.(y)\n");
+    let wrong := cat (literal "B") (numbered 0 bad) last;
+    refused_link (filter_case tools "interfaces" wrong 1) "1\tE26@39\n"
+  )
+
+let ends_with_unit : u32 -> bytes -> u32 :=
+  | text tail -> (
+    let n := length text;
+    let _ := ensure (size tail < n + 1) "Incomplete unit.\n";
+    ensure (is (slice text (n - size tail) n) tail) "Wrong end of the unit.\n"
+  )
+
+// The last file imports the one before it 2,304 times. Looking up every
+// import again to choose the last header used up the budget of interfaces.
+let late_imports : u32 -> u32 :=
+  | tools -> (
+    let rows    := rows_between 0 (literal "let {pub} x := 1\n");
+    let one     := literal "let env.package.p158\n";
+    let imports := append (doubled one 11) (doubled one 8);
+    let body    := "let main := | (_ : u32) -> 0\n";
+    let root    := number_file (append imports (literal body));
+    let request := cat (literal "B") rows (numbered 159 root);
+    ends_with_unit (filter_case tools "interfaces" request 0) body
   )
 
 // A unit of 160 files that all import the first and the last one several times. Finding
