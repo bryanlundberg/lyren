@@ -1,0 +1,66 @@
+// Command-line cache budgets are counted in KiB.
+let env.core.(
+  arith.(checked),
+  array.(slice),
+  bool.(false, true),
+  mem.(ref),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok, result),
+)
+
+let cache_unit := (
+  | kibibytes
+  | mebibytes
+  | gibibytes
+)
+
+let {pub} cache_error := (
+  | cache_digits
+  | cache_suffix
+  | cache_overflow
+)
+
+// Read the driver's NUL-terminated buffer. Up to nine decimal digits fit
+// in a word. Only conversion to KiB can exceed it.
+let {pub} cache_kib : ref (slice u8) -> result u32 cache_error :=
+  | text -> cache_at text 0 0
+
+let cache_at : ref (slice u8) -> u32 -> u32 -> result u32 cache_error :=
+  | text at count when at < slice.len text -> (
+    let c := text[at];
+    match c with
+      | _ when c - 48 < 10 -> (
+        match at < 9 with
+          | false -> err cache_digits
+          | true  -> cache_at text (at + 1) (count * 10 + u32 (c - 48))
+      )
+      | _ when at = 0 -> err cache_digits
+      | _
+        when (at + 4 = slice.len text)
+          ∧ (at + 1 < slice.len text)
+          ∧ (at + 2 < slice.len text)
+          ∧ (at + 3 < slice.len text) -> (
+            cache_quantity count c text[at + 1] text[at + 2] text[at + 3]
+          )
+      | _ -> err cache_suffix
+  )
+  | _ _ _ -> err cache_suffix
+
+// The ASCII bytes of KiB, MiB or GiB and the terminating zero.
+let cache_quantity : u32 -> u8 -> u8 -> u8 -> u8 -> result u32 cache_error :=
+  | count 75 105 66 0 -> scale_kib kibibytes count
+  | count 77 105 66 0 -> scale_kib mebibytes count
+  | count 71 105 66 0 -> scale_kib gibibytes count
+  | _ _ _ _ _         -> err cache_suffix
+
+let scale_kib : cache_unit -> u32 -> result u32 cache_error :=
+  | unit count -> (
+    let factor := match unit with
+      | kibibytes -> 1
+      | mebibytes -> 1024
+      | gibibytes -> 1048576;
+    match checked.mul count factor with
+      | none     -> err cache_overflow
+      | some kib -> ok kib
+  )

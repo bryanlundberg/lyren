@@ -227,7 +227,10 @@ B0. Past each other [limit of a target](../README.md#limits-of-a-target) all
 three must stop with its own message.
 
 [budget.lyr](budget.lyr) runs as its own program on copies of the package
-fixture with a small [cache](../README.md#budget-of-the-cache). The filter that
+fixture with a small [cache](../README.md#budget-of-the-cache). The CLI accepts
+nine digits with leading zeros and the last whole MiB and GiB that fit into
+a word of KiB. It refuses ten digits, wrong suffixes and the first larger
+counts with the same diagnostic and leaves no files. The filter that
 chooses what goes must give the [answers](budget/answers.txt) to one request with
 several budgets. Then a build with products of an earlier name evicts the one that
 was not used for the longest time, a warm build evicts nothing, and the build after

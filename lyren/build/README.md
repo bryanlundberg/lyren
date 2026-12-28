@@ -333,8 +333,8 @@ workspace](../std/build/README.md#workspaces) states another budget, and
 lyr --cache 64MiB build
 ```
 
-SIZE is a number of at most nine digits and `KiB`, `MiB` or `GiB`. If the files
-take more, lyr deletes some of them after the command has succeeded and
+[SIZE](capacity/capacity.lyr) takes one to nine digits and `KiB`, `MiB` or `GiB`.
+The KiB count must fit a `u32`. If files take more, a successful command evicts some and
 reports ` Evicted  3 entries  5 KiB`, or `{"evicted":3,"kib":5}` under `--ai`.
 What was not used for the longest time goes first, then what is larger. These
 can go:
