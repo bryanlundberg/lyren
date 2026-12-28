@@ -58,8 +58,8 @@ only a suggestion. So no unit is accepted because of one, and `elaborate_whole` 
 sure of that behind the last declaration. The checks that the settling filter would make
 are dropped from the input on, since a type in them may be a suggestion too.
 
-A signature-free function of one clause whose inputs are names waits for no type,
-though. It takes any type where its body leaves its type open, and
+A signature-free function of one clause whose inputs are names or products of
+names takes any type where its body leaves the type open, and
 [chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted) infers the type
 from the body: `let same := | x -> x` is `a -> a`, `let swap := | x y -> (y, x)` is
 `a -> b -> (b, a)` and `let apply := | f x -> f x` is `(a -> b) -> a -> b`. So each
@@ -69,6 +69,9 @@ of `| (x : a) : a -> x` does, and each use instantiates them:
 is the type of, or else of the input that gives it in the end, as `f` gives what `apply`
 gives, or else of the first input whose type holds it. So
 `let compose := | f g x -> f (g x)` is `(g -> f) -> (x -> g) -> x -> f`.
+In `let second := | (x, y) -> y` the two names give separate parameters, so the
+[same stage](../.x/tests/inference/pipelines/inputs.lyr) can take a different pair
+at each call. A product is still one input.
 
 What the body asked of an unknown goes to its parameter: `| x -> (x, x)` copies, so by
 [copied.lyr](copied.lyr) no use may put an owner there, and while the body is read

@@ -5,6 +5,15 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// A product pattern visits the same steps as a list of inputs. Check that
+// every leaf is a name before changing the first unknown.
+let letter_step := (
+  | letter_names
+  | letter_domain
+  | letter_result
+  | letter_parts u32
+)
+
 // A signature-free function of one clause, as one of
 //
 //   let same  := | x -> x
@@ -24,9 +33,10 @@ let give_letters : bytes -> bytes -> u32 -> u32 -> bool :=
     let clause  := first_child b (unwrapped   b value);
     let first   := first_child b (first_child b clause);
     let general := match true with
-      | _ when 0 < next_sibling b clause               -> false
-      | _ when 0 < load_word e untold_reads            -> false
-      | _ when opposite (named_inputs b e first found) -> false
+      | _ when 0 < next_sibling b clause    -> false
+      | _ when 0 < load_word e untold_reads -> false
+      | _ when 0 < load_word e untold_form  -> false
+      | _ when opposite (input_letters b e first found letter_names) -> false
       | _ when holds_numeral e found -> false
       | _                            -> name_letters b e first found;
     let _ := match general with
@@ -42,18 +52,6 @@ let close_letters : bytes -> u32 -> u32 :=
   | e found -> (
     let _ := clear_words e untold_at (untold_checks + 4);
     close_value e found
-  )
-
-// Whether each input from this one on is a name, which a parameter can take. The
-// arrows of the type found bound the walk, as they do the ones below.
-let named_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e input ty -> (
-    let t := resolve e ty;
-    match true with
-      | _ when input = 0 -> true
-      | _ when opposite (type_kind e t = type_arrow) -> false
-      | _ when opposite (node_kind b (input_place b input) = tree_name) -> false
-      | _ -> named_inputs b e (next_sibling b input) (type_second e t)
   )
 
 // Whether a part of a type is a number whose type a use may still tell. The check comes
@@ -79,53 +77,46 @@ let holds_numeral : bytes -> u32 -> bool :=
 // (x -> x) -> x -> x.
 let name_letters : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e first found -> match true with
-    | _ when opposite (whole_letters b e first found)  -> false
-    | _ when opposite (result_letters b e first found) -> false
-    | _ -> part_letters b e first first found
+    | _ when opposite (input_letters b e first found letter_domain) -> false
+    | _ when opposite (input_letters b e first found letter_result) -> false
+    | _ -> input_letters b e first found (letter_parts first)
 
-// Give each input whose type is an unknown a parameter of its own name.
-let whole_letters : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e input ty -> (
+let input_letters : bytes -> bytes -> u32 -> u32 -> letter_step -> bool :=
+  | b e input ty step -> (
     let t := resolve e ty;
     match true with
-      | _ when input = 0 -> true
+      | _ when input = 0 -> match step with
+        | letter_parts first -> letters_in b e first t
+        | _                  -> true
       | _ when opposite (type_kind e t = type_arrow) -> false
-      | _ -> match letter_for b e input (type_first e t) with
-        | false -> false
-        | true  -> whole_letters b e (next_sibling b input) (type_second e t)
+      | _ when opposite (pattern_letters b e input (type_first e t) step) -> false
+      | _ -> input_letters b e (next_sibling b input) (type_second e t) step
   )
 
-// Then each input that is a function names what it gives once it has all its inputs,
-// see final_result in loan_types.lyr.
-let result_letters : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e input ty -> (
-    let t := resolve e ty;
-    match true with
-      | _ when input = 0 -> true
-      | _ when opposite (type_kind e t = type_arrow) -> false
-      | _ -> (
-        let domain := resolve e (type_first e t);
-        let given  := match type_kind e domain = type_arrow with
-          | true  -> letter_for b e input (final_result e domain)
-          | false -> true;
-        match given with
-          | false -> false
-          | true  -> result_letters b e (next_sibling b input) (type_second e t)
-      )
+let pattern_letters : bytes -> bytes -> u32 -> u32 -> letter_step -> bool :=
+  | b e input ty step -> (
+    let place := input_place b input;
+    let t     := resolve e ty;
+    match node_kind b place with
+      | 1 -> match step with
+        | letter_names   -> true
+        | letter_domain  -> letter_for b e place t
+        | letter_result  -> match type_kind e t = type_arrow with
+          | true  -> letter_for b e place (final_result e t)
+          | false -> true
+        | letter_parts _ -> letters_in b e place t
+      | 9 when branch e (node_start b input) ->
+        ascended e (component_letters b e (first_child b place) t step)
+      | _                                    -> false
   )
 
-// Last each unknown left in the type of an input, and in what the function gives, which
-// takes the name of the first input.
-let part_letters : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e first input ty -> (
-    let t := resolve e ty;
-    match true with
-      | _ when input = 0 -> letters_in b e first t
-      | _ when opposite (type_kind e t = type_arrow) -> false
-      | _ when letters_in b e input (type_first e t) ->
-        part_letters b e first (next_sibling b input) (type_second e t)
-      | _                                            -> false
-  )
+let component_letters : bytes -> bytes -> u32 -> u32 -> letter_step -> bool :=
+  | b e input t step -> match true with
+    | _ when input = 0 -> t = 0
+    | _ when opposite (type_kind e t = type_product) -> false
+    | _ when pattern_letters b e input (type_first e t) step ->
+      component_letters b e (next_sibling b input) (type_second e t) step
+    | _                                                      -> false
 
 // Each unknown in a type becomes a parameter with the name of the input.
 let letters_in : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -146,8 +137,16 @@ let letters_in : bytes -> bytes -> u32 -> u32 -> bool :=
 let letter_for : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e input ty -> (
     let t    := resolve e ty;
-    let name := input_place b input;
+    let name := first_input_name b input;
     match type_kind e t = type_meta with
       | true  -> unify e t (introduce e name sort_type (node_start b name))
       | false -> true
+  )
+
+let first_input_name : bytes -> u32 -> u32 :=
+  | b input -> (
+    let place := input_place b input;
+    match node_kind b place with
+      | 9 -> first_input_name b (first_child b place)
+      | _ -> place
   )
