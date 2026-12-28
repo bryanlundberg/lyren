@@ -1,35 +1,74 @@
-# Wire v1
+# Coda graphs
 
-[Extension profiles](../.x/spec/extensions.md) require explicit support.
+A [Coda](../README.md) function is a graph of blocks. A jump supplies the
+inputs of the next block. Here `@sum` adds the numbers from its input down to
+one. Block `^1` takes the number left (`%1`) and the running total (`%2`).
+Zero selects `^2`, which returns the total. For every other input, `^3` adds
+the number to the total and jumps back with both new values.
 
-Wire v1 is the format of [Coda](../README.md): blocks with inputs, branches over several
-cases, calls with several results, tail calls, words of 32 and 64 bits, and a memory of
-bytes. The [execution rules](../.x/spec/semantics.md#execution) say what a module does.
-This page says which modules are valid and how each other one is refused. The tools also
-take the binary modules of [Wire v2](wire.md). An addition keeps version 1: each valid
-module does the same, and an older tool refuses a new one. It refuses `send`, `stop`, the
+## Wire v2
+
+Start with [Try it](../README.md#try-it). Use the same Bash session at the
+repository root, with `P` for the tools and `D` for the examples. Write the
+[text](../.x/spec/wire-v2-text.md) and assemble the [binary module](wire.md)
+that the rest of this page uses.
+
+```bash
+cat > "$D/sum.coda" <<'CODA'
+coda 2 {
+  export @sum
+  @sum(%0: i32) → i32 {
+  ^0:
+    → ^1(%0, 0:i32)
+  ^1(%1: i32, %2: i32):
+    ? %1 { 0 ↦ ^2, _ ↦ ^3 }
+  ^2:
+    ← %2
+  ^3:
+    %3 := %2 + %1
+    %4 := %1 + -1:i32
+    → ^1(%4, %3)
+  }
+}
+CODA
+"$P/coda_asm" < "$D/sum.coda" > "$D/sum.cw"
+"$P/verify" < "$D/sum.cw"
+"$P/coda_dis" < "$D/sum.cw" > "$D/printed.coda"
+cmp "$D/sum.coda" "$D/printed.coda"
+```
+
+All four commands after the text succeed silently. The
+[assembler](asm.md) and [binary reader](wire.md#the-graph-of-a-module)
+build the same graph and use the same verifier. The [printer](dis.md)
+uses the spelling above. It also prints names when the module has them,
+as in [this loop](../../tests/compiler/coda/wire/text/names.coda).
+
+A typed literal such as `0:i32` is an operand. It has no value number.
+The jump passes it to the second input of `^1`. Within each function the
+numbers count parameters and instruction results in order, starting at zero.
+A block comes after every block that dominates it. See the
+[execution rules](../.x/spec/semantics.md#execution) and the commands to
+[run](#run-a-module), [compile](#compile-a-module) and
+[optimize](#optimize-a-module) this module.
+
+## Wire v1
+
+The tools still read Wire v1. The tables below use its JSON spellings.
+See the [text notation](../.x/spec/wire-v2-text.md#7-instructions-and-terminators)
+for the corresponding Wire v2 operations and the
+[extension profiles](../.x/spec/extensions.md) for the support each requires.
+
+Extensions to Wire v1 keep the version number and the meaning of existing
+modules. An older reader refuses `send`, `stop`, the
 [wide accesses](#actions), [floats](floats.md), [references](references.md), [atomic
 forms](atomics.md) and [threads](threads.md) with `P8`, a memory of more than 255 pages
 with `P9`, and [start data](data.md) and [imports](imports.md) with `P4`.
 
-```json
-{"version":1,"exports":["sum"],"functions":[
-  {"name":"sum","results":["i32"],"blocks":[
-    {"args":["i32"],"body":[["const","i32",0]],"end":["jump",[1,0,1]]},
-    {"args":["i32","i32"],"body":[],"end":["switch",2,[[0,2]],[3]]},
-    {"args":[],"body":[],"end":["return",3]},
-    {"args":[],"body":[["add",3,2],["const","i32",-1],["add",2,5]],"end":["jump",[1,6,4]]}
-  ]}
-]}
-```
-
-[This module](../examples/sum.json) adds the numbers from its input down
-to one. Block 1 is the loop: it has the number that is left and the total.
-
 ## Form
 
-The text is JSON with one closed schema. Fields stand in the order shown, so a reader
-needs no more than one byte of lookahead. All of them have to be there. Only `memory`
+Wire v1 uses JSON with one closed schema. Fields have a fixed order, as in
+[the original loop](../examples/sum.json), so a reader needs only one byte of
+lookahead. All of them have to be there. Only `memory`
 and `room` can be left out, by a module without [actions](#actions) that need them, and
 [`data`](data.md) and [`imports`](imports.md). Numbers are integers without fraction or exponent. Strings hold no
 escapes, since no name needs one.
@@ -125,17 +164,11 @@ for `send`.
 
 A module that loads, stores, copies, fills or sends says how much memory it needs, in
 pages of 65,536 bytes. One with `enter`, `leave` or `room` says how many bytes of room
-its frames have together, from 1 to 2147483647. The fields `memory` and `room` stand in
-this order behind the version. This module has two pages. It adds one to the byte at an
-address and returns the sum.
+its frames have together, from 1 to 2147483647. In Wire v1 the fields `memory`
+and `room` stand in this order behind the version.
 
-```json
-{"version":1,"memory":2,"exports":["raise"],"functions":[
-  {"name":"raise","results":["i32"],"blocks":[
-    {"args":["i32"],"body":[["load8",0],["const","i32",1],["add",1,2],["store8",0,3]],"end":["return",3]}
-  ]}
-]}
-```
+[Try a load and store](../examples/README.md#memory-bounds) at the last
+byte of two pages and at the first address outside them.
 
 ### Endings
 
@@ -184,19 +217,20 @@ leads to the version for the guess and the other to the ordinary code.
 
 ## Refusals
 
-The verifier is silent for a valid module. Any other gets one line on
-standard output, then a trap.
+The verifier is silent for a valid module. On refusal it writes one line to
+standard output and exits with status 1. For example, take just the eight
+bytes of magic from [the binary module](#wire-v2).
 
-```sh
-lyr build //coda/graph:verify --profile release
-P=.work/release/coda+graph
-"$P/verify" < coda/examples/sum.json
+```bash
+head -c 8 "$D/sum.cw" | "$P/verify"
 ```
 
-See [Try it](../README.md#try-it) for other tools and Mac builds.
+Expect `D1@8`. Byte 8 is the first missing byte. Give the verifier the
+complete file again to see it succeed. [Wire v2 decoding errors](wire.md#answers)
+start with `D`. The [assembler](asm.md#answers) reports text errors with `T`.
 
-The reader checks the text first and stops at the first fault. The number
-after `@` counts the bytes before the one at which it stands.
+For Wire v1 the reader checks the JSON first and stops at the first fault.
+The number after `@` counts the bytes before the one at which it stands.
 
 | Code | Reason |
 | --- | --- |
@@ -254,7 +288,7 @@ one before it (G5) and then as an edge.
 | Bytes of start data | 16,777,216 |
 
 The graph stores numbers in cells of two bytes. [code.lyr](code.lyr) lists
-the cells of every form. The function in the example takes 45.
+the cells of every form. The function `sum` above takes 45.
 
 A native tool has a [budget of instructions](../../lyren/compiler/backends/native/README.md)
 of five billion units for each MiB that it asks for, and ends with status 1 and no answer
@@ -281,16 +315,22 @@ module.
 The [reference interpreter](run.lyr) defines what each instruction does. It
 reads a line with the fuel, the name of an export and its inputs, then a
 module, which it verifies first. Inputs are signed decimal numbers, and an
-`i64` is written as its low and its high half. A module that reads gets what
-stands behind the line break after the module.
+`i64` is written as its low and its high half. Put program input immediately
+after the last byte of a `.cw` module, as in
+[reverse](../examples/README.md#program-input).
+Wire v1 needs a line break between the JSON and the program input.
 
-```sh
-{ echo '100 sum 5'; cat coda/examples/sum.json; } | "$P/evaluate"
+```bash
+{ echo '23 sum 5'; cat "$D/sum.cw"; } | "$P/evaluate"
+{ echo '22 sum 5'; cat "$D/sum.cw"; } | "$P/evaluate"
 ```
 
-This prints `return 15`. One unit of fuel pays for one transition of the
-[execution rules](../.x/spec/semantics.md#execution), an instruction or the
-ending of a block. This run takes 29.
+The [loop above](#wire-v2) prints `return 15` with 23 units and
+`inconclusive fuel` with 22. Count one initial jump, six switches,
+five pairs of additions, five jumps back and one return. Each instruction
+or block ending costs one unit. The [constant operands](wire.md#the-graph-of-a-module)
+cost none. The equivalent Wire v1 run takes 29 because it executes a
+`const` for zero once and another for minus one five times.
 
 The budget of a module that [spends units](#actions) is 4,294,967,295. A smaller
 one stands behind the fuel, as in `100/40 main`. A [feature](features.md#who-answers) of the
@@ -309,7 +349,7 @@ line such as `spent 40` if the module has spent any units.
 | `inconclusive room` | 0 | The frames filled the 342,304 bytes for them, or the module has more than 40,000 blocks, more than 216 pages of memory (210 with [vectors](vectors.md#in-the-interpreter), 191 with [owned memory](owned.md#in-the-interpreter)) or more [start data](data.md) than fits. A module with [threads](threads.md#in-the-interpreter) has less room for each |
 | `inconclusive import` | 0 | The module has [imports](imports.md), and this tool knows no foreign code |
 | `inconclusive stream` | 0 | The module sends to another stream than 1, which is the output. This one takes every byte |
-| `P...`, `G...`, `unsupported size` | 1 | The [refusal](#refusals) of the module. Offsets count from its start |
+| `D...`, `P...`, `G...`, `unsupported size` | 1 | The [refusal](#refusals) of the module. Offsets count from its start |
 | `malformed request` | 1 | The line does not have the form above |
 | `unknown export` | 1 | The module does not export the name |
 | `wrong number of inputs` | 1 | The export takes other inputs |
@@ -341,8 +381,10 @@ WebAssembly. The output exports the same names and uses functions with
 several results and the tail calls of WebAssembly 3. A module without
 imports, memory or actions has no imports, no memory and no globals here either.
 
-```sh
-"$P/compile" < coda/examples/sum.json > "$P/sum.wasm"
+Compile [the loop](#wire-v2) to a module that exports `sum`.
+
+```bash
+"$P/compile" < "$D/sum.cw" > "$D/sum.wasm"
 ```
 
 A value waits [on the stack or in a local](webassembly.md), and an edge sets the inputs
@@ -418,10 +460,15 @@ the result as a module, [in the format](wire.md#the-way-back) of its input. The 
 has the word `write` and then the passes in their order. With `report` it prints what they
 did. With `some` it runs as many of them as [fit](#size-of-a-request).
 
-```sh
-{ echo 'write fold dead'; cat coda/examples/sum.json; } | "$P/optimize"
-{ echo 'report fold dead'; cat coda/examples/sum.json; } | "$P/optimize"
+```bash
+{ echo 'write fold dead'; cat "$D/sum.cw"; } | "$P/optimize" > "$D/passed.cw"
+cmp "$D/sum.cw" "$D/passed.cw"
+{ echo 'report fold dead'; cat "$D/sum.cw"; } | "$P/optimize"
 ```
+
+Neither pass changes [this loop](#wire-v2). The bytes match and the
+report reads `cells 45 45`. For a call that disappears, see
+[`area`](../README.md#try-it).
 
 | Pass | What it does | Rows of the [plan](../optimizations/values.md) |
 | --- | --- | --- |

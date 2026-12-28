@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://lyren.cc/learn/coda/">Guide</a> ·
   <a href="#try-it">Try it</a> ·
-  <a href="graph/README.md">Wire v1</a> ·
+  <a href="graph/README.md">Wire v2</a> ·
   <a href="targets/README.md">Targets</a> ·
   <a href=".x/spec/README.md">Specification</a> ·
   <a href="optimizations.md">Optimization plan</a> ·
@@ -17,43 +17,51 @@
 
 **Coda is the intermediate representation behind Lyren.** A program is a graph of
 blocks over words and bytes. Check it, run it, optimize it, and turn it into
-WebAssembly or a native program for one of seven processors.
+WebAssembly or a native program for one of seven processors. The tools are
+written in Lyren and need no LLVM.
 
-Any compiler can write a module, since the format is JSON with
-[one closed schema](graph/README.md#form). The tools are written in Lyren and need no
-LLVM.
+For a first module, write [Wire v2 text](.x/spec/wire-v2-text.md) (`.coda`).
+The [assembler](graph/asm.md) checks it and writes the
+[canonical binary](.x/spec/wire-v2-binary.md) (`.cw`). Pass those bytes between
+programs or save them for later. Inside a process, work on the graph directly.
+Use the [disassembler](graph/dis.md) to inspect a module or make a test case.
 
-> **Pre-alpha.** [Wire v1](graph/README.md) runs today. [Owned memory](#owned-memory) has
-> tools of its own, and [Wire v2](.x/spec/README.md#pages) is approved. The tools
-> [read and write a part of it](graph/wire.md).
+> **Pre-alpha.** See [Wire v2 in the graph](graph/wire.md) for the profiles the
+> tools support. They also read [Wire v1](graph/README.md#wire-v1) for compatibility.
 
 ## A first look
 
-`area` doubles 3 with a call, adds nothing to its input, and multiplies the two:
+`area` calls `twice` on 3, adds zero to its own input and multiplies the two
+results. `@` names a function, `^` a block and `%` a value. Each function
+here takes one input, `%0`. The arrow `←` returns a value.
 
-```json
-{"version":1,"exports":["area"],"functions":[
-  {"name":"twice","results":["i32"],"blocks":[
-    {"args":["i32"],"body":[["add",0,0]],"end":["return",1]}
-  ]},
-  {"name":"area","results":["i32"],"blocks":[
-    {"args":["i32"],"body":[["const","i32",3],["call","twice",1],["const","i32",0],["add",0,3],["mul",4,2]],"end":["return",5]}
-  ]}
-]}
+Run the examples in one Bash session at the root of a
+[trusted checkout](../.x/setup.md). After `./x boot --jobs 2`, make a private
+directory under `.work` and write the module there.
+
+```bash
+D=$(mktemp -d .work/coda.XXXXXXXX)
+cat > "$D/area.coda" <<'CODA'
+coda 2 {
+  export @area
+  @twice(%0: i32) → i32 {
+  ^0:
+    %1 := %0 + %0
+    ← %1
+  }
+  @area(%0: i32) → i32 {
+  ^0:
+    %1 := @twice(3:i32)
+    %2 := %0 + 0:i32
+    %3 := %2 × %1
+    ← %3
+  }
+}
+CODA
 ```
 
-Operands are the numbers of earlier values, counted from the inputs on. The
-optimizer puts the call in place, computes what it can and drops the rest:
-
-```json
-{"version":1,"exports":["area"],"functions":[
-  {"name":"area","results":["i32"],"blocks":[
-    {"args":["i32"],"body":[["const","i32",6],["mul",0,1]],"end":["return",2]}
-  ]}
-]}
-```
-
-Both modules give 42 for the input 7. [Try it](#try-it) has the commands.
+[Try it](#try-it) to see why the optimizer can replace the entire body of
+`area` with one multiplication and a return.
 
 ## What you can rely on
 
@@ -107,67 +115,117 @@ A program that a tool of Coda cannot take is built without it.
 
 ## Try it
 
-From the root of the repository, [boot the toolchain](../README.md#get-started) and
-build the tools. These programs are for Linux x86-64.
+Start with [the module above](#a-first-look). Build the tools once for your
+host. Keep `D`, `P` and `tools` for the [graph](graph/README.md) and
+[example](examples/README.md) pages.
 
-```sh
+On **Linux x86-64**, the release profile builds executables.
+
+```bash
 lyr=$(cat .work/boot-path)
-for tool in verify evaluate compile optimize; do
+tools=$(dirname "$lyr")/workspace-tools
+P=.work/release/coda+graph
+for tool in coda_asm coda_dis verify evaluate optimize compile convert; do
   "$lyr" build "//coda/graph:$tool" --profile release
 done
-P=.work/release/coda+graph
-"$P/verify" < coda/examples/area.json
-{ echo '100 area 7'; cat coda/examples/area.json; } | "$P/evaluate"
-{ echo all; cat coda/examples/area.json; } | "$P/optimize"
-"$P/compile" < coda/examples/sum.json > "$P/sum.wasm"
 ```
 
-The verifier is silent, since the module is valid. The interpreter may take 100 steps and
-prints `return 42`. The optimizer prints the short module from above. `sum.wasm` exports
-`sum`, which gives 15 for 5.
+On **macOS with Apple silicon**, build B0 images and link them with the
+Command Line Tools for Xcode.
 
-A lowerer writes a program that needs no linker:
-
-```sh
-"$lyr" build //coda/targets:x64_linux --profile release
-.work/release/coda+targets/x64_linux < coda/examples/reverse.json > .work/reverse
-chmod +x .work/reverse
-printf Coda | .work/reverse
-```
-
-It prints `adoC`, and the program has 1,609 bytes.
-
-On a Mac with Apple silicon, build a B0 image and lower it with the tools of
-`./x boot`. This works for each target of Coda.
-
-```sh
+```bash
 lyr=$(cat .work/boot-path)
-"$lyr" build //coda/graph:evaluate --profile dev
-tools=$(dirname "$(cat .work/boot-path)")/workspace-tools
+tools=$(dirname "$lyr")/workspace-tools
 P=.work/dev/coda+graph
-"$tools/darwin_arm64" < "$P/evaluate.b0" > "$P/evaluate.o"
-cc "$P/evaluate.o" -o "$P/evaluate"
-{ echo '100 sum 5'; cat coda/examples/sum.json; } | "$P/evaluate"
+for tool in coda_asm coda_dis verify evaluate optimize compile convert; do
+  "$lyr" build "//coda/graph:$tool" --profile dev
+  "$tools/darwin_arm64" < "$P/$tool.b0" > "$P/$tool.o"
+  cc "$P/$tool.o" -o "$P/$tool"
+done
 ```
+
+On either host, assemble once. The verifier reads the bytes silently.
+The interpreter takes a line with the fuel, export and input before the module.
+
+```bash
+"$P/coda_asm" < "$D/area.coda" > "$D/area.cw"
+"$P/verify" < "$D/area.cw"
+{ echo '100 area 7'; cat "$D/area.cw"; } | "$P/evaluate"
+```
+
+Expect `return 42`. If assembly fails, read the
+[diagnostic](graph/asm.md#answers) in the redirected file, fix the text
+and assemble again before continuing.
+
+The optimizer writes another binary module. Inspect it, run it with the same
+input and compile it to WebAssembly.
+
+```bash
+{ echo all; cat "$D/area.cw"; } | "$P/optimize" > "$D/short.cw"
+"$P/coda_dis" < "$D/short.cw"
+{ echo '100 area 7'; cat "$D/short.cw"; } | "$P/evaluate"
+"$P/compile" < "$D/short.cw" > "$D/area.wasm"
+```
+
+The optimizer inlines `twice`, folds `3 + 3` to `6:i32` and drops the addition
+of zero. The interpreter again prints `return 42`. Here is the complete
+disassembly.
+
+```text
+coda 2 {
+  export @area
+  @area(%0: i32) → i32 {
+  ^0:
+    %1 := %0 × 6:i32
+    ← %1
+  }
+}
+```
+
+### A native program
+
+[This loop](../tests/compiler/coda/wire/text/names.coda) has a `main` with no
+inputs or results. Each trip through `^loop` writes a byte. Check that the
+names survive assembly and disassembly.
+
+```bash
+source_file=tests/compiler/coda/wire/text/names.coda
+"$P/coda_asm" < "$source_file" > "$D/letters.cw"
+"$P/coda_dis" < "$D/letters.cw" > "$D/letters.coda"
+cmp "$source_file" "$D/letters.coda"
+```
+
+Use the [lowerer](targets/README.md#programs) from the boot. For Linux x86-64
+it writes a complete program.
+
+```bash
+"$tools/x64_linux" < "$D/letters.cw" > "$D/letters"
+chmod +x "$D/letters"
+```
+
+For macOS on Apple silicon it writes an object file.
+
+```bash
+"$tools/aarch64_macos" < "$D/letters.cw" > "$D/letters.o"
+cc "$D/letters.o" -o "$D/letters"
+```
+
+On the matching host, run `"$D/letters"`. It prints `ABC` without a newline.
 
 ## Examples
 
-| Module | Contents |
-| --- | --- |
-| [area.json](examples/area.json) | The two functions of the first look |
-| [sum.json](examples/sum.json) | A loop that adds the numbers up to its input |
-| [poly.json](examples/poly.json) | x squared plus two. The [WASI checks](../.x/wasi/README.md) run the [Wire v2 form](../.x/wasi/poly.coda) in Wasmtime for every integer from -32768 through 32767 |
-| [reverse.json](examples/reverse.json) | A [program](arch/aarch64/README.md#programs) that writes its input backwards, up to 65,536 bytes |
-| [save.json](examples/save.json) | A function of C0 that was [measured](arch/aarch64/README.md#one-function) as machine code |
-
-The [suites](../tests/compiler/coda/README.md) say what is tested and how to
-add a case.
+- [Sum a sequence](graph/README.md) with block inputs, check the exact fuel
+  cost and compare the bytes before and after two passes.
+- [Run a polynomial](../.x/wasi/README.md) in Wasmtime from its [Wire v2 source](../.x/wasi/poly.coda).
+- [Read and write memory](examples/README.md#memory-bounds) at the last byte of a page.
+- [Run the examples](examples/README.md) that reverse input and share work among
+  threads. The [suites](../tests/compiler/coda/README.md) explain how to add a case.
 
 ## Find your way
 
 | Part | Contents |
 | --- | --- |
-| [Wire v1](graph/README.md) | The format, its rules, the interpreter, the passes and the compiler to WebAssembly |
+| [Coda graphs](graph/README.md) | Wire v2, Wire v1 compatibility, the interpreter, the passes and the compiler to WebAssembly |
 | [Execution](.x/spec/semantics.md) | What a module does, and what a pass must preserve |
 | [Programs of C0](lift/README.md) | The lifter, which makes a module of a B0 image |
 | [Machine code](machine/README.md) | The choice of registers with a witness, for every processor |
