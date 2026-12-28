@@ -110,3 +110,31 @@ again.
 | `documents`, cycles | 740 million | 688 million |
 
 The executables have as many bytes as before.
+
+## Read each digit once and ask less for blanks · 28 December 2026
+
+The reader found the end of a number and then had `f64.parse` read the digits of a
+fraction again. Now one loop makes a whole number of the digits on both sides of the
+point, and the nearest `f64` comes from that. A name brings its mark and the place of its
+value along, and only a place with a blank costs a call that skips blanks.
+
+`lyr build` made each program twice through Coda on an Apple M3 Pro running macOS
+27.2.1. Only `std/encoding/json.lyr` and `std/encoding/json/names.lyr` differed, and the
+first build used those of `b5774a04d`. Nine pairs alternated which ran first, and every
+run printed the same text. The load average was above 200, so the instructions say more
+than the cycles. [documents.lyr](std/documents.lyr) reads one text with 100,000 objects
+and writes it again.
+
+| Median of 9 | Before | After |
+| --- | ---: | ---: |
+| `json_lines`, instructions retired | 3.489 billion | 3.317 billion |
+| `json_lines`, cycles | 556 million | 522 million |
+| `documents`, instructions retired | 3.071 billion | 2.977 billion |
+| `documents`, cycles | 569 million | 546 million |
+
+An array of 30,000 fractions takes 12 % fewer instructions to read and write, and one of
+60,000 whole numbers 4 % fewer. The executables have as many bytes as before.
+
+A program and what it needs of the library share
+[32,760 nodes](../../lyren/syntax/README.md#limits-and-cost). The reader takes about 1 %
+of them more than before.

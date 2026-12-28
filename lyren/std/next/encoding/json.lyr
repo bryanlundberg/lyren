@@ -13,10 +13,10 @@ let env.std.encoding.json.names
 let env.std.list
 let env.std.list.(cons, list, nil)
 let env.std.num.f64
-let env.std.num.f64.(infinite, nan)
+let env.std.num.f64.(infinite, minus, nan)
 let env.std.num.i64
+let env.std.num.lemire
 let env.std.num.u32
-let env.std.text.(replace)
 let env.std.text.builder
 let env.std.text.builder.(builder)
 let env.std.vector
@@ -78,47 +78,93 @@ let wrong : mistake -> u32 -> a / fail problem :=
 let value : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
   | left at source -> (
     let data := str.bytes source;
-    match byte_at at data with
-      | 34  -> (
-        let (made, end) := quoted at source;
-        (text made, end)
+    match at with
+      | _ when at < slice.len data -> (
+        match data[at] with
+          | 34  -> (
+            let (made, end) := quoted at source;
+            (text made, end)
+          )
+          | 91  -> array_from left at source
+          | 123 -> object_from left at source
+          | 116 -> (flag true, word 114 117 101 (at + 1) data)
+          | 102 -> (flag false, word 108 115 101 (behind_one 97 (at + 1) data) data)
+          | 110 -> (null, word 117 108 108 (at + 1) data)
+          | 45  -> (
+            match byte_at (at + 1) data with
+              | 48 -> behind_zero at (at + 1) source
+              | _  -> digits_from (at + 1) data at (at + 1) 0 0 source
+          )
+          | 48  -> behind_zero at at source
+          | _   -> digits_from at data at at 0 0 source
       )
-      | 91  -> array_from left at source
-      | 123 -> object_from left at source
-      | 116 -> (flag true, word 114 117 101 (at + 1) data)
-      | 102 -> (flag false, word 108 115 101 (behind_one 97 (at + 1) data) data)
-      | 110 -> (null, word 117 108 108 (at + 1) data)
-      | _   -> number_from at source
+      | _                          -> wrong unfinished at
   )
 
-let number_from : u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
-  | at source -> (
+// The digits of a number at a place start with a 0 at from. A point or its end follows.
+let behind_zero : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
+  | at from source -> (
     let data := str.bytes source;
-    let from := match byte_at at data with
-      | 45 -> at + 1
-      | _  -> at;
-    let (point, sum) := whole_end from data;
-    let stop := match byte_at point data with
-      | 46 -> digits_end (point + 1) data
-      | _  -> point;
-    let end := match byte_at stop data | 32 with
-      | 101 -> digits_end (behind_sign (stop + 1) data) data
-      | _   -> stop;
-    match decide_bool (end = point) with
-      | true when (point - from < 19) ∧ (from = at) -> (whole sum, end)
-      | true when (point - from < 19) ∧ (0 < sum)   -> (whole (0 - sum), end)
-      | is_whole -> (number_of is_whole (between at end source) at, end)
+    match byte_at (from + 1) data with
+      | 46 -> digits_from (from + 2) data at from (from + 2) 0 source
+      | _  -> number_to (from + 1) data at from 0 0 source
   )
 
-// No i64 is a zero with a sign.
-let number_of : bool -> str -> u32 -> json / alloc, fail oom, fail problem :=
-  | true "-0"   at -> nearest "-0" at
-  | true source at -> (
-    match i64.parse source with
-      | ok n  -> whole n
-      | err _ -> nearest source at
+// The digits of the number at a place start at from, behind its sign, and those of its
+// fraction at point, which is 0 before a point comes. sum is what the digits make, as if
+// there were no point. An i64 always holds it if they are fewer than 19.
+let digits_from :
+  u32 -> bytes -> u32 -> u32 -> u32 -> i64 -> str ->
+    (json, u32) / alloc, fail oom, fail problem :=
+  | stop data at from point sum source when stop < slice.len data -> (
+    match data[stop] with
+      | c when c - 48 < 10 ->
+        digits_from (stop + 1) data at from point (sum * 10 + i64 (c & 15)) source
+      | 46 when (point = 0) ∧ from < stop ->
+        digits_from (stop + 1) data at from (stop + 1) sum source
+      | _ -> number_to stop data at from point sum source
   )
-  | _ source at    -> nearest source at
+  | stop data at from point sum source -> number_to stop data at from point sum source
+
+// The number whose digits end at stop. No i64 is a zero with a sign.
+let number_to :
+  u32 -> bytes -> u32 -> u32 -> u32 -> i64 -> str ->
+    (json, u32) / alloc, fail oom, fail problem :=
+  | stop data at from point sum source -> match byte_at stop data | 32 with
+    | _ when (stop = from) ∨ (stop = point) -> missing stop data
+    | 101 -> raised at stop source
+    | _ when 18 < stop - from -> (long_number (between at stop source) at, stop)
+    | _ when 0 < point        -> (fraction (from - at) sum (stop - point), stop)
+    | _ when from = at        -> (whole sum, stop)
+    | _ when 0 < sum          -> (whole (0 - sum), stop)
+    | _                       -> (number (-0.0), stop)
+
+// The f64 next to a number of up to 18 digits, so many of them behind the point.
+let fraction : u32 -> i64 -> u32 -> json / alloc, fail oom :=
+  | signs sum behind -> (
+    let size := lemire.nearest (u64 (sum & 0x7fffffffffffffff)) (0 - i64 behind);
+    match signs with
+      | 0 -> number size
+      | _ -> number (f64.signed minus size)
+  )
+
+// A number with an exponent, whose e stands at mark.
+let raised : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
+  | at mark source -> (
+    let data := str.bytes source;
+    let from := match byte_at (mark + 1) data with
+      | 43 -> mark + 2
+      | 45 -> mark + 2
+      | _  -> mark + 1;
+    match behind_digits from data with
+      | end when from < end -> (nearest (between at end source) at, end)
+      | end                 -> missing end data
+  )
+
+let long_number : str -> u32 -> json / alloc, fail oom, fail problem :=
+  | source at -> match i64.parse source with
+    | ok n  -> whole n
+    | err _ -> nearest source at
 
 let nearest : str -> u32 -> json / alloc, fail oom, fail problem :=
   | source at -> match f64.parse source with
@@ -131,48 +177,6 @@ let is_finite : f64 -> bool :=
     | infinite -> false
     | _        -> true
 
-let behind_sign : u32 -> bytes -> u32 :=
-  | at data -> match byte_at at data with
-    | 43 -> at + 1
-    | 45 -> at + 1
-    | _  -> at
-
-// The place behind one digit or more.
-let digits_end : u32 -> bytes -> u32 / fail problem :=
-  | at data -> match digits_from at data with
-    | end when at < end -> end
-    | _                 -> missing at data
-
-let digits_from : u32 -> bytes -> u32 :=
-  | at data when at < slice.len data -> (
-    match data[at] - 48 < 10 with
-      | true  -> digits_from (at + 1) data
-      | false -> at
-  )
-  | at _ -> at
-
-// The place behind the digits in front of the point, and their number if they are fewer
-// than 19, which an i64 always holds. A 0 comes first only if it is all of them.
-let whole_end : u32 -> bytes -> (u32, i64) / fail problem :=
-  | at data -> match byte_at at data with
-    | 48 -> (at + 1, 0)
-    | _  -> match summed at 0 data with
-      | (end, sum) when at < end -> (end, sum)
-      | _                        -> missing at data
-
-let summed : u32 -> i64 -> bytes -> (u32, i64) :=
-  | at sum data when at < slice.len data -> (
-    match data[at] - 48 with
-      | d when d < 10 -> summed (at + 1) (sum * 10 + i64 d) data
-      | _             -> (at, sum)
-  )
-  | at sum _ -> (at, sum)
-
-let between : u32 -> u32 -> str -> str :=
-  | from to source -> match str.slice from to source with
-    | ok part -> part
-    | err _   -> ""
-
 // A string and the place behind its last quote.
 let quoted : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
   | at source -> (
@@ -183,17 +187,6 @@ let quoted : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
       | 92 -> unescaped (at + 1) source
       | _  -> missing stop data
   )
-
-// The first byte from a place on that is a quote, a backslash or a control character.
-let plain_end : u32 -> bytes -> u32 :=
-  | at data when at < slice.len data -> (
-    match data[at] with
-      | 34            -> at
-      | 92            -> at
-      | c when c < 32 -> at
-      | _             -> plain_end (at + 1) data
-  )
-  | at _ -> at
 
 let unescaped : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
   | from source -> (
@@ -249,12 +242,6 @@ let digit : u32 -> bytes -> u32 / fail problem :=
     | n when n < 16 -> n
     | _             -> missing at data
 
-let value_of : u8 -> u32 :=
-  | c when c - 48 < 10 -> u32 c - 48
-  | c when c - 65 < 6  -> u32 c - 55
-  | c when c - 97 < 6  -> u32 c - 87
-  | _                  -> 16
-
 // A character past U+FFFF is a pair of UTF-16, the upper half first.
 let unit_pair : u32 -> u32 -> bytes -> (u32, u32) / fail problem :=
   | at high data when high - 0xd800 < 0x400 -> (
@@ -289,7 +276,6 @@ let byte_at : u32 -> bytes -> u8 :=
   | at data when at < slice.len data -> data[at]
   | _ _ -> 0
 
-// Hardly any place has a blank, so the bytes above it come first.
 let first_solid : u32 -> bytes -> u32 :=
   | at data when at < slice.len data -> (
     match data[at] with
@@ -301,6 +287,36 @@ let first_solid : u32 -> bytes -> u32 :=
       | _             -> at
   )
   | at _ -> at
+
+let behind_digits : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] - 48 < 10 with
+      | true  -> behind_digits (at + 1) data
+      | false -> at
+  )
+  | at _ -> at
+
+// The first byte from a place on that is a quote, a backslash or a control character.
+let plain_end : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 34            -> at
+      | 92            -> at
+      | c when c < 32 -> at
+      | _             -> plain_end (at + 1) data
+  )
+  | at _ -> at
+
+let between : u32 -> u32 -> str -> str :=
+  | from to source -> match str.slice from to source with
+    | ok part -> part
+    | err _   -> ""
+
+let value_of : u8 -> u32 :=
+  | c when c - 48 < 10 -> u32 c - 48
+  | c when c - 65 < 6  -> u32 c - 55
+  | c when c - 97 < 6  -> u32 c - 87
+  | _                  -> 16
 
 let array_from : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
   | 0 at _ -> wrong too_deep at
@@ -356,8 +372,8 @@ let object_from : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail probl
         let made : list (string, json) := mut nil;
         let (end, seen) := members_from (str.len source) (left - 1) from 0 made source;
         match seen with
-          | all when all = twice -> all_new from made data
-          | _                    -> ();
+          | all when all = names.twice -> all_new from made data
+          | _                          -> ();
         (members made, end)
       )
   )
@@ -375,7 +391,7 @@ let all_new :
       | _                -> ()
   )
 
-// Each member has a byte at least. seen has a bit for each of the names, see mark_of,
+// Each member has a byte at least. seen has a bit for each of the names, see names.lyr,
 // and all bits once two names have the same one. The list ends at tail, as for items.
 let members_from :
   u32 -> u32 -> u32 -> u64 -> mut {r} (list (string, json)) -> str ->
@@ -383,46 +399,55 @@ let members_from :
   | 0 _ at _ _ source -> missing at (str.bytes source)
   | rest left at seen tail source -> (
     let data := str.bytes source;
-    let (name, end) := name_from at source;
-    let mark := mark_of (string.view name);
+    let (name, mark, from) := name_from at source;
     let seen := match seen & mark with
       | 0 -> (seen | mark)
-      | _ -> twice;
-    let colon := first_solid end data;
-    let (x, end) := value left (behind 58 colon data) source;
-    let next := first_solid end data;
+      | _ -> names.twice;
+    let (x, end) := value left from source;
+    let next := solid end data;
     tail := cons ((name, x), nil);
     match byte_at next data with
       | 44  -> (
         let later := behind_first tail;
-        members_from (rest - 1) left (first_solid (next + 1) data) seen later source
+        members_from (rest - 1) left (next + 1) seen later source
       )
       | 125 -> (next + 1, seen)
       | _   -> missing next data
   )
 
-let name_from : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
-  | at source -> match byte_at at (str.bytes source) with
-    | 34 -> quoted at source
-    | _  -> missing at (str.bytes source)
+// Hardly any place has a blank, so most of them need no call.
+let solid : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match 32 < data[at] with
+      | true  -> at
+      | false -> first_solid at data
+  )
+  | at _ -> at
 
-// The first solid byte behind a byte that has to stand at a place.
-let behind : u8 -> u32 -> bytes -> u32 / fail problem :=
-  | c at data -> first_solid (behind_one c at data) data
-
-// One of 64 bits for a name. Two names with the same one may still differ, which costs
-// a search for the name, so the byte in the middle tells name from note.
-let mark_of : str -> u64 :=
-  | name -> (
-    let data := str.bytes name;
-    let size := slice.len data;
-    let ends := u32 (byte_at 0 data) + u32 (byte_at (size - 1) data) * 3;
-    let sum  := size * 5 + ends + u32 (byte_at (size >> 1) data) * 7;
-    let one : u64 := 1;
-    one << (sum & 63)
+let name_from : u32 -> str -> (string, u64, u32) / alloc, fail oom, fail problem :=
+  | at source -> (
+    let data := str.bytes source;
+    let from := behind_mark 34 at data;
+    let stop := plain_end from data;
+    match byte_at stop data with
+      | 34 -> (
+        let name := "${between from stop source}";
+        let next := stop + 1;
+        (name, names.mark_of from stop data, solid (behind_mark 58 next data) data)
+      )
+      | 92 -> (
+        let (name, end) := unescaped from source;
+        let plain := string.view name;
+        let mark  := names.mark_of 0 (str.len plain) (str.bytes plain);
+        (name, mark, solid (behind_mark 58 end data) data)
+      )
+      | _  -> missing stop data
   )
 
-let twice : u64 := 0xffffffffffffffff
+// The place behind a byte that has to stand at a place or behind the blanks there.
+let behind_mark : u8 -> u32 -> bytes -> u32 / fail problem :=
+  | c at data when at < slice.len data ∧ (data[at] = c) -> at + 1
+  | c at data -> behind_one c (first_solid at data) data
 
 // The text of a value without a blank. A number that is not finite is written as null,
 // since JSON has no word for it.
@@ -472,7 +497,7 @@ let add_number : f64 -> mut {r} builder -> () / alloc, fail oom, state r :=
     let shown := f64.shown x;
     let data  := string.view shown;
     builder.add data page;
-    match digits_from 1 (str.bytes data) < str.len data with
+    match behind_digits 1 (str.bytes data) < str.len data with
       | true  -> ()
       | false -> builder.add ".0" page
   )
@@ -610,12 +635,12 @@ let find_from :
   | 0 _ _ _ -> none
   | left at pointer x -> (
     let data := str.bytes pointer;
-    let (end, has_tilde) := part_end at false data;
+    let (end, has_tilde) := names.part_end at false data;
     let part := between at end pointer;
     let next := match has_tilde with
       | false -> named part x
       | true  -> (
-        let name := part_named part;
+        let name := names.part_named part;
         named (string.view name) x
       );
     match next with
@@ -635,21 +660,5 @@ let item_named : str -> ref {r} (list json) -> option (ref {r} json) :=
     | ok n  -> match str.get 0 name with
       | some 48 when 1 < str.len name -> none
       | _                             -> list.at n xs
-
-// A part without a tilde can lend its name straight from the pointer.
-let part_end : u32 -> bool -> bytes -> (u32, bool) :=
-  | at has_tilde data when at < slice.len data -> (
-    match data[at] with
-      | 47  -> (at, has_tilde)
-      | 126 -> part_end (at + 1) true data
-      | _   -> part_end (at + 1) has_tilde data
-  )
-  | at has_tilde _ -> (at, has_tilde)
-
-let part_named : str -> string / alloc, fail oom :=
-  | part -> (
-    let half := replace "~1" "/" part;
-    replace "~0" "~" (string.view half)
-  )
 
 let env.module := env.std.encoding.json

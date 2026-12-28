@@ -106,6 +106,10 @@ A value is one of seven kinds, so a `match` over it is complete:
   Only parts with a tilde need decoding. See the
   [JSON Lines probe](../../../.x/bench/json_lines.md).
 
+The digits of a number are read once, also those behind a point. Up to 18 of them make a
+whole number of 64 bits, from which [lemire.lyr](num/lemire.lyr) takes the nearest `f64`.
+`i64.parse` and `f64.parse` read a longer number and one with an exponent again.
+
 A text without an escape is copied once, in one piece. Each item and each member goes
 straight to the end of its list, so a list is built once and its length takes nothing
 from the stack. An object with up to 16 names compares each one with those before. For

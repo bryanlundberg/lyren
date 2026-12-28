@@ -1,5 +1,5 @@
-// env.std.encoding.json.names: whether a name stands twice in an object of JSON, and
-// where in its text a member starts.
+// env.std.encoding.json.names: whether a name stands twice in an object of JSON, where
+// in its text a member starts, and the names in a pointer.
 //
 // The names of a large object go into a set of hashes, which forgets nothing and may
 // take a new one for an old one. It is a vector of 2^n words, at most half of which are
@@ -17,9 +17,28 @@ let env.std.cmp
 let env.std.cmp.(ordering)
 let env.std.hash
 let env.std.list.(cons, list, nil)
+let env.std.text.(replace)
 let env.std.tree
 let env.std.tree.(tree)
 let env.std.vector
+
+// One of 64 bits for a name. Two names with the same one may still differ, which costs
+// a search for the name, so the byte in the middle tells name from note.
+let {super} mark_of : u32 -> u32 -> bytes -> u64 :=
+  | from stop data -> (
+    let size := stop - from;
+    let ends := u32 (byte_at from data) + u32 (byte_at (stop - 1) data) * 3;
+    let sum  := size * 5 + ends + u32 (byte_at (from + (size >> 1)) data) * 7;
+    let one : u64 := 1;
+    one << (sum & 63)
+  )
+
+let byte_at : u32 -> bytes -> u8 :=
+  | at data when at < slice.len data -> data[at]
+  | _ _ -> 0
+
+// The marks of an object in which two names have the same one.
+let {super} twice : u64 := 0xffffffffffffffff
 
 // The first member whose name one before it has, or how many there are. known is an
 // empty vector for the hashes.
@@ -142,5 +161,21 @@ let next_part : part -> u8 -> part :=
   | inside 92  -> escaped
   | escaped _  -> inside
   | here _     -> here
+
+// A part without a tilde can lend its name straight from the pointer.
+let {super} part_end : u32 -> bool -> bytes -> (u32, bool) :=
+  | at has_tilde data when at < slice.len data -> (
+    match data[at] with
+      | 47  -> (at, has_tilde)
+      | 126 -> part_end (at + 1) true data
+      | _   -> part_end (at + 1) has_tilde data
+  )
+  | at has_tilde _ -> (at, has_tilde)
+
+let {super} part_named : str -> string / alloc, fail oom :=
+  | part -> (
+    let half := replace "~1" "/" part;
+    replace "~0" "~" (string.view half)
+  )
 
 let env.module := env.std.encoding.json.names
