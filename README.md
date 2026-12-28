@@ -112,7 +112,7 @@ of `work` says exactly which effect the caller must account for.
 
 ## Effects in the type
 
-Whatever a function does besides giving a result stands behind the slash of its type.
+Whatever a function does besides returning a result appears after the slash in its type.
 Here it asks for a tax rate, and the caller answers:
 
 ```lyren full
@@ -164,7 +164,7 @@ let gray : u32 -> u32 :=
   | n -> n ^ (n >> 1)
 ```
 
-- **One owner.** A value goes away where its owner ends, in a fixed order. There is no
+- **One owner.** A value is dropped when its owner goes out of scope, in a fixed order. There is no
   garbage collector and no reference count. A loan reads or changes the value
   meanwhile, and [using it after a move](lyren/compiler/examples/next/reject/owners.lyr)
   does not compile.
@@ -241,8 +241,8 @@ as types, start with [logic.lyr](lyren/compiler/examples/dependent/logic.lyr).
 The compiler, the build system, the test runner, the formatter, the language server and
 the optimizer are written in Lyren, and a boot needs no other compiler. It starts from
 two small files: a 171 KB image of the compiler, and a translator to machine code, which
-has 71 KB on Linux. From there it compiles the whole toolchain from the sources of your
-checkout. The compiler compiles itself on the way, and that has to give [the same image
+is 71 KB on Linux. From there it compiles the whole toolchain from the sources of your
+checkout. The compiler compiles itself on the way, and that must produce [the same image
 again](lyren/bootstrap/c0/core/README.md#rebuild-the-compiler), byte for byte.
 
 ## Build time and disk use
@@ -263,7 +263,7 @@ Measured on 25 December 2026 on an Apple M5 Pro that had other work to do.
   one, and what was not used for the longest time goes first.
 - **Little memory.** Building the compiler peaks at 2.2 MB. CI has a
   [ceiling](.x/resources.lyr) for that, for the size of each tool and for the storage.
-- **Small programs.** `frames` above is a native program of 85 KB.
+- **Small programs.** `frames` above compiles to an 85 KB native binary.
 
 ## Get started
 
@@ -335,9 +335,9 @@ do if a boot fails.
 | `lyr build FILE.lyr` | Compile a full-dialect file to a native program |
 | `lyr test FILE.lyr` | Run a test suite |
 | `lyr fmt --write FILE` | Format a file in place |
-| `lyr fix --write FILE` | Write the [imports](lyren/build/next.md#missing-imports) that a file lacks |
+| `lyr fix --write FILE` | Add missing [imports](lyren/build/next.md#missing-imports) to a file |
 | `lyr expand FILE` | Show what its [macros and operators](lyren/elaborate/expansions.md) stand for |
-| `lyr complete LINE COLUMN FILE` | Show the [names in scope](lyren/lsp/completion.md) that a name may become |
+| `lyr complete LINE COLUMN FILE` | Show in-scope [completions](lyren/lsp/completion.md) for a name |
 | `lyr reparse OLD NEW` | Show which declarations an [edit leaves alone](lyren/syntax/reread.md) |
 | `lyr new NAME` | Start a [project](lyren/build/README.md#native-binaries-in-new-projects) |
 | `lyr editor setup` | Connect [your editor](lyren/editors/README.md) |
@@ -390,7 +390,7 @@ Rust, OCaml, Lean, Cubical Agda, Haskell, MoonBit and Go.
 
 ## License
 
-Lyren is under the [Apache License 2.0](LICENSE). Data of the Unicode Character Database,
+Lyren is under the [Apache License 2.0](LICENSE). Data from the Unicode Character Database,
 in the [tables](lyren/std/text/unicode/README.md#licence) of the standard library and in
 its tests, is under the [Unicode License
 V3](lyren/std/text/unicode/tables/LICENSE.txt).
