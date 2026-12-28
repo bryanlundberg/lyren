@@ -431,22 +431,21 @@ the predecessors before checking a back edge. In suite 52
 keeps all 1,044,960 cells within the step budget. Check the
 [pass cases](../tests/compiler/coda/graph/README.md#passes) and compare
 the final modules when changing [request sizes](../coda/graph/README.md#size-of-a-request).
-The optimizer [keeps the verifier's blocks](../coda/graph/files.md)
-for the first pass when it fits the budget and reads functions. A new pass
-that returns 0 must leave the tables as it found them.
-`ranges`, `share` and `dead` also start with what the pass before them found and
-nobody has written yet, see [groups.md](../coda/graph/groups.md). Compare the final
-modules with and without that when a pass or the writer changes.
-The boot and `lyr build` ask with [`wide`](../coda/graph/groups.md#a-wide-request), so nearly
-every module gets all passes in one request. Keep the price of a pass at its worst case.
-The lowerers get a [wide turn](../coda/machine/README.md#a-wide-turn) in the same way.
-`lyr build` of a full-dialect program keeps [what the passes made of each
-function](../coda/graph/memo.md) for the next build. A local pass that starts to look at
-something beside the code of its function has to add that to the key in
-[memo.lyr](../coda/graph/memo.lyr), with a line in
-[remembered.txt](../tests/compiler/coda/graph/remembered.txt).
-[kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks the size limit and
-restores the blocks after a function moves.
+The optimizer [keeps verified blocks](../coda/graph/files.md) for a first
+function pass that fits. A pass returning 0 must leave the tables unchanged.
+Compare final modules with and without [grouping](../coda/graph/groups.md)
+when changing a pass or the writer. `ranges`, `share` and `dead` can use
+changes before the writer sees them. Boot and `lyr build` ask for
+[`wide`](../coda/graph/groups.md#a-wide-request) and a [wide turn](../coda/machine/README.md#a-wide-turn).
+Price each pass for its worst case. For full-dialect [reuse](../coda/graph/memo.md),
+add any new dependency outside a function to its [key](../coda/graph/memo.lyr)
+and [remembered.txt](../tests/compiler/coda/graph/remembered.txt).
+[kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
+
+`ranges` and `fold` share [i32 bit facts](../coda/graph/bounds.md#bits-of-a-word).
+In [suite 52](../tests/compiler/coda/graph/README.md#passes) `prefix 2` takes 4 Wasm
+steps after the passes, down from 17. Next, keep low bits at a block input
+when all incoming edges agree. Test one differing edge too.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
 loops in the two frame records. The [reader](../coda/lift/image.lyr)

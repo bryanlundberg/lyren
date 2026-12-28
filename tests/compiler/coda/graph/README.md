@@ -323,6 +323,8 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [across](modules/across.coda), [across_twice](modules/across_twice.coda) | Loops around others whose rounds each make one number: weights over neighbours with a 0 in place of those behind the end and of a sum below 0, in both widths, and words that go back to their place. Beside them stand a round that reads what a later one writes, and a store in front of a switch, and all of those stay. In vectors.txt the ranges overlap, end in the middle of a vector, behind the memory or nowhere, and the rounds are too few |
 | [lanes_next](modules/lanes_next.coda) | Two loops of each kind in one function, where the second one reads the counter of the first |
 | [rules](modules/rules.coda), [rules_folded](modules/rules_folded.coda) | Each rule of `fold`, and beside them operations that have to stay |
+| [bit_facts](modules/bit_facts.coda), [bit_facts_less](modules/bit_facts_less.coda) | The numbers 8 through 11 share a prefix, 7 and 8 differ in four bits. A mask or a sum that wraps can leave a multiple of four. The earlier division must still trap on zero. |
+| [bit_edges](modules/bit_edges.coda) | The same block masks a word with −4 or −2. Only the first edge can skip the comparison with the rounded address. |
 | [offsets](modules/offsets.coda), [offsets_less](modules/offsets_less.coda) | A sum still in use, offsets that cancel, two that differ only in the high half and two distinct reads. A division between writes can still trap after its result goes unused |
 | [field_words](modules/field_words.coda), [field_words_less](modules/field_words_less.coda) | Two adjacent words at the end of a page and after wrapping. At byte offset 1 the store puts 1 in the second byte of the rounded word, so the load gives 256. A fence, atomic store, call or overlapping byte store keeps the load even when its address simplifies |
 | [turned](modules/turned.coda), [turned_less](modules/turned_less.coda) | A switch on `x = 0` looks at x, a literal stands in front of a comparison, and the last byte of a word needs no 64 bits. Beside them stand tests that look the same and have to stay |
@@ -436,6 +438,13 @@ results and inputs to what the operations compute. For each operation it takes a
 of bounds with ends from a list of ten numbers, and all numbers of the list between
 them. It finds bounds that leave out a number, not those that are wider than they have
 to be. What takes the place of an operation has to be its result.
+
+For [bit facts](../../../../coda/graph/bounds.md#bits-of-a-word) it also takes
+every three-bit number with every mask of fixed bits and repeats both in the
+top three bits. For all 4,096 pairs, each bit of the concrete sum, literal
+product, AND, OR and XOR must fit the answer. In [apart](apart.lyr) `x23`
+gives each of 23 functions 15,000 uses of one quotient. Asking about its
+alignment at every product used to exhaust the budget of `report fold`.
 
 [kept.lyr](kept.lyr) reads [calls](modules/calls.coda) with a 66-byte limit on functions
 whose blocks the verifier can save. It restores `even` at a different address. At

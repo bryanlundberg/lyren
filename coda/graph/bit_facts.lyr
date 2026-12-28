@@ -1,0 +1,91 @@
+// A pair of masks (must, may) describes one i32. Every bit set in must is set
+// in the word, and every bit set in the word is set in may. In particular
+// must and may are unsigned bounds. The converse needs between below.
+let env.core.num.(u32)
+let env.package.graph.number
+
+let most := 4294967295
+
+// All numbers in [low, high] share the leading bits of its ends. The first
+// differing bit and all lower ones can take both values within the interval.
+let {pub} between : u32 -> u32 -> (u32, u32) :=
+  | low high -> match low / 2147483648 with
+    | 0 when 2147483647 < high -> (0, most)
+    | _                        -> prefix low high 1
+
+// Here the top bit agrees, so at most 31 bits vary.
+let prefix : u32 -> u32 -> u32 -> (u32, u32) :=
+  | low high unit -> match low with
+    | _ when low = high -> (low * unit, low * unit + unit - 1)
+    | _                 -> prefix (low / 2) (high / 2) (unit * 2)
+
+let {pub} and_bits : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    (both a c, both b d)
+  )
+
+let both : u32 -> u32 -> u32 :=
+  | a b -> match a with
+    | 0               -> 0
+    | _ when b = 0    -> 0
+    | _ when a = most -> b
+    | _ when b = most -> a
+    | _               -> number.common a b
+
+let {pub} or_bits : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    (either a c, either b d)
+  )
+
+let either : u32 -> u32 -> u32 :=
+  | a b -> a + b - both a b
+
+// A bit of xor can vary if either input varies. Since must is a subset
+// of may, may - must is exactly the mask of varying bits.
+let {pub} xor_bits : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    let free := either (b - a) (d - c);
+    let bits := a + c - 2 * both a c;
+    let ones := bits - both bits free;
+    (ones, ones + free)
+  )
+
+let {pub} sum : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    residue (a + c) (b - a) (d - c)
+  )
+
+// The lowest bit that can vary in either term gives the modulus of the
+// known low bits. Every such power of two divides 2^32, so the residue
+// survives a word wrap. For a residue low, low - unit sets all higher bits.
+let residue : u32 -> u32 -> u32 -> (u32, u32) :=
+  | base x y -> match x with
+    | 0 when y = 0 -> (base, base)
+    | _ -> (
+      let unit := common_factor x y 1;
+      let low  := base % unit;
+      (low, low - unit)
+    )
+
+// Greatest common power of two. At least one term is nonzero.
+let common_factor : u32 -> u32 -> u32 -> u32 :=
+  | x y unit -> match x % 2 + y % 2 with
+    | 0 when x % 256 + y % 256 = 0 -> common_factor (x / 256) (y / 256) (unit * 256)
+    | 0 -> common_factor (x / 2)   (y / 2)   (unit * 2)
+    | _ -> unit
+
+// Each difference from a is a multiple of the lowest set bit of b - a.
+// Scaling multiplies that divisor too. A zero product leaves no variation.
+let {pub} scale : u32 -> (u32, u32) -> (u32, u32) :=
+  | k x -> (
+    let (a, b) := x;
+    residue (k * a) (k * (b - a)) 0
+  )

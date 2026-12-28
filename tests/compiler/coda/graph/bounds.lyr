@@ -12,10 +12,12 @@ let env.deps.coda.graph.text
 
 let env.deps.coda.graph.number
 
+let env.deps.coda.graph.bit_facts
+
 let env.deps.coda.graph.bounds
 
 let main : u32 -> u32 :=
-  | _ -> match operations 1 0 with
+  | _ -> match operations 1 0 + masks 0 0 0 + extremes 0 with
     | 0 -> 0
     | _ -> write 256
 
@@ -113,15 +115,74 @@ let not_kind : u32 -> u32 -> u32 -> u32 -> u32 :=
 let fault : u32 -> u32 -> u32 -> u32 -> u32 :=
   | op i j wrong -> match wrong with
     | 0 -> 0
+    | _ -> report op (end i) (end j)
+
+let report : u32 -> u32 -> u32 -> u32 :=
+  | op i j -> (
+    let _ := text.decimal op;
+    let _ := write 32;
+    let _ := text.decimal i;
+    let _ := write 32;
+    let _ := text.decimal j;
+    let _ := write 10;
+    1
+  )
+
+// Check individual bits, since an unsigned interval can hide a wrong mask.
+// On failure print the operation and the two sample numbers.
+let masks : u32 -> u32 -> u32 -> u32 :=
+  | i j faults -> match i with
+    | 64            -> faults
+    | _ when j = 64 -> masks (i + 1) 0 faults
     | _ -> (
-      let _ := text.decimal op;
-      let _ := write 32;
-      let _ := text.decimal (end i);
-      let _ := write 32;
-      let _ := text.decimal (end j);
-      let _ := write 10;
-      1
+      let (x, a, b) := sample i;
+      let (y, c, d) := sample j;
+      let sum  := checked_mask 1 i j x y (bit_facts.sum (a, b) (c, d));
+      let mul  := checked_mask 3 i j x y (bit_facts.scale y (a, b));
+      let both := checked_mask 8  i j x y (bit_facts.and_bits (a, b) (c, d));
+      let any  := checked_mask 9  i j x y (bit_facts.or_bits  (a, b) (c, d));
+      let one  := checked_mask 10 i j x y (bit_facts.xor_bits (a, b) (c, d));
+      masks i (j + 1) (faults + sum + mul + both + any + one)
     )
+
+// Three bits, each fixed or free, and each possible value for them. Repeat
+// them at the top of the word to exercise the sign bit and wrapping.
+let sample : u32 -> (u32, u32, u32) :=
+  | i -> (
+    let stride := 536870913;
+    let x      := i % 8;
+    let fixed  := i / 8;
+    let must   := number.common x fixed;
+    (x * stride, must * stride, (must + 7 - fixed) * stride)
+  )
+
+let checked_mask : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | op i j x y bits -> (
+    let (_, r, _)   := number.pair op 0 x 0 y 0;
+    let (must, may) := bits;
+    match number.common must r - must with
+      | 0 when number.common may r = r -> 0
+      | _                              -> report op i j
+  )
+
+// Crossing the sign bit leaves no fixed bit. Scaling by 2^31 moves the
+// lowest bit to the top and discards all others, including free bits.
+let extremes : u32 -> u32 :=
+  | _ -> (
+    let top := 2147483648;
+    let all := bit_facts.between (top - 1) top;
+    let any := bit_facts.scale top all;
+    let odd := bit_facts.scale top (1, bounds.most);
+    exact_bits 0 bounds.most all + exact_bits 0 top any + exact_bits top top odd
+  )
+
+let exact_bits : u32 -> u32 -> (u32, u32) -> u32 :=
+  | a b bits -> (
+    let (low, high) := bits;
+    match low - a with
+      | 0 when high = b -> 0
+      | _               -> report 0 low high
+  )
 
 // Here the bounds of one input are given, from the end k to the end l. The
 // other input can be any end.

@@ -32,6 +32,39 @@ long as its divisor can be 0. The pass knows nothing about 64 bits. It takes a
 limited number of steps for each block, so it can miss a decision in a function
 with very many tests.
 
+## Bits of a word
+
+[bit_facts.lyr](bit_facts.lyr) describes an i32 by two masks, `(must, may)`. A
+word x fits when `x & must = must` and `x & may = x`. Thus `(x, x)` says exactly x,
+and `(0, 4294967295)` allows every word. A 1 in `may - must` is a free bit.
+
+- **From an interval.** `between` retains the common leading bits of its ends.
+  For 8 through 11 the masks are 8 and 11. For 7 through 8 they are 0 and 15.
+  In particular, two even ends do not tell whether every number between is even.
+- **Back to an interval.** The masks are unsigned bounds. After `and_bits` the
+  result is also at most either operand, and after `or_bits` at least either
+  operand. Keep the tighter bound. For `xor_bits` either free input bit makes
+  the output bit free. The others are the xor of the two fixed bits.
+- **Low bits.** A word differs from `must` by a sum of free bits. If the first
+  free bit is at position s, this difference is divisible by 2^s. For a sum,
+  take the smaller power of two from the two operands. For a literal product,
+  multiply the difference by that literal. A zero difference modulo 2^32
+  after scaling fixes the entire word. [The laws](../rules/README.md#proved)
+  cover the arithmetic once the input congruences hold.
+
+The operations on masks are pure. [ranges](ranges.lyr) converts its intervals
+at each bitwise operation and keeps its usual bounds afterwards. The Wasm
+[address calculation](spans.lyr) uses the same rules. [fold](fold.lyr) asks
+only at `(p /u 4) * 4`. It follows at most three levels of i32 additions,
+literal products and masks. An input, a different operation or the depth
+limit gives no information. When `may % 4 = 0`, p is already word aligned.
+This says nothing about the size or contents of memory.
+
+To add a rule, check the masks against concrete results in
+[suite 52](../../tests/compiler/coda/graph/README.md#passes). Give the consumer
+a case where a bit decides the answer and one where it still varies. Facts
+learned on a branch hold only on that branch and where it dominates.
+
 ## Items of a window
 
 A loop that takes four items a round asks for each of them, and `x` and `n` both

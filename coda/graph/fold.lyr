@@ -20,6 +20,8 @@ let env.package.graph.flow
 
 let env.package.graph.number
 
+let env.package.graph.bit_facts
+
 let env.package.graph.stand
 
 let env.package.graph.packed
@@ -28,16 +30,24 @@ let env.package.graph.regroup
 
 let env.package.graph.shorter
 
+// The first half of stand.spare can hold one alignment answer per value.
+// Start the table only on the first query. The byte behind it is 0 for an
+// edge of thread, 1 for a fresh function, 2 while its answers are in use.
+let answers := stand.spare + places.value_room
+
 // Return how many values and switches changed.
 let {pub} function : bytes -> u32 -> u32 :=
-  | b count -> blocks b 0 count 0
+  | b count -> (
+    let _ := put (b, answers, 1);
+    blocks b 0 count 0
+  )
 
 // The same for a processor that has none of the features that a module can ask for. So a
 // module for it loses all functions that need one.
 let {pub} without : bytes -> u32 -> u32 :=
   | b count -> (
     let _     := put (b, places.bare, 1);
-    let found := blocks b 0 count 0;
+    let found := function b count;
     let _     := put (b, places.bare, 0);
     found
   )
@@ -78,7 +88,7 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       match op with
         | 0 -> instructions b (at + length) last (v + 1) found
         | _ when words.is_common op ->
-          found + instruction b at v |> instructions b (at + length) last (v + 1)
+          found + reduce b at v |> instructions b (at + length) last (v + 1)
         | _ when length = 0 -> (
           let (next, more) := code.step b at v;
           instructions b next last more found
@@ -87,8 +97,8 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let change := match op with
             | 48 -> float_product b at
             | _ when op = words.feature       -> ask b at v
-            | _ when op = words.mul_high_word -> instruction b at v
-            | _ when is_view op               -> instruction b at v
+            | _ when op = words.mul_high_word -> reduce b at v
+            | _ when is_view op               -> reduce b at v
             | _                               -> 0;
           instructions b (at + length) last (v + code.gives b at) (found + change)
         )
@@ -122,8 +132,16 @@ let double : bytes -> u32 -> u32 -> u32 :=
     stand.shape b
   )
 
-// Find out what stands for value v, which the instruction at a place defines.
+// Thread binds the same input to different values along different edges.
+// Its answers must not survive the temporary bindings.
 let {pub} instruction : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let _ := put (b, answers, 0);
+    reduce b at v
+  )
+
+// Find out what stands for value v, which the instruction at a place defines.
+let reduce : bytes -> u32 -> u32 -> u32 :=
   | b at v -> (
     let op := code.operation b at;
     match op with
@@ -382,7 +400,7 @@ let word_address : bytes -> u32 -> u32 -> u32 -> u32 :=
         | false -> 0
         | true  -> (
           let p := operand b (at + 2);
-          match aligned b p 3 with
+          match aligned b p with
             | true  -> use b v p
             | false -> 0
         )
@@ -391,26 +409,66 @@ let word_address : bytes -> u32 -> u32 -> u32 -> u32 :=
 let operand : bytes -> u32 -> u32 :=
   | b place -> cells.load b place |> stand.resolve b
 
-// Two sums and a product cover base + index * stride + field.
-// Multiples of four stay so when a sum or product wraps at 2^32.
-let aligned : bytes -> u32 -> u32 -> bool :=
-  | b v left -> match stand.meaning_of v with
-    | stand.known -> stand.low b v % 4 = 0
-    | stand.other_value -> match left with
-      | 0 -> false
-      | _ -> aligned_at b (stand.definition b v) (left - 1)
+// A single division can feed many products. Ask once for the address, even
+// if the answer is no. A resolved literal has no value number in spare.
+let aligned : bytes -> u32 -> bool :=
+  | b p -> match stand.meaning_of p with
+    | stand.known -> stand.low b p % 4 = 0
+    | stand.other_value -> match get (b, answers) with
+      | 0 -> alignment b p
+      | 1 -> (
+        let count := cells.load b places.value_count;
+        let _     := cells.clear b stand.spare (stand.spare + count + count % 2);
+        let _     := put (b, answers, 2);
+        remember b p
+      )
+      | _ -> match get (b, stand.spare + p) with
+        | 0 -> remember b p
+        | 1 -> true
+        | _ -> false
 
-let aligned_at : bytes -> u32 -> u32 -> bool :=
+let remember : bytes -> u32 -> bool :=
+  | b p -> (
+    let yes := alignment b p;
+    let _   := put (b, stand.spare + p, 2 - number.truth yes);
+    yes
+  )
+
+let alignment : bytes -> u32 -> bool :=
+  | b p -> (
+    let (_, may) := bits_of b p 3;
+    may % 4 = 0
+  )
+
+// Ask only at a candidate. Three levels cover base + index * stride + field.
+// The whole operation cell must name an i32 operation, including its width.
+let bits_of : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v left -> match stand.meaning_of v with
+    | stand.known -> (
+      let k := stand.low b v;
+      (k, k)
+    )
+    | stand.other_value -> match left with
+      | 0 -> (0, 4294967295)
+      | _ -> bits_at b (stand.definition b v) (left - 1)
+
+let bits_at : bytes -> u32 -> u32 -> (u32, u32) :=
   | b at left -> match at with
-    | 0 -> false
+    | 0 -> (0, 4294967295)
     | _ -> match cells.load b at with
-      | 1 -> match aligned b (operand b (at + 2)) left with
-        | false -> false
-        | true  -> aligned b (operand b (at + 4)) left
-      | 3 -> match aligned b (operand b (at + 4)) 0 with
-        | true  -> true
-        | false -> aligned b (operand b (at + 2)) 0
-      | _ -> false
+      | 1 -> bit_facts.sum (bits_of b (operand b (at + 2)) left)
+        (bits_of b (operand b (at + 4)) left)
+      | 3 -> scaled_bits b (operand b (at + 2)) (operand b (at + 4)) left
+      | 8 -> bit_facts.and_bits (bits_of b (operand b (at + 2)) left)
+        (bits_of b (operand b (at + 4)) left)
+      | _ -> (0, 4294967295)
+
+let scaled_bits : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b x y left -> match stand.meaning_of y with
+    | stand.known -> bit_facts.scale (stand.low b y) (bits_of b x left)
+    | stand.other_value -> match stand.meaning_of x with
+      | stand.known       -> bit_facts.scale (stand.low b x) (bits_of b y left)
+      | stand.other_value -> (0, 4294967295)
 
 let common : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type v k x -> match special_of b type k with
