@@ -137,8 +137,13 @@ most `4294967295 - i` rounds. Equality with the minimum still admits the loop.
 - In lanes, an access of one round comes before the earlier ones of the next rounds. If one
   of both writes, the second block asks whether the later one in the loop is less than sixteen
   bytes above the earlier one. Keep one [affine form](bounds.md#scalar-evolution)
-  per address. Equal bases and scales give the distance modulo 2^32. A gap
-  of 1 through 15 bytes in the direction at risk keeps the loop scalar.
+  per address. Equal bases and scales give the distance modulo 2^32.
+  When a single jump enters the loop, substitute the incoming expressions
+  for header inputs. Since every stream advances by the same width, the
+  distance on the first turn holds on every turn. A switch can supply
+  different inputs on two edges from one predecessor. Keep the original
+  forms in that case. A gap of 1 through 15 bytes in the direction at risk
+  keeps the loop scalar.
   Check both directions, including zero, if both orders are possible.
   A gap of 16 needs no test. Different forms keep the run-time test.
   There are at most 40 tests and 16 addresses.

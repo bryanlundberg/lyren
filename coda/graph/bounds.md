@@ -98,15 +98,32 @@ input itself as base and scale one, every visit gives `seed + k * step`.
 A zero step preserves the seed. Otherwise adding an arbitrary multiple of
 the step preserves just the common low bits, even on wrap.
 
-For a fixed seed below a literal limit, the test `i <u limit` must send zero
-out and its default straight to the only block that jumps back. That block
-must have no other way in. For a positive unsigned step, let
-`n = (limit - 1 - seed) / step` rounded down. The last body index
-`seed + n * step` fits. Only if the next addition also fits can we use the
-count `n + 1`, the last index in the body and the exact exit on the zero edge.
-The edge facts have the same lifetime as the other facts of a switch.
-For `1, 4, 7, 10` below 12 this removes a check for index below 11.
-The load remains subject to the memory's own bounds.
+Save each fixed seed and nonzero step in the second half of `stand.grafted`.
+Each header takes one consecutive slot per input until the 4,095 slots run
+out. Later inputs keep their masks. The first half still holds the bit facts.
+Each header has its own turn variable `k`. Substituting for an input in
+`m * input + p` gives `(m * step) * k + (m * seed + p)`. Equal coefficients
+of the same turn cancel even when the trip count is unknown or a sum wraps.
+
+For ordered bounds the test `i <u limit` must send zero out and its default
+straight to the only block that jumps back. That block must have no other
+way in. The counter needs a fixed seed and positive unsigned step. Take the
+least and greatest limit from a literal or a value available before the
+header. A second input of the header could change on every visit.
+
+Below a given limit the last body index is `seed + n * step` for
+`n = (limit - 1 - seed) / step` rounded down. Only if the next addition fits
+at the greatest limit can we bound the count at both limits. A limit at or
+below the seed gives zero turns. For counts in `[L, H]` with `H > 0` the
+header sees turns `0..H`, the body `0..H-1` and the exit `L..H`. The edge
+facts have the same lifetime as the other facts of a switch.
+
+For each saved input check how many steps fit from its seed, in either
+direction, by division before multiplying. Only then use the two endpoints
+as unsigned bounds. For example, `i` starts at zero and advances by one up
+to a limit in `[0, 15]`. A second input starting at 3 and advancing by 4
+is at most 59 in the body but can reach 63 on exit. This removes the check
+for an index below 60. The load still has the memory's own bounds.
 
 ## Items of a window
 

@@ -450,7 +450,8 @@ join. In [stretched](stretched.lyr) `b4095` keeps the first and last product's
 low bits. With one more product the first must still fold.
 Compare the last index, exit and trip count with repeated addition for
 every seed, step and limit from 0 to 15. Repeat with the seed and limit at
-the top of the word.
+the top of the word. Walk a second input up and down near both ends.
+Every visit from halfway through the loop to its exit must fit the bounds.
 
 [Progressions](modules/progressions.coda) joins equal and differing low bits.
 `stride 0` reads the four items at indices 1, 4, 7 and 10, adds 4 each time
@@ -459,6 +460,21 @@ in `side` or a wrapping step in `wrap` can reach a failing check. In
 [lanes](modules/lane_gap.coda) copying four words ahead is safe in groups
 of four. Copying one word ahead must carry the previous store into the next
 load. Both give 9 at byte 48 after twelve rounds.
+
+[Coupled steps](modules/coupled_steps.coda) checks the body and exit of
+loops with a varying limit. In `climb` the second input is always four
+times the first plus three. A limit of 15 reaches byte 59 and exits at
+63. In `down` the second counter forces at least eight steps down from
+31, so the exit is below 16. A changing limit and a wrapping input must
+still trap, and different rates leave a difference that varies.
+In [stretched](stretched.lyr) `i4095` fills the recurrence table over
+32 loops. Both differences in the last loop are zero. With one more
+input, the first difference must still fold.
+
+[Lane pairs](modules/lane_pairs.coda) starts two pointers from a common
+base. Check the emitted blocks for a distance of 16 bytes (no alias test)
+and 4 bytes (scalar). In `fork` one switch can supply either distance,
+so the vector loop still needs the test.
 
 In [apart](apart.lyr) `x23`
 gives each of 23 functions 15,000 uses of one quotient. Asking about its
