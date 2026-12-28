@@ -22,26 +22,29 @@ let open_log : bytes -> u32 :=
 // The work runs in the background, so a slow terminal never holds it up. A process of
 // its own waits for it and leaves the status in a file, where this program looks for it
 // between two frames. Only the work gets the signals that this program has blocked.
-let begin_work : bytes -> bytes -> u32 :=
-  | m words -> (
+let begin_work : bytes -> bytes -> bytes -> u32 :=
+  | m words plan -> (
     let output := load m log_output;
     let pid    := host_fork 0;
     match pid with
-      | 0 -> supervise m words output
+      | 0 -> supervise m words plan output
       | _ -> (
         let _ := host_close output;
         store m worker pid
       )
   )
 
-let supervise : bytes -> bytes -> u32 -> u32 :=
-  | m words output -> (
+let supervise : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | m words plan output -> (
     let pid := host_fork 0;
     match pid with
       | 0 -> (
         let _ := host_signal (1, 0);
         let _ := host_dup (output, 1);
         let _ := host_dup (output, 2);
+        let _ := match size plan with
+          | 0 -> 0
+          | _ -> tell_total m (answer_of plan 0);
         let _ := host_command words;
         process_exit 127
       )
@@ -51,6 +54,24 @@ let supervise : bytes -> bytes -> u32 -> u32 :=
         process_exit 0
       )
   )
+
+// Write the total ahead of the products, in the worker so drawing can continue.
+let tell_total : bytes -> bytes -> u32 :=
+  | m rows -> (
+    let _ := say m "\ttotal ";
+    let _ := say_number m (count_binaries rows 0 0);
+    let _ := emit m 10;
+    send m 1
+  )
+
+let count_binaries : bytes -> u32 -> u32 -> u32 :=
+  | rows at n -> match size rows - at with
+    | 0 -> n
+    | _ -> (
+      let next := behind rows at 10;
+      let more := flag (has_word rows at "binary\t" 0);
+      count_binaries rows next (n + more)
+    )
 
 let is_running : bytes -> bool :=
   | m -> host_seek (load m status_file, 0, 2) = 0

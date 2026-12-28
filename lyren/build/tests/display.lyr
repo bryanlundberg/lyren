@@ -22,5 +22,43 @@ let main : u32 -> u32 :=
     let want    := file (literal "lyren/build/tests/display/frames.txt");
     let _       := save (under work "frames.txt") frames;
     let _       := ensure (same frames want) "The display drew other frames.\n";
+    let _       := launcher work (append linked (append shown run));
     out (literal "Display passed.\n")
+  )
+
+// The launcher has a display and a driver but no task runner or sources to
+// compile one. The driver prints each argument and leaves with a distinct status.
+let launcher : u32 -> u32 -> u32 :=
+  | work sources -> (
+    let dir  := under work "build display";
+    let _    := system_call "mkdir\t-p\t" (under dir ".work");
+    let _    := save_mode (under dir "x") (file (literal "x.sh")) 448;
+    let end  := literal ".x/display/lyre.lyr\t.x/display/main.lyr";
+    let _    := stage_unit work dir "task_display" (append sources end);
+    let _    := save (under dir ".work/boot-path") (append (under dir "lyr") (lf 0));
+    let _    := save_mode (under dir "lyr") (build_driver 0) 448;
+    let args := literal "./x\tbuild\ta b\t\t*";
+    let _    := ensure (capture_in args 0 dir = 37) "Lost the build status.\n";
+    let _ := ensure (is (stream 1) "[build]\n[a b]\n[]\n[*]\n") "Changed build words.\n";
+    let _ := ensure (is (stream 2) "error\n") "Changed build stderr.\n";
+    live_build dir
+  )
+
+let build_driver : u32 -> u32 :=
+  | _ -> (
+    let start := literal "#!/bin/sh\nif [ \"$1\" = plan ]; then\n";
+    let rows := literal "echo 'binary\ta\nx\tbinary\nbinary\tb\nbinary2\tc'\nexit 0\nfi\n";
+    let end := literal "printf '[%s]\\n' \"$@\"\necho error >&2\nexit 37\n";
+    cat start rows end
+  )
+
+// Linux script gives the display a terminal and returns the command's status.
+// Only the two rows whose first field is binary belong in the denominator.
+let live_build : u32 -> u32 :=
+  | dir -> (
+    let settings := literal "env\tLYREN=./lyr\tCI=\tNO_COLOR=\tTERM=xterm\tLYREN_MOTION=reduced\t";
+    let cmd := append settings (literal "script\t-qec\t./x build\t/dev/null");
+    let _   := ensure (capture_in cmd 0 dir = 37) "Lost the live build status.\n";
+    let got := file (under dir ".work/x.log");
+    ensure (is got "\ttotal 2\n[build]\nerror\n") "Changed the live build log.\n"
   )

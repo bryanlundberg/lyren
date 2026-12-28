@@ -253,7 +253,11 @@ server runs and while an editor names it, and then it must go.
 [display.lyr](display.lyr) builds the [display](../../../.x/display) of `./x` with
 [replay.lyr](display/replay.lyr) in place of its main file. That one hands it the lines
 of a log and prints what it would draw. [frames.txt](display/frames.txt) holds the
-frames, with `^` for ESC and `<` for a carriage return.
+frames, with `^` for ESC and `<` for a carriage return. Then it runs the actual
+launcher with a stand-in driver and no task runner. A pipe checks literal arguments
+and both streams. Linux `script` gives it a terminal to check the total from the
+override's plan and the build status. [projects.lyr](projects.lyr) compares a
+one-binary project's warm build with the report for the display.
 
 [stale.lyr](stale.lyr) runs as its own program on the workspace in
 [stale](stale/.config.lyr). It gives every target an old product of 16

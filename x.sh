@@ -172,28 +172,21 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
     exit
 fi
 
-# The driver of the last boot builds .x/tasks.lyr after a change or another boot,
-# and LYREN does if there was no boot.
-tasks=.work/tasks
-if ! [ "$tasks" -nt .x/tasks.lyr ] || ! [ "$tasks" -nt .work/boot-path ]; then
-    builder=$lyr
-    if [ -f .work/boot-path ]; then IFS= read -r builder < .work/boot-path; fi
-    [ -x "$builder" ] || builder=$lyr
-    [ -d .work ] || mkdir -m 700 .work
-    if ! said=$("$builder" build --dialect full lyren/std/next/host.lyr \
-        lyren/std/next/list.lyr lyren/std/next/text.lyr lyren/std/time/time.lyr \
-        lyren/std/next/process.lyr .x/tasks.lyr --out "$tasks.$$" 2>&1); then
-        printf '%s\n' "$said" >&2
-        exit 1
-    fi
-    mv -f "$tasks.$$" "$tasks"
-fi
-
-# The boot has also built the display from .x/display. Without a boot there is none.
+# A redirected build needs neither the display nor the task runner. The two
+# requests for a plan belong to tasks.lyr and never draw a picture.
 display=
 if [ -f .work/boot-path ]; then
     IFS= read -r display < .work/boot-path
     display=${display%/*}/task_display
 fi
-if [ -x "$display" ]; then exec "$display" "$tasks" "$lyr" "$@"; fi
-exec "$tasks" plain "$lyr" "$@"
+if [ "${1-}" = build ]; then
+    case ${2-} in
+        --explain|--dry-run) ;;
+        *)
+            if ! [ -x "$display" ] || ! [ -t 1 ] || ! [ -t 2 ]; then
+                exec "$lyr" "$@"
+            fi ;;
+    esac
+fi
+if [ -x "$display" ]; then exec "$display" .x/tasks.sh "$lyr" "$@"; fi
+exec .x/tasks.sh plain "$lyr" "$@"
