@@ -177,7 +177,7 @@ let check_dictionaries : bytes -> bytes -> u32 :=
     match fill_places b e 0 0 with
       | 0 -> 0
       | _ when elaborate_failed e -> 0
-      | _                         -> refuse_cycles b e (alloc (declaration_count e)) 0
+      | _ -> refuse_cycles b e (alloc (declaration_count e * 2)) 0
   )
 
 let declares_dictionary : bytes -> bytes -> u32 -> bool :=
@@ -310,16 +310,21 @@ let choose_canonical : bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // A dictionary whose value leads back to itself is a recursion that the group filter
-// could not see, since it reads names alone.
+// could not see, since it reads names alone. Keep the declarations visited for
+// this target in the first half and the targets already checked in the second.
 let refuse_cycles : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e visited i -> match i < resolution_count e with
-    | false -> 0
-    | true  -> (
+  | b e visited i -> match true with
+    | _ when elaborate_failed e                -> 0
+    | _ when opposite (i < resolution_count e) -> 0
+    | _ -> (
       let node  := load_word e (resolution_row i);
       let found := canonical_at b e node i;
+      let done  := declaration_count e + found - 1;
       let _     := match found with
         | 0 -> 0
+        | _ when get (visited, done) = 1 -> 0
         | _ -> (
+          let _     := put (visited, done, 1);
           let _     := clear_bytes visited 0 (declaration_count e);
           let first := declared_parts b e (found - 1);
           match leads_back b e visited first (found - 1) with
@@ -355,21 +360,41 @@ let declared_parts : bytes -> bytes -> u32 -> u32 :=
     | 0         -> declaration_value e index
     | signature -> signature
 
-// Whether a node or a later sibling leads to a declaration, by names and by filled
-// places. A local that is spelled like a declaration counts as that one.
+// Value references carry the declaration chosen by the checker. A label or a
+// binder with the same spelling does not. Types have no expression marks, so
+// keep their edges too, including aliases on the way to an initializer.
+let named_dependency : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match load_half e (mark_row node + 2) with
+    | 0 when labels_part b node -> 0
+    | 0 -> match find_declaration b e node with
+      | 0     -> 0
+      | found -> match declaration_kind e (found - 1) with
+        | kind when kind = kind_nominal -> found
+        | kind when kind = kind_sum     -> found
+        | kind when kind = kind_type    -> found
+        | kind when kind = kind_alias   -> found
+        | _                             -> 0
+    | mark when mark < declared_mark -> 0
+    | mark when mark < prelude_mark  -> mark - declared_mark
+    | _                              -> 0
+
+// Whether a node or a later sibling leads to a declaration by resolved names
+// and filled places.
 let leads_back : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
   | b e visited node target -> match true with
     | _ when node = 0 -> false
     | _ when opposite (elaborate_step e (node_start b node)) -> false
     | _ -> (
       let next := match node_kind b node with
-        | 1  -> find_declaration b e node
+        | 1  -> named_dependency b e node
         | 38 -> canonical_at b e node 0
         | _  -> 0;
       let below := match next with
         | 0 -> match node_kind b node with
           | 1 -> 0
-          | _ -> first_child b node
+          | 11 when names_local b (first_child b node) ->
+            next_sibling b (first_child b node)
+          | _                                          -> first_child b node
         | _ when get (visited, next - 1) = 0 -> (
           let _ := put (visited, next - 1, 1);
           declared_parts b e (next - 1)

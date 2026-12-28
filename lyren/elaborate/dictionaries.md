@@ -43,6 +43,9 @@ with type parameters is a protocol, and a value of it a dictionary.
   arguments behind the place tell its type and are checked first, so a local of another
   type is not used.
 - **Values.** `read` without a call chooses where it is named, so `map read xs` works.
+- **Cycles.** Each chosen canonical declaration is checked once. A value leads to
+  the declaration its name resolves to. A field label or a local of the same name
+  adds no such edge. Types in signatures can still lead to defaults and initializers.
 
 Unsupported, each at the place named here:
 
