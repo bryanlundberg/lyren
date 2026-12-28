@@ -146,6 +146,21 @@ g;x=1/../y     http://a/b/c/y
 - `resolve` builds the path in memory of its own and takes time that grows with the
   length of the two paths.
 
+## What a request needs
+
+| Name | For `https://u:p@a:8080?q#f` |
+| --- | --- |
+| `request_target : url -> string` | `/?q`, the path and the query. An empty path is `/`, and the fragment stays behind |
+| `request_host : url -> option string` | `some "a:8080"`, the host with a port that is not empty, without the user |
+| `request_port : url -> option u32` | `some 8080`, the given port or the one of the scheme |
+
+- A URL without a server has no host and no port.
+- `http` and `ws` have the port 80, `https` and `wss` 443, and `ftp` 21, also in capital
+  letters. An empty port, as in `wss://a:`, counts as none. Each other scheme without
+  a port has `none`, and so has a port above 65535 from a program.
+- A host and a port from a program get a `%` where a byte cannot stand in them, as in
+  `join`. A line break in them thus ends no field of a request.
+
 ## Laws and cases
 
 ```text
@@ -190,5 +205,8 @@ their parts. The texts that are wrong, with their offsets, include those of the
 and as a native program, and ends with the errors for bytes in the place of a text and
 for parts that outlive their text.
 
-The module does not read the pairs of a query yet, and it does not tell what a request
-for a URL asks for. The library in S0 does.
+The [requests](../../../tests/next/net/url/requests.lyr) are the 18 of the library in S0,
+which has the answers of `RequestURI` and `Host` of `net/url` of Go, and 7 for records
+that no text gives.
+
+The module does not read the pairs of a query yet. The library in S0 does.
