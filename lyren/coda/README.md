@@ -425,7 +425,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
    records stand in each mode.
 14. [arrays.lyr](arrays.lyr) implements arrays in frames (`[a, b]`,
    `stack.array`), places (`x`, `p.f`, `xs[i]`, assignments), and slices
-   (`xs[a..b]`, `slice.len`/`get`/`at`).
+   (`xs[a..b]`, `slice.len`/`get`/`at`). [exchanges.lyr](exchanges.lyr) lowers
+   `mem.replace` and `mem.swap` for the same places.
 15. [vecs.lyr](vecs.lyr) implements arena providers (`arena n`),
     growable vecs (`vec.empty_in`/`push`/`append`/`pop`/`truncate`/`len`/`capacity`/`view`),
     and general `len`. [providers.lyr](providers.lyr)

@@ -193,8 +193,9 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    [counter_programs.txt](counter_programs.txt),
    [payload_programs.txt](payload_programs.txt),
    [payload_path_programs.txt](payload_path_programs.txt),
-   [vec_programs.txt](vec_programs.txt) and
-   [clause_programs.txt](clause_programs.txt) runs through
+   [vec_programs.txt](vec_programs.txt),
+   [clause_programs.txt](clause_programs.txt) and
+   [exchange_programs.txt](exchange_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
    `//coda/graph:verify`, `//coda/graph:compile_wasi`, and `//coda/targets:x64_linux`,
    executes natively, and compares exact stdout, stderr and exit status against the
@@ -285,6 +286,10 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    recursion if they are none. `clause_swapped` gave 176 for 173 while a name meant the
    copy in the subject. `clause_owners` replaces boxes behind a loan, also in 20,000
    turns in one page, and `clause_copies` writes to copies beside what is lent.
+   [exchange_programs.txt](exchange_programs.txt) holds `mem.replace` and `mem.swap`: each
+   kind of place in `exchange_places`, the old array beside a write to its place in
+   `exchange_arrays`, the order of the inputs and one that fails in `exchange_order`, and
+   boxes and vecs that change hands in `exchange_owners`, also in 20,000 turns in one page.
    [frames.lyr](frames.lyr) runs 10,000,000 tail calls that pass an
    array and 1,000,000 that make a cell and an array, each in 64 bytes of room, and
    1,000,000 tail calls of a generic function over an array in 192. It gives a program one

@@ -1,0 +1,233 @@
+=== exchange_places
+// The old contents come back and the new ones stay, in a local, a field, an element of an
+// array, a vec and a slice, and behind an exclusive loan.
+let sys := (x : u32, wide : u64, some_x : option u32,)
+
+let swapped : mut sys -> u32 -> u32 / state :=
+  | s n -> mem.replace s.x n
+
+let traded : mut u32 -> mut u32 -> () / state :=
+  | a b -> mem.swap a b
+
+let main : () -> ((u32, u32), (u32, u32), (u64, u64), (u32, u32), (u32, u32, u32), u32) /
+  alloc, state, fail bounds :=
+  | () -> (
+    let x := mut (u32 4);
+    let a := mem.replace x 5;
+    let s := mut (sys (x := 1, wide := 4294967301, some_x := none));
+    let b := swapped s 9;
+    let c := mem.replace s.wide 12884901889;
+    let d := mem.replace s.some_x (some 8);
+    let e := match mem.replace s.some_x none with
+      | some n -> n
+      | none   -> 0;
+    let r := arena 8;
+    let xs : vec u32 := mut (vec.empty_in r ());
+    let _ := vec.push 10 xs;
+    let _ := vec.push 20 xs;
+    let _ := vec.push 30 xs;
+    let f := mem.replace xs[1] 77;
+    traded x s.x;
+    mem.swap xs[0] xs[2];
+    let g := match d with
+      | none   -> 1
+      | some _ -> 0;
+    ((a, x), (b, s.x), (c, s.wide), (e, g), (f, xs[0], xs[1]), xs[2])
+  )
+
+=== exchange_arrays
+// An array that comes back is no alias of the place, which the next write changes.
+let row := (cells : array u32 3, n : u32,)
+
+let main : () -> (u32, u32, u32, u32, u32) / state :=
+  | () -> (
+    let r := mut (row (cells := [1, 2, 3], n := 4));
+    let old := mem.replace r.cells [4, 5, 6];
+    r.cells[0] := 90;
+    let xs : array u32 3 := mut [7, 8, 9];
+    mem.swap xs r.cells;
+    r.cells[2] := 1;
+    let whole := mem.replace xs old;
+    (old[0] * 100 + old[2], xs[0] * 10 + xs[1], r.cells[0] * 10 + r.cells[2],
+      whole[0] + whole[1], r.n)
+  )
+
+=== exchange_order
+// The place runs first and then the value, and a pipe turns that around. A value that
+// fails leaves the place as it was.
+let said : u32 -> u32 / log :=
+  | n -> (
+    let _ := match n with
+      | 1 -> log "one"
+      | 2 -> log "two"
+      | _ -> log "other";
+    n
+  )
+
+let broken : u32 -> u32 / fail u32 :=
+  | n -> match n with
+    | 0 -> fail 7
+    | _ -> n
+
+let put : mut (array u32 3) -> u32 -> u32 / state, fail u32 :=
+  | xs n -> mem.replace xs[1] (broken n)
+
+let code : result u32 u32 -> u32 :=
+  | ok n  -> n
+  | err e -> e + 100
+
+let main : () -> (u32, u32, u32, u32, u32) / state, log, fail bounds :=
+  | () -> (
+    let xs : array u32 3 := mut [10, 20, 30];
+    let a := mem.replace xs[said 1] (said 2);
+    let b := said 1 |> mem.replace xs[said 2];
+    let c := code (with (attempt u32) (put xs 0));
+    let d := code (with (attempt u32) (put xs 6));
+    (a, b, c, d, xs[0] + xs[1] + xs[2])
+  )
+
+=== exchange_owners
+// Boxes and vecs change hands and each goes once. A block that goes back twice or never
+// ends the turns of the run in one page.
+let row := (kept : box u32, items : vec (box u32),)
+
+let inside : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let broken : u32 -> box u32 / alloc, fail oom, fail u32 :=
+  | n -> match n with
+    | 0 -> fail 7
+    | _ -> box n
+
+let failing : u32 -> u32 / alloc, state, fail oom, fail u32 :=
+  | n -> (
+    let r := arena 4;
+    let it := mut (row (kept := box n, items := vec.empty_in r ()));
+    let old := mem.replace it.kept (broken 0);
+    inside old
+  )
+
+let worked : u32 -> u32 / alloc, state, fail oom, fail bounds :=
+  | n -> (
+    let r := arena 12;
+    let it := mut (row (kept := box n, items := vec.empty_in r ()));
+    let ys : vec (box u32) := mut (vec.empty_in r ());
+    let _ := vec.push (box (n + 1)) it.items;
+    let _ := vec.push (box (n + 2)) it.items;
+    let _ := vec.push (box (n + 3)) ys;
+    let old := mem.replace it.kept (box 5);
+    let first := mem.replace it.items[0] (box 6);
+    mem.swap it.items ys;
+    mem.swap it.kept it.items[0];
+    let _ := mem.replace it.kept (box 9);
+    let mine := mem.replace it.items (vec.empty_in r ());
+    let (x, y) := (box n, box (n + 1));
+    inside old + inside first * 2 + inside it.kept + inside mine[0]
+      + inside ys[1] - n + vec.len it.items + inside y - inside x
+  )
+
+let code : result u32 u32 -> u32 :=
+  | ok n  -> n
+  | err e -> e
+
+let turn : u32 -> u32 -> u32 / alloc, state, fail oom, fail bounds, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let a := code (with (attempt u32) (failing n));
+      turn (n - 1) (sum + mod (a + worked n) 1000)
+    )
+
+let main : () -> u32 / alloc, state, fail oom, fail bounds, diverge :=
+  | () -> turn 30 0
+
+=== exchange_box_local
+// A whole box in a local, whose place holds the address of the block.
+let inside : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let main : () -> (u32, u32) / alloc, state, fail oom :=
+  | () -> (
+    let b := mut (box (u32 1));
+    let old := mem.replace b (box 2);
+    (inside old, inside b)
+  )
+
+=== exchange_box_loan
+// The same place through an exclusive loan.
+let inside : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let put : mut (box u32) -> u32 -> box u32 / alloc, state, fail oom :=
+  | b n -> mem.replace b (box n)
+
+let main : () -> (u32, u32) / alloc, state, fail oom :=
+  | () -> (
+    let b := mut (box (u32 1));
+    let old := put b 5;
+    (inside old, inside b)
+  )
+
+=== exchange_vec_local
+// Both vecs grow on their own behind the exchange.
+let main : () -> (u32, u32) / alloc, state :=
+  | () -> (
+    let r := arena 8;
+    let xs : vec u32 := mut (vec.empty_in r ());
+    let _ := vec.push 3 xs;
+    let ys := mem.replace xs (vec.empty_in r ());
+    let _ := vec.push 4 xs;
+    let _ := vec.push 5 xs;
+    (vec.len ys, vec.len xs)
+  )
+
+=== exchange_generic
+// One function for items that copy and for items that own. A box that found no place
+// goes with the call.
+let put : mut (vec a) -> u32 -> a -> option a / state :=
+  | xs n x when n < vec.len xs -> some (mem.replace xs[n] x)
+  | _ _ _ -> none
+
+let inside : ref (box u32) -> u32 :=
+  | (box n) -> n
+
+let main : () -> (u32, u32, u32) / alloc, state, fail oom :=
+  | () -> (
+    let r := arena 8;
+    let xs : vec u64 := mut (vec.empty_in r ());
+    let _ := vec.push 3 xs;
+    let a := match put xs 0 8589934593 with
+      | some n -> u32 (n & 7)
+      | none   -> 99;
+    let ys : vec (box u32) := mut (vec.empty_in r ());
+    let _ := vec.push (box 40) ys;
+    let b := match put ys 0 (box 41) with
+      | some n -> inside n
+      | none   -> 99;
+    let c := match put ys 1 (box 42) with
+      | some n -> inside n
+      | none   -> 98;
+    (a, b, c)
+  )
+
+=== exchange_sums
+// A result that nobody reads, and constructors without and with a payload.
+let shape := (
+  | dot
+  | line (u32, u32)
+)
+
+let main : () -> (u32, u32) / state :=
+  | () -> (
+    let s := mut (line (1, 2));
+    mem.replace s dot;
+    let t := mut (line (3, 4));
+    mem.swap s t;
+    let a := match s with
+      | dot         -> 0
+      | line (x, y) -> x * 10 + y;
+    let b := match t with
+      | dot         -> 7
+      | line (x, y) -> x;
+    (a, b)
+  )

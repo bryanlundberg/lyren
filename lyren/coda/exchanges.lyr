@@ -1,0 +1,84 @@
+// mem.replace and mem.swap, chapter 21. Both leave each place filled, so nothing drops,
+// and what the function drops at its end is what stands in the place by then.
+//
+// The inputs run in their order, and what they do is done before a place is read.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_exchange :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node head first at -> (
+    let second := match first with
+      | 0 -> 0
+      | _ -> next_sibling b first;
+    match true with
+      | _ when second = 0                -> (unsupported e missing_expression at, 0)
+      | _ when 0 < next_sibling b second -> (unsupported e missing_expression at, 0)
+      | _ -> match exchange_member_of b (first_child b head) with
+        | replaces_contents  -> lower_replace b e f node first second at
+        | exchanges_contents -> lower_swap    b e f node first second at
+        | no_exchange        -> (unsupported e missing_expression at, 0)
+  )
+
+// The old contents get memory of their own where they are an array or the header of a
+// vec, since the new ones are written over them.
+let lower_replace :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node target given at -> (
+    let ((addr, ty), vs) := match node_detail b node = call_piped with
+      | true  -> (
+        let (gs, gc) := lower_expr b e f given false;
+        let slot  := dr_push_inflight e f (coda_node_type b e given) gs gc at;
+        let place := lower_exchanged b e f target at;
+        let _     := dr_disarm_entry f slot;
+        (place, gs)
+      )
+      | false -> (
+        let place := lower_exchanged b e f target at;
+        let (gs, _) := lower_expr b e f given false;
+        (place, gs)
+      );
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let old := coda_layout_load  e f ty addr 0 true at;
+        let _   := coda_layout_store e f ty addr 0 vs   at;
+        old
+      )
+  )
+
+let lower_swap : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node left right at -> (
+    let ((one, ty), (other, _)) := match node_detail b node = call_piped with
+      | true  -> (
+        let place := lower_exchanged b e f right at;
+        (lower_exchanged b e f left at, place)
+      )
+      | false -> (
+        let place := lower_exchanged b e f left at;
+        (place, lower_exchanged b e f right at)
+      );
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let (olds, _) := coda_layout_load e f ty one   0 true  at;
+        let (news, _) := coda_layout_load e f ty other 0 false at;
+        let _ := coda_layout_store e f ty one   0 news at;
+        let _ := coda_layout_store e f ty other 0 olds at;
+        (0, 0)
+      )
+  )
+
+// The address and the type of a place. That of a name whose value is an address itself is
+// the one of its contents, see lower_elem_assign, so there is nothing to write over.
+let lower_exchanged : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f place at -> (
+    let target := unwrapped b place;
+    let (addr, ty) := lower_place_addr b e f target at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> match lower_is_contents b e target ty with
+        | true  -> (unsupported e missing_memory at, 0)
+        | false -> (addr, ty)
+  )
