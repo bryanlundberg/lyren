@@ -82,11 +82,18 @@ A later edge must never hide an earlier unknown input. After the join, the
 row describes the definition. A branch can narrow the interval on the
 [undo stack](notes.lyr) and inform a new definition, never overwrite this row.
 
-Before comparing two words or passing an argument to a block, round
-the endpoints of the path interval inward to words allowed by the row.
-For example, after checking that `x & 1025` is below 1024, its only
-values are 0 and 1. A two-element lookup can skip its index check.
-The guard and the load still matter.
+Before a binary operation on i32 values or an edge to a block, round
+each operand's path interval inward to words allowed by its row.
+For example, after checking that `i = x & 1025` is below 1024, the only
+possible values of `i` are 0 and 1. A two-element lookup can skip its
+index check. A lookup at `i + 1` in three elements can too. The guard
+and the load still matter.
+
+Use those same intervals for the bounds of the result and for deciding
+what can replace the operation. A divisor of `(x & 1024) | 1` below
+1024 must be 1. A divisor of `x & 1025` below 1024 could still be 0,
+so keep the division. The rules for wrap still apply. Subtracting 1
+from `i` can give either 0 or the greatest unsigned word.
 
 To find the first allowed word at or above the lower bound, drop the
 low bit. If the bound is odd and a one there is forbidden, the prefix

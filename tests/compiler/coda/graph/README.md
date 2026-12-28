@@ -508,6 +508,12 @@ element to restore the index check. In `order` both operands need
 rounding. In `edge` the argument must be zero. In `scope` the two
 arms must give different answers for the same comparison.
 
+[Path arithmetic](modules/path_math.coda) uses these intervals for
+offsets, strides, differences and sums of two masked values. Check both
+arms of `other` and the wrap at zero. Division by a known one goes away
+in `unit`, but `divide` must still trap at zero. Shorten the array or
+increase the stride to bring back the corresponding check.
+
 [Loop bounds](loops.md) covers the seed intervals, coupled steps,
 relative indices and guards used to remove checks from counted loops.
 It includes the first visit to an equality target across wrap.

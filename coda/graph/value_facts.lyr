@@ -46,7 +46,10 @@ let row : bytes -> u32 -> u32 :=
 
 let {pub} bits : bytes -> u32 -> (u32, u32) :=
   | b v -> match row b v with
-    | 0 -> bit_facts.between (notes.least b v) (notes.greatest b v)
+    | 0 -> (
+      let (low, high) := notes.endpoints b v;
+      bit_facts.between low high
+    )
     | i -> (cells.load4 b (rows + 8 * i), cells.load4 b (rows + 8 * i + 4))
 
 let {pub} save : bytes -> u32 -> (u32, u32) -> u32 :=
@@ -90,20 +93,22 @@ let {pub} include : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
 // masks. Keep the original interval when the intersection is empty.
 let {pub} interval : bytes -> u32 -> (u32, u32) :=
   | b x -> (
-    let low  := notes.least    b x;
-    let high := notes.greatest b x;
-    match row b x with
-      | 0                 -> (low, high)
-      | _ when low = high -> (low, high)
-      | _ -> (
-        let (must, may) := bits b x;
-        let first := bit_facts.ceiling low must may;
-        let top   := bounds.most;
-        let last  := top - bit_facts.ceiling (top - high) (top - may) (top - must);
-        match first with
-          | _ when last < first -> (low, high)
-          | _                   -> (first, last)
-      )
+    let (low, high) := notes.endpoints b x;
+    // A literal always takes the first arm. Only values have tags.
+    match high - low with
+      | 0 -> (low, high)
+      | _ -> match cells.load b (tag x) with
+        | 0 -> (low, high)
+        | i -> (
+          let must  := cells.load4 b (rows + 8 * i);
+          let may   := cells.load4 b (rows + 8 * i + 4);
+          let first := bit_facts.ceiling low must may;
+          let top   := bounds.most;
+          let last  := top - bit_facts.ceiling (top - high) (top - may) (top - must);
+          match first with
+            | _ when last < first -> (low, high)
+            | _                   -> (first, last)
+        )
   )
 
 // A constant on this edge may be more precise than the masks at definition.
@@ -119,8 +124,7 @@ let {pub} give : bytes -> u32 -> u32 -> u32 :=
 // before adding one. Without a separate row every interval key fits.
 let {pub} keys : bytes -> u32 -> u32 -> u32 :=
   | b v count -> (
-    let low  := notes.least    b v;
-    let high := notes.greatest b v;
+    let (low, high) := notes.endpoints b v;
     let last := match row b v with
       | 0 -> high - low
       | i -> (
@@ -170,14 +174,7 @@ let {pub} result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
       scale b v y (notes.least b x) low high
     | 1 when 0 < row b x + row b y ->
       refine b v low high (bit_facts.sum (bits b x) (bits b y))
-    | _ when op - 16 < 2 -> match row b x + row b y with
-      | 0 -> (low, high)
-      | _ -> (
-        let (xl, xh) := interval b x;
-        let (yl, yh) := interval b y;
-        bounds.result op xl xh yl yh
-      )
-    | _                  -> (low, high)
+    | _                            -> (low, high)
 
 let scale : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b v x k low high -> match k % 2 with
