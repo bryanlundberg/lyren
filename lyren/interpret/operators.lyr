@@ -6,14 +6,46 @@ let env.s0.mem.(bytes)
 
 let evaluate_infix : bytes -> bytes -> u32 -> u32 :=
   | b v node -> match operation_of (node_detail b node) with
-    | arithmetic -> evaluate_numbers b v node
-    | dividing   -> evaluate_numbers b v node
-    | ordering   -> evaluate_numbers b v node
-    | equality   -> evaluate_numbers b v node
-    | connective -> evaluate_logical b v node
-    | bitwise    -> evaluate_numbers b v node
-    | shifting   -> evaluate_shift   b v node
-    | foreign    -> lacking v lacking_expression (node_start b node)
+    | foreign -> lacking v lacking_expression (node_start b node)
+    | _       -> run_infix b v node (open_node v node) 0 (node_start b node)
+
+let resume_infix : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v pause at -> (
+    let node := value_first v (value_first v pause);
+    run_infix b v node in_open pause at
+  )
+
+// Keep the recursion mark only while this task is running. A sibling can
+// visit the same operation between turns.
+let run_infix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v node open pause at -> (
+    let active := known_number v node;
+    let _      := keep_number v node 1;
+    let result := match pause with
+      | 0 -> (
+        let left := first_child b node;
+        // Only a recursive visit can hand a numeric call its last position.
+        let last := match operation_of (node_detail b node) with
+          | connective -> last_node v node
+          | _ -> match active with
+            | 0 -> 0
+            | _ -> last_node v node;
+        let _     := hand_open v open left;
+        let given := evaluate b v left take_consume;
+        after_left b v node last open given
+      )
+      | _ -> (
+        let rest  := value_first  v pause;
+        let first := value_second v rest;
+        let saved := value_third  v rest;
+        let given := resume_pause b v (value_third v pause) at;
+        match first = not_given with
+          | true  -> after_left  b v node saved open  given
+          | false -> after_right b v node first saved given
+      );
+    let _ := keep_number v node active;
+    result
+  )
 
 // Whether a node computes a number that has the type of its first operand.
 let computes : bytes -> u32 -> bool :=
@@ -30,18 +62,57 @@ let computes : bytes -> u32 -> bool :=
     | 27 -> node_detail b node = 126
     | _  -> false
 
-let evaluate_numbers : bytes -> bytes -> u32 -> u32 :=
-  | b v node -> (
+let after_left : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v node last open given -> (
     let at := node_start b node;
-    // Only a recursive visit needs an arena record. Distinct calls keep
-    // their ordinary depth and step accounting.
-    let active := known_number v node;
-    let last   := match active with
-      | 0 -> 0
-      | _ -> last_node v node;
-    let _ := keep_number v node 1;
-    let (first, second, width) := number_inputs b v (first_child b node) at last;
-    let _ := keep_number v node active;
+    match run_halted v with
+      | true  -> 0
+      | false -> match paused v given with
+        | true  -> pause_infix v node not_given last given at
+        | false -> match operation_of (node_detail b node) with
+          | connective -> evaluate_logical b v node last open given
+          | shifting   -> (
+            let left  := first_child b node;
+            let first := read_operand v given at;
+            let word  := operand_width b v left first;
+            let right := next_sibling b left;
+            let _     := hand_open v open right;
+            let count := evaluate b v right take_consume;
+            after_right b v node first word count
+          )
+          | _ -> (
+            let first := read_operand v given at;
+            let (second, shown) :=
+              right_number b v (first_child b node) first last open;
+            after_right b v node first shown second
+          )
+  )
+
+let pause_infix : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v node first saved inner at -> (
+    let rest := new_value v value_rest node first saved at;
+    pause_step v step_infix rest inner at
+  )
+
+let after_right : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v node first shown given -> (
+    let at := node_start b node;
+    match run_halted v with
+      | true  -> 0
+      | false -> match paused v given with
+        | true  -> pause_infix v node first shown given at
+        | false -> (
+          let second := read_operand v given at;
+          match operation_of (node_detail b node) with
+            | shifting -> finish_shift   b v node first shown second
+            | _        -> finish_numbers b v node first shown second
+        )
+  )
+
+let finish_numbers : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v node first shown second -> (
+    let at    := node_start b node;
+    let width := settle_inputs v first second shown at;
     match true with
       | _ when run_halted v             -> 0
       | _ when 0 < load_word v run_next -> new_value v value_return node 0 first at
@@ -72,13 +143,17 @@ let operate_scalars : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // only a guard and decide_bool ask for, also takes two truth values, which
 // show no scalar.
 let operands : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
-  | b v left at -> number_inputs b v left at 0
+  | b v left at -> (
+    let first := read_operand v (evaluate b v left take_consume) at;
+    let (given, shown) := right_number b v left first 0 0;
+    let second := read_operand v given at;
+    (first, second, settle_inputs v first second shown at)
+  )
 
-let number_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | b v left at last -> (
+let right_number : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v left first last open -> (
     let right   := next_sibling b left;
     let written := addition_width b v left;
-    let first   := read_operand v (evaluate b v left take_consume) at;
     let shown   := match true with
       | _ when run_halted v -> 0
       | _ when 0 < written  -> written
@@ -96,15 +171,21 @@ let number_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | _                                     -> 0;
     let second := match runs with
       | false -> 0
-      | true  -> read_operand v (evaluate b v right take_consume) at;
+      | true  -> (
+        let _ := hand_open v open right;
+        evaluate b v right take_consume
+      );
+    (second, shown)
+  )
+
+let settle_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v first second shown at -> (
     let width := match true with
       | _ when run_halted v -> 0
       | _ when 0 < shown    -> shown
       | _                   -> value_second v second;
-    let known := match shown with
-      | 0 -> runs_word width
-      | _ -> runs;
-    let _ := match value_kind v first with
+    let known := runs_word width;
+    let _     := match value_kind v first with
       | _ when run_halted v -> 0
       | 1 -> 0
       | 3 -> 0
@@ -115,7 +196,7 @@ let number_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
           | 0 -> 0
           | _ -> settled_known v second width at
       );
-    (first, second, width)
+    width
   )
 
 // Only a call with a plain integer result can leave just the operation behind.
@@ -333,12 +414,9 @@ let decides : bytes -> bytes -> u32 -> bool :=
 // chapter 21 lets the other truth value ignore the delayed right side. The
 // operand that runs last gives the value, and an owner that a skipped one
 // names stays where it is, for its scope to drop.
-let evaluate_logical : bytes -> bytes -> u32 -> u32 :=
-  | b v node -> (
-    let left  := first_child b node;
-    let right := next_sibling b left;
-    let last  := last_node v node;
-    let first := evaluate b v left take_consume;
+let evaluate_logical : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v node last open first -> (
+    let right := next_sibling b (first_child b node);
     let ends  := match node_detail b node = operator_and with
       | true  -> 0
       | false -> 1;
@@ -347,6 +425,7 @@ let evaluate_logical : bytes -> bytes -> u32 -> u32 :=
       | _ when holds_boolean v first ends -> first
       | _ -> (
         let _ := hand_last v last right;
+        let _ := hand_open v open right;
         evaluate b v right take_consume
       )
   )

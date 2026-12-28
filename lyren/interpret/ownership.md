@@ -255,6 +255,13 @@ make them again. [pauses.lyr](pauses.lyr) does so for the levels that can keep w
 hold: a body, a sequence, the initializer of a local, the right side of a write to
 a local or its field, a tuple component, an array element, a loop state, the
 subject and an arm of a match, an attempt, a call and the await of a future.
+Both operands of an infix operation can pause. Once the left operand has
+finished, the step keeps the value read from it and any known width. Only
+the right operand resumes. If it supplies the width, the operation uses it
+for both numbers, as in [RUN.UNIT.176](../.x/tests/evaluation/units/turns.lyr).
+The right side of `&&` or `||` runs only if needed and gives the result
+directly. See [RUN.UNIT.473–479](../.x/tests/evaluation/units/operand_turns.lyr).
+
 A suspended write keeps the target node. It resolves
 the place only when the right side succeeds. On cancellation the right side ends
 before the old fields, as in
@@ -273,7 +280,7 @@ bindings without running a handler arm. See
 
 A turn is `unsupported` elsewhere:
 
-- in an operand, an argument, a guard, an indexed or traced write and under
+- in a prefix operand, an argument, a guard, an indexed or traced write and under
   a user-defined handler,
 - in a `join` or `race` that mixes tasks with local children,
 - where a value that is still being made holds an arena. One that a binding of the task or

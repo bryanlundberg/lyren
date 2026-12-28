@@ -1,0 +1,292 @@
+// RUN.UNIT - 02, Evaluation order, 14, Arithmetic and 29, Scope arbitration.
+
+// A numeral can take its width from either side, even after a turn.
+let widths := (
+  id := "RUN.UNIT.473",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let a := fork (
+          future (
+            (
+              give_turn ();
+              1
+            ) + u8 4,
+            (
+              give_turn ();
+              u8 4
+            ) + 1,
+            u8 255 + (
+              give_turn ();
+              1
+            ),
+            i8 127 + (
+              give_turn ();
+              1
+            ),
+            u32 4294967295 + (
+              give_turn ();
+              1
+            ),
+            u64 4294967296 + (
+              give_turn ();
+              1
+            ),
+          )
+        )
+        a.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(5, 5, 0, -128, 0, 4294967297)",
+    native := pass,
+  ),
+)
+
+// Each turn returns to the innermost unfinished operation.
+let nested := (
+  id := "RUN.UNIT.474",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let a := fork (
+          future (
+            (
+              give_turn ();
+              u8 2
+            ) + (
+              give_turn ();
+              u8 3
+            ),
+            1 + (
+              2 * (
+                give_turn ();
+                u8 3
+              )
+            ),
+            (
+              give_turn ();
+              u8 9
+            ) - (
+              give_turn ();
+              u8 4
+            ),
+          )
+        )
+        a.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(5, 7, 5)", native := pass),
+)
+
+// Neither turn on the right repeats the log on the left.
+let order := (
+  id := "RUN.UNIT.475",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let a := fork (
+          future (
+            (
+              log "left";
+              u8 2
+            ) + (
+              log "right";
+              give_turn ();
+              log "middle";
+              give_turn ();
+              log "end";
+              u8 3
+            )
+          )
+        )
+        let b := fork (
+          future (
+            log "first";
+            give_turn ();
+            log "second"
+          )
+        )
+        let n := a.await
+        b.await
+        n
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("left", "right", "first", "middle", "second", "end"),
+    native := pass,
+  ),
+)
+
+// A resumed comparison decides whether the right side runs at all.
+let short_circuit := (
+  id := "RUN.UNIT.476",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let a := fork (
+          future (
+            (
+              (
+                give_turn ();
+                u8 3
+              ) < (
+                give_turn ();
+                u8 2
+              )
+            ) ∧ (
+              log "never";
+              give_turn ();
+              true
+            ) ∨ (
+              (
+                give_turn ();
+                true
+              ) ∧ (
+                log "taken";
+                give_turn ();
+                true
+              )
+            )
+          )
+        )
+        a.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, trace := ("taken",), native := pass),
+)
+
+// One child waits on the left and another on the right. Each closes
+// its local before the winner returns. Neither reaches the next log.
+let cancelled_operands := (
+  id := "RUN.UNIT.477",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let read : u32 -> u8 / async, log :=
+      | n ->
+        let f := file n
+        let _ := with defer
+          log "later"
+        give_turn ()
+        log "never"
+        u8 1
+
+    let main :=
+      | () ->
+        let won := (
+          race (
+            future (
+              read 1 + (
+                log "never";
+                u8 1
+              )
+            ),
+            future (
+              (
+                log "left";
+                u8 2
+              ) + read 2
+            ),
+            future (
+              log "won";
+              u8 3
+            ),
+          )
+        ).await
+        log "return"
+        won
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("left", "won", "later", "closed 1", "later", "closed 2", "return"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failure after a pause leaves the sum and reaches the enclosing attempt.
+let failed_operand := (
+  id := "RUN.UNIT.478",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let stop : () -> u8 / async, fail bool :=
+      | () -> (
+        give_turn ();
+        fail true;
+        u8 0
+      )
+
+    let main :=
+      | () -> with scope
+        let a := fork (
+          future (
+            let r := with attempt
+              stop () + (
+                log "never";
+                u8 1
+              );
+            match r with
+              | err true -> log "caught"
+              | _        -> log "missed"
+          )
+        )
+        a.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, trace := ("caught",), native := pass),
+)
+
+// The shift count has its own width. Masking it proves the shift is in range.
+let bit_operations := (
+  id := "RUN.UNIT.479",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let a := fork (
+          future (
+            (
+              give_turn ();
+              u8 6
+            ) ^ (
+              give_turn ();
+              u8 3
+            ),
+            (
+              give_turn ();
+              u8 129
+            ) << (
+              (
+                give_turn ();
+                u32 1
+              ) & 7
+            ),
+          )
+        )
+        a.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(5, 2)", native := pass),
+)

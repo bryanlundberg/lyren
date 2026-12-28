@@ -125,6 +125,8 @@ Replay [431–442](../lyren/.x/tests/evaluation/units/nested_turns.lyr) for
 result transfer and destructor order before and after the first pause.
 [453–461](../lyren/.x/tests/evaluation/units/task_races.lyr) cover races of tasks.
 [462–472](../lyren/.x/tests/evaluation/units/task_turns.lyr) cover nested scopes.
+[RUN.UNIT.473–479](../lyren/.x/tests/evaluation/units/operand_turns.lyr) check
+operand order, widths and cleanup across turns. RUN.UNIT.176 now gives 5.
 
 The [names of the checker](../lyren/elaborate/limits.md#local-names) are found by a row
 for each spelling, which also keeps the newest binding and the declaration. Suite 43
