@@ -2,9 +2,12 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// Of the commands that take arguments, only lint, docs and build run without one.
+// These commands can select their inputs from the workspace.
 let validate : u32 -> u32 -> u32 :=
   | cmd path -> match path with
+    | _ when matches cmd "run"   -> path
+    | _ when matches cmd "check" -> path
+    | _ when matches cmd "test"  -> path
     | _ when matches cmd "lint"  -> path
     | _ when matches cmd "docs"  -> path
     | _ when matches cmd "build" -> path
@@ -79,13 +82,13 @@ let dispatch : u32 -> u32 -> u32 :=
       toolchain path
     )
     | _ when matches cmd "pkg"   -> workspace cmd path 3
-    | _ when matches cmd "run"   -> match path with
-      | _ when matches path "-r" -> workspace cmd (every_member (option 3)) 4
-      | _                        -> workspace cmd (task_word path) 3
+    | _ when matches cmd "task"  -> task_command path
+    | _ when matches cmd "run"   -> run_command path
     | _ when matches cmd "ci"    -> ci_command path
     | _ when matches cmd "build" -> match path with
       | _ when matches path "--jobs"    -> workspace cmd 0 4
-      | _ when matches path "--profile" -> label_first path
+      | _ when matches path "--profile" -> workspace cmd 0 2
+      | _ when matches path "--release" -> workspace cmd 0 2
       | _ when matches path "--frozen"  -> label_first path
       | _ when matches path "--dialect" -> build_command 2
       | _ when matches path "--memory"  -> build_command 2
@@ -128,7 +131,9 @@ let label_first : u32 -> u32 :=
 // #NAME.
 let every_member : u32 -> u32 :=
   | task -> match length task with
-    | 0 -> fail "Expected lyr run -r NAME."
+    | 0 -> match matches (option 1) "task" with
+      | true  -> fail "Expected lyr task -r NAME."
+      | false -> fail "Expected lyr run -r NAME."
     | _ -> append (literal "#") (task_word task)
 
 let task_word : u32 -> u32 :=
@@ -199,6 +204,7 @@ let s0_unit : u32 -> bytes -> u32 :=
 
 let check_command : u32 -> u32 :=
   | path -> match path with
+    | 0 -> project_check 0
     | _ when matches path "--dependent" -> check_dependent (option 3)
     | _ -> (
       let (choice, files) := dialect_option 2;
@@ -217,31 +223,63 @@ let types_command : u32 -> u32 :=
     source_types choice path
   )
 
-// --native and --host stand behind the dialect.
+// A bare name still selects a task, even if a binary has the same name.
+let run_command : u32 -> u32 :=
+  | path -> match path with
+    | 0 -> project_run 2 0 0
+    | _ when matches path "--"          -> project_run 2 0 0
+    | _ when matches path "--bin"       -> project_run 2 0 0
+    | _ when matches path "--profile"   -> project_run 2 0 0
+    | _ when matches path "--release"   -> project_run 2 0 0
+    | _ when matches path "--dialect"   -> exec_command path
+    | _ when matches path "--host"      -> exec_command path
+    | _ when matches path "--interpret" -> exec_command path
+    | _ when matches path "--native"    -> exec_command path
+    | _ when matches path "--memory"    -> exec_command path
+    | _ when matches path "--stack"     -> exec_command path
+    | _ when names_source path          -> exec_command path
+    | _                                 -> task_command path
+
+let task_command : u32 -> u32 :=
+  | path -> match matches path "-r" with
+    | true  -> workspace (literal "run") (every_member (option 3)) 4
+    | false -> workspace (literal "run") (task_word path) 3
+
+// Resolve the dialect of the last source, never that of an option or argument.
 let exec_command : u32 -> u32 :=
-  | path -> (
+  | _ -> (
     let (choice, at) := dialect_option 2;
-    match option at with
-      | _ when matches (option at) "--native" -> (
+    let mode := option at;
+    match mode with
+      | _ when matches mode "--interpret" -> (
         let _ := wants_full choice (at + 1);
-        exec_native (at + 1)
+        exec_full (at + 1)
       )
-      | _ when matches (option at) "--host"   -> (
+      | _ when matches mode "--host" -> (
         let _ := wants_full choice (at + 2);
         exec_recorded (option (at + 1)) (at + 2)
       )
-      | _ -> match unit_dialect choice at with
-        | in_full -> exec_full at
-        | in_s0   -> (
-          let (_, image) := compiled (program_unit (by_name in_s0) (only_file at));
-          out (execute_image image (read_stdin 0))
-        )
+      | _ -> (
+        let first := match matches mode "--native" with
+          | true  -> at + 1
+          | false -> at;
+        let (room, files) := room_options first;
+        match unit_dialect choice files with
+          | in_full -> exec_native room files
+          | in_s0   -> match files - at with
+            | 0 -> (
+              let one := program_unit (by_name in_s0) (only_file files);
+              let (_, image) := compiled one;
+              out (execute_image image (read_stdin 0))
+            )
+            | _ -> s0_unit files " is in S0, which has no native file mode."
+      )
   )
 
 let wants_full : dialect_choice -> u32 -> u32 :=
   | choice files -> match unit_dialect choice files with
-      | in_full -> 0
-      | in_s0   -> s0_unit files " is in S0, which has neither --native nor --host."
+    | in_full -> 0
+    | in_s0   -> s0_unit files " is in S0, which has no reference evaluator."
 
 let build_command : u32 -> u32 :=
   | at -> (

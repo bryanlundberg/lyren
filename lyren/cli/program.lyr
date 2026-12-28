@@ -1,5 +1,5 @@
 // lyr build [--memory MIB] FILE... [--out PROGRAM] makes a native program of a unit of
-// the full dialect, and lyr exec --native [--memory MIB] FILE... [-- ARGUMENT...] runs it.
+// the full dialect, and lyr run [--memory MIB] FILE... [-- ARGUMENT...] runs it.
 // Both take --stack KIB too, see cost.lyr.
 // next.lyr joins and checks the files. Accepted units in the direct Coda fragment
 // compile through next_coda, optimize and the host target (x64_linux on Linux,
@@ -106,11 +106,15 @@ let spare_sources : u32 -> bytes -> u32 -> u32 :=
 
 // The program takes the place of lyr and gives its own exit status. It gets the
 // environment, which it may pass on to the programs that it starts.
-let exec_native : u32 -> u32 :=
-  | first -> (
-    let (room, at)   := room_options first;
+let exec_native : native_room -> u32 -> u32 :=
+  | room at -> (
     let (path, _, _) := unit_files at |> native_program 0 room;
-    let row := append path (program_arguments (behind_files at + 1));
+    start_program path (behind_files at + 1)
+  )
+
+let start_program : u32 -> u32 -> u32 :=
+  | path first -> (
+    let row := append path (program_arguments first);
     let _   := host_command (buffer row);
     fail "Could not start the program."
   )
@@ -177,6 +181,7 @@ let native_program : u32 -> native_room -> bytes -> (u32, u32, product_state) :=
 // tool helper names.
 let program_input : u32 -> native_room -> [u32] :=
   | source (native_room (memory, stack)) -> (
+    let _      := require_tool "lyr-tools";
     let host   := record_byte (native_selector 0) 0;
     let linker := match host with
       | 77 -> call_tools 47 0 0 0
@@ -198,17 +203,46 @@ let program_input : u32 -> native_room -> [u32] :=
 
 let named_tools : [bytes] -> [u32] -> [u32] :=
   | names input -> match names with
-    | []             -> input
-    | [unit, ..rest] -> named_tools rest [tool unit, ..input]
+    | [] -> input
+    | [unit, ..rest] -> (
+      let _ := require_tool unit;
+      named_tools rest [tool unit, ..input]
+    )
+
+// A leftover identity alone cannot make a partial installation usable. Check
+// the adjacent file even on a cache hit. A missing tool cannot select the evaluator.
+let require_tool : bytes -> u32 :=
+  | unit -> (
+    let path := sibling_path (literal unit);
+    let fd   := host_open (0, 0, buffer path);
+    match fd with
+      | _ when fd < 2147483648 -> io_result (host_close fd)
+      | _                      -> missing_tool path
+  )
+
+// Reporting this error cannot itself depend on any packaged filter.
+let missing_tool : u32 -> u32 :=
+  | path -> (
+    let _ := log (cat (literal "lyr: Missing or unreadable packaged tool ") path (lf 0));
+    process_exit 1
+  )
+
+let runtime_file : bytes -> u32 :=
+  | unit -> (
+    let path := sibling_path (literal unit);
+    match optional path with
+      | 0 -> missing_tool path
+      | h -> h
+  )
 
 let program_runtime : u32 -> u32 :=
-  | _ -> file (sibling_path (literal "next_runtime"))
+  | _ -> runtime_file "next_runtime"
 
 let floats_runtime : u32 -> u32 :=
-  | _ -> file (sibling_path (literal "next_floats"))
+  | _ -> runtime_file "next_floats"
 
 let workers_runtime : u32 -> u32 :=
-  | _ -> file (sibling_path (literal "next_workers"))
+  | _ -> runtime_file "next_workers"
 
 // The runtime of the program that the generator wrote, whose first line says
 // whether it computes with floating numbers and whether it has other workers. The binder
@@ -459,7 +493,7 @@ let refused_row : u32 -> u32 :=
     let hint := match detail with
       | _ when is detail "unsupported entry" ->
         "\tDeclare main in the last file, as in let main := | () -> 0.\n"
-      | _ -> "\tRun it in the evaluator with lyr exec.\n";
+      | _ -> "\tRun it in the evaluator with lyr run --interpret.\n";
     cat (literal code) place (cat (literal " ") reason (literal hint))
   )
 

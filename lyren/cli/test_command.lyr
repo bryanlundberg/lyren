@@ -10,26 +10,6 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 
-let test_command : u32 -> u32 :=
-  | _ -> (
-    let words := alloc (argc 0 * 4);
-    let start := test_request (words, 0, from_machine, unlocked, plain_runs);
-    let test_request (targets, count, lanes, lock, runs) := read_request 2 start;
-    let _ := match count with
-      | 0 -> wants "a TARGET"
-      | _ -> lcov_fits runs;
-    let (source, planned) := scope_of targets count lock;
-    let common := shared_runs runs count lanes;
-    let mode   := test_mode (source, planned, common, files_dialect 2);
-    let plans  := plan_targets mode targets count;
-    let _      := match count with
-      | 1 -> run_target mode (load_word targets 0) (load_word plans 0)
-      | _ -> test_lanes mode targets plans count (lanes_of common lanes count);
-
-    // Only a passed test changes the cache.
-    commit planned
-  )
-
 let test_word := (
   | jobs_flag
   | frozen_flag
@@ -222,6 +202,39 @@ let widest : bytes -> u32 -> target_kind -> target_kind :=
 
 // What every target of a request shares: what scope_of returns, and how they run.
 let test_mode := new (u32, planning, run_choice, dialect_choice)
+
+let test_command : u32 -> u32 :=
+  | _ -> (
+    let words := alloc (argc 0 * 4);
+    let start := test_request (words, 0, from_machine, unlocked, plain_runs);
+    let test_request (targets, count, lanes, lock, runs) := read_request 2 start;
+    match count with
+      | 0 -> match runs with
+        | plain_runs -> (
+          let _ := lcov_fits runs;
+          project_tests lanes lock
+        )
+        | _          -> wants "a TARGET"
+      | _ -> (
+        let _ := lcov_fits runs;
+        let (source, planned) := scope_of targets count lock;
+        let mode := test_mode (source, planned, runs, files_dialect 2);
+        run_targets mode targets count lanes
+      )
+  )
+
+let run_targets : test_mode -> bytes -> u32 -> lane_choice -> u32 :=
+  | (test_mode (source, planned, runs, dialect)) targets count lanes -> (
+    let common := shared_runs runs count lanes;
+    let mode   := test_mode (source, planned, common, dialect);
+    let plans  := plan_targets mode targets count;
+    let _      := match count with
+      | 1 -> run_target mode (load_word targets 0) (load_word plans 0)
+      | _ -> test_lanes mode targets plans count (lanes_of common lanes count);
+
+    // Only a passed test changes the cache.
+    commit planned
+  )
 
 // Plan every target before one runs, so an unknown label stops all.
 let plan_targets : test_mode -> bytes -> u32 -> bytes :=

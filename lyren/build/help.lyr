@@ -88,7 +88,7 @@ let overview : u32 -> bytes :=
   | 1 -> "  new [NAME]      Choose a project or use --template app|minimal\n"
   | 2 -> "  init [NAME]     Add a project here without replacing files\n"
   | 3 -> "\nDevelop\n"
-  | 4 -> "  check FILE...   Check source without running it\n"
+  | 4 -> "  check [FILE...] Check workspace products or a source unit\n"
   | 5 -> "  check --dependent FILE\n"
   | 6 -> "                  Force dependent checking for source files\n"
   | 7 -> "  types FILE      Show checked identifier types and offsets\n"
@@ -103,8 +103,8 @@ let overview : u32 -> bytes :=
   | 16 -> "  reparse OLD NEW Show which declarations a change leaves alone\n"
   | 17 -> "  fuzz TARGET     Run a toolchain filter on drawn sources\n"
   | 18 -> "  lint [FILES]    Show style warnings with line and column\n"
-  | 19 -> "  test TARGET...  Run suites or workspace binaries in lanes\n"
-  | 20 -> "  exec FILE...    Run Lyren source\n"
+  | 19 -> "  test [TARGET...] Run declared tests or selected suites and binaries\n"
+  | 20 -> "  run [--bin NAME | FILE.lyr] [-- ARGUMENT...]\n                  Build and run a binary or source file\n  exec FILE...    Run source as with lyr run FILE...\n"
   | 21 -> "  profile FILE    Count the function entries of one run\n"
   | 22 -> "  cost FILE OTHER Say whether two sources make the same program\n"
   | 23 -> "  lsp             Serve editor requests over stdio\n"
@@ -113,9 +113,9 @@ let overview : u32 -> bytes :=
   | 26 -> "  toolchain ACTION Inspect local tools (show, list, verify)\n"
   | 27 -> "  pkg ACTION      List, lock or verify local packages "
   | 28 -> "(list, lock, verify)\n"
-  | 29 -> "  --frozen        Require lyr.lock on build, run, test or pkg\n"
+  | 29 -> "  --frozen        Require lyr.lock on build, task, test or pkg\n"
   | 30 -> "  tasks           List declared tasks\n"
-  | 31 -> "  run NAME        Show dependencies with --explain or run the task\n"
+  | 31 -> "  task NAME       Show dependencies with --explain or run the task\n"
   | 32 -> "  ci [NAME]       Run the task ci or NAME, first what is likely to fail\n"
   | 33 -> "  build [LABEL]   Build //package:target or every binary\n"
   | 34 -> "  build FILE...   Compile source to a program\n"
@@ -127,7 +127,7 @@ let overview : u32 -> bytes :=
   | 40 -> "      lyr --cache 64MiB COMMAND evicts old files from .work over 64 MiB\n"
   | 41 -> "      lyr COMMAND --dialect full|s0 FILE names the dialect of FILE, which its\n"
   | 42 -> "      package names otherwise with dialect in .config.lyr\n"
-  | 43 -> "\nTry   lyr run check --dry-run\n"
+  | 43 -> "\nTry   lyr task check --dry-run\n"
   | _  -> ""
 
 let usage : reader -> topic -> u32 :=
@@ -154,8 +154,8 @@ let field : bytes -> bytes -> u32 :=
 let lookup : bytes -> u32 -> topic :=
   | cmd n -> match n with
     | _ when is cmd n "check"   -> entry (
-      "check [--dependent|--dialect full|s0] FILE...",
-      "Check one unit of the full dialect, S0 with its imports or .config.lyr. ",
+      "check [[--dependent|--dialect full|s0] FILE...]",
+      "Check binaries and their dependencies, or a source unit or .config.lyr. ",
       "--dependent checks an unmarked fragment. The package of FILE names its dialect."
     )
     | _ when is cmd n "types"   -> brief
@@ -163,7 +163,7 @@ let lookup : bytes -> u32 -> topic :=
       "Print byte offset, identifier and checked type for each occurrence."
     | _ when is cmd n "exec"    -> entry (
       exec_syntax,
-      "Check and evaluate one unit. --native compiles it to a program. ",
+      "Compile and run a full unit natively. --interpret uses the evaluator and --host replays a recording. ",
       "An S0 FILE is compiled with its imports, and its main reads stdin."
     )
     | _ when is cmd n "profile" -> entry (
@@ -216,7 +216,7 @@ let lookup : bytes -> u32 -> topic :=
     )
     | _ when is cmd n "test"     -> entry (
       test_syntax,
-      "Run each suite FILE, dev LABEL or SCOPE/.x, several in up to N lanes at once. ",
+      "Run declared tests, or each suite FILE, dev LABEL or SCOPE/.x in up to N lanes. ",
       "Standalone suites use B0. LYREN_TEST_CASE=TEXT runs cases whose titles contain it. --profile counts function entries, --coverage shows the branches that no suite took, and --mutate the changes of the code that none noticed."
     )
     | _ when is cmd n "lsp"    -> brief
@@ -244,8 +244,13 @@ let lookup : bytes -> u32 -> topic :=
     | _ when is cmd n "tasks" -> brief
       "tasks"
       "List the tasks declared in .config.lyr."
-    | _ when is cmd n "run"   -> brief
-      "run [-r] NAME|MEMBER#NAME [--dry-run|--explain|--jobs N]"
+    | _ when is cmd n "run"   -> entry (
+      "run [--bin NAME | FILE.lyr] [-- ARGUMENT...]",
+      "Build and run a unique binary with dev, --release or --profile NAME. ",
+      "Files take the options of lyr exec, including --interpret for reference execution. run NAME and run -r NAME still select tasks."
+    )
+    | _ when is cmd n "task"  -> brief
+      "task [-r] NAME|MEMBER#NAME [--dry-run|--explain|--jobs N] [--frozen]"
       "Run up to N steps at once, or show them with --explain or as rows with --dry-run. -r takes every member's NAME."
     | _ when is cmd n "ci"    -> brief
       "ci [NAME] [--all] [--jobs N] | ci --learn LOG..."
@@ -275,15 +280,15 @@ let equal : bytes -> bytes -> u32 -> bool :=
     | _                              -> false
 
 let test_syntax : bytes := (
-  "test [--profile|--coverage [--lcov FILE]|--mutate] TARGET... [--jobs N] [--frozen] [--dialect full|s0]"
+  "test [--profile|--coverage [--lcov FILE]|--mutate] [TARGET...] [--jobs N] [--frozen] [--dialect full|s0]"
 )
 
 let exec_syntax : bytes := (
-  "exec [--dialect full|s0] [--native [--memory MIB] [--stack KIB]|--host RECORD] FILE... [-- ARGUMENT...]"
+  "exec [--dialect full|s0] [--interpret|--host RECORD|[--native] [--memory MIB] [--stack KIB]] FILE... [-- ARGUMENT...]"
 )
 
 let build_syntax : bytes := (
-  "build [(LABEL|--jobs N) [--profile NAME]|[[--memory MIB] [--stack KIB]|--world WIT] FILE... [--out PROGRAM]]"
+  "build [[LABEL|--jobs N] [--profile NAME|--release]|[[--memory MIB] [--stack KIB]|--world WIT] FILE... [--out PROGRAM]]"
 )
 
 let brief : bytes -> bytes -> topic :=

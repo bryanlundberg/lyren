@@ -211,13 +211,13 @@ test('worker bounds source, input and output', async () => {
   assert.match(stopped.error, /limit/)
 })
 
-// The transcript of the folder has what lyr exec prints. A program without all of its
+// The transcript of the folder has what lyr exec --interpret prints. A program without all of its
 // imports gets them first, as the button of the page adds them.
 const folder = path.resolve(__dirname, '../guide/examples/std')
 const read = name => fs.readFileSync(path.join(folder, name), 'utf8')
 
-test('programs of the full dialect print here what lyr exec prints', async () => {
-  const runs = [...read('transcript.txt').matchAll(/^\$ exec (\S+)\n([^]*?)^\[0\]$/gm)]
+test('programs of the full dialect print here what lyr exec --interpret prints', async () => {
+  const runs = [...read('transcript.txt').matchAll(/^\$ exec --interpret (\S+)\n([^]*?)^\[0\]$/gm)]
   assert.ok(30 < runs.length)
   for (const [, name, printed] of runs) {
     let source = read(name)

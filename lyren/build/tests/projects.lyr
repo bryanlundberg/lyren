@@ -11,6 +11,7 @@ let main : u32 -> u32 :=
     let driver := under (arg 1) "lyr";
     let work   := arg 2;
     let _      := option_cases driver work;
+    let _      := missing_native_tools driver work;
     let _      := prompt_cases driver work;
     let _      := refused_answers driver work;
     out (literal "Project creation checks passed.\n")
@@ -28,6 +29,7 @@ let option_cases : u32 -> u32 -> u32 :=
     let app     := lyr_session driver project 0 "\ttest\t//app:main";
 
     let _     := lyr_result app 0 "Hello, first-app!\n";
+    let _     := project_defaults driver project;
     let small := under dir "small";
     let _ := project_created driver dir "\tnew\tsmall\t--template\tminimal" small "";
     let _ := checked_minimal driver small;
@@ -192,7 +194,7 @@ let prompt_cases : u32 -> u32 -> u32 :=
     let _         := ensure (status = 0) "lyr new refused the answers.\n";
     let _         := ensure (same made (append project (lf 0))) "Wrong project path.\n";
     let questions := literal "Project name: Template (app, minimal or s0) [app]: ";
-    let prompts   := append questions (literal "Next: cd demo && lyr run check\n");
+    let prompts   := append questions (literal "Next: cd demo && lyr run\n");
     let _         := ensure (same err prompts) "Wrong prompts.\n";
     let asked     := file (under project ".config.lyr");
     let options   := "\tnew\tdemo\t--template\tminimal";
@@ -250,3 +252,64 @@ let long_answer : bytes -> u32 -> bytes :=
       let _ := put (b, i, 100);
       long_answer b (i + 1)
     )
+
+// These tests use an app with a real import. The check reads the dependency,
+// the build and run share the artifact, and no task can shadow a binary.
+let project_defaults : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let _       := lyr_result (lyr_session driver dir 0 "\tcheck") 0 "";
+    let _       := lyr_result (lyr_session driver dir 0 "\ttest")  0 greeted;
+    let _       := lyr_result (lyr_session driver dir 0 "\ttest\t--jobs\t1") 0 greeted;
+    let run     := lyr_session driver dir 0 "\trun";
+    let _       := shows (lyr_result run 0 "Hello, first-app!\n") "Reused";
+    let named   := lyr_session driver dir 0 "\trun\t--bin\tmain";
+    let _       := lyr_result named 0 "Hello, first-app!\n";
+    let _       := lyr_result (lyr_session driver dir 0 "\ttask\ttest") 0 greeted;
+    let release := lyr_session driver dir 0 "\trun\t--release";
+    let _ := shows (lyr_result release 0 "Hello, first-app!\n") ".work/release/app/main";
+    let original := file (under dir "app/greeting.lyr");
+    let _ := save (under dir "app/greeting.lyr") (literal "let broken := unknown\n");
+    let _ := lyr_result (lyr_session driver dir 0 "\tcheck") 1 "";
+    let _ := lyr_result (lyr_session driver dir 0 "\trun")   1 "";
+    let _ := save (under dir "app/greeting.lyr") original;
+    multiple_binaries driver dir
+  )
+
+// A second binary takes a task's name. The source paths do not follow
+// the names. cat reads a file relative to the caller and reports failures.
+let multiple_binaries : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let app     := under dir "app";
+    let header  := literal "let env.std.build.(binary, package)\n\n";
+    let first   := literal "let {pub} app := package (targets := [\n";
+    let cat_bin := literal "  binary (name := \"test\", source := \"read.lyr\"),\n";
+    let args := literal "  binary (name := \"args\", source := \"words.lyr\"),\n])\n";
+    let _    := save (under app ".config.lyr") (append header (cat first cat_bin args));
+    let _    := save (under app "read.lyr") (file (literal "tests/next/host/cat.lyr"));
+    let source := file (literal "tests/next/host/arguments.lyr");
+    let _      := save (under app "words.lyr") source;
+    let _ := shows (lyr_result (lyr_session driver dir 0 "\trun") 1 "") "--bin NAME";
+    let absent := lyr_session driver dir 0 "\trun\t--bin\tunknown";
+    let _      := shows (lyr_result absent 1 "") "No binary is named unknown";
+    let mixed  := lyr_session driver dir 0 "\trun\t--bin\targs\tapp/read.lyr";
+    let _      := shows (lyr_result mixed 1 "") "Unexpected argument";
+    let _      := save (under app "marker") (literal "here\n");
+    let read   := lyr_session driver app 0 "\trun\t--bin\ttest\t--\tmarker\tmissing";
+    let _      := shows (lyr_result read 1 "here\n") "cat: missing";
+    let words  := "\trun\t--bin\targs\t--\ttwo words\t\t--bin\t--";
+    let want   := "4 arguments\n<two words>\n<>\n<--bin>\n<-->\nvalue ()\n";
+    let _      := lyr_result (lyr_session driver dir 0 words) 0 want;
+    let _      := lyr_result (lyr_session driver dir 0 "\trun\ttest") 0 greeted;
+    lyr_result (lyr_session driver dir 0 "\ttask\ttest") 0 greeted
+  )
+
+// An incomplete installation must not substitute a reference run for a build.
+let missing_native_tools : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let dir := fresh_dir work "missing tools";
+    let exe := under dir "lyr";
+    let _   := system_call "cp\t" (cat driver (literal "\t") exe);
+    let _   := save (under dir "tiny.lyr") (literal "let main := | () -> 7\n");
+    let cmd := "\trun\t--dialect\tfull\ttiny.lyr";
+    shows (lyr_result (lyr_session exe dir 0 cmd) 1 "") "Missing or unreadable"
+  )

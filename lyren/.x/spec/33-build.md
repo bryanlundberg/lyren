@@ -113,6 +113,38 @@ default entry point is `lyr build` from the root. No shell orchestration,
 Rust, libc, external compiler or installed package manager is required on
 the freestanding bootstrap target.
 
+## Project commands
+
+The driver reads the package graph around the caller. A new full-dialect
+application has native `dev` and `release` profiles. Existing workspaces keep
+their declared backends. Selecting `--release` means `--profile release`.
+
+- `lyr check` checks binary roots with their dependencies, or library roots
+  when the graph has no binaries. It runs no tasks and publishes no executable.
+- `lyr build` builds all binaries under `dev` unless a profile is selected.
+- `lyr test` runs declared suite labels and targets of test actions once each.
+  Test files are relative to the workspace root. A task name alone does not
+  make an action a test. No tests is a successful empty run.
+- `lyr run [--bin NAME | FILE.lyr] [-- args]` selects a binary of the
+  enclosing member, or of the workspace outside a member. Require exactly
+  one match, including with an explicit name. Build it as for its label and
+  selected profile, which must produce a native host program. Start it in
+  the caller's working directory with the arguments after the separator.
+  Preserve standard streams and exit status. Build messages go to stderr.
+- A file selects a source unit. `lyr exec FILE.lyr` has the same semantics.
+  In the full dialect compile ahead of time, including with the optional
+  `--native` spelling. A native failure stops the command. Only explicit
+  `--interpret` selects reference evaluation, and `--host RECORD` selects
+  recorded replay. Neither takes program arguments. The dialect option
+  precedes the mode, and native memory and stack options precede the files.
+  S0 still takes one source, reads stdin and runs its compiled image.
+- `lyr task NAME` and `lyr task -r NAME` select tasks. Keep `lyr run NAME`
+  and `lyr run -r NAME` as aliases for tasks. A binary of the same name
+  never changes the meaning of a task invocation.
+
+See the [project tests](../../build/tests/projects.lyr) and
+[file transcript](../../../tests/next/host/transcript.txt).
+
 ## Test protocol
 
 Each JSON line starts from a fresh copy of the package example with valid

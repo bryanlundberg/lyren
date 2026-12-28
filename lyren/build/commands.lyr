@@ -199,7 +199,8 @@ let workspace : u32 -> u32 -> u32 -> u32 :=
       | _ when matches cmd "build" -> (
         let mode := match flag with
           | 0 -> literal "dev"
-          | _ -> profile_name (offset + 1);
+          | _ when matches flag "--release" -> literal "release"
+          | _                               -> profile_name (offset + 1);
         match target with
           | 0 -> build_all inputs source mode (lanes_option 2)
           | _ -> (
@@ -244,6 +245,7 @@ let known_flag : u32 -> u32 -> u32 :=
       | _                      -> unexpected flag
     | _ when matches cmd "build" -> match flag with
       | _ when matches flag "--profile" -> 0
+      | _ when matches flag "--release" -> 0
       | _                               -> unexpected flag
     | _                          -> unexpected flag
 
@@ -337,7 +339,7 @@ let lanes_option : u32 -> lane_choice :=
     | _ when matches (option i) "--jobs" -> lanes_given (lane_count (option (i + 1)))
     | _                                  -> from_machine
 
-// Without a label, build every binary of the graph. Each one uses the plan
+// Profile 0 checks the binaries without producing artifacts. A build uses the plan
 // slot, key and product of its own label, so a labeled request for the same
 // target reuses them. Hashing them all can take more fuel than one process has,
 // so each target gets a process, several at a time in lanes (lanes.lyr). Plans
@@ -354,7 +356,7 @@ let build_all : planning -> u32 -> u32 -> lane_choice -> u32 :=
     let requests := alloc (count * 4);
     let _        := request_binaries (b, targets, requests) profile 0 0 0;
     let ahead    := plans_ahead inputs requests;
-    let plans    := binary_plans inputs requests ahead 0;
+    let plans    := binary_plans inputs requests ahead profile 0;
     match count with
       | 0 -> 0
       | _ -> (
@@ -367,7 +369,10 @@ let build_all : planning -> u32 -> u32 -> lane_choice -> u32 :=
             let at     := built * result_size;
             let target := load_word targets (built * 4);
             let text   := load_word results (at + 4);
-            failed_target "Stopped while building " target text (load_word results at)
+            let reason := match profile with
+              | 0 -> "Stopped while checking "
+              | _ -> "Stopped while building ";
+            failed_target reason target text (load_word results at)
           )
       )
   )
@@ -388,23 +393,34 @@ let request_binaries : (bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 -> u32 
       | _ when column_is b i "package" ->
         request_binaries rest profile (end + 1) (column b (stop b i + 1)) n
       | _ when column_is b i "binary"  -> (
-        let id     := append (literal ":") (column b (stop b i + 1));
-        let target := cat (literal "//") owner id;
-        let _      := store_word targets (n * 4) target;
-        let _      := store_word requests (n * 4) (plan_request target profile);
+        let id      := append (literal ":") (column b (stop b i + 1));
+        let target  := cat (literal "//") owner id;
+        let _       := store_word targets (n * 4) target;
+        let request := match profile with
+          | 0 -> check_request target
+          | _ -> plan_request target profile;
+        let _ := store_word requests (n * 4) request;
         request_binaries rest profile (end + 1) owner (n + 1)
       )
       | _ -> request_binaries rest profile (end + 1) owner n
   )
 
-let binary_plans : planning -> bytes -> bytes -> u32 -> bytes :=
-  | inputs requests plans i -> match size requests - i with
+let binary_plans : planning -> bytes -> bytes -> u32 -> u32 -> bytes :=
+  | inputs requests plans profile i -> match size requests - i with
       | 0 -> plans
       | _ -> (
         let request := load_word requests i;
-        let plan    := target_plan inputs to_build request (load_word plans i);
-        let _       := store_word plans i plan;
-        binary_plans inputs requests plans (i + 4)
+        let ahead   := load_word plans    i;
+        let plan    := match profile with
+          | 0 -> (
+            let rows := match ahead with
+              | 0 -> plan_alone inputs request
+              | _ -> ahead;
+            append (literal "B\n") rows
+          )
+          | _ -> target_plan inputs to_build request ahead;
+        let _ := store_word plans i plan;
+        binary_plans inputs requests plans profile (i + 4)
       )
 
 // A failed build or step has written its reason. A trap says at most that the

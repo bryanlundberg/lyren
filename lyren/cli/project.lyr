@@ -1,0 +1,214 @@
+// Project commands use the same evaluated graph, labels and plans as a named build.
+// Only run narrows a workspace to the member around the caller.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get)
+
+let project_run : u32 -> u32 -> u32 -> u32 :=
+  | at binary profile -> (
+    let word := option at;
+    match word with
+      | 0 -> run_binary binary profile at
+      | _ when matches word "--"    -> run_binary binary profile (at + 1)
+      | _ when matches word "--bin" -> match binary with
+        | 0 -> (
+          let id := option (at + 1);
+          let _  := match length id with
+            | 0 -> wants "a NAME after --bin"
+            | _ when flag_word id -> wants "a NAME after --bin"
+            | _                   -> 0;
+          project_run (at + 2) id profile
+        )
+        | _ -> unexpected word
+      | _ when 0 < profile -> unexpected word
+      | _ when matches word "--release" ->
+        project_run (at + 1) binary (literal "release")
+      | _ when matches word "--profile" ->
+        project_run (at + 2) binary (profile_name (at + 1))
+      | _                               -> unexpected word
+  )
+
+// The path relative to the root ends in a slash so place_below includes the
+// directory itself. Outside any member a name must be unique across the workspace.
+let run_binary : u32 -> u32 -> u32 -> u32 :=
+  | binary requested first -> (
+    let (source, inputs) := open_workspace 0;
+    let planning (dir := dir, graph := graph, ..) := inputs;
+    let here  := append (current_path 0) (literal "/");
+    let below := slice here (length dir + 1) (length here);
+    let b     := buffer graph;
+    let (member, _) := place_below b (buffer below);
+    let target  := select_binary b member binary 0 0 0;
+    let profile := match requested with
+      | 0 -> literal "dev"
+      | _ -> requested;
+    let plan := target_plan inputs to_build (plan_request target profile) 0;
+    let _    := ensure (is_native (record_byte plan 0))
+      "Running a binary requires a native host profile. Select one with --profile NAME.";
+    let _ := build inputs source plan target profile;
+    let _ := commit inputs;
+    start_program (artifact (dir, target, profile, 0)) first
+  )
+
+let select_binary : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b member binary i owner found -> match get (b, i) with
+    | 0 -> match found with
+      | 0 -> match binary with
+        | 0 -> fail "No binary to run. Declare a binary or use lyr run FILE.lyr."
+        | _ -> fatal 0 0 (cat (literal "No binary is named ") binary (literal "."))
+      | _ -> found
+    | _ -> (
+      let next := line_end b i + 1;
+      let id   := stop b i + 1;
+      match i with
+        | _ when column_is b i "package" -> (
+          let package_id := column b id;
+          let active     := match member with
+            | 0 -> package_id
+            | _ when same member package_id -> package_id
+            | _                             -> 0;
+          select_binary b member binary next active found
+        )
+        | _ when column_is b i "binary"  -> (
+          let selected := match owner with
+            | 0 -> found
+            | _ -> consider_binary owner (column b id) binary found;
+          select_binary b member binary next owner selected
+        )
+        | _ -> select_binary b member binary next owner found
+    )
+
+let consider_binary : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | owner id binary found -> match binary with
+    | 0 -> unique_binary owner id found
+    | _ when same id binary -> unique_binary owner id found
+    | _                     -> found
+
+let unique_binary : u32 -> u32 -> u32 -> u32 :=
+  | owner id found -> (
+    let target := cat (literal "//") owner (append (literal ":") id);
+    match found with
+      | 0 -> target
+      | _ -> (
+        let both := cat found (literal " and ") target;
+        let hint := literal ". Use --bin NAME or run from the package directory.";
+        fatal 0 0 (cat (literal "Multiple binaries match: ") both hint)
+      )
+  )
+
+// Check the same binary roots as build. S0 libraries can be fragments whose
+// preceding declarations come from their consumer. In a library-only graph the
+// libraries themselves are the roots.
+let project_check : u32 -> u32 :=
+  | _ -> (
+    let (_, inputs) := open_workspace 0;
+    let planning (graph := graph, ..) := inputs;
+    let b := buffer graph;
+    let _ := match binaries b 0 0 with
+      | 0 -> check_libraries inputs b 0 0
+      | _ -> build_all inputs 0 0 (lanes_given 1);
+    commit inputs
+  )
+
+let check_libraries : planning -> bytes -> u32 -> u32 -> u32 :=
+  | inputs b i owner -> match get (b, i) with
+    | 0 -> 0
+    | _ -> (
+      let next := line_end b i + 1;
+      match i with
+        | _ when column_is b i "package" -> check_libraries inputs b next i
+        | _ when column_is b i "library" -> (
+          let target := row_label b owner i;
+          let rows   := plan_alone inputs (check_request target);
+          let _      := check_product inputs target (append (literal "L\n") rows);
+          check_libraries inputs b next owner
+        )
+        | _                              -> check_libraries inputs b next owner
+    )
+
+// The planner returns the source rows and the interface marker for a rich
+// request with no profile. Checking needs no host backend or product slot.
+let check_request : u32 -> u32 :=
+  | target -> append (literal "!") target
+
+let check_product : planning -> u32 -> u32 -> u32 :=
+  | inputs target plan -> (
+    let path := source_root inputs plan;
+    match dialect_there path with
+      | in_s0   -> check_linked inputs target plan
+      | in_full -> (
+        let named := alloc 4;
+        let _     := store_word named 0 path;
+        let files := unit_from named 0;
+        let _     := accepted_unit files (joined_source files) for_verdict;
+        0
+      )
+  )
+
+// S0 declarations can use the preceding libraries of their plan. Ask the same
+// interface linker as build, and stop before publishing or executing any image.
+let check_linked : planning -> u32 -> u32 -> u32 :=
+  | inputs target plan -> (
+    let planning (dir := dir, ..) := inputs;
+    let b    := buffer plan;
+    let mode := get (b, 0);
+    let (selector, linker, _) := unit_tools plan b mode plain_unit;
+    let (data, _, _) := sources b 2 inputs selector for_s0_unit;
+    let linked := match linker with
+      | 0 -> data
+      | _ -> link_units linker data dir b 3;
+    let text := workspace_source (executable_filter mode plain_unit) target linked;
+    let _    := compile mode text target;
+    0
+  )
+
+// Suites have labels. A workspace may also declare tests by file, as lyr new
+// does. Collect test actions only, never arbitrary commands or prerequisites.
+let project_tests : lane_choice -> lock_choice -> u32 :=
+  | lanes lock -> (
+    let (source, inputs) := open_workspace 0;
+    let planning (dir := dir, graph := graph, ..) := inputs;
+    let _ := match lock with
+      | unlocked -> 0
+      | locked   -> verify_packages dir graph;
+    // Each suite or test row takes more than four bytes.
+    let targets := alloc (length graph + length source);
+    let suites  := suite_labels (buffer graph) targets 0 0 0;
+    let count   := test_actions dir (buffer source) targets 0 suites;
+    let mode    := test_mode (source, inputs, plain_runs, files_dialect 2);
+    match count with
+      | 0 -> commit inputs
+      | _ -> run_targets mode targets count lanes
+  )
+
+let suite_labels : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b targets i owner count -> match get (b, i) with
+    | 0 -> count
+    | _ -> (
+      let next := line_end b i + 1;
+      match i with
+        | _ when column_is b i "package" -> suite_labels b targets next i count
+        | _ when column_is b i "suite"   -> (
+          let n := add_target targets count (row_label b owner i) 0;
+          suite_labels b targets next owner n
+        )
+        | _                              -> suite_labels b targets next owner count
+    )
+
+let test_actions : u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | dir b targets i count -> match get (b, i) with
+    | 0 -> count
+    | _ -> (
+      let n := match i with
+        | _ when column_is b i "task" -> match third_column b i with
+          | verb when column_is b verb "test" -> (
+            let word   := column b (stop b verb + 1);
+            let target := match label word with
+              | true  -> word
+              | false -> join dir word;
+            add_target targets count target 0
+          )
+          | _                                 -> count
+        | _                           -> count;
+      test_actions dir b targets (line_end b i + 1) n
+    )

@@ -81,7 +81,7 @@ stdenvNoCC.mkDerivation {
     (
       cd "$TMPDIR/example"
       printf 'the frame has 300 bytes\nthe packet is too short\nvalue ()\n' > expected
-      "$out/bin/lyr" exec --dialect full frames.lyr > interpreted
+      "$out/bin/lyr" exec --dialect full --interpret frames.lyr > interpreted
       cmp expected interpreted
       echo 'let x := 5' > unit.lyr
       "$out/bin/lyr" check --dialect s0 unit.lyr
