@@ -234,12 +234,13 @@ overload sets. The [other rules](rules.md) hold inside them.
   then fit it, so `let chosen : meters -> u32 := describe` takes the meters clause. In
   `apply pick x` with `apply : (a -> b) -> a -> b`, the last argument can tell `a`
   before the name `pick` has to choose. Checking `x` first supplies the head of the
-  first input of `pick` through the same `a`. An expected `b` alone cannot supply it.
-  The order of evaluation stays the same. As for a clause value, a call with locals on
+  first input of `pick` through the same `a`. An expected `b` alone cannot supply it, so
+  `apply pick 7` is ambiguous at `pick`, see [a blocked
+  choice](awaited.md#a-blocked-choice). The order of evaluation stays the same. As for a clause value, a call with locals on
   both sides cannot change the order of checking their uses this way. A known domain
   that no candidate takes, and a known type that is no function, leave no candidate: a
-  type error. An unknown domain, or an unknown in place of the function, as the argument
-  of `some` is, blocks the choice: unsupported. So is a clause that binds `{e : effect}`
+  type error. Any other unknown domain, or an unknown in place of the function, as the
+  argument of `some` is, blocks the choice: unsupported. So is a clause that binds `{e : effect}`
   alone, here or after `with`, since it has no input to split at.
 - **Groups.** A clause may have a guard, checked as in a match arm before its body. A
   guard covers nothing, so chapter 42 checks the group of each head apart: a later

@@ -5,7 +5,8 @@
 // The source has to write that type, so the unit is unsupported. A message that only
 // says so leaves the reader to find the type. So the check goes on with an unknown one,
 // and what the uses of the name ask of it goes into the reason. Every later verdict,
-// and otherwise the end of the declaration, refuses the input, see refuse_untold. So
+// and otherwise the end of the declaration, refuses the input, see refuse_untold, or an
+// overload set that its type would have to choose from, see choice_blocked. So
 // nothing that a suggestion below makes up can get a unit accepted.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -286,7 +287,42 @@ let elaborate_whole : bytes -> bytes -> u32 -> u32 :=
     let _ := elaborate_nested b e root;
     match load_word e untold_at with
       | 0 -> verdict e
-      | _ -> refuse_untold e reason_untold
+      | _ when choice_blocked e -> refuse_choice e
+      | _                       -> refuse_untold e reason_untold
+  )
+
+// In apply (| n -> pick n) 7 the input n has the type of the numeral, and an overload
+// set of which two candidates take a number waits for it. A later use may tell it, as
+// n + u8 1 would. So the check goes on as if pick n gave anything.
+let awaits_choice : bytes -> u32 -> u32 -> bool :=
+  | e found count -> match 1 < count with
+    | false -> false
+    | true  -> match is_open e found with
+      | true  -> waits_open e found
+      | false -> false
+
+// The place of the first such set, plus two, says what left the type open. A use that
+// leaves_open finds writes a one instead, since it might tell the type in full Lyren.
+let await_choice : bytes -> u32 -> u32 :=
+  | e at -> (
+    let _ := match load_word e untold_open with
+      | 0 -> store_word e untold_open (at + 2)
+      | _ -> 0;
+    fresh_meta e at
+  )
+
+// The whole unit was read without another verdict, and the input still has the type of
+// a numeral alone. So nothing chooses, which chapter 42 calls ambiguous.
+let choice_blocked : bytes -> bool :=
+  | e -> match 1 < load_word e untold_open with
+    | true  -> is_open e (resolve e (load_word e untold_type))
+    | false -> false
+
+let refuse_choice : bytes -> u32 :=
+  | e -> (
+    let _ := store_word e untold_at 0;
+    let _ := store_word e elaborate_checks (load_word e untold_checks);
+    reject_rule e rule_ambiguous (load_word e untold_open - 2)
   )
 
 // Whether this is an unknown type while an input waits for one.

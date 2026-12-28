@@ -115,18 +115,84 @@ let overload_asks : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e ty name letter -> match true with
     | _ when opposite (type_kind e ty = type_arrow)          -> false
     | _ when opposite (resolve e (type_first e ty) = letter) -> false
-    | _ -> (
-      let local := find_local b e name;
-      let found := match local with
-        | 0 -> (
-          let declared := find_declaration b e name;
-          match declared with
-            | 0 -> 0
-            | _ -> check_declaration b e (declared - 1)
-        )
-        | _ -> binding_type e (local - 1);
-      type_kind e (resolve e found) = type_candidate
-    )
+    | _                                                      -> 0 < named_set b e name
+
+// The candidates of the overload set that a name stands for, or zero.
+let named_set : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> (
+    let local := find_local b e name;
+    let found := match local with
+      | 0 -> (
+        let declared := find_declaration b e name;
+        match declared with
+          | 0 -> 0
+          | _ -> check_declaration b e (declared - 1)
+      )
+      | _ -> binding_type e (local - 1);
+    let list := resolve e found;
+    match type_kind e list = type_candidate with
+      | true  -> list
+      | false -> 0
+  )
+
+// In apply pick 7 the 7 is all that the call says of the input of pick, and two
+// candidates take a number. Chapter 42 lets neither its range nor what the call gives
+// choose, so the set is ambiguous there. This holds only once nothing is left to tell
+// the type of the numeral, as u8 3 does in two pick (u8 3) 7 for two : (a -> b) -> a ->
+// a -> b, whose last argument was checked first. Any other blocked choice stays with
+// select_by_domain. stop is the argument that was checked first, or zero.
+let blocks_choice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e head f argument stop -> (
+    let wanted := resolve e (type_first e f);
+    let name   := unwrapped b argument;
+    let open   := match type_kind e wanted = type_arrow with
+      | true  -> resolve e (type_first e wanted)
+      | false -> 0;
+    match true with
+      | _ when open = 0 -> false
+      | _ when opposite (is_open e open)               -> false
+      | _ when opposite (node_kind b name = tree_name) -> false
+      | _ when is_arrow e (type_second e wanted)       -> false
+      | _ when open_asks e open asks_sharing           -> false
+      | _ when opposite (written_before b e open head argument stop) -> false
+      | _ when told_later b e (type_second e f) (next_sibling b argument) stop open ->
+        false
+      | _ -> (
+        let (_, count) := numeric_candidates e (named_set b e name) 0 0;
+        match 1 < count with
+          | true  -> reject_rule e rule_ambiguous (node_start b name) = 0
+          | false -> false
+      )
+  )
+
+// Whether the numeral of an open type stands in an argument of this call that has been
+// checked, so that nothing outside of the call shares the type.
+let written_before : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e open head argument stop -> (
+    let at    := node_start b (type_effects e open);
+    let start := node_start b head;
+    let ahead := match stop with
+      | 0 -> false
+      | _ -> at - node_start b stop < node_end b stop - node_start b stop;
+    match ahead with
+      | true  -> true
+      | false -> at - start < node_start b argument - start
+  )
+
+// Whether an argument from this one on or the result has a type that the open one is a
+// part of. Another bare numeral tells no more than the first one.
+let told_later : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f argument stop open -> (
+    let t := resolve e f;
+    match true with
+      | _ when argument = 0            -> holds e t open
+      | _ when opposite (is_arrow e t) -> true
+      | _ when argument = stop         -> holds e (type_second e t) open
+      | _ when numeral_node b (unwrapped b argument) ->
+        told_later b e (type_second e t) (next_sibling b argument) stop open
+      | _ when holds e (type_first e t) open -> true
+      | _ -> told_later b e (type_second e t) (next_sibling b argument) stop open
+  )
 
 // Whether an input of a clause has the letter as its type and does not write one. The
 // parts of a product that takes it apart write theirs or not.

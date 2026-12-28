@@ -76,6 +76,25 @@ A function that calls itself has no type before its first such call, see
 [declarations](declarations.md). While an input waits, the call takes one without any
 known part instead, and the end of the declaration compares the two.
 
+## A blocked choice
+
+`apply pick 7`, where two clauses of `pick` take a number, is `rejected ambiguous` at
+`pick`, as [chapter 42](../.x/spec/42-inference.md#inference-across-an-application) asks:
+neither the range of a numeral nor the result chooses. The checker needs a proof that
+nothing else could tell the type of the numeral. Without one the choice is unsupported.
+
+- [callbacks.lyr](callbacks.lyr) proves it for a set that is an argument. The numeral
+  stands in an argument of the same call, the function takes one input, and neither the
+  result nor an argument that was not checked yet has the type of the numeral. So
+  `first_of pick (u8 3) 7` is unsupported so far, since its last argument is checked
+  first, while `first_of pick 7 (u8 3)` is accepted.
+- In `apply (| n -> pick n) 7` the input `n` waits with the type of the numeral. The check
+  goes on as if `pick n` gave anything. If the unit ends without another verdict and `n`
+  is still no more than a numeral, the choice is ambiguous. A use such as `n + u8 1`
+  tells the type, and then the input is `unsupported binder` as before.
+
+[INF.APP.018, 023 and 034–044](../.x/tests/inference/application/numerals.lyr) show both.
+
 ## What the reason tells
 
 The [reason](README.md#reasons) has one of these words, the type of the input and, where
