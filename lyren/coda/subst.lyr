@@ -64,8 +64,8 @@ let coda_next_explicit : bytes -> u32 -> u32 :=
 
 let coda_count_explicit : bytes -> u32 -> u32 :=
   | b node -> match coda_explicit_from b node with
-    | 0 -> 0
-    | _ -> 1 + coda_count_explicit b (next_sibling b (coda_explicit_from b node))
+    | 0   -> 0
+    | cur -> 1 + coda_count_explicit b (next_sibling b cur)
 
 let cl_count_siblings : bytes -> u32 -> u32 :=
   | b node -> match node with
@@ -335,16 +335,34 @@ let coda_subst_find_e : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Whether `ty` contains any unbound type/index/effect parameter or open meta.
 let coda_type_has_open : bytes -> u32 -> bool :=
   | e ty -> (
-    let t := resolve e ty;
+    let t    := resolve e ty;
+    let kind := type_kind e t;
     match true with
-      | _ when t = 0 -> false
-      | _ when opposite (descend_by e 4 0) -> true
-      | _ -> (
-        let open := coda_type_open_in e t;
-        let _    := ascend_by e 4 0;
-        open
-      )
+      | _ when t = 0              -> false
+      | _ when elaborate_failed e -> true
+      | _ when opposite (load_word e 40 < elaborate_depth_limit) ->
+        coda_type_has_open_deep e t
+      | _ when kind < 6      -> false
+      | _ when kind - 18 < 9 -> false
+      | _ when kind - 37 < 5 -> false
+      | _ when kind = 45     -> false
+      | _ when kind = 51     -> false
+      | _ when kind = 11     -> true
+      | _ when kind = 42     -> true
+      | _ when kind = 48     -> true
+      | _ when kind = 57     -> true
+      | _ when kind = 36     -> opposite (closed_index (index_of e t))
+      | _                    -> coda_type_has_open_deep e t
   )
+
+let coda_type_has_open_deep : bytes -> u32 -> bool :=
+  | e t -> match descend_by e 4 0 with
+    | false -> true
+    | true  -> (
+      let open := coda_type_open_in e t;
+      let _    := ascend_by e 4 0;
+      open
+    )
 
 let coda_type_open_in : bytes -> u32 -> bool :=
   | e t -> (
@@ -363,22 +381,27 @@ let coda_type_open_in : bytes -> u32 -> bool :=
   )
 
 let coda_type_open_parts : bytes -> u32 -> u32 -> bool :=
-  | e t kind -> match true with
-    | _ when 0 < type_first e t -> match coda_type_has_open e (type_first e t) with
+  | e t kind -> match type_first e t with
+    | 0     -> coda_type_open_rest e t kind
+    | first -> match coda_type_has_open e first with
       | true  -> true
       | false -> coda_type_open_rest e t kind
-    | _                         -> coda_type_open_rest e t kind
 
 let coda_type_open_rest : bytes -> u32 -> u32 -> bool :=
   | e t kind -> (
-    let eff_open := match latent_effects e t with
+    let eff_word := match kind = 10 with
+      | true  -> type_effects e t
+      | false -> match kind = 14 with
+        | true  -> type_effects e t
+        | false -> 0;
+    let eff_open := match eff_word with
       | 0 -> false
-      | _ -> coda_eff_has_open e (type_effects e t);
+      | _ -> coda_eff_has_open e eff_word;
     match true with
       | _ when eff_open -> true
-      | _ when holds_second kind -> match 0 < type_second e t with
-        | true  -> coda_type_has_open e (type_second e t)
-        | false -> false
+      | _ when holds_second kind -> match type_second e t with
+        | 0      -> false
+        | second -> coda_type_has_open e second
       | _                        -> false
   )
 
@@ -402,7 +425,13 @@ let coda_eff_names_open : bytes -> u32 -> bool :=
 // Whether a type has 1024 nodes or more. A call of a generic function can triple a type,
 // so a walk over the whole of such a type could take forever.
 let coda_type_too_large : bytes -> u32 -> bool :=
-  | e ty -> coda_type_size e ty = 1024
+  | e ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0 -> false
+      | _ when opposite (holds_part (type_kind e t)) -> false
+      | _                                            -> coda_type_size e t = 1024
+  )
 
 // How many nodes a type has, or 1024 for a larger one.
 let coda_type_size : bytes -> u32 -> u32 :=
@@ -607,8 +636,10 @@ let coda_param_sort : bytes -> u32 -> u32 :=
 let coda_explicit_from : bytes -> u32 -> u32 :=
   | b node -> match node with
     | 0 -> 0
-    | _ when braced b node -> coda_explicit_from b (next_sibling b node)
-    | _                    -> node
+    | _ when node_kind b node = tree_group -> match node_detail b node = 123 with
+      | true  -> coda_explicit_from b (next_sibling b node)
+      | false -> node
+    | _                                    -> node
 
 let inst_tmp_find_t : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | f fr param i n -> match i < n with

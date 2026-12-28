@@ -245,3 +245,53 @@ byte on all workloads (`havlak` `E` stays 1,844 bytes with one-pass type offsets
 `C`, `W`, `P`, and `next_coda` outputs match byte for byte). Across all 12,797 tracked
 `.lyr` files that parse, `M` headers and downstream `lsp_settle` `C`, `W`, and `P` outputs
 matched across all 38,391 paired runs with 0 differences.
+
+## Fast paths in `next_coda` · 2026-12-28
+
+Hot walks in `next_coda` (`lyren/coda/`) repeated type queries, argument scans, and
+declaration checks on unchanged leaf types and declarations:
+
+- [ref_plan.lyr](../../lyren/coda/ref_plan.lyr), [types.lyr](../../lyren/coda/types.lyr),
+  and [refs.lyr](../../lyren/coda/refs.lyr) skip `coda_subst_resolved` when substitution
+  is inactive, skip `coda_type_too_large` and `p2_scan_type` on non-composite leaf kinds
+  (`p2_leaf_kind`), bind `fields_of` once in `p2_scan_nominal` and `p2_in_frame`, and
+  compute `p2_plain_input` from one `type_kind` load.
+- [instances.lyr](../../lyren/coda/instances.lyr),
+  [program.lyr](../../lyren/coda/program.lyr), and
+  [inst_match.lyr](../../lyren/coda/inst_match.lyr) cache `inst_decl_is_poly` and
+  `inst_decl_takes_fail_arrow` per declaration in spare bits 1–4 of the existing
+  `inst_decl_q_pos` table, and skip `inst_decl_takes_fail_cached` when `poly` is true.
+- [subst.lyr](../../lyren/coda/subst.lyr), [drops.lyr](../../lyren/coda/drops.lyr), and
+  [frames.lyr](../../lyren/coda/frames.lyr) fast-path non-recursive leaf kinds before
+  `descend_by` in `coda_type_has_open`, `dr_type_has`, and `fr_owned_stats` (preserving
+  depth-limit and `elaborate_failed` behaviour), fast-path `coda_type_too_large`, inline
+  `braced` in `coda_explicit_from`, and eliminate duplicate `coda_explicit_from` and
+  `fields_of` calls.
+- [frame_scan.lyr](../../lyren/coda/frame_scan.lyr),
+  [frame_calls.lyr](../../lyren/coda/frame_calls.lyr),
+  [providers.lyr](../../lyren/coda/providers.lyr),
+  [constants.lyr](../../lyren/coda/constants.lyr), and
+  [builder.lyr](../../lyren/coda/builder.lyr) guard partial-call bump checks when
+  `fr_mod_bump_off` is already set, stop `fr_find_scopes` once `fr_has_scopes` is set,
+  skip `coda_node_type` on zero-argument calls in `fr_call_places`, and inline
+  `ir_blk_ended` in `ir_goes_on`.
+
+Instructions of `next_coda` in millions as x86-64 code, counted by callgrind of valgrind
+3.19 on `928b5565e8` alone and with these changes on top. All outputs and exit codes match
+byte for byte:
+
+| Workload | Mode / rc | Input, SHA-256 | Instructions | Change |
+| --- | --- | --- | ---: | ---: |
+| [flat physics engine](../../lyren/examples/realworld/physics/flat_native.lyr) | `P` / 0 | `9b6a19dc6f95` | 60.89 → 50.88 | −16.4 % |
+| [physics/flat](../../lyren/examples/realworld/physics/flat.lyr) | lib / 0 | `47b2d97ac198` | 1.69 → 1.56 | −7.8 % |
+| [awfy/mandelbrot](awfy/mandelbrot.lyr) | lib / 0 | `995b13e538a5` | 0.91 → 0.80 | −12.6 % |
+| [rules/memory/filled_on_both](../../tests/next/rules/memory/filled_on_both.lyr) | `P` / 0 | `18355b1d3000` | 0.457 → 0.446 | −2.5 % |
+| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) | `P` / 1 | `bab839755f18` | 12.81 → 11.13 | −13.1 % |
+| [hash_maps/groups](../../tests/next/hash_maps/groups.lyr) | `P` / 1 | `a52d120c72b4` | 12.83 → 12.23 | −4.7 % |
+| [map/few](../../tests/next/map/few.lyr) | `P` / 1 | `71182f972249` | 23.19 → 22.96 | −1.0 % |
+| [hello](../../tests/next/hello.lyr) | `P` / 1 | `6eeb81094f8b` | 0.047 → 0.047 | −1.4 % |
+
+The x86-64 `next_coda` binary grows from 983.3 KiB to 992.9 KiB (limit 1,184 KiB). Across
+all 12,852 tracked `.lyr` files that parse and check, both builds matched byte for byte in
+exit status and output across all 25,704 paired runs (`P` and library modes: 2,064 `P`
+passes, 2,294 library passes, 0 differences).

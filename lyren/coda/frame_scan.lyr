@@ -194,43 +194,60 @@ let fr_scan_apply : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 
   | b e f caller node tail depth -> (
     let head := first_child b node;
     let arg  := next_sibling b head;
-    let _    := match coda_is_stack_array b e node with
-      | true  -> store_word f fr_mod_frame_off 1
-      | false -> fr_scan_apply_head b e f caller head arg tail;
+    let _    := match node_kind b head = tree_select with
+      | false -> fr_scan_apply_head b e f caller head arg tail
+      | true  -> match coda_is_stack_array b e node with
+        | true  -> store_word f fr_mod_frame_off 1
+        | false -> fr_scan_apply_head b e f caller head arg tail;
     let _ := fr_scan_expr b e f caller head false (depth + 1);
     fr_scan_children b e f caller arg (depth + 1)
   )
 
 let fr_scan_apply_head : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b e f caller head arg tail -> match node_kind b head with
-      | 26 -> match coda_prelude_code b e (first_child b head) with
-        | 46 -> store_word f fr_mod_frame_off 1
-        | 81 -> store_word f fr_mod_bump_off  1
-        | _  -> 0
-      | 1  -> match marked_meaning e head with
-        | means_prelude -> match word_code b head with
-          | 10 -> store_word f fr_mod_frame_off 1
-          | 22 -> store_word f fr_mod_frame_off 1
-          | 48 -> store_word f fr_mod_frame_off 1
+      | 26 -> match load_word f fr_mod_frame_off * load_word f fr_mod_bump_off with
+        | 0 -> match coda_prelude_code b e (first_child b head) with
+          | 46 -> store_word f fr_mod_frame_off 1
+          | 81 -> store_word f fr_mod_bump_off  1
           | _  -> 0
+        | _ -> 0
+      | 1  -> match marked_meaning e head with
+        | means_prelude -> match load_word f fr_mod_frame_off with
+          | 0 -> fr_scan_prelude_frame f (word_code b head)
+          | _ -> 0
         | means_declared callee -> fr_scan_decl_call b e f caller callee arg tail
         | means_local _         -> 0
         | means_nothing         -> 0
       | _  -> 0
 
+let fr_scan_prelude_frame : bytes -> u32 -> u32 :=
+  | f code -> match code with
+    | 10 -> store_word f fr_mod_frame_off 1
+    | 22 -> store_word f fr_mod_frame_off 1
+    | 48 -> store_word f fr_mod_frame_off 1
+    | _  -> 0
+
 let fr_scan_decl_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b e f caller callee arg tail -> (
-    let kind  := declaration_kind e callee;
-    let is_fn := match kind with
-      | 2 -> true
-      | _ -> kind = 5;
-    let _ := match is_fn with
-      | false -> 0
-      | true  -> match coda_count_explicit b arg < cl_decl_arity b e callee with
-        | true  -> store_word f fr_mod_bump_off 1
-        | false -> 0;
+    let _ := match load_word f fr_mod_bump_off with
+      | 0 -> fr_check_partial_bump b e f callee arg
+      | _ -> 0;
     fr_add_ast_edge e f caller callee tail
   )
+
+let fr_check_partial_bump : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f callee arg -> (
+    let kind := declaration_kind e callee;
+    match true with
+      | _ when kind = 2 -> fr_check_arity_bump b e f callee arg
+      | _ when kind = 5 -> fr_check_arity_bump b e f callee arg
+      | _               -> 0
+  )
+
+let fr_check_arity_bump : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f callee arg -> match coda_count_explicit b arg < cl_decl_arity b e callee with
+    | true  -> store_word f fr_mod_bump_off 1
+    | false -> 0
 
 let fr_scan_seq : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
   | b e f caller step trailing tail depth -> match step with

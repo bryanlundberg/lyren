@@ -198,9 +198,9 @@ let p2_scan_one_decl : bytes -> bytes -> bytes -> u32 -> u32 :=
     let dty  := resolve e (declaration_type e index);
     let val  := declaration_value e index;
     let _    := match true with
-      | _ when inst_decl_is_poly e index          -> store_word f p2_off_off 1
-      | _ when inst_decl_takes_fail_arrow e index -> store_word f p2_off_off 1
-      | _                                         -> 0;
+      | _ when inst_decl_is_poly_cached e f index    -> store_word f p2_off_off 1
+      | _ when inst_decl_takes_fail_cached e f index -> store_word f p2_off_off 1
+      | _                                            -> 0;
     let _ := p2_scan_type e f dty false 64;
     match kind with
       | 1 when coda_is_sealed_nominal e index ->
@@ -222,6 +222,7 @@ let p2_scan_expr : bytes -> bytes -> bytes -> u32 -> u32 :=
       let ty := coda_node_type b e node;
       let _  := match ty with
         | 0 -> 0
+        | _ when p2_leaf_kind (type_kind e ty) -> 0
         | _ when coda_type_too_large e ty ->
           unsupported e missing_generic (node_start b node)
         | _                               -> p2_scan_type e f ty false 64;
@@ -387,13 +388,26 @@ let p2_scan_name : bytes -> bytes -> bytes -> u32 -> u32 :=
     | means_prelude -> 0
     | means_nothing -> 0
 
+// Kinds that are neither composite for coda_type_too_large nor traversed by
+// p2_scan_type or p2_in_frame.
+let p2_leaf_kind : u32 -> bool :=
+  | kind -> match kind with
+    | _ when kind < 6      -> true
+    | _ when kind - 18 < 9 -> true
+    | _ when kind - 36 < 6 -> true
+    | 45 -> true
+    | 51 -> true
+    | _  -> false
+
 let p2_scan_type : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
   | e f ty in_heap depth -> (
-    let t := resolve e ty;
+    let t    := resolve e ty;
+    let kind := type_kind e t;
     match true with
-      | _ when t = 0     -> 0
-      | _ when depth = 0 -> 0
-      | _ -> match type_kind e t with
+      | _ when t = 0             -> 0
+      | _ when depth = 0         -> 0
+      | _ when p2_leaf_kind kind -> 0
+      | _ -> match kind with
         | 6  -> p2_scan_nominal e f t in_heap (depth - 1)
         | 7  -> p2_scan_type e f (type_first e t) in_heap (depth - 1)
         | 8  -> p2_scan_type e f (type_first e t) in_heap (depth - 1)
@@ -487,13 +501,16 @@ let p2_moves_frame : bytes -> u32 -> u32 -> bool :=
 
 let p2_in_frame : bytes -> u32 -> u32 -> bool :=
   | e ty depth -> (
-    let t := resolve e ty;
-    match type_kind e t with
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match kind with
       | _ when t = 0             -> false
       | _ when 12 < depth        -> true
-      | 6 when 0 < fields_of e t -> p2_field_in_frame e (fields_of   e t) (depth + 1)
-      | 6  -> p2_in_frame       e (type_second e t) (depth + 1)
-      | 7  -> p2_in_frame       e (type_first  e t) (depth + 1)
+      | _ when p2_leaf_kind kind -> false
+      | 6  -> match fields_of e t with
+        | 0      -> p2_in_frame e (type_second e t) (depth + 1)
+        | fields -> p2_field_in_frame e fields (depth + 1)
+      | 7  -> p2_in_frame e (type_first e t) (depth + 1)
       | 15 -> true
       | 27 -> p2_field_in_frame e (coda_fields_of e t) (depth + 1)
       | 33 -> p2_either_in_frame e t (depth + 1)
@@ -531,9 +548,9 @@ let p2_scan_nominal : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
     let index := type_first e t;
     match p2_seen_before f index in_heap with
       | true  -> 0
-      | false -> match 0 < fields_of e t with
-        | true  -> p2_scan_fields e f (fields_of   e t) in_heap depth
-        | false -> p2_scan_type   e f (type_second e t) in_heap depth
+      | false -> match fields_of e t with
+        | 0      -> p2_scan_type e f (type_second e t) in_heap depth
+        | fields -> p2_scan_fields e f fields in_heap depth
   )
 
 let p2_scan_fields : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
