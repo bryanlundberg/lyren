@@ -88,6 +88,27 @@ move. With 101 reads each the call stays. With 120 the call must also stay throu
 The [Darwin threads suite](../../tests/compiler/darwin/README.md#programs-with-threads)
 lowers and runs a chain of such calls.
 
+## Repeated literals
+
+A [split pass](groups.md#a-pass-in-several-requests) can have the bodies of
+both the caller and the callee in its answer. The next request has to read
+them before `uncalled` can drop either one. Substituting a literal for an
+input used twice also turns one literal into two when
+[Wire v2](wire.md#the-graph-of-a-module) comes back into the graph.
+
+When the graph itself limits the growth of a split `move`,
+[written.lyr](written.lyr) marks the byte width of each literal in the new
+function. Its first use already fits. Each further use needs that width
+again, including uses on edges. The count is conservative since a literal
+without uses gives no room back. The check uses the whole space left after
+the following functions, separate from the limit on writing one function.
+Only an accepted move reduces the space left for later ones.
+
+In December 2026 a request on `next_generate` wrote 2,399,994 bytes of graph.
+Two more copies of 6 bytes put the next read past the 2,400,000 byte limit.
+The [small case](../../tests/compiler/coda/wire/README.md#the-way-back) has
+room for exactly one of two moves.
+
 ## What a move costs
 
 The price of a pass is for the dearest module that it may get. `move` writes and checks a

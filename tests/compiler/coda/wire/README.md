@@ -92,6 +92,14 @@ with a weaker result than the one that holds. In `crew` a literal has several us
 [moved.lyr](moved.lyr) puts the literals in front of their uses in the text alone, without
 the graph, and the result has to be the same bytes.
 
+In [moved_room](../graph/modules/moved_room.coda) the graph has 59 cells.
+The suite gives the optimizer room for 64 and resumes `move` after `prior`.
+Each tail call can turn into an addition and a return, costing two more
+cells. On the way back each sum needs a [second copy of its
+literal](../../../../coda/graph/tails.md#repeated-literals), three more cells.
+The same optimizer must read the answer and see exactly 64 cells. Moving
+both calls takes 69 and moving neither leaves 59.
+
 The graph does not ask for a block to stand behind those that dominate it, but the format
 does. A text has them in order, so only the passes leave work for the
 [writer](../../../../coda/graph/wire_layout.lyr), which moves such blocks and numbers the

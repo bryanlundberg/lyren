@@ -91,11 +91,6 @@ let room : bytes -> u32 :=
 // A pass can make the module this many times larger.
 let most_growth := 3
 
-// Where the new module has to end, and how many bytes the function at hand can take.
-let limit := stand.rest + 1000
-
-let span  := stand.rest + 16
-
 let main : u32 -> u32 :=
   | _ -> (
     let b    := alloc wanted.extent;
@@ -272,17 +267,22 @@ let a_part : bytes -> outcomes.output -> u32 -> u32 -> u32 :=
 // Run the passes from one word to another over the module.
 let change : bytes -> outcomes.output -> u32 -> u32 -> u32 -> u32 :=
   | b kind word behind left -> (
-    let at   := starts.first b;
-    let stop := starts.stop  b;
-    let to   := other b at;
-    let most := lesser (room b) (most_growth * (stop - at));
-    let _    := cells.store4 b limit (to + most);
-    let _    := prepare b word behind left;
-    let _    := memo.prepare b word behind;
-    let _    := credit.forget b;
-    let _    := functions b kind word behind 0 to 0 0;
-    let _    := starts.count b |> starts.place_names b;
-    let _    := match all_hold b with
+    let at    := starts.first b;
+    let stop  := starts.stop  b;
+    let to    := other b at;
+    let most  := lesser (room b) (most_growth * (stop - at));
+    let count := match wanted.named b word with
+      | passes.moving -> match portion.is_whole b with
+        | true  -> false
+        | false -> most = room b
+      | _             -> false;
+    let _ := written.begin b (to + most) count;
+    let _ := prepare b word behind left;
+    let _ := memo.prepare b word behind;
+    let _ := credit.forget b;
+    let _ := functions b kind word behind 0 to 0 0;
+    let _ := starts.count b |> starts.place_names b;
+    let _ := match all_hold b with
       | false -> (
         let _ := outcomes.refuse b kind word;
         go_back b at stop
@@ -409,7 +409,7 @@ let functions :
             | portion.has_now    -> word
             | portion.had_before -> wanted.after b word
             | portion.has_later  -> behind;
-          let done := cells.load4 b span |> memo.recall b f at next to;
+          let done := writable b |> memo.recall b f at next to;
           let (from, stop) := match done with
             | 0 -> through b kind f own behind at next to |> note b f at
             | 1 -> (at, next)
@@ -431,11 +431,16 @@ let note : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
     (from, stop)
   )
 
+// A replay has to fit the same space as a rewrite. The limit on a
+// single function need not shrink the room for reading its literals.
+let writable : bytes -> u32 :=
+  | b -> lesser (cells.load4 b written.span) places.most_code
+
 // A function may not take the room of those behind it.
 let leave_room : bytes -> u32 -> u32 -> u32 :=
   | b behind to -> (
-    let end := cells.load4 b limit - behind;
-    lesser (end - to) places.most_code |> cells.store4 b span
+    let end := cells.load4 b written.limit - behind;
+    cells.store4 b written.span (end - to)
   )
 
 // Run the passes over function f. Return the places of its code and behind it then.
@@ -613,7 +618,7 @@ let begin : bytes -> u32 -> u32 -> u32 :=
 // The new code only stays if the verifier accepts it and the next tool can read it.
 let attempt : bytes -> u32 -> u32 -> u32 -> (outcomes.fate, u32, u32) :=
   | b at to count -> (
-    let _   := cells.store4 b pen.stop (to + cells.load4 b span);
+    let _   := cells.store4 b pen.stop (to + writable b);
     let end := rewrite.function b at to;
     match pen.space_of b with
       | places.fits -> match passes.is_whole b with

@@ -4,7 +4,7 @@
 // and have too many values for the next tool.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -13,22 +13,64 @@ let env.package.graph.code
 
 let env.package.graph.stand
 
-// The code stands from one place to another, and the function had `value_count` values
-// before or has them now. Each operand takes a cell, so most functions need no walk. The
-// marks of stand.lyr are free once the code is written, and here they tell the literals.
+// The farthest the group can write and the bytes left for this function.
+let {pub} limit := stand.rest + 1000
+
+let {pub} span  := stand.rest + 16
+
+// A split move can fill the graph before uncalled drops the old functions.
+// Count the extra literal bytes only when the graph itself limits growth.
+// The two words are just before the bounds of the pass in portion.lyr.
+let crowded := stand.rest + 984
+
+let copies  := stand.rest + 988
+
+let {pub} begin : bytes -> u32 -> bool -> u32 :=
+  | b end count -> (
+    let _ := cells.store4 b limit end;
+    match count with
+      | true  -> put (b, crowded, 1)
+      | false -> put (b, crowded, 0)
+  )
+
+// Each operand takes a cell. That bounds the extra values without walking
+// most functions. Marks are free once the rewrite has finished.
 let {pub} fits : bytes -> u32 -> u32 -> bool :=
   | b at next -> match get (b, places.is_second) with
     | 0 -> true
     | _ -> match cells.load b places.value_count + (next - at) / 2 with
-      | most when most < places.value_room -> true
-      | _ -> (
-        let list  := code.blocks b at;
-        let count := cells.load b list;
-        let _     := mark b (list + 2) count 0;
-        blocks b (list + 2) count 0 < places.value_room + 1
-      )
+      | most when most < places.value_room -> match get (b, crowded) with
+        | 0 -> true
+        | _ -> measure b at next
+      | _                                  -> measure b at next
 
-// Mark the literals among the values of so many blocks from a place on.
+let measure : bytes -> u32 -> u32 -> bool :=
+  | b at next -> (
+    let list  := code.blocks b at;
+    let count := cells.load b list;
+    let _     := cells.store4 b copies 0;
+    let _     := mark b (list + 2) count 0;
+    match blocks b (list + 2) count 0 with
+      | n when places.value_room < n -> false
+      | _ -> match get (b, crowded) with
+        | 0 -> true
+        | _ -> reserve b (next - at) (cells.load4 b copies)
+  )
+
+// The span already excludes the original bytes of the following functions.
+// Only an accepted replacement spends room. Keep its first copy in the
+// ordinary byte count and reserve the rest for the next read.
+let reserve : bytes -> u32 -> u32 -> bool :=
+  | b size more -> match more with
+    | 0 -> true
+    | _ when cells.load4 b span < size + more -> false
+    | _ -> (
+      let _ := cells.store4 b limit (cells.load4 b limit - more);
+      true
+    )
+
+// A literal takes 6, 10 or 18 bytes. Mark each value with its width, or zero
+// for other values, before counting uses in any block order.
 let mark : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at left v -> match left with
     | 0 -> 0
@@ -44,7 +86,7 @@ let mark_body : bytes -> u32 -> u32 -> (u32, u32) :=
     match true with
       | _ when next = at -> (at, v)
       | _ when code.is_literal b at -> (
-        let _ := stand.mark_live b v;
+        let _ := put (b, stand.marks + v, next - at);
         mark_body b next more
       )
       | _                           -> others b v (more - v) |> mark_body b next
@@ -54,8 +96,12 @@ let mark_body : bytes -> u32 -> u32 -> (u32, u32) :=
 let others : bytes -> u32 -> u32 -> u32 :=
   | b v count -> match count with
     | 0 -> v
+    | 1 -> (
+      let _ := put (b, stand.marks + v, 0);
+      v + 1
+    )
     | _ -> (
-      let _ := stand.mark_dead b v;
+      let _ := put (b, stand.marks + v, 0);
       others b (v + 1) (count - 1)
     )
 
@@ -78,7 +124,7 @@ let body : bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when next = at            -> (at, sum)
       | _ when code.is_literal b at -> body b next sum
       | _ -> (
-        let (one, from, stop) := code.operands b at;
+        let (one, from, stop) := code.operands_to b at next;
         operands b one from stop more |> body b next
       )
   )
@@ -96,9 +142,19 @@ let operands : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> literals b at stop sum
     | _ -> literals b one (one + 2) sum |> literals b at stop
 
+// The high bit distinguishes later uses. A literal that nobody uses
+// earns no credit. At most 65,536 operand cells can each add 18 bytes.
 let literals : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at stop sum -> match at with
     | _ when at = stop -> sum
-    | _ -> match cells.load b at |> stand.is_live b with
-      | true  -> literals b (at + 2) stop (sum + 1)
-      | false -> literals b (at + 2) stop sum
+    | _ -> (
+      let pos := stand.marks + cells.load b at;
+      match get (b, pos) with
+        | 0     -> literals b (at + 2) stop sum
+        | width -> (
+          let _ := match width with
+            | _ when width < 128 -> put (b, pos, width + 128)
+            | _ -> cells.store4 b copies (cells.load4 b copies + width - 128);
+          literals b (at + 2) stop (sum + 1)
+        )
+    )

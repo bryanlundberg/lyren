@@ -163,10 +163,12 @@ the lines that it left out.
 [wide turn](../../../coda/machine/README.md#a-wide-turn), which has to write the same program
 in one run.
 
-One line stands there since 28 December 2026. The module of `next_generate` has passed the
-2.4 MB that a [pass](../../../coda/graph/README.md) reads, so it stays as the lifter wrote
-it, and its code for `aarch64_macos` is longer than the 4 MB of that lowerer. The boot
-makes the tool without Coda. The tools here come from `filter`, so they have no
+The list is empty again. A [split move](../../../coda/graph/tails.md#repeated-literals)
+in `next_generate` used to fill the graph within six bytes of its limit. Reading the
+answer needed twelve more bytes. Now the next request can drop the functions that
+nobody calls and both lowerers take the result.
+
+The tools here come from `filter`, so they have no
 budget for a [wide request](../../../coda/graph/groups.md#a-wide-request), and a module that
 is too large for one pass goes
 [without it](../native_darwin.md#a-pass-that-is-too-much), and a line of the output says

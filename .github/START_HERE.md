@@ -289,6 +289,11 @@ among values defined together. Only earlier values can lose their spots.
 of a single constant or the last block input from the frame and makes two
 block inputs collide. Each mistake must be refused at its definition.
 
+The [split move](../coda/graph/tails.md#repeated-literals) reserves room for
+repeated literals in Wire v2. [Suite 86](../tests/compiler/coda/wire/README.md#the-way-back)
+checks an exact fit and [the build test](../lyren/build/tests/README.md)
+again expects both lowerers to take `next_generate`.
+
 The [switch walk](../coda/machine/README.md#where-values-live) skips a
 block unless its body can define both the comparison and a later value.
 [Suite 55](../tests/compiler/coda/machine/README.md#wrong-lowerers) checks
