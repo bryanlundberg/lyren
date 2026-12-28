@@ -105,7 +105,7 @@ bash .x/join.sh lyren/compiler/dependent/{dialect,arena,syntax,terms,faces}.lyr 
   lyren/compiler/dependent/{kernel_{glue,ends,uses,calls},calls,uses,numbers,paths}.lyr \
   lyren/compiler/dependent/{univalence,modules,pairs,sums}.lyr \
   lyren/compiler/dependent/{nested{,_maps,_inductions},groups,written_rows,check}.lyr \
-  lyren/compiler/dependent/{solutions,implicits}.lyr \
+  lyren/compiler/dependent/{solutions,evidence,implicits}.lyr \
   lyren/compiler/dependent/{signatures,declarations,facts,display_rows,display}.lyr \
   lyren/compiler/dependent/{specialize,executable}.lyr > cli.lyr
 # c0_wide, lower and ld the unit, then:

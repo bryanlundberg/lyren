@@ -140,7 +140,7 @@ bash .x/join.sh "$dependent"/{dialect,arena,syntax,terms,faces,substitution}.lyr
   "$dependent"/{kernel_{ends,uses,calls},calls,uses}.lyr \
   "$dependent"/{numbers,paths,univalence,modules,pairs,sums}.lyr \
   "$dependent"/{nested{,_maps,_inductions},groups,written_rows,check}.lyr \
-  "$dependent"/{solutions,implicits,signatures,declarations}.lyr \
+  "$dependent"/{solutions,evidence,implicits,signatures,declarations}.lyr \
   "$dependent"/{facts,display_rows,display,goals,goals_main}.lyr \
   > "$work/goals.lyr"
 "$work/c0_wide" < "$work/goals.lyr" > "$work/goals.b0"
