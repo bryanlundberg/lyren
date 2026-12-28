@@ -159,7 +159,7 @@ test runtime.
 
 | Limit of a target | Past it |
 | --- | --- |
-| 1,400,000 bytes of sources with their comments | A message without a place, or `T1` for a file suite |
+| 1,600,000 bytes of sources with their comments | A message without a place, or `T1` for a file suite |
 | 327,678 tokens | `E5` |
 | 16,384 different names, with those of its locals and labels | `E3` |
 | 455,000 instructions before C0 removes unreachable code | `E6` |
