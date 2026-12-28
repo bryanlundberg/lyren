@@ -1,7 +1,8 @@
-// What a proof knows of the length of a vec, a slice or a text that a field holds, as
-// in i < vec.len p.xs. A path of fields has no binder of its own, so a short table has
+// What a proof knows of the length of a vec, a slice or a text that a field holds, or
+// a vec at a fixed index. These paths have no binder of their own, so a short table has
 // the first node of each path and the step of its length. A path in the table is the same
-// place as another one if both start at the same local and name the same fields.
+// place as another if both start at the same local and name the same fields
+// or the same numeral index.
 //
 // Behind a ref, or in a local that nobody lends exclusively, the length stays. Any other
 // p keeps its rows for reads of lengths, elements and numbers in sibling fields,
@@ -75,8 +76,8 @@ let lasting : bytes -> bytes -> u32 -> bool :=
       | _             -> false
   )
 
-// Whether a path of fields leads into xs[i]. No row is about what lies there, so a write to
-// it leaves all of them as they are.
+// A write inside an element keeps the length of its container. The reader
+// ends any length of the element itself in read_used_element.
 let inside_element : bytes -> u32 -> bool :=
   | b written -> (
     let node := unwrapped b written;
@@ -121,9 +122,19 @@ let find_field : bytes -> bytes -> u32 -> u32 -> u32 :=
       match true with
         | _ when step = 0      -> find_field b e node (count - 1)
         | _ when opposite last -> find_field b e node (count - 1)
-        | _ when same_path b e node (load_word e row) -> step
-        | _                                           -> find_field b e node (count - 1)
+        | _ when same_length_path b e node (load_word e row) -> step
+        | _ -> find_field b e node (count - 1)
     )
+
+// Only a numeral index of a local can enter the table. Keep the rules for
+// comparing places elsewhere independent of this narrower set of paths.
+let same_length_path : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e left right -> match node_kind b left = tree_index with
+    | false -> same_path b e left right
+    | true  -> match true with
+      | _ when opposite (node_kind b right = tree_index)             -> false
+      | _ when opposite (field_root b e left = field_root b e right) -> false
+      | _ -> word_value b (place_index b left) = word_value b (place_index b right)
 
 let same_path : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e left right -> (
@@ -150,11 +161,15 @@ let pass_fields : bytes -> bytes -> u32 -> u32 :=
         | _ when binder = 0         -> 0
         | _ when lasting b e binder -> 0
         | _ when opposite (holds_fields b e binder) -> 0
-        | _ -> (
-          let _ := store_word e sized_passed (load_word e sized_passed + 1);
-          drop_fields b e binder (load_word e field_count)
-        )
+        | _                                         -> pass_paths b e binder
     )
+
+// End the lengths here and any learnt later in the arguments of this call.
+let pass_paths : bytes -> bytes -> u32 -> u32 :=
+  | b e binder -> (
+    let _ := store_word e sized_passed (load_word e sized_passed + 1);
+    drop_fields b e binder (load_word e field_count)
+  )
 
 // Whether a local may have fields: its type is no number and no vec, slice or text.
 let holds_fields : bytes -> bytes -> u32 -> bool :=

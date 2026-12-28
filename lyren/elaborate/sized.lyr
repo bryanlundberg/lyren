@@ -91,7 +91,7 @@ let pass_name : bytes -> bytes -> u32 -> u32 :=
     match binder with
       | 0 -> pass_fields b e (unwrapped b node)
       | _ -> (
-        let _ := store_word e sized_passed (load_word e sized_passed + 1);
+        let _ := pass_paths b e binder;
         note e binder 0
       )
   )
@@ -103,7 +103,7 @@ let read_sized : bytes -> bytes -> bytes -> u32 -> u32 :=
     match binder with
       | 0 -> match measured_field b e operand with
         | true  -> read_field_length b e p operand
-        | false -> read_value b e p operand
+        | false -> read_inner_length b e p (unwrapped b operand)
       | _ when load_word e sized_floor < note_of e binder -> note_of e binder
       | _ -> (
         let step := steps.add_free p length_form;
@@ -113,45 +113,154 @@ let read_sized : bytes -> bytes -> bytes -> u32 -> u32 :=
       )
   )
 
-// Only a direct prelude vec.pop on one local can relate two lengths here.
-let length_before_pop : bytes -> bytes -> u32 -> u32 :=
-  | b e head -> match node_kind b head = tree_select with
-    | false -> 0
-    | true  -> (
-      let atom := first_child b head;
-      let name := next_sibling b head;
+// The local whose elements can have lengths in the table.
+let inner_owner : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match loose_binder b e (first_child b node) with
+    | 0 -> 0
+    | binder -> (
+      let outer := lent_type e (marked_type b e binder);
       match true with
-        | _ when name = 0                -> 0
-        | _ when 0 < next_sibling b name -> 0
-        | _ when opposite (word_code b atom = word_vec)             -> 0
-        | _ when opposite (marked_meaning e atom = prelude_meaning) -> 0
-        | _ -> match member_of b (next_sibling b atom) with
-          | pops -> local_length b e name
-          | _    -> 0
+        | _ when opposite (type_kind e outer = type_vec)                 -> 0
+        | _ when type_kind e (resolve e (type_first e outer)) = type_vec -> binder
+        | _                                                              -> 0
     )
 
-let local_length : bytes -> bytes -> u32 -> u32 :=
-  | b e name -> match loose_binder b e name with
-    | 0      -> 0
-    | binder -> note_of e binder
+// An inner vec at a numeral index of a local has a stable place. Check
+// the outer index on every read, even when the inner length is known.
+let inner_vec : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match true with
+    | _ when opposite (node_kind b node = tree_index)      -> false
+    | _ when opposite (plain_count b (place_index b node)) -> false
+    | _ when 0 < refined_row e node -> false
+    | _                             -> 0 < inner_owner b e node
 
-// Passing the name ended its old length. An empty vec stays empty. Otherwise
-// the old length is the fresh one plus one, with no machine addition.
-let note_pop : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e p head before -> match load_word e sized_floor < before with
-    | false -> 0
+let read_inner_length : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> match true with
+    | _ when slack () < reading_calls      -> read_value b e p node
+    | _ when opposite (inner_vec b e node) -> read_value b e p node
+    | _ -> (
+      let _ := read_owned_part b e p node;
+      let _ := doubt_return b e p node;
+      read_field_length b e p node |> steps.as_result p
+    )
+
+// An element or range used in any other way may be lent exclusively.
+// A variable index may refer to a known slot. The outer length stays the same.
+let read_used_element : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> (
+    let value := read_owned_part b e p node;
+    let _     := match inner_owner b e node with
+      | 0      -> 0
+      | binder -> pass_paths b e binder;
+    value
+  )
+
+let shrink := (
+  | no_relation
+  | pop_length (u32, u32)
+  | cut_length (u32, u32, u32)
+)
+
+// A direct prelude call can relate two lengths. In all other cases
+// the usual rules for passing a name or a path still apply.
+let before_shrinking : bytes -> bytes -> bytes -> u32 -> shrink :=
+  | b e p head -> match node_kind b head = tree_select with
+    | false -> no_relation
     | true  -> (
-      let after   := read_sized b e p (next_sibling b head);
-      let zero    := steps.add_number p 0 length_form;
-      let one     := steps.add_number p 1 steps.exact_form;
-      let more    := steps.compute p steps.sum after one steps.exact_form;
-      let empty   := steps.compare p steps.equal before zero;
-      let removed := steps.compare p steps.equal before more;
-      // Chain the bounds through successive pops without splitting every case.
-      let _ := steps.hold p (steps.compare p steps.atmost after  before);
-      let _ := steps.hold p (steps.compare p steps.atmost before more);
-      steps.hold p (steps.add_either p empty removed)
+      let atom  := first_child b head;
+      let first := next_sibling b head;
+      match true with
+        | _ when first = 0 -> no_relation
+        | _ when opposite (word_code b atom = word_vec)             -> no_relation
+        | _ when opposite (marked_meaning e atom = prelude_meaning) -> no_relation
+        | _ -> shrink_operation b e p atom first
     )
+
+let shrink_operation : bytes -> bytes -> bytes -> u32 -> u32 -> shrink :=
+  | b e p atom first -> match member_of b (next_sibling b atom) with
+    | pops -> match next_sibling b first with
+      | 0 -> (
+        let node := unwrapped b first;
+        pop_length (node, known_length b e node)
+      )
+      | _ -> no_relation
+    | cuts -> before_cut b e p first (next_sibling b first)
+    | _    -> no_relation
+
+let known_length : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match inner_vec b e node with
+    | true  -> find_field b e node (load_word e field_count)
+    | false -> match loose_binder b e node with
+      | 0      -> 0
+      | binder -> note_of e binder
+
+// The count runs before the target. A literal or an immutable name cannot
+// change the target while it is being evaluated.
+let before_cut : bytes -> bytes -> bytes -> u32 -> u32 -> shrink :=
+  | b e p first target -> match target with
+    | 0 -> no_relation
+    | _ when 0 < next_sibling b target -> no_relation
+    | _ -> (
+      let node := unwrapped b target;
+      let old  := known_length b e node;
+      match load_word e sized_floor < old with
+        | false -> no_relation
+        | true  -> match cut_limit b e p (unwrapped b first) with
+          | 0     -> no_relation
+          | limit -> cut_length (node, old, limit)
+    )
+
+let cut_limit : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> match node_kind b node with
+    | 2 when plain_count b node -> steps.add_number p (word_value b node) length_form
+    | 1 -> match local_binder e node with
+      | 0 -> 0
+      | binder when steady b e binder -> note_of e binder
+      | _                             -> 0
+    | _ -> 0
+
+// Passing the vec ended the old length. Give its place a fresh length
+// after the call, without evaluating an index a second time.
+let after_shrinking : bytes -> bytes -> bytes -> shrink -> u32 :=
+  | b e p change -> match change with
+    | no_relation -> 0
+    | pop_length (node, old) -> match load_word e sized_floor < old with
+      | true  -> note_pop p old (fresh_length b e p node)
+      | false -> 0
+    | cut_length (node, old, limit) -> match load_word e sized_floor < old with
+      | false -> 0
+      | true  -> note_cut p old limit (fresh_length b e p node)
+
+let fresh_length : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> match node_kind b node = tree_index with
+    | true  -> read_field_length b e p node |> steps.as_result p
+    | false -> read_sized b e p node
+
+// The smaller of the two bounds is the new length. A larger limit never
+// grows a short vec.
+let note_cut : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | p old limit fresh -> (
+    let _    := steps.hold p (steps.compare p steps.atmost fresh old);
+    let _    := steps.hold p (steps.compare p steps.atmost fresh limit);
+    let kept := steps.compare p steps.equal fresh old;
+    let cut  := steps.compare p steps.equal fresh limit;
+    steps.hold p (steps.add_either p kept cut)
+  )
+
+// An empty vec stays empty. Otherwise the old length is the fresh one
+// plus one, with no machine addition.
+let note_pop : bytes -> u32 -> u32 -> u32 :=
+  | p before after -> (
+    let zero    := steps.add_number p 0 length_form;
+    let one     := steps.add_number p 1 steps.exact_form;
+    let more    := steps.compute p steps.sum after one steps.exact_form;
+    let empty   := steps.compare p steps.equal before zero;
+    let removed := steps.compare p steps.equal before more;
+    // Chain the bounds through successive pops without splitting every case.
+    let _ := steps.hold p (steps.compare p steps.atmost after  before);
+    let _ := steps.hold p (steps.compare p steps.atmost before more);
+    steps.hold p (steps.add_either p empty removed)
+  )
 
 // The callee runs behind its arguments, so a length that one of them asked may be gone if
 // a name was passed on since then. A name that was passed on has lost its older length by

@@ -200,6 +200,21 @@ in need of a bounds check. Since each pop removes at most one element,
 [`3 < vec.len xs`](../../tests/soundness/numbers/length_after_three_pops.lyr)
 still proves `xs[0]` after three pops.
 
+For a direct `vec.truncate n xs`, the new length is the smaller of the old
+length and `n`. The reader needs the old length and either a numeral or an
+immutable local whose value it already knows. To read `xs[1]` afterwards,
+the guard must put [both lengths above one](../../tests/soundness/numbers/truncate_length_twin.lyr).
+An upper limit greater than the old length cannot grow the vec.
+
+Both rules also apply to a vec at a numeral index of a mutable local.
+The reader checks the outer index each time and records the inner length
+by local and index in [the field table](field_lengths.lyr). For example,
+if `xs[0]` is nonempty, [truncating it to one](../../tests/soundness/numbers/truncate_inner_twin.lyr)
+keeps its first element. Passing the whole vec or an element for a possible
+write drops the recorded inner lengths before either rule supplies a new one.
+After [truncating `xs[i]`](../../tests/soundness/numbers/truncate_alias.lyr),
+`i` might be zero, so a read of `xs[0][0]` needs a new bound.
+
 In a field, `i < vec.len p.xs` proves `p.xs[i]` in the same way, also in `q.p.xs`.
 Behind a `ref`, or in a local that nobody lends exclusively, the length stays, whatever
 `p` goes into. Any other `p` keeps it while it stands only in such lengths and elements,
