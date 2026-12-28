@@ -123,7 +123,9 @@ that takes precedence over the full buffer.
 The [source trimmer](../lyren/build/native/trim_main.lyr) reads pairs up to
 the last byte of each 65,535-byte chunk.
 [Suite 9](../tests/compiler/workspace/build.lyr) keeps a slash across the
-last full chunk and another at EOF.
+last full chunk and another at EOF. It also splits `//` across two chunks.
+The [scanner](../lyren/build/trim/trim.lyr) checks the transition from
+`comment` to `leading` at a line feed.
 
 An expected exclusive loan reaches a grouped call prefix and a local function
 with a written result parameter. Replay [MEM.PLACE.046 and 047](../lyren/.x/tests/ownership/places/temporaries.lyr)
