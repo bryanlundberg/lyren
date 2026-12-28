@@ -1,14 +1,16 @@
 # Using std
 
-Turn `Hé` into six hexadecimal digits and read it back. Then use the same import in an S0 program that needs the original bytes.
+Turn `Hé` into six hexadecimal digits and read it back. Then unpack compressed bytes, which can fail in more ways.
 
-## Choose the example before the import {#dialect}
+## Find the module behind the import {#dialect}
 
-Open [read.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/read.lyr) and [packed.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/packed.lyr). Both say `let env.std.encoding.hex`. Which definition of `hex.encode` should you look up?
+Open [read.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/read.lyr). It says `let env.std.encoding.hex`. Which definition of `hex.encode` should you look up?
 
-Start with the location of the caller. The [configuration for tests/next](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/.config.lyr) selects the full dialect. Its [hex module](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding/hex.lyr) takes a choice of letter case followed by bytes. The examples under `lyren/std/examples` use S0. Their [hex module](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/hex.lyr) takes just the bytes and writes lowercase digits.
+Start with the location of the caller. The [configuration for tests/next](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/.config.lyr) selects the full dialect. Its [hex module](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding/hex.lyr) takes a choice of letter case followed by bytes. A program in S0 with the same import gets [another module](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/hex.lyr) until the library has moved.
 
-Keep the files in place for the first run. The [driver](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md) consults the enclosing configuration unless you explicitly select a dialect. Moving an S0 example outside the workspace can put it in the full dialect even if you keep every line intact.
+A module that has moved has one version. `env.std.compress.deflate` is [one of them](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/deflate.lyr), and its [configuration](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/.config.lyr) says `dialect := full`.
+
+Keep the files in place for the first run. The [driver](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md) consults the enclosing configuration unless you explicitly select a dialect.
 
 ## Run the round trip {#run}
 
@@ -81,31 +83,51 @@ In the same shell, check the deliberately invalid [text.lyr](https://github.com/
 
 Expect N30 and exit status 1. The function receives `text : str` and passes it directly to `hex.encode hex.lower`. Repair the expression with `hex.encode hex.lower (str.bytes text)`. This mistake is visible before execution. Changing the characters in the string cannot fix the type of the argument.
 
-## Decode a compressed response in S0 {#binary}
+## Unpack compressed bytes {#binary}
 
-The second example holds its own sample response. Redirect standard input from `/dev/null` so the program sees end of file immediately.
+The next example holds three packed texts of its own.
 
 ```text
-"$lyr" exec lyren/std/examples/packed.lyr < /dev/null
+"$lyr" exec tests/next/compress/page.lyr
 ```
 
-The [S0 example](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/packed.lyr) starts with two strings of digits joined by `copy.concat`. It recovers the compressed bytes with this binding.
+[page.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/compress/page.lyr) gives each of them to this function.
 
 ```lyren
-let env.std.encoding.hex
+let env.core.array.(vec)
+let env.core.effect.(attempt, fail)
+let env.core.failure.(oom)
+let env.core.io.(println)
+let env.core.mem.(alloc, arena, mut)
+let env.core.result.(err, ok)
+let env.core.text.(bytes, str, string)
+let env.std.compress.deflate
+let env.std.compress.deflate.(flaw)
 
-let packed := match hex.decode digits with
-  | hex.means data -> data
-  | hex.wrong _    -> ""
+let tell : bytes -> () / alloc, fail oom, log :=
+  | packed -> (
+    let room := arena 1000;
+    let xs   := mut (vec.empty_in room ());
+    match with (attempt flaw) (deflate.into 1000 xs packed) with
+      | ok ()   -> println (text_of (vec.view xs))
+      | err why -> println "${deflate.explain why}"
+  )
+
+let text_of : bytes -> string :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err at  -> "no text from byte ${at} on"
 ```
 
-The program splits the bytes after the first ten, wraps both pieces as HTTP chunks and reads the response. Only after decompression do we see `Tea is served from two to four. Tea is served.` Check the [output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/transcript.txt) for `packed.lyr`.
+The first text is `a rose is a rose is a rose`. The second one is the same without its last bytes, and the third one is no packed text at all. The program says so and goes on. Compare its lines with the [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/compress/transcript.txt).
 
-The empty fallback is convenient for fixed sample data. For user input, keep the offset in `hex.wrong at`. The [S0 tests](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/spec.lyr) show why. An empty string is also a valid encoding of zero bytes.
+The number in `deflate.into 1000` is the most bytes that the program takes. A thousand packed bytes can stand for a million, so the function asks for that number. If the data is longer, the error is `too_large`.
+
+`deflate.into` gives bytes and not a text. `str.from_utf8` checks them, and only then does the program have a `str`.
 
 ## Exercise — keep a valid prefix {#exercise}
 
-Back in the full dialect, a vec already holds the byte `0a`. Append the digits `0b0` with `hex.into`. There is room for another byte. Which offset will the error report? What will `hex.encode hex.lower (vec.view xs)` show afterwards?
+A vec already holds the byte `0a`. Append the digits `0b0` with `hex.into`. There is room for another byte. Which offset will the error report? What will `hex.encode hex.lower (vec.view xs)` show afterwards?
 
 ## Solution — count completed pairs {#solution}
 
@@ -113,4 +135,4 @@ The first pair adds `0b`. The last zero needs a digit at offset 3 of the new inp
 
 Check the `vecs` function in [cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) or run `"$lyr" exec tests/next/encoding/hex/cases.lyr`. The [reader contract](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md) explains which changes survive a failure. If the caller needs all or nothing, decode into a fresh vec and use it only on success.
 
-Continue with [CSV and text tables](/learn/std-data/) to handle whole rows in S0. The [standard library map](/learn/library/) covers more full-dialect modules.
+Continue with [CSV and text tables](/learn/std-data/) to handle whole rows. The [standard library map](/learn/library/) covers more full-dialect modules.

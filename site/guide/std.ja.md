@@ -1,14 +1,16 @@
 # std を使う
 
-`Hé` を 6 桁の 16 進数で表し，元の文字列に戻してみます．次に，同じモジュール名を使って圧縮データを読み出す S0 の例を追います．
+`Hé` を 6 桁の 16 進数で表し，元の文字列に戻してみます．次に，圧縮されたバイト列を展開します．こちらは失敗のしかたが増えます．
 
-## 呼び出し元の方言を確かめる {#dialect}
+## import の先にあるモジュールを探す {#dialect}
 
-[read.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/read.lyr) と [packed.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/packed.lyr) を開いてください．どちらにも `let env.std.encoding.hex` とあります．`hex.encode` の引数を調べるには，どのファイルを読めばよいでしょうか．
+[read.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/read.lyr) を開いてください．`let env.std.encoding.hex` とあります．`hex.encode` の引数を調べるには，どのファイルを読めばよいでしょうか．
 
-手がかりは呼び出し元の置き場所です．[tests/next の設定](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/.config.lyr) は方言に `full` を指定しています．[full の hex](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding/hex.lyr) では英字の大小を選んでからバイト列を渡します．一方，`lyren/std/examples` の例は S0 で書かれています．[S0 の hex](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/hex.lyr) に渡すのはバイト列だけで，英字は小文字で出力されます．
+手がかりは呼び出し元の置き場所です．[tests/next の設定](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/.config.lyr) は方言に `full` を指定しています．[full の hex](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding/hex.lyr) では英字の大小を選んでからバイト列を渡します．S0 のプログラムが同じ import を書くと，ライブラリの移行が済むまでは[別のモジュール](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/hex.lyr)が選ばれます．
 
-まずはファイルを元の場所で実行しましょう．方言を明示しないと，[ドライバー](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md) はファイルのあるディレクトリから親へと設定を探します．S0 の例をそのままワークスペースの外にコピーすると，移動先では `full` として扱われることがあります．
+移行が済んだモジュールには版が一つしかありません．`env.std.compress.deflate` は[その例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/deflate.lyr)で，[設定](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/compress/.config.lyr)に `dialect := full` とあります．
+
+まずはファイルを元の場所で実行しましょう．方言を明示しないと，[ドライバー](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/build/next.md) はファイルのあるディレクトリから親へと設定を探します．
 
 ## 文字列を往復させる {#run}
 
@@ -81,31 +83,51 @@ let read : str -> string / alloc :=
 
 診断は N30，終了状態は 1 です．この例では引数 `text : str` をそのまま `hex.encode hex.lower` に渡しています．式を `hex.encode hex.lower (str.bytes text)` とすれば，必要なバイト列を渡せます．実行前の検査で見つかる間違いなので，文字列の中身をいくら変えても診断は消えません．
 
-## S0 で圧縮された応答を読む {#binary}
+## 圧縮されたバイト列を展開する {#binary}
 
-もう一つの例は応答のデータを自分で持っています．標準入力には `/dev/null` を指定し，すぐに入力の終わりが届くようにします．
+次の例は，圧縮された文字列を三つ持っています．
 
 ```text
-"$lyr" exec lyren/std/examples/packed.lyr < /dev/null
+"$lyr" exec tests/next/compress/page.lyr
 ```
 
-[S0 の例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/packed.lyr)では，16 進数を記した 2 つの文字列を `copy.concat` でつなぎます．次の束縛で圧縮されたバイト列を取り出します．
+[page.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/compress/page.lyr) は，その一つ一つを次の関数に渡します．
 
 ```lyren
-let env.std.encoding.hex
+let env.core.array.(vec)
+let env.core.effect.(attempt, fail)
+let env.core.failure.(oom)
+let env.core.io.(println)
+let env.core.mem.(alloc, arena, mut)
+let env.core.result.(err, ok)
+let env.core.text.(bytes, str, string)
+let env.std.compress.deflate
+let env.std.compress.deflate.(flaw)
 
-let packed := match hex.decode digits with
-  | hex.means data -> data
-  | hex.wrong _    -> ""
+let tell : bytes -> () / alloc, fail oom, log :=
+  | packed -> (
+    let room := arena 1000;
+    let xs   := mut (vec.empty_in room ());
+    match with (attempt flaw) (deflate.into 1000 xs packed) with
+      | ok ()   -> println (text_of (vec.view xs))
+      | err why -> println "${deflate.explain why}"
+  )
+
+let text_of : bytes -> string :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err at  -> "no text from byte ${at} on"
 ```
 
-先頭の 10 バイトと残りをそれぞれ HTTP のチャンクにして，組み立てた応答を読みます．圧縮を解くと初めて `Tea is served from two to four. Tea is served.` という文が現れます．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/transcript.txt)の `packed.lyr` の行と見比べてください．
+最初の文字列は `a rose is a rose is a rose` です．二つ目は同じものから末尾の数バイトを除いたもので，三つ目はそもそも圧縮されたデータではありません．プログラムはそれぞれの理由を出力して先へ進みます．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/compress/transcript.txt)の行と見比べてください．
 
-この例は入力が決まっているので，失敗したら空のバイト列で代用しています．利用者から入力を受け取るなら，`hex.wrong at` の位置を残しましょう．[S0 のテスト](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/encoding/spec.lyr)を見ると，空文字列を正しく読み取った場合にも 0 バイトの結果が得られます．
+`deflate.into 1000` の数は，プログラムが受け取るバイト数の上限です．圧縮された 1000 バイトは 100 万バイトに展開されることもあるので，この関数は上限を必ず求めます．データが上限より長ければ，エラーは `too_large` になります．
+
+`deflate.into` が返すのはバイト列で，文字列ではありません．`str.from_utf8` で確かめて，初めて `str` になります．
 
 ## 練習問題　途中まで読めたバイト列 {#exercise}
 
-`full` に戻ります．ベクターにはすでに 1 バイト `0a` が入っています．もう 1 バイト入る余裕があるところへ，`hex.into` で `0b0` を追記します．失敗の位置はいくつでしょうか．その後で `hex.encode hex.lower (vec.view xs)` を呼ぶと何が得られますか．
+ベクターにはすでに 1 バイト `0a` が入っています．もう 1 バイト入る余裕があるところへ，`hex.into` で `0b0` を追記します．失敗の位置はいくつでしょうか．その後で `hex.encode hex.lower (vec.view xs)` を呼ぶと何が得られますか．
 
 ## 解答　読み終えた組を数える {#solution}
 
@@ -113,4 +135,4 @@ let packed := match hex.decode digits with
 
 [cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) の `vecs` を読むか，`"$lyr" exec tests/next/encoding/hex/cases.lyr` で確かめてください．[読み取りの仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md)には失敗後に残る変更が書かれています．全体を読めたときだけ結果を使いたい場合は，新しいベクターに読み込んで成功時にだけ採用します．
 
-次の [CSV と表の整形](/ja/learn/std-data/) では S0 で行全体を扱います．ほかの `full` のモジュールは[標準ライブラリ案内](/ja/learn/library/)から探せます．
+次の [CSV と表の整形](/ja/learn/std-data/) では行全体を扱います．ほかの `full` のモジュールは[標準ライブラリ案内](/ja/learn/library/)から探せます．

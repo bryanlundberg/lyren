@@ -12,7 +12,6 @@ lyr exec lyren/std/examples/feed.lyr < /dev/null
 | [feed](feed.lyr) | Turns an RSS feed into a page, with whole links and without the ones that run a script | [xml](../encoding/README.md#xml), [html](../encoding/README.md#texts-inside-of-other-texts), [url](../net/README.md#urls), [template](../text/README.md#templates) |
 | [guest_book](guest_book.lyr) | Answers a request of HTTP that brings a form and a cookie | [http](../net/http/README.md), [cookie](../net/http/README.md#cookies), [query](../net/README.md#urls), [media](../encoding/mime/README.md), [template](../text/README.md#templates) |
 | [login](login.lyr) | Follows the answer of a server: the next request has the right target, host and cookie | [http](../net/http/README.md), [cookie](../net/http/README.md#cookies), [url](../net/README.md#urls) |
-| [packed](packed.lyr) | Reads an answer that comes in chunks and is compressed | [http](../net/http/README.md), [deflate](../compress/README.md), [hex](../encoding/hex.lyr) |
 | [letter](letter.lyr) | Lists the parts of a mail with their names, types and sizes | [multipart](../encoding/mime/README.md), [table](../text/README.md#tables) |
 | [strangers](strangers.lyr) | Finds the addresses in a log that are in no allowed network | [regex](../regex/README.md), [address and block](../net/README.md#addresses) |
 | [expenses](expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/README.md#tables), [digits](../num/README.md#numerals), [table](../text/README.md#tables) |

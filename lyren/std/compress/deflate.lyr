@@ -1,30 +1,376 @@
-// DEFLATE of RFC 1951, the compressed form in gzip, zlib, ZIP and PNG. A raw
-// stream has no name, no size and no checksum. The formats around it have.
+// env.std.compress.deflate: DEFLATE of RFC 1951, the compressed form in gzip, zlib, ZIP
+// and PNG. A raw stream has no name, no size and no checksum. The formats around it
+// have. See README.md.
 //
-// Unpacking goes over the stream twice, first to count the bytes. So the only
-// room that it takes is 7 KiB for tables and a region of exactly the size of the
-// result, and a stream that is damaged or too large takes no region at all.
-let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, size)
-let {pub} env.package.compress.decoded.(
-  cut, damaged, decoded, explain, flaw, means, too_large, wrong,
+// A stream is a row of blocks, each with its own codes. A place in the packed bytes is
+// the index of a bit, counted from the lowest bit of the first byte, so one number is
+// the whole state of a reader. Bits past the end count as 0, and whatever reads some
+// compares their end with that of the data.
+let env.core.array.(array, slice, vec)
+let env.core.bool.(false, true)
+let env.core.effect.(attempt, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, mut, ref, stack)
+let env.core.num.(u8, u32, u64)
+let env.core.option.(none, some)
+let env.core.result.(err, ok)
+let env.core.text.(bytes, str)
+let env.std.encoding.binary
+let env.std.encoding.binary.(little)
+let env.std.compress.huffman
+let env.std.compress.huffman.(build, code, crooked, meaning, sparse, whole)
+
+// Why packed bytes stand for nothing.
+let {pub} flaw := (
+  // They end too early. The ones that are there have no flaw.
+  | cut
+  // The byte at this index, or one shortly before it, cannot stand there.
+  | damaged u32
+  // The data is larger than the limit that the program gave.
+  | too_large
 )
 
-let env.package.compress.inflate.(count_to, ended, failed, prepare, stream, write_to)
+let {pub} explain : flaw -> str :=
+  | cut       -> "the packed bytes end too early"
+  | damaged _ -> "the packed bytes are damaged"
+  | too_large -> "the data is larger than the limit"
 
-// What a whole stream stands for. The limit says how many bytes the program is
-// ready to hold, since a few packed bytes can stand for a thousand times as many.
-// Bytes behind the end of the stream are damage.
-let {pub} decode : u32 -> bytes -> decoded :=
-  | limit packed -> (
-    let tables := prepare 0;
-    match stream tables (count_to limit) 0 packed 0 with
-      | failed reason -> wrong reason
-      | ended (packed := stop, unpacked := count) -> match stop with
-        | _ when stop < size packed -> wrong (damaged stop)
-        | _ -> (
-          let data := alloc count;
-          let _    := stream tables (write_to data) 0 packed 0;
-          means data
-        )
+// Put what a whole stream stands for behind the bytes of a vec. The limit says how many
+// bytes the program is ready to take, since a few packed ones can stand for a thousand
+// times as many. Bytes behind the end of the stream are damage.
+let {pub} into :
+  u32 -> mut {r} (vec u8) -> bytes -> () / alloc, fail oom, fail flaw, state r :=
+  | limit xs packed -> (
+    let first := vec.len xs;
+    match stream limit xs 0 packed with
+      | stop when stop < slice.len packed -> (
+        vec.truncate first xs;
+        fail (damaged stop)
+      )
+      | _                                 -> ()
   )
+
+// The same for a stream that starts at an index of the data. The answer is the index
+// behind it. After a failure the vec has what it had before.
+let {pub} stream :
+  u32 -> mut {r} (vec u8) -> u32 -> bytes ->
+    u32 / alloc, fail oom, fail flaw, state r :=
+  | limit xs start data -> (
+    let first  := vec.len xs;
+    let room   := goal (first := first, limit := limit);
+    let tables := mut (
+      tables (
+        lengths   := no_lengths (),
+        literals  := huffman.empty (),
+        distances := huffman.empty (),
+      )
+    );
+    match with (
+      attempt flaw
+    ) (blocks (bits_of data + 1) data (u64 start << 3) room tables xs) with
+      | ok stop -> byte_of (stop + 7)
+      | err why -> (
+        vec.truncate first xs;
+        fail why
+      )
+  )
+
+// Where the data of a stream starts in the vec, and how many bytes it may have.
+let goal := (
+  first : u32,
+  limit : u32,
+)
+
+// The lengths of the symbols of a block, and the codes that they make.
+let tables := (
+  lengths   : array u8 320,
+  literals  : code,
+  distances : code,
+)
+
+let no_lengths : () -> array u8 320 :=
+  | () -> (
+    let lengths := stack.array u8 320;
+    lengths
+  )
+
+let bits_of : bytes -> u64 :=
+  | data -> u64 (slice.len data) << 3
+
+let byte_of : u64 -> u32 :=
+  | bit -> u32 (bit >> 3 & 0xffffffff)
+
+// Every block, symbol and length takes a bit at least. So the number of bits bounds
+// the steps, which steps counts down.
+let blocks :
+  u64 -> bytes -> u64 -> goal -> mut {s} tables -> mut {r} (vec u8) ->
+    u64 / alloc, fail oom, fail flaw, state r, state s :=
+  | 0 _ _ _ _ _ -> fail cut
+  | steps data bit room tables xs -> (
+    let head := peek bit data;
+    let next := bit + 3;
+    reach next data;
+    let stop := match head >> 1 & 3 with
+      | 0 -> stored data (byte_of (next + 7)) room xs
+      | 1 -> (
+        fixed tables;
+        symbols steps data next room tables.literals tables.distances xs
+      )
+      | 2 -> (
+        let now := dynamic data next tables;
+        symbols steps data now room tables.literals tables.distances xs
+      )
+      | _ -> broken bit;
+    match head & 1 with
+      | 0 -> blocks (steps - 1) data stop room tables xs
+      | _ -> stop
+  )
+
+let broken : u64 -> a / fail flaw :=
+  | bit -> fail (damaged (byte_of bit))
+
+// Whatever ends at this bit is there.
+let reach : u64 -> bytes -> () / fail flaw :=
+  | bit data when bit ≤ bits_of data -> ()
+  | _ _ -> fail cut
+
+// The bits from a place on, the first one lowest. At least 57 of them count.
+let peek : u64 -> bytes -> u64 :=
+  | bit data -> (
+    let word := match binary.u64_at little (byte_of bit) data with
+      | some word -> word
+      | none      -> last 8 (byte_of bit) data;
+    word >> u32 (bit & 7)
+  )
+
+// The last bytes of the data, with 0 for each one behind them.
+let last : u32 -> u32 -> bytes -> u64 :=
+  | 0 _ _ -> 0
+  | n at data when at < slice.len data -> (
+    last (n - 1) (at + 1) data << 8 | u64 data[at]
+  )
+  | _ _ _ -> 0
+
+// A block that holds its bytes as they are, behind their number and the same number
+// with every bit turned.
+let stored :
+  bytes -> u32 -> goal -> mut {r} (vec u8) ->
+    u64 / alloc, fail oom, fail flaw, state r :=
+  | data at room xs -> match binary.u32_at little at data with
+    | none -> fail cut
+    | some word -> (
+      let count := word & 0xffff;
+      let start := at + 4;
+      match count + (word >> 16) with
+        | 0xffff when start ≤ slice.len data ∧ count ≤ slice.len data - start -> (
+          fits count room xs;
+          keep data[start..start + count] xs;
+          u64 (start + count) << 3
+        )
+        | 0xffff -> fail cut
+        | _      -> fail (damaged at)
+    )
+
+let fits : u32 -> goal -> ref (vec u8) -> () / fail flaw :=
+  | count room xs when count ≤ room.limit - (vec.len xs - room.first) -> ()
+  | _ _ _ -> fail too_large
+
+let keep : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part xs -> match vec.append part xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The codes that the format fixes.
+let fixed : mut {s} tables -> () / state s :=
+  | tables -> (
+    fixed_lengths 0 tables;
+    build tables.lengths[0..288]   tables.literals;
+    build tables.lengths[288..320] tables.distances;
+    ()
+  )
+
+let fixed_lengths : u32 -> mut {s} tables -> () / state s :=
+  | at tables when at < 320 -> (
+    tables.lengths[at] := match at with
+      | _ when at < 144 -> 8
+      | _ when at < 256 -> 9
+      | _ when at < 280 -> 7
+      | _ when at < 288 -> 8
+      | _               -> 5;
+    fixed_lengths (at + 1) tables
+  )
+  | _ _ -> ()
+
+// Unpack the symbols of a block up to its end, and give the bit behind it. A symbol is a
+// byte, or the length of a copy whose distance follows.
+let symbols :
+  u64 -> bytes -> u64 -> goal -> ref code -> ref code -> mut {r} (vec u8) ->
+    u64 / alloc, fail oom, fail flaw, state r :=
+  | 0 _ _ _ _ _ _ -> fail cut
+  | steps data bit room literals distances xs -> match known literals bit data with
+    | (256, next) -> next
+    | (symbol, next) when symbol < 256 -> (
+      fits 1 room xs;
+      put (u8 (symbol & 255)) xs;
+      symbols (steps - 1) data next room literals distances xs
+    )
+    | (symbol, next) -> (
+      let (count, from) := count_of (symbol - 257) next data;
+      let (back, behind) := distance_of distances from data;
+      within back (vec.len xs - room.first) from;
+      fits count room xs;
+      again count back xs;
+      symbols (steps - 1) data behind room literals distances xs
+    )
+
+let put : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | byte xs -> match vec.push byte xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// The symbol at a bit and the bit behind it.
+let known : ref code -> u64 -> bytes -> (u32, u64) / fail flaw :=
+  | code bit data -> match meaning code (peek bit data) with
+    | (_, 0) when bit = bits_of data -> fail cut
+    | (_, 0) -> broken bit
+    | (symbol, length) -> (
+      let next := bit + u64 length;
+      reach next data;
+      (symbol, next)
+    )
+
+// A length and a distance are both written as a symbol for a range and the place in the
+// range, whose size is a power of two.
+let count_of : u32 -> u64 -> bytes -> (u32, u64) / fail flaw :=
+  | symbol bit _ when 28 < symbol -> broken bit
+  | symbol bit data -> (
+    let (more, least) := match symbol with
+      | 28 -> (0, 255)
+      | _  -> range 2 symbol;
+    let next := bit + u64 more;
+    reach next data;
+    (low more (peek bit data) + least + 3, next)
+  )
+
+let distance_of : ref code -> u64 -> bytes -> (u32, u64) / fail flaw :=
+  | distances bit data -> match known distances bit data with
+    | (symbol, _) when 29 < symbol -> broken bit
+    | (symbol, from) -> (
+      let (more, least) := range 1 symbol;
+      let next := from + u64 more;
+      reach next data;
+      (low more (peek from data) + least + 1, next)
+    )
+
+// How many bits the place in a range takes, and where the range starts. The ranges
+// double in size after every few symbols, and two to the power fold tells how many.
+let range : u32 -> u32 -> (u32, u32) :=
+  | fold symbol -> (
+    let few := u32 1 << (fold & 7);
+    match symbol < few with
+      | true  -> (0, symbol)
+      | false -> (
+        let more := (symbol >> (fold & 7)) - 1;
+        (more, few + (symbol & few - 1) << (more & 31))
+      )
+  )
+
+// The lowest bits, as many as n says.
+let low : u32 -> u64 -> u32 :=
+  | n bits -> u32 (bits & 0xffffffff) & (u32 1 << (n & 31)) - 1
+
+let within : u32 -> u32 -> u64 -> () / fail flaw :=
+  | back written _ when back ≤ written -> ()
+  | _ _ bit -> broken bit
+
+// Put so many bytes again that stand so far back. The copy can reach bytes that it wrote
+// itself, which repeats them.
+let again : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | n back xs when 0 < back ∧ back ≤ vec.len xs -> (
+    put xs[vec.len xs - back] xs;
+    again (n - 1) back xs
+  )
+  | _ _ _ -> ()
+
+// Read the codes at the start of a block, and give the bit behind them. Their lengths are
+// symbols of a code too, whose own lengths take three bits each.
+let dynamic : bytes -> u64 -> mut {s} tables -> u64 / fail flaw, state s :=
+  | data bit tables -> (
+    let head      := peek bit data;
+    let literals  := u32 (head & 31) + 257;
+    let distances := u32 (head >> 5  & 31) + 1;
+    let count     := u32 (head >> 10 & 15) + 4;
+    let from      := bit + 14;
+    let next      := from + u64 count * 3;
+    reach from data;
+    match literals ≤ 286 ∧ distances ≤ 30 with
+      | true  -> ()
+      | false -> broken bit;
+    reach next data;
+    outer 0 count (peek from data) tables;
+    match build tables.lengths[0..19] tables.literals with
+      | whole -> ()
+      | _     -> broken next;
+    let stop := lengths 320 data next 0 (literals + distances) 0 tables;
+    match tables.lengths[256] with
+      | 0 -> broken stop
+      | _ -> ();
+    both literals (literals + distances) stop tables;
+    stop
+  )
+
+let both : u32 -> u32 -> u64 -> mut {s} tables -> () / fail flaw, state s :=
+  | literals all bit tables when literals ≤ all ∧ all ≤ 320 -> (
+    let first  := build tables.lengths[0..literals]   tables.literals;
+    let second := build tables.lengths[literals..all] tables.distances;
+    match (first, second) with
+      | (crooked, _) -> broken bit
+      | (_, crooked) -> broken bit
+      | _            -> ()
+  )
+  | _ _ bit _ -> broken bit
+
+// The lengths for the code of the lengths, in an order that puts the rare ones last.
+let outer : u32 -> u32 -> u64 -> mut {s} tables -> () / state s :=
+  | at count bits tables when at < 19 -> (
+    tables.lengths[order[at]] := match at < count with
+      | true  -> u8 (bits & 7)
+      | false -> 0;
+    outer (at + 1) count (bits >> 3) tables
+  )
+  | _ _ _ _ -> ()
+
+let order : array u8 19 := [
+  16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
+]
+
+// Read the lengths from an index up to a stop. The symbols from 16 on repeat the last
+// one or 0.
+let lengths :
+  u32 -> bytes -> u64 -> u32 -> u32 -> u8 -> mut {s} tables ->
+    u64 / fail flaw, state s :=
+  | steps data bit at stop last tables when 0 < steps ∧ at < stop -> (
+    let (symbol, next) := known tables.literals bit data;
+    let rest := peek next data;
+    let (length, times, more) := match symbol with
+      | 16 -> (last, u32 (rest & 3) + 3, u64 2)
+      | 17 -> (0, u32 (rest & 7)   + 3,  3)
+      | 18 -> (0, u32 (rest & 127) + 11, 7)
+      | _  -> (u8 (symbol & 15), 1, 0);
+    reach (next + more) data;
+    match symbol with
+      | _ when stop - at < times -> broken bit
+      | 16 when at = 0           -> broken bit
+      | _                        -> ();
+    set at (at + times) length tables;
+    lengths (steps - 1) data (next + more) (at + times) stop length tables
+  )
+  | _ _ bit _ _ _ _ -> bit
+
+let set : u32 -> u32 -> u8 -> mut {s} tables -> () / state s :=
+  | at stop length tables when at < stop ∧ at < 320 -> (
+    tables.lengths[at] := length;
+    set (at + 1) stop length tables
+  )
+  | _ _ _ _ -> ()

@@ -246,7 +246,7 @@ A function on a type of numbers belongs into the module of that type, as
 | Module | Takes over | Today | Needs | Effect | Size |
 | --- | --- | --- | --- | --- | --- |
 | `checksum` | Go `hash/crc32`, `hash/crc64`, `hash/adler32` | Next dialect: [CRC-32 and Adler-32](next/checksum.md). Library: [the same](checksum/README.md) | `integers`, `storage` | none | small |
-| `compress.deflate` | Go `compress/flate`, `compress/gzip`, `compress/zlib` | Library: [unpacking](compress/README.md) | `integers`, `storage`, `io` module | caller's | large |
+| `compress.deflate` | Go `compress/flate`, `compress/gzip`, `compress/zlib` | Next dialect: [unpacking](compress/README.md) | `integers`, `storage`, `io` module | caller's | large |
 | `compress.lzw` | Go `compress/lzw` | None | as above | caller's | small |
 | `compress.bzip2` | Go `compress/bzip2`, reading only | None | as above | caller's | medium |
 | `archive.tar` | `tar.h`, `cpio.h`, Go `archive/tar` | None | `io`, `parse` modules | caller's | medium |

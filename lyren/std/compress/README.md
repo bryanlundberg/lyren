@@ -1,69 +1,95 @@
 # Compression
 
-Smaller forms of bytes, and what they stand for. Each format is a module, as
-`env.std.compress.deflate`. The data comes last, so a pipe carries it.
+[deflate.lyr](deflate.lyr) · [huffman.lyr](huffman.lyr) · [Suite](spec.lyr) · [Standard library](../README.md)
 
-| Function | Answer |
-| --- | --- |
-| `deflate.decode limit packed` | What a whole stream of RFC 1951 stands for |
-| `deflate.explain flaw` | A few words for what is wrong |
+Smaller forms of bytes, and what they stand for. `env.std.compress.deflate` unpacks
+DEFLATE of RFC 1951, the form inside of gzip, zlib, ZIP and PNG.
 
-Nobody has to trust packed bytes. Unpacking answers with one of these, and it
-never stops the program:
-
-| Answer | When |
-| --- | --- |
-| `means data` | The bytes are whole |
-| `wrong cut` | They end too early. Every shorter part of good packed bytes gives this |
-| `wrong (damaged at)` | The byte at this index, or one shortly before it, cannot stand there |
-| `wrong too_large` | The data is larger than the limit |
-
-The limit is the most bytes that the program is ready to hold. It needs one,
-since a thousand packed bytes can stand for a million.
-
-```lyren
-let env.core.num.(u32)
-let env.s0.mem.(bytes)
+```text
+$ cat page.lyr
+// The program of the page: what three packed texts of a server stand for.
+let env.core.array.(vec)
+let env.core.effect.(attempt, fail)
+let env.core.failure.(oom)
+let env.core.io.(println)
+let env.core.mem.(alloc, arena, mut)
+let env.core.result.(err, ok)
+let env.core.text.(bytes, str, string)
 let env.std.compress.deflate
-let env.std.io.print
+let env.std.compress.deflate.(flaw)
 
-let tell : bytes -> u32 :=
-  | packed -> match deflate.decode 1000 packed with
-    | deflate.means data -> print.line data
-    | deflate.wrong why  -> deflate.explain why |> print.line
-
-let main : u32 -> u32 :=
-  | _ -> (
-    let _ := tell "KT(\xca/NU\xc8,VHDc\x01\x00";
-    let _ := tell "KT(\xca/NU";
-    tell "\x07"
+let main :=
+  | () -> (
+    tell (bytes "KT(\xca/NU\xc8,VHDc\x01\x00");
+    tell (bytes "KT(\xca/NU");
+    tell (bytes "\x07")
   )
-```
 
-It prints this:
+let tell : bytes -> () / alloc, fail oom, log :=
+  | packed -> (
+    let room := arena 1000;
+    let xs   := mut (vec.empty_in room ());
+    match with (attempt flaw) (deflate.into 1000 xs packed) with
+      | ok ()   -> println (text_of (vec.view xs))
+      | err why -> println "${deflate.explain why}"
+  )
 
-```
+let text_of : bytes -> string :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err at  -> "no text from byte ${at} on"
+$ lyr exec page.lyr
 a rose is a rose is a rose
 the packed bytes end too early
 the packed bytes are damaged
+value ()
 ```
 
-## What the suite leaves
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `into limit xs packed` | `() / alloc, fail oom, fail flaw, state r` | Puts what a whole stream stands for behind the bytes of the vec `xs` |
+| `stream limit xs start data` | `u32 / alloc, fail oom, fail flaw, state r` | The same for a stream that starts at a byte of the data. The answer is the index of the byte behind it. |
+| `explain flaw` | `str` | A few words for what is wrong |
 
-`lyr test --mutate //std/compress:spec` reports 40
-[survivors](../../test/mutation.md#the-report). None of them changes an answer:
+Nobody has to trust packed bytes. Whatever they are, unpacking ends, and it never stops
+the program. It fails with one of these:
 
-| Survivors | Why no case can notice them |
+| Flaw | When |
 | --- | --- |
-| 8 results, as the 0 at the end of `moved`, and the input of `prepare` | Every caller drops them |
-| 4 sizes: a room of 321 bytes, 65 and 20 bytes set to 0, 513 short entries | The byte or the entry more is written again before anything reads it |
-| 4 changes that leave short entries out | An entry of 0 sends `meaning` to `walk`, which gives the same in more steps |
-| 4 changes of a value that `match` takes and no arm reads | The arms ask only their conditions |
-| 11 checks, as `cut` in `blocks` and `crossed` in `build` | A later check gives the same answer, since the bits past the end are 0 and a code with too many symbols has no count that fits |
-| 7 changes in `low.load` | The slower way gives the same bits, and its fourth byte is past the end |
-| 2 changes of the missing code in `lengths` | The code of the lengths is whole, so every pattern has a code |
+| `cut` | The bytes end too early. Every shorter part of good packed bytes gives this |
+| `damaged at` | The byte at this index, or one shortly before it, cannot stand there |
+| `too_large` | The data is larger than the limit |
 
-A code with one symbol keeps the place of an older code in the room. The stream
-`one_distance` of the suite has two such codes for that reason. The change that
-gives `walk` a wrong start for the short entries counts as `endless` and is
-noticed only by its steps.
+- The limit is the most bytes that the program is ready to take. It needs one, since a
+  thousand packed bytes can stand for a million.
+- After a failure `xs` has what it had before.
+- `into` takes bytes behind the end of the stream as damage. A format that frames a
+  stream, as gzip does, takes `stream` and reads on behind it.
+- A raw stream has no checksum, so damage can go unnoticed. The formats around it have
+  [one](../next/checksum.md).
+
+## How it works
+
+A stream is a row of blocks, and each has codes of its own, in which a frequent symbol
+takes few bits. [huffman.lyr](huffman.lyr) makes such a code from the lengths of the
+symbols alone. A table gives the meaning of the next nine bits at once, and only a longer
+code is followed bit by bit.
+
+The reader has one number for its place, the index of a bit, and looks at eight bytes
+from there on. The unpacked bytes are the window for the copies, so nothing is held
+twice. Each step takes a bit at least, so the number of bits bounds the steps, and the
+type of `into` has no `diverge`.
+
+## How it is tested
+
+The [suite](spec.lyr) has streams of zlib and some made by hand, for each kind of block
+and each flaw. It takes every shorter part of four streams and changes every bit of four
+others, one at a time, and the answers are those of zlib.
+
+Beside the suite, 18,000 streams that zlib had packed at all levels, most of them cut or
+changed afterwards, gave the same answers as Python's `zlib` and the same places of the
+damage as the S0 version before. For 693 KB that stand for 2 MB of words the program
+takes 24 ms on an Apple M5 Pro, where the S0 version took 51 ms.
+
+The [transcript](../../../tests/next/compress/transcript.txt) runs the program above with
+the evaluator and as a native program.

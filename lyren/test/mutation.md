@@ -145,9 +145,8 @@ evaluator could not.
 
 A change costs a run of the suite and its share of a compilation. In the full dialect it
 has a compilation of its own, and one that needs a native program takes 30 ms more.
-`//std/compress:spec` with its 549 changes takes 3 seconds on four processors. All 54
-suites of this repository with 19,776 changes take 66 seconds there, most of it for the
-long suites of `std/regex`. See the [measurements](../../.x/bench/performance.md#changed-suites--2026-12-26)
+The 54 suites that this repository had in S0 on 2026-12-26 with 19,776 changes take 66
+seconds on four processors, most of it for the long suites of `std/regex`. See the [measurements](../../.x/bench/performance.md#changed-suites--2026-12-26)
 for what sharing a program saves.
 
 ## Limits

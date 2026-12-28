@@ -1,0 +1,149 @@
+// env.std.compress.huffman: the codes of DEFLATE, in which a frequent symbol takes few
+// bits. RFC 1951 makes a code from nothing but the length of each symbol: the shorter
+// codes come first, and those of one length count up in the order of their symbols.
+let env.core.array.(array, slice)
+let env.core.effect.(state)
+let env.core.mem.(mut, ref, stack)
+let env.core.num.(u8, u16, u32, u64)
+
+// The codes of one length are a row of numbers, and those of the next length go on
+// behind it. ends has the number behind the last one of each length, and shifts what
+// leads from a number to the place of its symbol.
+//
+// short tells what the next nine bits mean, which are enough for most symbols: the
+// symbol times 16 and the length of its code, or 0.
+let {pub} code := (
+  ends    : array u32 16,
+  shifts  : array u32 16,
+  symbols : array u16 288,
+  short   : array u16 512,
+)
+
+// What the lengths of the symbols make.
+let {pub} shape := (
+  // A code in which all bits mean something.
+  | whole
+  // One symbol of one bit, or none at all.
+  | sparse
+  // More symbols than their bits can tell apart, or too few.
+  | crooked
+)
+
+// The room for a code. No bits mean anything in it.
+let {pub} empty : () -> code :=
+  | () -> (
+    let ends    := stack.array u32 16;
+    let shifts  := stack.array u32 16;
+    let symbols := stack.array u16 288;
+    let short   := stack.array u16 512;
+    code (ends := ends, shifts := shifts, symbols := symbols, short := short)
+  )
+
+// Make the code of the symbols from 0 on that have these lengths, where 0 means none.
+let {pub} build : slice u8 -> mut {s} code -> shape / state s :=
+  | lengths made -> (
+    let counts := mut (stack.array u32 16);
+    count 0 lengths counts;
+    let (patterns, used) := rows 1 0 0 counts made;
+    clear 0 made;
+    match (patterns, used) with
+      | (32768, _) -> listed 0 lengths whole  made
+      | (0, _)     -> listed 0 lengths sparse made
+      | (16384, 1) -> listed 0 lengths sparse made
+      | _          -> crooked
+  )
+
+// How many symbols have each length.
+let count : u32 -> slice u8 -> mut {s} (array u32 16) -> () / state s :=
+  | at lengths counts when at < slice.len lengths -> (
+    let length := lengths[at] & 15;
+    counts[length] := counts[length] + 1;
+    count (at + 1) lengths counts
+  )
+  | _ _ _ -> ()
+
+// Find where the row of each length starts. The answer has how many of the 32768
+// patterns of 15 bits start with a code, and how many symbols have one.
+let rows :
+  u32 -> u32 -> u32 -> ref (array u32 16) -> mut {s} code -> (u32, u32) / state s :=
+  | length number place counts made when length < 16 -> (
+    made.ends[length] := number;
+    made.shifts[length] := place - number;
+    let next := number + counts[length];
+    match length with
+      | 15 -> (next, place + counts[length])
+      | _  -> rows (length + 1) (next << 1) (place + counts[length]) counts made
+  )
+  | _ number place _ _ -> (number, place)
+
+let clear : u32 -> mut {s} code -> () / state s :=
+  | at made when at < 512 -> (
+    made.short[at] := 0;
+    clear (at + 1) made
+  )
+  | _ _ -> ()
+
+// Give each symbol the next number of its length.
+let listed : u32 -> slice u8 -> shape -> mut {s} code -> shape / state s :=
+  | symbol lengths result made when symbol < 288 ∧ symbol < slice.len lengths -> (
+    match u32 lengths[symbol] & 15 with
+      | 0 -> ()
+      | length -> (
+        let number := made.ends[length];
+        made.ends[length] := number + 1;
+        put symbol length number made
+      );
+    listed (symbol + 1) lengths result made
+  )
+  | _ _ result _ -> result
+
+let put : u32 -> u32 -> u32 -> mut {s} code -> () / state s :=
+  | symbol length number made -> (
+    let place := number + made.shifts[length & 15];
+    match place < 288 with
+      | true  -> (
+        made.symbols[place] := u16 (symbol & 511);
+      )
+      | false -> ();
+    match length < 10 with
+      | true  -> (
+        let entry := u16 ((symbol & 511) << 4 | (length & 15));
+        repeat 0 (u32 512 >> (length & 15)) length (turned length number 0) entry made
+      )
+      | false -> ()
+  )
+
+// Every pattern that starts with the bits of a code means the same. n of them do.
+let repeat : u32 -> u32 -> u32 -> u32 -> u16 -> mut {s} code -> () / state s :=
+  | i n length start entry made when i < n -> (
+    made.short[(i << (length & 15) | start) & 511] := entry;
+    repeat (i + 1) n length start entry made
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The lowest bits of a number in the opposite order, as many as a length says.
+let turned : u32 -> u32 -> u32 -> u32 :=
+  | 0 _ made      -> made
+  | n number made -> turned (n - 1) (number >> 1) (made << 1 | (number & 1))
+
+// The symbol whose code the next bits start with, the first bit lowest, and the length
+// of the code. No code has the length 0.
+let {pub} meaning : ref code -> u64 -> (u32, u32) :=
+  | code bits -> match code.short[u32 (bits & 511)] with
+    | 0     -> walk code bits 1 0
+    | entry -> (u32 entry >> 4, u32 entry & 15)
+
+// The first bit is the highest one of the number, which ends the row of its length or
+// belongs to a longer code.
+let walk : ref code -> u64 -> u32 -> u32 -> (u32, u32) :=
+  | code bits length above when length < 16 -> (
+    let number := above << 1 | u32 (bits & 1);
+    match number < code.ends[length] with
+      | true  -> (symbol_at (number + code.shifts[length]) code, length)
+      | false -> walk code (bits >> 1) (length + 1) number
+  )
+  | _ _ _ _ -> (0, 0)
+
+let symbol_at : u32 -> ref code -> u32 :=
+  | place code when place < 288 -> u32 code.symbols[place]
+  | _ _ -> 0
