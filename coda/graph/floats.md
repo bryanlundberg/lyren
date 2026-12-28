@@ -86,9 +86,24 @@ is not 0 for an infinity, and another order of a sum rounds elsewhere.
 | `share` | Keeps the first of two operations with the same operands in the same order, and the same types |
 | `dead` | Drops an operation that nothing uses, but not `to_u` and `to_s`, which may trap |
 | `charges` | Joins no charges over a `to_u` or `to_s` |
-| `hoist` | Moves none |
+| `hoist` | Moves invariant float operations except `to_u` and `to_s` |
 
 All others move or copy a float as they do a word.
+
+### A number computed once per loop
+
+[Hoist](hoist.lyr) uses the types checked on the instruction. Even on a path
+that skips the loop body, a square root or float division can only give a value.
+The order of operands and every rounding step stay the same. A comparison next
+to the check or switch that reads it stays there so the processor can use its
+flags.
+
+The loop needs one outside predecessor that jumps straight to its header.
+Each operand must dominate that jump or move there first. A call in the loop
+prevents the move. Each pass moves at most twelve instructions per loop,
+including the literals that they need. The [cases](../../tests/compiler/coda/graph/README.md#passes)
+compare results, traps and units spent. Loads still need a proof that they can
+move safely ([L2](../optimizations/loops.md), [#3829](https://github.com/ubugeeei-prod/lyren/issues/3829)).
 
 ## In WebAssembly
 

@@ -14,6 +14,8 @@ let env.package.graph.places
 
 let env.package.graph.cells
 
+let env.package.graph.words
+
 let env.package.graph.homes
 
 let env.package.graph.code
@@ -251,28 +253,42 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when max_per_loop < found + 1 -> found
     | _ -> (
       let def  := code.defined b at;
-      let more := try_hoist b p at v;
+      let more := try_hoist b p at v (max_per_loop - found);
       instructions b p (code.after b at) last (v + def) (found + more)
     )
 
-// Only strictly pure, non-trapping computations may hoist: non-dividing binary
-// operations (opcodes 1..3 and 8..17) and conversions (18..20). Loop-local
-// constants (opcode 0) hoist on demand before their hoisted users. Comparisons
-// directly feeding a check or switch stay local to preserve flag fusion.
-let try_hoist : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b p at v -> (
+// Only verified operations that are total on their input types. In particular
+// fdiv by zero gives an infinity or a NaN. Conversion back to a word can trap.
+// The verifier recorded both types in the opcode cell that plain copies intact.
+let try_hoist : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p at v room -> (
     let op := code.operation b at;
-    match op with
-      | _ when 19 < op - 1 -> 0
-      | _ when op - 4 < 4  -> 0
+    match arity op with
+      | 0 -> 0
       | _ when 0 < cells.load b (stand.hoist_dest + 2 * v) -> 0
       | _ when fused_test b op at v -> 0
-      | _ when op < 18              -> hoist_op b p at v (at + 4)
-      | _                           -> hoist_op b p at v 0
+      | count -> (
+        let left  := cells.load b (at + 2);
+        let right := match count with
+          | 1 -> left
+          | _ -> cells.load b (at + 4);
+        hoist_op b p v left right room
+      )
   )
 
+// Zero keeps the instruction in place. Literals move only with their users.
+let arity : u32 -> u32 :=
+  | op -> match op with
+    | _ when op - 4 < 4         -> 0
+    | _ when words.is_pair op   -> 2
+    | _ when words.is_single op -> 1
+    | _ when words.can_miss op  -> 0
+    | _ when op - 46 < 16       -> words.taken op
+    | _                         -> 0
+
+// Leave comparisons beside checks and switches for flag fusion.
 let fused_test : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b op at v -> match op - 14 < 4 with
+  | b op at v -> match comparison op with
     | false -> false
     | true  -> (
       let next := code.after     b at;
@@ -283,29 +299,43 @@ let fused_test : bytes -> u32 -> u32 -> u32 -> bool :=
         | _  -> false
     )
 
-let hoist_op : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b p at v second -> (
-    let left := cells.load b (at + 2);
-    match is_invariant b p left with
+let comparison : u32 -> bool :=
+  | op -> match op - words.first_comparison < 4 with
+    | true  -> true
+    | false -> op - 51 < 3
+
+// Reserve the whole move before appending anything. A unary instruction
+// names its one input twice, just like a square.
+let hoist_op : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p v left right room -> (
+    let first := operand_cost b p left;
+    match first < room with
       | false -> 0
-      | true  -> match second with
-        | 0 -> (
-          let c1 := ensure_operand b p left;
-          let _  := append b v p;
-          c1 + 1
-        )
-        | _ -> (
-          let right := cells.load b second;
-          match is_invariant b p right with
-            | false -> 0
-            | true  -> (
-              let c1 := ensure_operand b p left;
-              let c2 := ensure_operand b p right;
-              let _  := append b v p;
-              c1 + c2 + 1
-            )
-        )
+      | true  -> (
+        let second := match left = right with
+          | true  -> 0
+          | false -> operand_cost b p right;
+        let cost := first + second + 1;
+        match room < cost with
+          | true  -> 0
+          | false -> (
+            let _ := move_literal b p left first;
+            let _ := move_literal b p right second;
+            let _ := append b v p;
+            cost
+          )
+      )
   )
+
+// An available operand costs nothing, a local literal costs one place and
+// anything else cannot fit even in an empty preheader budget.
+let operand_cost : bytes -> u32 -> u32 -> u32 :=
+  | b p v -> match flow.dominates b (current_block b v) p with
+    | true  -> 0
+    | false -> match stand.definition b v with
+      | 0 -> max_per_loop
+      | at when code.operation b at = 0 -> 1
+      | _ -> max_per_loop
 
 let current_block : bytes -> u32 -> u32 :=
   | b v -> (
@@ -315,23 +345,10 @@ let current_block : bytes -> u32 -> u32 :=
       | _ -> to - 1
   )
 
-let is_invariant : bytes -> u32 -> u32 -> bool :=
-  | b p v -> match flow.dominates b (current_block b v) p with
-      | true  -> true
-      | false -> (
-        let at := stand.definition b v;
-        match at with
-          | 0 -> false
-          | _ -> code.operation b at = 0
-      )
-
-let ensure_operand : bytes -> u32 -> u32 -> u32 :=
-  | b p v -> match flow.dominates b (current_block b v) p with
-      | true  -> 0
-      | false -> (
-        let _ := append b v p;
-        1
-      )
+let move_literal : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p v cost -> match cost with
+    | 0 -> 0
+    | _ -> append b v p
 
 // Let a value be defined at the end of another block.
 let {pub} append : bytes -> u32 -> u32 -> u32 :=

@@ -463,7 +463,8 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [threaded](modules/threaded.json), [threaded_after](modules/threaded_after.json), [thread_actions](modules/thread_actions.json) | The numbers 1 and 0 of a test decide the next switch, and the one behind it. A literal of the passed block that is needed later moves to the first block |
 | [doubled](modules/doubled.json) | Three blocks add a number to itself six times each. To follow both operands each time would take 262,144 steps for one edge |
 | [foreign](modules/foreign.json), [foreign_local](modules/foreign_local.json) | Calls of an import that nobody reads, that repeat and that get one number stay as they are, and so does an import that nothing calls. In the second module `peek` is an ordinary function, and the same passes change each of these calls |
-| [inexact](modules/inexact.json), [inexact_less](modules/inexact_less.json) | With floats, only two equal operations with the same order of operands become one, and an unused one goes unless it can trap. x + 0, x * 1, x - x, x / x, sums in another order, sums of literals and a root in a loop stay, and charges do not join over a conversion that can trap |
+| [inexact](modules/inexact.json), [inexact_less](modules/inexact_less.json) | With floats, only two equal operations with the same order of operands become one, and an unused one goes unless it can trap. x + 0, x * 1, x - x, x / x, sums in another order, and sums of literals stay. In `round` the root moves but the product takes the previous result and stays |
+| [coefficients](modules/coefficients.json), [coefficients_once](modules/coefficients_once.json) | In `scale` the loop adds twice a square root divided by an input. All six instructions that make this number move together. In `checked` the root moves but the two conversions to words stay behind their charges |
 | [referred](modules/referred.json), [referred_less](modules/referred_less.json) | A call through a reference stays where nobody reads it and where it repeats, and nothing is known about the memory or joined over it. A function with a `ref` to it stays with all its inputs, although each call by name gives one number. In the line `references_direct` that call is by name as well, and `given` takes the inputs |
 | [ordered](modules/ordered.json), [ordered_less](modules/ordered_less.json) | Two equal atomic forms stay two, also if nobody reads them, and so does each fence. No plain load takes a word from in front of one, and no charge joins over one. The lines `handed_*_store`, `handed_fence` and `handed_*_behind` put one between a store and the call that reads it |
 | [started](modules/started.json), [started_less](modules/started_less.json) | Two equal starts stay two, also in functions whose calls repeat. No load takes a word from in front of a `spawn` or a `join`, no `enter` joins over one, and a function that is only started stays |
@@ -471,6 +472,14 @@ For the module `window`, [windows.lyr](windows.lyr) gives the edit to a generato
 | [halted](modules/halted.json), [halted_less](modules/halted_less.json) | Nothing stands behind a check that always fails and behind a call to a function that never comes back, also through other calls and a tail call. A function that returns on one path does, and so may one that calls itself for ever |
 | [summed](modules/summed.json), [summed_less](modules/summed_less.json) | A number that every call gives, but that `all` only knows after its last `embed` |
 | [handed](modules/handed.json), [handed_less](modules/handed_less.json) | Numbers that every call gives, through chains, two recursions and the memory. Inputs that swap, that change on the way or that get the other half of an `i64` stay. The lines `handed_*` each break one condition for the load |
+
+In [floats.txt](floats.txt), `scale_four` adds 2 × √9 / 2 four times. Dividing
+by negative zero gives negative infinity, while 0 / 0 makes a canonical NaN.
+In `checked`, −1 makes the root a NaN and the first conversion traps after two
+units. With 2³² the root fits a signed word but the input does not fit an unsigned
+one, so five units are spent. Zero turns must skip both conversions. In
+[passes.txt](passes.txt), `coefficients_fit` counts a literal used twice by one
+product just once. With only one place left, `coefficients_full` moves neither.
 
 These answers were checked by hand. Three comparisons of runs look for wrong
 numbers. The first and the last use the longest order of all passes:
