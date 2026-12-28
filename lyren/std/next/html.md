@@ -99,7 +99,8 @@ let view : ref string -> () / html message :=
   | last ->
     with p
       text "Hello, ${last}!"
-    let name := with (input "name") (placeholder "Ada")
+    let name := with input "name"
+      placeholder "Ada"
     with button (greet name)
       text "Greet"
 ```
@@ -132,7 +133,8 @@ let app : request -> ref u32 -> reply u32 :=
   | _ _         -> missing
 
 let view : () -> () / html () :=
-  | () -> with h1 (text "Hello")
+  | () -> with h1
+    text "Hello"
 ```
 
 ## A page that people use
