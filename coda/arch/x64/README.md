@@ -443,7 +443,8 @@ have both.
 On a backward jump to a pure two-way `switch` header (at most a fused comparison and
 unspotted literals, with no fuel charges) whose back-edge into the loop needs no edge
 moves or room changes, [lower.lyr](lower.lyr) repeats the test in place of the
-unconditional jump back to the header.
+unconditional jump back to the header. The way out may need eight moves at most, since
+they stand behind each copy.
 
 ## Measurements
 

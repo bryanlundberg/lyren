@@ -477,7 +477,9 @@ When a backward edge jumps to a block that only runs a two-way `switch` (at most
 comparison and unspotted literals, with no fuel charges), and one of its edges goes back
 into the loop without edge moves, `lower.lyr` repeats that test after the incoming edge's
 moves. Each turn of the loop then ends with the conditional branch back to the body and
-avoids the unconditional jump to the header.
+avoids the unconditional jump to the header. The moves of the way out stand behind each
+copy, so a header whose way out needs more than eight keeps its place, and the code stays
+linear in the size of the module.
 
 ## Without flags
 

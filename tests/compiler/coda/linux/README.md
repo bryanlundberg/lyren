@@ -79,6 +79,12 @@ case of [#4066](https://github.com/ubugeeei-prod/lyren/issues/4066). Only
 `f0` runs. The xor of 1 through 100 is 100, so every check must pass and the
 program must return without writing anything.
 
+[ways_back.lyr](../graph/ways_back.lyr) writes ten functions whose loops have 900
+ways back each. A lowerer that repeats the test of a loop at a way back also
+repeats the 112 moves of the way out. Then the code has no room, and the RISC-V
+lowerer runs out of fuel. So a test with more than
+[eight moves](../../../../coda/machine/README.md) behind it stays where it is.
+
 Two modules are about the [bound of the stack](../../../../coda/machine/README.md#the-bound-of-the-stack).
 [wide](../graph/modules/wide.coda) nests as many calls as its room admits, which take more
 than 8 MiB, and then one more. [nested](../graph/modules/nested.coda) goes round with tail
