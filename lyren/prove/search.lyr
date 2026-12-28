@@ -103,14 +103,26 @@ let all_rules := 16382
 
 let budget    := 512
 
-// The work that all searches of a unit may take together: the steps of each session
-// times its words, since a step reads the whole session. That took 75 to 220
-// instructions for each word in 24 kinds of units. A filter has five billion for each
-// MiB, so this keeps the settling filter from running out of them. Writing a session
-// and reading it counts as some steps too. Every question that comes later is open.
-let {package} unit_budget := 15728640
+// The work that all searches of a unit may take together. A step reads the whole session,
+// and writing a session and reading its proof goes over it again, so a session counts as
+// its steps times its words, each with a part that does not depend on it. The filter may
+// take 40 billion steps of its own. In 47 random units, with numbers of 32 and 64 bits and
+// up to 60 facts, one of this work took 174 to 536 of them, so all of it takes less than
+// half. Every question that comes later is open.
+let {package} unit_budget := 32000000
 
-let session_cost          := 16
+let more_steps            := 64
+
+let more_words            := 64
+
+// Only an answer to command 11 says how many steps the search took.
+let work_of : bytes -> u32 -> u32 :=
+  | output at -> (
+    let taken := match get4 (output, 4) with
+      | 11 -> get4 (output, 16)
+      | _  -> 0;
+    (taken + more_steps) * (at + more_words)
+  )
 
 let {package} spent : bytes -> u32 :=
   | p -> get4 (p, 60)
@@ -146,7 +158,7 @@ let solve_session : prover -> u32 -> u32 -> finding :=
     let _ := put4 (c, at * 4 + 12, budget);
     let _ := put4 (c, at * 4 + 16, 0);
     let _ := run_words arena c output (at + 5);
-    let _ := put4 (p, 60, spent p + (session_cost + get4 (output, 16)) * at);
+    let _ := put4 (p, 60, spent p + work_of output at);
     match get4 (output, 4) with
       | 11 -> match get4 (output, 8) with
         | 1 -> confirmed_by_both tools term at
