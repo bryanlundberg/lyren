@@ -47,6 +47,13 @@ does a word of 32 bits that an edge brings to one of these, since an f32 can hav
 anything above it. [wishes.lyr](wishes.lyr) then asks for one spot for both sides of
 `bits` and `from_bits`.
 
+Only `bits` and `from_bits` give a word a reason to live in a float
+register. An edge can pass that reason on. With no float values, even
+a cycle of edges has nowhere to get it from. [marks.begin](../graph/marks.lyr)
+already counts floats and vectors together. Both lowerers skip the search
+when this count is zero. On aarch64 [lower.lyr](../arch/aarch64/lower.lyr)
+still finds the values needed from earlier blocks before taking this shortcut.
+
 A call leaves no register for floats alone. So a word that an instruction makes and that
 lives across a call stays a word, which can have a register that calls leave alone. An
 input of a block can still be carried, and so can what an edge brings to a carried input,

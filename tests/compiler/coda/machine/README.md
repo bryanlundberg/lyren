@@ -262,6 +262,14 @@ ANSWER is a wrong result, a refusal of the
 [witness](../../../../coda/machine/README.md#witness), or the reason why the model
 stopped. It shows that a run notices the mistake.
 
+`words_refused` makes the [aarch64 lowerer](../../../../coda/arch/aarch64/lower.lyr)
+refuse a function when it skips the search for
+[words that hold floats](../../../../coda/machine/README.md#words-that-are-bits-of-floats).
+The first function of [calls](../graph/modules/calls.json) has only words.
+With the usual lowerer, `pick -1` returns 11. The function `upper` in
+[bits_words](../graph/modules/bits_words.json) has a single float input.
+`carried_upper` checks that the search runs even for that one float.
+
 The lines of [modes.txt](modes.txt) have the same form. Each makes the instruction that reads
 or sets `fpcr` one that the model does not know. A module that
 [cannot tell its mode](../../../../coda/arch/aarch64/README.md#floats-and-vectors) still gives
