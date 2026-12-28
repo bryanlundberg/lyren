@@ -168,7 +168,8 @@ let close_group : bytes -> u32 -> u32 -> u32 :=
 
 // Chapter 25 gives a handle to each payload position whose type leads back into its
 // group. So a sum is a handle when a chain of payloads that hold the next one in line
-// leads from it back to it. One that a function stands in stays open.
+// leads from it back to it. One whose layout a function needs too early stays open, see
+// sum_layouts.lyr.
 let shape_group : bytes -> u32 -> u32 :=
   | e index -> match index < declaration_count e with
     | false -> 0
@@ -186,8 +187,9 @@ let shape_member : bytes -> u32 -> u32 :=
   | e index -> (
     let _     := clear_words e sums_walked (sums_walked + elaborate_declaration_limit);
     let first := first_constructor e index;
-    let shape := payloads_ask e index first index false;
-    let _     := store_word e (declaration_type e index + 12) (first * 4 + 4 + shape);
+    let shape := newer (payloads_ask e index first index false)
+      (layout_payloads e index first index way_own);
+    let _ := store_word e (declaration_type e index + 12) (first * 4 + 4 + shape);
     match shape with
       | 1 -> ask_storage e index first
       | _ -> 0
@@ -307,7 +309,7 @@ let declared_application : bytes -> bytes -> u32 -> u32 -> u32 :=
 // The shape that a payload of this type asks of the sum index. One that holds the sum
 // in line asks for a handle: an option, a result, a product and another sum hold their
 // contents so. A box or a vector breaks the cycle, as chapter 25 says, whatever stands
-// in it. The sum behind any other type, such as a function, leaves it open.
+// in it. So does a function, which holds what it captures and neither input nor answer.
 let shape_asked : bytes -> u32 -> u32 -> bool -> u32 :=
   | e ty index behind -> (
     let t    := resolve e ty;
@@ -325,6 +327,7 @@ let shape_asked : bytes -> u32 -> u32 -> bool -> u32 :=
       | _ when t = 0              -> sum_inline
       | _ when kind = type_box    -> sum_inline
       | _ when kind = type_vector -> sum_inline
+      | _ when kind = type_arrow  -> sum_inline
       | _ when own -> match behind with
         | true  -> sum_open
         | false -> sum_handle
@@ -358,9 +361,13 @@ let payload_of_tree : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when holds_kind e ty type_rw_lock -> unsupported e missing_type_form at
       | _ when holds_stepped e ty           -> unsupported e missing_type_form at
       | _ when has_duty e ty                -> unsupported e missing_generic   at
-      | _ -> match shape_asked e ty index false with
-        | 2 -> raise_shape e index sum_open at
-        | _ -> 0;
+      | _ -> (
+        let shape := newer (shape_asked e ty index false)
+          (layout_asked e ty index way_own true);
+        match shape with
+          | 2 -> raise_shape e index sum_open at
+          | _ -> 0
+      );
     ty
   )
 

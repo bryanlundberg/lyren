@@ -156,6 +156,8 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     keeps one behind a loan. [foreign.lyr](foreign.lyr) types a function whose body is
     [foreign](bindings.md#foreign-functions).
 37. [sums.lyr](sums.lyr) checks declared sums and their constructors.
+    [sum_layouts.lyr](sum_layouts.lyr) tells whether a function in a payload needs the
+    layout of its sum too early.
 38. [variants.lyr](variants.lyr) checks the patterns on a sum.
 39. [results.lyr](results.lyr) checks the type `result t e`, its constructors
     `ok` and `err` and the patterns on them, and so `(a | b)` with `inl` and `inr`.

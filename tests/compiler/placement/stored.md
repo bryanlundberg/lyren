@@ -20,6 +20,8 @@ evaluator say of them.
 | stored_effects | Making the value logs nothing, each call does. | `log made`, `log called` twice, then `value 3` |
 | stored_failure | The function there fails while main holds two boxes. | `heap-9 heap-7`, then `fail 8` |
 | stored_arms | The arms of a match give a place two functions. | `value (9, 35)` |
+| stored_alias | A function in `left` gives `right` through an alias, and one in `right` gives `option left`. | `value 7` |
+| stored_alias_back | The same with `right` first and an alias of an alias. | `value 7` |
 | stored_again | Another clause takes its box, so the unit is lowered twice. | `heap+7 heap-7`, then `value (4, 15, 7, 101)` |
 | stored_wide | The function holds four words. | `value 11` |
 | stored_wider | Records keep one that holds five words, a call with four of five arguments and one that holds nothing. | `value (16, 17, 9)` |
@@ -48,7 +50,8 @@ evaluator say of them.
 | stored_other | A function of a text for an arrow from a number. | unsupported expression at the function |
 
 The checker rejects stored_other as a type error at the function, and accepts the
-others but five. It leaves the captures of stored_effects, stored_failure, stored_lent
+others but seven. It reads no alias of a sum, so stored_alias is unsupported `recursion`
+at `r` and stored_alias_back at `q`. It leaves the captures of stored_effects, stored_failure, stored_lent
 and stored_sum unsupported `generic`, and `let last := passes[1]` of stored_record, which
 takes a record with a text out of the array, unsupported `expression`. For those that
 pass the evaluator gives the same values and drops, but it runs neither the calls with

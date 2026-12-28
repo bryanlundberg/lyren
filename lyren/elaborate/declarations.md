@@ -122,15 +122,15 @@ overload sets. The [other rules](rules.md) hold inside them.
   when `tree` has `node forest` and `forest` has `more (tree, forest)`. The outermost
   check of the group finds its sums once it has read all payloads.
 
-  A box or vector breaks the cycle. If the only path back goes through one,
-  as in `cons (u32, box list)`, the sum stays inline. Only the box requests storage.
-  A sum that recurs through a function or a record with type parameters can be
-  declared and matched. Constructing a payload still gives `unsupported recursion`.
+  A box, a vector or a function breaks the cycle. If the only path back goes through
+  one, as in `cons (u32, box list)`, the sum stays inline. Only the box requests storage.
+  Constructing a payload is `unsupported recursion` if the sum recurs through a record
+  with type parameters or a function [needs its layout](sum_layouts.lyr) too early.
 
   A sum represented by a handle moves. An inline sum
   [copies](../.x/spec/21-resources.md#copying) if all its payloads copy.
-  [TYP.INDIRECT.008–011](../.x/tests/types/layout/functions.lyr) cover both
-  rules, including the pending case where a function returns the sum itself.
+  [TYP.INDIRECT.008–015](../.x/tests/types/layout/functions.lyr) cover both rules, and
+  [016–028](../.x/tests/types/layout/mutual.lyr) sums that lead to each other.
   See [#3588](https://github.com/ubugeeei-prod/lyren/issues/3588).
   A match moves the payloads that its arm binds out of the subject and drops
   the rest.

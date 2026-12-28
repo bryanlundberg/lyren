@@ -224,6 +224,17 @@ The programs beside the scenarios of the [replay](README.md).
 | [sum_failed](cases/sum_failed.lyr) | judgments_select | The second part of a pair fails, so the run drops the first and ends with the failure. |
 | [sum_numeral_twice](cases/sum_numeral_twice.lyr) | judgments_sort | `leaf 0x10` after `leaf 16` names the same value, so no value reaches it: unsupported. |
 | [sum_unfinished](cases/sum_unfinished.lyr) | judgments_sort | A payload names a function that builds the same sum before it has all its constructors: unsupported. |
+| [sum_answers](cases/sum_answers.lyr) | sum_unfinished | Functions in two sums give an option of the other sum, so each layout waits for the other one: unsupported. |
+| [sum_answers_apart](cases/sum_answers_apart.lyr) | sum_answers | One of the functions gives the sum itself, which needs only its name: accepted. |
+| [sum_answers_applied](cases/sum_answers_applied.lyr) | sum_answers | That sum has a type argument, so the answer makes an instance, which reads its payloads at once: unsupported. |
+| [sum_input](cases/sum_input.lyr) | sum_unfinished | A function in a payload takes the sum itself. The group filter rejects the type, and this checker alone leaves its construction unsupported. |
+| [sum_input_curried](cases/sum_input_curried.lyr) | sum_input | So does a second input. |
+| [sum_input_wrapped](cases/sum_input_wrapped.lyr) | sum_input | So does an option of the sum as the input. |
+| [sum_input_mutual](cases/sum_input_mutual.lyr) | sum_input | So does an input that is reached through an answer of another sum. |
+| [sum_input_apart](cases/sum_input_apart.lyr) | sum_input_mutual | The same pair whose function takes a number: accepted. |
+| [sum_input_boxed](cases/sum_input_boxed.lyr) | sum_input | A box around the function does not hide its input, also beside a function that only gives the sum: unsupported. |
+| [sum_input_vector](cases/sum_input_vector.lyr) | sum_input_boxed | Neither does a vector around a function whose second input is the sum. |
+| [sum_answer_boxed](cases/sum_answer_boxed.lyr) | sum_input_boxed | The function in the box gives the sum: accepted. |
 | [sum_then_move](cases/sum_then_move.lyr) | judgments_sort | An ownership error ends the check before the next sum has its type. A match before it covers its own sum, whose constructors the tree tells. |
 | [sum_then_scope](cases/sum_then_scope.lyr) | judgments_sort | So does an unknown name, which is the scope error of the unit. The match before it was a coverage error. |
 | [sum_then_payload](cases/sum_then_payload.lyr) | judgments_sort | So does a payload that is not read here, while the constructor before it has a payload and no type yet. |
