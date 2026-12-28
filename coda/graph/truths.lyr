@@ -41,10 +41,12 @@ let two     := 2
 
 let top     := 3
 
-// 1 if a sweep over a function has changed a value, 1 if one over the module has changed a
-// result, and how many blocks the function has if nobody has asked for its values yet.
-let moved   := values + places.value_room
+// Two bytes of the same word. The low byte records a change that later
+// blocks can already see. The next records one in a block already visited.
+let moved := values + places.value_room
 
+// Whether a round changed a result, and how many blocks the function has
+// if nobody has asked for its values yet.
 let fewer   := moved + 4
 
 let unasked := moved + 8
@@ -68,14 +70,6 @@ let {pub} is_one : bytes -> u32 -> bool :=
         cells.load b places.value_count |> look b count
       );
     is_bit b v
-  )
-
-// How many values the blocks up to block n have.
-let values_to : bytes -> u32 -> u32 :=
-  | b n -> (
-    let at := flow.start b n;
-    code.after_list b at
-      |> number_in b (flow.ending b n) (flow.first_value b n + cells.load b at)
   )
 
 let is_bit : bytes -> u32 -> bool :=
@@ -141,9 +135,9 @@ let functions : bytes -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | _ when cells.load b (code.results b at) = 0 -> 0
         | _ -> (
-          let _     := flow.survey b at;
-          let count := code.blocks b at |> cells.load b;
-          let _     := number b 0 count 0 |> look b count;
+          let list  := code.blocks b at;
+          let count := cells.load b list;
+          let _     := number b 0 count (list + 2) 0 |> look b count;
           let now   := endings b 0 count had;
           match now with
             | _ when now = had -> 0
@@ -155,22 +149,28 @@ let functions : bytes -> u32 -> u32 -> u32 :=
       functions b (sizes + 4) (left - 1)
     )
 
-// Tell flow.lyr the first value of each block. Return how many values there are.
-let number : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n count v -> match n with
-    | _ when n = count -> v
-    | _ -> (
-      let _ := flow.set_first_value b n v;
-      values_to b n |> number b (n + 1) count
-    )
+// Count values and find block boundaries in the same walk. A function
+// here has at least its entry. Recording a block clears its first value.
+let number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n count at v -> (
+    let first := v + cells.load b at;
+    let (last, more) := code.after_list b at |> number_in b first;
+    let _    := flow.record b n at last;
+    let _    := flow.set_first_value b n v;
+    let next := n + 1;
+    match next with
+      | _ when next = count -> more
+      | _                   -> number b next count (code.after_ending b last) more
+  )
 
-let number_in : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b last v at -> match at with
-    | _ when at = last -> v
-    | _ -> (
-      let (next, more) := code.step b at v;
-      number_in b last more next
-    )
+// Only an ending stays in place.
+let number_in : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v at -> (
+    let (next, more) := code.step b at v;
+    match next with
+      | _ when next = at -> (at, v)
+      | _                -> number_in b more next
+  )
 
 // Intersect the possible bits of all exits, then publish the result once.
 // A tail call to this function reads the old mask. Every bit still in the
@@ -234,20 +234,21 @@ let inputs : bytes -> u32 -> u32 -> u32 :=
       inputs b (v + 1) count
     )
 
-// If the last sweep still finds something, no input has a known number. What the
-// instructions make of that holds.
+// Every operand precedes its use. Only an edge changing an input of this
+// block or an earlier one can make another sweep necessary. On the last
+// sweep keep the conservative fallback for a change in either byte.
 let sweeps : bytes -> u32 -> u32 -> u32 :=
   | b count left -> (
     let _ := cells.store4 b moved 0;
     let _ := blocks b 0 count;
     match cells.load4 b moved with
       | 0 -> 0
-      | _ -> match left with
-        | 0 -> (
-          let _ := fill b values (values + cells.load4 b value_count) 0;
-          blocks b 0 count
-        )
-        | _ -> sweeps b count (left - 1)
+      | _ when left = 0 -> (
+        let _ := fill b values (values + cells.load4 b value_count) 0;
+        blocks b 0 count
+      )
+      | 1 -> 0
+      | _ -> sweeps b count (left - 1)
   )
 
 let blocks : bytes -> u32 -> u32 -> u32 :=
@@ -259,7 +260,7 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
       let first := flow.first_value b n + cells.load b at;
       let _     := code.after_list b at |> instructions b last first;
       let (way, left) := code.first_edge b last;
-      let _ := edges b way left;
+      let _ := edges b n way left;
       blocks b (n + 1) count
     )
 
@@ -272,7 +273,7 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 :=
         | 21 ->
           get (b, results + cells.load b (at + 2)) |> results_of b v (more - v) 0
         | op -> match more - v with
-          | 1 -> note b v (made b op at)
+          | 1 -> note b v (made b op at) moved
           | n -> results_of b v n 0 0;
       instructions b last more next
     )
@@ -282,16 +283,16 @@ let results_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v count k all -> match k with
     | _ when k = count -> 0
     | _ -> (
-      let _ := note b (v + k) (all % 2);
+      let _ := note b (v + k) (all % 2) moved;
       results_of b v count (k + 1) (all / 2)
     )
 
-let note : bytes -> u32 -> u32 -> u32 :=
-  | b v now -> match get (b, values + v) with
+let note : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v now flag -> match get (b, values + v) with
     | had when had = now -> 0
     | _ -> (
       let _ := put (b, values + v, now);
-      cells.store4 b moved 1
+      put (b, flag, 1)
     )
 
 let made : bytes -> u32 -> u32 -> u32 :=
@@ -352,22 +353,30 @@ let is_same : u32 -> u32 -> u32 :=
     | _                -> 0
 
 // Take back what an edge gives to the inputs of its block.
-let edges : bytes -> u32 -> u32 -> u32 :=
-  | b way left -> match left with
+let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left -> match left with
     | 0 -> 0
     | _ -> (
       let (following, rest) := code.next_edge b way left;
-      let input := cells.load b way |> flow.first_value b;
-      let _     := code.after_edge b way |> given b input (way + 4);
-      edges b following rest
+      let _ := match cells.load b (way + 2) with
+        | 0     -> 0
+        | count -> (
+          let target := cells.load b way;
+          let input  := flow.first_value b target;
+          let flag   := match n < target with
+            | true  -> moved
+            | false -> moved + 1;
+          given b input (way + 4) count flag
+        );
+      edges b n following rest
     )
 
-let given : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b input at stop -> match at with
-    | _ when at = stop -> 0
+let given : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b input at left flag -> match left with
+    | 0 -> 0
     | _ -> (
       let _ := match cells.load b at |> is_bit b with
         | true  -> 0
-        | false -> note b input 0;
-      given b (input + 1) (at + 2) stop
+        | false -> note b input 0 flag;
+      given b (input + 1) (at + 2) (left - 1) flag
     )

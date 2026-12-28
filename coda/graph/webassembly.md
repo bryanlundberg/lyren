@@ -142,8 +142,16 @@ For each of the first eight results a bit records whether every exit still
 allows that shortcut. Intersecting the bits can only clear them. Once none
 remain, the next round skips the body using its [address](#one-place-for-many-functions).
 A tail call to the same function cannot clear any bit still in the running
-intersection. Within a single block, the verified operands precede their
-uses and there is no edge back to the entry, so one sweep suffices.
+intersection.
+
+The writer finds the end and first value of each block in one walk.
+Every [verified operand](sight.lyr) precedes its use in the text, even
+across blocks. A sweep therefore sees each change in time unless an edge
+changes an input of the current block or an earlier one. Only then does
+the writer need another sweep. There is no edge back to the entry, so
+one block always takes one sweep. If the last allowed sweep changes
+anything, the writer still clears all inputs and evaluates the
+instructions once more.
 
 A signed division by a literal other than -1 needs no code around it, for only that one is no
 division in WebAssembly.

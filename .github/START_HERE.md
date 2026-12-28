@@ -291,6 +291,10 @@ lose bits at each exit. A function with none left needs no further walk.
 [result_bits](../tests/compiler/coda/graph/modules/result_bits.coda) in
 [brief.txt](../tests/compiler/coda/graph/brief.txt) distinguishes 1 from 7
 in the first and eighth results across tail calls.
+Within a function, only a changed input of a block already visited calls
+for another sweep. In [brief](../tests/compiler/coda/graph/modules/brief.coda),
+`carried` sends 7 around a loop and `backwards` passes it twice to an
+earlier block. Both must distinguish 7 from 1 after the second transfer.
 
 The [allocator](../coda/machine/needs.lyr) looks for uses from above only
 among values numbered before the last block.
