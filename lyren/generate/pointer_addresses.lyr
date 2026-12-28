@@ -17,7 +17,7 @@ let env.s0.mem.(bytes)
 
 let pointer_value_meta := 64
 
-let local_shared       := 524288
+let local_owned        := 524288
 
 // Byte stride of a scalar pointee supported for pointer addresses, or 0.
 let scalar_stride : u32 -> u32 :=
@@ -318,63 +318,81 @@ let referred_in : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     )
 
 let refers_to_name : bytes -> u32 -> u32 -> bool :=
-  | b name target -> match node_kind b target = tree_name with
-    | true  -> same_spelling b target name
-    | false -> false
+  | b name target -> match target with
+    | 0 -> false
+    | _ when node_kind b target = tree_name -> same_spelling b target name
+    | _                                     -> false
 
-// Whether `name` is bound by an input pattern whose written type starts with `ref`.
-let is_ref_input : bytes -> u32 -> u32 -> bool :=
-  | b pattern name -> match pattern with
+// Whether `node` names a concrete prelude scalar type (never `ref`, `mut`,
+// a type parameter, or a type alias).
+let is_owned_scalar_type : bytes -> bytes -> u32 -> bool :=
+  | g b node -> match node with
     | 0 -> false
     | _ -> (
-      let bound := input_bound b pattern;
-      let hit   := match bound with
-        | 0 -> false
-        | _ -> same_spelling b bound name;
-      match hit with
-        | false -> is_ref_input b (next_sibling b pattern) name
-        | true  ->
-          prelude_code b (first_child b (unwrapped b (input_written b pattern))) =
-            word_ref
+      let inner := unwrapped b node;
+      match true with
+        | _ when 0 < find_declared g b inner -> false
+        | _ when bool_word b inner           -> true
+        | _                                  -> 0 < number_word b inner
     )
 
-// Mark locals that rebind a `ref` loan (a `ref` parameter or another such local)
-// so `may_write` never promotes them into a dead local cell.
-let shared_loan_mark : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b signature value -> match true with
-    | _ when 0 < signature ->
-      match prelude_code b (first_child b (unwrapped b signature)) = word_ref with
-        | true  -> local_shared
-        | false -> shared_loan_mark g b 0 value
-    | _ when is_shared_expr g b value -> local_shared
-    | _                               -> 0
+// Whether `name` is bound directly by a top-level parameter whose written type
+// is a concrete non-loan scalar (excluding tuple patterns, captures, and `ref`).
+let is_owned_input : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b pattern name -> match pattern with
+    | 0 -> false
+    | _ -> match refers_to_name b name (input_bound b pattern) with
+      | false -> is_owned_input g b (next_sibling b pattern) name
+      | true  -> is_owned_scalar_type g b (input_written b pattern)
 
-let is_shared_expr : bytes -> bytes -> u32 -> bool :=
+// Mark locals proven to hold a fresh owned scalar (never a `ref` loan), so
+// `may_write` fails closed and never promotes a loan into a dead local cell.
+let owned_scalar_mark : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b signature value -> match 0 < signature with
+    | true  -> match is_owned_scalar_type g b signature with
+      | true  -> local_owned
+      | false -> 0
+    | false -> match is_owned_scalar_expr g b value with
+      | true  -> local_owned
+      | false -> 0
+
+let local_is_owned : bytes -> bytes -> u32 -> bool :=
+  | g b node -> match find_local g b node with
+    | 0     -> false
+    | local -> load_word g (local_record (local - 1) + 12) / local_owned % 2 = 1
+
+let is_owned_scalar_apply : bytes -> bytes -> u32 -> bool :=
+  | g b node -> (
+    let head := first_child b node;
+    match true with
+      | _ when 0 < find_declared g b head -> false
+      | _ when 0 < number_word b head     -> true
+      | _ when opposite (node_kind b head = tree_select)               -> false
+      | _ when opposite (stands_for g b (first_child b head) word_ptr) -> false
+      | _ -> match pointer_call_of b (first_child b head) with
+        | reads_pointer   -> true
+        | reads_unaligned -> true
+        | tells_address   -> true
+        | _               -> false
+  )
+
+let is_owned_scalar_name : bytes -> bytes -> u32 -> bool :=
+  | g b inner -> match true with
+    | _ when true_word b inner  -> true
+    | _ when false_word b inner -> true
+    | _                         -> local_is_owned g b inner
+
+let is_owned_scalar_expr : bytes -> bytes -> u32 -> bool :=
   | g b node -> match node with
     | 0 -> false
     | _ -> (
       let inner := unwrapped b node;
       match node_kind b inner with
-        | 1  -> (
-          let local := find_local g b inner;
-          match local with
-            | 0 -> false
-            | _ -> load_word g (local_record (local - 1) + 12) / local_shared % 2 = 1
-        )
-        | 7  -> (
-          let head := first_child b inner;
-          match prelude_code b head = word_ref with
-            | true  -> is_shared_expr g b (next_sibling b head)
-            | false -> false
-        )
-        | 10 -> is_shared_expr g b (last_sibling b (first_child b inner))
-        | 17 -> shared_arms g b (first_child b (next_sibling b (first_child b inner)))
+        | 1  -> is_owned_scalar_name g b inner
+        | 2  -> true
+        | 6  -> true
+        | 7  -> is_owned_scalar_apply g b inner
+        | 27 -> true
+        | 37 -> true
         | _  -> false
     )
-
-let shared_arms : bytes -> bytes -> u32 -> bool :=
-  | g b arm -> match arm with
-    | 0 -> false
-    | _ -> match is_shared_expr g b (last_sibling b (first_child b arm)) with
-      | true  -> true
-      | false -> shared_arms g b (next_sibling b arm)

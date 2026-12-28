@@ -541,37 +541,37 @@ let emit_place_helpers : bytes -> u32 :=
 
 // The inputs of a function from the local index on, each of which is a place of the
 // function's own.
-let keep_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b index first body -> match index < local_count g with
+let keep_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b index own_floor first body -> match index < local_count g with
     | false -> 0
     | true  -> (
-      let name   := local_name g index;
-      let record := local_record index;
-      let at     := node_start b name;
-      let entry  := local_entry g index;
-      let marks  := match local_mutable g index with
+      let name       := local_name g index;
+      let record     := local_record index;
+      let at         := node_start b name;
+      let entry      := local_entry g index;
+      let owned_flag := match true with
+        | _ when index < own_floor             -> 0
+        | _ when is_owned_input g b first name -> local_owned
+        | _                                    -> 0;
+      let mut_flag := match local_mutable g index with
         | true  -> local_changes
         | false -> 0;
-      let skip := is_ref_input b first name;
-      let _    := keep_names g;
-      let (ty, operand) := match skip with
-        | true  -> (
-          let _ :=
-            store_word g (record + 12) (load_word g (record + 12) + local_shared);
-          (local_type g index, local_operand g index)
-        )
-        | false -> kept_local g b name (local_type g index)
-          (local_operand g index) marks body;
-      let _ := match opposite (local_type g index = ty) with
-        | false -> 0
-        | true  -> (
+      let marks := owned_flag + mut_flag;
+      let _     := keep_names g;
+      let (ty, operand) := kept_local g b name (local_type g index)
+        (local_operand g index) marks body;
+      let _ := match true with
+        | _ when opposite (local_type g index = ty) -> (
           let _    := store_word g (record + 4) ty;
           let _    := store_word g (record + 8) operand;
           let _    := forget_entry g entry;
           let held := push_unwind g (drop_action g ty) operand at;
           store_word g (record + 12) (held + marks)
-        );
-      keep_inputs g b (index + 1) first body
+        )
+        | _ when 0 < owned_flag ->
+          store_word g (record + 12) (load_word g (record + 12) + local_owned)
+        | _                     -> 0;
+      keep_inputs g b (index + 1) own_floor first body
     )
 
 // Of a value the checker lets nobody write a place that mut e did not make, so any other
@@ -582,8 +582,8 @@ let may_write : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     | _ when words_of ty = 0 -> false
     | _ when opposite (keeps_place g ty)   -> false
     | _ when marks / local_changes % 2 = 0 -> match true with
-      | _ when marks / local_shared % 2 = 1 -> false
-      | _ when opposite (pointed ty)        -> false
+      | _ when marks / local_owned % 2 = 0 -> false
+      | _ when opposite (pointed ty)       -> false
       | _ -> (
         let start := node_start b first;
         match referred_in b name start (node_end b (last_sibling b first))
