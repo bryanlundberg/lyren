@@ -53,6 +53,13 @@ number on that day. A completed prerelease is left alone. A reserved
 tag without a release can resume. Conflicting metadata, a draft or
 an inconclusive lookup stops publication. A failed run can leave a gap.
 
+The [full-dialect reference reader](core/refs.lyr) tracks either the highest
+serial seen or the serial to retry. A retry is provisional until every row
+has passed. The [planner](version.lyr) checks each prefix, calls the shared
+decimal reader and keeps the set of serials. The [offline tests](spec.lyr)
+cover both orders of a retry and the largest possible serial, and failures
+after a match.
+
 The [state machine](flow/steps.lyr) has [executable cases](steps_spec.lyr)
 and a [dependent model](flow/laws.lyr). The proof covers transitions in
 the model. It does not model GitHub, process execution or network failure.

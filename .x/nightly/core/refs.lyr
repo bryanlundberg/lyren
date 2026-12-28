@@ -7,27 +7,24 @@ let env.core.(
   option.(none, some),
 )
 
-// A retry keeps its original number even when a newer tag already exists.
-// Zero denotes invalid input or exhaustion, never a publishable serial.
-let {pub} finish : u32 -> u32 -> (u32, bool) :=
-  | _ found when 0 < found -> (found, true)
-  | high _ -> match checked.add high 1 with
+// The maximum matters only until a row matches the requested commit. Keep
+// checking the remaining rows, since another match invalidates a retry.
+let {pub} search := (
+  | looking u32
+  | retry   u32
+)
+
+let {pub} step := (
+  | invalid
+  | advance (u32, u32, search)
+)
+
+// Only the planner boundary uses zero for a failed or exhausted lookup.
+let {pub} finish : search -> (u32, bool) :=
+  | retry serial -> (serial, true)
+  | looking high -> match checked.add high 1 with
     | some next -> (next, false)
     | none      -> (0,    false)
-
-// A successful step has a positive maximum. Reject a second match even
-// when the two serials are distinct, so a retry has one unambiguous tag.
-let {pub} observe : u32 -> u32 -> u32 -> bool -> (u32, u32) :=
-  | _ _ 0 _ -> (0, 0)
-  | _ found _ true when 0 < found -> (0, 0)
-  | high found serial hit -> (
-    let largest := match high < serial with
-      | true  -> serial
-      | false -> high;
-    match hit with
-      | true  -> (largest, serial)
-      | false -> (largest, found)
-  )
 
 // Reject calendar errors as well as noncanonical spellings of YYYY-MM-DD.
 let {pub} valid_date : ref (slice u8) -> bool :=
@@ -78,21 +75,34 @@ let {pub} valid_sha : ref (slice u8) -> bool :=
   | sha when width (slice.len sha) -> decide_bool (hex_end sha 0 = slice.len sha)
   | _                              -> false
 
-// After a serial, require exactly one space, a complete object ID and LF.
-// The next line always starts at a positive offset. Zero signals failure.
-let {pub} object_id : ref (slice u8) -> u32 -> ref (slice u8) -> (u32, bool) :=
-  | refs at sha when at < slice.len refs -> (
-    match refs[at] with
-      | 32 -> (
-        let first := at + 1;
+// The caller supplies the digits read by std.num.words and the offset after
+// them. A serial starts with a nonzero digit. A single space, a complete
+// object ID and LF must follow it.
+let {pub} read_row :
+  ref (slice u8) -> u32 -> u32 -> u32 -> ref (slice u8) -> search -> step :=
+  | refs start end serial sha state
+    when start < end
+      ∧ end < slice.len refs
+      ∧ start < slice.len refs
+      ∧ 48 < refs[start]
+      ∧ decide_bool (refs[end] = 32) -> (
+        let first := end + 1;
         let stop  := hex_end refs first;
         match width (stop - first) ∧ newline refs stop with
-          | true  -> (stop + 1, equal_id refs first sha 0 (stop - first))
-          | false -> (0, false)
+          | true  -> (
+            let hit := equal_id refs first sha 0 (stop - first);
+            observe state serial (stop + 1) hit
+          )
+          | false -> invalid
       )
-      | _  -> (0, false)
-  )
-  | _ _ _ -> (0, false)
+  | _ _ _ _ _ _ -> invalid
+
+let observe : search -> u32 -> u32 -> bool -> step :=
+  | (retry _) _ _ true           -> invalid
+  | (looking _) serial next true -> advance (serial, next, retry serial)
+  | (looking high) serial next false when high < serial ->
+    advance (serial, next, looking serial)
+  | state serial next false -> advance (serial, next, state)
 
 let width : u32 -> bool :=
   | 40 -> true
