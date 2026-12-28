@@ -1,28 +1,31 @@
-// Messages about a type that a function leaves open, failures that may be one and rows
-// that no foreign function or pure function may have.
+// Messages about a type that a function leaves open, failures that may be one, rows that
+// no foreign function or pure function may have and proofs that do not show enough.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 
 let told_later : bytes -> (u32, u32) -> bool :=
   | text word -> match true with
-    | _ when part_is text word "escaping"   -> true
-    | _ when part_is text word "coinciding" -> true
-    | _ when part_is text word "outsider"   -> true
-    | _                                     -> part_is text word "unraised"
+    | _ when part_is text word "escaping"    -> true
+    | _ when part_is text word "coinciding"  -> true
+    | _ when part_is text word "outsider"    -> true
+    | _ when part_is text word "unraised"    -> true
+    | _ when part_is text word "not_a_proof" -> true
+    | _                                      -> part_is text word "proof_short"
 
 // The word of the reason and up to three fields behind it.
 let later_text :
   bytes -> bytes -> (u32, u32) -> (u32, u32) -> (u32, u32) -> (u32, u32) -> u32 :=
   | out text word first second third -> match true with
-    | _ when part_is text word "escaping"   -> put_text out
+    | _ when part_is text word "escaping"    -> put_text out
       "A function for an input of any type may not let a value of that type out" 0
-    | _ when part_is text word "coinciding" -> coinciding_text out text first second
-    | _ when part_is text word "outsider"   -> put_text out
+    | _ when part_is text word "coinciding"  -> coinciding_text out text first second
+    | _ when part_is text word "outsider"    -> put_text out
       "A foreign function asks no one, so its row names no log, host effect or operation"
       0
-    | _ when part_is text word "unraised"   -> unraised_text out text first
-    | _                                     -> unraised_text out text first
+    | _ when part_is text word "unraised"    -> unraised_text out text first
+    | _ when part_is text word "not_a_proof" -> not_proof_text out text first second
+    | _ -> short_proof_text out text first second third
 
 let coinciding_text : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 :=
   | out text first second -> (
@@ -56,3 +59,54 @@ let spelled_part : bytes -> (u32, u32) -> bool :=
   | text part -> match has_part part with
     | false -> false
     | true  -> opposite (unspelled text part)
+
+let not_proof_text : bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 :=
+  | out text ty name -> (
+    let _ := put_name_or out text name "This";
+    let _ := match spelled_part text ty with
+      | false -> 0
+      | true  -> (
+        let _ := put_text out " has the type " 0;
+        let _ := put_part out text ty;
+        put_text out " and" 0
+      );
+    let _ := put_text out " is no proof. Pass a proof that this function takes, or" 0;
+    put_text out " leave the argument out to prove it here" 0
+  )
+
+let put_name_or : bytes -> bytes -> (u32, u32) -> bytes -> u32 :=
+  | out text name other -> match has_part name with
+    | true  -> put_part out text  name
+    | false -> put_text out other 0
+
+// What the callee asks, what a written proof shows, a - for refl, and the callee.
+let short_proof_text :
+  bytes -> bytes -> (u32, u32) -> (u32, u32) -> (u32, u32) -> u32 :=
+  | out text wanted shown callee -> (
+    let (from, stop) := shown;
+    let counted := match stop = from + 1 with
+      | true  -> get (text, from) = 45
+      | false -> false;
+    let _ := match counted with
+      | true  -> put_text out "refl only counts both sides, which does not show " 0
+      | false -> match has_part shown with
+        | false -> put_text out "This proof does not show " 0
+        | true  -> (
+          let _ := put_text out "This proof shows " 0;
+          let _ := put_part out text shown;
+          put_text out " here, which does not prove " 0
+        );
+    let _ := put_name_or out text wanted "what is asked";
+    let _ := put_text out " of the inputs of " 0;
+    let _ := put_name_or out text callee "the call";
+    match counted with
+      | false -> 0
+      | true  -> put_text out
+        ". Leave it out if what holds here proves it" 0
+  )
+
+// Two types that the checker could not tell apart in the room of the line.
+let alike_types : bytes -> (u32, u32) -> (u32, u32) -> bool :=
+  | text first second -> match unspelled text first with
+    | false -> false
+    | true  -> unspelled text second

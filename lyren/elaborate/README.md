@@ -471,19 +471,14 @@ of the reason behind the line of `C`, then each type after a TAB:
 rejected type@39 expects	u32	string
 ```
 
-Where the two types of a reason would read the same, each name that the unit has twice
-says where it comes from, as `age of env.demo.one`, by the last part of each path where
-the line has no room for more, and both are `?` where that does not do.
-[homes.lyr](homes.lyr) also spells an applied type parameter, `f a`, and `has avx2`.
-
-
-For a call that exceeds a written row, `unlisted` gives one missing effect, the name
-at the call and the [whole row](whole_rows.lyr) of the body, as in
-`unlisted	diverge	between	 / log, diverge`. An operation with type arguments stands
-with them, as in `ask u32`. The place is still the signature. [The call](writes.lyr)
-records the effect after substitution. [Nested computations](effects.lyr) save and
-restore that call with their row. A handler can therefore answer a request without its
-argument being blamed for an effect that escapes elsewhere. The checker falls back to
+When types read alike, [homes.lyr](homes.lyr) adds homes (`age of env.demo.one`, last
+part, or `?`) and spells `f a` and `has avx2`. For a call that exceeds a written row,
+`unlisted` gives one missing effect, the name at the call and the [whole row](whole_rows.lyr)
+of the body, as in `unlisted	diverge	between	 / log, diverge`. An operation with type
+arguments stands with them, as in `ask u32`. The place is still the signature. [The
+call](writes.lyr) records the effect after substitution. [Nested computations](effects.lyr)
+save and restore that call with their row. A handler can therefore answer a request without
+its argument being blamed for an effect that escapes elsewhere. The checker falls back to
 `row` when it has no such call, for instance for a failure with a payload. A type
 argument without a complete spelling leaves the effect and the row out.
 
@@ -539,12 +534,8 @@ see [apart.lyr](apart.lyr). They wait beside the reason, which the checker reads
 and they are told where the two types differ in regions alone, see
 [alike.lyr](alike.lyr), so none of it decides a verdict. No
 message advises to give two loans one region, since a caller may have two. `packed_place`
-is for a field of a packed record that is lent and needs an alignment.
-
-Where a value of a type that a function leaves open would get out of it, `escaping`
-says so, see [why.lyr](why.lyr). `coinciding` gives two failures that may be one type, or
-nothing where there are more, `outsider` speaks of the row of a foreign function and
-`unraised` gives a failure that a row leaves out.
+is for a lent field of a packed record. [why.lyr](why.lyr) adds `escaping`, `coinciding`,
+`outsider` and `unraised`; [shown.lyr](shown.lyr) adds `not_a_proof` and `proof_short`.
 
 A type without a spelling, or with one of more than 64 bytes, leaves its place empty.
 For an index `xs[i]` that nothing proves these are the types of `xs` and `i`, and behind
