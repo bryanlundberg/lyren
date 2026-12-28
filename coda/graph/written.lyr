@@ -1,7 +1,8 @@
-// Whether new code still fits a function once it went through Wire v2. The graph can have
-// one literal for many operands, but the module names a constant at each of them, and the
-// reader makes a literal of its own for each, see wire.md. So a function can be right here
-// and have too many values for the next tool.
+// Whether new code still fits a function and the module once it went through Wire v2.
+// The graph can have one literal for many operands, but the module names a constant at
+// each of them, and the reader makes a literal of its own for each, see wire.md. So a
+// function can be right here and have too many values for the next tool, or the module
+// too many cells.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
@@ -11,94 +12,206 @@ let env.package.graph.cells
 
 let env.package.graph.code
 
+let env.package.graph.imports
+
 let env.package.graph.stand
 
-// The code stands from one place to another, and the function had `value_count` values
-// before or has them now. Each operand takes a cell, so most functions need no walk. The
-// marks of stand.lyr are free once the code is written, and here they tell the literals.
-let {pub} fits : bytes -> u32 -> u32 -> bool :=
-  | b at next -> match get (b, places.is_second) with
-    | 0 -> true
-    | _ -> match cells.load b places.value_count + (next - at) / 2 with
-      | most when most < places.value_room -> true
-      | _ -> (
-        let list  := code.blocks b at;
-        let count := cells.load b list;
-        let _     := mark b (list + 2) count 0;
-        blocks b (list + 2) count 0 < places.value_room + 1
-      )
+let env.package.graph.starts
 
-// Mark the literals among the values of so many blocks from a place on.
-let mark : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at left v -> match left with
+// Where the code of the module would end if it were read again now, and where it did
+// before the pass at hand. It is 0 while nobody counts.
+let used   := stand.rest + 976
+
+let before := used + 4
+
+// What the literals of a function change once it is read again: its values and the
+// bytes of its code.
+let more_values := used + 8
+
+let more_bytes  := used + 12
+
+// Right after reading, the code is as long as the reader made it.
+let {pub} begin : bytes -> u32 :=
+  | b -> match get (b, places.is_second) with
+    | 0 -> cells.store4 b used 0
+    | _ -> cells.load4 b places.code_end |> cells.store4 b used
+
+// Get ready for a pass. If others are sure to follow in the same request, nobody reads
+// the module in between, and copies that `uncalled` drops may take more room than the
+// reader has. The first pass that can be the last one of its request counts what is
+// there.
+let {pub} start_pass : bytes -> bool -> u32 :=
+  | b goes_on -> (
+    let _ := match goes_on with
+      | true  -> cells.store4 b used 0
+      | false -> match cells.load4 b used with
+        | 0 when get (b, places.is_second) = 1 -> (
+          let _ := imports.stop b |> cells.store4 b used;
+          count_all b (starts.count b)
+        )
+        | _                                    -> 0;
+    cells.load4 b used |> cells.store4 b before
+  )
+
+let count_all : bytes -> u32 -> u32 :=
+  | b left -> match left with
     | 0 -> 0
     | _ -> (
-      let first := cells.load b at |> others b v;
-      let (last, more) := mark_body b (code.after_list b at) first;
-      mark b (code.after_ending b last) (left - 1) more
+      let _ := starts.at b (left - 1) |> read_again b |> add b used;
+      count_all b (left - 1)
     )
 
-let mark_body : bytes -> u32 -> u32 -> (u32, u32) :=
+// Whether no function can run out of room here, whatever a pass makes of it on the way. An
+// operand takes a cell, and its literal nine more at most. Only then is the result of an
+// earlier run the one that the passes would have now.
+let {pub} is_roomy : bytes -> bool :=
+  | b -> cells.load4 b used + 10 * places.most_code < places.code_stop
+
+// The module is the one from before the pass again.
+let {pub} go_back : bytes -> u32 :=
+  | b -> cells.load4 b before |> cells.store4 b used
+
+// The function at a place goes.
+let {pub} leave_out : bytes -> u32 -> u32 :=
+  | b at -> match cells.load4 b used with
+    | 0 -> 0
+    | _ -> 0 - read_again b at |> add b used
+
+// Whether the code at the second place can stand for the function at the first one,
+// which had `value_count` values or has them now. Each operand takes a cell, so most
+// functions need no walk for their values. Shorter code is always welcome.
+let {pub} fits : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at to end -> match get (b, places.is_second) with
+    | 0 -> true
+    | _ -> match cells.load4 b used with
+      | 0   -> match cells.load b places.value_count + (end - to) / 2 with
+        | most when most < places.value_room -> true
+        | _ -> (
+          let _ := read_again b to;
+          has_values b
+        )
+      | sum -> (
+        let had  := read_again b at;
+        let long := read_again b to;
+        match has_values b with
+          | false -> false
+          | true  -> has_room b (sum - had + long) (long < had)
+      )
+
+let has_room : bytes -> u32 -> bool -> bool :=
+  | b end is_shorter -> match true with
+    | _ when is_shorter                 -> keep b end
+    | _ when end < places.code_stop + 1 -> keep b end
+    | _                                 -> false
+
+let has_values : bytes -> bool :=
+  | b -> cells.load4 b more_values < places.value_room + 1
+
+let keep : bytes -> u32 -> bool :=
+  | b end -> (
+    let _ := cells.store4 b used end;
+    true
+  )
+
+let add : bytes -> u32 -> u32 -> u32 :=
+  | b at more -> cells.store4 b at (cells.load4 b at + more)
+
+// Return the bytes of a function once it is read again, and leave the number of its
+// values. The tables of a pass are free once the code is written.
+let read_again : bytes -> u32 -> u32 :=
+  | b at -> (
+    let list  := code.blocks b at;
+    let count := cells.load b list;
+    let _     := cells.clear b more_values (more_bytes + 4);
+    let (end, given) := note b (list + 2) count 0;
+    let _ := add b more_values given;
+    let _ := uses b (list + 2) count;
+    cells.load4 b more_bytes + end - at
+  )
+
+// Note the length of each literal for its value, and 0 for the values that are none.
+// Take the literals themselves away.
+let note : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at left v -> match left with
+    | 0 -> (at, v)
+    | _ -> (
+      let first := cells.load b at |> others b v;
+      let (last, more) := note_body b (code.after_list b at) first;
+      note b (code.after_ending b last) (left - 1) more
+    )
+
+let note_body : bytes -> u32 -> u32 -> (u32, u32) :=
   | b at v -> (
     let (next, more) := code.step b at v;
     match true with
       | _ when next = at -> (at, v)
       | _ when code.is_literal b at -> (
-        let _ := stand.mark_live b v;
-        mark_body b next more
+        let _ := cells.store b (length_of v) (next - at);
+        let _ := add b more_values (0  - 1);
+        let _ := add b more_bytes  (at - next);
+        note_body b next more
       )
-      | _                           -> others b v (more - v) |> mark_body b next
+      | _                           -> others b v (more - v) |> note_body b next
   )
+
+let length_of : u32 -> u32 :=
+  | v -> stand.spare + 2 * v
 
 // So many values are no literals. Return the next one.
 let others : bytes -> u32 -> u32 -> u32 :=
   | b v count -> match count with
     | 0 -> v
     | _ -> (
-      let _ := stand.mark_dead b v;
+      let _ := cells.store b (length_of v) 0;
       others b (v + 1) (count - 1)
     )
 
-// Add up the values other than literals and the operands that name one.
-let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at left sum -> match left with
-    | 0 -> sum
+// Add a literal for each operand that names one.
+let uses : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> 0
     | _ -> (
-      let (last, more) := body b (code.after_list b at) (sum + cells.load b at);
+      let last := code.after_list b at |> body b;
       let (one, from, stop) := code.last_operands b last;
       let (edge, ways)      := code.first_edge    b last;
-      let all := operands b one from stop more |> edges b edge ways;
-      blocks b (code.after_ending b last) (left - 1) all
+      let _ := operands b one from stop;
+      let _ := edges b edge ways;
+      uses b (code.after_ending b last) (left - 1)
     )
 
-let body : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b at sum -> (
-    let (next, more) := code.step b at sum;
-    match true with
-      | _ when next = at            -> (at, sum)
-      | _ when code.is_literal b at -> body b next sum
+// Return where the ending is.
+let body : bytes -> u32 -> u32 :=
+  | b at -> (
+    let next := code.after b at;
+    match next with
+      | _ when next = at -> at
       | _ -> (
-        let (one, from, stop) := code.operands b at;
-        operands b one from stop more |> body b next
+        let (one, from, stop) := code.operands_to b at next;
+        let _ := operands b one from stop;
+        body b next
       )
   )
 
-let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at left sum -> match left with
-    | 0 -> sum
+let edges : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> 0
     | _ -> (
+      let _ := operands b 0 (at + 4) (code.after_edge b at);
       let (next, rest) := code.next_edge b at left;
-      literals b (at + 4) (code.after_edge b at) sum |> edges b next rest
+      edges b next rest
     )
 
-let operands : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b one at stop sum -> match one with
-    | 0 -> literals b at stop sum
-    | _ -> literals b one (one + 2) sum |> literals b at stop
-
-let literals : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop sum -> match at with
-    | _ when at = stop -> sum
-    | _ -> match cells.load b at |> stand.is_live b with
-      | true  -> literals b (at + 2) stop (sum + 1)
-      | false -> literals b (at + 2) stop sum
+let operands : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b one at stop -> match one with
+    | 0 -> match at with
+      | _ when at = stop -> 0
+      | _                -> operands b at (at + 2) stop
+    | _ -> (
+      let _ := match cells.load b one |> length_of |> cells.load b with
+        | 0 -> 0
+        | length -> (
+          let _ := add b more_values 1;
+          add b more_bytes length
+        );
+      operands b 0 at stop
+    )

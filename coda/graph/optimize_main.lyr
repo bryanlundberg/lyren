@@ -117,6 +117,7 @@ let main : u32 -> u32 :=
     let _    := segments.keep b;
     let _    := read_all b kind;
     let _    := segments.must_fit b;
+    let _    := written.begin b;
     let stop := cells.load4 b places.code_end;
     let had  := (stop - imports.stop b) / 2;
     let _    := starts.initial b (imports.stop b) stop;
@@ -243,13 +244,17 @@ let each : bytes -> outcomes.output -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | outcomes.changes      -> word
           | outcomes.new_module   -> word
         | _ -> (
-          let _     := change b kind word behind left;
+          // One pass and `uncalled` behind it take less than this for any module.
+          let goes_on := match behind with
+            | _ when behind = last -> false
+            | _                    -> 3 * most_work < left;
+          let _     := change b kind word behind left goes_on;
           let given := match kind with
             | outcomes.next_request -> credit.of_group b cost
             | outcomes.changes      -> 0
             | outcomes.new_module   -> 0;
           let paid := passes.paid b (wanted.named b word) (cost - given);
-          each b kind behind last (left - paid + lesser spare paid) 0
+          each b kind behind last (left - paid + credit.lesser spare paid) 0
         )
     )
 
@@ -264,19 +269,20 @@ let a_part : bytes -> outcomes.output -> u32 -> u32 -> u32 :=
       | true  -> match portion.choose b amount with
         | false -> word
         | true  -> (
-          let _ := change b kind word (wanted.after b word) left;
+          let _ := change b kind word (wanted.after b word) left false;
           word
         )
   )
 
 // Run the passes from one word to another over the module.
-let change : bytes -> outcomes.output -> u32 -> u32 -> u32 -> u32 :=
-  | b kind word behind left -> (
+let change : bytes -> outcomes.output -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b kind word behind left goes_on -> (
     let at   := starts.first b;
     let stop := starts.stop  b;
     let to   := other b at;
-    let most := lesser (room b) (most_growth * (stop - at));
+    let most := credit.lesser (room b) (most_growth * (stop - at));
     let _    := cells.store4 b limit (to + most);
+    let _    := written.start_pass b goes_on;
     let _    := prepare b word behind left;
     let _    := memo.prepare b word behind;
     let _    := credit.forget b;
@@ -302,6 +308,7 @@ let stay_right : bytes -> u32 -> u32 -> u32 :=
 let go_back : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> (
     let _ := memo.go_back b;
+    let _ := written.go_back b;
     let _ := starts.find b at stop;
     starts.count b |> starts.place_names b
   )
@@ -351,11 +358,6 @@ let is_pair : passes.pass -> passes.pass -> bool :=
     | true  -> passes.can_follow second
     | false -> false
 
-let lesser : u32 -> u32 -> u32 :=
-  | x y -> match x with
-    | _ when x < y -> x
-    | _            -> y
-
 let other : bytes -> u32 -> u32 :=
   | b at -> match at with
     | _ when at < places.other_code -> places.other_code
@@ -402,6 +404,7 @@ let functions :
       match passes.stays b (wanted.named b word) f with
         | false -> (
           let _ := outcomes.report b kind word f outcomes.changed 1;
+          let _ := written.leave_out b at;
           functions b kind word behind (k + 1) to made sum
         )
         | true  -> (
@@ -409,11 +412,16 @@ let functions :
             | portion.has_now    -> word
             | portion.had_before -> wanted.after b word
             | portion.has_later  -> behind;
-          let done := cells.load4 b span |> memo.recall b f at next to;
+          let done := match written.is_roomy b with
+            | true  -> cells.load4 b span |> memo.recall b f at next to
+            | false -> memo.give_up b;
           let (from, stop) := match done with
             | 0 -> through b kind f own behind at next to |> note b f at
             | 1 -> (at, next)
-            | _ -> (to, done);
+            | _ -> (
+              let _ := written.fits b at to done;
+              (to, done)
+            );
           let end := match from with
             | _ when from = to -> stop
             | _                -> cells.copy b from stop to;
@@ -435,7 +443,7 @@ let note : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
 let leave_room : bytes -> u32 -> u32 -> u32 :=
   | b behind to -> (
     let end := cells.load4 b limit - behind;
-    lesser (end - to) places.most_code |> cells.store4 b span
+    credit.lesser (end - to) places.most_code |> cells.store4 b span
   )
 
 // Run the passes over function f. Return the places of its code and behind it then.
@@ -617,17 +625,17 @@ let attempt : bytes -> u32 -> u32 -> u32 -> (outcomes.fate, u32, u32) :=
     let end := rewrite.function b at to;
     match pen.space_of b with
       | places.fits -> match passes.is_whole b with
-        | true  -> if_written b to count end
+        | true  -> if_written b at to count end
         | false -> (
           let _ := check.examine b to;
           match check.refused b with
-            | 0 -> if_written b to count end
+            | 0 -> if_written b at to count end
             | _ -> (outcomes.refused, count, to)
         )
       | places.overflows -> (outcomes.too_large, count, to)
   )
 
-let if_written : bytes -> u32 -> u32 -> u32 -> (outcomes.fate, u32, u32) :=
-  | b to count end -> match written.fits b to end with
+let if_written : bytes -> u32 -> u32 -> u32 -> u32 -> (outcomes.fate, u32, u32) :=
+  | b at to count end -> match written.fits b at to end with
     | true  -> (outcomes.changed,   count, end)
     | false -> (outcomes.too_large, count, to)

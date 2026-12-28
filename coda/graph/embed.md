@@ -55,6 +55,8 @@ All of these hold at once:
   block with the call. A lowerer keeps a
   [list of the values that each block needs](../machine/README.md), and without this limit
   a function of `lsp_check` had 55,530 entries where 12,288 fit.
+- The module still has to fit [its reader](wire.md#the-way-back), as after each pass.
+  The units above also count blocks, so few modules come near its 1,200,000 cells here.
 - The calls of all functions bring at most three quarters of the work of the module
   before anything goes. The calls of a function that would bring more than is left stay.
 

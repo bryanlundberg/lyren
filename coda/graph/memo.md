@@ -74,6 +74,7 @@ of the module anyway.
 
 If less room is left than the code took on the way and 4 KiB more, the passes run. They would
 stop in the same place without a log. A module of less than about 2 KB so never uses one.
+They also run once the module could come near [what its reader takes](wire.md#the-way-back).
 
 ## The log
 

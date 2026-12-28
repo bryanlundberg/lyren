@@ -163,15 +163,14 @@ the lines that it left out.
 [wide turn](../../../coda/machine/README.md#a-wide-turn), which has to write the same program
 in one run.
 
-One line stands there since 28 December 2026. The module of `next_generate` has passed the
-2.4 MB that a [pass](../../../coda/graph/README.md) reads, so it stays as the lifter wrote
-it, and its code for `aarch64_macos` is longer than the 4 MB of that lowerer. The boot
-makes the tool without Coda. The tools here come from `filter`, so they have no
+In December 2026 no line stands there. The tools here come from `filter`, so they have no
 budget for a [wide request](../../../coda/graph/groups.md#a-wide-request), and a module that
 is too large for one pass goes
 [without it](../native_darwin.md#a-pass-that-is-too-much), and a line of the output says
 so. `check_left_out` tries this with a module of the
-[writer of limits](../../../tests/compiler/coda/graph/limits.lyr). Before a list
+[writer of limits](../../../tests/compiler/coda/graph/limits.lyr). `check_read_again`
+gives `uncalled` a module that `move` has [almost
+doubled](../../../coda/graph/wire.md#the-way-back). Before a list
 exists, `check_first_pass` compares `r73` with `R6000`, which has the same reachable
 code and 6,000 repeated literals. Only for the latter the first pass has to [go on in
 another request](../../../coda/graph/groups.md#a-pass-in-several-requests), and so it has

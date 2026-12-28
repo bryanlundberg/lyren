@@ -255,6 +255,19 @@ shares literals and joins functions, so its new code can fit the graph and not t
 `optimize` asks [written.lyr](written.lyr) about it, and such a function keeps the code that
 it had. Else the request for the passes that are left would be refused.
 
+The same holds for the module and its [1,200,000 cells](README.md#refusals). `move`
+leaves the function that it wrote in another place to `uncalled`, so for a moment a
+module can have almost everything twice. On 2026-12-28 the one of `next_generate` went
+from 940,967 cells to 1,198,996 this way. With a literal for each use it had more than
+the reader takes, and no later pass could run, not even `uncalled`. So
+[written.lyr](written.lyr) counts the cells that the module has once it is read again.
+If a function would bring more than there is room for, its calls stay for the next
+round.
+
+A [wide request](groups.md#a-wide-request) begins to count when less than three usual
+ones are left of it. Until then other passes follow in the same request, and nobody
+reads the copies.
+
 ## Answers
 
 A refusal is one line such as `D3@19`, with status 1. The number is the offset of the field

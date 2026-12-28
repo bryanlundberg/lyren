@@ -25,7 +25,7 @@ else goes to the place of that. It may have loops and tail calls itself.
   are the results, and a tail call of the function becomes a call.
 
 No code stands twice once [`uncalled`](README.md#passes-on-calls) has dropped the old one,
-so there is no limit on instructions alone. Four things stop it:
+so there is no limit on instructions alone. Five things stop it:
 
 - The function around the call may have at most 96 blocks then, as for
   [`embed`](embed.md#how-large-the-code-gets). The passes on one function cost more for more
@@ -35,6 +35,7 @@ so there is no limit on instructions alone. Four things stop it:
 - At an ordinary call the two frames would share their slots. The values that can
   live at once have to [fit together](#values-over-a-call).
 - What it costs has to [fit in the request](#what-a-move-costs).
+- With the old copies the module still has to [fit its reader](wire.md#the-way-back).
 
 A function that only returns what it gets goes to each tail call, whoever else needs it.
 The constructor of a vector is one: it takes three numbers and gives them back. Its call at
