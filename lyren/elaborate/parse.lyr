@@ -2,7 +2,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(alloc, bytes, get, put, put4)
+let env.s0.mem.(bytes, get, put)
 
 let write_image_word : u32 -> u32 :=
   | n -> (
@@ -14,63 +14,15 @@ let write_image_word : u32 -> u32 :=
 
 let write_arena_bytes : bytes -> u32 -> u32 -> u32 :=
   | b i stop -> match true with
-    | _ when i + 15 < stop -> (
-      let first  := load_word b i;
-      let second := load_word b (i + 4);
-      let third  := load_word b (i + 8);
-      let fourth := load_word b (i + 12);
-      let _      := write_image_word first;
-      let _      := write_image_word second;
-      let _      := write_image_word third;
-      let _      := write_image_word fourth;
-      write_arena_bytes b (i + 16) stop
+    | _ when i + 3 < stop -> (
+      let _ := write_image_word (load_word b i);
+      write_arena_bytes b (i + 4) stop
     )
-    | _ when i < stop -> (
+    | _ when i < stop     -> (
       let _ := write (get (b, i));
       write_arena_bytes b (i + 1) stop
     )
-    | _               -> 0
-
-// The parser's own codes of its first thirty-five kinds, up to the hole,
-// which tree.lyr checks.
-let write_kinds : u32 -> u32 :=
-  | _ -> (
-    let _ := write tree_name;
-    let _ := write tree_number;
-    let _ := write tree_string;
-    let _ := write tree_error;
-    let _ := write tree_missing;
-    let _ := write tree_infix;
-    let _ := write tree_apply;
-    let _ := write tree_group;
-    let _ := write tree_tuple;
-    let _ := write tree_sequence;
-    let _ := write tree_ascription;
-    let _ := write tree_clauses;
-    let _ := write tree_clause;
-    let _ := write tree_patterns;
-    let _ := write tree_result;
-    let _ := write tree_guard;
-    let _ := write tree_match;
-    let _ := write tree_declaration;
-    let _ := write tree_signature;
-    let _ := write tree_root;
-    let _ := write tree_usage;
-    let _ := write tree_binding;
-    let _ := write tree_alternative;
-    let _ := write tree_sum;
-    let _ := write tree_assignment;
-    let _ := write tree_select;
-    let _ := write tree_prefix;
-    let _ := write tree_scope;
-    let _ := write tree_brackets;
-    let _ := write tree_index;
-    let _ := write tree_try;
-    let _ := write tree_chain;
-    let _ := write tree_link;
-    let _ := write tree_spread;
-    write tree_hole
-  )
+    | _                   -> 0
 
 // The group (_ + _) names the operation with both inputs open, by chapter 02. It
 // becomes the clause | x y -> x + y with the operator as its detail. The name of an
@@ -572,17 +524,39 @@ let link_names : bytes -> u32 -> u32 -> u32 :=
     end
   )
 
+// Once the tree is final the 64 bytes before the source are scratch. Save the
+// counts before writing the 55-byte LTI4 header there. Keep the parser's own
+// kind codes in wire order so tree.lyr can check all 35, including tree_hole.
 let write_tree : bytes -> u32 -> u32 :=
   | b root -> (
     let length := source_length b;
     let last   := load_word b 20;
-    let _      := write_arena_bytes "LTI4" 0 4;
-    let _      := write_kinds 0;
-    let _      := write_image_word length;
-    let _      := write_image_word root;
-    let _      := write_image_word (repairs b);
-    let _      := write_image_word last;
-    let _      := write_arena_bytes b syntax_source_base (syntax_source_base + length);
+    let count  := repairs b;
+    let header := syntax_source_base - 55;
+    let _      := store_word b header (load_word "LTI4" 0);
+    let _      := store_word b (header + 4)
+      (packed tree_name tree_number tree_string tree_error);
+    let _ := store_word b (header + 8)
+      (packed tree_missing tree_infix tree_apply tree_group);
+    let _ := store_word b (header + 12)
+      (packed tree_tuple tree_sequence tree_ascription tree_clauses);
+    let _ := store_word b (header + 16)
+      (packed tree_clause tree_patterns tree_result tree_guard);
+    let _ := store_word b (header + 20)
+      (packed tree_match tree_declaration tree_signature tree_root);
+    let _ := store_word b (header + 24)
+      (packed tree_usage tree_binding tree_alternative tree_sum);
+    let _ := store_word b (header + 28)
+      (packed tree_assignment tree_select tree_prefix tree_scope);
+    let _ := store_word b (header + 32)
+      (packed tree_brackets tree_index tree_try tree_chain);
+    let _ := store_word b (header + 36)
+      (packed tree_link tree_spread tree_hole 0);
+    let _ := store_word b (header + 39) length;
+    let _ := store_word b (header + 43) root;
+    let _ := store_word b (header + 47) count;
+    let _ := store_word b (header + 51) last;
+    let _ := write_arena_bytes b header (syntax_source_base + length);
     write_arena_bytes b syntax_node_base last
   )
 
