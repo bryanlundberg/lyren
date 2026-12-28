@@ -538,7 +538,9 @@ let squares : ∀ (a b : nat) -> a ≤ b -> 2 * a * b ≤ a * a + b * b :=
   `n ≤ 0` has none, since it holds for 0.
 - **Conversion.** Two proofs of one order are equal by conversion. Nothing can tell them
   apart, since an order has no elimination but its refutation. So `(i, h)` and `(i, k)`
-  are one element of `(i : nat, i < n)`, whatever h and k are.
+  are one element of `(i : nat, i < n)`, whatever h and k are. This also holds for two
+  inputs of a type parameter that became an order, so `| m n h k -> refl` proves
+  `is_prop (m ≤ n)` for `is_prop a = ∀ (x y : a) -> x = y`.
 - **Usage.** An order has no value when the program runs, and no code comes from its
   proof. So a proof can use erased inputs, and nothing counts how often an input that
   proves an order is used.

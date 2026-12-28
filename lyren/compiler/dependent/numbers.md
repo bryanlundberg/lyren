@@ -33,7 +33,10 @@ damaged record reads a number as a proof:
 
 The checker puts each proof into a record 72 that states its order. Conversion compares
 two of these by their orders alone. It also takes a proof and the record around it for
-one, as in `f = (| h -> f h)`.
+one, as in `f = (| h -> f h)`. If a substitution makes an order out of the type of an
+input, the input gets its record there. So `| h k -> refl` proves `is_prop (m ≤ n)` for
+`is_prop a = ∀ (x y : a) -> x = y`. The call `f 0` of an input `f : nat -> a` gets none,
+and `f 0 = f 1` needs such a proof of `is_prop (m ≤ n)`.
 
 - A sum lists each product once. So `x + 2 * x` has one product that counts three times.
 - Products and factors have no order. Two sums are one number if each product of the

@@ -330,6 +330,13 @@ the old key, the verified value and the previous environment. The
 [scopes probe](../../../tests/compiler/evidence/usages.md#renaming-under-a-binder)
 checks the result and the space needed to open the type.
 
+A substitution can make an order out of a type parameter, as `is_prop (m ≤ n)` does for
+`is_prop a = ∀ (x y : a) -> x = y`. A name whose domain is written as an order stands in
+a [record that states it](numbers.md), which is what makes two proofs of one order equal.
+So [`named_input`](kernel_calls.lyr) puts the fresh key into such a record if the domain
+becomes an order here. The record is right for any order, since the key has it as its type.
+A domain that was an order before already has these records in its body.
+
 ## Comparing two binders
 
 The names p and q in `forall (p : usage) (v @ p : nat) -> nat` and
