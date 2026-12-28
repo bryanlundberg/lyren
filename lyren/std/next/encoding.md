@@ -138,6 +138,30 @@ and the damaged ones, and [long.lyr](../../../tests/next/encoding/hex/long.lyr) 
 [transcript](../../../tests/next/encoding/hex/transcript.txt) ends with the error for a
 text in the place of the bytes.
 
+## Quoted bytes
+
+[`env.std.encoding.quote`](encoding/quote.lyr) puts any bytes between double quotes
+on one ASCII line. For example, the bytes 97, 10 and 0 become `"a\n\x00"`.
+A tab, line feed, carriage return, double quote and backslash become `\t`, `\n`,
+`\r`, `\"` and `\\`. Other printable ASCII bytes stand for themselves. Every
+other byte takes `\x` and two lowercase hexadecimal digits.
+
+| Call | Result |
+| --- | --- |
+| `quote.width data` | The byte count including both quotes, as a `u64` |
+| `quote.encode data` | A string of that length |
+| `quote.into row at data` | `some stop` after writing the same bytes to the mutable slice from `at` up to but excluding `stop`, or `none` without writing if they do not fit |
+| `quote.decode data` | `ok` with a vec of the original bytes, or `err at` at the first invalid byte |
+
+Both inputs to the [round trip](../../../tests/next/encoding/quote/cases.lyr) are
+byte slices. Use `str.bytes (string.view text)` to read the string that `encode`
+returns. The reader accepts either case of hex digit. A missing byte gives the
+length of the input. Anything after the closing quote fails at its first byte.
+Only `encode` and `decode` allocate and can fail with `oom`.
+
+The [S0 suite](../encoding/texts_spec.lyr) keeps the same spellings, error offsets
+and write at offset one. Its writer stops the program on a short destination.
+
 ## Base64
 
 `env.std.encoding.base64` spells three bytes with four signs, as

@@ -58,6 +58,7 @@ the module header that gives its import path.
 | [hash.lyr](hash.lyr) | `env.std.hash`, see [hashes](hash.md) |
 | [derive.lyr](derive.lyr) | `env.std.derive`, see [functions that fields tell](derive.md) |
 | [encoding/hex.lyr](encoding/hex.lyr), [encoding/base64.lyr](encoding/base64.lyr) and [encoding/html.lyr](encoding/html.lyr) | `env.std.encoding.hex`, see [hexadecimal digits](encoding.md#hexadecimal-digits), `env.std.encoding.base64`, see [Base64](encoding.md#base64), and `env.std.encoding.html`, see [texts inside of HTML](encoding.md#texts-inside-of-html) |
+| [encoding/quote.lyr](encoding/quote.lyr) | `env.std.encoding.quote`, see [quoted bytes](encoding.md#quoted-bytes) |
 | [encoding/csv.lyr](encoding/csv.lyr) and [encoding/pem.lyr](encoding/pem.lyr) | `env.std.encoding.csv`, see [tables as texts](csv.md), and `env.std.encoding.pem`, see [blocks with a label](encoding.md#blocks-with-a-label) |
 | [encoding/json.lyr](encoding/json.lyr) and [json/names.lyr](encoding/json/names.lyr) | `env.std.encoding.json`, see [JSON](json.md), and `env.std.encoding.json.names` below it |
 | [encoding/binary.lyr](encoding/binary.lyr) and [encoding/percent.lyr](encoding/percent.lyr) | `env.std.encoding.binary`, see [numbers in bytes](encoding.md#numbers-in-bytes), and `env.std.encoding.percent`, see [texts inside of a URL](encoding.md#texts-inside-of-a-url) |

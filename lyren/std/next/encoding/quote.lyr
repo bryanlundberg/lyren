@@ -1,0 +1,149 @@
+// env.std.encoding.quote: one ASCII line for any sequence of bytes.
+// Only the spelling is text. Neither the input nor the decoded bytes need UTF-8.
+let env.core.(
+  array.(slice, vec),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.num.words.(read_hex_byte, symbol)
+
+// Count both quotes. Four characters per byte can exceed the length of a slice.
+let {pub} width : bytes -> u64 :=
+  | data -> measured 0 2 data
+
+let measured : u32 -> u64 -> bytes -> u64 :=
+  | i n data when i < slice.len data -> (
+    let count : u64 := match spelling data[i] with
+      | plain    -> 1
+      | letter _ -> 2
+      | number   -> 4;
+    measured (i + 1) (n + count) data
+  )
+  | _ n _ -> n
+
+let form := (
+  | plain
+  | letter u8
+  | number
+)
+
+let spelling : u8 -> form :=
+  | 9  -> letter 116
+  | 10 -> letter 110
+  | 13 -> letter 114
+  | 34 -> letter 34
+  | 92 -> letter 92
+  | b when b - 32 < 95 -> plain
+  | _                  -> number
+
+let page := arena 4294967295
+
+let {pub} encode : bytes -> string / alloc, fail oom :=
+  | data -> match width data with
+    | n when n ≤ 4294967295 -> (
+      let row := mut (vec.empty_in page ());
+      blank (u32 n) row;
+      let _ := write (mut row[0..vec.len row]) 0 data;
+      match str.from_utf8 (vec.view row) with
+        | ok text -> "${text}"
+        | err _   -> fail (oom ())
+    )
+    | _                     -> fail (oom ())
+
+let blank : u32 -> mut {r} (vec u8) -> () / alloc, state r, fail oom :=
+  | 0 _   -> ()
+  | n row -> match vec.push 0 row with
+    | ok _  -> blank (n - 1) row
+    | err _ -> fail (oom ())
+
+// The index after the closing quote, or none without changing the destination.
+let {pub} into : mut {r} (slice u8) -> u32 -> bytes -> option u32 / state r :=
+  | row at data when at ≤ slice.len row ∧ width data ≤ u64 (slice.len row - at) ->
+    some (write row at data)
+  | _ _ _ -> none
+
+let write : mut {r} (slice u8) -> u32 -> bytes -> u32 / state r :=
+  | row at data -> written 0 (put row at 34) data row
+
+let written : u32 -> u32 -> bytes -> mut {r} (slice u8) -> u32 / state r :=
+  | i at data row when i < slice.len data -> (
+    let byte := data[i];
+    let stop := match spelling byte with
+      | plain       -> put row at byte
+      | letter code -> pair row at code
+      | number -> (
+        let start := pair row at 120;
+        let low   := put row start (symbol (u4 (byte >> 4)));
+        put row low (symbol (u4 (byte & 15)))
+      );
+    written (i + 1) stop data row
+  )
+  | _ at _ row -> put row at 34
+
+let pair : mut {r} (slice u8) -> u32 -> u8 -> u32 / state r :=
+  | row at code -> (
+    let next := put row at 92;
+    put row next code
+  )
+
+let put : mut {r} (slice u8) -> u32 -> u8 -> u32 / state r :=
+  | row at byte when at < slice.len row -> (
+    row[at] := byte;
+    at + 1
+  )
+  | _ at _ -> at
+
+// The first bad byte, including the end for a missing byte. Only a closing
+// quote at the very end releases the bytes accumulated so far.
+let {pub} decode : bytes -> result (vec u8) u32 / alloc, fail oom :=
+  | data when 0 < slice.len data ∧ (data[0] = 34) -> (
+    let out := mut (vec.empty_in page ());
+    match read (slice.len data) 1 data out with
+      | none    -> ok out
+      | some at -> err at
+  )
+  | _                                             -> err 0
+
+// Every step consumes at least one byte, even when an escape consumes four.
+let read :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> option u32 / alloc, fail oom, state r :=
+  | left at data out when 0 < left ∧ at < slice.len data -> (
+    match data[at] with
+      | 34 when at + 1 = slice.len data -> none
+      | 34 -> some (at + 1)
+      | b  -> match next b at data with
+        | err place -> some place
+        | ok (byte, stop) -> match vec.push byte out with
+          | ok _  -> read (left - 1) stop data out
+          | err _ -> fail (oom ())
+  )
+  | _ at _ _ -> some at
+
+let next : u8 -> u32 -> bytes -> result (u8, u32) u32 :=
+  | 92 at data              -> escape (at + 1) data
+  | b at _ when b - 32 < 95 -> ok (b, at + 1)
+  | _ at _ -> err at
+
+let escape : u32 -> bytes -> result (u8, u32) u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 110 -> ok (10, at + 1)
+      | 114 -> ok (13, at + 1)
+      | 116 -> ok (9,  at + 1)
+      | 34  -> ok (34, at + 1)
+      | 92  -> ok (92, at + 1)
+      | 120 -> (
+        match read_hex_byte data (at + 1) with
+          | ok b      -> ok (b, at + 3)
+          | err place -> err place
+      )
+      | _   -> err at
+  )
+  | at _ -> err at
+
+let env.module := env.std.encoding.quote
