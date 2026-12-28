@@ -66,12 +66,12 @@ let lower_bounded_eval :
 let lower_bounded_result :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f form op va vb ty at -> (
-    let (wrapped, ovf) := lower_bounded_op e f op va vb ty at;
-    match true with
+    let (value, ovf) := lower_bounded_op e f op va vb ty at;
+    match form with
       | _ when elaborate_failed e -> (0, 0)
-      | _ when form = 61          -> ir_vlist_one e f ovf at
-      | _ when form = 60          -> lower_checked_wrap e f wrapped ovf ty at
-      | _ -> lower_saturating_wrap e f op va vb wrapped ovf ty at
+      | 61 -> ir_vlist_one e f ovf at
+      | 60 -> lower_checked_wrap e f value ovf ty at
+      | _  -> lower_saturating_wrap e f op va vb value ovf ty at
   )
 
 let lower_bounded_op :
@@ -81,41 +81,64 @@ let lower_bounded_op :
     | 45 -> lower_bounded_addsub e f op_sub va vb ty false at
     | _  -> lower_bounded_mul e f va vb ty at
 
+// Only the success edge uses the value. When the word holds the exact result,
+// test its distance from the minimum as an unsigned word. A result below the
+// minimum wraps that distance above the span.
+let bounded_range : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f raw ty at -> (
+    let width := coda_int_width e ty;
+    let span  := emit_u_limit e f width (32 < width) at;
+    let diff  := match coda_int_signed e ty with
+      | false -> raw
+      | true  -> emit_binary e f op_sub raw (coda_emit_min e f ty at) at;
+    (raw, emit_binary e f op_lt_u span diff at)
+  )
+
+// A sum or difference needs at most one extra bit. Unsigned subtraction
+// can test the inputs directly, even when the difference would wrap.
 let lower_bounded_addsub :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | e f ir_op va vb ty is_add at -> (
-    let raw     := emit_binary e f ir_op va vb at;
-    let wrapped := emit_normalize e f raw ty at;
-    let ovf     := match coda_int_signed e ty with
-      | false -> match is_add with
-        | true  -> emit_binary e f op_lt_u wrapped va at
-        | false -> emit_binary e f op_lt_u va vb at
-      | true  -> (
-        let zero  := emit_zero e f (coda_is_wide e ty) at;
-        let b_neg := emit_binary e f op_lt_s vb zero at;
-        let lies  := match is_add with
-          | true  -> emit_binary e f op_lt_s wrapped va at
-          | false -> emit_binary e f op_lt_s va wrapped at;
-        emit_binary e f op_xor lies b_neg at
-      );
-    (wrapped, ovf)
+    let raw          := emit_binary e f ir_op va vb at;
+    let signed       := coda_int_signed e ty;
+    let unsigned_sub := match is_add with
+      | true  -> false
+      | false -> opposite signed;
+    match coda_int_width e ty % 32 with
+      | _ when unsigned_sub -> (raw, emit_binary e f op_lt_u va vb at)
+      | 0 when opposite signed -> (raw, emit_binary e f op_lt_u raw va at)
+      | 0 -> (
+        let zero     := emit_zero e f (coda_is_wide e ty) at;
+        let b_neg    := emit_binary e f op_lt_s vb zero at;
+        let reversed := match is_add with
+          | true  -> emit_binary e f op_lt_s raw va at
+          | false -> emit_binary e f op_lt_s va raw at;
+        (raw, emit_binary e f op_xor reversed b_neg at)
+      )
+      | _ -> bounded_range e f raw ty at
   )
 
+// Two w-bit operands need at most 2w bits, including signed min * min.
 let lower_bounded_mul : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f va vb ty at -> match coda_is_wide e ty with
     | true  -> lower_bounded_mul64 e f va vb ty at
-    | false -> (
-      let ext := match coda_int_signed e ty with
-        | true  -> op_extend_s
-        | false -> op_extend_u;
-      let a64     := emit_unary e f ext va at;
-      let b64     := emit_unary e f ext vb at;
-      let p64     := emit_binary e f op_mul a64 b64 at;
-      let wrapped := emit_normalize e f (emit_unary e f op_wrap p64 at) ty at;
-      let w64     := emit_unary e f ext wrapped at;
-      let ovf     := emit_binary e f op_ne p64 w64 at;
-      (wrapped, ovf)
-    )
+    | false -> match coda_int_width e ty - 1 < 16 with
+      | true  -> bounded_range e f (emit_binary e f op_mul va vb at) ty at
+      | false -> lower_bounded_mul32 e f va vb ty at
+
+let lower_bounded_mul32 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f va vb ty at -> (
+    let ext := match coda_int_signed e ty with
+      | true  -> op_extend_s
+      | false -> op_extend_u;
+    let a64     := emit_unary e f ext va at;
+    let b64     := emit_unary e f ext vb at;
+    let p64     := emit_binary e f op_mul a64 b64 at;
+    let wrapped := emit_normalize e f (emit_unary e f op_wrap p64 at) ty at;
+    let w64     := emit_unary e f ext wrapped at;
+    let ovf     := emit_binary e f op_ne p64 w64 at;
+    (wrapped, ovf)
+  )
 
 // Exact 64-bit multiplication overflow detection for widths 33..64.
 // Guards a == 0 before div_u/div_s so division never traps.

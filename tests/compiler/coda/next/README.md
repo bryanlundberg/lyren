@@ -10,6 +10,15 @@ Suite 75 tests [`next_coda`](../../../../lyren/coda/README.md) end-to-end.
    `//coda/graph:verify`. Its `main` value in `//coda/graph:evaluate` is
    compared directly against the Lyren reference evaluator (`next_run` +
    `next_observe`).
+   In [`bounded`](programs.txt), `bounded_cost` gives `ovf_all_i8` ten units of
+   fuel for three operations, three offsets from the signed minimum, three
+   unsigned comparisons and the return. The previous
+   [lowering](../../../../lyren/coda/bounded.lyr) needed 21.
+   In [`bounded_widths`](effect_programs.txt), 255 times 257 fits
+   exactly in `u16`. Squaring 65535 overflows it, while converting 65536 fails
+   even with zero as the other operand. At `u17`, squaring 65536 gives
+   2^32, so testing just the low word would miss the overflow. The two
+   [calls of `ends`](cases.txt) cross opposite limits of `i63` by one.
    [The frame tests](frames.lyr) also lower the destruction case
    [whole_loan](../../destruction/cases/whole_loan.lyr) in Library mode.
    For [#3915](https://github.com/ubugeeei-prod/lyren/issues/3915), passing both
