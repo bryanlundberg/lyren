@@ -447,6 +447,7 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 with path bounds for switches, comparisons and block arguments.
 [Suite 52](../tests/compiler/coda/graph/README.md#passes) reads `bounds.txt`.
 `share` and `checks` [count readers](../coda/graph/use_counts.lyr) on each edge.
+[Loop copies](../coda/graph/vectors.md#loops-in-lanes) reuse the block value ranges.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks
 loops in the two frame records. The [reader](../coda/lift/image.lyr)

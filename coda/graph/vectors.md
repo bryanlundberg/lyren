@@ -182,6 +182,15 @@ No lane reads or writes what its round did not. This pass and the next one are n
 of `all`, since [some lowerers](#the-other-tools) refuse vectors. A producer that knows better writes
 `all lanes` or `bare lanes`, as `lyr` does for x86-64 and aarch64 and for components.
 
+When [copying a loop](fast.lyr), `ahead`, `abreast` and `across` give new numbers
+only to its own inputs and results. The next loop can read those same values from
+outside. Clear the table once for the function, then [forget](rings.lyr) the values
+of the previous loop while its list of blocks is still available. The first value of
+the next block in module order bounds each slice. At the last block the function's
+value count does. The [lane analysis](alike.lyr) uses the same slices for its kinds.
+The vector loop must also forget addresses computed for the first round before
+writing code that will run on every round.
+
 ### Loops around others
 
 A sum over floats keeps its order, so the rounds of its own loop cannot share lanes. The
