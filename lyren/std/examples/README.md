@@ -18,10 +18,11 @@ lyr run lyren/std/examples/photos.lyr
 | [notes](s0/notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../encoding/README.md#json), [csv](../encoding/README.md#tables), [table](../text/README.md#tables) |
 | [photos](photos.lyr) | Gives files a name that starts with their date, and tells of dates that do not exist | [regex](../regex/README.md), [calendar](../time/README.md#the-calendar), [path](../fs/path.md) |
 | [ignored](s0/ignored.lyr) | Says which files a .gitignore leaves over | [pattern](../text/README.md#patterns), [split](../text/README.md#modules) |
-| [setting](s0/setting.lyr) | Changes a line of a configuration and shows what would change | [diff](../text/README.md#differences), [split](../text/README.md#modules) |
+| [setting](setting.lyr) | Changes the first matching setting or adds it, then shows a unified diff with one line of context | [diff](../next/diff.md), [text](../next/text.md) |
 
-The programs in [s0](s0) are still in S0 and wait for their modules. They read an empty
-input, as in `lyr run lyren/std/examples/s0/feed.lyr < /dev/null`.
+The programs in [s0](s0) read an empty input, as in
+`lyr run lyren/std/examples/s0/feed.lyr < /dev/null`. The [S0 version of
+setting](s0/setting.lyr) prints the same diff, including the final newline.
 
 [transcript.txt](transcript.txt) and [s0/transcript.txt](s0/transcript.txt) have the
 output of all of them. The
