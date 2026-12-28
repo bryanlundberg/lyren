@@ -17,6 +17,7 @@ of `coda/graph` and its seven programs.
 | --- | --- |
 | [places.lyr](places.lyr) | Where a tool keeps a module, and so the limits |
 | [cells.lyr](cells.lyr) | Numbers of two and four bytes |
+| [extrema.lyr](extrema.lyr) | The lesser and greater of two unsigned words |
 | [words.lyr](words.lyr), [vocabulary.lyr](vocabulary.lyr) | The words of the format and the operations, and their spellings with tables of what each one takes and gives |
 | [text.lyr](text.lyr) | JSON from standard input, and lines of output |
 | [names.lyr](names.lyr) | Functions by name |
