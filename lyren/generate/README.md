@@ -637,8 +637,8 @@ default `==`, a chain such as `a < b < c`, an order on anything but numbers and 
 other operators, `/` of integers, `float 16` and `float 128`, a floating number in a
 hole, `cell.get` of contents that take a slot, a function that
 gives a loan of a cell back, a cell in a cell or in a field, new contents of a cell
-that reach a provider which its first ones do not, a piped write `e |> cell.set c` to
-a `c` that is no name, a guard that calls a function with a cell of its own, a letter
+that reach a provider which its first ones do not, a guard that calls
+a function with a cell of its own, a letter
 that a loan of an owner made for the call would give its type, a pointer to an owner,
 explicit region annotations, a direct initializer that names its destination,
 pinning, cancellation outside the [supported cleanup cases](turns.md#children-that-pause)

@@ -92,10 +92,15 @@ let drop_each : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Each element is bound or discarded in turn, and the last one is the value of the
 // sequence, whose entries on the unwind stack lie above entry. It began at start
 // levels of its function. A binding or trailing semicolon at the end leaves unit.
+// A step of type never has already emitted its exit. Nothing takes its value.
 let lower_steps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
   | g b element place entry start trailing -> (
     let rest := next_sibling b element;
-    let at   := node_start b element;
+    let last := match true with
+      | _ when trailing -> false
+      | _ when 0 < rest -> false
+      | _               -> opposite (node_kind b element = tree_binding);
+    let at := node_start b element;
     match true with
       | _ when opposite (generation_step g at) -> (0, 0)
       | _ when fills_function g b element place start -> match place with
@@ -105,27 +110,23 @@ let lower_steps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u3
         )
         | _ -> lower_apart g b element place entry trailing
       | _ when nests_rest g b element -> nested_binding g b element rest trailing
-      | _ when rest = 0 -> match true with
-        | _ when node_kind b element = tree_binding -> (
-          let _ := bind_element g b element 0;
-          (type_unit, 0)
-        )
-        | _ when trailing -> (
-          let _ := discard_element g b element;
-          (type_unit, 0)
-        )
-        | _               -> lower g b element
+      | _ when last -> lower g b element
       | _ -> (
         let past  := pause_register g 8;
         let mark  := load_word g task_awaited_count;
         let limit := task_register g 0;
-        let _     := match node_kind b element = tree_binding with
+        let ty    := match node_kind b element = tree_binding with
           | true  -> bind_element g b element rest
           | false -> discard_element g b element;
-        let next := match protected_rest b element with
-          | 0 -> rest
-          | _ -> unwind_after g b rest past mark limit at;
-        lower_steps g b next place entry start trailing
+        match true with
+          | _ when ty = type_never -> (ty, 0)
+          | _ when rest = 0        -> (type_unit, 0)
+          | _ -> (
+            let next := match protected_rest b element with
+              | 0 -> rest
+              | _ -> unwind_after g b rest past mark limit at;
+            lower_steps g b next place entry start trailing
+          )
       )
   )
 
@@ -150,7 +151,8 @@ let unwind_after : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let discard_element : bytes -> bytes -> u32 -> u32 :=
   | g b element -> (
     let (ty, operand) := lower_unused g b element;
-    discard g ty operand (node_start b element)
+    let _ := discard g ty operand (node_start b element);
+    ty
   )
 
 let lower_unused : bytes -> bytes -> u32 -> (u32, u32) :=
@@ -293,10 +295,11 @@ let bind_typed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let bind_general : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b pattern value rest -> (
     let (ty, operand) := lower g b value;
-    match true with
+    let _ := match true with
       | _ when generation_failed g     -> 0
       | _ when wildcard_name b pattern -> discard g ty operand (node_start b pattern)
-      | _                              -> keep_value g b pattern ty operand 0 rest
+      | _                              -> keep_value g b pattern ty operand 0 rest;
+    ty
   )
 
 // let x : t := e; checks e against the written type t, as a body is checked
@@ -343,9 +346,10 @@ let lower_against : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
           | true  -> empty_words_of g b written at
           | false -> lower_initial g b value marks;
         let (ty, operand) := as_octets g b found first written at;
-        let bound := match generation_failed g with
-          | true  -> 0
-          | false -> checked_type g b value ty written;
+        let bound := match true with
+          | _ when generation_failed g -> 0
+          | _ when ty = type_never     -> ty
+          | _                          -> checked_type g b value ty written;
         (bound, operand, marks)
       )
   )
@@ -358,11 +362,15 @@ let binding_type : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ -> kept_written g b node lacking_expression
 
 let bind_lowered : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b pattern ty operand marks rest -> match true with
-    | _ when generation_failed g   -> 0
-    | _ when changes_in_place ty   -> bind_kept g b pattern ty operand marks rest
-    | _ when marks < local_storage -> bind_kept g b pattern ty operand marks rest
-    | _ -> lacking g lacking_expression (node_start b pattern)
+  | g b pattern ty operand marks rest -> (
+    let _ := match true with
+      | _ when generation_failed g   -> 0
+      | _ when ty = type_never       -> 0
+      | _ when changes_in_place ty   -> bind_kept g b pattern ty operand marks rest
+      | _ when marks < local_storage -> bind_kept g b pattern ty operand marks rest
+      | _ -> lacking g lacking_expression (node_start b pattern);
+    ty
+  )
 
 // A function whose letters nothing has told yet, as same in let g := same; or the
 // prefix in let held := pair (first (box 1));, stays open in the local. The checker

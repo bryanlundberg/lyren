@@ -576,6 +576,10 @@ its value. Status 1 means it failed and already dropped what it held.
   old contents back. `cell.get c` reads the word with `cell_read` and copies the block
   it names for an [array](arrays.md#values). A cell is owned: it moves, and
   its last owner drops its contents and gives the record back.
+  In `e |> cell.set c` and `e |> cell.replace c`, the input runs first.
+  If it fails, the target never runs. If the target fails, the unwind stack
+  drops the input. Only a successful write transfers it to the cell. See
+  [RUN.PROG.733–736](../.x/tests/evaluation/programs/endings.lyr).
 - **Loans of a cell.** A `ref` input takes the number of the cell's record, so every
   loan sees a write. A local cell stays with its scope and may not move while the later
   arguments run: `f c (use c)` is an ownership error at the lent `c`. The caller keeps a
