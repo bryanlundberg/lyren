@@ -221,15 +221,15 @@ So the handler opens a link, a block of the machine that names the one around it
 each operation gets a function that looks for the innermost link which answers it:
 
 ```text
-let lr_ask := | (m : bytes) : (u32, u32) -> (request_0 m (word_at m 36) (word_at m 36))
+let lr_ask := | (m : bytes) : (u32, u32, u32) -> (request_0 m (word_at m 36) (word_at m 36))
 
 let request_0 :=
-  | (m : bytes) (top link : u32) : (u32, u32) -> match link_call m link with
+  | (m : bytes) (top link : u32) : (u32, u32, u32) -> match link_call m link with
     | 1 -> (
       let _ := set_word m 36 (block_word m link 0);
-      let (status, value) := lr3_give m (block_word m link 3);
+      let (status, value, second) := lr3_give m (block_word m link 3);
       let _ := set_word m 36 top;
-      (status, value)
+      (status, value, second)
     )
     | _ -> request_0 m top (block_word m link 0)
 ```
@@ -253,7 +253,7 @@ A request that never comes back leaves as a failure does, with the status 1:
 
 ```text
 let request_0 :=
-  | (m : bytes) (top link v1 : u32) : (u32, u32) -> match link_call m link with
+  | (m : bytes) (top link v1 : u32) : (u32, u32, u32) -> match link_call m link with
     | 1 -> request_left m link (0 + keep m 0 v1)
     | _ -> request_0 m top (block_word m link 0) v1
 ```

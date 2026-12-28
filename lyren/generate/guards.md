@@ -12,11 +12,11 @@ lacks one. A text in a pattern, as in `name "lyr"`, is a guard here too.
   ```lyren
   let v2 := match true with
     | _ when (
-      let (v3, v4) := (
-        let v5 := match text_same m v1 t1 with
+      let (v3, v4, v5) := (
+        let v6 := match text_same m v1 t1 with
           | true  -> 1
           | false -> 0;
-        (0, v5)
+        (0, v6, 0)
       );
       v4
     ) = 1 -> 0

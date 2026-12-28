@@ -77,7 +77,7 @@ in places of one arrow are such a choice.
   until nothing changes, as in a [recursive group](passes.lyr).
 - A function may put itself in a place and call it from there.
 - The arms of a match may give a place different functions.
-- A call that ends an arm or a body gives its status and value as those of the arm. One
+- A call that ends an arm or a body gives its triple as that of the arm. One
   that gives a function which goes into a place does not, since the value of the place
   has more words.
 

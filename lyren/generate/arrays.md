@@ -511,7 +511,7 @@ The checker proves that an index is below the length and names each element with
 an index, see [the table](../elaborate/README.md) that request `E` writes. So
 [conversions.lyr](conversions.lyr) marks these elements, and the program does not check
 them. It names the ranges `xs[a..b]` that it proved in the same way. Any other index is
-checked before the element is formed: `match v2 < 4 with | false -> bounds_failed m |
+checked before the element is formed: `match v2 < 4 with | false -> (noted_failure m 771, 0) |
 true -> (0, v2)` is a step that fails as one of a division does. The upper words of a
 wider index have to be zero. Without the table [evidence.lyr](evidence.lyr) looks for a
 proof of an index, and it takes less than the checker. One of these proves it:
