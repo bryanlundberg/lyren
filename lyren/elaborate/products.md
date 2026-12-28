@@ -135,10 +135,9 @@ A product may be the payload of a constructor of a
 A later component of a product with labels may name an earlier `nat` component as
 an index, as in `(n : nat, i : fin n)` or `(n : nat, xs : array u8 n, i : fin n)`.
 Each label comes into scope only for the components that follow it, shadowing any
-outer binding of the same name. Construction substitutes the supplied natural into
-later component types, and pattern matching opens each dependent component with a
-fresh natural parameter, as [dependent.lyr](../.x/tests/types/products/dependent.lyr)
-shows. Projecting `p.n` yields plain `nat`; projecting a component whose type
+outer binding of the same name. Construction substitutes the supplied natural into later component types, and pattern
+matching opens each dependent component with a fresh natural parameter, as
+[labeled_patterns.lyr](../.x/tests/types/products/labeled_patterns.lyr) shows. Projecting `p.n` yields plain `nat`; projecting a component whose type
 depends on an earlier label, writing or borrowing a depended-on label exclusively,
 or destructuring a `mut` loan of a dependent product remains `unsupported`.
 

@@ -223,3 +223,229 @@ let labels_open := (
     message := "No arm takes (x := false, y := false).",
   ),
 )
+
+// Dependent products with labels: an earlier label of a product comes into
+// scope for later components of the same product, never for earlier ones.
+// Duplicate labels remain scope errors, ill-typed index labels are type
+// errors, and each opened value introduces its own natural indices.
+
+// A component cannot name a label declared later in the same product.
+let forward_label := (
+  id := "TYP.PROD.203",
+  source := raw """
+    let target :=
+      | (p : (i : fin n, n : nat)) -> p
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := unbound_index,
+    at := (line := 2, text := "fin n"),
+    message := "n is declared after i and is not in scope in fin n.",
+  ),
+)
+
+// A repeated label stays a scope error even when the second component names it.
+let duplicate_dependent_label := (
+  id := "TYP.PROD.204",
+  source := raw """
+    let target :=
+      | (p : (n : nat, n : fin n)) -> p
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := duplicate_name,
+    at := (line := 2, text := "n : fin n"),
+    message := "The first component already has the label n.",
+  ),
+)
+
+// A label of a non-natural type cannot index a later component.
+let ill_typed_dependent_label := (
+  id := "TYP.PROD.205",
+  source := raw """
+    let target :=
+      | (p : (n : bool, i : fin n)) -> p
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := kind_mismatch,
+    at := (line := 2, text := "fin n"),
+    message := "n is a bool, not a natural index.",
+  ),
+)
+
+// An earlier component shadows an outer nat binding of the same name.
+let shadowed_ill_typed_label := (
+  id := "TYP.PROD.206",
+  source := raw """
+    let target :=
+      | (n : nat) (p : (n : bool, i : fin n)) -> p
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := kind_mismatch,
+    at := (line := 2, text := "fin n"),
+    message := "The product label n : bool hides the outer n : nat.",
+  ),
+)
+
+// A three-component telescope shares one natural label across array and fin.
+let three_component_telescope := (
+  id := "TYP.PROD.207",
+  source := raw """
+    let target :=
+      | (p : (n : nat, xs : array u8 n, i : fin n)) -> p
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := accept,
+    inferred :=
+      "(n : nat, xs : array u8 n, i : fin n) -> (n : nat, xs : array u8 n, i : fin n)",
+  ),
+)
+
+// Dependent natural labels may appear after earlier components and more than once.
+let non_head_dependent_labels := (
+  id := "TYP.PROD.208",
+  source := raw """
+    let target :=
+      | (p : (a : u8, n : nat, m : nat, xs : array u8 n, ys : array u8 m)) -> ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := accept,
+    inferred :=
+      "(a : u8, n : nat, m : nat, xs : array u8 n, ys : array u8 m) -> ()",
+  ),
+)
+
+// A nested dependent product sees both its own label and an enclosing one.
+let nested_dependent_labels := (
+  id := "TYP.PROD.209",
+  source := raw """
+    let target :=
+      | (p : (n : nat, inner : (m : nat, x : fin n, y : fin m))) -> ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := accept,
+    inferred :=
+      "(n : nat, inner : (m : nat, x : fin n, y : fin m)) -> ()",
+  ),
+)
+
+// An inner dependent product may reuse and shadow an outer label.
+let shadowed_nested_labels := (
+  id := "TYP.PROD.210",
+  source := raw """
+    let target :=
+      | (p : (n : nat, q : (n : nat, i : fin n))) -> p
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := accept,
+    inferred :=
+      "(n : nat, q : (n : nat, i : fin n)) -> (n : nat, q : (n : nat, i : fin n))",
+  ),
+)
+
+// Construction substitutes the natural component, and pattern matching opens it.
+let construct_and_match_dependent := (
+  id := "TYP.PROD.211",
+  source := raw """
+    let first : (n : nat) -> array u8 n -> nat :=
+      | n _ -> n
+
+    let make : () -> (n : nat, xs : array u8 n, i : fin n) :=
+      | () -> (n := 3, xs := [1, 2, 3], i := 2)
+
+    let pick : (n : nat, xs : array u8 n, i : fin n) -> (u8, nat) :=
+      | (n := k, xs := xs, i := i) -> (xs[i], first k xs)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+)
+
+// Substitution enforces the natural bound on later components during construction.
+let construct_out_of_range := (
+  id := "TYP.PROD.212",
+  source := raw """
+    let make : () -> (n : nat, xs : array u8 n, i : fin n) :=
+      | () -> (n := 3, xs := [1, 2, 3], i := 3)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := out_of_range,
+    at := (line := 2, text := "i := 3"),
+    message := "n is 3, so fin n ends at 2.",
+  ),
+)
+
+// Opening two values of a non-head dependent product yields distinct indices.
+let distinct_opened_dependents := (
+  id := "TYP.PROD.213",
+  source := raw """
+    let two : fin 3 := 2
+
+    let eight : fin 9 := 8
+
+    let make : bool -> (a : u8, n : nat, xs : array u32 n, i : fin n) :=
+      | true  -> (a := 1, n := 3, xs := [1, 2, 4], i := two)
+      | false -> (a := 2, n := 9, xs := [1, 2, 3, 4, 5, 6, 7, 8, 9], i := eight)
+
+    let at : {n : nat} -> ref (array u32 n) -> fin n -> u32 :=
+      | xs i -> xs[i]
+
+    let main : () -> u32 :=
+      | () -> (
+        let (a := _, n := _, xs := items, i := _) := make true;
+        let (a := _, n := _, xs := _,     i := j) := make false;
+        at (ref items) j
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 16, text := "at (ref items) j"),
+    message := "items and j come from two separately opened products.",
+  ),
+)
+
+// Projecting the natural label itself gives plain nat without leaking its binder.
+let project_nat_component := (
+  id := "TYP.PROD.214",
+  source := raw """
+    let target :=
+      | (p : (n : nat, i : fin n)) -> p.n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    context := "",
+    verdict := accept,
+    inferred := "(n : nat, i : fin n) -> nat",
+  ),
+)
