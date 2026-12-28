@@ -39,7 +39,9 @@ with type parameters is a protocol, and a value of it a dictionary.
   there is `scope` at that name.
 - **Values that serve again.** Any number of calls may take one dictionary, so its value
   has to copy, wherever it is bound. An owner in a field would have several owners else.
-  The initializer has to be pure, which is `effect` otherwise.
+  This includes a function input used to fill a place. The call takes it before
+  the arguments that tell its type. Pass a non-copying input explicitly to move it
+  in source order. The initializer has to be pure, which is `effect` otherwise.
 - **Loans.** A place uses the local as its name would, so its loans and captures count. The
   arguments behind the place tell its type and are checked first, so a local of another
   type is not used.
