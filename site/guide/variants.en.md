@@ -1,85 +1,216 @@
-# Model a purse
+# Sums and products
 
-Put one gold coin and three silver coins in a purse. In the full dialect you can give each kind of coin a name, put its price in one place and ask the checker to catch a missing price. By the end you will have a receipt and a number you can use in another calculation.
+A value can be one of several things, and it can be several things at once. A sum type says the first and a product type says the second. Write a short tune with both. It begins as five names and ends as tunes inside tunes.
 
-## Name the three coins {#coin}
+## List the names {#names}
 
-Open [steps.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/steps.lyr) and copy the first declaration into a working copy. Start with a single coin. Which values could you hand to someone who knows how to price it?
+A small lyre has five strings. Give each its name.
 
 ```lyren
-let coin := (
-  | copper
-  | silver
-  | gold
+let pitch := (
+  | do
+  | re
+  | mi
+  | so
+  | la
 )
 ```
 
-The parentheses group the alternatives of a sum type. Each vertical bar introduces a constructor. Here each name already gives a complete value of type `coin`. You can hand over `silver` without supplying a number. Three silver coins will enter the calculation as a quantity later.
+`pitch` is a sum type. Each bar starts a case, and a value of the type is exactly one of them. These cases say which one and nothing more, so `mi` is already a complete value. A sum whose cases carry nothing is also called an enumeration.
 
-## Give each coin a value {#worth}
+A function over a sum has one clause for each case.
 
-Find the declaration of `worth` below `main`. Cover the right side of each clause and try to fill in the prices if one silver buys twenty coppers and one gold buys twenty silvers. Use copper as the unit.
+```lyren
+let env.core.text.(string)
+
+let name : pitch -> string :=
+  | do -> "do"
+  | re -> "re"
+  | mi -> "mi"
+  | so -> "so"
+  | la -> "la"
+```
+
+## Let a case carry a value {#carry}
+
+Music also needs silence, and a silence has a length. Write the type of that length behind the name of its case.
 
 ```lyren
 let env.core.num.(u32)
 
-let worth : coin -> u32 :=
-  | copper -> 1
-  | silver -> 20
-  | gold   -> 400
+let sound := (
+  | rest u32
+  | tone pitch
+)
 ```
 
-The signature reads from left to right. Supply a `coin` and get a `u32`, an unsigned 32-bit integer. In `worth gold` the argument selects the last clause. Its answer is 400 because twenty groups of twenty make 400. The position of `gold` in the type declaration tells you nothing about its price.
+A `sound` is one of these: a rest with a number, or a tone with a pitch. Build one by naming the case and giving it its value, as in `rest 2` or `tone so`.
 
-## Write the receipt {#total}
-
-Now insert the entry point between those declarations. Read the indented steps in order. Before going past the first line of the body, work out the silver part separately.
-
-```lyren
-let env.core.effect.(log)
-
-let main :=
-  | () ->
-    let total := worth gold + worth silver * 3
-    log "a purse of ${total}"
-    log (spoken total)
-    total
-```
-
-The clause takes `()`. Inside it, `let` gives the name `total` to the value of the expression on the right. Multiplication groups the three silvers together. They contribute 60, so the purse holds 460 copper units. Putting parentheses around the sum of the two prices would buy three of each and give 1260.
-
-The first `log` inserts the number into the text at `${total}`. The second takes the text returned by `spoken`. Keep the last line even though the number has already appeared on the receipt. It gives the caller the value of the purse.
-
-## Choose a word for the amount {#spoken}
-
-Finish the file with the rule for the second line of the receipt. Try each of 0, 1 and 20 as the argument before tracing the whole purse.
+The value comes out where its case is named. A clause can also ask for one particular value, and the first clause that fits is taken.
 
 ```lyren
 let env.core.num.(u32)
 let env.core.text.(string)
 
-let spoken : u32 -> string :=
-  | 0 -> "nothing"
-  | 1 -> "one"
-  | _ -> "many"
+let spoken : sound -> string :=
+  | rest 1 -> "a short rest"
+  | rest n -> "a rest of ${n}"
+  | tone p -> name p
 ```
 
-The first two clauses test exact numbers. The wildcard `_` takes whatever remains, so those inputs give `nothing`, `one` and `many`. A lone silver is enough for `many`. The function receives the amount in copper units and has no record of how many coins you put in.
+`n` exists only in the clause for `rest`. Nobody can ask a tone how long it rests, because no clause offers that number.
 
-## Check all three lines {#receipt}
+## Keep two values together {#together}
 
-With the local toolchain ready, run `lyr exec lyren/compiler/examples/next/steps.lyr` from the repository root. Compare the [recorded run](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L1-L5) with your calculation. The two messages are `a purse of 460` and `many`. The evaluator adds `value 460` for the result of `main`.
+A note on a page has a pitch and a length, always both. That is a product type. Give every part a name.
 
-If the first number is right and the word is wrong, trace `spoken 460` alone. If the number is already wrong, go back to the two calls of `worth`. Changing the words cannot repair the arithmetic.
+```lyren
+let env.core.num.(u32)
 
-## Exercise — recover a missing price {#coverage}
+let note := (
+  pitch : pitch,
+  beats : u32,
+)
+```
 
-Look at [the incomplete version](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/steps.lyr). It still declares three kinds of coin. Predict what will happen before running `lyr check lyren/compiler/examples/next/reject/steps.lyr`. Will `worth gold` give zero?
+Now make a note, make a longer one from it and read both parts.
 
-The [diagnostic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L6-L10) names `gold` as an uncovered case. N30 points to the start of the clauses of `worth`. Restore `| gold   -> 400` after the silver clause. Writing out the name preserves a useful check. If you later add a fourth kind, the three named clauses will leave that new price visibly missing.
+```lyren
+let env.core.io.(println)
 
-## Exercise — count coins or count copper {#change}
+let main :=
+  | () ->
+    println (spoken (tone so))
+    println (spoken (rest 2))
+    let short : note := (pitch := mi, beats := 1)
+    let long := (..short, beats := 4)
+    println "${name long.pitch} for ${long.beats} beats"
+```
 
-Replace the expression for `total` in your copy with `worth silver`, then with `worth copper * 20`. Predict every line for both purses. Can you tell which purse has more coins from the receipt?
+`(..short, beats := 4)` takes every part of `short` and replaces one. These pieces are the file [sounds.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/sounds.lyr). `lyr exec` prints this:
 
-Both give `a purse of 20`, `many` and `value 20`. Once the prices have been added, the two purses look identical to `spoken`. To describe the number of coins, keep a separate count. As a final check, try `worth copper` alone. The word changes to `one` and the result becomes 1.
+```text
+so
+a rest of 2
+mi for 4 beats
+value ()
+```
+
+## One of these, all of these {#sum-product}
+
+Both kinds of type put smaller types together. They differ in one word.
+
+| | Sum | Product |
+| --- | --- | --- |
+| A value is | **one of** these | **all of** these |
+| You write | `(\| rest u32 \| tone pitch)` | `(pitch : pitch, beats : u32)` |
+| You make it by | choosing a case, `rest 2` | giving every part, `(pitch := mi, beats := 1)` |
+| You read it by | a clause for each case | the name of a part, `n.beats` |
+| A new line means | every function has a case to answer | every maker has a part to give |
+
+The names come from counting. `pitch` has 5 values. Add a case without a value, as in `(| silent | tone pitch)`, and there are 1 + 5 = 6. Put two pitches together, as in `(pitch, pitch)`, and there are 5 × 5 = 25. A sum adds and a product multiplies.
+
+So ask one question when you design a type: can both be there at once? A product with the parts `is_rest`, `pitch` and `beats` would allow a rest that has a pitch, and every function would have to wonder about it. The sum `sound` leaves no way to write one.
+
+## Let a tune hold tunes {#tune}
+
+Two tunes can follow each other or sound together, and the result is a tune again. Say exactly that.
+
+```lyren
+let env.core.num.(u32)
+
+let tune := (
+  | rest     u32
+  | play     note
+  | after    (tune, tune)
+  | together (tune, tune)
+)
+```
+
+`tune` is a sum. Its case `play` holds the product `note`, and the last two cases hold a pair of tunes. A type may use its own name like this, and a function that follows the type calls itself in the same places.
+
+```lyren
+let env.core.mem.(ref)
+let env.core.num.(u32)
+
+let length : ref tune -> u32 :=
+  | rest n          -> n
+  | play n          -> n.beats
+  | after (x, y)    -> length x + length y
+  | together (x, y) -> longer (length x) (length y)
+
+let longer : u32 -> u32 -> u32 :=
+  | x y when x < y -> y
+  | x _            -> x
+```
+
+One after the other, the lengths add up. Together, the longer one decides. `ref tune` says that `length` only reads the tune, so the caller can go on using it.
+
+## Say that there may be none {#option}
+
+Which note opens a tune? A tune of rests has none, so the answer is a sum again. `option` is in the library: `none`, or `some` with a value.
+
+```lyren
+let env.core.mem.(ref)
+let env.core.option.(none, option, some)
+
+let opening : ref tune -> option note :=
+  | rest _          -> none
+  | play n          -> some n
+  | together (x, _) -> opening x
+  | after (x, y) -> match opening x with
+    | some n -> some n
+    | none   -> opening y
+```
+
+`match` takes a value apart in the middle of a function, with the same clauses. If the first half of `after` has no note, the second half gets its turn.
+
+## Play it {#play}
+
+[tune.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tune.lyr) has all of these and a function `score` that writes a tune down.
+
+```lyren
+let env.core.io.(println)
+let env.core.option.(none, some)
+
+let main :=
+  | () ->
+    let low  := play (pitch := do, beats := 4)
+    let mid  := play (pitch := mi, beats := 1)
+    let high := play (pitch := so, beats := 2)
+    let song := together (after (rest 1, after (mid, high)), low)
+    println (score song)
+    println "${length song} beats"
+    match opening song with
+      | some n -> println "It opens with ${name n.pitch}."
+      | none   -> println "Nobody plays."
+```
+
+```text
+(rest 1, mi 1, so 2 | do 4)
+4 beats
+It opens with mi.
+value ()
+```
+
+The upper voice takes 1 + 1 + 2 beats and the lower one takes 4, so the whole tune takes 4. Try it with `lyr exec lyren/compiler/examples/next/tune.lyr`.
+
+## Exercise — add a case {#coverage}
+
+A refrain is played twice. Add `| twice tune` to `tune` and change nothing else. What will the checker say about `length`?
+
+[The smaller file](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/tune.lyr) shows it:
+
+```text
+reject/tune.lyr:15:3  error[N30] Some values match nothing here, such as twice _. Add | twice _ -> and its result
+  |   | rest n       -> n
+  |   ^
+```
+
+The checker stops at the first function without an answer. In `length` the answer is `| twice x -> length x * 2`. Repair one function and the next one is named, here `score` and `opening`, until none is left. A last clause `| _ -> 0` would have hidden the place.
+
+## Exercise — sum or product? {#choose}
+
+A guest books a table for a day. Either there is a table with a number, or the guest waits at some place in the queue. Which type fits?
+
+Both. The day is always there, so it is a part of a product. The table and the place in the queue exclude each other, so they are cases of a sum. `let seat := (| table u32 | waiting u32)` goes first, and `let booking := (day : u32, seat : seat)` holds it.

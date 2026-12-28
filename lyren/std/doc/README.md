@@ -124,7 +124,7 @@ The renderer implements a small Markdown dialect for documentation.
 - A line beginning with `|` starts a table: a row of names, a row with three or more
   dashes in each cell, and the rows below them. Every row ends with a bar and has as many
   cells as the first one, or the article is refused. Put a backslash before a bar that
-  belongs to a cell. A code span needs none.
+  belongs to a cell, also in a code span, as on GitHub.
 - Backticks delimit inline code, one pair of asterisks gives emphasis,
   two give strong emphasis. Escape punctuation with a backslash. Inline
   spans have plain text bodies. The renderer escapes HTML characters.

@@ -1,85 +1,216 @@
-# 硬貨と財布を表現する
+# 直和と直積
 
-財布に金貨を 1 枚，銀貨を 3 枚入れます．Lyren のフル方言で硬貨の種類に名前を付け，それぞれの金額を 1 か所にまとめて，値段の付け忘れを検査できるようにしましょう．最後には，財布の中身を説明する文と，次の計算に使える数値の両方が手に入ります．
+値には，「いくつかのうちのどれか一つ」であるものと，「いくつかが全部そろったもの」があります．前者を表すのが直和型，後者を表すのが直積型です．この章では，その両方を使って短い曲を書きます．五つの音の名前から始めて，最後には曲の中に曲を入れます．
 
-## 3 種類の硬貨に名前を付ける {#coin}
+## 名前を並べる {#names}
 
-[steps.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/steps.lyr) を開き，最初の宣言を手元の練習用ファイルに写します．まずは硬貨を 1 枚だけ取り出してみましょう．金額を調べてくれる人に渡せる硬貨には，どんな種類があるでしょうか．
+弦が五本の小さな竪琴を用意します．それぞれの弦に名前を付けましょう．
 
 ```lyren
-let coin := (
-  | copper
-  | silver
-  | gold
+let pitch := (
+  | do
+  | re
+  | mi
+  | so
+  | la
 )
 ```
 
-丸括弧の中に，直和型の選択肢を並べています．縦棒の後ろにある名前をそれぞれコンストラクタと呼びます．この例では，どの名前もそれだけで `coin` 型の値になります．銀貨を渡すときは `silver` と書けば十分です．銀貨が 3 枚あるという情報は，後で金額を計算するときに使います．
+`pitch` は直和型です．縦棒ごとに場合が一つ始まり，この型の値は必ずそのうちのどれか一つになります．ここでは，どの場合も「どれなのか」だけを表すので，`mi` と書けばそれだけで値になります．このように，値を持たない場合だけを並べた直和を列挙型とも呼びます．
 
-## 硬貨ごとの金額を決める {#worth}
+直和を受け取る関数には，場合ごとに節を一つずつ書きます．
 
-`main` の下にある `worth` の宣言を探してください．各行の矢印の右側を隠して，そこに入る数を考えます．銀貨 1 枚で銅貨 20 枚，金貨 1 枚で銀貨 20 枚と交換できるとします．すべての金額を銅貨に換算しましょう．
+```lyren
+let env.core.text.(string)
+
+let name : pitch -> string :=
+  | do -> "do"
+  | re -> "re"
+  | mi -> "mi"
+  | so -> "so"
+  | la -> "la"
+```
+
+## 場合に値を持たせる {#carry}
+
+曲には休符も必要です．そして休符には長さがあります．場合の名前の後ろに，その長さの型を書きます．
 
 ```lyren
 let env.core.num.(u32)
 
-let worth : coin -> u32 :=
-  | copper -> 1
-  | silver -> 20
-  | gold   -> 400
+let sound := (
+  | rest u32
+  | tone pitch
+)
 ```
 
-型は左から順に読みます．`coin` を受け取り，符号なし 32 ビット整数の `u32` を返す関数です．`worth gold` と呼ぶと，引数の `gold` に一致する最後の節が選ばれます．銅貨 20 枚分が 20 組あるので答えは 400 です．型の宣言で `gold` が何番目に並んでいるかは金額に影響しません．
+`sound` は，数を持つ休符か，音の名前を持つ音の，どちらか一つです．値を作るときは，`rest 2` や `tone so` のように，場合を選んで値を渡します．
 
-## 財布の合計を表示する {#total}
-
-ここまでに写した 2 つの宣言の間に，プログラムの入り口を入れます．字下げした行を上から順に読み，最初の計算の行でいったん止めて，銀貨の分だけ先に計算してみましょう．
-
-```lyren
-let env.core.effect.(log)
-
-let main :=
-  | () ->
-    let total := worth gold + worth silver * 3
-    log "a purse of ${total}"
-    log (spoken total)
-    total
-```
-
-`main` の節は `()` を受け取ります．その中の `let` で，右辺を計算した値に `total` という名前を付けます．掛け算が先なので，3 倍するのは銀貨の金額です．銀貨の分が 60 で，金貨の分を足すと 460 になります．金貨と銀貨の金額の和を括弧で囲むと，どちらも 3 枚ずつ数えてしまい，合計は 1260 になります．
-
-最初の `log` は文字列の `${total}` の位置に金額を埋め込んで表示します．次の `log` には `spoken` が返す文字列を渡します．すでに金額を表示しましたが，最後の `total` も残しておきましょう．この行で，呼び出し元に財布の金額を数値として返します．
-
-## 金額に応じて言葉を選ぶ {#spoken}
-
-表示の 2 行目を決める関数を末尾に書き足せば完成です．財布全体の計算に戻る前に，引数として 0，1，20 を順に渡し，どの節が選ばれるかを確かめましょう．
+持たせた値は，その場合の名前を書いたところで取り出せます．特定の値だけを受け取る節も書けます．上から見て最初に当てはまった節が選ばれます．
 
 ```lyren
 let env.core.num.(u32)
 let env.core.text.(string)
 
-let spoken : u32 -> string :=
-  | 0 -> "nothing"
-  | 1 -> "one"
-  | _ -> "many"
+let spoken : sound -> string :=
+  | rest 1 -> "a short rest"
+  | rest n -> "a rest of ${n}"
+  | tone p -> name p
 ```
 
-最初の 2 つの節では数値がぴったり一致するかを調べます．残りはすべてワイルドカード `_` が受け取るので，答えは順に `nothing`，`one`，`many` です．銀貨なら 1 枚でも `many` になります．関数に届くのは銅貨に換算した金額です．財布に何枚入れたかという情報はここまで届きません．
+`n` が使えるのは `rest` の節の中だけです．音に対して「何拍休むのか」と尋ねる書き方は，そもそもありません．
 
-## 出力を 3 行とも確かめる {#receipt}
+## 二つの値をまとめて持つ {#together}
 
-手元のツールチェーンを準備したら，リポジトリのルートで `lyr exec lyren/compiler/examples/next/steps.lyr` を実行します．[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L1-L5)と手計算を比べましょう．プログラムが表示するのは `a purse of 460` と `many` の 2 行です．その後に評価器が `main` の戻り値を `value 460` と表示します．
+楽譜の音符には，音の名前と長さが必ず両方あります．これが直積型です．部分ごとに名前を付けます．
 
-金額が合っていて言葉だけが違うときは，`spoken 460` の呼び出しだけを追います．最初の金額から違うときは，`worth` を呼ぶ 2 か所に戻ります．表示する言葉を変えても，そこまでの計算結果は変わりません．
+```lyren
+let env.core.num.(u32)
 
-## 練習　値段の付け忘れを直す {#coverage}
+let note := (
+  pitch : pitch,
+  beats : u32,
+)
+```
 
-[節が足りない例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/steps.lyr)でも，硬貨の種類は 3 つあります．`lyr check lyren/compiler/examples/next/reject/steps.lyr` を実行する前に，結果を予想してください．`worth gold` の値は 0 になるでしょうか．
+音符を一つ作り，そこから長い音符を作って，両方の部分を読んでみましょう．
 
-[診断の記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt#L6-L10)を見ると，検査の段階で N30 が出ています．矢印が指すのは `worth` の節の先頭で，どの節にも一致しない値として `gold` が挙がっています．銀貨の節の後に `| gold   -> 400` を戻しましょう．種類を一つずつ名前で書いておくと，後で 4 種類目を追加したときにも，その金額を決め忘れたことに気付けます．
+```lyren
+let env.core.io.(println)
 
-## 練習　硬貨の枚数と金額を区別する {#change}
+let main :=
+  | () ->
+    println (spoken (tone so))
+    println (spoken (rest 2))
+    let short : note := (pitch := mi, beats := 1)
+    let long := (..short, beats := 4)
+    println "${name long.pitch} for ${long.beats} beats"
+```
 
-手元のファイルで `total` の右辺を `worth silver` に変え，次に `worth copper * 20` に変えます．それぞれの出力を 3 行とも予想しましょう．表示を見て，どちらの財布に多くの硬貨が入っているか分かるでしょうか．
+`(..short, beats := 4)` は，`short` の部分をすべて引き継ぎ，一つだけ置き換えます．ここまでをまとめたファイルが [sounds.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/sounds.lyr) です．`lyr exec` で実行すると，次のように表示されます．
 
-どちらも `a purse of 20`，`many`，`value 20` になります．合計にした時点で，`spoken` には 2 つの財布の違いが分からなくなります．枚数を言葉で表すには，枚数も別に数えておきます．最後に `worth copper` だけにしてみてください．今度は言葉が `one` に変わり，戻り値も 1 になります．
+```text
+so
+a rest of 2
+mi for 4 beats
+value ()
+```
+
+## どれか一つと，全部そろって {#sum-product}
+
+どちらも，小さな型を組み合わせて新しい型を作ります．違いは一言で言えます．
+
+| | 直和 | 直積 |
+| --- | --- | --- |
+| 値は | **どれか一つ** | **全部そろって** |
+| 型の書き方 | `(\| rest u32 \| tone pitch)` | `(pitch : pitch, beats : u32)` |
+| 作り方 | 場合を選ぶ．`rest 2` | 部分をすべて渡す．`(pitch := mi, beats := 1)` |
+| 読み方 | 場合ごとに節を書く | 部分の名前で読む．`n.beats` |
+| 行を足すと | 受け取る関数すべてに，答える場合が増える | 作る側すべてに，渡す部分が増える |
+
+「和」と「積」という名前は，値の個数から来ています．`pitch` の値は 5 個です．値を持たない場合を一つ足した `(| silent | tone pitch)` なら 1 + 5 で 6 個，音の名前を二つ並べた `(pitch, pitch)` なら 5 × 5 で 25 個になります．直和では足し算，直積では掛け算です．
+
+型を設計するときは，「その二つは同時にありうるか」と考えてみてください．`is_rest`，`pitch`，`beats` の三つを並べた直積では，音の名前を持つ休符が作れてしまい，どの関数もその扱いに悩むことになります．直和の `sound` なら，そういう値は書きようがありません．
+
+## 曲の中に曲を入れる {#tune}
+
+二つの曲は，続けて演奏することも，同時に演奏することもできます．どちらの結果もまた曲です．それをそのまま型に書きます．
+
+```lyren
+let env.core.num.(u32)
+
+let tune := (
+  | rest     u32
+  | play     note
+  | after    (tune, tune)
+  | together (tune, tune)
+)
+```
+
+`tune` は直和です．`play` は直積の `note` を持ち，最後の二つは曲を二つずつ持ちます．このように，型は自分自身の名前を使えます．型の形に沿って関数を書くと，同じ場所で自分自身を呼ぶことになります．
+
+```lyren
+let env.core.mem.(ref)
+let env.core.num.(u32)
+
+let length : ref tune -> u32 :=
+  | rest n          -> n
+  | play n          -> n.beats
+  | after (x, y)    -> length x + length y
+  | together (x, y) -> longer (length x) (length y)
+
+let longer : u32 -> u32 -> u32 :=
+  | x y when x < y -> y
+  | x _            -> x
+```
+
+続けて演奏すれば長さは足し算になり，同時に演奏すれば長いほうで決まります．`ref tune` は，`length` が曲を読むだけだという意味です．呼び出した側は，その後も同じ曲を使えます．
+
+## ないかもしれない，と書く {#option}
+
+曲の最初の音はどれでしょうか．休符だけの曲には音がありません．つまり，この答えも直和です．ライブラリの `option` は，`none` か，値を持つ `some` のどちらか一つです．
+
+```lyren
+let env.core.mem.(ref)
+let env.core.option.(none, option, some)
+
+let opening : ref tune -> option note :=
+  | rest _          -> none
+  | play n          -> some n
+  | together (x, _) -> opening x
+  | after (x, y) -> match opening x with
+    | some n -> some n
+    | none   -> opening y
+```
+
+関数の途中で値を場合分けするときは `match` を使います．節の書き方は同じです．`after` の前半に音がなければ，後半を調べます．
+
+## 演奏する {#play}
+
+[tune.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/tune.lyr) には，ここまでの宣言と，曲を文字で書き表す関数 `score` があります．
+
+```lyren
+let env.core.io.(println)
+let env.core.option.(none, some)
+
+let main :=
+  | () ->
+    let low  := play (pitch := do, beats := 4)
+    let mid  := play (pitch := mi, beats := 1)
+    let high := play (pitch := so, beats := 2)
+    let song := together (after (rest 1, after (mid, high)), low)
+    println (score song)
+    println "${length song} beats"
+    match opening song with
+      | some n -> println "It opens with ${name n.pitch}."
+      | none   -> println "Nobody plays."
+```
+
+```text
+(rest 1, mi 1, so 2 | do 4)
+4 beats
+It opens with mi.
+value ()
+```
+
+上の声部は 1 + 1 + 2 で 4 拍，下の声部も 4 拍なので，曲全体も 4 拍です．`lyr exec lyren/compiler/examples/next/tune.lyr` で試せます．
+
+## 練習問題　場合を足す {#coverage}
+
+繰り返しの部分は二度演奏します．`tune` に `| twice tune` を足し，ほかは何も変えないでおきます．検査器は `length` について何と言うでしょうか．
+
+[小さくしたファイル](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/tune.lyr)で確かめると，次のようになります．
+
+```text
+reject/tune.lyr:15:3  error[N30] Some values match nothing here, such as twice _. Add | twice _ -> and its result
+  |   | rest n       -> n
+  |   ^
+```
+
+検査器は，答えが足りない最初の関数で止まります．`length` に足す答えは `| twice x -> length x * 2` です．一つ直すと，`score` や `opening` のように次の関数が挙がり，全部直し終えると何も出なくなります．最後に `| _ -> 0` と書いてあったら，この場所は見つからないままでした．
+
+## 練習問題　直和か直積か {#choose}
+
+客が，ある日の席を予約します．番号の付いた席が取れるか，取れなければ何番目かで順番を待ちます．どちらの型が合うでしょうか．
+
+答えは両方です．日付は必ずあるので，直積の部分にします．席の番号と待つ順番は同時にはありえないので，直和の場合にします．先に `let seat := (| table u32 | waiting u32)` を書き，それを `let booking := (day : u32, seat : seat)` で持ちます．
