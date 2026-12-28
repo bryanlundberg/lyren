@@ -1,6 +1,6 @@
 # フロントエンドを作る
 
-このプログラムは，ボタンが 2 つある Web ページを表示し，紅茶とコーヒーの票を数えます．関数 `view` は今の票数からページを作り，`change` はクリックを数えます．HTML を文字列として扱う箇所はありません．
+このプログラムは，ボタンが 2 つある Web ページを表示し，紅茶とコーヒーの票を数えます．関数 `view` は今の票数からページの HTML を書き，`change` はクリックを数えます．
 
 :::hint JavaScript を使わないページ
 クリックするとフォームがプログラムに届きます．プログラムは票を数え，新しいページを返します．
@@ -15,7 +15,7 @@ let env.core.(
   num.(u32),
   text.(string),
 )
-let env.std.(html.(button, css, h1, html, li, progress, text, ul), html.live)
+let env.std.(html.(css, element, html, markup, on, show), html.live)
 
 let votes := (
   tea    : u32,
@@ -37,18 +37,22 @@ let change : message -> ref votes -> votes :=
 let view : ref votes -> () / html message :=
   | v ->
     looks ()
-    with h1
-      text "Tea or coffee?"
-    with ul
-      row "Tea"    tea    v.tea    (v.tea + v.coffee)
-      row "Coffee" coffee v.coffee (v.tea + v.coffee)
+    show """
+      <h1>Tea or coffee?</h1>
+      <ul>
+        ${row "Tea"    tea    v.tea    (v.tea + v.coffee)}
+        ${row "Coffee" coffee v.coffee (v.tea + v.coffee)}
+      </ul>
+      """
 
-let row : string -> message -> u32 -> u32 -> () / html message :=
-  | name vote count all -> with li
-    with button vote
-      text "${name}"
-    progress count all
-    text " ${count}"
+let row : string -> message -> u32 -> u32 -> element / html message :=
+  | name vote count all -> markup """
+    <li>
+      <button ${on vote}>${name}</button>
+      <progress value="${count}" max="${all}"></progress>
+      ${count}
+    </li>
+    """
 
 let looks : () -> () / html a :=
   | () -> css """
@@ -116,13 +120,15 @@ no button has this name
 
 ## ページ {#view}
 
-`with` が要素を開き，その下の行が中身になります．`row` は部品です．部品は普通の関数で，紅茶に 1 回，コーヒーに 1 回呼び出します．入力は名前，メッセージ，2 つの数です．
+`show` はページに HTML を書きます．`${ }` の中の値は型を保ちます．テキストは必ず文字として表示され，HTML にはなりません．数は数字になります．`name` が `<b>` なら，ボタンには `<b>` と表示されます．
+
+`row` は部品です．部品は普通の関数で，紅茶に 1 回，コーヒーに 1 回呼び出します．入力は名前，メッセージ，2 つの数です．`markup` は部品の HTML から `element` を作ります．HTML としてページに入るのは `element` だけです．
 
 `css` には普通のスタイルシートを書きます．対象の要素のすぐそばに書けます．部品を何度使っても，スタイルシートはページに 1 回だけ入ります．
 
 ## クリックしたときの動作 {#click}
 
-1. `button vote` は，そのボタンがどの `message` を表すかを決めます．最初の行では `tea` です．
+1. `${on vote}` は，そのボタンがどの `message` を送るかを決めます．最初の行では `tea` です．
 2. クリックすると，`tea` と今の票数を渡して `change` が呼ばれます．
 3. `change` は次の票数を返します．古い票数は変わりません．
 4. `view` が次の票数のページを表示します．
@@ -133,8 +139,8 @@ no button has this name
 
 | 仕事 | ライブラリがすること |
 | --- | --- |
-| `<` の代わりの `&lt;` | すべてのテキストと属性をエスケープする |
-| 閉じタグ | ブロックが終わる所で要素を閉じる |
+| `<` の代わりの `&lt;` | `${ }` のすべてのテキストをエスケープする |
+| テキストがプログラムとして動きうる場所 | テキストの代わりに `misplaced` という語を書く |
 | ボタンと処理を結ぶ名前 | クリックされたボタンのメッセージを見つける |
 | ルートとフォーム | ページ全体を 1 つのフォームにし，届いた内容を読み取る |
 | 防御 | 別のサイトが送るクリックを拒み，自分のものでないホスト名には答えない |

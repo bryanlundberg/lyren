@@ -1,6 +1,6 @@
 # An interactive frontend
 
-This program shows a web page with two buttons and counts votes for tea and coffee. The function `view` makes the page from the current votes, and `change` counts a click. The program does not handle HTML as text.
+This program shows a web page with two buttons and counts votes for tea and coffee. The function `view` writes the page as HTML from the current votes, and `change` counts a click.
 
 :::hint A page without JavaScript
 A click sends a form to the program. The program counts the vote and answers with the new page.
@@ -15,7 +15,7 @@ let env.core.(
   num.(u32),
   text.(string),
 )
-let env.std.(html.(button, css, h1, html, li, progress, text, ul), html.live)
+let env.std.(html.(css, element, html, markup, on, show), html.live)
 
 let votes := (
   tea    : u32,
@@ -37,18 +37,22 @@ let change : message -> ref votes -> votes :=
 let view : ref votes -> () / html message :=
   | v ->
     looks ()
-    with h1
-      text "Tea or coffee?"
-    with ul
-      row "Tea"    tea    v.tea    (v.tea + v.coffee)
-      row "Coffee" coffee v.coffee (v.tea + v.coffee)
+    show """
+      <h1>Tea or coffee?</h1>
+      <ul>
+        ${row "Tea"    tea    v.tea    (v.tea + v.coffee)}
+        ${row "Coffee" coffee v.coffee (v.tea + v.coffee)}
+      </ul>
+      """
 
-let row : string -> message -> u32 -> u32 -> () / html message :=
-  | name vote count all -> with li
-    with button vote
-      text "${name}"
-    progress count all
-    text " ${count}"
+let row : string -> message -> u32 -> u32 -> element / html message :=
+  | name vote count all -> markup """
+    <li>
+      <button ${on vote}>${name}</button>
+      <progress value="${count}" max="${all}"></progress>
+      ${count}
+    </li>
+    """
 
 let looks : () -> () / html a :=
   | () -> css """
@@ -116,13 +120,15 @@ The page has no button for milk, and the last lines say so.
 
 ## The page {#view}
 
-`with` opens an element, and the lines below it are what stands inside. `row` is a component: a function that is called once for tea and once for coffee. Its inputs are a name, a message and two numbers.
+`show` writes HTML on the page. A value in `${ }` keeps its type: a text becomes words and never markup, and a number becomes digits. If `name` were `<b>`, the button would say `<b>`.
+
+`row` is a component: a function that is called once for tea and once for coffee. Its inputs are a name, a message and two numbers. `markup` makes an `element` of its HTML, and only an `element` can stand in the page as HTML.
 
 `css` takes an ordinary style sheet. It can stand next to the elements that it belongs to. The page contains the sheet once, also if a component is used several times.
 
 ## What a click does {#click}
 
-1. `button vote` says which `message` the button means. For the first row that is `tea`.
+1. `${on vote}` says which `message` the button sends. For the first row that is `tea`.
 2. A click on it calls `change` with `tea` and the current votes.
 3. `change` answers with the next votes. The old ones stay as they were.
 4. `view` shows the page for the next votes.
@@ -133,8 +139,8 @@ The type `() / html message` says that a page can send a `message` and nothing e
 
 | Task | What the library does |
 | --- | --- |
-| `&lt;` for `<` | Escapes every text and every attribute |
-| Closing tags | Closes an element where its block ends |
+| `&lt;` for `<` | Escapes every text in a hole |
+| Places where a text could run a program | Writes the word `misplaced` there instead of the text |
 | Names that join a button to its code | Finds the message of the button that was clicked |
 | Routes and forms | Makes the page one form and reads what comes back |
 | Defenses | Refuses clicks that another site sends and requests for a foreign host name |
