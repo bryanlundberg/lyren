@@ -46,5 +46,18 @@ x + 3 < n    1, and so are x < n, x + 1 < n and x + 2 < n
 If `x < n - c` holds and n is at least c, then `x + d < n` holds for each d from 0
 to c, and the sum does not wrap. Without the first test `n - 3` can wrap, and the
 other tests stay. The pass follows up to four sums and differences with a literal
-and looks at the switches of up to eight blocks above. It does not learn from a
+and looks at the switches of up to 32 blocks above. It does not learn from a
 `check` in this way, nor from `x + 3 < n` that x is below n, since that sum can wrap.
+
+## A word between two others
+
+The same walk can put two strict comparisons of unsigned words together. If
+`a < m` and `m < n` hold, both `a` and `a + 1` are below `n`. In fact `a + 1`
+is at most `m`, so this last addition cannot wrap. With `a = 4`, `m = 5` and
+`n = 6`, the next sum `a + 2` already reaches the limit.
+
+The pass remembers one possible middle word. It can meet either comparison
+first and still asks each switch whether it suffices on its own. Both uses of
+`m` must resolve to the same value. Sums on the way to `a` can wrap. For
+instance, `i + 1 < m` and `m < n` tell us that `i + 2 < n`, but `i` itself
+could be the greatest word. See [between](../../tests/compiler/coda/graph/modules/between.coda).
