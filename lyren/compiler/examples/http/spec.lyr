@@ -13,6 +13,7 @@ let env.package.examples.http.notes
 let env.package.examples.http.notes.(log_book)
 let env.std.list.(cons, nil)
 let env.std.testing.(expect, it, missed, suite)
+let env.std.text
 
 let main :=
   | () -> with suite (
@@ -26,29 +27,54 @@ let main :=
 
 let heads : () -> () / missed :=
   | () -> (
-    expect (read "GET /a HTTP/1.1\r\nHost: x\r\n\r\n") "/a 0";
-    expect (read "GET /a HTTP/1.1\r\nhost:x\r\ncontent-length: 12\r\n\r\n") "/a 12";
-    expect (read "GET /a HTTP/1.1\r\n\r\n") "400 one Host field is needed";
-    expect (read "GET /a HTTP/1.0\r\n\r\n") "505 HTTP/1.1 only";
-    expect (read "GET a HTTP/1.1\r\n\r\n")  "400 the target is no path"
+    expect (read "GET /a HTTP/1.1\nHost: x") "/a 0";
+    let small := """
+      GET /a HTTP/1.1
+      host:x
+      content-length: 12
+      """;
+    expect (read small) "/a 12";
+    expect (read "GET /a HTTP/1.1") "400 one Host field is needed";
+    expect (read "GET /a HTTP/1.0") "505 HTTP/1.1 only";
+    expect (read "GET a HTTP/1.1")  "400 the target is no path"
   )
 
 let read : str -> string :=
-  | text -> match with attempt (message.read_head text) with
-    | ok h  -> "${h.target} ${h.length}"
-    | err r -> "${r.status} ${r.why}"
+  | lines -> (
+    let sent := wire lines;
+    match with attempt (message.read_head (string.view sent)) with
+      | ok h  -> "${h.target} ${h.length}"
+      | err r -> "${r.status} ${r.why}"
+  )
+
+// A head as it travels, from its lines.
+let wire : str -> string :=
+  | lines -> (
+    let ended := text.replace "\n" "\r\n" lines;
+    "${ended}\r\n\r\n"
+  )
 
 let lengths : () -> () / missed :=
   | () -> (
-    expect (
-      read "GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n"
-    ) "400 two lengths";
-    expect (
-      read "GET / HTTP/1.1\r\nHost: x\r\nContent-Length: +1\r\n\r\n"
-    ) "400 a length that is no number";
-    expect (
-      read "GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 65537\r\n\r\n"
-    ) "413 a body has at most 65536 bytes"
+    let twice := """
+      GET / HTTP/1.1
+      Host: x
+      Content-Length: 1
+      Content-Length: 1
+      """;
+    expect (read twice) "400 two lengths";
+    let signed := """
+      GET / HTTP/1.1
+      Host: x
+      Content-Length: +1
+      """;
+    expect (read signed) "400 a length that is no number";
+    let large := """
+      GET / HTTP/1.1
+      Host: x
+      Content-Length: 65537
+      """;
+    expect (read large) "413 a body has at most 65536 bytes"
   )
 
 let options : () -> () / missed :=
@@ -61,8 +87,9 @@ let options : () -> () / missed :=
 
 let kept : str -> string :=
   | line -> (
-    let whole := "GET / HTTP/1.1\r\nHost: x\r\n${line}\r\n\r\n";
-    match with attempt (message.read_head (string.view whole)) with
+    let lines := "GET / HTTP/1.1\nHost: x\n${line}";
+    let sent  := wire (string.view lines);
+    match with attempt (message.read_head (string.view sent)) with
       | ok h when h.keep -> "true"
       | ok _             -> "false"
       | err r            -> "${r.status} ${r.why}"
