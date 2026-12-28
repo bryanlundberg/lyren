@@ -56,7 +56,8 @@ behind it, as in `copy`.
 
 ## Owned memory
 
-An import can take and give [owned memory](owned.md). Only `verify` takes such a module.
+An import can take and give [owned memory](owned.md). Only `verify` and `convert`
+take such a module.
 [Section 3.4](../.x/spec/host.md#34-owned-memory-at-the-boundary) of the specification says what
 that means. This declares `malloc` and `free` of C:
 

@@ -1,6 +1,5 @@
 // Write the cells of a module as text, in the layout of the examples. The
-// reader makes the same cells of it. All words come from the vocabulary,
-// since a text in this file would take memory each time it is evaluated.
+// reader makes the same cells of it.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
@@ -15,8 +14,6 @@ let env.package.graph.lanes
 
 let env.package.graph.features
 
-let env.package.graph.vocabulary
-
 let env.package.graph.text
 
 let env.package.graph.names
@@ -27,9 +24,20 @@ let env.package.graph.code
 
 let env.package.graph.imports
 
-let env.package.graph.signatures
-
 let env.package.graph.orders
+
+let env.package.graph.owned_code
+
+let env.package.graph.owned_types
+
+let env.package.graph.print_types.(type, types)
+
+let env.package.graph.print_owned
+
+let env.package.graph.print_words.(
+  edge, field, key, list, list_from, more, more_signed, name, named, separate, signed,
+  word
+)
 
 // The functions stand from one place to another.
 let {pub} module : bytes -> u32 -> u32 -> u32 :=
@@ -93,38 +101,6 @@ let indent : u32 -> u32 :=
       indent (depth - 1)
     )
 
-let word : bytes -> u32 -> u32 :=
-  | b n -> (
-    let _ := write 34;
-    let _ := vocabulary.print b n;
-    write 34
-  )
-
-let key : bytes -> u32 -> u32 :=
-  | b n -> (
-    let _ := word b n;
-    write 58
-  )
-
-let field : bytes -> u32 -> u32 :=
-  | b n -> (
-    let _ := write 44;
-    key b n
-  )
-
-let name : bytes -> u32 -> u32 :=
-  | b n -> (
-    let _ := write 34;
-    let _ := names.print b n;
-    write 34
-  )
-
-// A comma, except in front of the first item.
-let separate : u32 -> u32 :=
-  | k -> match k with
-    | 0 -> 0
-    | _ -> write 44
-
 let segments_from : bytes -> u32 -> u32 -> u32 :=
   | b at k -> match at with
     | _ when at = segments.end b -> 0
@@ -171,11 +147,15 @@ let imports_from : bytes -> u32 -> u32 :=
       let _    := write 91;
       let _    := boundaries b at 0 (imports.inputs b at);
       let _    := write 93;
-      let _    := field b words.results;
-      let _    := write 91;
-      let _    := match imports.result b at with
+      let _    := match imports.choice b at with
         | 0 -> 0
-        | _ -> imports.result b at |> word b;
+        | _ -> (
+          let _ := field b words.choose;
+          imports.choice b at |> word b
+        );
+      let _ := field b words.results;
+      let _ := write 91;
+      let _ := code.results b at |> results b (imports.result b at);
       let _ := write 93;
       let _ := field b words.reach;
       let _ := imports.reach b at |> word b;
@@ -190,6 +170,40 @@ let imports_from : bytes -> u32 -> u32 :=
         | _ when next = imports.stop b -> 0
         | _                            -> write 44;
       imports_from b next
+    )
+
+// The types of a list of results, or the lists of two outcomes. A number has the word of what
+// foreign code gives, which can be narrower.
+let results : bytes -> u32 -> u32 -> u32 :=
+  | b given at -> (
+    let first := owned_types.outcomes_of b at;
+    match first with
+      | 0 -> results_from b given (at + 2) (code.after_list b at) 0
+      | _ -> (
+        let _ := word b words.or_word;
+        let _ := outcome b given (first + 2);
+        code.after_list b (first + 2) |> outcome b given
+      )
+  )
+
+let outcome : bytes -> u32 -> u32 -> u32 :=
+  | b given at -> (
+    let _ := write 44;
+    let _ := write 91;
+    let _ := results_from b given (at + 2) (code.after_list b at) 0;
+    write 93
+  )
+
+let results_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b given at stop k -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := separate k;
+      let n := cells.load b at;
+      let _ := match owned_types.is_one n with
+        | true  -> type b n
+        | false -> word b given;
+      results_from b given (at + 2) stop 1
     )
 
 let origin : bytes -> u32 -> u32 :=
@@ -236,9 +250,11 @@ let boundaries : bytes -> u32 -> u32 -> u32 -> u32 :=
       let row  := imports.row b at k;
       let kind := cells.load b row;
       let _    := match kind with
-        | _ when kind = words.flat   -> range b row
-        | _ when kind = words.hidden -> code.inputs b at + 2 + 2 * k |> hidden b
-        | _                          -> word b kind;
+        | _ when kind = words.flat    -> range b row
+        | _ when kind = words.hidden  -> code.inputs b at + 2 + 2 * k |> hidden b
+        | _ when kind - words.ptr < 3 ->
+          cells.load b (code.inputs b at + 2 + 2 * k) |> type b
+        | _                           -> word b kind;
       boundaries b at (k + 1) count
     )
 
@@ -323,35 +339,6 @@ let features_from : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _                         -> features_from b (k + 1) shown set
 
-let types : bytes -> u32 -> u32 :=
-  | b at -> (
-    let _ := write 91;
-    let _ := types_from b (at + 2) (code.after_list b at) 0;
-    write 93
-  )
-
-let types_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop k -> match at with
-    | _ when at = stop -> 0
-    | _ -> (
-      let _ := separate k;
-      let _ := cells.load b at |> type b;
-      types_from b (at + 2) stop 1
-    )
-
-let type : bytes -> u32 -> u32 :=
-  | b n -> match signatures.is_one n with
-    | false -> word b (words.first_type + n)
-    | true  -> (
-      let _ := write 91;
-      let _ := word b words.fn;
-      let _ := write 44;
-      let _ := signatures.inputs b n |> types b;
-      let _ := write 44;
-      let _ := signatures.results b n |> types b;
-      write 93
-    )
-
 // Return the place after the blocks.
 let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at k count -> match k with
@@ -377,39 +364,10 @@ let open : bytes -> u32 -> u32 :=
     let _ := write 91;
     match code.operation b at with
       | _ when code.operation b at = lanes.literal_word -> word b words.const
-      | _                                               -> code.operation b at |> word b
+      | _ when code.operation b at < owned_code.first   ->
+        code.operation b at |> word b
+      | _                                               -> print_owned.operation b at
   )
-
-let more : u32 -> u32 :=
-  | n -> (
-    let _ := write 44;
-    text.decimal n
-  )
-
-let more_signed : u32 -> u32 :=
-  | n -> (
-    let _ := write 44;
-    signed n
-  )
-
-let signed : u32 -> u32 :=
-  | n -> match n with
-    | _ when n < 2147483648 -> text.decimal n
-    | _ -> (
-      let _ := write 45;
-      text.decimal (0 - n)
-    )
-
-let list : bytes -> u32 -> u32 :=
-  | b at -> list_from b (at + 2) (code.after_list b at)
-
-let list_from : bytes -> u32 -> u32 -> u32 :=
-  | b at stop -> match at with
-    | _ when at = stop -> 0
-    | _ -> (
-      let _ := cells.load b at |> more;
-      list_from b (at + 2) stop
-    )
 
 // Return the place of the ending.
 let instructions : bytes -> u32 -> u32 -> u32 :=
@@ -456,7 +414,7 @@ let instructions : bytes -> u32 -> u32 -> u32 :=
           | words.joining    -> list_from b (at + 2) next
           | words.testing    -> words.first_feature + cells.load b (at + 2) |> named b
           | words.on_vectors -> on_vectors b at next
-          | words.formless   -> 0;
+          | words.formless   -> print_owned.instruction b at next;
         let _ := write 93;
         instructions b next 1
       )
@@ -528,12 +486,6 @@ let signed_words : bytes -> u32 -> u32 -> u32 :=
       signed_words b (at + 4) stop
     )
 
-let named : bytes -> u32 -> u32 :=
-  | b n -> (
-    let _ := write 44;
-    word b n
-  )
-
 let literal : bytes -> u32 -> u32 :=
   | b at -> (
     let _ := write 44;
@@ -577,15 +529,7 @@ let ending : bytes -> u32 -> u32 :=
       | words.tail     -> called b at
       | words.trap     -> 0
       | words.tail_ref -> through b at
-      | words.endless  -> 0;
-    write 93
-  )
-
-// The rest of an edge, whose bracket is open.
-let edge : bytes -> u32 -> u32 :=
-  | b at -> (
-    let _ := cells.load b at |> text.decimal;
-    let _ := list b (at + 2);
+      | words.endless  -> print_owned.ending b at;
     write 93
   )
 

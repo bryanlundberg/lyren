@@ -1,0 +1,298 @@
+// Write the types for owned memory of a module of Wire v2, which wire_owned.lyr reads: the
+// alignment of a pointer, an owner and the grants of a state. The grants of Wire v1 have any
+// order, and those of a module that of their numbers.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.owned_types
+
+let env.package.graph.wire
+
+let env.package.graph.wire_layout
+
+let env.package.graph.wire_sink
+
+let env.package.graph.wire_space
+
+// Whether an owner or a state speaks about a value in front of a block. Then an input of the
+// block has it in place of the number of a type.
+let {pub} names_value : bytes -> u32 -> bool :=
+  | b type -> (
+    let at := owned_types.record b type;
+    match at with
+      | 0 -> false
+      | _ -> match cells.load b at with
+        | _ when cells.load b at = owned_types.is_owner ->
+          match is_defined b (at + 2) with
+            | true  -> true
+            | false -> is_amount_defined b (at + 6)
+        | _ when cells.load b at = owned_types.is_state ->
+          has_defined b (at + 4) (cells.load b (at + 2))
+        | _                                             -> false
+  )
+
+let is_defined : bytes -> u32 -> bool :=
+  | b at -> cells.load b at = owned_types.defined
+
+let is_amount_defined : bytes -> u32 -> bool :=
+  | b at -> cells.load b at = owned_types.defined + 1
+
+let has_defined : bytes -> u32 -> u32 -> bool :=
+  | b at left -> match left with
+    | 0 -> false
+    | _ when is_defined b at               -> true
+    | _ when is_amount_defined b (at + 4)  -> true
+    | _ when is_amount_defined b (at + 12) -> true
+    | _                                    -> has_defined b (at + grant_size) (left - 1)
+
+let grant_size := 24
+
+// A literal is no value of the module, so an amount cannot name one. Give each block whose
+// types do so types with the number of bytes. This has to come before anything uses a
+// literal of the function, see wire_literals.lyr. The function has so many blocks.
+let {pub} settle : bytes -> u32 -> u32 :=
+  | b count -> match owned_types.count b with
+    | 0 -> 0
+    | _ -> blocks b 1 count
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n < count with
+    | false -> 0
+    | true  -> (
+      let list := flow.start b n;
+      let _    := settle_types b (list + 2) (code.after_list b list);
+      blocks b (n + 1) count
+    )
+
+let settle_types : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let type := cells.load b at;
+      let _    := match has_literal b type with
+        | true  -> without_literals b type |> cells.store b at
+        | false -> 0;
+      settle_types b (at + 2) stop
+    )
+
+let has_literal : bytes -> u32 -> bool :=
+  | b type -> (
+    let at := owned_types.record b type;
+    match at with
+      | 0 -> false
+      | _ -> match cells.load b at with
+        | _ when cells.load b at = owned_types.is_owner -> is_literal b (at + 6)
+        | _ when cells.load b at = owned_types.is_state ->
+          has_literals b (at + 4) (cells.load b (at + 2))
+        | _                                             -> false
+  )
+
+let has_literals : bytes -> u32 -> u32 -> bool :=
+  | b at left -> match left with
+    | 0 -> false
+    | _ when is_literal b (at + 4)  -> true
+    | _ when is_literal b (at + 12) -> true
+    | _                             -> has_literals b (at + grant_size) (left - 1)
+
+let is_literal : bytes -> u32 -> bool :=
+  | b at -> match is_amount_defined b at with
+    | false -> false
+    | true  -> 0 < wire_layout.literal b (cells.load b (at + 2))
+
+// Other blocks can have the same type where the value is no literal, so this makes a new one.
+let without_literals : bytes -> u32 -> u32 :=
+  | b type -> (
+    let at     := owned_types.record b type;
+    let count  := cells.load b (at + 2);
+    let length := match cells.load b at with
+      | _ when cells.load b at = owned_types.is_owner -> 18
+      | _                                             -> 4 + grant_size * count;
+    let (new, to) := owned_types.open b length;
+    let _ := cells.copy b at (at + length) to;
+    let _ := match cells.load b to with
+      | _ when cells.load b to = owned_types.is_owner -> settle_amount b (to + 6)
+      | _                                             -> settle_grants b (to + 4) count;
+    new
+  )
+
+let settle_grants : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := settle_amount b (at + 4);
+      let _ := settle_amount b (at + 12);
+      settle_grants b (at + grant_size) (left - 1)
+    )
+
+// No amount of a module is above 2^31 - 1.
+let settle_amount : bytes -> u32 -> u32 :=
+  | b at -> match is_literal b at with
+    | false -> 0
+    | true  -> (
+      let literal := cells.load b (at + 2) |> wire_layout.literal b;
+      let low     := cells.load4 b (literal + 2);
+      let scale   := cells.load4 b (at + 4);
+      let _       := wire.must_fit (code.high b literal = 0);
+      let _       := wire.must_fit (low < 2147483647 / scale + 1);
+      let _       := cells.store4 b at 0;
+      cells.store4 b (at + 4) (low * scale)
+    )
+
+// Write what stands behind the first byte of an entry, or of an input that has the type in
+// itself. The first input of that block has the number `next`.
+let {pub} write_body : bytes -> u32 -> u32 -> u32 :=
+  | b type next -> (
+    let at := owned_types.record b type;
+    match cells.load b at with
+      | _ when cells.load b at = owned_types.is_pointer ->
+        cells.load4 b (at + 2) |> wire_sink.number b
+      | _ when cells.load b at = owned_types.is_owner   -> owner b at next
+      | _                                               -> grants b at next
+  )
+
+let owner : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> (
+    let _    := place b next (at + 2) |> wire_sink.number b;
+    let row  := wire_space.keys;
+    let _    := amount b next (at + 6) row;
+    let _    := write_amount b row;
+    let form := cells.load b (at + 14) - owned_types.by_free;
+    let _    := wire_sink.byte b form;
+    match form with
+      | 2 -> (
+        let free := cells.load b (at + 16);
+        cells.load b (wire_space.identities + 2 * free) |> wire_sink.number b
+      )
+      | _ -> 0
+  )
+
+// The number of a place, whose lowest two bits say what the others count.
+let place : bytes -> u32 -> u32 -> u32 :=
+  | b next at -> name b next (cells.load b at) (cells.load b (at + 2))
+
+// A value counts back from the first input of the block.
+let name : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b next kind n -> match kind with
+    | _ when kind = owned_types.defined ->
+      4 * (next - 1 - wire_layout.identity b n) + kind
+    | _                                 -> 4 * n + kind
+
+// Put the form, the place and the number of an amount into a row.
+let amount : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b next at row -> (
+    let _ := match cells.load b at with
+      | 0 -> (
+        let _ := cells.store4 b row 0;
+        cells.store4 b (row + 4) 0
+      )
+      | _ -> (
+        let _ := cells.store4 b row 1;
+        name b next (cells.load b at - 1) (cells.load b (at + 2))
+          |> cells.store4 b (row + 4)
+      );
+    cells.load4 b (at + 4) |> cells.store4 b (row + 8)
+  )
+
+let write_amount : bytes -> u32 -> u32 :=
+  | b row -> (
+    let form := cells.load4 b row;
+    let _    := wire_sink.byte b form;
+    let _    := match form with
+      | 0 -> 0
+      | _ -> cells.load4 b (row + 4) |> wire_sink.number b;
+    cells.load4 b (row + 8) |> wire_sink.number b
+  )
+
+// Eight numbers for each grant, in the order in which they are compared: the place, the two
+// amounts and the mode. Two equal grants say no more than one.
+let row_size := 32
+
+let grants : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> (
+    let count := take_grants b (at + 4) next (cells.load b (at + 2)) 0;
+    let _     := wire_sink.number b count;
+    write_rows b wire_space.keys count
+  )
+
+// Return how many rows there are.
+let take_grants : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at next left count -> match left with
+    | 0 -> count
+    | _ -> (
+      let row  := wire_space.keys + row_size * count;
+      let _    := place b next at |> cells.store4 b row;
+      let _    := amount b next (at + 4)  (row + 4);
+      let _    := amount b next (at + 12) (row + 16);
+      let _    := cells.load4 b (at + 20) |> mode_number |> cells.store4 b (row + 28);
+      let more := match sink b row with
+        | true  -> count + 1
+        | false -> count;
+      take_grants b (at + grant_size) next (left - 1) more
+    )
+
+// The numbers of the modes in the module.
+let mode_number : u32 -> u32 :=
+  | mode -> match mode with
+    | _ when mode = owned_types.reads   -> 0
+    | _ when mode = owned_types.changes -> 1
+    | _                                 -> 2
+
+// Move the last row to its place. One that is there already is dropped, and then the rows
+// that it has passed move back.
+let sink : bytes -> u32 -> bool :=
+  | b row -> match row with
+    | _ when row = wire_space.keys -> true
+    | _ -> match order b (row - row_size) row 0 with
+      | 0 -> true
+      | 1 -> false
+      | _ -> (
+        let _ := swap b (row - row_size) row 0;
+        match sink b (row - row_size) with
+          | true  -> true
+          | false -> (
+            let _ := swap b (row - row_size) row 0;
+            false
+          )
+      )
+
+// Compare two rows from number i on. The answer is 0 if the first one comes first, 1 if they
+// are equal and 2 otherwise.
+let order : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b left right i -> match i with
+    | 8 -> 1
+    | _ -> (
+      let x := cells.load4 b (left  + 4 * i);
+      let y := cells.load4 b (right + 4 * i);
+      match x < y with
+        | true  -> 0
+        | false -> match x = y with
+          | true  -> order b left right (i + 1)
+          | false -> 2
+    )
+
+let swap : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b left right i -> match i with
+    | 8 -> 0
+    | _ -> (
+      let x := cells.load4 b (left + 4 * i);
+      let _ := cells.load4 b (right + 4 * i) |> cells.store4 b (left + 4 * i);
+      let _ := cells.store4 b (right + 4 * i) x;
+      swap b left right (i + 1)
+    )
+
+let write_rows : bytes -> u32 -> u32 -> u32 :=
+  | b row left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.load4 b row |> wire_sink.number b;
+      let _ := write_amount b (row + 4);
+      let _ := write_amount b (row + 16);
+      let _ := cells.load4 b (row + 28) |> wire_sink.byte b;
+      write_rows b (row + row_size) (left - 1)
+    )

@@ -1,0 +1,86 @@
+// Write the instructions and endings for owned memory, which wire_objects.lyr reads. Their
+// numbers are those of the graph, except for the endings. owned_code.lyr has the form of the
+// cells.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.owned_code
+
+let env.package.graph.wire_lists
+
+let env.package.graph.wire_sink
+
+let {pub} instruction : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> (
+    let op := code.operation b at;
+    let _  := wire_sink.byte b op;
+    let _  := match op with
+      | 144 -> (
+        let _ := cells.load4 b (at + 2) |> wire_sink.number b;
+        cells.load4 b (at + 6) |> wire_sink.number b
+      )
+      | 148 -> access b at
+      | 149 -> access b at
+      | _   -> 0;
+    wire_lists.operands b (owned_code.first_value b at) (code.after b at) next
+  )
+
+let access : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := owned_code.width b at |> wire_sink.byte b;
+    cells.load4 b (at + 2) |> wire_sink.number b
+  )
+
+let {pub} ending : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> (
+    let op := code.operation b at;
+    let _  := number op |> wire_sink.byte b;
+    match op with
+      | 156 -> (
+        let _ := wire_lists.operands b (at + 2) (at + 4) next;
+        let _ := cells.load4 b (at + 4) |> wire_sink.number b;
+        let _ := wire_lists.operands b (at + 8) (at + 10) next;
+        let _ := wire_lists.edge b (at + 10) next;
+        wire_lists.edge b (code.after_edge b (at + 10)) next
+      )
+      | 157 -> (
+        let _ := cells.load b (at + 2) |> wire_sink.number b;
+        wire_lists.list b (at + 4) next
+      )
+      | 158 -> (
+        let _ := wire_lists.callee b at;
+        let _ := wire_lists.list b (at + 4) next;
+        edges b at next
+      )
+      | _   -> (
+        let _ := wire_lists.operands b (at + 2) (at + 4) next;
+        let _ := wire_lists.list b (at + 6) next;
+        edges b at next
+      )
+  )
+
+// The number of an ending in the module.
+let number : u32 -> u32 :=
+  | op -> match op with
+    | 156 -> 7
+    | 157 -> 6
+    | _   -> op - 150
+
+let edges : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> (
+    let (edge, left) := code.first_edge b at;
+    let _ := wire_sink.number b left;
+    edges_from b edge left next
+  )
+
+let edges_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left next -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := wire_lists.edge b at next;
+      let (behind, rest) := code.next_edge b at left;
+      edges_from b behind rest next
+    )

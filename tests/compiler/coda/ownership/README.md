@@ -19,7 +19,7 @@ NAME | MODULE | EXPECT_OWN | EXPECT_GRAPH
   (`valid` for exit status 0 with silent stdout, or an exact refusal line with
   exit status 1).
 - `EXPECT_GRAPH` is the exact answer of `coda/graph:verify`, which has the
-  [rules](../../../../coda/graph/owned.md) too. It only differs for the pairs
+  [rules](../../../../coda/graph/owned.md) too, about the module in either format. It only differs for the pairs
   of `F2.15`, which are no module.
 - Every `valid` single-module case is also lowered by `//coda/ownership:lower`
   to Wire v1 JSON, verified by `//coda/graph:verify`, optimized by
@@ -42,6 +42,8 @@ NAME | RESULTS | ARGS | BODY | END | MORE | EXPECT_OWN | EXPECT_GRAPH
   or free what is not there without each of these rules.
 - The rows from `two_names_read` on are programs that would use memory that is gone or was
   never written, each with a control beside it.
+- `literal_bound` and `literal_bound_past` have an amount that names a literal, which
+  `convert` writes as a number.
 - In `factor_large_none` a test shows that the index is 0. In `factor_large_one` it can be
   1, and only a wrong quotient by a factor above 2^31 would say otherwise.
 

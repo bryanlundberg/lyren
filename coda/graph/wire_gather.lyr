@@ -20,6 +20,10 @@ let env.package.graph.lanes
 
 let env.package.graph.names
 
+let env.package.graph.owned_code
+
+let env.package.graph.owned_types
+
 let env.package.graph.signatures
 
 let env.package.graph.wire
@@ -28,9 +32,13 @@ let env.package.graph.wire_entries
 
 let env.package.graph.wire_flags
 
+let env.package.graph.wire_grants
+
 let env.package.graph.wire_layout
 
 let env.package.graph.wire_literals
+
+let env.package.graph.wire_marks
 
 let env.package.graph.wire_pool
 
@@ -41,14 +49,14 @@ let env.package.graph.words
 // Take the functions from one place to another.
 let {pub} module : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> (
-    let _     := cells.clear b wire_space.profiles wire_space.evidence;
-    let _     := wire_pool.begin b;
+    let _     := wire_marks.begin   b;
+    let _     := wire_entries.begin b;
+    let _     := wire_pool.begin    b;
     let _     := wire_literals.begin b (stop - at);
     let first := name_imports b imports.first 0;
     let count := name_functions b at stop first - first;
     let _     := cells.store4 b wire_space.function_count count;
-    let _     := wire_pool.add_origins    b;
-    let _     := wire_entries.look_inside b;
+    let _     := wire_pool.add_origins b;
     let _     := functions b 0 at stop;
     let _     := foreign b imports.first;
     let _     := wire_pool.settle     b;
@@ -102,18 +110,19 @@ let functions : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b k at stop -> match k with
     | _ when k = cells.load4 b wire_space.function_count -> 0
     | _ -> (
-      let _     := cells.clear b wire_space.evidence (wire_space.evidence + 8);
+      let _     := wire_marks.begin_function b;
       let _     := field b k 1 |> wire_entries.use b;
       let _     := field b k 1 |> note_signature b;
       let set   := field b k 6 |> cells.load b |> names.needs b;
       let _     := note_needs b set 0;
       let count := field b k 6 |> wire_layout.find b;
+      let _     := wire_grants.settle b count;
       let _     := cells.clear b (row k + 16) (row k + 24);
       let _     := blocks b k 0 count;
       let _     := match wire_layout.has_cycle b 0 count with
-        | true  -> note b wire_flags.cycle
+        | true  -> wire_marks.note b wire_flags.cycle
         | false -> 0;
-      let _ := set_field b k 2 (flags_from b wire_flags.cycle 0 + needs_step * set);
+      let _ := set_field b k 2 (wire_marks.flags b + needs_step * set);
       let _ := set_field b k 3 count;
       functions b (k + 1) at stop
     )
@@ -133,40 +142,8 @@ let note_needs : bytes -> u32 -> u32 -> u32 :=
 
 let note_feature : bytes -> u32 -> u32 :=
   | b k -> (
-    let _ := note_vectors b;
+    let _ := wire_marks.vectors b;
     wire_pool.add_feature b k
-  )
-
-let flags_from : bytes -> u32 -> u32 -> u32 :=
-  | b flag sum -> (
-    let more := 2 * sum + get (b, wire_space.evidence + flag);
-    match flag with
-      | 0 -> more
-      | _ -> flags_from b (flag - 1) more
-  )
-
-let note : bytes -> u32 -> u32 :=
-  | b flag -> put (b, wire_space.evidence + flag, 1)
-
-let needs : bytes -> u32 -> u32 :=
-  | b profile -> put (b, wire_space.profiles + profile, 1)
-
-let note_floats : bytes -> u32 :=
-  | b -> (
-    let _ := needs b wire.has_floats;
-    note b wire_flags.floats
-  )
-
-let note_references : bytes -> u32 :=
-  | b -> (
-    let _ := needs b wire.has_references;
-    note b wire_flags.references
-  )
-
-let note_vectors : bytes -> u32 :=
-  | b -> (
-    let _ := needs b wire.has_vectors;
-    note b wire_flags.vectors
   )
 
 // A value has this type.
@@ -175,28 +152,32 @@ let note_type : bytes -> u32 -> u32 :=
     | _ when type < 2 -> 0
     | _ -> (
       let _ := match signatures.is_one type with
-        | true  -> note_references b
+        | true  -> wire_marks.references b
         | false -> 0;
-      note_inside b type
+      wire_entries.inside b type |> note_inside b
     )
 
 let note_inside : bytes -> u32 -> u32 :=
-  | b type -> (
-    let _ := match wire_entries.has_vector b type with
-      | true  -> note_vectors b
+  | b set -> (
+    let _ := match wire_entries.has set wire_entries.a_vector with
+      | true  -> wire_marks.vectors b
       | false -> 0;
-    match wire_entries.has_float b type with
-      | true  -> note_floats b
+    let _ := match wire_entries.has set wire_entries.a_float with
+      | true  -> wire_marks.floats b
+      | false -> 0;
+    match wire_entries.has set wire_entries.owned with
+      | true  -> wire_marks.owned b
       | false -> 0
   )
 
 // The function has this signature or names one that has it.
 let note_signature : bytes -> u32 -> u32 :=
   | b type -> (
-    let _ := match wire_entries.has_inner b type with
-      | true  -> note_references b
+    let set := wire_entries.inside b type;
+    let _   := match wire_entries.has set wire_entries.a_signature with
+      | true  -> wire_marks.references b
       | false -> 0;
-    note_inside b type
+    note_inside b set
   )
 
 let note_types : bytes -> u32 -> u32 :=
@@ -247,9 +228,9 @@ let parameters : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let type := cells.load b at;
       let _    := note_type b type;
-      let _    := match signatures.is_one type with
-        | true  -> wire_entries.use b type
-        | false -> 0;
+      let _    := match wire_grants.names_value b type with
+        | true  -> 0
+        | false -> wire_entries.use b type;
       parameters b (at + 2) stop
     )
 
@@ -266,7 +247,7 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       match code.is_literal b at with
         | true  -> instructions b k next stop count values
         | false -> (
-          let _ := evidence b at;
+          let _ := evidence b at next;
           let (one, from, last) := code.operands b at;
           let _ := use_all b one from last;
           instructions b k next stop (count + 1) more
@@ -289,20 +270,20 @@ let use_from : bytes -> u32 -> u32 -> u32 :=
       use_from b (at + 2) stop
     )
 
-let evidence : bytes -> u32 -> u32 :=
-  | b at -> match code.form b at with
+let evidence : bytes -> u32 -> u32 -> u32 :=
+  | b at next -> match code.form b at with
     | words.literal   -> 0
     | words.pair      -> 0
     | words.single    -> 0
     | words.charging  -> 0
     | words.acting    -> code.operation b at |> action b
-    | words.on_floats -> note_floats b
+    | words.on_floats -> wire_marks.floats b
     | words.calling     -> (
-      let _ := note b wire_flags.calls;
+      let _ := wire_marks.calls b;
       note_callee b at
     )
     | words.referring   -> (
-      let _ := note_references b;
+      let _ := wire_marks.references b;
       note_callee b at
     )
     | words.calling_ref -> (
@@ -312,44 +293,69 @@ let evidence : bytes -> u32 -> u32 :=
     | words.atomic     -> (
       let op := code.operation b at;
       let _  := match words.is_parking op with
-        | true  -> needs b wire.has_threads
-        | false -> needs b wire.has_atomics;
-      let _ := note b wire_flags.atomics;
+        | true  -> wire_marks.needs b wire.has_threads
+        | false -> wire_marks.needs b wire.has_atomics;
+      let _ := wire_marks.note b wire_flags.atomics;
       match op with
         | 69 -> 0
-        | _  -> note b wire_flags.memory
+        | _  -> wire_marks.note b wire_flags.memory
     )
     | words.spawning   -> (
-      let _ := needs b wire.has_threads;
-      let _ := note b wire_flags.calls;
+      let _ := wire_marks.needs b wire.has_threads;
+      let _ := wire_marks.calls b;
       note_callee b at
     )
     | words.testing    -> cells.load b (at + 2) |> note_feature b
-    | words.joining    -> needs b wire.has_threads
+    | words.joining    -> wire_marks.needs b wire.has_threads
     | words.on_vectors -> (
-      let _ := note_vectors b;
+      let _ := wire_marks.vectors b;
       match code.shape b at |> lanes.is_floating with
-        | true  -> note_floats b
+        | true  -> wire_marks.floats b
         | false -> 0
     )
-    | words.formless   -> 0
+    | words.formless   -> (
+      let _ := owned_evidence b at;
+      use_from b (owned_code.first_value b at) next
+    )
+
+// An instruction for owned memory. Only `address`, `split` and `merge` need no memory.
+let owned_evidence : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := wire_marks.owned b;
+    let _ := match code.operation b at with
+      | 147 -> 0
+      | 154 -> 0
+      | 155 -> 0
+      | _   -> wire_marks.note b wire_flags.memory;
+    match code.operation b at with
+      | 148 -> owned_code.width b at |> note_width b
+      | 149 -> owned_code.width b at |> note_width b
+      | _   -> 0
+  )
+
+let note_width : bytes -> u32 -> u32 :=
+  | b width -> match width with
+    | 4 -> wire_marks.floats  b
+    | 5 -> wire_marks.floats  b
+    | 6 -> wire_marks.vectors b
+    | _ -> 0
 
 let through : bytes -> u32 :=
   | b -> (
-    let _ := note_references b;
-    note b wire_flags.calls
+    let _ := wire_marks.references b;
+    wire_marks.calls b
   )
 
 let action : bytes -> u32 -> u32 :=
   | b op -> (
     let _ := match op with
-      | 38 -> needs b wire.has_streams
-      | 39 -> needs b wire.has_streams
-      | 98 -> note_vectors b
-      | 99 -> note_vectors b
+      | 38 -> wire_marks.needs b wire.has_streams
+      | 39 -> wire_marks.needs b wire.has_streams
+      | 98 -> wire_marks.vectors b
+      | 99 -> wire_marks.vectors b
       | _  -> 0;
     match words.statement_of op with
-      | words.its_memory -> note b wire_flags.memory
+      | words.its_memory -> wire_marks.note b wire_flags.memory
       | words.its_room   -> 0
       | words.nothing    -> 0
   )
@@ -358,7 +364,7 @@ let ending : bytes -> u32 -> u32 :=
   | b at -> (
     let _ := match code.finish b at with
       | words.tail     -> (
-        let _ := note b wire_flags.calls;
+        let _ := wire_marks.calls b;
         note_callee b at
       )
       | words.tail_ref -> through b
@@ -366,11 +372,34 @@ let ending : bytes -> u32 -> u32 :=
       | words.jump     -> 0
       | words.switch   -> 0
       | words.trap     -> 0
-      | words.endless  -> 0;
+      | words.endless  -> owned_ending b at;
     let (one, from, last) := code.last_operands b at;
     let _ := use_all b one from last;
     let (edge, left) := code.first_edge b at;
     edges b edge left
+  )
+
+// An ending for owned memory. What an edge hands on is not among its values.
+let owned_ending : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := wire_marks.owned b;
+    match code.operation b at with
+      | 156 -> (
+        let _ := wire_marks.note b wire_flags.memory;
+        let _ := use_from b (at + 2) (at + 4);
+        use_from b (at + 8) (at + 10)
+      )
+      | 157 -> use_from b (at + 6) (code.after_list b (at + 4))
+      | 158 -> (
+        let _ := wire_marks.calls b;
+        let _ := note_callee b at;
+        use_from b (at + 6) (code.after_list b (at + 4))
+      )
+      | _   -> (
+        let _ := through b;
+        let _ := use_from b (at + 2) (at + 4);
+        use_from b (at + 8) (code.after_list b (at + 6))
+      )
   )
 
 let edges : bytes -> u32 -> u32 -> u32 :=
@@ -382,14 +411,26 @@ let edges : bytes -> u32 -> u32 -> u32 :=
       edges b next rest
     )
 
-// Foreign code can have floats that no function names.
+// Foreign code can have floats and owned memory that no function names. The outcomes of an
+// import have no entry of their own.
 let foreign : bytes -> u32 -> u32 :=
   | b at -> match at with
     | _ when at = imports.stop b -> 0
     | _ -> (
-      let _ := code.results b at |> foreign_types b;
-      let _ := code.inputs  b at |> foreign_types b;
+      let results := code.results b at;
+      let _       := match owned_types.outcomes_of b results with
+        | 0     -> foreign_types b results
+        | place -> foreign_lists b (place + 2) (cells.load b place);
+      let _ := code.inputs b at |> foreign_types b;
       imports.after b at |> foreign b
+    )
+
+let foreign_lists : bytes -> u32 -> u32 -> u32 :=
+  | b list left -> match left with
+    | 0 -> wire_marks.needs b wire.has_owned
+    | _ -> (
+      let _ := foreign_types b list;
+      foreign_lists b (code.after_list b list) (left - 1)
     )
 
 let foreign_types : bytes -> u32 -> u32 :=
@@ -399,8 +440,13 @@ let foreign_from : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let _ := match cells.load b at |> words.is_float with
-        | true  -> needs b wire.has_floats
+      let type := cells.load b at;
+      let _    := wire_entries.use b type;
+      let _    := match owned_types.is_one type with
+        | true  -> wire_marks.needs b wire.has_owned
+        | false -> 0;
+      let _ := match words.is_float type with
+        | true  -> wire_marks.needs b wire.has_floats
         | false -> 0;
       foreign_from b (at + 2) stop
     )

@@ -15,11 +15,19 @@ let env.package.graph.lanes
 
 let env.package.graph.orders
 
+let env.package.graph.owned_types
+
+let env.package.graph.wire_deeds
+
 let env.package.graph.wire_entries
 
 let env.package.graph.wire_gather
 
+let env.package.graph.wire_grants
+
 let env.package.graph.wire_layout
+
+let env.package.graph.wire_lists.(callee, edge, list, operands)
 
 let env.package.graph.wire_numbers
 
@@ -96,7 +104,7 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | _ -> (
           let _ := cells.load b first |> wire_sink.number b;
-          parameters b (first + 2) (code.after_list b first)
+          parameters b (first + 2) (code.after_list b first) next
         );
       let start := code.after_list b first;
       let _     := counted b start last 0 |> wire_sink.number b;
@@ -105,13 +113,27 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
       blocks b (k + 1) count more
     )
 
-let parameters : bytes -> u32 -> u32 -> u32 :=
-  | b at stop -> match at with
+let parameters : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop next -> match at with
     | _ when at = stop -> 0
     | _ -> (
+      let _ := cells.load b at |> parameter b next;
+      parameters b (at + 2) stop next
+    )
+
+// An owner or a state that names a value in front of the block stands here itself, since the
+// table of types knows no values. The first input of the block has the number `next`.
+let parameter : bytes -> u32 -> u32 -> u32 :=
+  | b next type -> match wire_grants.names_value b type with
+    | true  -> (
+      let _ := match owned_types.family b type with
+        | _ when owned_types.family b type = owned_types.owner -> wire_sink.byte b 1
+        | _                                                    -> wire_sink.byte b 2;
+      wire_grants.write_body b type next
+    )
+    | false -> (
       let _ := wire_sink.byte b 0;
-      let _ := cells.load b at |> wire_entries.number b |> wire_sink.number b;
-      parameters b (at + 2) stop
+      wire_entries.number b type |> wire_sink.number b
     )
 
 // A literal is no instruction in the module.
@@ -176,7 +198,7 @@ let instruction : bytes -> u32 -> u32 -> u32 :=
         operands b (at + 4) (code.after b at) next
       )
       | words.on_vectors -> on_vectors b at op next
-      | words.formless   -> 0
+      | words.formless   -> wire_deeds.instruction b at next
   )
 
 // The byte of all operations on vectors, and that of this one.
@@ -216,14 +238,6 @@ let simple : bytes -> u32 -> u32 -> u32 -> u32 :=
     operands b (at + 2) (code.after b at) next
   )
 
-let operands : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop next -> match at with
-    | _ when at = stop -> 0
-    | _ -> (
-      let _ := wire_layout.write_operand b (cells.load b at) next;
-      operands b (at + 2) stop next
-    )
-
 // The number in the module of an operation on the memory or the streams.
 let action_number : u32 -> u32 :=
   | op -> match op with
@@ -244,9 +258,6 @@ let action_number : u32 -> u32 :=
     | 31 -> 116
     | _  -> 120
 
-let callee : bytes -> u32 -> u32 :=
-  | b at -> cells.load b (at + 2) |> wire_gather.identity b |> wire_sink.number b
-
 // A call, a thread or a tail call.
 let call : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at number next -> (
@@ -261,12 +272,6 @@ let through : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := wire_sink.byte b number;
     let _ := operands b (at + 2) (at + 4) next;
     list b (at + 6) next
-  )
-
-let list : bytes -> u32 -> u32 -> u32 :=
-  | b at next -> (
-    let _ := cells.load b at |> wire_sink.number b;
-    operands b (at + 2) (code.after_list b at) next
   )
 
 // What a read-modify-write computes stands in front of the width, and a compare-and-swap
@@ -304,13 +309,7 @@ let ending : bytes -> u32 -> u32 -> u32 :=
     | words.switch   -> switch b at next
     | words.tail     -> call b at 4 next
     | words.tail_ref -> through b at 5 next
-    | words.endless  -> 0
-
-let edge : bytes -> u32 -> u32 -> u32 :=
-  | b at next -> (
-    let _ := cells.load b at |> wire_layout.number b |> wire_sink.number b;
-    list b (at + 2) next
-  )
+    | words.endless  -> wire_deeds.ending b at next
 
 // The keys stand in front of all edges. The first one is signed, and the others say how far
 // they are behind the one before, without the step of one that each needs at least.

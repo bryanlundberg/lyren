@@ -9,6 +9,10 @@ let env.package.graph.code
 
 let env.package.graph.imports
 
+let env.package.graph.owned_types
+
+let env.package.graph.wire_entries
+
 let env.package.graph.wire_gather
 
 let env.package.graph.wire_pool
@@ -41,9 +45,7 @@ let imports_from : bytes -> u32 -> u32 -> u32 :=
       let count := imports.inputs b at;
       let _     := wire_sink.number b count;
       let _     := inputs b at 0 count;
-      let _     := imports.result b at |> result b;
-      // Only outcomes have something to choose.
-      let _     := wire_sink.byte b 0;
+      let _     := results b at;
       let reach := match imports.reach b at with
         | _ when imports.reach b at = words.args   -> 0
         | _ when imports.reach b at = words.memory -> 2
@@ -95,17 +97,18 @@ let inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when kind = words.flat   -> range b row
         | _ when kind = words.hidden ->
           7 + cells.load b (code.inputs b at + 2 + 2 * k) |> wire_sink.byte b
-        | _                          -> scalar b kind;
+        | _ ->
+          cells.load b (code.inputs b at + 2 + 2 * k) |> scalar b kind;
       inputs b at (k + 1) count
     )
 
 // The type of a value or a narrower number of foreign code.
-let scalar : bytes -> u32 -> u32 :=
-  | b word -> match words.is_narrow word with
+let scalar : bytes -> u32 -> u32 -> u32 :=
+  | b word type -> match words.is_narrow word with
     | true  -> wire_sink.byte b (word - words.first_narrow + 1)
     | false -> (
       let _ := wire_sink.byte b 0;
-      wire_sink.number b (word - words.first_type)
+      wire_entries.number b type |> wire_sink.number b
     )
 
 // The number of bytes, or an input times so many.
@@ -124,13 +127,49 @@ let range : bytes -> u32 -> u32 :=
     cells.load4 b (row + 6) |> wire_sink.number b
   )
 
-let result : bytes -> u32 -> u32 :=
-  | b word -> (
-    let _ := wire_sink.byte b 0;
-    match word with
-      | 0 -> wire_sink.number b 0
-      | _ -> (
-        let _ := wire_sink.number b 1;
-        scalar b word
+// The results, or the lists of two outcomes, and behind them which numbers lead to the first
+// one. Ordinary results have nothing to choose.
+let results : bytes -> u32 -> u32 :=
+  | b at -> (
+    let list := code.results b at;
+    let word := imports.result b at;
+    match owned_types.outcomes_of b list with
+      | 0     -> (
+        let _ := wire_sink.byte b 0;
+        let _ := result_list b list word;
+        wire_sink.byte b 0
+      )
+      | place -> (
+        let _ := wire_sink.byte b 1;
+        let _ := cells.load b place |> wire_sink.number b;
+        let _ := result_lists b (place + 2) (cells.load b place) word;
+        wire_sink.byte b (imports.choice b at - words.zero + 1)
       )
   )
+
+let result_lists : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b list left word -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := result_list b list word;
+      result_lists b (code.after_list b list) (left - 1) word
+    )
+
+let result_list : bytes -> u32 -> u32 -> u32 :=
+  | b list word -> (
+    let _ := cells.load b list |> wire_sink.number b;
+    results_from b (list + 2) (code.after_list b list) word
+  )
+
+// Foreign code gives one of these at most, and its word can be that of a narrower number. The
+// others are owners and states, which it knows nothing of.
+let results_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop word -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let type := cells.load b at;
+      let _    := match type with
+        | 0 -> scalar b word type
+        | _ -> scalar b words.first_type type;
+      results_from b (at + 2) stop word
+    )

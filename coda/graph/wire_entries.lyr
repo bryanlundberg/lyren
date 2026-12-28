@@ -1,8 +1,9 @@
-// The types of a module of Wire v2 on their way out. The graph has a number for each
-// signature of a reference, and the writer adds those of the functions. A row has the place
-// of its bytes and the one behind them, the number in the module in two bytes, and a byte
-// each for the height, whether something uses it, and whether it has a float, a signature or
-// a vector somewhere inside.
+// The types of a module of Wire v2 on their way out: signatures, the outcomes of functions
+// and what owned_types.lyr has a record for. The graph has a number for each signature of a
+// reference, and the writer adds those of the functions. A row has the place of its bytes
+// and the one behind them, the number in the module in two bytes, and a byte each for the
+// height, whether something uses it, what it has inside, and how deep signatures stand in
+// each other there.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -10,9 +11,13 @@ let env.package.graph.cells
 
 let env.package.graph.code
 
+let env.package.graph.owned_types
+
 let env.package.graph.signatures
 
 let env.package.graph.wire
+
+let env.package.graph.wire_grants
 
 let env.package.graph.wire_order
 
@@ -25,37 +30,80 @@ let env.package.graph.words
 let first := 16
 
 // The readers of this repository take no signature with more of them in each other.
-let highest := 16
+let deepest := 16
+
+// Get ready for a module.
+let {pub} begin : bytes -> u32 :=
+  | b -> (
+    let last := wire_space.owned_rows + 2 * owned_types.count b;
+    let _    := cells.clear  b wire_space.owned_rows  last;
+    let _    := cells.store4 b wire_space.owned_count 0;
+    cells.clear b wire_space.types wire_space.type_order
+  )
+
+// Whether a type has a row, which every one without a number of its own in the format has.
+let {pub} is_entry : bytes -> u32 -> bool :=
+  | b type -> match signatures.is_one type with
+    | true  -> true
+    | false -> 0 < owned_types.record b type
 
 let row : u32 -> u32 :=
-  | type -> wire_space.types + 16 * (type - signatures.first)
+  | k -> wire_space.types + 16 * k
 
-let height : bytes -> u32 -> u32 :=
+let of_type : bytes -> u32 -> u32 :=
+  | b type -> index b type |> row
+
+// Signatures have the first half of the rows.
+let index : bytes -> u32 -> u32 :=
   | b type -> match signatures.is_one type with
-    | true  -> get (b, row type + 10)
-    | false -> 0
+    | true  -> type - signatures.first
+    | false -> (
+      let at := wire_space.owned_rows + 2 * (type - owned_types.first);
+      match cells.load b at with
+        | 0 -> (
+          let k := cells.load4 b wire_space.owned_count;
+          let _ := wire.must_fit (k < wire_space.type_room);
+          let _ := cells.store4 b wire_space.owned_count (k + 1);
+          let _ := cells.store b (wire_space.owned_kept + 2 * k) type;
+          let _ := cells.store b at (k + 1);
+          wire_space.type_room + k
+        )
+        | _ -> wire_space.type_room + cells.load b at - 1
+    )
 
-let is_used : bytes -> u32 -> bool :=
-  | b type -> get (b, row type + 11) = 1
+// The type that has row k.
+let in_graph : bytes -> u32 -> u32 :=
+  | b k -> match k < wire_space.type_room with
+    | true  -> signatures.first + k
+    | false -> cells.load b (wire_space.owned_kept + 2 * (k - wire_space.type_room))
 
-// Whether a value of a type is a float, or a reference with one somewhere in its
-// signature.
-let {pub} has_float : bytes -> u32 -> bool :=
-  | b type -> match signatures.is_one type with
-    | true  -> get (b, row type + 12) = 1
-    | false -> type - 2 < 2
+// What a type can have inside. A bit of the row stands for each, so sums of them that share
+// none are sets.
+let {pub} a_float     := 1
 
-// The same for a vector.
-let {pub} has_vector : bytes -> u32 -> bool :=
-  | b type -> match signatures.is_one type with
-    | true  -> get (b, row type + 14) = 1
-    | false -> type = words.vector
+let {pub} a_vector    := 2
 
-// Whether a signature has another one inside.
-let {pub} has_inner : bytes -> u32 -> bool :=
-  | b type -> get (b, row type + 13) = 1
+let {pub} a_signature := 4
 
-// The number of a function's signature, which is in use then.
+let {pub} owned       := 8
+
+// What a value of a type has or is, a signature aside.
+let {pub} inside : bytes -> u32 -> u32 :=
+  | b type -> match is_entry b type with
+    | true  -> (
+      let at := known b type;
+      get (b, at + 12)
+    )
+    | false -> match type with
+      | _ when type - 2 < 2            -> a_float
+      | _ when type = words.vector     -> a_vector
+      | _ when owned_types.is_one type -> owned
+      | _                              -> 0
+
+let {pub} has : u32 -> u32 -> bool :=
+  | set part -> set / part % 2 = 1
+
+// The number of a function's signature.
 let {pub} intern : bytes -> u32 -> u32 -> u32 :=
   | b given back -> (
     let type := signatures.intern b given back;
@@ -63,75 +111,118 @@ let {pub} intern : bytes -> u32 -> u32 -> u32 :=
     type
   )
 
-let stop : bytes -> u32 :=
-  | b -> signatures.first + signatures.number b
-
-// Find out what each signature has inside, once those of all functions are there. The types
-// in one have lower numbers.
-let {pub} look_inside : bytes -> u32 :=
-  | b -> (
-    let _ := cells.clear b wire_space.types wire_space.type_order;
-    look_from b signatures.first (stop b)
+// Find out what an entry has inside, once, and return its row. A height of 0 says that
+// nobody has asked yet.
+let known : bytes -> u32 -> u32 :=
+  | b type -> (
+    let at := of_type b type;
+    match get (b, at + 10) with
+      | 0 -> (
+        let _ := put (b, at + 10, 1);
+        let _ := match signatures.is_one type with
+          | true  -> (
+            let _     := signatures.inputs  b type |> look b at;
+            let _     := signatures.results b type |> look b at;
+            let depth := get (b, at + 13) + 1;
+            let _     := wire.must_fit (depth < deepest + 1);
+            put (b, at + 13, depth)
+          )
+          | false -> (
+            let _ := put (b, at + 12, owned);
+            match owned_types.outcomes b type with
+              | 0     -> 0
+              | place -> look_all b at (place + 2) (cells.load b place)
+          );
+        at
+      )
+      | _ -> at
   )
 
-let look_from : bytes -> u32 -> u32 -> u32 :=
-  | b type last -> match type with
-    | _ when type = last -> 0
+let look_all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at list left -> match left with
+    | 0 -> 0
     | _ -> (
-      let _ := put (b, row type + 10, 1);
-      let _ := signatures.inputs  b type |> children b type;
-      let _ := signatures.results b type |> children b type;
-      look_from b (type + 1) last
+      let _ := look b at list;
+      look_all b at (code.after_list b list) (left - 1)
     )
 
-let children : bytes -> u32 -> u32 -> u32 :=
-  | b type list -> children_from b type (list + 2) (code.after_list b list)
+let look : bytes -> u32 -> u32 -> u32 :=
+  | b at list -> look_from b at (list + 2) (code.after_list b list)
 
-let children_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b type at last -> match at with
-    | _ when at = last -> 0
+let look_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at from last -> match from with
+    | _ when from = last -> 0
     | _ -> (
-      let child := cells.load b at;
-      let _     := match height b type < height b child + 1 with
-        | true  -> put (b, row type + 10, height b child + 1)
-        | false -> 0;
-      let _ := match has_float b child with
-        | true  -> put (b, row type + 12, 1)
-        | false -> 0;
-      let _ := match has_vector b child with
-        | true  -> put (b, row type + 14, 1)
-        | false -> 0;
-      let _ := match signatures.is_one child with
-        | true  -> put (b, row type + 13, 1)
-        | false -> 0;
-      children_from b type (at + 2) last
+      let _ := cells.load b from |> inherit b at;
+      look_from b at (from + 2) last
     )
 
+// An entry is above its types and has what they have inside.
+let inherit : bytes -> u32 -> u32 -> u32 :=
+  | b at child -> (
+    let _ := inside b child |> add b (at + 12);
+    match is_entry b child with
+      | false -> 0
+      | true  -> (
+        let from := of_type b child;
+        let _    := get (b, from + 10) + 1 |> raise b (at + 10);
+        let _    := get (b, from + 13) |> raise b (at + 13);
+        match signatures.is_one child with
+          | true  -> add b (at + 12) a_signature
+          | false -> 0
+      )
+  )
+
+let raise : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> match get (b, at) < n with
+    | true  -> put (b, at, n)
+    | false -> 0
+
+let add : bytes -> u32 -> u32 -> u32 :=
+  | b at set -> put (b, at, union (get (b, at)) set owned)
+
+let union : u32 -> u32 -> u32 -> u32 :=
+  | left right part -> match part with
+    | 0 -> 0
+    | _ -> (
+      let more := union left right (part / 2);
+      match has left part with
+        | true  -> more + part
+        | false -> match has right part with
+          | true  -> more + part
+          | false -> more
+    )
+
+// Something takes a type, and with it all types inside.
 let {pub} use : bytes -> u32 -> u32 :=
-  | b type -> put (b, row type + 11, 1)
+  | b type -> match is_entry b type with
+    | false -> 0
+    | true  -> (
+      let at := known b type;
+      match get (b, at + 11) with
+        | 0 -> (
+          let _ := put (b, at + 11, 1);
+          match signatures.is_one type with
+            | true  -> (
+              let _ := signatures.inputs b type |> use_list b;
+              signatures.results b type |> use_list b
+            )
+            | false -> owned_types.outcomes b type |> use_outcomes b
+        )
+        | _ -> 0
+    )
 
-// Give each type that is in use its number. One height comes behind the other, and the
-// bytes of a type need the numbers of those inside.
-let {pub} settle : bytes -> u32 :=
-  | b -> (
-    let _     := use_children b (stop b);
-    let count := levels b 1 0;
-    let _     := wire.must_fit (count = used_from b signatures.first (stop b) 0);
-    cells.store4 b wire_space.type_count count
-  )
+let use_outcomes : bytes -> u32 -> u32 :=
+  | b place -> match place with
+    | 0 -> 0
+    | _ -> use_lists b (place + 2) (cells.load b place)
 
-let use_children : bytes -> u32 -> u32 :=
-  | b last -> match last with
-    | _ when last = signatures.first -> 0
+let use_lists : bytes -> u32 -> u32 -> u32 :=
+  | b list left -> match left with
+    | 0 -> 0
     | _ -> (
-      let type := last - 1;
-      let _    := match is_used b type with
-        | false -> 0
-        | true  -> (
-          let _ := signatures.inputs b type |> use_list b;
-          signatures.results b type |> use_list b
-        );
-      use_children b type
+      let _ := use_list b list;
+      use_lists b (code.after_list b list) (left - 1)
     )
 
 let use_list : bytes -> u32 -> u32 :=
@@ -141,55 +232,127 @@ let use_from : bytes -> u32 -> u32 -> u32 :=
   | b at last -> match at with
     | _ when at = last -> 0
     | _ -> (
-      let _ := match cells.load b at |> signatures.is_one with
-        | true  -> cells.load b at |> use b
-        | false -> 0;
+      let _ := cells.load b at |> use b;
       use_from b (at + 2) last
     )
 
-let used_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b type last sum -> match type with
-    | _ when type = last    -> sum
-    | _ when is_used b type -> used_from b (type + 1) last (sum + 1)
-    | _                     -> used_from b (type + 1) last sum
+// Give each type that is in use its number. One height comes behind the other, and the
+// bytes of a type need the numbers of those inside.
+let {pub} settle : bytes -> u32 :=
+  | b -> levels b 1 0 (used_from b 0 (stop b) 0) |> cells.store4 b wire_space.type_count
 
-// Return how many types there are.
-let levels : bytes -> u32 -> u32 -> u32 :=
-  | b level count -> match highest < level with
-    | true  -> count
-    | false -> (
-      let next := take_level b level signatures.first (stop b) count;
+let stop : bytes -> u32 :=
+  | b -> wire_space.type_room + cells.load4 b wire_space.owned_count
+
+let used_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k last sum -> match k with
+    | _ when k = last                -> sum
+    | _ when get (b, row k + 11) = 1 -> used_from b (k + 1) last (sum + 1)
+    | _                              -> used_from b (k + 1) last sum
+
+// Return how many types there are. So many rows are still without a number.
+let levels : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b level count left -> match left with
+    | 0 -> count
+    | _ -> (
+      let next := take_level b level 0 (stop b) count;
       let from := wire_space.type_order + 4 * count;
       let _    := wire_order.sort b wire_order.of_types from (next - count);
-      let _    := number_from b count next;
-      levels b (level + 1) next
+      let most := number_from b count next count;
+      levels b (level + 1) most (left - (next - count))
     )
 
 // Write the bytes of all types of one height, and put them on the list.
 let take_level : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b level type last count -> match type with
-    | _ when type = last -> count
-    | _ -> match is_in b level type with
-      | false -> take_level b level (type + 1) last count
+  | b level k last count -> match k with
+    | _ when k = last -> count
+    | _ -> match is_in b level (row k) with
+      | false -> take_level b level (k + 1) last count
       | true  -> (
-        let _ := wire_sink.position b |> cells.store4 b (row type);
-        let _ := signatures.inputs  b type |> write_list b;
-        let _ := signatures.results b type |> write_list b;
-        let _ := wire_sink.position b |> cells.store4 b (row type + 4);
-        let _ := cells.store4 b (wire_space.type_order + 4 * count)
-          (type - signatures.first);
-        take_level b level (type + 1) last (count + 1)
+        let _ := wire_sink.position b |> cells.store4 b (row k);
+        let _ := in_graph b k |> write_entry b;
+        let _ := wire_sink.position b |> cells.store4 b (row k + 4);
+        let _ := cells.store4 b (wire_space.type_order + 4 * count) k;
+        take_level b level (k + 1) last (count + 1)
       )
 
 let is_in : bytes -> u32 -> u32 -> bool :=
-  | b level type -> match is_used b type with
-    | true  -> height b type = level
-    | false -> false
+  | b level at -> match get (b, at + 11) with
+    | 0 -> false
+    | _ -> get (b, at + 10) = level
 
-// Both the tag of a signature and that of ordinary results are 0.
+// Two rows with the same bytes are one type of the module. Wire v1 can have the grants of a
+// state in two orders.
+let number_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k last next -> match k with
+    | _ when k = last -> next
+    | _ -> (
+      let this := cells.load4 b (wire_space.type_order + 4 * k);
+      let same := match next with
+        | 0 -> false
+        | _ -> is_same b (cells.load4 b (wire_space.type_order + 4 * next - 4)) this;
+      match same with
+        | true  -> (
+          let _ := cells.store b (row this + 8) (first + next - 1);
+          number_from b (k + 1) last next
+        )
+        | false -> (
+          let _ := cells.store4 b (wire_space.type_order + 4 * next) this;
+          let _ := cells.store b (row this + 8) (first + next);
+          number_from b (k + 1) last (next + 1)
+        )
+    )
+
+// The list is in order, so an entry is the one before if that does not come first.
+let is_same : bytes -> u32 -> u32 -> bool :=
+  | b before this -> match get (b, row before + 10) = get (b, row this + 10) with
+    | false -> false
+    | true  -> match wire_order.precedes b wire_order.of_types before this with
+      | true  -> false
+      | false -> true
+
+// The byte in front says what the entry is.
+let write_entry : bytes -> u32 -> u32 :=
+  | b type -> match signatures.is_one type with
+    | true  -> (
+      let _    := wire_sink.byte b 0;
+      let _    := signatures.inputs b type |> write_list b;
+      let back := signatures.results b type;
+      match owned_types.outcomes_of b back with
+        | 0 -> (
+          let _ := wire_sink.byte b 0;
+          write_list b back
+        )
+        | _ -> (
+          let _ := wire_sink.byte b 1;
+          cells.load b (back + 2) |> number b |> wire_sink.number b
+        )
+    )
+    | false -> (
+      let at   := owned_types.record b type;
+      let kind := cells.load b at;
+      match kind with
+        | _ when kind = owned_types.has_outcomes -> (
+          let _ := wire_sink.byte b 1;
+          let _ := cells.load b (at + 2) |> wire_sink.number b;
+          write_lists b (at + 4) (cells.load b (at + 2))
+        )
+        | _ -> (
+          let _ := wire_sink.byte b (kind + 1);
+          wire_grants.write_body b type 0
+        )
+    )
+
+let write_lists : bytes -> u32 -> u32 -> u32 :=
+  | b list left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := write_list b list;
+      write_lists b (code.after_list b list) (left - 1)
+    )
+
 let write_list : bytes -> u32 -> u32 :=
   | b list -> (
-    let _ := wire_sink.byte b 0;
     let _ := cells.load b list |> wire_sink.number b;
     write_types b (list + 2) (code.after_list b list)
   )
@@ -202,22 +365,14 @@ let write_types : bytes -> u32 -> u32 -> u32 :=
       write_types b (at + 2) last
     )
 
-let number_from : bytes -> u32 -> u32 -> u32 :=
-  | b k count -> match k with
-    | _ when k = count -> 0
-    | _ -> (
-      let _ := cells.store b (ordered b k + 8) (first + k);
-      number_from b (k + 1) count
-    )
-
-let ordered : bytes -> u32 -> u32 :=
-  | b k -> wire_space.types + 16 * cells.load4 b (wire_space.type_order + 4 * k)
-
-// The number of a type in the module.
+// The number of a type in the module. Those for owned memory without a record have the
+// order of the graph.
 let {pub} number : bytes -> u32 -> u32 :=
-  | b type -> match signatures.is_one type with
-    | true  -> cells.load b (row type + 8)
-    | false -> type
+  | b type -> match is_entry b type with
+    | true  -> cells.load b (of_type b type + 8)
+    | false -> match owned_types.is_one type with
+      | true  -> type - owned_types.pointer + 5
+      | false -> type
 
 let {pub} write_all : bytes -> u32 :=
   | b -> (
@@ -228,6 +383,9 @@ let {pub} write_all : bytes -> u32 :=
     let _     := wire_sink.empty  b at;
     pour_from b 0 total
   )
+
+let ordered : bytes -> u32 -> u32 :=
+  | b k -> cells.load4 b (wire_space.type_order + 4 * k) |> row
 
 let size_from : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b k count sum -> match k with

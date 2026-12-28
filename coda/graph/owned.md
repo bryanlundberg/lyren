@@ -6,9 +6,10 @@
 `verify` reads the [types](../.x/spec/types.md#31-grants-in-a-type) and the
 [instructions and endings](../.x/spec/instructions.md) of the profile F2 in both formats.
 It holds them to the rules of the [graph](README.md#refusals), to those below and to the
-[rules of ownership](../.x/spec/memory.md). A fault gets its `P`, `G` or `F` code. Every
-other tool still answers `unsupported profile` at the end of a module with F2. That is no
-verdict.
+[rules of ownership](../.x/spec/memory.md). A fault gets its `P`, `G` or `F` code.
+[`convert`](wire.md#the-way-back) does the same and then writes the module in the other
+format. Every other tool still answers `unsupported profile` at the end of a module with
+F2. That is no verdict.
 
 ## Rules of the graph
 
@@ -85,7 +86,8 @@ A look at a grant, a fact, a freed object or an instruction is one more unit of 
 [work](README.md#refusals) for a module. A question about a bound looks at all facts that
 hold there, at least twice. A function has at most 32,768 sums, 65,536 facts and 8,192
 objects, and a state 256 ranges. More than that is `unsupported size`. The tables stand
-behind those of all other tools, so `verify` takes 13 MiB.
+behind those of all other tools, so `verify` takes 13 MiB. `convert` has 15 MiB, since it
+puts the tables of the writer there once a module is valid.
 
 An export can take and give the types of F2. The tables of
 [suite 82](../../tests/compiler/coda/ownership/README.md) compare both verifiers, and each
@@ -97,7 +99,7 @@ of its drawn modules that one of them accepts has to run without a trap.
 | --- | --- |
 | [owned_types.lyr](owned_types.lyr), [owned_code.lyr](owned_code.lyr) | The cells of the types, and of the instructions and endings |
 | [owned_text.lyr](owned_text.lyr), [owned_forms.lyr](owned_forms.lyr) | How they are read from Wire v1. Every tool has these |
-| [owned_check.lyr](owned_check.lyr) | The rules of the graph for them. This file and those below are in `verify` alone |
+| [owned_check.lyr](owned_check.lyr) | The rules of the graph for them. This file and those below are in `verify` and `convert` alone |
 | [owned_rules.lyr](owned_rules.lyr) | The rules of ownership for each instruction and ending of a function |
 | [owned_paths.lyr](owned_paths.lyr), [owned_phis.lyr](owned_phis.lyr) | What holds where a block begins, what has to be used from there on, and which inputs are always the same value |
 | [owned_loans.lyr](owned_loans.lyr), [owned_foreign.lyr](owned_foreign.lyr) | What a call takes and gives back, and what that of an import has to show too |
@@ -105,3 +107,5 @@ of its drawn modules that one of them accepts has to run without a trap.
 | [owned_grants.lyr](owned_grants.lyr), [owned_sets.lyr](owned_sets.lyr) | Accesses, `split`, `merge` and `free` in a set of grants, and the sets, objects, pointers and owners |
 | [owned_facts.lyr](owned_facts.lyr), [owned_sums.lyr](owned_sums.lyr), [owned_num.lyr](owned_num.lyr) | The [bounds](../.x/spec/memory.md#how-a-bound-is-shown): what is known about words, their sums, and signed numbers of 64 bits |
 | [owned_space.lyr](owned_space.lyr) | Where all tables stand |
+| [print_types.lyr](print_types.lyr), [print_owned.lyr](print_owned.lyr) | The types, and the instructions and endings, as text |
+| [wire_grants.lyr](wire_grants.lyr), [wire_deeds.lyr](wire_deeds.lyr) | The same in Wire v2 |

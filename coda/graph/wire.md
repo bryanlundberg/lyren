@@ -12,8 +12,8 @@ their input, and `convert` [translates](#the-way-back) from one to the other.
 [`coda_asm`](asm.md) makes a `.cw` module of that.
 
 Reader and writer take F0, F1, P2, M2, the flat atomic forms, `spawn` with
-`join`, [`wait` and `wake`](threads.md#sleep), and F5.
-The reader also takes [F2](#owned-memory), but only `verify` goes on with it.
+`join`, [`wait` and `wake`](threads.md#sleep), F5 and [F2](#owned-memory). Of the tools
+only `verify` and `convert` go on with F2.
 
 | File | Contents |
 | --- | --- |
@@ -44,9 +44,12 @@ These files write a module, and use the numbers and orders of the reader:
 | --- | --- |
 | [format.lyr](format.lyr) | The format that a graph came in |
 | [wire_writer.lyr](wire_writer.lyr) | The order of writing, the header and the directory |
-| [wire_gather.lyr](wire_gather.lyr) | What a module uses: its strings, types, constants, profiles and flags |
+| [wire_gather.lyr](wire_gather.lyr) | What a module uses: its strings, types and constants |
 | [wire_layout.lyr](wire_layout.lyr) | The order of the blocks and the numbers of the values |
-| [wire_bodies.lyr](wire_bodies.lyr) | Blocks, instructions and endings |
+| [wire_bodies.lyr](wire_bodies.lyr), [wire_lists.lyr](wire_lists.lyr) | Blocks, instructions and endings, and the operands, lists and edges that these have |
+| [wire_deeds.lyr](wire_deeds.lyr) | Instructions and endings for owned memory |
+| [wire_grants.lyr](wire_grants.lyr) | Alignments, owners and grants, and amounts that name a literal |
+| [wire_marks.lyr](wire_marks.lyr) | The profiles of the module and the flags of a function |
 | [wire_foreign.lyr](wire_foreign.lyr) | Imports |
 | [wire_pool.lyr](wire_pool.lyr), [wire_entries.lyr](wire_entries.lyr), [wire_literals.lyr](wire_literals.lyr) | The strings, types and constants without a second one of each |
 | [wire_order.lyr](wire_order.lyr) | A sort in place, and which entry comes first |
@@ -142,6 +145,15 @@ these two hold:
   for the other order. The writer takes the blocks in their order and puts those that
   dominate one, and have no place yet, right in front of it.
 
+A module with owned memory has some more forms in the text that Wire v2 writes in one way:
+
+- The grants of a state come back in the order of their numbers, and a grant that stands
+  there twice comes back once.
+- An amount in the input of a block can name a literal, which is no value in Wire v2. It
+  comes back as the number of bytes: `["at",["val",2],8]` with a literal 3 is 24.
+- A state without a grant comes back as `["state"]`. In a block `"state"` stands for one
+  with any grants.
+
 [written.txt](../../tests/compiler/coda/wire/written.txt) says for each module of the
 repository which of these holds.
 
@@ -196,7 +208,7 @@ These lines are no verdict about a module:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | The header claims F3 with owned memory or F4, or the module has a part of these. Also a module with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md) |
+| `unsupported profile` | The header claims F3 with owned memory or F4, or the module has a part of these. Also a module with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md) and `convert` |
 | `unsupported feature` | A feature with a right name that the graph does not have |
 | `unsupported export` | An export for C. The graph has no such form |
 | `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than those of Wire v1 |
@@ -204,7 +216,7 @@ These lines are no verdict about a module:
 | `unsupported size` | More than 65,536 strings, constants of more than 512 KiB, 4,096 functions with the imports, signatures nested deeper than 16, or 128 KiB for their lists. Outcomes of more than about 3.8 KB. A function that is too large for Wire v1, a number of 2^31 or more in `spend`, `enter`, `leave` or a system call, and more than 4 MiB of names |
 
 The writer has one of them. `unsupported size` stands for more than 65,536 constants, 2,048
-signatures or 1 MiB of strings, for signatures nested deeper than 16 with that of the
+signatures, as many other types or 1 MiB of strings, for signatures nested deeper than 16 with that of the
 function itself, and for bodies that take more room than [wire_space.lyr](wire_space.lyr)
 has.
 
@@ -214,9 +226,10 @@ The bits of the header have to be exact: each profile that the module needs and 
 
 The reader takes [F2](../.x/spec/types.md#31-grants-in-a-type), also in
 [imports](imports.md#owned-memory). It checks the tables, the bodies, the profiles and the
-flags, and writes the same cells as for the [text of Wire v1](owned.md). `verify` then checks the rules of the graph and those of
-ownership. Every other tool ends with `unsupported profile` once the reader has found no
-fault. [owned_types.lyr](owned_types.lyr) has the form of the types and
+flags, and writes the same cells as for the [text of Wire v1](owned.md). `verify` and
+`convert` then check the rules of the graph and those of ownership, and `convert`
+[writes](#the-way-back) the module in the other format. Every other tool ends with
+`unsupported profile` once the reader has found no fault. [owned_types.lyr](owned_types.lyr) has the form of the types and
 [owned_code.lyr](owned_code.lyr) that of the instructions and endings. The types stand at
 the end of the room for code, and `unsupported size` says that the code has reached them.
 
