@@ -201,6 +201,17 @@ about a literal before that walk, so with owned types the writer still
 prepares the entries first. Making the bodies later assigns the numbers
 in module order.
 
+The [body](wire_bodies.lyr) sets the
+[cycle flag](../.x/spec/wire-v2-records.md#flags) from the order found
+for its own layout. Only a cycle reachable from the entry counts. The
+directory gets the same flag. Without owned types the first walk can
+skip the search for dominators.
+
+Numbering the values also counts the instructions of each block,
+excluding literals. A block already in place needs no link to another
+block on its chain of dominators. Its two bytes now hold that count,
+up to [65,535](places.lyr). Both uses take the original block number.
+
 After the last use of a literal, the writer
 can borrow the constant slots to [sort](wire_order.lyr) strings, constants
 and types. It reverses strictly decreasing runs and merges adjacent runs

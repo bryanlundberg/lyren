@@ -315,6 +315,10 @@ While [gathering](../coda/graph/wire_gather.lyr) the writer records
 literals in graph order. In
 [literal_slots](../tests/compiler/coda/graph/modules/literal_slots.json)
 `main` reuses the same places for inputs and both results of a call.
+The [body](../coda/graph/wire_bodies.lyr) gets the cycle flag and
+instruction counts from its layout.
+[cycle_flags](../tests/compiler/coda/graph/modules/cycle_flags.json)
+checks a loop ahead of its exit and another outside the reachable blocks.
 The [dependent specializer](../lyren/compiler/dependent/specialize.md#executing-on-real-inputs)
 drops written zero inputs from calls to supplied operations. The S0 wrapper
 takes the remaining scalars in order.

@@ -91,9 +91,18 @@ seven values in the graph, including three literals, so the next value
 in the module is 4. The path to block 3 goes through 5 then 6. The
 [writer](../../../../coda/graph/wire_layout.lyr) has to put both before
 3 and keep the sum from block 0 for block 3 and the literal 3 for block 4.
-Between the two walks of `main`, the function `through` puts block 3
-fourth again. That place must be free when `main` needs it for block 5.
+The next function, `through`, puts block 3 fourth again.
 The [runs](../graph/runs.txt) check the result 7x + 20 on two inputs.
+
+In [cycle_flags](../graph/modules/cycle_flags.json) `wide` keeps its
+processor requirement and has a loop and a call, so its flags are
+32 + 64 + 128. The next function, `main`, needs the place of block 1
+for block 2. Its three instructions move ahead of an empty block.
+The literal in block 0 contributes none. A call and a loop give
+64 + 128. In `keep` nothing reaches the loop, so its flags are zero.
+The body and directory must agree. The runs start the sum at 1 and
+add the numbers down to zero. [most.txt](most.txt) checks a block
+of 65,535 charges and the refusal of the next charge.
 
 In [literal_slots](../graph/modules/literal_slots.json) `seed` leaves
 eight literals that nobody uses. In the same places `main` has its input,
