@@ -24,7 +24,7 @@ takes 16 more than its length. A program that needs more stops, so names of many
 files belong in its input.
 
 An `io_error` is `missing`, `denied`, `taken`, `directory`, `no_directory`, `occupied`,
-`no_text`, `full`, `closed`, `refused` or `failed`. [`env.std.fs`](fs.md) has all that a
+`no_text`, `full`, `closed`, `refused` or `failed`. [`env.std.fs`](../fs/README.md) has all that a
 program does with files, directories and links, and gives the same errors. An `exit` is `success` or `failure n`, and a `main` that gives one leaves with that
 status, see [chapter 30](../../.x/spec/30-execution.md#program-entry).
 

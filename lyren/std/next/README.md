@@ -34,8 +34,6 @@ the module header that gives its import path.
 | [regex.lyr](regex.lyr) and [six below it](regex/) | `env.std.regex`, see [searches with an expression](regex.md) |
 | [parse.lyr](parse.lyr) | `env.std.parse`, see [numbers from texts](parse.md) |
 | [fmt.lyr](fmt.lyr) | `env.std.fmt`, see [numbers as texts](fmt.md) |
-| [fs.lyr](fs.lyr) | `env.std.fs`, see [files and directories](fs.md) |
-| [fs/path.lyr](fs/path.lyr) | `env.std.fs.path`, see [paths of files](path.md) |
 | [process.lyr](process.lyr) | `env.std.process`, see [programs beside the tasks](process.md) |
 | [net/url.lyr](net/url.lyr) | `env.std.net.url`, see [URLs](url.md) |
 | [net/tcp.lyr](net/tcp.lyr), [net/address.lyr](net/address.lyr) and [net/block.lyr](net/block.lyr) | `env.std.net.tcp`, see [connections over TCP](tcp.md), `env.std.net.address`, see [addresses of the Internet](address.md), and `env.std.net.block`, see [blocks](address.md#blocks) |

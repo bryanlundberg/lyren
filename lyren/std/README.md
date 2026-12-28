@@ -73,7 +73,7 @@ joins before its own code.
 | [encoding](encoding/README.md) | Words in bytes, LEB128, Base64 and hexadecimal text, tables, JSON, and [mail and forms](encoding/mime/README.md) |
 | [examples](examples/README.md) | Programs that use several modules |
 | [flags](flags/README.md) | The options of a command line |
-| [fs](fs/README.md) | Paths as text |
+| [fs](fs/README.md) | Files, directories and links, and [paths](fs/path.md) as texts |
 | [infra](infra/README.md) | Typed resources, local plans and Cloudflare configuration |
 | [io](io/README.md) | Exact transfers, a buffered writer, printing and reading |
 | [iter](iter/README.md) | Traversals, their stages and sinks |

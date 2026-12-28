@@ -5,57 +5,50 @@ let env.core.(
   effect.(diverge, fail, log, state),
   failure.(oom),
   mem.(alloc, arena, mut),
-  num.(i64, u32),
+  num.(u32),
   option.(none, some),
-  result.(ok),
+  result.(err, ok),
   text.(str, string),
 )
+let env.std.(fs.path, io.(println), regex, regex.(hit, regex), time.calendar)
 
-let env.std.(
-  fs.path,
-  io.(println),
-  parse, regex,
-  regex.(regex),
-  text.builder, time.calendar,
-)
-
-let r := arena 1000000
+let desk := arena 100000
 
 let main :=
   | () -> (
-    let form := mut (regex.parse_in r raw "^(\d{1,2})\.(\d{1,2})\.(\d{4})");
-    renamed "trip/24.12.2026 tree.jpg" form;
-    renamed "31.02.2026 lake.jpg" form;
-    renamed "notes.txt" form;
-    renamed "1.5.2027 party.png" form
+    let day := mut (regex.parse_in desk raw "^(\d{1,2})\.(\d{1,2})\.(\d{4})");
+    rename "trip/24.12.2026 tree.jpg" day;
+    rename "31.02.2026 lake.jpg" day;
+    rename "notes.txt" day;
+    rename "1.5.2027 party.png" day
   )
 
-let renamed : str -> mut regex -> () / log, alloc, state, diverge, fail oom :=
-  | file form -> (
+let rename : str -> mut regex -> () / alloc, diverge, fail oom, log, state :=
+  | file day -> (
     let name := path.name file;
-    match regex.first name form with
-      | none     -> ()
-      | some hit -> (
-        let groups := regex.groups_of hit name form;
-        let year   := number 3 groups name;
-        let month  := number 2 groups name;
-        let day    := number 1 groups name;
-        match calendar.on (i64 year) month day with
-          | none -> println "${file} has no such day"
-          | some date -> (
-            let page  := mut (builder.empty_in r);
-            let shown := calendar.show date;
-            regex.replace (string.view shown) name form page;
-            let place := path.join (builder.view page) (path.folder file);
-            println "${file} -> ${place}"
+    match regex.first name day with
+      | none -> ()
+      | some found -> (
+        let date := date_in name (regex.groups_of found name day);
+        match calendar.read (string.view date) with
+          | err _ -> println "${file} has no such day"
+          | ok _  -> (
+            let rest := regex.part (hit (from := found.to, to := str.len name)) name;
+            let next := "${date}${rest}";
+            println "${file} -> ${path.folder file |> path.join (string.view next)}"
           )
       )
   )
 
-// The number in a group, or 0 if there is none.
-let number : u32 -> slice u32 -> str -> u32 :=
-  | group groups name -> match regex.group group groups with
-    | none     -> 0
-    | some hit -> match parse.natural 99999 (regex.part hit name) with
-      | ok n when n < 100000 -> u32 n
-      | _                    -> 0
+// The date by ISO 8601, whose groups are the day, the month and the year.
+let date_in : str -> slice u32 -> string :=
+  | name groups ->
+    "${group 3 groups name}-${group 2 groups name}-${group 1 groups name}"
+
+// What a group has found, with two digits at least.
+let group : u32 -> slice u32 -> str -> string :=
+  | n groups name -> match regex.group n groups with
+    | none -> ""
+    | some place -> match regex.part place name with
+      | digits when str.len digits < 2 -> "0${digits}"
+      | digits -> "${digits}"

@@ -180,5 +180,5 @@ An `io_error` says why something did not work, such as `missing`, `denied` or `f
 `env.std.flags` reads options such as `--seed 4`. A file that is too large for the memory goes through [`env.std.text.scan`](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/scan.md), line by line.
 
 :::sources
-[env.std.fs](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/fs.md) · [env.std.fs.path](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/path.md) · [env.std.host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.md) · [env.std.process](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/process.md)
+[env.std.fs](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/README.md) · [env.std.fs.path](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/path.md) · [env.std.host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.md) · [env.std.process](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/process.md)
 :::

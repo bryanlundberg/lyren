@@ -1,14 +1,17 @@
 # Paths of files
 
-[Library modules of the next dialect](README.md)
+[path.lyr](path.lyr) · [Suite](spec.lyr) · [Files and directories](README.md) · [Standard library](../README.md)
 
 `env.std.fs.path` takes the path of a file apart and puts one together. It reads the
 text alone and never asks the disk, so it answers for files that do not exist.
-[`env.std.fs`](fs.md) asks it.
+[`env.std.fs`](README.md) asks it.
 
 ```text
 $ cat outputs.lyr
-let env.std.(fs.path, text)
+let env.core.option.(none, some)
+let env.core.text.(str, string)
+let env.std.fs.path
+let env.std.io.(println)
 
 let main :=
   | () -> (
@@ -21,8 +24,8 @@ let build : str -> () / log :=
   | source -> (
     let short := path.clean source;
     match path.below "src" (string.view short) with
-      | none      -> log "${source} is not below src"
-      | some rest -> log "${short} -> ${output rest}"
+      | none      -> println "${source} is not below src"
+      | some rest -> println "${short} -> ${output rest}"
   )
 
 let output : str -> string :=
@@ -70,5 +73,7 @@ join (name p) (folder p) = p, if p is clean
 below f (join r f) = some r, if r is clean, starts from here and has no name ..
 ```
 
-The [programs](../../../tests/next/path/) try chosen paths. Python's `posixpath` and
-`pathlib` give the lines of their [transcript](../../../tests/next/path/transcript.txt).
+The [suite](spec.lyr) tries these rules on 108 rows of paths, joins and folders. Python's
+`posixpath` and `pathlib` gave the answers. The
+[transcript](../../../tests/next/path/transcript.txt) runs the program above, and it
+shows the error for a part that would outlive its path.

@@ -180,5 +180,5 @@ wed.txt: there is no such file
 `--seed 4` のようなオプションは `env.std.flags` で読みます．メモリに入らないほど大きなファイルは，[`env.std.text.scan`](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/scan.md) で 1 行ずつ読みます．
 
 :::sources
-[env.std.fs](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/fs.md) · [env.std.fs.path](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/path.md) · [env.std.host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.md) · [env.std.process](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/process.md)
+[env.std.fs](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/README.md) · [env.std.fs.path](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/path.md) · [env.std.host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.md) · [env.std.process](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/process.md)
 :::

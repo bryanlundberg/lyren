@@ -79,6 +79,6 @@ let bitmap : u32 -> u32 -> u32 / fail overflow :=
 
 ## ファイルを扱う fs，path，host {#files}
 
-パスの組み立てには [path.join](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/fs/path.lyr) を使います．[fs.read](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/fs.lyr) は `string` のパスを受け取り `result bytes io_error` を返します．`fs.read_to_string` はパスを借用し，内容が UTF-8 として正しいかを調べます．どちらも `fs.read` を宣言します．文字列の書き込みには `fs.write` が必要です．[host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.lyr) には引数を読む `argument` と失敗の理由を説明する `reason` があります．
+パスの組み立てには [path.join](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/path.lyr) を使います．[fs.read](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/fs.lyr) は `string` のパスを受け取り `result bytes io_error` を返します．`fs.read_to_string` はパスを借用し，内容が UTF-8 として正しいかを調べます．どちらも `fs.read` を宣言します．文字列の書き込みには `fs.write` が必要です．[host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.lyr) には引数を読む `argument` と失敗の理由を説明する `reason` があります．
 
-[tree.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/fs/tree.lyr) は値が 255 のバイトに続けて 0 を書きます．書き込みは成功しますが，文字列として読み出すと[ネイティブ実行の記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/fs/transcript.txt) に `it is no text` と出ます．[ファイル操作のガイド](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/fs.md) が対応先として挙げているのは Linux x86-64 と macOS arm64 です．
+[tree.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/fs/tree.lyr) は値が 255 のバイトに続けて 0 を書きます．書き込みは成功しますが，文字列として読み出すと[ネイティブ実行の記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/fs/transcript.txt) に `it is no text` と出ます．[ファイル操作のガイド](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/README.md) が対応先として挙げているのは Linux x86-64 と macOS arm64 です．

@@ -10,11 +10,11 @@ After [building the toolchain](/learn/boot/), run these commands in Bash from th
 
 ```text
 lyr=$(cat .work/boot-path)
-"$lyr" exec lyren/std/examples/expenses.lyr < /dev/null
-"$lyr" exec lyren/std/examples/notes.lyr < /dev/null
+"$lyr" exec lyren/std/examples/s0/expenses.lyr < /dev/null
+"$lyr" exec lyren/std/examples/s0/notes.lyr < /dev/null
 ```
 
-Find the first program’s two lines in the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/transcript.txt). Both runs have exit status zero. Save the second program’s output for the comparison below.
+Find the first program’s two lines in the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/s0/transcript.txt). Both runs have exit status zero. Save the second program’s output for the comparison below.
 
 ```text
 tea         1280
@@ -23,7 +23,7 @@ train, bus   340
 
 ## Read a comma inside a cell {#quotes}
 
-Here is the input from [expenses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/expenses.lyr). The backslashes belong to the Lyren string literal. The CSV reader sees an ordinary double quote on either side of `train, bus`.
+Here is the input from [expenses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/s0/expenses.lyr). The backslashes belong to the Lyren string literal. The CSV reader sees an ordinary double quote on either side of `train, bus`.
 
 ```lyren
 let env.std.text.copy
@@ -87,7 +87,7 @@ The [layout tests](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/te
 
 ## Write the same rows two ways {#output}
 
-In [notes.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/notes.lyr), the input is one JSON object per line. The program looks up `name` and `cups` in that order, even when the count comes first in the object. It adds a heading and passes the same rows to two writers.
+In [notes.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/s0/notes.lyr), the input is one JSON object per line. The program looks up `name` and `cups` in that order, even when the count comes first in the object. It adds a heading and passes the same rows to two writers.
 
 ```lyren
 let env.core.num.(u32)

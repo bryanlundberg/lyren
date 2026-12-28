@@ -51,7 +51,7 @@ A `scanner` holds what has come and nobody has taken yet. Each function takes an
 
 | `more` | Where the bytes come from |
 | --- | --- |
-| `fs.read_from file` | A file that [`fs.open`](fs.md#a-file-piece-by-piece) lends to a function |
+| `fs.read_from file` | A file that [`fs.open`](../fs/README.md#a-file-piece-by-piece) lends to a function |
 | `read_input_into` of [`env.std.host`](host.md) | The standard input |
 | `tcp.read_into stream` | A [connection](tcp.md) |
 | A function of the program | Anything else, such as the parts of a text in a [test](#how-it-is-tested) |

@@ -10,11 +10,11 @@
 
 ```text
 lyr=$(cat .work/boot-path)
-"$lyr" exec lyren/std/examples/expenses.lyr < /dev/null
-"$lyr" exec lyren/std/examples/notes.lyr < /dev/null
+"$lyr" exec lyren/std/examples/s0/expenses.lyr < /dev/null
+"$lyr" exec lyren/std/examples/s0/notes.lyr < /dev/null
 ```
 
-[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/transcript.txt)で最初のプログラムの出力を探してください．次の 2 行が見つかります．どちらのプログラムも終了状態は 0 です．二つ目の出力は後で使います．
+[実行記録](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/s0/transcript.txt)で最初のプログラムの出力を探してください．次の 2 行が見つかります．どちらのプログラムも終了状態は 0 です．二つ目の出力は後で使います．
 
 ```text
 tea         1280
@@ -23,7 +23,7 @@ train, bus   340
 
 ## セルの中のコンマを読み分ける {#quotes}
 
-[expenses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/expenses.lyr) の入力を見てみましょう．バックスラッシュは Lyren の文字列リテラルに引用符を書くためのものです．CSV を読む時点では `train, bus` の両側に二重引用符が一つずつあります．
+[expenses.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/s0/expenses.lyr) の入力を見てみましょう．バックスラッシュは Lyren の文字列リテラルに引用符を書くためのものです．CSV を読む時点では `train, bus` の両側に二重引用符が一つずつあります．
 
 ```lyren
 let env.std.text.copy
@@ -87,7 +87,7 @@ let cell : bytes -> [bytes] -> [bytes] -> bytes :=
 
 ## 同じ行を二通りに書き出す {#output}
 
-[notes.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/notes.lyr) の入力は 1 行に一つの JSON オブジェクトです．個数が先に書かれた行でも，`name`，`cups` の順で値を取り出します．先頭に見出しを加えたら，同じ行の並びを二つの関数に渡します．
+[notes.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/examples/s0/notes.lyr) の入力は 1 行に一つの JSON オブジェクトです．個数が先に書かれた行でも，`name`，`cups` の順で値を取り出します．先頭に見出しを加えたら，同じ行の並びを二つの関数に渡します．
 
 ```lyren
 let env.core.num.(u32)

@@ -1,122 +1,181 @@
-// Paths of files as texts, with / between the names. Nothing here asks the
-// system, so a symbolic link counts as the directory that has its name.
-let env.s0.mem.(bytes, size)
-let env.package.cmp.(larger, same)
+// env.std.fs.path: the paths of files as texts.
+//
+// A path is its names with / between them. The functions read the text alone and never
+// ask the disk. So they answer for files that do not exist, and a link counts as the
+// folder that has its name.
+//
+// join and clean build a text. Everything else gives a part of the path that it reads.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.text.(drop_start, ends, split, starts)
 
-let env.package.text.copy.(append, drop, join, take)
-
-let env.package.text.find
-
-let env.package.text.list.(reversed)
-
-let env.package.text.scan
-
-let env.package.text.split
-
-// Where a path starts: at the root, or in the directory of the reader.
+// Where a path starts: at the root, or in the folder where the program runs.
 let {pub} origin := (
   | root
   | here
 )
 
-let {pub} origin_of : bytes -> origin :=
-  | path -> match find.after "/" path 0 with
-    | find.found _ -> root
-    | find.missing -> here
+let {pub} origin_of : str -> origin :=
+  | path when starts "/" path -> root
+  | _                         -> here
 
-// The shortest path that leads to the same file. It has no empty name and
-// no . name, and .. only at the start of a path from here. The empty path
-// is a dot.
-let {pub} clean : bytes -> bytes :=
+// The last name of a path, as main.lyr for src/main.lyr. It is empty for a path that
+// ends with /.
+let {pub} name : str -> str :=
+  | path -> part (behind_slash path) (str.len path) path
+
+// What stands before the last name, without the / between them. It is empty for a path
+// of one name, and / for one that stands in the root.
+let {pub} folder : str -> str :=
+  | path -> match behind_slash path with
+    | 0  -> ""
+    | at -> match behind_name (at - 1) (str.bytes path) with
+      | 0   -> "/"
+      | end -> part 0 end path
+
+// What stands behind the last point of the name, as gz for a.tar.gz. The points at the
+// start of a name are a part of it, so .profile and .. have no ending.
+let {pub} ending : str -> option str :=
+  | path -> match behind_point (behind_slash path) (str.bytes path) with
+    | 0  -> none
+    | at -> some (part at (str.len path) path)
+
+// The last name without its ending and the point before it.
+let {pub} stem : str -> str :=
   | path -> (
-    let from  := origin_of path;
-    let short := split.by "/" path |> walked from [] |> join "/";
-    match from with
-      | root -> append "/" short
-      | here -> match size short with
-        | 0 -> "."
-        | _ -> short
+    let from := behind_slash path;
+    match behind_point from (str.bytes path) with
+      | 0  -> part from (str.len path) path
+      | at -> part from (at - 1) path
   )
 
-// The names of the shortest path. The names kept so far are in the other
-// order, so the directory reached last is the first of them.
-let walked : origin -> [bytes] -> [bytes] -> [bytes] :=
-  | from kept names -> match names with
-    | []             -> reversed kept
-    | [next, ..rest] -> walked from (after_step from kept next) rest
+// The path that a later one names in a folder, as in "src" |> join "main.lyr". One that
+// starts at the root stays as it is, and an empty folder adds nothing.
+let {pub} join : str -> str -> string :=
+  | later "" -> "${later}"
+  | later _     when starts "/" later -> "${later}"
+  | later front when ends   "/" front -> "${front}${later}"
+  | later front -> "${front}/${later}"
 
-let after_step : origin -> [bytes] -> bytes -> [bytes] :=
-  | from kept next -> match step_of next with
-      | stays  -> kept
-      | enters -> [next, ..kept]
-      | leaves -> match kept with
-        | [] -> match from with
-          | root -> []
-          | here -> [".."]
-        | [last, ..rest] -> match step_of last with
-          | leaves -> ["..", ..kept]
-          | enters -> rest
-          | stays  -> rest
+// The shortest path that leads to the same file. It has no empty name and no . name,
+// and .. only at the start of a path from here. The folder itself is a point.
+let {pub} clean : str -> string :=
+  | path -> match origin_of path with
+    | root -> cleaned (str.len path) 1 "/" path
+    | here -> match cleaned (str.len path) 0 "" path with
+      | ""    -> "."
+      | short -> short
 
-// What a name does to the directory that a path has reached.
-let step := (
-  | stays
-  | leaves
-  | enters
-)
+// The path that leads from the one made on through the names from an offset on, of which
+// there are so many more at most. All names in front of a short one go in at once.
+let cleaned : u32 -> u32 -> string -> str -> string :=
+  | left from made path -> match short_name 0 from 0 (str.bytes path) with
+    | (points, end) when points < 3 -> (
+      let names := part from (end - points - 1) path;
+      let next  := match (points, names) with
+        | (2, "") -> climbed (string.view made)
+        | (2, _)  -> with_names (folder names) made
+        | _       -> with_names names made;
+      match left with
+        | _ when end = str.len path -> next
+        | 0 -> next
+        | _ -> cleaned (left - 1) (end + 1) next path
+    )
+    | (_, end) -> with_names (part from end path) made
 
-let step_of : bytes -> step :=
-  | next -> match size next with
-    | 0 -> stays
-    | _ when same next "."  -> stays
-    | _ when same next ".." -> leaves
-    | _                     -> enters
+let with_names : str -> string -> string :=
+  | "" made    -> made
+  | names made -> join names (string.view made)
 
-// Every part of a list below the one before it, as one clean path.
-let {pub} below : [bytes] -> bytes :=
-  | parts -> join "/" parts |> clean
+// A step up: without the last name, or with one more .. if there is no name to leave.
+// Nothing is above the root.
+let climbed : str -> string :=
+  | "/"  -> "/"
+  | made -> match name made with
+    | ""   -> ".."
+    | ".." -> "${made}/.."
+    | _    -> "${folder made}"
 
-// A path as a file in base reads it. A path from the root stays.
-let {pub} resolved : bytes -> bytes -> bytes :=
-  | base path -> match origin_of path with
-    | root -> clean path
-    | here -> below [base, path]
+// The path from a folder to a path below it, or none if the path is not there. It is
+// empty for the folder itself. A path with a name .. is never below, since only clean
+// tells where it leads.
+let {pub} below : str -> str -> option str :=
+  | front path -> match behind front path with
+    | none -> none
+    | rest -> match short_name 2 0 0 (str.bytes path) with
+      | (2, _) -> none
+      | _      -> rest
 
-// The last name of a clean path, and the directory that it is in. The root
-// has the name / and is in itself.
-let {pub} name : bytes -> bytes :=
-  | path -> (
-    let short := clean path;
-    match find.last "/" short with
-      | find.missing  -> short
-      | find.found at -> match size short with
-        | 1 -> short
-        | _ -> drop (at + 1) short
+// What stands behind the folder and the slash after it. A name that only starts with the
+// one of the folder, as srcs for src, is not below it.
+let behind : str -> str -> option str :=
+  | "" path when starts "/" path -> none
+  | "" path    -> some path
+  | front path -> match drop_start front path with
+    | some rest when ends "/" front -> some rest
+    | some ""   -> some ""
+    | some rest -> drop_start "/" rest
+    | none      -> none
+
+// The first name from an offset on that is empty, . or .. and has at least so many
+// points: how many it has, and the offset behind it. Without one there are 3 or more.
+let short_name : u32 -> u32 -> u32 -> bytes -> (u32, u32) :=
+  | least at points data when at < slice.len data -> (
+    match data[at] with
+      | 0x2f when least ≤ points ∧ points < 3 -> (points, at)
+      | 0x2f -> short_name least (at + 1) 0 data
+      | 0x2e -> short_name least (at + 1) (points + 1) data
+      | _    -> short_name least (at + 1) 3 data
   )
+  | least at points _ when least ≤ points -> (points, at)
+  | _ at _ _ -> (3, at)
 
-let {pub} directory : bytes -> bytes :=
-  | path -> (
-    let short := clean path;
-    match find.last "/" short with
-      | find.missing  -> "."
-      | find.found at -> take (larger at 1) short
-  )
+// Where the last name starts.
+let behind_slash : str -> u32 :=
+  | path -> behind_last 0x2f 0 (str.len path) (str.bytes path)
 
-// The end of a name from its last dot on, as .gz of a.tar.gz. The dots that
-// a name starts with do not count, so .config has none.
-let {pub} extension : bytes -> bytes :=
-  | path -> (
-    let last := name path;
-    match find.last "." last with
-      | find.missing  -> ""
-      | find.found at -> match at with
-        | _ when at < scan.past 46 last 0 -> ""
-        | _                               -> drop at last
-  )
+// The offset behind the last point of the name that starts at an offset, or 0 if nothing
+// but points stands before it.
+let behind_point : u32 -> bytes -> u32 :=
+  | from data -> match behind_last 0x2e from (slice.len data) data with
+    | at when points_from from data + 1 < at -> at
+    | _                                      -> 0
 
-// The name without its extension.
-let {pub} stem : bytes -> bytes :=
-  | path -> (
-    let last := name path;
-    take (size last - size (extension last)) last
+// The first offset from another one on without a point.
+let points_from : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 0x2e -> points_from (at + 1) data
+      | _    -> at
   )
+  | at _ -> at
+
+// The offset behind the last place of a byte between two offsets, or 0 without one.
+let behind_last : u8 -> u32 -> u32 -> bytes -> u32 :=
+  | byte low at data when low < at ∧ at - 1 < slice.len data -> (
+    match data[at - 1] with
+      | found when found = byte -> at
+      | _                       -> behind_last byte low (at - 1) data
+  )
+  | _ _ _ _ -> 0
+
+// The offset behind the last name of a path that ends at an offset with slashes.
+let behind_name : u32 -> bytes -> u32 :=
+  | at data when 0 < at ∧ at - 1 < slice.len data -> (
+    match data[at - 1] with
+      | 0x2f -> behind_name (at - 1) data
+      | _    -> at
+  )
+  | at _ -> at
+
+// The part between two offsets, or nothing if the second one comes first.
+let part : u32 -> u32 -> str -> str :=
+  | from to path -> match str.slice from to path with
+    | ok found -> found
+    | err _    -> ""
