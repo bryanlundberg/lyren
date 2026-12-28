@@ -1,0 +1,125 @@
+// What a tool of lyr takes from the system that it runs on: a variable of its
+// environment and the path of a program such as git. No distribution has to keep its
+// programs in /usr/bin, and NixOS has only env there.
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, size)
+let env.deps.compiler.backends.native.process.(process_exit)
+let env.deps.compiler.backends.native.host_process.(host_close, host_dup, host_fork)
+let env.deps.compiler.backends.native.host_process.(host_open, host_read, host_wait)
+let env.deps.compiler.backends.native.report_process.(host_command, host_memfd)
+let env.package.native.environment.(path_end, scan_key, scan_value)
+let env.package.native.records.(append, buffer, cat, io_ensure, io_result, length)
+let env.package.native.records.(literal, read_fd, record_bytes, slice, standing_kind)
+let env.package.native.records.(write_all)
+
+// Where a system keeps its programs. Behind the two usual directories stand those of NixOS
+// and of Guix.
+let system_directories :=
+  "/usr/bin:/bin:/run/current-system/sw/bin:/run/current-system/profile/bin"
+
+// The absolute path of a program. The directories of the system come before PATH, so a
+// project that extends PATH cannot replace one of its programs. If no directory has the
+// program, starting this path fails, and nothing in the current directory runs instead.
+let {pub} system_program : bytes -> u32 :=
+  | name -> (
+    let leaf := literal name;
+    let list := buffer (literal system_directories);
+    match listed_program list 0 leaf with
+      | 0     -> inherited_program (environment_value "PATH=") leaf
+      | found -> found
+  )
+
+let inherited_program : u32 -> u32 -> u32 :=
+  | path leaf -> (
+    let found := match path with
+      | 0 -> 0
+      | _ -> listed_program (buffer path) 0 leaf;
+    match found with
+      | 0 -> append (literal "/usr/bin/") leaf
+      | _ -> found
+  )
+
+// The program in the first directory of a list that has it, or 0. A directory without a
+// slash in front would find programs of the project.
+let listed_program : bytes -> u32 -> u32 -> u32 :=
+  | list i leaf -> (
+    let end   := path_end (list, i);
+    let place := match get (list, i) with
+      | 47 -> cat (record_bytes list i end) (literal "/") leaf
+      | _  -> 0;
+    let kind := match place with
+      | 0 -> 0
+      | _ -> standing_kind place;
+    match kind with
+      | 8 -> place
+      | _ when get (list, end) = 0 -> 0
+      | _                          -> listed_program list (end + 1) leaf
+  )
+
+// The value of a variable, whose name comes with its equals sign. Only the requested
+// value enters the record store. Absent is handle 0, distinct from a present empty
+// value. Never log the environment.
+let {pub} environment_value : bytes -> u32 :=
+  | key -> (
+    let fd := host_open (0, 0, "/proc/self/environ\x00");
+    match fd with
+      | _ when fd < 2147483648 -> (
+        let h := find_key fd key (alloc 8192) 0;
+        let _ := io_result (host_close fd);
+        h
+      )
+      | _                      -> printed_value (record_bytes key 0 (size key - 1))
+  )
+
+// A Mac has no procfs. Its printenv writes one value and a line feed, or ends with 1 if
+// there is no such variable. The child must not keep descriptor 3, on which a driver
+// waits for the diagnostics of its helper.
+let printed_value : u32 -> u32 :=
+  | name -> (
+    let dst := io_result (host_memfd "value\x00");
+    let pid := io_result (host_fork  0);
+    match pid with
+      | 0 -> (
+        let _ := io_result (host_dup (dst, 1));
+        let _ := host_close 3;
+        let _ := host_command (buffer (append (literal "/usr/bin/printenv\x00") name));
+        process_exit 127
+      )
+      | _ -> (
+        let status := io_result (host_wait pid);
+        let value  := read_fd dst;
+        match status with
+          | 256 -> 0
+          | _   -> (
+            let _ := io_ensure (status = 0) "Cannot read the environment.\n";
+            slice value 0 (length value - 1)
+          )
+      )
+  )
+
+let find_key : u32 -> bytes -> bytes -> u32 -> u32 :=
+  | fd key b j -> (
+    let n := io_result (host_read (fd, 0, size b, b));
+    match n with
+      | 0 -> 0
+      | _ -> (
+        let (i, matched) := scan_key key b 0 n j;
+        match matched with
+          | _ when matched = size key ->
+            read_value fd b i n (io_result (host_memfd "value\x00"))
+          | _                         -> find_key fd key b matched
+      )
+  )
+
+let read_value : u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | fd b i n dst -> (
+    let end := scan_value b i n;
+    let _   := write_all dst b i (end - i);
+    match end with
+      | _ when end < n -> read_fd dst
+      | _ -> (
+        let count := io_result (host_read (fd, 0, size b, b));
+        let _     := io_ensure (0 < count) "Incomplete environment.\n";
+        read_value fd b 0 count dst
+      )
+  )

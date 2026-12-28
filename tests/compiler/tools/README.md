@@ -29,7 +29,7 @@ For independent builds concatenate the following in order.
 
 | Unit | Inputs |
 | --- | --- |
-| Policy checks | `lyren/build/native/tools/fields.lyr`, `lyren/build/native/tools/policy.lyr`, then this directory's `policy.lyr`. Use C0 and the native filter lowerer. The program emits one LF on success and traps on a failed assertion. It also runs on Darwin using the native Darwin lowerer. |
+| Policy checks | `lyren/build/native/environment.lyr`, `lyren/build/native/tools/fields.lyr`, `lyren/build/native/tools/policy.lyr`, then this directory's `policy.lyr`. Use C0 and the native filter lowerer. The program emits one LF on success and traps on a failed assertion. It also runs on Darwin using the native Darwin lowerer. |
 | Probe | LRP7 common prefix followed by `probe.lyr`. |
 | Runner | LRP7 common prefix, `.x/native_host.lyr`, then `fixture.lyr`, `selection.lyr`, `rejection.lyr`, `filter.lyr`, `main.lyr`. |
 

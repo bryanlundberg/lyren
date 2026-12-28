@@ -109,9 +109,16 @@ boot.
 
 ## On Linux
 
-An x86-64 system needs Bash, procfs and GNU coreutils. The [Linux guide](checks.md)
-shows how to compare the compiler with its seed and how to run the
-[corpus](../tests/README.md).
+An x86-64 system needs Bash, procfs, Git and GNU coreutils, findutils, grep, sed and awk.
+The [Linux guide](checks.md) shows how to compare the compiler with its seed and how to
+run the [corpus](../tests/README.md).
+
+Only `/bin/sh` and `/usr/bin/env` have fixed places, as on NixOS. The boot and the tests
+find every other program on `PATH`. An installed `lyr`
+[looks into the directories of the system first](../lyren/build/native/README.md#programs-of-the-system),
+so a project that extends `PATH` cannot replace one of its programs. The
+[Nix workflow](../.github/workflows/nix.yml) boots and checks the repository in an image
+that has no other program in `/bin` and `/usr/bin`.
 
 ## On Windows
 

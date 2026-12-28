@@ -20,8 +20,9 @@ x86-64, with the packaged compiler. Then it runs the program on every text
 file that Git tracks or would add, in the order of `git ls-files` and with the
 contents of the working tree. So a new file counts before `git add`. One that a
 `.gitignore` names does not count, and neither do links, submodules and binary
-files, which are those with a zero byte. The task runs
-`/usr/bin/git` without your environment, so the checkout has to belong to you.
+files, which are those with a zero byte. The task runs the
+[Git of the system](../build/native/README.md#programs-of-the-system) without your
+environment, so the checkout has to belong to you.
 If the root of the workspace is not that of a checkout, the rule gets what the
 built-in linter reads: the root's `.config.lyr`, each package's `.config.lyr`
 and every target source, in that order.

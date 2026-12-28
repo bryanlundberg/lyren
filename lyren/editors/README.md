@@ -176,7 +176,7 @@ exactly the editors above.
   renames it over the target. If a write fails after an earlier rename, the
   rows already printed list every changed file.
 - **No project access.** Setup reads `HOME`, `XDG_CONFIG_HOME` and
-  `XDG_DATA_HOME` with `/usr/bin/printenv`. It checks for editor
+  `XDG_DATA_HOME` from procfs, or on a Mac with `/usr/bin/printenv`. It checks for editor
   directories and follows links. It never reads the working directory or a
   workspace manifest. It neither starts an editor nor downloads anything.
 - **Pinned server.** Every generated server command is the absolute path of
@@ -243,7 +243,7 @@ environment and the exit status. The packagers build that program from
   a block in a user's file and [registry.lyr](registry.lyr) for an entry in an
   extension registry. [verdict.lyr](verdict.lyr) lists the answers.
 - [base.lyr](base.lyr) finds the directories from the environment,
-  [system.lyr](system.lyr) runs programs of the system,
+  [system.lyr](system.lyr) says what stands at a path,
   [disk.lyr](disk.lyr) writes and deletes files with them,
   [text.lyr](text.lyr) writes text and [stop.lyr](stop.lyr) ends a run with a
   message.

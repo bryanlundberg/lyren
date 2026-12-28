@@ -3,44 +3,7 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 let checker_hash : u32 -> (bytes, u32) :=
-  | _ -> ("/usr/bin/sha256sum\x00", 68)
-
-let inherited : bytes -> u32 :=
-  | key -> (
-    let fd := io_result (host_open (0, 0, "/proc/self/environ\x00"));
-    let h  := find_key fd key (alloc 8192) 0;
-    let _  := io_result (host_close fd);
-    h
-  )
-
-// Only the requested value enters the record store. Absent is handle 0,
-// distinct from a present empty value. Never log the environment.
-let find_key : u32 -> bytes -> bytes -> u32 -> u32 :=
-  | fd key b j -> (
-    let n := io_result (host_read (fd, 0, size b, b));
-    match n with
-      | 0 -> 0
-      | _ -> (
-        let (i, matched) := scan_key key b 0 n j;
-        match matched with
-          | _ when matched = size key ->
-            read_value fd b i n (io_result (host_memfd "value\x00"))
-          | _                         -> find_key fd key b matched
-      )
-  )
-
-let read_value : u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | fd b i n dst -> (
-    let end := scan_value b i n;
-    let _   := write_all dst b i (end - i);
-    match end with
-      | _ when end < n -> read_fd dst
-      | _ -> (
-        let count := io_result (host_read (fd, 0, size b, b));
-        let _     := io_ensure (0 < count) "Incomplete environment.\n";
-        read_value fd b 0 count dst
-      )
-  )
+  | _ -> (buffer (system_program "sha256sum"), 68)
 
 let inspect_entry : owner_rule -> u32 -> u32 :=
   | rule path -> (
@@ -56,7 +19,7 @@ let without_slash : bytes -> u32 -> u32 :=
     | _ when get (b, i - 1) = 47 -> without_slash b (i - 1)
     | _                          -> i
 
-// Metadata commands are fixed absolute paths, run with an empty envp.
+// Metadata commands are absolute paths, run with an empty envp.
 let capture : bytes -> (u32, u32) :=
   | args -> (
     let dst := io_result (host_memfd "metadata\x00");
@@ -96,51 +59,71 @@ let classify : owner_rule -> u32 -> u32 :=
     file_kind rule owner user mode empty
   )
 
-// Return one LF-terminated row per entry name.
+// Return one LF-terminated row per entry name in byte order. A name with a newline gets
+// no row, even when a part of it is a valid pin.
 let entry_names : u32 -> u32 :=
   | path -> (
-    let cmd := literal "/bin/ls\x00-1A\x00--zero\x00--\x00";
-    let (status, data) := capture (buffer (append cmd path));
-    match status with
-      | 0 -> (
-        let b    := alloc (length data);
-        let _    := read_all (data_fd 0) b 0 (size b);
-        let rows := io_result (host_memfd "names\x00");
-        let _    := inventory_rows b 0 0 one_line rows;
-        read_fd rows
-      )
-      | _ -> invalid path "Cannot list tool directory."
+    let find := separate (system_program "find") path;
+    let one  := literal "-mindepth\x001\x00-maxdepth\x001\x00!\x00-name\x00*\n*";
+    let (status, data) := capture (buffer (separate find one));
+    let _ := match status with
+      | 0 -> 0
+      | _ -> invalid path "Cannot list tool directory.";
+    let rows := io_result (host_memfd "names\x00");
+    let _    := write_names (buffer data) none_yet (length path + 1) rows;
+    read_fd rows
   )
 
-// A name with a newline gets no row.
-let listed_name := (
-  | one_line
-  | broken_line
-)
+// Before the first name, which starts at another place.
+let none_yet := 4294967295
 
-// ls --zero in the C locale sorts names by byte. Skip the entire
-// entry if it contains a newline, even when the suffix is a valid pin.
-let inventory_rows : bytes -> u32 -> u32 -> listed_name -> u32 -> u32 :=
-  | b i start name fd -> match i with
-      | _ when i = size b -> 0
-      | _ -> match get (b, i) with
-        | 10 -> inventory_rows b (i + 1) start broken_line fd
-        | 0  -> (
-          let _ := put (b, i, 10);
-          let _ := match name with
-            | broken_line -> 0
-            | one_line    -> write_all fd b start (i + 1 - start);
-          inventory_rows b (i + 1) (i + 1) one_line fd
-        )
-        | _  -> inventory_rows b (i + 1) start name fd
+// find lists the entries in the order of the directory. Take the smallest one behind the
+// last row until none is left. skip is the length of the directory in front of a name.
+let write_names : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b last skip fd -> (
+    let next := smallest_behind b last 0 none_yet;
+    match next = none_yet with
+      | true  -> 0
+      | false -> (
+        let end := line_end b next + 1;
+        let _   := write_all fd b (next + skip) (end - next - skip);
+        write_names b next skip fd
+      )
+  )
 
+let smallest_behind : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b last i best -> match get (b, i) with
+    | 0 -> best
+    | _ -> (
+      let better := match behind b last i with
+        | false -> best
+        | true  -> match true with
+          | _ when best = none_yet -> i
+          | _ when behind b i best -> i
+          | _                      -> best;
+      smallest_behind b last (line_end b i + 1) better
+    )
+
+// Whether the line at j comes behind the one at i, as every line does behind none.
+let behind : bytes -> u32 -> u32 -> bool :=
+  | b i j -> match i with
+    | _ when i = none_yet -> true
+    | _ when i = j        -> false
+    | _ -> match get (b, i) - get (b, j) with
+      | 0 -> behind b (i + 1) (j + 1)
+      | _ when get (b, i) = 10 -> true
+      | _ when get (b, j) = 10 -> false
+      | _                      -> get (b, i) < get (b, j)
+
+// readlink takes these options everywhere. It may answer for a path whose last part is
+// missing, so look that up too.
 let query_realpath : u32 -> u32 :=
   | path -> (
-    let cmd := literal "/usr/bin/readlink\x00-en\x00--\x00";
-    let (status, data) := capture (buffer (append cmd path));
+    let ask := separate (system_program "readlink") (literal "-fn");
+    let (status, data) := capture (buffer (separate ask path));
     match status with
-      | 0 -> out data
-      | _ -> invalid path "Cannot resolve tool path."
+      | 0 when 0 < standing_kind data -> out data
+      | _                             -> invalid path "Cannot resolve tool path."
   )
 
 let linker_identity : u32 -> u32 :=

@@ -193,8 +193,9 @@ format stops the search immediately. The shim calls chdir and execve
 directly. It marks the errno descriptor close-on-exec, so a real exit
 127 remains distinguishable from a failed launch.
 
-The host needs procfs, GNU `/usr/bin/readlink` and `/bin/ls --zero`.
-These fixed metadata commands run with empty environments. The process calls limit
+The host needs procfs, `sha256sum`, `readlink` and `find`, which come from the
+[directories of the system](../README.md#programs-of-the-system) and run with empty
+environments. Their options are those that GNU and BusyBox share. The process calls limit
 each packed request to 32768 bytes including helper fields and NULs.
 Large inventories must fit the S0 arena. Supervised delegation preserves
 normal exit codes, mapping signals to 128 plus the signal number. Some

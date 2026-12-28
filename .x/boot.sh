@@ -3,7 +3,7 @@
 set -euo pipefail
 units=
 if [[ $# == 0 ]]; then
-    jobs=$(getconf _NPROCESSORS_ONLN)
+    jobs=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)
 elif [[ $# == 2 && $1 == --jobs && $2 =~ ^[1-9][0-9]?$ && $2 -le 64 ]]; then
     jobs=$2
 elif [[ $# == 2 && $1 == --mac-units && -d $2 ]]; then

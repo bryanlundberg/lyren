@@ -167,6 +167,21 @@ and there each handle stays an offset in the file.
 [records.lyr](../tests/records.lyr) of the tests joins, cuts and compares records of both
 places.
 
+### Programs of the system
+
+[system.lyr](system.lyr) gives a tool of `lyr` the path of a program of the system, such
+as `system_program "git"`. No path of a distribution stands in a source, since NixOS, for
+example, has only `sh` in `/bin` and `env` in `/usr/bin`. The search goes in this order:
+
+1. `/usr/bin`, `/bin`, and the directories of the system on NixOS and Guix. They come
+   first, so a project that extends `PATH` cannot replace a program of the system.
+2. The absolute directories of `PATH`. A relative one would find programs of the project.
+3. `/usr/bin/NAME`. Nothing is there, so the start fails and the tool says so.
+
+A program gets options that GNU and BusyBox share. `environment_value "HOME="` reads one
+variable, on Linux from procfs. The package for Nix puts the directories of its own
+programs in front of the list.
+
 ### A library in front of a unit
 
 The binder checks and compiles each declaration and drops the functions that nothing

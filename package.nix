@@ -32,7 +32,10 @@ stdenvNoCC.mkDerivation {
   };
 
   strictDeps = true;
-  nativeBuildInputs = [ bash ];
+  nativeBuildInputs = [
+    bash
+    diffutils
+  ];
 
   postPatch =
     lib.optionalString isDarwin ''
@@ -43,27 +46,13 @@ stdenvNoCC.mkDerivation {
         --replace-fail '/usr/bin/shasum -a 256' sha256sum
     ''
     + lib.optionalString isLinux ''
-      # The packer and driver pass absolute paths to execve, also on NixOS.
+      # The sandbox has no /usr/bin/env.
       substituteInPlace .x/native_host.lyr lyren/std/next/host.lyr \
         --replace-fail /usr/bin/env ${coreutils}/bin/env
-      substituteInPlace .x/pack.lyr .x/reuse.lyr .x/workspace.lyr \
-        --replace-fail /bin/ln ${coreutils}/bin/ln
-      substituteInPlace .x/workspace.lyr --replace-fail /bin/cp ${coreutils}/bin/cp
-      substituteInPlace .x/reuse.lyr --replace-fail /usr/bin/cmp ${diffutils}/bin/cmp
-      substituteInPlace .x/build_steps.lyr lyren/build/native/tools/query.lyr \
-        --replace-fail /usr/bin/sha256sum ${coreutils}/bin/sha256sum
-      substituteInPlace lyren/build/native/tools/query.lyr \
-        --replace-fail /bin/ls ${coreutils}/bin/ls \
-        --replace-fail /usr/bin/readlink ${coreutils}/bin/readlink
-      substituteInPlace lyren/cli/pool.lyr --replace-fail /usr/bin/nproc ${coreutils}/bin/nproc
-      substituteInPlace lyren/editors/system.lyr \
-        --replace-fail /usr/bin/printenv ${coreutils}/bin/printenv
-      substituteInPlace lyren/build/rules.lyr --replace-fail /usr/bin/git ${gitMinimal}/bin/git
-      substituteInPlace lyren/build/budget.lyr \
-        --replace-fail /usr/bin/wc ${coreutils}/bin/wc \
-        --replace-fail /usr/bin/find ${findutils}/bin/find \
-        --replace-fail /usr/bin/xargs ${findutils}/bin/xargs \
-        --replace-fail /bin/rm ${coreutils}/bin/rm
+      # The package brings its own programs, so it works with an empty PATH.
+      substituteInPlace lyren/build/native/system.lyr \
+        --replace-fail '"/usr/bin:/bin:' \
+          '"${coreutils}/bin:${findutils}/bin:${gitMinimal}/bin:/usr/bin:/bin:'
     '';
 
   buildPhase = ''

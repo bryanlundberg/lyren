@@ -288,9 +288,9 @@ Use a checkout that you trust, since a build runs its tasks without a sandbox.
 
 | System | Before the first boot |
 | --- | --- |
-| Apple silicon or Linux x86-64 with Nix | `./x dev` opens the development shell |
+| NixOS on x86-64, or Nix on Linux x86-64 and Apple silicon | `./x dev` opens the development shell |
 | Mac with Apple silicon | `xcode-select --install` |
-| Linux on x86-64 | Bash and GNU coreutils |
+| Linux on x86-64 | Bash, Git and GNU coreutils, wherever the system keeps them |
 | Windows on x86-64 | `wsl --install`, then `./x.ps1` in place of `./x` |
 
 Build the toolchain, then run the example and compile it:
