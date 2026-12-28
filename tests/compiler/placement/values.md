@@ -656,7 +656,7 @@ generator's own. It rejects enum_cover and enum_other at the same offsets and le
 other four open programs unsupported. Its verdict and run of enum_array are enum_main's.
 
 The programs of [functions that call each other](cycles.md), of
-[results and failures](results.md), of [slices](slices.md), of
+[results and failures](results.md), of [slices](slices.md), of [output](output.md), of
 [wide integers](integers.md), of [atomic cells](atomics.md), of [writes](writes.md), of [storage](storage.md), of
 [vectors](vectors.md), of [futures and tasks](futures.md), of [pointers](pointers.md), of
 [sums that copy](variants.md), of [sums with type parameters](applied.md), of
