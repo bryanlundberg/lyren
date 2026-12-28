@@ -94,7 +94,10 @@ instead of 25 billion. `writes_input` asks which declarations write a whole inpu
 to one that does, and [fillers.lyr](fillers.lyr) finds them in rounds until one finds no
 more. A round goes over the nodes of the unit once. It went over those that the checker has
 added once for each declaration in question, which a program with
-[regular expressions](../std/next/regex.md) had no steps for.
+[regular expressions](../std/next/regex.md) had no steps for. [keepers.lyr](keepers.lyr)
+asks a question that spreads along the calls too. It goes over the nodes a fixed number of
+times, notes who hands a record to whom and then follows these notes backwards from each
+function that is out. A round for each link of a chain of 300 functions ran out of steps.
 
 ## Local names
 

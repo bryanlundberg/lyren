@@ -1,0 +1,573 @@
+// The declarations that leave the arrays of a lent record in their blocks. An input
+// mut t of such a record names cells, since its holder may put another array into a
+// field. Each access then reads its cell again, as a write to an element may change any
+// word of the machine for all that Coda can prove. A keeper only reads and writes
+// elements, computes with numbers beside them and hands the whole record on to another
+// keeper or to a ref input. So it takes the numbers of the blocks, as a ref input does,
+// and its caller reads the cells once.
+//
+// That input has the type of a shared loan, for which other code copies an element that
+// a call takes, so a write there would be lost. So each call of a keeper in the unit
+// gives it a name, and each use of the input here is one of a few forms. Any other use
+// of the input or of the function leaves the cells.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+
+// Whether the declaration around an offset is a keeper and may take a record ty.
+let leaves_blocks : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b ty at -> match true with
+    | _ when opposite (is_product ty)      -> false
+    | _ when opposite (blocks_from g ty 0) -> false
+    | _ -> (
+      let _ := find_keepers g b;
+      is_keeper g (row_of_declaration g b (nodes_at b at))
+    )
+
+// Whether each part from the index on copies or is an array of values that do.
+let blocks_from : bytes -> u32 -> u32 -> bool :=
+  | g ty index -> match index = part_count g ty with
+    | true  -> true
+    | false -> (
+      let part := part_type g ty index;
+      let held := match is_array part with
+        | true  -> array_element g part
+        | false -> part;
+      match printable held with
+        | true  -> blocks_from g ty (index + 1)
+        | false -> false
+    )
+
+let keeper_place : u32 -> u32 :=
+  | row -> generate_keeper_base + row * 4
+
+let is_keeper : bytes -> u32 -> bool :=
+  | g row -> match row with
+    | 0 -> false
+    | _ -> load_word g (keeper_place row) = 1
+
+// The first word of the table says that the rows are found. All that may be keepers by
+// their inputs start as such. Each look at the unit goes over its nodes once, and what
+// it refuses waits on a list. In the end each of these takes out those that hand their
+// record to it, so the work grows with the unit alone.
+//
+// Each row has six words of notes meanwhile:
+//
+//   0    how many mut the declaration has beside those of its inputs
+//   4    how many functions it has beside itself, as clauses that no match has
+//   8    the name that a match of the checker has for an input, and 12 that of its arms
+//   16   the last of the edges to those that hand a record to it
+//   20   the row that waits behind it
+//
+// Row 0 has the number of edges and the first row that waits. An edge is the row that
+// hands the record on and the edge before it. No call needs two.
+let find_keepers : bytes -> bytes -> u32 :=
+  | g b -> match load_word g generate_keeper_base with
+    | 0 -> (
+      let notes := alloc (note_place (declared_count g + 1) 0);
+      let root  := load_word b 52;
+      let _     := store_word g generate_keeper_base 1;
+      let _     := add_keepers g b notes (first_declaration b);
+      let own   := weigh_nodes g b notes (root - 20) 0 0;
+      let calls := weigh_behind g b notes (root + 20) 0 own;
+      let _     := settle_weights g notes (declared_count g);
+      let _     := refuse_uses g b notes syntax_node_base;
+      let _     := look_behind g b notes (root + 20) 0;
+      let edges := alloc (calls * 8 + 8);
+      let _     := look_inside g b notes edges (first_declaration b);
+      spread_refusals g notes edges
+    )
+    | _ -> 0
+
+let note_place : u32 -> u32 -> u32 :=
+  | row word -> row * 24 + word
+
+let note_of : bytes -> u32 -> u32 -> u32 :=
+  | notes row word -> load_word notes (note_place row word)
+
+let set_note : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | notes row word value -> store_word notes (note_place row word) value
+
+let add_note : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | notes row word more -> set_note notes row word (note_of notes row word + more)
+
+let refuse_keeper : bytes -> bytes -> u32 -> u32 :=
+  | g notes row -> match is_keeper g row with
+    | false -> 0
+    | true  -> (
+      let _ := store_word g (keeper_place row) 0;
+      let _ := set_note notes row 20 (note_of notes 0 20);
+      set_note notes 0 20 row
+    )
+
+let spread_refusals : bytes -> bytes -> bytes -> u32 :=
+  | g notes edges -> match note_of notes 0 20 with
+    | 0   -> 0
+    | row -> (
+      let _ := set_note notes 0 20 (note_of notes row 20);
+      let _ := refuse_edges g notes edges (note_of notes row 16);
+      spread_refusals g notes edges
+    )
+
+let refuse_edges : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | g notes edges edge -> match edge with
+    | 0 -> 0
+    | _ -> (
+      let _ := refuse_keeper g notes (load_word edges (edge * 8));
+      refuse_edges g notes edges (load_word edges (edge * 8 + 4))
+    )
+
+// One edge is enough for all calls of a function in another one, which stand together.
+let add_edge : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | notes edges from to -> (
+    let before := note_of notes to 16;
+    match load_word edges (before * 8) = from with
+      | true  -> 0
+      | false -> (
+        let edge := note_of notes 0 0 + 1;
+        let _    := set_note notes 0 0 edge;
+        let _    := store_word edges (edge * 8) from;
+        let _    := store_word edges (edge * 8 + 4) before;
+        set_note notes to 16 edge
+      )
+  )
+
+let add_keepers : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | g b notes node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let row  := row_of_declaration g b node;
+      let lent := match row with
+        | 0 -> 0
+        | _ -> lent_inputs b (keeper_input b node) 0;
+      let _ := match lent with
+        | 0 -> 0
+        | _ -> (
+          let _ := store_word g (keeper_place row) 1;
+          let _ := set_note notes row 0 (0 - lent);
+          set_note notes row 4 (0 - 1)
+        );
+      add_keepers g b notes (next_sibling b node)
+    )
+
+// Each mut in a keeper belongs to an input with a name or to let x := mut e;. So none
+// stands in the type of a function, in a result or before a part of the record.
+let settle_weights : bytes -> bytes -> u32 -> u32 :=
+  | g notes row -> match row with
+    | 0 -> 0
+    | _ -> (
+      let _ := match note_of notes row 0 with
+        | 0 when note_of notes row 4 = 0 -> 0
+        | _                              -> refuse_keeper g notes row;
+      settle_weights g notes (row - 1)
+    )
+
+// Go over the nodes of the parser from the last one to the first, since it puts those of
+// a declaration in front of it. Return the number of calls.
+let weigh_nodes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b notes node row calls -> match true with
+    | _ when node < syntax_node_base -> calls
+    | _ when node_kind b node = tree_declaration ->
+      weigh_nodes g b notes (node - 20) (row_of_declaration g b node) calls
+    | _ -> (
+      let more := weigh_node g b notes row node;
+      weigh_nodes g b notes (node - 20) row (calls + more)
+    )
+
+// The same for what the checker has added behind the root, from the first one on.
+let weigh_behind : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b notes node before calls -> match node < load_word b 20 with
+    | false -> calls
+    | true  -> (
+      let around := added_around b node before;
+      let more   := weigh_node g b notes (row_of_declaration g b around) node;
+      weigh_behind g b notes (node + 20) around (calls + more)
+    )
+
+// The declaration around an added node. Most of these come in the order of the
+// declarations, so the search goes on at that of the node before.
+let added_around : bytes -> u32 -> u32 -> u32 :=
+  | b node before -> (
+    let at    := node_start b node;
+    let first := match before with
+      | 0 -> first_declaration b
+      | _ when at < node_start b before -> first_declaration b
+      | _                               -> before;
+    declaration_around b at first
+  )
+
+// Weigh a node of the declaration in a row. Return 1 for a call.
+let weigh_node : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b notes row node -> (
+    let _ := match is_keeper g row with
+      | true  -> weigh_kind g b notes row node
+      | false -> 0;
+    match node_kind b node = tree_apply with
+      | true  -> 1
+      | false -> 0
+  )
+
+let weigh_kind : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b notes row node -> match node_kind b node with
+    | 1  -> match prelude_code b node with
+      | 10 -> add_note notes row 0 1
+      | 20 -> refuse_keeper g notes row
+      | _  -> 0
+    | 12 -> add_note notes row 4 1
+    | 17 -> (
+      let _ := add_note notes row 4 (0 - 1);
+      match load_word b 52 < node with
+        | true  -> note_subject b notes row node
+        | false -> 0
+    )
+    | 22 -> match makes_place b node with
+      | true  -> add_note notes row 0 (0 - 1)
+      | false -> 0
+    | 28 -> refuse_keeper g notes row
+    | _  -> 0
+
+// Where guards alone choose among several clauses, the checker matches the first input,
+// whose own name no source spells. Then each arm names the record.
+let note_subject : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b notes row node -> (
+    let subject := first_child b node;
+    let name    := unwrapped b subject;
+    match node_kind b name = tree_name with
+      | false -> 0
+      | true  -> (
+        let _    := set_note notes row 8 name;
+        let arms := first_child b (next_sibling b subject);
+        set_note notes row 12 (arms_name b arms 0)
+      )
+  )
+
+// The one name that all arms give what they match, or zero. An arm may leave it out.
+let arms_name : bytes -> u32 -> u32 -> u32 :=
+  | b arm found -> match arm with
+    | 0 -> found
+    | _ -> (
+      let pattern := child_of b (first_child b arm);
+      let next    := next_sibling b arm;
+      match true with
+        | _ when opposite (node_kind b pattern = tree_name) -> 0
+        | _ when 0 < next_sibling b pattern                 -> 0
+        | _ when wildcard_name b pattern -> arms_name b next found
+        | _ when found = 0               -> arms_name b next pattern
+        | _ when same_spelling b found pattern -> arms_name b next found
+        | _                                    -> 0
+    )
+
+// The name that a declaration has for the record of an input, or zero.
+let record_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b notes row pattern -> (
+    let name    := input_name b pattern;
+    let subject := note_of notes row 8;
+    match true with
+      | _ when name < load_word b 52 -> name
+      | _ when subject = 0           -> 0
+      | _ when same_spelling b subject name -> note_of notes row 12
+      | _                                   -> 0
+  )
+
+// An added node says itself what it holds. None may hold the record or a path into it but
+// the patterns of the clause that the checker makes of several.
+let look_behind : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b notes node before -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let around := added_around b node before;
+      let row    := row_of_declaration g b around;
+      let held   := match true with
+        | _ when opposite (is_keeper g row)       -> false
+        | _ when node_kind b node = tree_patterns -> false
+        | _ -> holds_record_of g b notes row node (keeper_input b around);
+      let _ := match held with
+        | true  -> refuse_keeper g notes row
+        | false -> 0;
+      look_behind g b notes (node + 20) around
+    )
+
+let holds_record_of : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b notes row node pattern -> (
+    let name := match lends_record g b pattern with
+      | true  -> record_name b notes row pattern
+      | false -> 0;
+    match true with
+      | _ when pattern = 0 -> false
+      | _ when name = 0    ->
+        holds_record_of g b notes row node (next_sibling b pattern)
+      | _ when holds_path b name (first_child b node) -> true
+      | _ -> holds_record_of g b notes row node (next_sibling b pattern)
+  )
+
+let look_inside : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | g b notes edges node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let row  := row_of_declaration g b node;
+      let kept := match is_keeper g row with
+        | true  -> inputs_stay g b (notes, edges, row) node (keeper_input b node)
+        | false -> true;
+      let _ := match kept with
+        | true  -> 0
+        | false -> refuse_keeper g notes row;
+      look_inside g b notes edges (next_sibling b node)
+    )
+
+let keeper_input : bytes -> u32 -> u32 :=
+  | b declaration -> sole_inputs b (last_sibling b (first_child b declaration))
+
+// The first input of a function that is one clause, or zero.
+let sole_inputs : bytes -> u32 -> u32 :=
+  | b value -> match true with
+    | _ when opposite (node_kind b value = tree_clauses) -> 0
+    | _ when 0 < next_sibling b (first_child b value)    -> 0
+    | _ -> child_of b (first_child b (first_child b value))
+
+let lent_inputs : bytes -> u32 -> u32 -> u32 :=
+  | b pattern count -> match true with
+    | _ when pattern = 0 -> count
+    | _ when opposite (lends_input b pattern) ->
+      lent_inputs b (next_sibling b pattern) count
+    | _ when input_name b pattern = 0 -> 0
+    | _ -> lent_inputs b (next_sibling b pattern) (count + 1)
+
+let lends_input : bytes -> u32 -> bool :=
+  | b pattern -> match input_written b pattern with
+    | 0       -> false
+    | written -> written_mut b written
+
+// Whether that input may lend a record. A number, an array or a vector has the same
+// loan in every function. A unit may give such a word another meaning.
+let lends_record : bytes -> bytes -> u32 -> bool :=
+  | g b pattern -> match lends_input b pattern with
+    | false -> false
+    | true  -> (
+      let head  := first_child b (unwrapped b (input_written b pattern));
+      let inner := unwrapped b (lent_node b head (next_sibling b head));
+      let named := written_head b inner;
+      match prelude_code b named with
+        | 0 -> true
+        | _ -> 0 < find_declared g b named
+    )
+
+let written_head : bytes -> u32 -> u32 :=
+  | b written -> match node_kind b written = tree_apply with
+    | true  -> first_child b written
+    | false -> written
+
+// Whether the declaration uses each record lent to it from pattern on as a keeper does.
+let inputs_stay : bytes -> bytes -> (bytes, bytes, u32) -> u32 -> u32 -> bool :=
+  | g b (notes, edges, row) declaration pattern -> (
+    let lent := lends_record g b pattern;
+    let name := match lent with
+      | true  -> record_name b notes row pattern
+      | false -> 0;
+    let next := next_sibling b pattern;
+    match true with
+      | _ when pattern = 0   -> true
+      | _ when opposite lent -> inputs_stay g b (notes, edges, row) declaration next
+      | _ when name = 0      -> false
+      | _ when uses_stay g b (notes, edges, row) name (declaration - 20) ->
+        inputs_stay g b (notes, edges, row) declaration next
+      | _                                                                -> false
+  )
+
+let uses_stay : bytes -> bytes -> (bytes, bytes, u32) -> u32 -> u32 -> bool :=
+  | g b (notes, edges, row) name node -> match true with
+    | _ when node < syntax_node_base             -> true
+    | _ when node_kind b node = tree_declaration -> true
+    | _ when opposite (node_kind b node = tree_name) ->
+      uses_stay g b (notes, edges, row) name (node - 20)
+    | _ when node = name -> uses_stay g b (notes, edges, row) name (node - 20)
+    | _ when opposite (same_spelling b node name) ->
+      uses_stay g b (notes, edges, row) name (node - 20)
+    | _ when use_stays g b (notes, edges, row) node (holder_of b node) ->
+      uses_stay g b (notes, edges, row) name (node - 20)
+    | _                                                                -> false
+
+let holds_path : bytes -> u32 -> u32 -> bool :=
+  | b name node -> match true with
+    | _ when node = 0 -> false
+    | _ when opposite (node_kind b (rooted b node) = tree_name) ->
+      holds_path b name (next_sibling b node)
+    | _ when same_spelling b (rooted b node) name -> true
+    | _ -> holds_path b name (next_sibling b node)
+
+// The node that holds a node of the parser, without parentheses, or zero. A node behind
+// so many others counts as held by nothing, which leaves the cells.
+let holder_of : bytes -> u32 -> u32 :=
+  | b node -> holder_from b node (node + 20) 1024
+
+let holder_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node next left -> match true with
+    | _ when left = 0 -> 0
+    | _ when opposite (next < load_word b 52) -> 0
+    | _ when node_start b node < node_start b next ->
+      holder_from b node (next + 20) (left - 1)
+    | _ when node_end b next < node_end b node     ->
+      holder_from b node (next + 20) (left - 1)
+    | _ when opposite (unwrapped b next = next)    ->
+      holder_from b node (next + 20) (left - 1)
+    | _                                            -> next
+
+// Whether an input stays where outside has it: before a field, in the pattern of an arm
+// that names it anew, and as an argument.
+let use_stays : bytes -> bytes -> (bytes, bytes, u32) -> u32 -> u32 -> bool :=
+  | g b (notes, edges, row) node outside -> match node_kind b outside with
+    | _ when outside = 0 -> false
+    | 26 -> match unwrapped b (first_child b outside) = node with
+      | true  -> field_stays g b outside (holder_of b outside)
+      | false -> true
+    | 14 -> true
+    | 7  -> hands_record g b (notes, edges, row) node outside
+    | _  -> false
+
+// A field may be the array of an index or a number that an operator takes.
+let field_stays : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b field outside -> match node_kind b outside with
+    | _ when outside = 0 -> false
+    | 6  -> computes b outside
+    | 30 -> match true with
+      | _ when opposite (unwrapped b (first_child b outside) = field) -> false
+      | _ when opposite (selects_one b outside) -> false
+      | _ -> element_stays g b outside (holder_of b outside)
+    | _  -> false
+
+// The operators * + - / < and >.
+let computes : bytes -> u32 -> bool :=
+  | b infix -> match node_detail b infix with
+    | 42 -> true
+    | 43 -> true
+    | 45 -> true
+    | 47 -> true
+    | 60 -> true
+    | 62 -> true
+    | _  -> false
+
+// The token of the operator .. in a tree.
+let operator_range := 23
+
+let selects_one : bytes -> u32 -> bool :=
+  | b node -> (
+    let index := child_of b (next_sibling b (first_child b node));
+    match true with
+      | _ when index = 0 -> false
+      | _ when node_with b index tree_infix operator_range -> false
+      | _                                                  -> next_sibling b index = 0
+  )
+
+// An element is written or read there, unless something takes its place.
+let element_stays : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b element outside -> match node_kind b outside with
+    | _ when outside = 0 -> false
+    | 6  -> computes b outside
+    | 7  -> reads_number g b element outside
+    | 9  -> true
+    | 10 -> true
+    | 13 -> true
+    | 17 -> true
+    | 22 -> true
+    | 25 -> true
+    | _  -> false
+
+// Whether a call takes an element as a number: a conversion, or an input that has the
+// type of a number. A unit may give the word of a conversion another meaning.
+let reads_number : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b argument call -> (
+    let head    := first_child b call;
+    let written := match called_plainly g b head with
+      | 0   -> head
+      | row -> input_asked g b row (first_argument b call) argument;
+    match written with
+      | 0 -> false
+      | _ -> 0 < number_word b (unwrapped b written)
+  )
+
+// Whether a call hands the record on to a ref input or to a mut input of a keeper.
+let hands_record : bytes -> bytes -> (bytes, bytes, u32) -> u32 -> u32 -> bool :=
+  | g b (notes, edges, from) argument call -> (
+    let row     := called_plainly g b (first_child b call);
+    let written := match row with
+      | 0 -> 0
+      | _ -> input_asked g b row (first_argument b call) argument;
+    match true with
+      | _ when written = 0 -> false
+      | _ when prelude_code b (child_of b (unwrapped b written)) = word_ref -> true
+      | _ when opposite (written_mut b written) -> false
+      | _ when is_keeper g row -> (
+        let _ := add_edge notes edges from row;
+        true
+      )
+      | _                      -> false
+  )
+
+let first_argument : bytes -> u32 -> u32 :=
+  | b call -> next_sibling b (first_child b call)
+
+// The row of the function that a name alone calls, or zero.
+let called_plainly : bytes -> bytes -> u32 -> u32 :=
+  | g b head -> match node_kind b head = tree_name with
+    | true  -> find_declared g b head
+    | false -> 0
+
+// The type that a function of one clause writes for the input which takes an argument,
+// or zero, also if the call lacks one.
+let input_asked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b row first argument -> (
+    let pattern := declared_inputs g b row;
+    match lacks_argument b pattern first with
+      | true  -> 0
+      | false -> type_at b pattern first argument
+  )
+
+let declared_inputs : bytes -> bytes -> u32 -> u32 :=
+  | g b row -> sole_inputs b (declared_value g (row - 1))
+
+let type_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pattern given argument -> match true with
+    | _ when pattern = 0 -> 0
+    | _ when given = 0   -> 0
+    | _ when unwrapped b given = argument -> input_written b pattern
+    | _ -> type_at b (next_sibling b pattern) (next_sibling b given) argument
+
+// Take the keepers out that the unit names as a value, calls with too few arguments or
+// gives something else than a name for the record. The words of an element lie in the
+// block of another array.
+let refuse_uses : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | g b notes node -> match true with
+    | _ when opposite (node < load_word b 20) -> 0
+    | _ -> (
+      let row := match node_kind b node with
+        | 1 -> find_declared g b node
+        | 7 -> called_plainly g b (first_child b node)
+        | _ -> 0;
+      let lost := match true with
+        | _ when opposite (is_keeper g row)       -> false
+        | _ when node_kind b node = tree_apply    -> opposite (gives_names g b row node)
+        | _ when declared_name g (row - 1) = node -> false
+        | _                                       -> opposite (heads_call b node);
+      let _ := match lost with
+        | true  -> refuse_keeper g notes row
+        | false -> 0;
+      refuse_uses g b notes (node + 20)
+    )
+
+let gives_names : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b row call -> (
+    let pattern := declared_inputs g b row;
+    let first   := first_argument b call;
+    match lacks_argument b pattern first with
+      | true  -> false
+      | false -> names_lent g b pattern first
+  )
+
+let names_lent : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b pattern argument -> match true with
+    | _ when pattern = 0  -> true
+    | _ when argument = 0 -> true
+    | _ when opposite (lends_record g b pattern) ->
+      names_lent g b (next_sibling b pattern) (next_sibling b argument)
+    | _ when node_kind b (unwrapped b argument) = tree_name ->
+      names_lent g b (next_sibling b pattern) (next_sibling b argument)
+    | _                                                     -> false

@@ -197,6 +197,9 @@ gives the same values and the same failure, and 2 for exchanged_field.
 | assigned_sum | A list in a slot is replaced twice. | Three times `heap-N`, then `value 2` |
 | filled_applied | A function calls `put 5`, which lacks the input that it writes, while another function of the unit writes a whole input. | `value (8, 12, 1)` |
 | filled_given | A name and a function that lacks an argument go to a function that writes no input, while another one writes a whole input. | `value (3, 23, 0)` |
+| kept_blocks | Functions with guards, loops, a ref call and two records write the elements of arrays in lent records. The caller exchanges and writes the arrays between the calls. | `value (11349, 8702, 6841, 232969, 118670)` |
+| kept_cells | Functions that write or exchange such an array, copy it, write a number beside it, keep the record in a clause, stand as a value or take an element. | `value (1077, (77, 2), (100, 5, 300), (11, 61), 82, 1, [46, 63, 11], [110, 5, 173])` |
+| kept_names | The record is named `cell` and a function that writes an element `u8`, as words of the prelude are. | `value (99, 5, 7, 55, 55, 9, 3)` |
 | refilled_box | `b := grow b` twice. | Each box once, then `value 3` |
 | refilled_arms | One arm takes the box, one fills the place again, and one leaves it alone. A write follows. | `heap-6` last each time, then `value (16, 26, 96)` |
 | refilled_refused | An arena refuses the box for an empty place. | `r-1` before `r!4`, then `r-3` and `fail oom` |

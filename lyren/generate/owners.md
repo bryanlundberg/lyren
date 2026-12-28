@@ -169,6 +169,30 @@ let main :=
   `passes_loan` in [conversions.lyr](conversions.lyr). So a write of `j` drops the box of
   the caller, also where an arm chose the loan or a clause does the write.
 
+## Arrays in lent records
+
+An input `mut t` of a record with arrays is the numbers of its records, since the callee
+may put another array into a field. To read `p.xs[i]` then reads the record first, and
+Coda reads it again after each write to an element, because nothing proves that the write
+leaves the table of the cells alone. In a loop that is a load, a shift, a sum and a check
+for each access.
+
+A function that only reads and writes elements cannot tell the difference, so it takes the
+numbers of the blocks as a `ref` input does, and its caller reads the records once. It may
+also compute with a number beside the arrays and hand the whole record to a `ref` input or
+to another such function. [keepers.lyr](keepers.lyr) finds these declarations for all
+callers at once. All other ones keep the records: one that writes a field, passes one on or
+gives it a name, one with a clause, a handler or a future inside, one that the unit names
+as a value, and one that some call gives an element, whose arrays lie in the block around
+it. The arrays must hold values that copy, and what lies beside them must copy too.
+
+The caller reads the records at the argument, before the later arguments run. No valid
+program sees that. The record is lent from there on, and only reads of it may come
+before the call, see [exclusive arguments](../.x/spec/21-resources.md#exclusive-arguments-and-explicit-mut).
+A later argument that writes a field through a `ptr_mut` breaks the obligation that
+`with unsafe` takes, see the [raw access model](../.x/spec/18-interfaces.md#raw-access-model),
+and the evaluator ends that run as invalid.
+
 ## What it reaches
 
 Each word has its own [region](README.md). Of two boxes from different arenas in one
