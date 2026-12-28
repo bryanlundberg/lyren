@@ -50,7 +50,7 @@ need a register that the function has to save. At most four literals of a functi
 
 A literal that a loop uses would still be made in every turn. So [early.lyr](early.lyr) first
 takes the outermost loops without a call. It moves a literal of each number to the end of the
-block that leads to the loop, see [upward.lyr](upward.lyr), and all uses in the loop read it. A
+block that leads to the loop, see [upward.lyr](../../machine/upward.lyr), and all uses in the loop read it. A
 loop gets up to four registers for words and eight for literals of floats, first for the numbers
 of its deepest loops and then for those whose uses take the most instructions. A loop with a
 call, the innermost ones first, can keep words in registers that the function has to save. So a
@@ -650,7 +650,6 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [alike.lyr](alike.lyr) | Literals that are made once for several uses |
 | [behind.lyr](behind.lyr) | Literals of 64 bits that stand behind their function |
 | [early.lyr](early.lyr) | Literals of loops that are made in front of them |
-| [upward.lyr](upward.lyr) | The move of literals to blocks above them |
 | [lower.lyr](lower.lyr) | The names of the [shared lowerer](../../machine/README.md#registers-only) |
 | [streams.lyr](streams.lyr) | The buffers for input and output |
 | [ranges.lyr](ranges.lyr) | The routines that copy and fill a range of the memory |

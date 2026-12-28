@@ -564,6 +564,7 @@ of the program. The last two also import its
 | [widths.lyr](widths.lyr) | How many bytes an access takes |
 | [within.lyr](within.lyr) | Which [accesses are inside](#accesses-that-are-inside) by what stands before them |
 | [tests.lyr](tests.lyr) | Moves a comparison up to the switch that reads it, past the literals in between |
+| [upward.lyr](upward.lyr) | Moves literals of loops to blocks above them |
 | [actions.lyr](actions.lyr) | Memory, streams, checks and charges of a program |
 | [ranges.lyr](ranges.lyr) | The [routines](#ranges-of-the-memory) for `copy` and `fill` of riscv64, loongarch64 and ppc64le |
 | [lower.lyr](lower.lyr) | One function: its blocks, calls and edges |

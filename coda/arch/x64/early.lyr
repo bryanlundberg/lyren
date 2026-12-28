@@ -1,0 +1,554 @@
+// Keep non-zero float literals of call-free loops in xmm registers.
+//
+// Wire v2 puts each literal right in front of its use, so `flt` and `fle` comparing
+// against a literal on the right must reload it from behind the function into a scratch
+// register before `ucomisd` on every turn. A call-free loop can keep up to `most_floats`
+// such literals in xmm registers by moving them to the block in front of the loop via
+// `upward.lyr`.
+//
+// If register pressure is high and a kept literal ends up in a frame slot instead of an
+// xmm register, `compute.lyr` stores it once before the loop and `wides.lyr` still reads
+// it from behind the function inside the loop.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.marks
+
+let env.package.machine.constants
+
+let env.package.machine.tables
+
+let env.package.machine.upward
+
+let most_blocks   := 1024
+
+let most_steps    := 65536
+
+let most_backs    := 256
+
+let most_ways     := 4096
+
+let most_literals := 32
+
+let most_floats   := 4
+
+let most_entries  := 4096
+
+// Scratch tables in `tables.lists` before `upward.lyr` (which begins at +40956) and
+// before `distances.lyr` / `needs.lyr` reuse the same room.
+let marked : u32 -> u32 :=
+  | n -> tables.lists + 4 * n
+
+let depth : u32 -> u32 :=
+  | n -> tables.lists + 4 * n + 2
+
+let back : u32 -> u32 :=
+  | i -> tables.lists + 4096 + 4 * i
+
+let back_count := tables.lists + 5120
+
+// Each candidate float literal has: value + 1, kind (1 or 2), deepest loop depth, and
+// accumulated priority weight (0 once chosen).
+let row : u32 -> u32 :=
+  | k -> tables.lists + 5124 + 8 * k
+
+let row_count := tables.lists + 5380
+
+let headed : u32 -> u32 :=
+  | n -> tables.lists + 5448 + 2 * n
+
+let into : u32 -> u32 :=
+  | n -> tables.lists + 7496 + 2 * n
+
+let waiting : u32 -> u32 :=
+  | i -> tables.lists + 9544 + 2 * i
+
+let way_count := tables.lists + 11592
+
+let way_in : u32 -> u32 :=
+  | e -> tables.lists + 11596 + 4 * e
+
+let settled : u32 -> u32 :=
+  | n -> tables.lists + 28000 + 2 * n
+
+let calling : u32 -> u32 :=
+  | n -> tables.lists + 30048 + 2 * n
+
+let entries := tables.lists + 32096
+
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b at reached -> (
+    let _     := constants.keep_none b;
+    let total := code.blocks b at |> cells.load b;
+    match total < most_blocks + 1 with
+      | false -> 0
+      | true  -> look b total reached
+  )
+
+let look : bytes -> u32 -> u32 -> u32 :=
+  | b total reached -> (
+    let _ := cells.clear b (marked  0) (marked  total);
+    let _ := cells.clear b (headed  0) (headed  total);
+    let _ := cells.clear b (into    0) (into    total);
+    let _ := cells.clear b (settled 0) (settled total);
+    let _ := cells.clear b (calling 0) (calling total);
+    let _ := cells.store b back_count 0;
+    let _ := cells.store b way_count  1;
+    let _ := cells.store b entries    0;
+    let _ := find_ways b reached 0;
+    match cells.load b back_count with
+      | 0 -> 0
+      | _ when cells.load b way_count = most_ways -> 0
+      | _ -> match heads b reached 0 most_steps with
+        | 0 -> 0
+        | _ -> (
+          let _    := upward.begin b;
+          let _    := cells.load b places.value_count |> constants.forget b;
+          let _    := define b reached 0;
+          let leaf := is_leaf b reached 0;
+          let _    := loops b reached leaf 0 most_steps;
+          let _    := upward.finish b total;
+          hand_over b 0
+        )
+  )
+
+let hand_over : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | _ when i = upward.total b -> 0
+    | _ -> (
+      let _ := upward.number b i |> constants.keep b;
+      hand_over b (i + 1)
+    )
+
+let is_leaf : bytes -> u32 -> u32 -> bool :=
+  | b reached k -> match k with
+    | _ when k = reached -> true
+    | _ -> match flow.nth b reached k |> has_call b with
+      | 2 -> false
+      | _ -> is_leaf b reached (k + 1)
+
+let has_call : bytes -> u32 -> u32 :=
+  | b n -> match cells.load b (calling n) with
+    | 0    -> (
+      let from := flow.start b n |> code.after_list b;
+      let says := 1 + calls_in b from (flow.ending b n);
+      let _    := cells.store b (calling n) says;
+      says
+    )
+    | says -> says
+
+let calls_in : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> match code.operation b at |> words.leaves with
+      | true  -> 1
+      | false -> calls_in b (code.after b at) stop
+
+let find_ways : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let (way, left) := flow.ending b n |> code.first_edge b;
+      let _ := ways_of b n way left;
+      find_ways b reached (k + 1)
+    )
+
+let ways_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let to := cells.load b way;
+      let _  := note_way b n to;
+      let _  := match flow.dominates b to n with
+        | true  -> note_back b n to
+        | false -> 0;
+      let (following, rest) := code.next_edge b way left;
+      ways_of b n following rest
+    )
+
+let note_way : bytes -> u32 -> u32 -> u32 :=
+  | b from to -> (
+    let e := cells.load b way_count;
+    match e with
+      | _ when e = most_ways -> 0
+      | _ -> (
+        let _ := cells.store b (way_in e) from;
+        let _ := cells.load b (into to) |> cells.store b (way_in e + 2);
+        let _ := cells.store b (into to) e;
+        cells.store b way_count (e + 1)
+      )
+  )
+
+let note_back : bytes -> u32 -> u32 -> u32 :=
+  | b from to -> (
+    let count := cells.load b back_count;
+    match count < most_backs with
+      | false -> 0
+      | true  -> (
+        let _ := cells.store b (back count) to;
+        let _ := cells.store b (back count + 2) from;
+        let _ := cells.store b (headed to) 1;
+        cells.store b back_count (count + 1)
+      )
+  )
+
+let heads : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k left -> match k with
+    | _ when k = reached -> left
+    | _ when left = 0    -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let next := match cells.load b (headed n) with
+        | 0 -> left
+        | _ -> (
+          let _ := deeper b n;
+          gather b n 0 left
+        );
+      heads b reached (k + 1) next
+    )
+
+let deeper : bytes -> u32 -> u32 :=
+  | b n -> cells.load b (depth n) + 1 |> cells.store b (depth n)
+
+let gather : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b head again left -> (
+    let stamp := head + 1 + again;
+    let kept  := latches b head stamp 0 0;
+    follow_ways b head stamp kept left
+  )
+
+let latches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head stamp i kept -> match i with
+    | _ when i = cells.load b back_count -> kept
+    | _ -> match cells.load b (back i) = head with
+      | false -> latches b head stamp (i + 1) kept
+      | true  -> (
+        let more := cells.load b (back i + 2) |> join b head stamp kept;
+        latches b head stamp (i + 1) more
+      )
+
+let join : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head stamp kept n -> match n = head with
+    | true  -> kept
+    | false -> match cells.load b (marked n) = stamp with
+      | true  -> kept
+      | false -> (
+        let _ := cells.store b (marked n) stamp;
+        let _ := match most_blocks < stamp with
+          | true  -> 0
+          | false -> deeper b n;
+        let _ := cells.store b (waiting kept) n;
+        kept + 1
+      )
+
+let follow_ways : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head stamp kept left -> match kept with
+    | 0 -> left
+    | _ -> (
+      let n := cells.load b (waiting (kept - 1));
+      let e := cells.load b (into n);
+      follow_from b head stamp e (kept - 1) left
+    )
+
+let follow_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head stamp e kept left -> match e with
+    | 0               -> follow_ways b head stamp kept left
+    | _ when left = 0 -> 0
+    | _ -> (
+      let more := cells.load b (way_in e) |> join b head stamp kept;
+      let next := cells.load b (way_in e + 2);
+      follow_from b head stamp next more (left - 1)
+    )
+
+let define : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start b n;
+      let v    := flow.first_value b n + cells.load b list;
+      let _    := define_from b (code.after_list b list) (flow.ending b n) v;
+      define b reached (k + 1)
+    )
+
+let define_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := match code.operation b at with
+        | 0 -> constants.define b v at
+        | _ -> 0;
+      define_from b (code.after b at) stop (v + code.defined b at)
+    )
+
+let loops : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b reached leaf k left -> match k with
+    | _ when k = reached -> 0
+    | _ -> look_at b reached leaf k left |> loops b reached leaf (k + 1)
+
+let look_at : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b reached leaf k left -> (
+    let n := flow.nth b reached k;
+    match cells.load b (headed n) with
+      | 0 -> left
+      | _ when 0 < cells.load b (settled n) -> left
+      | _ -> (
+        let _     := cells.store b (marked n) (n + 1 + most_blocks);
+        let rest  := gather b n most_blocks left;
+        let below := flow.weight b n;
+        match rest < below + 1 with
+          | true  -> 0
+          | false -> (
+            let _ := loop b reached leaf n k (k + below);
+            rest - below
+          )
+      )
+  )
+
+let is_in : bytes -> u32 -> u32 -> bool :=
+  | b head n -> cells.load b (marked n) = head + 1 + most_blocks
+
+let loop : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b reached leaf head k stop -> match is_quiet b reached leaf head k stop with
+    | false -> 0
+    | true  -> match cells.load b (into head) |> door b head 0 with
+      | 0 -> match leaf with
+        | false -> 0
+        | true  -> (
+          let to := flow.parent b head;
+          settle_if_after b reached head to k stop (flow.weight b to)
+        )
+      | n -> settle_if_after b reached head (n - 1) k stop (stop - k)
+
+let settle_if_after : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached head to k stop span -> match all_after b reached head to k stop with
+    | false -> 0
+    | true  -> settle b reached head to k stop span
+
+// Every block of the loop must stand after the door in block order so that redirected
+// uses still have a higher first value than the moved literal.
+let all_after : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached head to k stop -> match k with
+    | _ when k = stop -> true
+    | _ -> (
+      let n := flow.nth b reached k;
+      match is_in b head n with
+        | false -> all_after b reached head to (k + 1) stop
+        | true  -> match flow.ending b to < flow.start b n with
+          | false -> false
+          | true  -> all_after b reached head to (k + 1) stop
+    )
+
+let door : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b head found e -> match e with
+    | 0 -> found
+    | _ -> (
+      let n    := cells.load b (way_in e);
+      let next := cells.load b (way_in e + 2);
+      match is_in b head n with
+        | true  -> door b head found next
+        | false -> match found with
+          | 0 -> door b head (n + 1) next
+          | _ when found = n + 1 -> door b head found next
+          | _                    -> 0
+    )
+
+let is_quiet : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> bool :=
+  | b reached leaf head k stop -> match k with
+    | _ when k = stop -> true
+    | _ when leaf     -> true
+    | _ -> (
+      let n := flow.nth b reached k;
+      match is_in b head n with
+        | false -> is_quiet b reached leaf head (k + 1) stop
+        | true  -> match has_call b n with
+          | 2 -> false
+          | _ -> is_quiet b reached leaf head (k + 1) stop
+    )
+
+let settle : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached head to k stop span -> (
+    let _     := cells.store b row_count 0;
+    let _     := each_block b reached head to false k stop;
+    let taken := cells.load b entries;
+    let room  := (most_entries - taken) / span;
+    let more  := take b to (least most_floats room);
+    let _     := cells.store b entries (taken + more * span);
+    each_block b reached head to true k stop
+  )
+
+let least : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> x
+    | false -> y
+
+let each_block : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b reached head to ends k stop -> match k with
+    | _ when k = stop -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let _ := match is_in b head n with
+        | false -> 0
+        | true  -> match cells.load b (settled n) with
+          | 0 -> own_block b head to ends n
+          | m when m = head + 1 -> own_block b head to ends n
+          | _                   -> 0;
+      each_block b reached head to ends (k + 1) stop
+    )
+
+let own_block : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b head to ends n -> (
+    let _    := cells.store b (settled n) (head + 1);
+    let from := flow.start b n |> code.after_list b;
+    body b head to n ends from (flow.ending b n)
+  )
+
+let body : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b head to n ends at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := match code.form b at with
+        | words.on_floats -> on_float b head to n ends at
+        | _               -> 0;
+      body b head to n ends (code.after b at) stop
+    )
+
+// Only consider operands that x86-64 cannot fold as a memory operand (the right
+// operand of `flt` and `fle`, which `floats.lyr` must load into a register before
+// `ucomisd`). Commutative `fadd`/`fmul` and the other operands already fold `[rip + ...]`
+// in SSE2, so hoisting them would add a preheader load without removing an instruction.
+let on_float : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b head to n ends at -> match code.operation b at |> words.floating_of with
+    | words.flt -> seen b head to n ends (at + 4) 1
+    | words.fle -> seen b head to n ends (at + 4) 1
+    | _         -> 0
+
+let seen : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b head to n ends place gain -> (
+    let v := cells.load b place;
+    match is_float_literal b head v with
+      | false -> 0
+      | true  -> match ends with
+        | true  -> redirect b place v
+        | false -> used b to n v gain
+  )
+
+let is_float_literal : bytes -> u32 -> u32 -> bool :=
+  | b head v -> match constants.is_known b v with
+    | false -> false
+    | true  -> match constants.is_nonzero b v with
+      | false -> false
+      | true  -> match homes.type b v |> marks.kind_of with
+        | 1 -> is_free_in b head (homes.block b v)
+        | 2 -> is_free_in b head (homes.block b v)
+        | _ -> false
+
+let is_free_in : bytes -> u32 -> u32 -> bool :=
+  | b head block -> match is_in b head block with
+    | false -> false
+    | true  -> match cells.load b (settled block) with
+      | 0 -> true
+      | m -> m = head + 1
+
+let is_equal : bytes -> u32 -> u32 -> bool :=
+  | b v w -> match constants.low b v = constants.low b w with
+    | false -> false
+    | true  -> constants.high b v = constants.high b w
+
+let row_of : bytes -> u32 -> u32 -> u32 :=
+  | b v k -> match k with
+    | _ when k = cells.load b row_count -> k
+    | _ -> match cells.load b (row k + 2) = (homes.type b v |> marks.kind_of) with
+      | false -> row_of b v (k + 1)
+      | true  -> match is_equal b (cells.load b (row k) - 1) v with
+        | true  -> k
+        | false -> row_of b v (k + 1)
+
+let used : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b to n v gain -> match upward.can_go b (constants.definition b v) to with
+    | false -> 0
+    | true  -> match row_of b v 0 with
+      | k when k = most_literals -> 0
+      | k -> (
+        let _ := start b k v;
+        cells.load b (depth n) |> note b k gain
+      )
+
+let start : bytes -> u32 -> u32 -> u32 :=
+  | b k v -> match k with
+    | _ when k < cells.load b row_count -> 0
+    | _ -> (
+      let _ := cells.store b (row k) (v + 1);
+      let _ := homes.type b v |> marks.kind_of |> cells.store b (row k + 2);
+      let _ := cells.store4 b (row k + 4) 0;
+      cells.store b row_count (k + 1)
+    )
+
+let note : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k more deep -> (
+    let _ := match cells.load b (row k + 4) < deep with
+      | false -> 0
+      | true  -> cells.store b (row k + 4) deep;
+    let saves := cells.load b (row k + 6);
+    match saves + more < 65536 with
+      | false -> 0
+      | true  -> cells.store b (row k + 6) (saves + more)
+  )
+
+let take : bytes -> u32 -> u32 -> u32 :=
+  | b to left -> match left with
+    | 0 -> 0
+    | _ when upward.total b = upward.most -> 0
+    | _ -> match best b 0 most_literals with
+      | k when k = most_literals -> 0
+      | k -> (
+        let _ := cells.store b (row k + 6) 0;
+        let _ := upward.send b (cells.load b (row k) - 1) to;
+        1 + take b to (left - 1)
+      )
+
+let best : bytes -> u32 -> u32 -> u32 :=
+  | b k found -> match k with
+    | _ when k = cells.load b row_count -> found
+    | _ -> (
+      let next := match cells.load b (row k + 6) with
+        | 0 -> found
+        | _ -> first_of b k found;
+      best b (k + 1) next
+    )
+
+let first_of : bytes -> u32 -> u32 -> u32 :=
+  | b k found -> match found with
+    | _ when found = most_literals -> k
+    | _ -> match is_before b k found with
+      | true  -> k
+      | false -> found
+
+let is_before : bytes -> u32 -> u32 -> bool :=
+  | b k j -> (
+    let deep  := cells.load b (row k + 4);
+    let other := cells.load b (row j + 4);
+    match deep with
+      | _ when deep = other -> cells.load b (row j + 6) < cells.load b (row k + 6)
+      | _                   -> other < deep
+  )
+
+let redirect : bytes -> u32 -> u32 -> u32 :=
+  | b place v -> match row_of b v 0 with
+    | k when k = cells.load b row_count -> 0
+    | k -> match cells.load b (row k + 6) with
+      | 0 -> cells.load b (row k) - 1 |> cells.store b place
+      | _ -> 0

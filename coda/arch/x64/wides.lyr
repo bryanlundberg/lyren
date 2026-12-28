@@ -167,19 +167,19 @@ let {pub} literal : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Bring a value into a register.
 let {pub} bring : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v d to -> match v with
-    | _ when constants.is_known b v -> literal b v d to
-    | _ -> match register b v with
-      | 16 -> fetch b v d to
-      | _  -> packed.copy b d (register b v) to
+  | b v d to -> match register b v with
+    | 16 -> match constants.is_known b v with
+      | true  -> literal b v d to
+      | false -> fetch b v d to
+    | r  -> packed.copy b d r to
 
 // Find a value in a register. If it has none, bring it into the given one.
 let {pub} in_register : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b v given to -> match v with
-    | _ when constants.is_known b v -> (given, literal b v given to)
-    | _ -> match register b v with
-      | 16 -> (given, fetch b v given to)
-      | _  -> (register b v, to)
+  | b v given to -> match register b v with
+    | 16 -> match constants.is_known b v with
+      | true  -> (given, literal b v given to)
+      | false -> (given, fetch   b v given to)
+    | r  -> (r, to)
 
 // Find a value where an instruction can read it. That for a float can do so in its slot and
 // behind the function, and one for a vector in its slot if it has the new form.
@@ -197,13 +197,16 @@ let {pub} operand_with_byte : bytes -> u32 -> u32 -> u32 -> (encoder.place, u32)
       (encoder.register x, next)
     )
 
-// Where the literal of a float stands. A zero costs less in a register.
+// Where the literal of a float stands. A zero costs less in a register, and one kept in
+// a register for a loop is already there.
 let stored : bytes -> u32 -> behind.found :=
   | b v -> match constants.is_nonzero b v with
     | false -> behind.nowhere
-    | true  -> match marks.kind b v with
-      | _ when marks.kind b v = marks.vector -> behind.nowhere
-      | _ -> behind.number b (constants.low b v) (constants.high b v)
+    | true  -> match register b v with
+      | 16 -> match marks.kind b v with
+        | _ when marks.kind b v = marks.vector -> behind.nowhere
+        | _ -> behind.number b (constants.low b v) (constants.high b v)
+      | _  -> behind.nowhere
 
 let is_in_slot : bytes -> u32 -> bool :=
   | b v -> match marks.kind b v with

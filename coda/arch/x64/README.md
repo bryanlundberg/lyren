@@ -471,6 +471,7 @@ the files of the unit.
 | [frame.lyr](frame.lyr) | The part of the stack that a function uses |
 | [values.lyr](values.lyr) | Where an instruction finds its operands |
 | [behind.lyr](behind.lyr) | [Numbers](#large-literals) and repairs of NaNs behind the code of a function |
+| [early.lyr](early.lyr) | Non-zero float literals of call-free loops that `flt`/`fle` read in a register |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), and sums with a [factor](#scaled-sums) |
 | [cpu.lyr](cpu.lyr) | Which [features](#avx2) the processor has |
