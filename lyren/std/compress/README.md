@@ -1,12 +1,14 @@
 # Compression
 
 [deflate.lyr](deflate.lyr) · [huffman.lyr](huffman.lyr) · [zlib.lyr](zlib.lyr) ·
-[Suite](spec.lyr) · [Suite of zlib](zlib_spec.lyr) · [Standard library](../README.md)
+[gzip.lyr](gzip.lyr) · [Suite](spec.lyr) · [Suite of zlib](zlib_spec.lyr) ·
+[Suite of gzip](gzip_spec.lyr) · [Standard library](../README.md)
 
 Smaller forms of bytes, and what they stand for. `env.std.compress.deflate` unpacks
 DEFLATE of RFC 1951, the form inside of gzip, zlib, ZIP and PNG.
 `env.std.compress.zlib` reads [the frame of zlib](#the-frame-of-zlib) around such a
-stream and checks its sum.
+stream and checks its sum, and `env.std.compress.gzip` reads
+[the members of a gzip file](#the-members-of-gzip).
 
 ```text
 $ cat page.lyr
@@ -138,12 +140,97 @@ The flaws are those of `deflate`, and `xs` has what it had before after each of 
   that the frame needs a dictionary. The reader has no way to take one.
 - `into` takes bytes behind the sum as damage. A program that reads frames after each
   other takes `frame`.
-- Packing is not written yet, and neither is the frame of gzip.
+- Packing is not written yet.
 
 The [suite of zlib](zlib_spec.lyr) has frames of zlib 1.2.12 at three levels and with
 three windows. It takes every shorter part of three frames and changes every bit of
 three, one at a time, and the answers are those of zlib. Nine changes of the module,
 each tried alone, make a group of the suite fail.
+
+## The members of gzip
+
+A file of RFC 1952 is what `gzip` writes and what a server sends for
+`Content-Encoding: gzip`. It is one member or more after each other. A member has a head
+of ten bytes, the parts that the head names, the stream, the
+[CRC-32 sum](../checksum/README.md) of the unpacked bytes and their number.
+
+```text
+$ cat members.lyr
+// The program of the page: what four files of gzip stand for. The bytes of each file
+// are written as hexadecimal digits.
+let env.core.(
+  array.(vec),
+  effect.(attempt, fail, log),
+  failure.(oom),
+  io.(println),
+  mem.(alloc, arena, mut),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(compress.deflate, compress.deflate.(flaw), compress.gzip, encoding.hex)
+
+let rose := "1f8b08000000000002ff4b5428ca2f4e55c82c564844630100a36d57861a000000"
+
+let main :=
+  | () -> (
+    let twice := "${rose}${rose}";
+    tell rose;
+    tell (string.view twice);
+    tell "1f8b08000000000002ff4b5428ca2f4e55c82c564844630100a36d57871a000000";
+    tell "1f8b08000000000002ff4b5428ca2f4e55c82c56"
+  )
+
+let tell : str -> () / alloc, fail oom, log :=
+  | digits -> (
+    let room   := arena 1000;
+    let packed := mut (vec.empty_in room ());
+    let xs     := mut (vec.empty_in room ());
+    match with (attempt hex.problem) (hex.into packed digits) with
+      | ok () -> ()
+      | err _ -> println "no hexadecimal digits";
+    match with (attempt flaw) (gzip.into 1000 xs (vec.view packed)) with
+      | ok ()   -> println (text_of (vec.view xs))
+      | err why -> println "${deflate.explain why}"
+  )
+
+let text_of : bytes -> string :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err at  -> "no text from byte ${at} on"
+$ lyr exec members.lyr
+a rose is a rose is a rose
+a rose is a rose is a rosea rose is a rose is a rose
+the packed bytes are damaged
+the packed bytes end too early
+value ()
+```
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `gzip.into limit xs packed` | `() / alloc, fail oom, fail flaw, state r` | Puts what all members of a file stand for behind the bytes of the vec `xs`, one after another |
+| `gzip.member limit xs start data` | `u32 / alloc, fail oom, fail flaw, state r` | The same for one member that starts at a byte of the data. The answer is the index of the byte behind its number of bytes. |
+
+The flaws are those of `deflate`, and `xs` has what it had before after each of them.
+
+| Flaw | When |
+| --- | --- |
+| `cut` | The bytes end in the head, in the stream, in the sum or in the number. A file of no bytes is cut too |
+| `damaged at` | The byte at this index is no head of RFC 1952, the stream is damaged there, or the bytes from there on are not the sum or not the number of the unpacked bytes |
+| `too_large` | The data of all members together is larger than the limit |
+
+- The head may have more fields, a name, a comment and a sum of its own. The reader
+  steps over the first three and checks the sum, as zlib does. It does not give the
+  name or the time to the program.
+- A flag of the head that RFC 1952 keeps for later is damage, at the fourth byte.
+- The number of bytes counts modulo 2^32, as the format says.
+- `into` takes bytes behind a member as the next member. If they are none, that is
+  damage where they start. `gzip` itself steps over zeros there, and this reader does
+  not.
+
+The [suite of gzip](gzip_spec.lyr) has members of zlib 1.2.12 at two levels, and heads
+with each part that Python wrote and zlib reads. It takes every shorter part of three
+files and changes every bit of five, one at a time, and the answers are those of zlib.
+Twelve changes of the module, each tried alone, make a group of the suite fail.
 
 ## How it works
 
