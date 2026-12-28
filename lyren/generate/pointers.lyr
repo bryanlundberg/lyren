@@ -19,15 +19,13 @@ let lower_pointer : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let at       := node_start b node;
     match member with
       | 52 when 0 < more -> write_pointer g b node argument more
-      | _ when 0 < more  -> match member with
-        | 56 -> derive_pointer g b node argument more member
-        | 57 -> derive_pointer g b node argument more member
-        | 58 -> derive_pointer g b node argument more member
-        | _  -> not_lowered g at
+      | _ when 0 < more  -> match member - 56 < 3 with
+        | true  -> derive_pointer g b node argument more member
+        | false -> not_lowered g at
       | 51 -> read_pointer g b argument
-      | 53 -> refer_shared g b argument
-      | 54 -> refer_place  g b argument
-      | 55 -> tell_address g b argument
+      | 53 -> refer_pointer g b argument false
+      | 54 -> refer_pointer g b argument true
+      | 55 -> derive_pointer g b node argument 0 55
       | 59 -> narrow_pointer g b argument
       | _  -> not_lowered g at
   )
@@ -63,31 +61,39 @@ let read_pointer : bytes -> bytes -> u32 -> (u32, u32) :=
       | _ when is_pointer ty -> (
         let held  := ty - type_pointer_base;
         let count := words_of held;
-        let value := read_pointer_words g b operand (operand + count) count
+        let _     := note_cells g;
+        let _     := note_cell_use g uses_read;
+        let _     := open_late g (comes_late g count count);
+        let first := load_word g 36 + 1;
+        let _     := emit_pointer_reads g b operand (operand + count) 0 count
           (node_start b argument);
-        (held, value)
+        let _ := close_late g;
+        (held, first)
       )
       | _                    -> mistyped g b argument
   )
 
-// ptr.from_ref x of a local that holds a number or a bool. A pointer to a value
-// without a name would be one to a place that has ended.
-let refer_shared : bytes -> bytes -> u32 -> (u32, u32) :=
-  | g b argument -> (
+// ptr.from_ref x (exclusive = false) and ptr.from_mut x (exclusive = true).
+let refer_pointer : bytes -> bytes -> u32 -> bool -> (u32, u32) :=
+  | g b argument exclusive -> (
     let at := node_start b argument;
     let (found, place_op) := named_place g b argument;
     match true with
       | _ when generation_failed g -> (0, 0)
       | _ when is_storage found    -> (
         let held := owned_in found;
+        let base := match exclusive with
+          | true  -> type_writer_base
+          | false -> type_pointer_base;
         match pointed held with
           | false -> not_lowered g at
           | true  -> (
             let ptr_op := pointer_with_meta g b place_op (words_of held) 0 true at;
-            (type_pointer_base + held, ptr_op)
+            (base + held, ptr_op)
           )
       )
-      | _ when pointed found -> match names_addresses b with
+      | _ when exclusive     -> not_lowered g at
+      | _ when pointed found -> match scans_addresses b syntax_node_base with
         | true  -> not_lowered g at
         | false -> (
           let (ty, operand) := lower g b argument;
@@ -95,24 +101,6 @@ let refer_shared : bytes -> bytes -> u32 -> (u32, u32) :=
             pointer_value_meta true at;
           (type_pointer_base + ty, ptr_op)
         )
-      | _                    -> not_lowered g at
-  )
-
-let refer_place : bytes -> bytes -> u32 -> (u32, u32) :=
-  | g b argument -> (
-    let at := node_start b argument;
-    let (ty, operand) := named_place g b argument;
-    match true with
-      | _ when generation_failed g -> (0, 0)
-      | _ when is_storage ty -> (
-        let held := owned_in ty;
-        match pointed held with
-          | false -> not_lowered g at
-          | true  -> (
-            let ptr_op := pointer_with_meta g b operand (words_of held) 0 true at;
-            (type_writer_base + held, ptr_op)
-          )
-      )
       | _                    -> not_lowered g at
   )
 
@@ -567,7 +555,11 @@ let keep_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let skip := is_ref_input b first name;
       let _    := keep_names g;
       let (ty, operand) := match skip with
-        | true  -> (local_type g index, local_operand g index)
+        | true  -> (
+          let _ :=
+            store_word g (record + 12) (load_word g (record + 12) + local_shared);
+          (local_type g index, local_operand g index)
+        )
         | false -> kept_local g b name (local_type g index)
           (local_operand g index) marks body;
       let _ := match opposite (local_type g index = ty) with
@@ -589,10 +581,16 @@ let may_write : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     | _ when first = 0       -> false
     | _ when words_of ty = 0 -> false
     | _ when opposite (keeps_place g ty)   -> false
-    | _ when marks / local_changes % 2 = 0 -> match pointed ty with
-      | false -> false
-      | true  -> referred_between b name (node_start b first)
-        (node_end b (last_sibling b first))
+    | _ when marks / local_changes % 2 = 0 -> match true with
+      | _ when marks / local_shared % 2 = 1 -> false
+      | _ when opposite (pointed ty)        -> false
+      | _ -> (
+        let start := node_start b first;
+        match referred_in b name start (node_end b (last_sibling b first))
+          (nodes_at b start) with
+          | false -> false
+          | true  -> scans_addresses b syntax_node_base
+      )
     | _ when opposite (names_writers g b)  -> false
     | _ -> (
       let start := node_start b first;

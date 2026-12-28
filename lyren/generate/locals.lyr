@@ -259,13 +259,14 @@ let bind_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let bind_told : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b pattern written told rest -> (
-    let (value, marks) := initial_value g b written;
-    let _ := expect g b value told;
-    let _ := match told with
+    let (value, base) := initial_value g b written;
+    let marks := base + shared_loan_mark g b 0 value;
+    let _     := expect g b value told;
+    let _     := match told with
       | 0 -> note_guess g b value
       | _ -> 0;
     let unused := match wildcard_name b pattern with
-      | true  -> marks = 0
+      | true  -> base = 0
       | false -> false;
     let (found, first) := match unused with
       | true  -> lower_unused g b value
@@ -289,10 +290,11 @@ let bind_typed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     match is_general g b value (first_child b signature) with
       | true  -> bind_general g b pattern value rest
       | false -> (
-        let (source, marks) := initial_value g b value;
-        let (ty, operand, flags) := lower_against g b signature source marks;
-        let _ := bind_lowered g b pattern ty operand flags rest;
-        let _ := match true with
+        let (source, base) := initial_value g b value;
+        let (ty, operand, flags) := lower_against g b signature source base;
+        let marks := flags + shared_loan_mark g b (first_child b signature) source;
+        let _     := bind_lowered g b pattern ty operand marks rest;
+        let _     := match true with
           | _ when generation_failed g       -> 0
           | _ when opposite (holds_owner ty) -> 0
           | _ when reserves_empty g b source -> begin_fields g b pattern ty
@@ -373,10 +375,11 @@ let binding_type : bytes -> bytes -> u32 -> u32 -> u32 :=
 let bind_lowered : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b pattern ty operand marks rest -> (
     let _ := match true with
-      | _ when generation_failed g   -> 0
-      | _ when ty = type_never       -> 0
-      | _ when changes_in_place ty   -> bind_kept g b pattern ty operand marks rest
-      | _ when marks < local_storage -> bind_kept g b pattern ty operand marks rest
+      | _ when generation_failed g -> 0
+      | _ when ty = type_never     -> 0
+      | _ when changes_in_place ty -> bind_kept g b pattern ty operand marks rest
+      | _ when marks / local_storage % 2 = 0 ->
+        bind_kept g b pattern ty operand marks rest
       | _ -> lacking g lacking_expression (node_start b pattern);
     ty
   )
@@ -411,12 +414,13 @@ let keep_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let entry := match holds with
       | true  -> push_unwind g (drop_action g ty) operand at
       | false -> 0;
-    let flags := match true with
+    let shared := marks / local_shared % 2 * local_shared;
+    let flags  := match true with
       | _ when places_owner found     -> local_changes
-      | _ when changes_in_place found -> marks
+      | _ when changes_in_place found -> marks % local_shared
       | _ when is_product found -> match holds_owner found with
-        | true  -> marks
+        | true  -> marks % local_shared
         | false -> 0
       | _                       -> 0;
-    push_local g b pattern ty operand (entry + flags) at
+    push_local g b pattern ty operand (entry + flags + shared) at
   )
