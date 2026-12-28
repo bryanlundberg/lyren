@@ -93,7 +93,10 @@ zero in a word. Every literal edge is checked too: -M and M - 1 fit,
 M and -(M + 1) do not, U fits and -1 and U + 1 do not.
 
 [widths.lyr](widths.lyr) makes `int w` or `uint w` from stdin. Widths 1
-and 32 work, while 0 and 33 trap before any operand is read.
+and 32 work, while 0 and 33 trap before any operand is read. With `d` it
+uses the following number directly as the divisor word of `7 quot y` in
+`int 8`. The input `d255` prints 249, the word of -7. The forged `d0`
+and the out-of-range `d256` and `d257` trap with no output.
 
 ## Evidence rows
 
@@ -115,9 +118,9 @@ with an ordinary match where full Lyren would use `attempt`.
 * `pure`: a function with a plain u32 result must handle the zero after
   the check. Dividing by the unchecked word is E11.
 * `guard`: in the nonzero branch the divisor is evidence and `quot`
-  returns a plain u32, as `lyr types` shows. The library adds no zero
-  test there. Native code still traps on a zero B0 division, which only
-  a forged `divisor 0` can reach.
+  returns a plain u32, as `lyr types` shows. The format bound proves
+  [the divisor magnitude](../../../std/num/words/magnitudes.lyr) positive
+  before either division.
 
 The suite also runs `//compiler:cost` on the library before guard.lyr.
 `check_divisor`, `div`, `mod`, `quot`, `rem`, `int` and `uint` must each

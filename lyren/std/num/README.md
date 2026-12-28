@@ -137,6 +137,7 @@ above them. Bind a format once, since making it doubles a weight per bit.
 ```lyren
 let env.core.num.(u32)
 let env.s0.io.(write)
+let env.std.num.division.(check_divisor, div, int, nonzero, zero_divisor)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -149,18 +150,26 @@ let main : u32 -> u32 :=
 
 Here 249 is the word of -7, so this writes 253, the word of -3.
 `div` and `mod` round the quotient down, `quot` and `rem` truncate it.
-Signed and unsigned formats share one definition: the library divides
-magnitudes, then gives the results their signs. The minimum divided by
+The library divides magnitudes for both signed and unsigned formats,
+then gives the results their signs. The minimum divided by
 -1 gives the minimum and remainder zero for both pairs, without a
 trapping division.
 
-`check_divisor` is the one zero test. It reads the word once and
-returns `zero_divisor`, where full Lyren infers `fail zero_divisor`, or
-`nonzero` with a `divisor`. The four operations take that evidence, so
-none tests the divisor again or can fail, and each divides by exactly
-the checked word. A later read of a changed place needs its own check.
-S0 cannot seal the `divisor` wrapper: a forged `divisor 0` reaches the
-machine division, which traps.
+`check_divisor` reads the word once. It returns `zero_divisor` or
+`nonzero` with a `divisor`. The four operations take that evidence. A
+later read of a changed place needs its own check.
+
+[The full-dialect helper](words/magnitudes.lyr) checks the format bound
+on the divisor magnitude `y`. The test `y - 1 < limit` admits 1 through
+`limit`, including the largest word when the format permits it. Zero wraps
+to the largest word on subtraction and fails even at that limit. A forged
+S0 `divisor 0` thus takes the same trap as a word outside the format.
+
+In the successful arm the checker proves that adding one back gives a
+[positive word](../../elaborate/refinements.md). Both unsigned operations
+use that refined value. The proof adds no runtime check. Run
+`lyr test //std:spec` for the range and `lyr test //std/num:spec` for the
+S0 interface and rounding.
 
 `literal_word` elaborates a sign and a magnitude, as `minus` and 128 for
 -128, returning `in_range` or `out_of_range` and never wrapping.
