@@ -39,7 +39,10 @@ in places of one arrow are such a choice.
 - The place needs no layout of what the function takes and gives. So the payloads of a sum
   are first measured without the signatures of their functions, and those are
   [read](signatures.lyr) once no sum is being measured. So `left` may have a function that
-  gives `right`, and `right` one that gives `option left`, in either order.
+  gives `right`, and `right` one that gives `option left`, in either order. A template
+  applied to an arrow, as `holder (u32 -> left)` in a payload, is measured as an instance
+  of its own beside the one with the signature. Both count against the
+  [limits](limits.md).
 - Every place of a unit has the same number of words, which is four unless a function
   needs more. [rooms.lyr](rooms.lyr) adds up the words of the locals that each function
   in a place names, and of the arguments of a call with too few of them, before any type

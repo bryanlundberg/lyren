@@ -35,6 +35,9 @@ evaluator say of them.
 | stored_views | A function holds a `str`, a `bytes` and a byte literal, two words each. | `value ("abc", bytes "ab", bytes "cde", 4)` |
 | stored_takes | Functions there take an option, a pair and a vector that own something. One hands a box on. | Each of the three boxes and the vector once, then `value (1, 2, 1)` |
 | stored_typed | The function holds an input, a record, an option and what a call gave. | `value 5000000131` |
+| lacking_record, lacking_record_later | A generic record that another one holds has a function that takes the loan of a pair with an owner. The one that lacks something comes first, then last. | unsupported field at the input |
+| lacking_sum, lacking_sum_later | The same for a generic sum with a function that takes a cell. | unsupported field at the input |
+| lacking_field | A generic record in a payload has a pointer. | unsupported field at the pointer |
 | stored_untold | Two locals of two words each come out of a call that writes no result. | unsupported expression at the function |
 | stored_inside | A function holds another place with a function. | unsupported expression at the function |
 | stored_short | Too few arguments for the function there. | unsupported input at the call |

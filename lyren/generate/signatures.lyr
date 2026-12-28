@@ -10,26 +10,16 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// Two bytes: whether a sum is being measured, and who fills the signatures.
+// Two bytes: whether a sum is being measured, and whether signatures are being read.
 let generate_measuring := 60682
 
 let generate_filling   := 60683
 
-// Nobody fills. Or someone does, and what a payload lacks ends the run, or it waits
-// until the payload is read where the sum is declared or used.
-let fills_none  := 0
-
-let fills_now   := 1
-
-let fills_later := 2
-
-// The states of a sum or a record from 2 on: its entry tells no signature yet, it is
-// complete, or its payloads lack something.
+// The states of a sum or a record from 2 on: its entry tells no signature yet, or it is
+// complete.
 let state_measured := 2
 
 let state_filled   := 3
-
-let state_lacking  := 4
 
 let measures : bytes -> bool :=
   | g -> get (g, generate_measuring) = 1
@@ -42,97 +32,92 @@ let measure_from : bytes -> u32 -> u32 :=
     outer
   )
 
+// A record that lacks something has no entry to complete. What holds it reads it again.
 let note_hidden : bytes -> u32 -> u32 :=
-  | g index -> match measures g with
-    | true  -> declare_state g index state_measured
-    | false -> 0
+  | g index -> match true with
+    | _ when generation_failed g -> 0
+    | _ when measures g          -> declare_state g index state_measured
+    | _                          -> 0
 
-// An instance of a sum. The first use that is not within another one also fills the
+// An instance of a sum. The first use that is not within another one also reads the
 // signatures of all that it measured.
 let used_instance : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b sum at -> (
-    let ty    := settled_type g b sum at;
-    let state := declared_state g sum;
-    let _     := match true with
+    let ty := settled_type g b sum at;
+    let _  := match true with
       | _ when measures g -> 0
-      | _ when fills_none < get (g, generate_filling) -> 0
-      | _ when state = state_filled   -> 0
-      | _ when state < state_measured -> 0
-      | _ -> (
-        let _ := declare_state g sum state_measured;
-        fill_signatures g b fills_now
-      );
+      | _ when get (g, generate_filling) = 1         -> 0
+      | _ when declared_state g sum = state_measured -> fill_signatures g b
+      | _                                            -> 0;
     match generation_failed g with
       | true  -> 0
       | false -> ty
   )
 
-let fill_signatures : bytes -> bytes -> u32 -> u32 :=
-  | g b how -> (
-    let _ := put (g, generate_filling, how);
+// This runs only while no signatures are being read, so it ends with none.
+let fill_signatures : bytes -> bytes -> u32 :=
+  | g b -> (
+    let _ := put (g, generate_filling, 1);
     let _ := fill_waiting g b;
-    put (g, generate_filling, fills_none)
+    put (g, generate_filling, 0)
   )
 
-// Records come first, so that a sum with one that lacks something reads it again. To
-// fill one may measure more.
+// A signature may measure more, also a record that stands before the one it is in. So
+// this goes over the declarations until none waits.
 let fill_waiting : bytes -> bytes -> u32 :=
   | g b -> (
-    let record := waiting_from g false 0;
-    let sum    := match record with
-      | 0 -> waiting_from g true 0
-      | _ -> 0;
-    match true with
-      | _ when generation_failed g -> 0
-      | _ when 0 < record -> (
-        let _ := fill_record g b (record - 1);
-        fill_waiting g b
-      )
-      | _ when 0 < sum    -> (
-        let _ := fill_sum g b (sum - 1);
-        fill_waiting g b
-      )
-      | _                 -> 0
+    let _ := spend_steps g (declared_count g / 32);
+    match fill_from g b 0 false with
+      | true  -> fill_waiting g b
+      | false -> 0
   )
 
-// The first declaration from index on that waits, a sum or else a record, plus one.
-let waiting_from : bytes -> bool -> u32 -> u32 :=
-  | g sums index -> match index < declared_count g with
-    | false -> 0
-    | true  -> (
-      let kind  := declared_kind g index;
-      let asked := match true with
-        | _ when sums                -> kind = kind_sum
-        | _ when kind = kind_nominal -> true
-        | _                          -> kind = kind_record;
-      let waits := match asked with
-        | true  -> declared_state g index = state_measured
-        | false -> false;
-      match waits with
-        | true  -> index + 1
-        | false -> waiting_from g sums (index + 1)
-    )
+// Whether one from index on waited, or one before.
+let fill_from : bytes -> bytes -> u32 -> bool -> bool :=
+  | g b index found -> match true with
+    | _ when generation_failed g      -> false
+    | _ when index = declared_count g -> found
+    | _ when awaits_signatures g index -> match generation_step g 0 with
+      | false -> false
+      | true  -> (
+        let _ := declare_state g index state_filled;
+        let _ := match declared_kind g index = kind_sum with
+          | true  -> fill_sum    g b index
+          | false -> fill_record g b index;
+        fill_from g b (index + 1) true
+      )
+    | _                                -> fill_from g b (index + 1) found
 
-// An entry that cannot be filled belongs to nobody, so the next use of the record reads
-// it again.
+let awaits_signatures : bytes -> u32 -> bool :=
+  | g index -> (
+    let kind     := declared_kind g index;
+    let laid_out := match true with
+      | _ when kind = kind_sum     -> true
+      | _ when kind = kind_nominal -> true
+      | _                          -> kind = kind_record;
+    match laid_out with
+      | true  -> declared_state g index = state_measured
+      | false -> false
+  )
+
 let fill_record : bytes -> bytes -> u32 -> u32 :=
   | g b index -> (
-    let _      := declare_state g index state_filled;
     let place  := record_entry g (index + 1) 0;
     let before := waiting_parts g;
     let count  := record_parts g b index;
-    match entry_filled g place before count with
-      | true  -> 0
-      | false -> store_word g (product_word (place + 1)) nobody_owner
+    fill_entry g place before count
   )
 
-let nobody_owner := 65530
-
+// The entry of a record that has one.
 let record_entry : bytes -> u32 -> u32 -> u32 :=
-  | g owner place -> match load_word g (product_word (place + 1)) = owner with
-    | true  -> place
-    | false ->
-      record_entry g owner (place + 2 + load_word g (product_word place))
+  | g owner place -> match true with
+    | _ when place = load_word g generate_product_base      -> not_kept g
+    | _ when load_word g (product_word (place + 1)) = owner -> place
+    | _ -> record_entry g owner (place + 2 + load_word g (product_word place))
+
+// No program gets here, since only a record with an entry waits.
+let not_kept : bytes -> u32 :=
+  | g -> lacking g lacking_field 0
 
 // The types of the fields of a record, or that of new t, which wait then.
 let record_parts : bytes -> bytes -> u32 -> u32 :=
@@ -146,41 +131,42 @@ let record_parts : bytes -> bytes -> u32 -> u32 :=
     count
   )
 
+// A sum of the unit is read again where it is declared, which reports what a payload
+// lacks. Nothing reads an instance or a record again that something else holds, so what
+// one of those lacks ends the run.
 let fill_sum : bytes -> bytes -> u32 -> u32 :=
   | g b sum -> (
-    let _      := declare_state g sum state_filled;
     let ty     := sum_type g sum;
     let row    := applied_row g sum;
     let outer  := enter_row g row;
     let first  := alternatives_of g b sum;
     let before := waiting_parts g;
-    let count  := match is_variant ty with
+    let is_row := is_variant ty;
+    let count  := match is_row with
       | true  -> keep_payloads g b first 0
       | false -> 0;
-    let place := match is_variant ty with
+    let place := match is_row with
       | true  -> product_place ty
       | false -> 0;
     let _ := match row with
       | 0 -> 0
       | _ -> fill_constructors g b (sum + 1) first;
     let _ := enter_row g outer;
-    match entry_filled g place before count with
-      | true  -> 0
-      | false -> declare_state g sum state_lacking
+    let _ := fill_entry g place before count;
+    match row with
+      | 0 -> forget_lack g
+      | _ -> 0
   )
 
 let waiting_parts : bytes -> u32 :=
   | g -> load_word g (generate_product_base + 4)
 
-// Move the last count types that wait into the entry at place. Return false if the
-// payloads lack something, and forget that if the types are read once more.
-let entry_filled : bytes -> u32 -> u32 -> u32 -> bool :=
+// Move the last count types that wait into the entry at place, unless one of them lacks
+// something.
+let fill_entry : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g place before count -> (
-    let good := opposite (generation_failed g);
-    let _    := store_word g (generate_product_base + 4) before;
-    let _    := match true with
-      | _ when good -> take_parts g (place + 2) before count
-      | _ when get (g, generate_filling) = fills_later -> forget_lack g
-      | _                                              -> 0;
-    good
+    let _ := store_word g (generate_product_base + 4) before;
+    match generation_failed g with
+      | true  -> 0
+      | false -> take_parts g (place + 2) before count
   )
