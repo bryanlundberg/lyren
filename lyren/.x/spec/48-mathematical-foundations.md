@@ -230,6 +230,14 @@ each endpoint names the corresponding input. Insert `| x y -> refl` and
 check it as an ordinary argument. This proves uniqueness even when the
 order is false. It supplies no proof of the order itself.
 
+The same search can construct a path pointwise for a function with a
+plain explicit input, or componentwise for a pair whose second type is
+independent of the first. At each step prefer a unique implicit witness
+for the whole type. Recurse only if none is available. For functions,
+check the result at a fresh input. For pairs, check both projections at
+the same dimension. Missing or ambiguous evidence leaves the input open
+(E36). The usual usage checks apply to every inserted witness.
+
 Do not identify arbitrary equality proofs. For two paths in the Boolean
 universe, the constant path and the univalence path given by Boolean
 negation have observably different transports:

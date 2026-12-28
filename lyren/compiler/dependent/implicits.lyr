@@ -5,18 +5,19 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, reject_at, second, tag_of, third)
-let env.package.dependent.arithmetic.(constant)
+let env.package.dependent.arithmetic.(constant, nat)
 let env.package.dependent.check
 let env.package.dependent.check.(applied, argument, fits, infer_at)
+let env.package.dependent.faces.(atom)
 let env.package.dependent.kernel_sums.(head_of)
 let env.package.dependent.kernel_uses.(enter_binding, switch_scope)
 let env.package.dependent.numbers
 let env.package.dependent.solutions.(family_rank, level_of, solution)
 let env.package.dependent.substitution
-let env.package.dependent.substitution.(convertible, instance)
+let env.package.dependent.substitution.(apply, convertible, instance, point, project)
 let env.package.dependent.syntax.(compare_nat, same_name)
 let env.package.dependent.terms
-let env.package.dependent.terms.(typed, universe)
+let env.package.dependent.terms.(fresh, typed, universe)
 let env.package.dependent.uses
 
 // A named argument {x := v} may skip an implicit level u when x is the
@@ -115,7 +116,7 @@ let implicit_value :
       | _ when 0 < found -> inhabits b env arg found (second b ty)
       | _ when is_claim b (second b ty) -> match told b ty with
         | true  -> 0
-        | false -> evidence b scope (second b ty) 0
+        | false -> evidence b scope scope (second b ty) 0
       | _                               -> 0
   )
 
@@ -132,55 +133,189 @@ let is_claim : bytes -> u32 -> bool :=
 
 // Only an empty search may build a proof. Two witnesses leave the choice to the
 // source, unless they prove an order, since all proofs of an order are equal.
-let evidence : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b env claim found -> match env with
-    | 0 when found = 0 -> order_proposition b claim
+let evidence : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope env claim found -> match env with
+    | 0 when found = 0 -> proposition b scope claim
     | 0                -> found
     | _ when proves b (second b env) claim -> match found with
       | _ when tag_of b claim = 70 -> numbers.restated b (second b env) claim
-      | 0 -> evidence b (third b env) claim (first b (second b env))
+      | 0 -> evidence b scope (third b env) claim (first b (second b env))
       | _ -> 0
-    | _                                    -> evidence b (third b env) claim found
+    | _                                    -> evidence b scope (third b env) claim found
 
-// The expansion of is_prop on an order is (x y : order) -> x = y. Build
-// | x y -> refl as an ordinary argument, with fresh names for its inputs.
-let order_proposition : bytes -> u32 -> u32 :=
+// Recognize the expansion of is_prop after substitution, with two plain
+// inputs and each input at its own end.
+let proposition : bytes -> u32 -> u32 -> u32 :=
+  | b scope claim -> (
+    let ty := subject b claim;
+    match tag_of b ty with
+      | 11 -> structural b scope ty
+      | 46 -> structural b scope ty
+      | 70 -> (
+        let x     := fresh b;
+        let proof := node b 36 0 0 (node b 72 0 ty x 0) 0;
+        abstract_two b 12 ty x (fresh b) proof
+      )
+      | _  -> 0
+  )
+
+let structural : bytes -> u32 -> u32 -> u32 :=
+  | b scope ty -> (
+    let x    := fresh b;
+    let y    := fresh b;
+    let i    := fresh b;
+    let at   := atom b i 1;
+    let body := match tag_of b ty with
+      | 11 -> function_point b scope ty x y at
+      | _  -> pair_point b scope ty x y at;
+    match body with
+      | 0 -> 0
+      | _ -> abstract_two b 12 ty x y (node b 64 0 i 0 body)
+  )
+
+let subject : bytes -> u32 -> u32 :=
   | b claim -> match tag_of b claim with
-    | 11 when tag_of b (second b claim) = 70 ->
-      match order_endpoints b claim (third b claim) with
-        | false -> 0
-        | true  -> (
-          let order := second b claim;
-          let x     := terms.fresh b;
-          let y     := terms.fresh b;
-          let proof := node b 72 0 order x     0;
-          let path  := node b 36 0 0     proof 0;
-          node b 12 0 x order (node b 12 0 y order path)
-        )
-    | _                                      -> 0
-
-let order_endpoints : bytes -> u32 -> u32 -> bool :=
-  | b claim rest -> match tag_of b rest with
-    | 11 -> (
+    | 11 when tag_of b (third b claim) = 11 -> (
+      let rest := third b claim;
       let goal := third b rest;
       match tag_of b goal with
-        | 36 when order_input b claim (first b goal) (second b goal) ->
-          order_input b rest (first b goal) (third b goal)
-        | _                                                          -> false
+        | 36 when own_end b claim (first b goal) (second b goal) ->
+          match own_end b rest (first b goal) (third b goal) with
+            | true  -> second b claim
+            | false -> 0
+        | _                                                      -> 0
     )
-    | _  -> false
+    | _                                     -> 0
 
-// Each endpoint must name its own plain input under the order proof (72).
-let order_input : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b input order endpoint -> match tag_of b endpoint with
-    | 72 -> (
-      let key := first b input;
-      match arena.braces b key with
-        | _ when 0 < second b key        -> false
-        | 0 when second b endpoint = key -> convertible b (second b input) order
-        | _                              -> false
+let own_end : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b input ty endpoint -> (
+    let key  := first b input;
+    let name := match tag_of b endpoint with
+      | 72 -> second b endpoint
+      | _  -> endpoint;
+    match arena.braces b key with
+      | _ when 0 < second b key -> false
+      | 0 when name = key       -> convertible b (second b input) ty
+      | _                       -> false
+  )
+
+// Build one point of the path, at the same dimension through the entire
+// product. Zero means that a component has no unique proof.
+let between : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope ty x y i -> (
+    let depth  := arena.enter b;
+    let result := match true with
+      | _ when arena.failed b -> 0
+      | _                     -> by_shape b scope ty x y i;
+    arena.leave b result
+  )
+
+let by_shape : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope ty x y i -> match local_proof b scope ty 0 with
+    | 1 -> 0
+    | 0 -> match tag_of b ty with
+      | 11 -> function_point b scope ty x y i
+      | 46 -> pair_point b scope ty x y i
+      | 70 -> (
+        let fn := apply b (order_lemma b) (first b ty);
+        at_proof b (apply b fn (second b ty)) x y i
+      )
+      | _  -> 0
+    | witness -> at_proof b witness x y i
+
+// One is a tie. A local proof of the whole component takes priority.
+let local_proof : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env ty found -> match env with
+    | 0 -> found
+    | _ -> (
+      let local := second b env;
+      let key   := first b local;
+      let held  := match tag_of b key with
+        | 1 when arena.braces b key = 1 -> subject b (second b local)
+        | _                             -> 0;
+      match held with
+        | 0 -> local_proof b (third b env) ty found
+        | _ when convertible b ty held -> match found with
+          | 0 -> local_proof b (third b env) ty key
+          | _ -> 1
+        | _                            -> local_proof b (third b env) ty found
     )
-    | _  -> false
+
+let at_proof : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b witness x y i -> (
+    let path := apply b (apply b witness x) y;
+    point b path (node b 66 0 x y 0) i
+  )
+
+// At z follow the path from x z to y z in the fiber at z.
+let function_point : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope ty x y i -> (
+    let key := first b ty;
+    match arena.braces b key with
+      | 0 when second b key = 0 -> (
+        let z     := fresh b;
+        let fiber := instance b ty z;
+        match between b scope fiber (apply b x z) (apply b y z) i with
+          | 0    -> 0
+          | body -> node b 12 0 z (second b ty) body
+      )
+      | _                       -> 0
+  )
+
+// The two projections of a product can move independently. A varying
+// second type would need a path over the first.
+let pair_point : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope ty x y i -> match terms.fixed_codomain b ty with
+    | 0    -> 0
+    | rest -> (
+      let start := second b ty;
+      match between b scope start (project b x 0) (project b y 0) i with
+        | 0    -> 0
+        | left -> match between b scope rest (project b x 1) (project b y 1) i with
+          | 0     -> 0
+          | right -> node b 47 0 left right ty
+    )
+
+// The closed theorem (m n : nat) (x y : m <= n) -> x = y, proved by refl.
+// Its points must keep both ends until a dimension is given. Reducing a
+// transparent proof here would leave x at both ends of a function path.
+// The word below modules.package holds this one unnamed theorem. Reuse
+// its identity only while the record is live. Discarding an opaque body
+// or rolling a request back can put an unrelated record in its place.
+let order_lemma : bytes -> u32 :=
+  | b -> (
+    let slot := arena.suspects b - 8;
+    let old  := arena.load32 b slot;
+    let base := arena.load32 b (arena.base b);
+    match old - base < arena.load32 b 20 - base with
+      | true  -> match tag_of b old with
+        | 67 when third b old = 0 -> old
+        | _                       -> new_lemma b slot
+      | false -> new_lemma b slot
+  )
+
+let new_lemma : bytes -> u32 -> u32 :=
+  | b slot -> (
+    let m     := fresh b;
+    let n     := fresh b;
+    let ty    := node b 70 0 m n 0;
+    let x     := fresh b;
+    let y     := fresh b;
+    let left  := node b 72 0 ty x    0;
+    let right := node b 72 0 ty y    0;
+    let goal  := node b 36 0 ty left right;
+    let proof := node b 36 0 0  left 0;
+    let given := abstract_two b 11 ty x y goal;
+    let value := abstract_two b 12 ty x y proof;
+    let claim := abstract_two b 11 (nat b) m n given;
+    let term  := abstract_two b 12 (nat b) m n value;
+    let lemma := node b 67 0 term claim 0;
+    let _     := arena.store32 b slot lemma;
+    lemma
+  )
+
+let abstract_two : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b tag ty x y body -> node b tag 0 x ty (node b tag 0 y ty body)
 
 let proves : bytes -> u32 -> u32 -> bool :=
   | b local claim -> match tag_of b (first b local) with

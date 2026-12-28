@@ -148,6 +148,26 @@ It reads the two binders and the endpoints after substitution. The name
 `is_prop` plays no part. Replacing `m ≤ n` by `m = n` leaves the input open
 (E36). See [the examples](../../.x/tests/evidence/numbers/lemmas.lyr).
 
+The same call works on functions and pairs. For example, under an implicit
+`h : is_prop a`, the checker can fill in the following two paths:
+
+```text
+f g : nat -> a      same f g = | i x -> h (f x) (g x) i
+p q : (a, a)        same p q = | i -> (h p.0 q.0 i, h p.1 q.1 i)
+```
+
+At each component the checker first looks for a unique implicit proof in
+scope. Two candidates leave the choice to the caller (E36). With none it
+can descend again, or prove uniqueness for an order. A function may have a
+varying result, as in `∀ (i : nat) -> i ≤ n`. A pair must have a fixed
+second type, since otherwise its second path would lie over the first.
+
+Under a dimension, reducing an order proof to `refl` too early would give
+the first projection or application at both ends. Instead the checker uses
+one closed opaque proof of `∀ (m n : nat) (x y : m ≤ n) -> x = y`. The kernel
+checks its body, `| m n x y -> refl`, just as for a written definition.
+Reusing that definition lets two calls compute to the same path.
+
 ## Uses without a call
 
 A first-class use of such a function where an explicit function type is expected, as in
