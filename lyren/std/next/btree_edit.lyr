@@ -1,11 +1,10 @@
 // env.std.btree_edit: what changes a tree of btree.lyr, see sorted_map.md.
 //
-// A new item goes into a leaf. A full node is cut in two first, and its middle item goes
-// up. stock asks for all the storage of that before anything changes. An item that goes
-// leaves from a leaf too. A node with less than seven items then takes one from a neighbor,
-// or both become one.
+// Inserts and removals go through a leaf. A split sends the middle item up,
+// so stock secures room for every split before the first item moves. A node
+// left with fewer than seven items borrows from a neighbour or joins it.
 let env.core.(
-  array.(vec),
+  array.(array, slice, vec),
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
@@ -15,7 +14,6 @@ let env.core.(
   result.(err, ok),
 )
 let env.std.(
-  btree,
   btree.(
     above, btree, child_at, count_of, first, highest, last, lowest, node, nowhere,
     passed, up_of, yes
@@ -32,13 +30,12 @@ let changed : (mut a -> () / e) -> mut (option a) -> () / state, e :=
     | some (x : mut a) -> act x
     | none             -> ()
 
-// Put an item at the slot where a search ended, and tell the slot that it has now. Where
-// storage is refused the item goes, and the tree has what it had.
+// Insert where the search ended and return the new slot. If storage is
+// refused, drop the incoming item and leave the existing items in place.
 let {pub} add : u32 -> a -> mut (btree a) -> u32 / alloc, fail oom, state, diverge :=
   | s x t when s < vec.len t.slots -> (
     let room := roomy s t;
-    shift room (some x) t;
-    count_up (room >> 4) t;
+    put room x t;
     room
   )
   | _ x t -> match vec.push (some x) t.slots with
@@ -68,12 +65,18 @@ let has_node : node -> mut (vec node) -> bool / alloc, state :=
     | ok _  -> true
     | err _ -> false
 
-let count_up : u32 -> mut (btree a) -> () / state :=
-  | n t when n < vec.len t.nodes -> (
-    t.nodes[n].count := t.nodes[n].count + 1;
+let put : u32 -> a -> mut (btree a) -> () / state, diverge :=
+  | s x t when s >> 4 < vec.len t.nodes -> (
+    let count := t.nodes[s >> 4].count;
+    t.nodes[s >> 4].count := count + 1;
     t.size := t.size + 1;
+    match s & 15 with
+      | i when (i = count) ∧ s < vec.len t.slots -> (
+        t.slots[s] := some x;
+      )
+      | _                                        -> shift s (some x) t
   )
-  | _ _ -> ()
+  | _ _ _ -> ()
 
 // Let what is in the slot and behind it go up by one and put this in its place.
 let shift : u32 -> option a -> mut (btree a) -> () / state, diverge :=
@@ -93,8 +96,8 @@ let roomy : u32 -> mut (btree a) -> u32 / alloc, fail oom, state, diverge :=
     )
     | _  -> s
 
-// How many nodes the split of a full one makes: one for itself, for each full one above it
-// and for a new root.
+// A split needs one node for itself, one for each full ancestor and one
+// for a new root if the old root splits.
 let full_from : u32 -> ref (btree a) -> u32 -> u32 / diverge :=
   | n t so_far -> match count_of n t with
     | 15 -> full_from (up_of n t) t (so_far + 1)
@@ -118,9 +121,9 @@ let split : u32 -> mut (btree a) -> u32 / state, diverge :=
     let middle := emptied (n * 16 + 7) t;
     let front  := above n t;
     shift front middle t;
-    link_in (front + 1) right t;
+    link_in (front + 1) right t.links;
     trade_all (n * 16 + 8) (right * 16) 7 t;
-    adopt right (n * 16 + 8) (right * 16) 8 t;
+    adopt right (n * 16 + 8) (right * 16) 8 t.links t.nodes;
     recount n     7 t;
     recount right 7 t;
     recount up (count_of up t + 1) t;
@@ -166,27 +169,42 @@ let put_link : u32 -> u32 -> mut (btree a) -> () / state :=
   | _ _ _ -> ()
 
 // Let what is at the place and behind it go up by one and put this child there.
-let link_in : u32 -> u32 -> mut (btree a) -> () / state, diverge :=
+let link_in : u32 -> u32 -> mut (vec u32) -> () / state, diverge :=
+  | s child links -> insert_link s child (mut links[0..vec.len links])
+
+let insert_link : u32 -> u32 -> mut (slice u32) -> () / state, diverge :=
   | _ 0xf0000000 _ -> ()
-  | s child t when s < vec.len t.links -> (
-    let later := t.links[s];
-    t.links[s] := child;
-    link_in (s + 1) later t
+  | s child links when s < slice.len links -> (
+    let later := links[s];
+    links[s] := child;
+    insert_link (s + 1) later links
   )
   | _ _ _ -> ()
 
 // Move up to n children to other places and tell them the node above them. A leaf has
 // none.
-let adopt : u32 -> u32 -> u32 -> u32 -> mut (btree a) -> () / state, diverge :=
-  | _ _ _ 0 _ -> ()
-  | up from to n t -> match child_at from t with
-    | 0xf0000000 -> ()
-    | child -> (
-      put_link from  nowhere t;
-      put_link to    child   t;
-      put_up   child up      t;
-      adopt up (from + 1) (to + 1) (n - 1) t
-    )
+let adopt :
+  u32 -> u32 -> u32 -> u32 -> mut (vec u32) -> mut (vec node) -> () / state, diverge :=
+  | up from to n links nodes when from < vec.len links ∧ links[from] < nowhere ->
+    move_links up from to n (mut links[0..vec.len links]) nodes
+  | _ _ _ _ _ _ -> ()
+
+let move_links :
+  u32 -> u32 -> u32 -> u32 -> mut (slice u32) -> mut (vec node) ->
+    () / state, diverge :=
+  | _ _ _ 0 _ _ -> ()
+  | up from to n links nodes when from < slice.len links ∧ to < slice.len links -> (
+    let child := links[from];
+    links[from] := nowhere;
+    links[to] := child;
+    match 0 with
+      | _ when child < vec.len nodes -> (
+        nodes[child].up := up;
+      )
+      | _                            -> ();
+    move_links up (from + 1) (to + 1) (n - 1) links nodes
+  )
+  | _ _ _ _ _ _ -> ()
 
 // Take a node out of the chain. stock has put it there.
 let new_node : u32 -> mut (btree a) -> u32 / state :=
@@ -231,7 +249,16 @@ let has_slots : u32 -> mut (vec (option a)) -> bool / alloc, state, diverge :=
   )
   | _ _ -> true
 
+// Keep the initial doublings. Once there are sixteen links, another row
+// needs at most one doubling and makes the same request as individual pushes.
 let has_links : u32 -> mut (vec u32) -> bool / alloc, state, diverge :=
+  | end links when 16 ≤ vec.len links ∧ (vec.len links + 16 = end) -> (
+    let x := nowhere;
+    let row : array u32 16 := [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x];
+    match vec.append row[0..16] links with
+      | ok _  -> true
+      | err _ -> false
+  )
   | end links when vec.len links < end -> (
     match vec.push nowhere links with
       | ok _  -> has_links end links
@@ -267,14 +294,14 @@ let pulled : u32 -> mut (btree a) -> option a / state, diverge :=
     taken
   )
 
-// Let the slots behind s go down by one. What the last one had is in hand, and in the end
-// that is what was at s.
+// Shift the slots after s down by one, carrying the displaced item back
+// from the end until the item at s is in hand.
 let pull : u32 -> u32 -> option a -> mut (btree a) -> option a / state, diverge :=
   | s i slot t when s < i ∧ i - 1 < vec.len t.slots ->
     pull s (i - 1) (mem.replace t.slots[i - 1] slot) t
   | _ _ slot _ -> slot
 
-// Give a node with six items one more, or make it one with its neighbor.
+// Give a node with six items one more, or join it to its neighbour.
 let mend : u32 -> mut (btree a) -> () / state, diverge :=
   | n t -> match up_of n t with
     | 0xf0000000 -> lower_root n t
@@ -314,18 +341,21 @@ let free_node : u32 -> mut (btree a) -> () / state :=
     t.spare := n;
   )
 
-// The last item of the node on the left goes up to the slot between the two, and what was
-// there comes down.
+// Exchange the left neighbour's last item for the separator above it.
+// The separator becomes the first item of the short node.
 let lend_last : u32 -> u32 -> u32 -> mut (btree a) -> () / state, diverge :=
   | left n between t -> (
     let most  := count_of left t;
     let end   := left * 16 + most;
     let moved := emptied (end - 1) t;
     shift (n * 16) (traded between moved t) t;
-    let child := child_at end t;
-    put_link end nowhere t;
-    link_in (n * 16) child t;
-    put_up child n t;
+    match child_at end t with
+      | 0xf0000000 -> ()
+      | child -> (
+        put_link end nowhere t;
+        link_in (n * 16) child t.links;
+        put_up child n t
+      );
     recount left (most - 1) t;
     recount n (count_of n t + 1) t
   )
@@ -342,23 +372,32 @@ let lend_first : u32 -> u32 -> u32 -> mut (btree a) -> () / state, diverge :=
     let last  := start + most - 1;
     let moved := pull start last (emptied last t) t;
     shift (n * 16 + count) (traded between moved t) t;
-    let child := child_at start t;
-    link_out start (start + most) t;
-    put_link (n * 16 + count + 1) child t;
-    put_up child n t;
+    match child_at start t with
+      | 0xf0000000 -> ()
+      | child -> (
+        link_out start (start + most) t.links;
+        put_link (n * 16 + count + 1) child t;
+        put_up child n t
+      );
     recount right (most - 1) t;
     recount n (count + 1) t
   )
 
 // Let the children behind the one at a place go down by one. The last one is at end.
-let link_out : u32 -> u32 -> mut (btree a) -> () / state, diverge :=
-  | s end t when s < end -> (
-    put_link s (child_at (s + 1) t) t;
-    link_out (s + 1) end t
-  )
-  | _ end t -> put_link end nowhere t
+let link_out : u32 -> u32 -> mut (vec u32) -> () / state, diverge :=
+  | s end links -> remove_link s end (mut links[0..vec.len links])
 
-// Put the item between two neighbors and all of the right one behind those of the left one.
+let remove_link : u32 -> u32 -> mut (slice u32) -> () / state, diverge :=
+  | s end links when s < end ∧ s + 1 < slice.len links -> (
+    links[s] := links[s + 1];
+    remove_link (s + 1) end links
+  )
+  | _ end links when end < slice.len links -> (
+    links[end] := nowhere;
+  )
+  | _ _ _ -> ()
+
+// Append the separator and the right neighbour's items to the left node.
 let join : u32 -> u32 -> u32 -> mut (btree a) -> () / state, diverge :=
   | left right between t -> (
     let up    := between >> 4;
@@ -369,8 +408,8 @@ let join : u32 -> u32 -> u32 -> mut (btree a) -> () / state, diverge :=
     let item  := pull between (end - 1) (emptied (end - 1) t) t;
     shift (left * 16 + count) item t;
     trade_all (left * 16 + count + 1) (right * 16) more t;
-    adopt left (right * 16) (left * 16 + count + 1) (more + 1) t;
-    link_out (between + 1) end t;
+    adopt left (right * 16) (left * 16 + count + 1) (more + 1) t.links t.nodes;
+    link_out (between + 1) end t.links;
     recount left (count + more + 1) t;
     recount up (least - 1) t;
     free_node right t;
@@ -379,52 +418,75 @@ let join : u32 -> u32 -> u32 -> mut (btree a) -> () / state, diverge :=
       | _                -> ()
   )
 
-// Run act on each item in the order of the tree. act may change it where it lies, as long
-// as its place in the order stays the same.
+// Visit each child before the separator that follows it. The callback
+// may change the item as long as its place in the order stays the same.
 let {pub} change_all : (mut a -> () / e) -> mut (btree a) -> () / state, diverge, e :=
-  | act t -> change_from act (first t) t
+  | act t when 0 < t.size -> change_from act (t.root * 16) t
+  | _ _ -> ()
 
 let change_from : (mut a -> () / e) -> u32 -> mut (btree a) -> () / state, diverge, e :=
-  | act s t when s < vec.len t.slots -> (
-    changed act t.slots[s];
-    change_from act (after s t) t
-  )
-  | _ _ _ -> ()
+  | act s t -> match child_at s t with
+    | 0xf0000000 -> change_leaf act s (s + count_of (s >> 4) t) t.slots
+    | child -> (
+      change_from act (child * 16) t;
+      match 0 with
+        | _ when s & 15 < count_of (s >> 4) t -> (
+          change_at act s t;
+          change_from act (s + 1) t
+        )
+        | _                                   -> ()
+    )
 
-// The slot of the item behind the one at s, or nowhere.
+let change_leaf :
+  (mut a -> () / e) -> u32 -> u32 -> mut (vec (option a)) -> () / state, diverge, e :=
+  | act s end slots when s < end ∧ s < vec.len slots -> (
+    changed act slots[s];
+    change_leaf act (s + 1) end slots
+  )
+  | _ _ _ _ -> ()
+
+// Finish testing before moving any items so a failed test leaves every
+// item in place. Gather survivors in order, then drop the remaining tail.
+let {pub} retain : (ref a -> bool / e) -> mut (btree a) -> () / state, diverge, e :=
+  | test t -> (
+    let start := first t;
+    let end   := run_end start t;
+    mark_from test start end t;
+    match gather start end start 0 t with
+      | 0 -> clear t
+      | kept when kept < t.size -> shorten kept (last t >> 4) t
+      | _                       -> ()
+  )
+
+// A run is a whole leaf or a single separator between two leaves.
+let run_end : u32 -> ref (btree a) -> u32 :=
+  | s t -> match child_at s t with
+    | 0xf0000000 -> s + count_of (s >> 4) t
+    | _          -> s + 1
+
+let mark_from :
+  (ref a -> bool / e) -> u32 -> u32 -> mut (btree a) -> () / state, diverge, e :=
+  | test s end t when s < end ∧ s < vec.len t.slots -> (
+    match passed test t.slots[s] with
+      | yes -> set_mark (s >> 4) ((u32 1) << (s & 15)) 1 t
+      | _   -> set_mark (s >> 4) ((u32 1) << (s & 15)) 0 t;
+    mark_from test (s + 1) end t
+  )
+  | test _ end t when end < vec.len t.slots -> (
+    let next := after (end - 1) t;
+    mark_from test next (run_end next t) t
+  )
+  | _ _ _ _ -> ()
+
 let after : u32 -> ref (btree a) -> u32 / diverge :=
   | s t -> match child_at (s + 1) t with
     | 0xf0000000 -> settled (s + 1) t
     | next       -> lowest next t
 
-// From the end of a node the way leads up to the item behind it.
 let settled : u32 -> ref (btree a) -> u32 / diverge :=
-  | s t when s < vec.len t.slots -> (
-    match btree.holds t.slots[s] with
-      | true  -> s
-      | false -> settled (above (s >> 4) t) t
-  )
+  | s t when s & 15 < count_of (s >> 4) t -> s
+  | s t when s < vec.len t.slots          -> settled (above (s >> 4) t) t
   | _ _ -> nowhere
-
-// Keep the items that pass. Each is tested before the first one moves, so a test that
-// fails leaves the tree as it was. Then those that stay trade places with the ones in front
-// of them that go, in their order, and what is behind them goes.
-let {pub} retain : (ref a -> bool / e) -> mut (btree a) -> () / state, diverge, e :=
-  | test t -> (
-    mark_from test (first t) t;
-    match gather (first t) (first t) 0 t with
-      | 0    -> clear t
-      | kept -> shorten kept t
-  )
-
-let mark_from : (ref a -> bool / e) -> u32 -> mut (btree a) -> () / state, diverge, e :=
-  | test s t when s < vec.len t.slots -> (
-    match passed test t.slots[s] with
-      | yes -> set_mark (s >> 4) ((u32 1) << (s & 15)) 1 t
-      | _   -> set_mark (s >> 4) ((u32 1) << (s & 15)) 0 t;
-    mark_from test (after s t) t
-  )
-  | _ _ _ -> ()
 
 let set_mark : u32 -> u32 -> u32 -> mut (btree a) -> () / state :=
   | n bit stays t when n < vec.len t.nodes -> (
@@ -432,16 +494,22 @@ let set_mark : u32 -> u32 -> u32 -> mut (btree a) -> () / state :=
   )
   | _ _ _ _ -> ()
 
-let gather : u32 -> u32 -> u32 -> mut (btree a) -> u32 / state, diverge :=
-  | from to kept t when from < vec.len t.slots -> (
+let gather : u32 -> u32 -> u32 -> u32 -> mut (btree a) -> u32 / state, diverge :=
+  | from end to kept t when from < end -> (
     match is_marked from t with
-      | false -> gather (after from t) to kept t
+      | false -> gather (from + 1) end to kept t
       | true  -> (
-        vec.swap from to t.slots;
-        gather (after from t) (after to t) (kept + 1) t
+        match 0 with
+          | _ when from = to -> ()
+          | _                -> vec.swap from to t.slots;
+        gather (from + 1) end (after to t) (kept + 1) t
       )
   )
-  | _ _ kept _ -> kept
+  | _ end to kept t when end < vec.len t.slots -> (
+    let next := after (end - 1) t;
+    gather next (run_end next t) to kept t
+  )
+  | _ _ _ kept _ -> kept
 
 let is_marked : u32 -> ref (btree a) -> bool :=
   | s t when s >> 4 < vec.len t.nodes -> (
@@ -451,12 +519,44 @@ let is_marked : u32 -> ref (btree a) -> bool :=
   )
   | _ _ -> false
 
-let shorten : u32 -> mut (btree a) -> () / state, diverge :=
-  | n t when n < t.size -> (
-    let _ := take (last t) t;
-    shorten n t
+// Drop a run in reverse order, stopping at the same underflow as take.
+// The last leaf can only borrow from the left or join that neighbour. A
+// repair higher up moves their parent links but never changes the last leaf.
+let shorten : u32 -> u32 -> mut (btree a) -> () / state, diverge :=
+  | kept n t when kept < t.size -> (
+    let count := count_of n t;
+    let left  := match t.size - kept with
+      | _ when n = t.root          -> kept
+      | drop when drop + 6 < count -> count - drop
+      | _                          -> 6;
+    drop_to (n * 16 + count) (n * 16 + left) t;
+    recount n left t;
+    t.size := t.size - (count - left);
+    match up_of n t with
+      | 0xf0000000 -> ()
+      | up when left = 6 -> (
+        let between := up * 16 + count_of up t - 1;
+        let before  := child_at between t;
+        match 0 with
+          | _ when 7 < count_of before t -> (
+            lend_last before n between t;
+            shorten kept n t
+          )
+          | _ -> (
+            join before n between t;
+            shorten kept before t
+          )
+      )
+      | _                -> ()
   )
-  | _ _ -> ()
+  | _ _ _ -> ()
+
+let drop_to : u32 -> u32 -> mut (btree a) -> () / state, diverge :=
+  | end stop t when stop < end -> (
+    let _ := emptied (end - 1) t;
+    drop_to (end - 1) stop t
+  )
+  | _ _ _ -> ()
 
 // Drop every item. The storage stays for the next ones.
 let {pub} clear : mut (btree a) -> () / state, diverge :=
