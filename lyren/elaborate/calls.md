@@ -62,7 +62,14 @@ borrows a part, as in `add (made ()).left`, the type of the whole tells. The att
 named `lent_owner_` in [tests/soundness/ownership](../../tests/soundness/ownership)
 show both sides.
 
-An option, a result, a sum, a product or an array counts by its parts.
+An option, a result, a sum, a product, a record or an array counts by its parts.
+For a record with type parameters, each field counts with the arguments in place.
+In [held_record_copy](../../tests/soundness/ownership/held_record_copy.lyr),
+`keep` gives a function that returns a `packet u32` twice. It can do so because
+both fields copy. An owner supplied by
+[the type argument](../../tests/soundness/ownership/held_record_argument.lyr) or
+held in [a fixed field](../../tests/soundness/ownership/held_record_field.lyr)
+limits it to one call.
 
 ## Inputs
 

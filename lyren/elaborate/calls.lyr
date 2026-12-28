@@ -47,16 +47,15 @@ let rerun : bytes -> u32 -> u32 -> u32 :=
 
 // How often a function may be called that owns a value of this type: runs_again if
 // the value copies, runs_held if that depends on a type parameter and runs_once for
-// an owner. Sums, results and arrays copy when their parts do, as the evaluator has
-// it, and a value whose type is still open holds nothing of that type. The input in
-// let keep := | x -> (| () -> x) waits for a type though, and it may become a type
-// parameter, see awaited.lyr. So until then an open type counts as one.
+// an owner. An open type holds nothing yet, unless it is an input waiting for a
+// type as in let keep := | x -> (| () -> x). It may become a parameter, see awaited.lyr.
 let runs_owning : bytes -> u32 -> u32 :=
   | e ty -> (
     let t := resolve e ty;
     match type_kind e t with
       | _ when t = 0              -> runs_again
       | _ when limited e t        -> runs_of e t
+      | 43 when branch e 0        -> ascend e (runs_of_sum e t)
       | _ when copies_as_read e t -> runs_again
       | 11 when awaits e t        -> runs_held
       | 11 -> runs_again
@@ -72,7 +71,6 @@ let runs_owning : bytes -> u32 -> u32 :=
         let first := ascend e (runs_owning e (type_first e t));
         newer first (runs_owning e (type_second e t))
       )
-      | 43 when branch e 0 -> ascend e (runs_of_sum e t)
       | _                  -> runs_once
   )
 
@@ -82,6 +80,7 @@ let runs_of_sum : bytes -> u32 -> u32 :=
   | e sum -> (
     let index := type_second e sum;
     match sum_shape e index with
+      | 0 when sum_copies e sum -> runs_again
       | 0 -> (
         let own := runs_of_payloads e index (first_constructor e index) runs_again;
         match own with
@@ -89,9 +88,18 @@ let runs_of_sum : bytes -> u32 -> u32 :=
           | _ -> own
       )
       | 1 -> runs_once
-      | 3 -> runs_once
+      | 3 when declared_first e index = 0 -> runs_once
+      | 3 -> runs_of_fields e (fields_of e sum) runs_again
       | _ -> runs_perhaps
   )
+
+// Read the fields with their arguments in place once. An unfinished record has none.
+let runs_of_fields : bytes -> u32 -> u32 -> u32 :=
+  | e field found -> match field with
+    | 0 -> found
+    | _ when found = runs_once -> found
+    | _ -> runs_of_fields e (next_field e field)
+      (newer found (runs_owning e (field_type e field)))
 
 let runs_of_payloads : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e index constructor found -> (
