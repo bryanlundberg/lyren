@@ -338,10 +338,7 @@ cmp "$dir/model" "$dir/native"
 [refused_modules.lyr](refused_modules.lyr) puts a filter in the place of `optimize` or of the
 lowerer that refuses each module. The program has to come out without Coda then, for a
 module of `next_coda`, for one of `lift` and for a profile with `optimize`, which says
-`Plain`. A filter is asked once for each of them. `log_checks` there builds six units that
-share the [log of `optimize`](../../../coda/graph/memo.md), also at the same time and behind a
-log that was cut off, changed or is of another tool. Each program has to be the one of an empty
-directory.
+`Plain`. A filter is asked once for each of them.
 
 [library_words.lyr](library_words.lyr) writes modules into a copy of the library. A program
 has to find what it names there however the source writes it, and must not meet a mistake in
