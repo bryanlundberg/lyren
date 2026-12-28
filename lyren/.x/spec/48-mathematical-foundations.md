@@ -221,6 +221,15 @@ claim that a general `refl` is valid when endpoints are not convertible.
 For the already specified [order proofs](12-kernel.md#proofs-of-orders),
 retain their existing rules.
 
+For an implicit hypothesis, try a unique local witness before structural
+derivation. A tie still needs an explicit argument. In the absence of a
+witness, the [dependent elaborator](../../compiler/dependent/implicits.md#hypotheses)
+recognizes `∀ (x y : P) -> x = y` after substitution when `P` is an order
+on natural numbers. Both inputs are explicit, with no written usage, and
+each endpoint names the corresponding input. Insert `| x y -> refl` and
+check it as an ordinary argument. This proves uniqueness even when the
+order is false. It supplies no proof of the order itself.
+
 Do not identify arbitrary equality proofs. For two paths in the Boolean
 universe, the constant path and the univalence path given by Boolean
 negation have observably different transports:

@@ -126,6 +126,28 @@ form.
 - If two inputs fit, the source has to name one (E36). All proofs of an order are equal, so
   there the nearest one is taken. A proof of `i + 1 < n` also fills `i < n`.
 
+When no witness fits, the checker can build one for
+[`is_prop` of an order](../../.x/spec/48-mathematical-foundations.md#proof-irrelevance-conversion-and-erasure).
+Here `same` uses the standard library definition at any level.
+
+```lyren
+let env.core.(num.(nat), proof.(refl), universe.(level, type))
+
+let env.std.proof.prop.(is_prop)
+
+let same : ∀ {u : level} {a : type u} {h : is_prop a} (x y : a) -> x = y :=
+  | x y -> h x y
+
+let order :=
+  | (m n : nat) (p q : m ≤ n) : same p q = refl -> refl
+```
+
+The type of `p` fixes `a` to `m ≤ n`. The remaining input has type
+`∀ (x y : m ≤ n) -> x = y`, so the checker inserts `| x y -> refl`.
+It reads the two binders and the endpoints after substitution. The name
+`is_prop` plays no part. Replacing `m ≤ n` by `m = n` leaves the input open
+(E36). See [the examples](../../.x/tests/evidence/numbers/lemmas.lyr).
+
 ## Uses without a call
 
 A first-class use of such a function where an explicit function type is expected, as in

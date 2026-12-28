@@ -130,16 +130,57 @@ let is_claim : bytes -> u32 -> bool :=
     | 70 -> true
     | _  -> false
 
-// The one implicit input in scope that proves the claim. Two of them leave the choice to
-// the source, unless they prove an order, since all proofs of an order are equal.
+// Only an empty search may build a proof. Two witnesses leave the choice to the
+// source, unless they prove an order, since all proofs of an order are equal.
 let evidence : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env claim found -> match env with
-    | 0 -> found
+    | 0 when found = 0 -> order_proposition b claim
+    | 0                -> found
     | _ when proves b (second b env) claim -> match found with
       | _ when tag_of b claim = 70 -> numbers.restated b (second b env) claim
       | 0 -> evidence b (third b env) claim (first b (second b env))
       | _ -> 0
     | _                                    -> evidence b (third b env) claim found
+
+// The expansion of is_prop on an order is (x y : order) -> x = y. Build
+// | x y -> refl as an ordinary argument, with fresh names for its inputs.
+let order_proposition : bytes -> u32 -> u32 :=
+  | b claim -> match tag_of b claim with
+    | 11 when tag_of b (second b claim) = 70 ->
+      match order_endpoints b claim (third b claim) with
+        | false -> 0
+        | true  -> (
+          let order := second b claim;
+          let x     := terms.fresh b;
+          let y     := terms.fresh b;
+          let proof := node b 72 0 order x     0;
+          let path  := node b 36 0 0     proof 0;
+          node b 12 0 x order (node b 12 0 y order path)
+        )
+    | _                                      -> 0
+
+let order_endpoints : bytes -> u32 -> u32 -> bool :=
+  | b claim rest -> match tag_of b rest with
+    | 11 -> (
+      let goal := third b rest;
+      match tag_of b goal with
+        | 36 when order_input b claim (first b goal) (second b goal) ->
+          order_input b rest (first b goal) (third b goal)
+        | _                                                          -> false
+    )
+    | _  -> false
+
+// Each endpoint must name its own plain input under the order proof (72).
+let order_input : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b input order endpoint -> match tag_of b endpoint with
+    | 72 -> (
+      let key := first b input;
+      match arena.braces b key with
+        | _ when 0 < second b key        -> false
+        | 0 when second b endpoint = key -> convertible b (second b input) order
+        | _                              -> false
+    )
+    | _  -> false
 
 let proves : bytes -> u32 -> u32 -> bool :=
   | b local claim -> match tag_of b (first b local) with
