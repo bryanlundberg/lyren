@@ -265,46 +265,57 @@ let push_preds : bytes -> u32 -> u32 -> u32 -> u32 :=
 // native allocation.
 let max_per_loop := 12
 
+// What a round takes out of the loop: whole instructions, or the part of a product that does
+// not change. A product may still leave as a whole while others do, so its part comes last.
+let round := (
+  | wholes
+  | parts
+)
+
 // Hoist loop-invariant instructions from work[0..total-1] into preheader p
 // until a fixed point or the per-loop cap is reached.
 let hoist_loop : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b p total found -> match found < max_per_loop with
     | false -> found
     | true  -> (
-      let head := cells.load b work |> scan_block b p found;
-      let next := scan_body b p (total - 1) head;
+      let next := scan_loop b p wholes total found;
       match next - found with
-        | 0                -> found
-        | _ when total < 3 -> next
+        | 0                -> scan_loop b p parts total next
+        | _ when total < 3 -> scan_loop b p parts total next
         | _                -> hoist_loop b p total next
     )
 
-let scan_body : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b p idx found -> match idx with
+let scan_loop : bytes -> u32 -> round -> u32 -> u32 -> u32 :=
+  | b p it total found ->
+    cells.load b work
+      |> scan_block b p it found
+      |> scan_body  b p it (total - 1)
+
+let scan_body : bytes -> u32 -> round -> u32 -> u32 -> u32 :=
+  | b p it idx found -> match idx with
     | 0 -> found
     | _ when max_per_loop < found + 1 -> found
-    | _ -> (
-      let next := cells.load b (work + 2 * idx) |> scan_block b p found;
-      scan_body b p (idx - 1) next
-    )
+    | _ ->
+      cells.load b (work + 2 * idx)
+        |> scan_block b p it found
+        |> scan_body  b p it (idx - 1)
 
-let scan_block : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b p found n -> (
+let scan_block : bytes -> u32 -> round -> u32 -> u32 -> u32 :=
+  | b p it found n -> (
     let list := flow.start b n;
     let v    := flow.first_value b n + cells.load b list;
-    instructions b p (code.after_list b list) (flow.ending b n) v found
+    instructions b p it (code.after_list b list) (flow.ending b n) v found
   )
 
-let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b p at last v found -> match at with
+let instructions : bytes -> u32 -> round -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p it at last v found -> match at with
     | _ when at = last                -> found
     | _ when max_per_loop < found + 1 -> found
     | _ -> (
-      let def  := code.defined b at;
-      let more := match try_hoist b p at v (max_per_loop - found) with
-        | 0 -> try_spread b p at v
-        | n -> n;
-      instructions b p (code.after b at) last (v + def) (found + more)
+      let more := match it with
+        | wholes -> try_hoist b p at v (max_per_loop - found)
+        | parts  -> try_spread b p at v;
+      instructions b p it (code.after b at) last (v + code.defined b at) (found + more)
     )
 
 // Only verified operations that are total on their input types. In particular
@@ -322,21 +333,17 @@ let try_hoist : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let right := match count with
           | 1 -> left
           | _ -> cells.load b (at + 4);
-        hoist_op b p v left right room |> whole_again b p at v
+        hoist_op b p v left right room
       )
   )
 
-// Let the part of `(x + y) * c` that does not change go in front of the loop. A value that has
-// gone itself is no product here any more.
+// Let the part of `(x + y) * c` that does not change go in front of the loop.
 let try_spread : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b p at v -> match factor b at with
-    | 0 -> 0
-    | c -> (
-      let s := multiplied b at;
-      match can_spread b at v s with
-        | false -> 0
-        | true  -> stand.definition b s |> spread_sum b p at v c
-    )
+  | b p at v -> match product_at b at with
+    | other -> 0
+    | times (s, c) -> match can_spread b at v s with
+      | false -> 0
+      | true  -> stand.definition b s |> spread_sum b p at v c
 
 let spread_sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b p at v c sum -> (
@@ -349,27 +356,18 @@ let spread_sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> 0
   )
 
-// A product with a row of spread.lyr can still leave a loop as a whole, once it is known that
-// the other part does not change either. In front of the same loop it needs no row then.
-let whole_again : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b p at v moved -> (
-    let _ := match moved with
-      | 0 -> 0
-      | _ -> match spread.is_marked b at with
-        | false -> 0
-        | true  -> spread.drop_at b v at p;
-    moved
-  )
-
+// Whether v is still a product in the loop, and s a sum that only v reads.
 let can_spread : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at v s -> match stand.definition b s with
-    | 0 -> false
-    | _ when 0 < stand.mark_of b at -> false
-    | _ when stand.is_hoisted b v   -> false
-    | sum -> match code.operation b sum with
-      | 1 -> match spread.has_room b with
-        | true  -> regroup.read_once b s
-        | false -> false
+  | b at v s -> match stand.is_hoisted b v with
+    | true  -> false
+    | false -> match stand.mark_of b at with
+      | 0 -> match stand.definition b s with
+        | 0   -> false
+        | sum -> match code.operation b sum with
+          | 1 -> match spread.has_room b with
+            | true  -> regroup.read_once b s
+            | false -> false
+          | _ -> false
       | _ -> false
 
 // Whether a value is there in front of the loop and is no literal.
@@ -388,39 +386,45 @@ let spread_parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b p at v c x y -> match is_literal b x with
     | true  -> 0
     | false -> (
-      let k := match stand.definition b x with
-        | 0    -> 0
-        | from -> factor b from;
-      let (u, f) := match k with
-        | 0 -> (x, c)
-        | _ -> (stand.definition b x |> multiplied b, k * c);
+      let inner := match stand.definition b x with
+        | 0    -> other
+        | from -> product_at b from;
+      let changing := match inner with
+        | other        -> (x, c)
+        | times (u, k) -> (u, k * c);
       let _ := stand.mark_hoists b;
-      let _ := flow.ending b p |> spread.add b (v, at) (u, f) (y, c) p;
+      let _ := flow.ending b p |> spread.add b (v, at) changing (y, c) p;
       1
     )
 
-// The small literal of a product or a shift, or 0, and the value that it multiplies.
-let most_factor := 4096
+// A value and the small literal that multiplies it, as a product or as a shift.
+let product := (
+  | other
+  | times (u32, u32)
+)
 
-let factor : bytes -> u32 -> u32 :=
+let product_at : bytes -> u32 -> product :=
   | b at -> match code.operation b at with
-    | 3  -> match cells.load b (at + 4) |> small b with
-      | 0 -> cells.load b (at + 2) |> small b
-      | c -> c
+    | 3  -> times_either b (cells.load b (at + 2)) (cells.load b (at + 4))
     | 11 -> match cells.load b (at + 4) |> small b with
-      | n when n - 1 < 11 -> power n
-      | _                 -> 0
-    | _  -> 0
+      | n when n - 1 < 11 -> times (cells.load b (at + 2), power n)
+      | _                 -> other
+    | _  -> other
 
-let multiplied : bytes -> u32 -> u32 :=
-  | b at -> match cells.load b (at + 4) |> is_literal b with
-    | true  -> cells.load b (at + 2)
-    | false -> cells.load b (at + 4)
+let times_either : bytes -> u32 -> u32 -> product :=
+  | b x y -> match small b y with
+    | 0 -> match small b x with
+      | 0 -> other
+      | c -> times (y, c)
+    | c -> times (x, c)
 
 let power : u32 -> u32 :=
   | n -> match n with
     | 0 -> 1
     | _ -> 2 * power (n - 1)
+
+// A literal below most_factor, or 0 for any other value.
+let most_factor := 4096
 
 let small : bytes -> u32 -> u32 :=
   | b v -> match is_literal b v with
