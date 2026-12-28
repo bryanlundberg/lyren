@@ -6,7 +6,8 @@
 All threads of a run share the memory. Together with the [atomic forms](atomics.md) this is
 the profile [Flat F3](../.x/spec/extensions.md#flat-f3) without volatile access. The verifier,
 the interpreter and the passes know both forms, and [`wait` and `wake`](#sleep) of Wire v2.
-No compiler and no lowerer does yet.
+Programs for [macOS on aarch64](#in-a-program-for-macos) start threads. No compiler and no other
+lowerer does yet.
 
 ```json
 {"version":1,"memory":1,"exports":["main"],"functions":[
@@ -177,23 +178,43 @@ and not of the format:
 A pass can change how many transitions a thread takes. So a module whose answer depends on
 the order of its threads can give another one behind the passes, and both are right.
 
+## In a program for macOS
+
+`//coda/targets:aarch64_macos` takes a module with threads. The
+[page on systems](../system/README.md#threads) has the parts. This is what a module sees:
+
+| | |
+| --- | --- |
+| Threads at a time | 256 beside the export. With none free, or if macOS refuses the thread or its stack, `spawn` gives 0. An ended thread counts until its join |
+| Handles | A run has 2^32 less 256. A `spawn` behind the last one gives 0 |
+| Stack | Each thread gets one as large as that of the export: what the [bound](../machine/README.md#the-bound-of-the-stack) says for whoever needs the most, or 8 MiB. A full one ends the run as `inconclusive room` does |
+| Input | A `read` waits for no other form than another `read`. So the others go on while one thread waits for input, and a trap or `stop` still ends the run. The program keeps no output back that long |
+| Output | An end writes the output that waits once. Nothing of what other threads write behind that comes out |
+| Races | The program does not look for them |
+| `wait`, `wake` | Not yet. The function of the library for them, `os_sync_wait_on_address`, came with macOS 14.4, and a program here runs from macOS 13 on |
+
+A program can also call [functions of C](../system/README.md#functions-of-c) and
+[services of the process](imports.md#services-of-the-process) in its threads. Two threads can be in
+C at once, so such a function has to allow that.
+
 ## The other tools
 
-`compile`, `compile_wasi`, `narrow` and all lowerers print `unsupported instruction`
-for a module with one of the four forms, also in a block that no path reaches.
+`compile`, `compile_wasi`, `narrow`, the lowerer for [exports](../arch/aarch64/README.md#object-file)
+and those for all other targets print `unsupported instruction` for a module with one of the four
+forms, also in a block that no path reaches. The one for programs for macOS does so for `wait` and
+`wake`.
 [kinds.lyr](kinds.lyr) looks for them. The [component compiler](../component/README.md#what-stays)
 checks every function but refuses these forms only in functions the world keeps.
 
-A lowering needs these parts:
+A lowering needs these parts. [threads.lyr](../system/macos/threads.lyr) of macOS has all but the last two:
 
 - A start for a thread that sets up its stack and its registers and hands over the inputs, and
   the [bound of the stack](../machine/README.md#the-bound-of-the-stack) for each thread.
-- The room of each thread, and its limit, in a place of the thread. The programs of today keep
-  one for the process.
+- The room of each thread, and its limit, in a place of the thread.
 - A table of handles that gives each `join` its thread once, and a count of threads without a
   join for the return of the export.
-- One lock around the waiting output and input, and an end of the process that writes the
-  output once.
+- A lock around the waiting output and one around the input, and an end of the process that
+  writes the output once. With one for both, a run could not end while a thread waits for input.
 - The [system calls](../.x/spec/machine.md) for `wait` and `wake`, whose time and count they have
   to convert.
 - For WebAssembly a `shared` memory, a global of its own for the room of each instance, and a

@@ -1,4 +1,531 @@
-// No program of this system starts a thread yet.
-let {pub} env.package.machine.threadless.(must_fit, spawn, join)
+// Threads of a program for macOS, which come from the POSIX functions of the library. See
+// graph/threads.md for what `spawn` and `join` mean. A program without them has nothing
+// from here.
+//
+// x29 stands on a frame of its own in each thread, see arch/aarch64/frame.lyr. That has the
+// limit of the stack, how the thread rounds and the words that a call passes without a
+// register, and x26 is the room of the thread. So the functions have the same code in every
+// thread. A thread has two stacks as the program itself has: the library gives one, where
+// that frame and the functions of C are, and the functions of the module get another one
+// with a guard page.
+//
+// 16 KiB below the memory stands a table with a row for each thread:
+//
+//   0  the handle that a join can take, or 0
+//   4  a multiple of 256 that no earlier thread of this row had, or 0 before the first one
+//   8  the thread as the library names it
+//   16 where the mapping with its stack starts, or 0
+//   24 1 while the row belongs to a thread, or 0
+//
+// A handle is the number of its row and the multiple behind it. So it is never 0, and no
+// two threads of a run have the same one. A row that has had all of them stays taken. The
+// next thread of a row gets the same stack again.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
 
-let {pub} env.package.machine.threadless.(open_streams, guard_streams)
+let env.package.graph.cells
+
+let env.package.graph.words.(sub)
+
+let env.package.graph.text
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+let env.package.machine.sizes
+
+let env.package.machine.threadless
+
+let env.package.machine.jumps
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.arch.packed
+
+let env.package.arch.steps
+
+let env.package.arch.frame
+
+let env.package.arch.references
+
+let env.package.system.symbols
+
+let env.package.system.calls
+
+let env.package.system.capacity
+
+let row_bytes   := 32
+
+let most        := 256
+
+let table_pages := 4
+
+// Single words are counted from the memory, as those of streams.lyr. Here are how many
+// threads no join has come back from and whether one waits for input.
+let running := 0 - 6
+
+let reading := 0 - 5
+
+// How far below the memory the others stand, in bytes: how large the mapping of a stack is,
+// three locks, and what the library has to know about each new thread.
+let stack_size  := 64
+
+let output_lock := 72
+
+let input_lock  := 80
+
+let table_lock  := 88
+
+let attributes  := 160
+
+// `wait` and `wake` have no code here. The function of the library for them came with
+// macOS 14.4, and a program runs on macOS 13.
+let {pub} must_fit : bytes -> u32 :=
+  | b -> match get (b, places.has_waits) with
+    | 0 -> 0
+    | _ -> text.stop "unsupported instruction"
+
+let is_threaded : bytes -> bool :=
+  | b -> get (b, places.threads) = 1
+
+let below : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b d distance to -> encoder.sub_number b 1 d bank.memory distance to
+
+let locked : bytes -> u32 -> u32 -> u32 :=
+  | b lock to -> below b 0 lock to |> calls.enter b calls.os_unfair_lock_lock
+
+let unlocked : bytes -> u32 -> u32 -> u32 :=
+  | b lock to -> below b 0 lock to |> calls.enter b calls.os_unfair_lock_unlock
+
+// What a routine that returns has around a call of its own.
+let open : bytes -> u32 -> u32 :=
+  | b to -> encoder.push_two b 30 31 2 to
+
+let close : bytes -> u32 -> u32 :=
+  | b to -> encoder.pop_two b 30 31 2 to |> encoder.return b
+
+// The function comes in the register that no move of an input changes.
+let target := 15
+
+// Call f with its inputs where any call has them. The handle comes as its result.
+let {pub} spawn : bytes -> u32 -> u32 -> u32 :=
+  | b f to ->
+    references.of_function b target f to
+      |> jumps.to_known b branches.call tables.spawn
+
+let {pub} join : bytes -> u32 -> u32 -> u32 :=
+  | b x to -> encoder.lower_half b 0 x to |> jumps.to_known b branches.call tables.join
+
+// The streams. One lock is for the output that waits and one for the input, so a thread
+// can write and the run can end while another one waits for input. Whoever has the second
+// one can ask for the first one, and nobody does so the other way round.
+//
+// An end of the run takes the lock for the output and never gives it back. So the output
+// goes out once, only one thread ends the process, and no other one writes behind it.
+let {pub} open_streams : bytes -> u32 -> u32 :=
+  | b to -> (
+    let _ := threadless.open_streams b to;
+    match is_threaded b with
+      | false -> to
+      | true  -> closing b to |> prompt b |> deaf b
+  )
+
+let closing : bytes -> u32 -> u32 :=
+  | b to -> (
+    let _ := cells.store4 b tables.closing to;
+    open b to
+      |> locked b output_lock
+      |> encoder.pop_two b 30 31 2
+      |> jumps.to_known b branches.jump tables.flush
+  )
+
+// Nothing waits while a thread waits for input, also if another one writes then.
+let prompt : bytes -> u32 -> u32 :=
+  | b to -> (
+    let _ := cells.store4 b tables.prompt to;
+    if_alone b tables.flush to
+      |> open b
+      |> locked b output_lock
+      |> jumps.to_known b branches.call tables.flush
+      |> encoder.literal b 2 1 0
+      |> mark_reading b 2
+      |> unlocked b output_lock
+      |> close b
+  )
+
+let mark_reading : bytes -> u32 -> u32 -> u32 :=
+  | b x to -> below b 0 (0 - 8 * reading) to |> encoder.store b x 0 0
+
+let deaf : bytes -> u32 -> u32 :=
+  | b to -> (
+    let _ := cells.store4 b tables.deaf to;
+    jumps.to_known b branches.call tables.closing to
+      |> jumps.to_known b branches.jump tables.broken
+  )
+
+// Nobody can start a thread but the one that is here, so without another one it needs no
+// lock. It leaves for the plain routine then.
+let if_alone : bytes -> u32 -> u32 -> u32 :=
+  | b plain to ->
+    encoder.load_two b bank.spare bank.other bank.memory running to
+      |> jumps.to_known b (branches.jump_if_zero 1 bank.spare) plain
+
+// Put a lock around each plain routine. They change no other register than x15 to x17, but
+// the library may.
+let {pub} guard_streams : bytes -> u32 -> u32 :=
+  | b to -> match is_threaded b with
+    | false -> to
+    | true  -> (
+      let heard := if_alone b tables.input to |> guarded b tables.input input_lock;
+      let given := mark_reading b 31 heard |> released b input_lock;
+      let _     := cells.store4 b tables.input to;
+      let said := if_alone b tables.output given |> guarded b tables.output output_lock;
+      let shown := encoder.load_two b 0 1 bank.memory running said;
+      let start := branches.wait b (branches.jump_if_zero 1 1) 0 shown;
+      let out   := jumps.to_known b branches.call tables.flush start;
+      let _     := branches.aim b (start - 4) out;
+      let wrote := released b output_lock out;
+      let _     := cells.store4 b tables.output given;
+      let sent  := guarded b tables.send output_lock wrote |> released b output_lock;
+      let _     := cells.store4 b tables.send wrote;
+      let last  := open b sent
+        |> locked b output_lock
+        |> jumps.to_known b branches.call tables.flush
+        |> unlocked b output_lock
+        |> close b;
+      let _ := cells.store4 b tables.flush sent;
+      last
+    )
+
+// x0 to x17 and x30 take 20 words of the stack, and the wide registers stand above them.
+let aside := 160 + 16 * bank.wides
+
+let guarded : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b plain lock to ->
+    encoder.sub_number b 1 encoder.stack encoder.stack aside to
+      |> pairs b frame.saving encoder.stack 0 18
+      |> encoder.store b 30 encoder.stack 18
+      |> wides b frame.saving encoder.stack 10 0
+      |> locked b lock
+      |> encoder.load_two b 14 15 encoder.stack 14
+      |> encoder.load_two b 16 17 encoder.stack 16
+      |> jumps.to_known b branches.call plain
+      |> encoder.store b 15 encoder.stack 15
+
+let released : bytes -> u32 -> u32 -> u32 :=
+  | b lock to ->
+    unlocked b lock to
+      |> wides b frame.restoring encoder.stack 10 0
+      |> encoder.load b 30 encoder.stack 18
+      |> pairs b frame.restoring encoder.stack 0 18
+      |> encoder.add_number b 1 encoder.stack encoder.stack aside
+      |> encoder.return b
+
+// The registers from x on, of which each has its own word behind the base.
+let pairs : bytes -> frame.direction -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b way base x stop to -> match x with
+    | _ when x = stop -> to
+    | _ -> (
+      let next := match way with
+        | frame.saving    -> encoder.store_two b x (x + 1) base x to
+        | frame.restoring -> encoder.load_two  b x (x + 1) base x to;
+      pairs b way base (x + 2) stop next
+    )
+
+// The wide registers that have values, from the one with number n on. The place is counted
+// in 16 bytes.
+let wides : bytes -> frame.direction -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b way base k n to -> match n with
+    | _ when n = bank.wides -> to
+    | _ -> (
+      let next := match way with
+        | frame.saving    -> packed.store b (bank.wide_of n) base (k + n) to
+        | frame.restoring -> packed.load  b (bank.wide_of n) base (k + n) to;
+      wides b way base k (n + 1) next
+    )
+
+// Leave the process. The library runs what a return from its main would run.
+let {pub} leave : bytes -> u32 -> u32 :=
+  | b to -> match is_threaded b with
+    | false -> frame.close b frame.all to
+    | true  ->
+      encoder.add_number b 1 encoder.stack 29 0 to |> calls.enter b calls.exit
+
+// The start of a program has its memory and its frame. Say how large the stack of a new
+// thread for the module is, and what the library has to know.
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b to -> match is_threaded b with
+    | false -> to
+    | true  ->
+      encoder.literal b 1 (capacity.guard + cells.load4 b tables.stack) 0 to
+        |> below b 0 stack_size
+        |> encoder.store b 1 0 0
+        |> below b 0 attributes
+        |> calls.enter b calls.pthread_attr_init
+        |> for_foreign b
+
+// Functions of C get as much in a thread as a program usually has for them, or what the
+// imports state. Any other module leaves the size to the library, which keeps such stacks
+// for the next threads.
+let for_foreign : bytes -> u32 -> u32 :=
+  | b to -> match symbols.any b with
+    | false -> to
+    | true  -> (
+      let own   := sizes.passed_bytes b / capacity.page + 2;
+      let least := symbols.deepest b / capacity.page + own;
+      let pages := match least < usual_pages with
+        | true  -> usual_pages
+        | false -> least;
+      below b 0 attributes to
+        |> encoder.literal b 1 (capacity.page * pages) (pages / 262144)
+        |> calls.enter b calls.pthread_attr_setstacksize
+        |> jumps.to_known b (branches.jump_if_zero 0 0 |> branches.unless) tables.broken
+    )
+
+let usual_pages := 512
+
+// The export has returned. That is a trap if a thread is left.
+let {pub} finish : bytes -> u32 -> u32 :=
+  | b to -> match is_threaded b with
+    | false -> to
+    | true  -> (
+      let any := branches.jump_if_zero 1 bank.spare |> branches.unless;
+      encoder.load_two b bank.spare bank.other bank.memory running to
+        |> jumps.to_known b any tables.trap
+    )
+
+let {pub} routines : bytes -> u32 -> u32 :=
+  | b to -> match is_threaded b with
+    | false -> to
+    | true  -> (
+      let start := worker b to;
+      starter b to start |> joiner b
+    )
+
+// What a new thread gets from its starter stands at the upper end of the new stack: x0 to
+// x15, the wide registers, the arguments of the program, the memory with the limit of the
+// stack, and the words of the inputs without a register. These are the places of the
+// parts, counted in eight bytes. Nobody reads them any more once the function runs.
+let its_arguments := 16 + 2 * bank.wides
+
+let its_state     := its_arguments + 2
+
+let its_words     := its_state     + 2
+
+let handed_bytes : bytes -> u32 :=
+  | b -> 8 * its_words + sizes.passed_bytes b
+
+// Copy so many bytes from x0 to x1, a multiple of 16. It changes x0 to x4.
+let copy : bytes -> u32 -> u32 -> u32 :=
+  | b length to -> match length with
+    | 0 -> to
+    | _ -> (
+      let again := encoder.literal b 2 length 0 to |> encoder.add b 1 2 0 2;
+      encoder.load_two b 3 4 0 0 again
+        |> encoder.store_two b 3 4 1 0
+        |> encoder.add_number b 1 0 0 16
+        |> encoder.add_number b 1 1 1 16
+        |> encoder.compare b 1 0 2
+        |> branches.back b (branches.jump_if encoder.different) again
+    )
+
+// The library calls this with the place of all that in x0. The function starts with an
+// empty stack and all of the room. What a signal does goes below the stack pointer, so
+// that moves last.
+let worker : bytes -> u32 -> u32 :=
+  | b to -> (
+    let from := bank.other;
+    let top  := bank.spare;
+    frame.open b frame.all to
+      |> encoder.move b from 0
+      |> encoder.load_two b 0 1 from its_arguments
+      |> encoder.store b 0 29 frame.argc
+      |> encoder.store b 1 29 frame.argv
+      |> encoder.load_two b bank.memory 0 from its_state
+      |> encoder.store b 0 29 frame.limit
+      |> encoder.add_number b 1 0 from (8 * its_words)
+      |> encoder.add_number b 1 1 29 (8 * steps.own_words)
+      |> copy b (sizes.passed_bytes b)
+      |> encoder.literal b bank.room (cells.load4 b places.room) 0
+      |> encoder.literal b top (handed_bytes b) 0
+      |> encoder.add b 1 top from top
+      |> wides b frame.restoring from 8 0
+      |> pairs b frame.restoring from 0 16
+      |> encoder.add_number b 1 encoder.stack top 0
+      |> encoder.call_at b target
+      |> encoder.literal b 0 0 0
+      |> frame.close b frame.all
+  )
+
+// The row of a thread, the number of the row, then the stack and at last the handle, and
+// what the thread gets. No call changes these, and the function that starts a thread can
+// have values there.
+let row    := 19
+
+let index  := 20
+
+let stack  := 21
+
+let handle := 21
+
+let handed := 22
+
+let kept   := 512
+
+// Three words behind what the new thread gets.
+let own_registers : bytes -> frame.direction -> u32 -> u32 :=
+  | b way to -> match way with
+    | frame.saving    ->
+      encoder.store_two b row index encoder.stack 58 to
+        |> encoder.store_two b stack handed encoder.stack 60
+        |> encoder.store b 30 encoder.stack 62
+    | frame.restoring ->
+      encoder.load_two b row index encoder.stack 58 to
+        |> encoder.load_two b stack handed encoder.stack 60
+        |> encoder.load b 30 encoder.stack 62
+
+// Count the thread in w1 more, which can be one less.
+let count : bytes -> bool -> u32 -> u32 :=
+  | b more to -> (
+    let next := below b 0 (0 - 8 * running) to |> encoder.load b 1 0 0;
+    let done := match more with
+      | true  -> encoder.add_number b 1 1 1 1 next
+      | false -> encoder.sub_number b 1 1 1 1 next;
+    encoder.store b 1 0 0 done
+  )
+
+let if_any : u32 -> u32 :=
+  | x -> branches.jump_if_zero 0 x |> branches.unless
+
+// Start a thread. One lock holds until its handle is in the table, so a join finds all of
+// it or nothing. The thread counts before it runs, since it looks there whether it is
+// alone. If the table is full or the system refuses something, the handle is 0.
+let starter : bytes -> u32 -> u32 -> u32 :=
+  | b first to -> (
+    let given := encoder.literal b handle 0 0 to;
+    let undo  := unlocked b table_lock given
+      |> encoder.lower_half b 0 handle
+      |> own_registers b frame.restoring
+      |> encoder.add_number b 1 encoder.stack encoder.stack kept
+      |> encoder.return b;
+    let start := count b false undo |> branches.back b branches.jump to;
+    let _     := cells.store4 b tables.spawn start;
+    let look  := encoder.sub_number b 1 encoder.stack encoder.stack kept start
+      |> pairs b frame.saving encoder.stack 0 16
+      |> wides b frame.saving encoder.stack 8 0
+      |> own_registers b frame.saving
+      |> locked b table_lock
+      |> encoder.sub_pages b row bank.memory table_pages
+      |> encoder.literal b index 0 0;
+    let found := encoder.load b 0 row 3 look
+      |> branches.wait b (branches.jump_if_zero 0 0) 0;
+    let taken := encoder.add_number b 1 row row row_bytes found
+      |> encoder.add_number b 1 index index 1
+      |> encoder.compare_number b 1 index most
+      |> branches.back b (branches.jump_if encoder.different) look
+      |> branches.back b branches.jump to;
+    let _     := branches.aim b (found - 4) taken;
+    let ready := mapped b to taken
+      |> encoder.add_number b 1 0 encoder.stack 0
+      |> encoder.move b 1 handed
+      |> copy b (8 * its_arguments)
+      |> encoder.load b 0 29 frame.argc
+      |> encoder.load b 1 29 frame.argv
+      |> encoder.store_two b 0 1 handed its_arguments
+      |> encoder.add_pages b 0 stack capacity.limit_pages
+      |> encoder.store_two b bank.memory 0 handed its_state
+      |> encoder.add_number b 1 0 29 (8 * steps.own_words)
+      |> encoder.add_number b 1 1 handed (8 * its_words)
+      |> copy b (sizes.passed_bytes b)
+      |> count b true
+      |> encoder.add_number b 1 0 row 8
+      |> below b 1 attributes
+      |> branches.back b (encoder.address 2) first
+      |> encoder.move b 3 handed
+      |> calls.enter b calls.pthread_create
+      |> branches.back b (if_any 0) undo;
+    load_four b 1 handle ready
+      |> encoder.add_number b 0 handle handle most
+      |> store_four b 1 handle
+      |> encoder.add b 0 handle handle index
+      |> store_four b 0 handle
+      |> encoder.literal b 0 1 0
+      |> encoder.store b 0 row 3
+      |> branches.back b branches.jump given
+  )
+
+// One of the first two numbers of a row. The register comes behind the number, or suite 72
+// would take it for a place of the state.
+let load_four : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k d to -> encoder.load_half b d row k to
+
+let store_four : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k x to -> encoder.store_half b x row k to
+
+// Find the stack of a row, or map one with a guard page below it. The first thread of a
+// row that gets one leaves it there.
+let mapped : bytes -> u32 -> u32 -> u32 :=
+  | b refused to -> (
+    let start := encoder.load b stack row 2 to
+      |> branches.wait b (branches.jump_if_zero 1 stack |> branches.unless) 0;
+    let there := encoder.literal b 0 0 0 start
+      |> below b 1 stack_size
+      |> encoder.load b 1 1 0
+      |> capacity.map b
+      |> encoder.add_number b 1 1 0 1
+      |> branches.back b (branches.jump_if_zero 1 1) refused
+      |> encoder.move b stack 0
+      |> encoder.store b stack row 2;
+    let _ := branches.aim b (start - 4) there;
+    encoder.move b 0 stack there
+      |> capacity.protect b
+      |> branches.back b (if_any 0) refused
+      |> below b 0 stack_size
+      |> encoder.load b 0 0 0
+      |> encoder.add b 1 handed stack 0
+      |> encoder.literal b 0 (handed_bytes b) 0
+      |> encoder.operation b sub 1 handed handed 0
+  )
+
+// Wait for the thread of the handle in w0. Whoever finds the handle in the table takes it
+// away, so nobody else can. A thread that joins itself waits forever, and the library
+// answers with an error then.
+let joiner : bytes -> u32 -> u32 :=
+  | b to -> (
+    let start := calls.enter b calls.pause to |> branches.back b branches.jump to;
+    let _     := cells.store4 b tables.join start;
+    let left  := jumps.to_known b (branches.jump_if_zero 0 0) tables.trap start
+      |> encoder.push_two b row handle 4
+      |> encoder.store b 30 encoder.stack 2
+      |> encoder.lower_half b handle 0
+      |> encoder.sub_pages b row bank.memory table_pages
+      |> encoder.keep_bits b 0 1 0 8
+      |> encoder.shl_number b 1 1 1 5
+      |> encoder.add b 1 row row 1
+      |> locked b table_lock
+      |> load_four b 0 0
+      |> encoder.compare b 0 0 handle
+      |> jumps.to_known b (branches.jump_if encoder.different) tables.trap
+      |> store_four b 0 31
+      |> unlocked b table_lock
+      |> encoder.load b 0 row 1
+      |> encoder.literal b 1 0 0
+      |> calls.enter b calls.pthread_join
+      |> branches.back b (if_any 0) to
+      |> locked b table_lock
+      |> count b false
+      |> load_four b 1 0
+      |> encoder.add_number b 0 0 0 most
+      |> branches.wait b (branches.jump_if_zero 0 0) 0;
+    let done := encoder.store b 31 row 3 left;
+    let _    := branches.aim b (left - 4) done;
+    unlocked b table_lock done
+      |> encoder.load b 30 encoder.stack 2
+      |> encoder.pop_two b row handle 4
+      |> encoder.return b
+  )

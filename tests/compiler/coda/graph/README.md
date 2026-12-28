@@ -137,7 +137,7 @@ search without a bound spends the steps of `compile`.
 | [atomic_each](modules/atomic_each.json) | Each operation of a read-modify-write and a compare-and-swap with each width, one value as every input, and more values around them than registers |
 | [fullest](modules/fullest.json) | The last bytes of the largest memory that the interpreter keeps |
 | [ordered](modules/ordered.json) | Atomic forms and fences in front of each pass, see [below](#passes) |
-| [threads](modules/threads.json) | [Threads](../../../../coda/graph/threads.md) with each way to use a handle, the orders that hand on a word, each kind of race, the room, the streams and the ends of a run |
+| [threads](modules/threads.json), [crews](modules/crews.json) | [Threads](../../../../coda/graph/threads.md) with each way to use a handle, the orders that hand on a word, each kind of race, the room, the streams and the ends of a run. The second one has inputs of each type with and without a register, recursion in a thread, more threads than a tool can have at a time, streams that several threads use, and ends while others wait or run |
 | [pointed](modules/pointed.json) | A reference that no list of types names |
 | [through](modules/through.json) | A reference that is used twice, over a call and in blocks below its own |
 | [indirect](modules/indirect.json) | Calls through references right where the units or the room end, with inputs in other places and on the stack, and cycles of them whose charges show no bound |
@@ -283,15 +283,15 @@ line shows a weak outcome. [atomics.lyr](atomics.lyr) holds each write to the ru
 single byte as flat.lyr does, also behind a trap at an address that is no multiple of the
 width.
 
-The lines of [threads.txt](threads.txt) start [threads](../../../../coda/graph/threads.md).
-Only the interpreter can do that, so they go the way of sends.txt. They run after the passes as
-well. The answers were worked out by hand from the rules of the page. The module gets 16 pages
-once and then one more than the interpreter has for it. [races.lyr](races.lyr) draws 6,000 rounds
-of up to 60 accesses, fences, starts and joins. It keeps all of them and builds the table of what
-happens before what from the definition. The interpreter's code has to find the first race
-of each round at the same byte, and no other. The suite builds it with three mistakes, a relaxed load that
-acquires, a relaxed store that releases and a store that hands on what the one before it
-released, and has to notice each.
+The lines of [threads.txt](threads.txt) start [threads](../../../../coda/graph/threads.md). They go
+the way of sends.txt, also after the passes, and run [on a
+Mac](../../darwin/README.md#programs-with-threads) as programs. The answers were worked out by hand
+from the rules of the page. The module gets 16 pages once and then one more than the interpreter has
+for it. [races.lyr](races.lyr) draws 6,000 rounds of up to 60 accesses, fences, starts and joins. It
+keeps all of them and builds the table of what happens before what from the definition. The
+interpreter's code has to find the first race of each round at the same byte, and no other. The
+suite builds it with three mistakes, a relaxed load that acquires, a relaxed store that releases and
+a store that hands on what the one before it released, and has to notice each.
 
 [Suite 51](runs.lyr) also gives the engine all five narrow `cmpxchg` instructions
 directly. Each starts with four bytes of `ff` and tries to write zero. An expected

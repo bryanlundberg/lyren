@@ -1,0 +1,428 @@
+// Programs of Coda with threads, see coda/graph/threads.md. The model of the processor has
+// one thread, so they start here as they are.
+//
+// The lines `NAME | MODULE | REQUEST | ANSWER` of coda/graph/threads.txt have the answers of
+// the interpreter, and those of threads.txt here what it cannot do or does within other
+// limits. Each module becomes a program as it is and after all passes. A thread can be
+// faster or slower each time, so every program runs often. The lines `NAME | OLD => NEW |
+// MODULE | REQUEST | ANSWER` of threads.wrong.txt put a mistake into the lowerer, and the
+// answer is what comes of it.
+//
+// The arguments are the directory of a boot, the one with the programs of replay.lyr and a
+// fresh one, all absolute, and which part of this to run: `stated` for the first two tables,
+// `mistaken` for the last one or `ends` for the scripts below it.
+let env.memory := 1
+
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let place := new (
+  tools : u32,
+  made  : u32,
+  own   : u32,
+)
+
+let runs    := 20
+
+let lowerer := "\"$0/aarch64_macos\""
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _     := initialize_driver 0;
+    let _     := ensure (argc 0 = 5) "Usage: threads BOOT PROGRAMS DIRECTORY PART\n";
+    let tools := under (arg 1) "workspace-tools";
+    let at    := place (tools := tools, made := arg 2, own := arg 3);
+    let _     := prepare at;
+    let _     := match true with
+      | _ when is (arg 4) "stated"   -> (
+        let _ := every_line at "tests/compiler/coda/graph/threads.txt" stated;
+        every_line at "tests/compiler/darwin/threads.txt" stated
+      )
+      | _ when is (arg 4) "mistaken" ->
+        every_line at "tests/compiler/darwin/threads.wrong.txt" mistaken
+      | _ when is (arg 4) "ends"     -> (
+        let _ := streams at;
+        let _ := waiting at;
+        let _ := refusals at;
+        let _ := foreign at;
+        let _ := sleeping at;
+        example at
+      )
+      | _                            -> fail "This part does not exist.\n";
+    out (literal "Programs with threads passed.\n")
+  )
+
+// All modules stand beside each other.
+let prepare : place -> u32 :=
+  | at -> (
+    let place (own := own, ..) := at;
+    let _ := step at 0 "cp tests/compiler/coda/graph/modules/*.json \"$2\""   own;
+    let _ := step at 0 "cp tests/compiler/darwin/foreign_threads.json \"$2\"" own;
+    let _ := step at 0 "cp coda/examples/crew.json \"$2\"" own;
+    step at own "\"$1/bound\" < /dev/null > \"$2.json\"" (literal "bound")
+  )
+
+// Run a shell script in a directory, which has to succeed without a message. $0 is the
+// directory of the tools, $1 that of the programs, and the words follow.
+let step : place -> u32 -> bytes -> u32 -> u32 :=
+  | at dir script words -> joined_step at dir (literal script) words
+
+let joined_step : place -> u32 -> u32 -> u32 -> u32 :=
+  | at dir script words -> (
+    let place (tools := tools, made := made, ..) := at;
+    let shell := cat (literal "/bin/sh\t-e\t-c\t") script (literal "\t");
+    let given := cat tools (literal "\t") (append made (literal "\t"));
+    let ended := capture_in (cat shell given words) 0 dir;
+    match ended + length (stream 2) with
+      | 0 -> 0
+      | _ -> (
+        let _ := log (cat words (lf 0) (stream 2));
+        fail "A step failed.\n"
+      )
+  )
+
+let task := (
+  | stated
+  | mistaken
+)
+
+let every_line : place -> bytes -> task -> u32 :=
+  | at path use -> line_from at (buffer (file (literal path))) use 0
+
+let line_from : place -> bytes -> task -> u32 -> u32 :=
+  | at table use start -> match get (table, start) with
+    | 0 -> 0
+    | _ -> (
+      let stop := line_end table start;
+      let _    := match use with
+        | stated   -> state_line at table start
+        | mistaken -> mistake_line at table start;
+      line_from at table use (stop + 1)
+    )
+
+// A race is no end of a program, and nobody counts its steps. The interpreter starts seven
+// threads at most, and it lets two of them take turns.
+let state_line : place -> bytes -> u32 -> u32 :=
+  | at table start -> (
+    let name   := part table start 0;
+    let answer := part table start 3;
+    match true with
+      | _ when begins answer "race"              -> 0
+      | _ when begins answer "inconclusive fuel" -> 0
+      | _ when is name "thread_less_fuel"        -> 0
+      | _ when is name "thread_eighth"           -> 0
+      | _ when is name "crew_filled"             -> 0
+      | _ when is name "thread_say_in_turns"     -> 0
+      | _ when is name "thread_frames" ->
+        part table start 2 |> unbounded at name
+      | _ -> (
+        let module  := part table start 1;
+        let request := part table start 2;
+        let _       := wrapped at name module request;
+        let _       := lowered at lowerer name;
+        let _       := must_end at name request answer runs;
+        let _       := step at (own_of at)
+          "{ echo all; cat \"$2.json\"; } | \"$0/optimize\" > \"$2.all.json\"" name;
+        let passed := append name (literal ".all");
+        let _      := lowered at lowerer passed;
+        must_end at passed request answer runs
+      )
+  )
+
+// Part k of a line, between " | ".
+let part : bytes -> u32 -> u32 -> u32 :=
+  | table start k -> (
+    let stop := bar table start;
+    match k with
+      | 0 -> between table start stop
+      | _ -> part table (stop + 3) (k - 1)
+  )
+
+let between : bytes -> u32 -> u32 -> u32 :=
+  | table start stop -> record_bytes table start stop
+
+let bar : bytes -> u32 -> u32 :=
+  | table i -> match get (table, i) with
+    | 10 -> i
+    | _ when is_bar table i -> i
+    | _                     -> bar table (i + 1)
+
+let is_bar : bytes -> u32 -> bool :=
+  | table i -> match get (table, i + 1) with
+    | 124 when get (table, i) = 32 -> get (table, i + 2) = 32
+    | _                            -> false
+
+let own_of : place -> u32 :=
+  | at -> (
+    let place (own := own, ..) := at;
+    own
+  )
+
+// wrap.lyr makes NAME.json, whose main calls the export of the request.
+let wrapped : place -> u32 -> u32 -> u32 -> u32 :=
+  | at name module request -> (
+    let words := cat name (literal "\t") (cat module (literal "\t") (called request));
+    step at (own_of at)
+      "{ echo \"$4\"; cat \"$3.json\" \"$3.json\"; } | \"$1/wrap\" > \"$2.json\"" words
+  )
+
+// Lower NAME.json with the tool that this path names, and link the program.
+let lowered : place -> bytes -> u32 -> u32 :=
+  | at tool name -> (
+    let _ := object_of at tool name;
+    step at (own_of at) "exec \"$0/lyr-tools\" 45 \"$2\" 3>&2" name
+  )
+
+let object_of : place -> bytes -> u32 -> u32 :=
+  | at tool name -> (
+    let script := append (literal tool) (literal " < \"$2.json\" > \"$2.o\"");
+    joined_step at (own_of at) script name
+  )
+
+// The part of a request in front of what it says about the streams.
+let called : u32 -> u32 :=
+  | request -> before (buffer request) " > " |> before_input
+
+let before_input : u32 -> u32 :=
+  | request -> before (buffer request) " < "
+
+let before : bytes -> bytes -> u32 :=
+  | text mark -> between text 0 (find text mark 0)
+
+// The place of a text in another one, or its end. `buffer` leaves a zero behind the bytes.
+let find : bytes -> bytes -> u32 -> u32 :=
+  | text mark i -> match size text < i + size mark with
+    | true  -> size text - 1
+    | false -> match starts text i mark 0 with
+      | true  -> i
+      | false -> find text mark (i + 1)
+
+let begins : u32 -> bytes -> bool :=
+  | text wanted -> starts (buffer text) 0 wanted 0
+
+// Run a program so many times. Each run writes what the request states and the four bytes
+// of every result, and its status comes behind that.
+let must_end : place -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | at name request answer count -> (
+    let input  := before (behind (buffer request) " < " |> buffer) " > ";
+    let output := behind (buffer request) " > ";
+    let status := match true with
+      | _ when begins answer "return" -> "0"
+      | _ when begins answer "trap"   -> "1"
+      | _ when begins answer "stop 3" -> "3"
+      | _ when begins answer "stop 7" -> "7"
+      | _                             -> "2";
+    let line := match begins answer "inconclusive room" with
+      | true  -> cat name (literal ": Out of stack") (lf 0)
+      | false -> literal "";
+    let times  := cat (literal "for i in $(seq ") (digits count) (literal "); do ");
+    let script := append times (literal "printf \"$1\" | \"$0\"; echo =$?; done\t");
+    let path   := cat (own_of at) (literal "/") name;
+    let words  := cat path (literal "\t") input;
+    let argv   := cat (literal "/bin/sh\t-c\t") script words;
+    let ended  := cat (literal "=") (literal status) (lf 0);
+    let one    := cat output (results (buffer answer)) ended;
+    let told   := append (lf 0) (repeated line count);
+    let wanted := cat (literal "0\n") (repeated one count) told;
+    must_be (observed argv 0 (own_of at)) wanted name
+  )
+
+let behind : bytes -> bytes -> u32 :=
+  | text mark -> match find text mark 0 with
+    | _ when find text mark 0 = size text - 1 -> literal ""
+    | _ -> between text (find text mark 0 + size mark) (size text - 1)
+
+let must_be : u32 -> u32 -> u32 -> u32 :=
+  | actual wanted name -> match same actual wanted with
+    | true  -> 0
+    | false -> (
+      let _ := log (cat name (literal ":\n") actual);
+      fail "A program with threads ends otherwise.\n"
+    )
+
+let repeated : u32 -> u32 -> u32 :=
+  | text count -> match count with
+    | 0 -> literal ""
+    | _ -> repeated text (count - 1) |> append text
+
+// The bytes of the numbers behind `return`, the lowest first.
+let results : bytes -> u32 :=
+  | answer -> match starts answer 0 "return " 0 with
+    | false -> literal ""
+    | true  -> four_each answer 7
+
+let four_each : bytes -> u32 -> u32 :=
+  | text i -> (
+    let (n, next) := number_at text i 0;
+    let four := alloc 4;
+    let _    := put (four, 0, n % 256);
+    let _    := put (four, 1, n / 256   % 256);
+    let _    := put (four, 2, n / 65536 % 256);
+    let _    := put (four, 3, n / 16777216);
+    match next < size text - 1 with
+      | true  -> append (literal four) (four_each text (next + 1))
+      | false -> literal four
+  )
+
+let number_at : bytes -> u32 -> u32 -> (u32, u32) :=
+  | text i n -> match i with
+    | _ when get (text, i) = 0  -> (n, i)
+    | _ when get (text, i) = 32 -> (n, i)
+    | _                         -> number_at text (i + 1) (10 * n + get (text, i) - 48)
+
+// The room of this module counts nothing for the recursion of a thread.
+let unbounded : place -> u32 -> u32 -> u32 :=
+  | at name request -> (
+    let place (tools := tools, own := own, ..) := at;
+    let _    := wrapped at name (literal "threads") request;
+    let path := cat own (literal "/") (append name (literal ".json"));
+    let said := observed (under tools "aarch64_macos") path own;
+    must_be said (literal "1\nunsupported recursion without a charge\n\n") name
+  )
+
+// The first OLD in the text of the lowerer becomes NEW.
+let mistake_line : place -> bytes -> u32 -> u32 :=
+  | at table start -> (
+    let name    := part table start 0;
+    let edit    := part table start 1 |> buffer;
+    let request := part table start 3;
+    let words   := cat (before edit " => ") (literal "\t") (behind edit " => ");
+    let search  := "!done && (i = index($0, ENVIRON[\"OLD\"])) { done = 1; ";
+    let front   := "$0 = substr($0, 1, i - 1) ENVIRON[\"NEW\"] ";
+    let rest    := "substr($0, i + length(ENVIRON[\"OLD\"])) } { print } ";
+    let program := cat (literal search) (literal front) (literal rest);
+    let quoted  := cat (literal "OLD=$2 NEW=$3 awk '") program
+      (literal "END { exit !done }' \"$1/lowerer.lyr\" > wrong.lyr");
+    let _ := joined_step at (own_of at) quoted words;
+    let _ := step at (own_of at) "\"$0/c0_wide\" < wrong.lyr > wrong.b0"    0;
+    let _ := step at (own_of at) "\"$0/darwin_arm64\" < wrong.b0 > wrong.o" 0;
+    let _ := step at (own_of at) "exec \"$0/lyr-tools\" 45 wrong 3>&2"      0;
+    let _ := wrapped at name (part table start 2) request;
+    let _ := lowered at "./wrong" name;
+    must_end at name request (part table start 4) 3
+  )
+
+// Nobody knows the order in which threads write, but no byte is lost, and those of a
+// `send` stay together. Each byte of the input goes to one thread. If all threads end the
+// run at once, the output that waits comes once.
+let streams : place -> u32 :=
+  | at -> (
+    let _      := crew at "shout" " 20000";
+    let counts := literal "for x in A B C D; do tr -cd $x < shouted | wc -c; done; ";
+    let shouts := cat (literal "for i in 1 2 3; do ./shout > shouted; ") counts
+      (literal "done | uniq -c;");
+    let _     := must_say at shouts "12 20000";
+    let _     := crew at "blocks" " 50";
+    let lines := literal "./blocks | tr -d '\\001' | fold -w 1000 | sort | uniq -c | ";
+    let sizes := literal "awk '{ print $1, length($2) }' | uniq -c;";
+    let _     := must_say at (append lines sizes) "4 50 1000";
+    let _     := crew at "listen" "";
+    let hears := cat (literal "seq 100000 115999 > many; for i in 1 2 3 4 5; do ")
+      (literal "./listen < many | od -An -tu4 | xargs; ")
+      (literal "done | uniq -c;");
+    let _     := must_say at hears "5 5066000 112000";
+    let _     := crew at "all_fail" "";
+    let twice := literal "echo $? $(fold -w 1 said | sort | uniq -d | wc -l); ";
+    let fails := cat (literal "for i in $(seq 20); do ./all_fail > said; ") twice
+      (literal "[ -s said ] || echo none; done | uniq -c;");
+    must_say at fails "20 1 0"
+  )
+
+// Make a program of a call of crews.json. Its name is that of the function.
+let crew : place -> bytes -> bytes -> u32 :=
+  | at name input -> (
+    let request := cat (literal "1 ") (literal name) (literal input);
+    let _       := wrapped at (literal name) (literal "crews") request;
+    lowered at lowerer (literal name)
+  )
+
+// What a script says in the directory of the suite, with one space between its words.
+let must_say : place -> u32 -> bytes -> u32 :=
+  | at script wanted -> (
+    let argv   := cat (literal "/bin/sh\t-c\t{ ") script (literal " } | xargs");
+    let actual := observed argv 0 (own_of at);
+    must_be actual (cat (literal "0\n") (literal wanted) (literal "\n\n")) script
+  )
+
+// Another thread waits for input that never comes. The run ends anyway, and nothing that a
+// thread writes waits as long as that.
+let waiting : place -> u32 :=
+  | at -> (
+    let _    := crew at "leave_waiting" " 7";
+    let _    := crew at "fail_waiting"  "";
+    let _    := step at (own_of at) "mkfifo quiet hears says" 0;
+    let ends := cat (literal "exec 3<>quiet; for i in 1 2 3 4 5; do ")
+      (literal "./leave_waiting <&3; echo $?; ./fail_waiting <&3; echo $?; ")
+      (literal "done | sort | uniq -c;");
+    let _     := must_say at ends "5 A1 5 A7";
+    let _     := crew at "ask" "";
+    let start := literal "./ask < hears > says & exec 3> hears 4< says; ";
+    let talk  := cat (literal "dd bs=1 count=1 <&4 2>&-; printf y >&3; ")
+      (literal "exec 3>&-; cat <&4; ")
+      (literal "wait $!; echo =$?; ");
+    let asks := cat (literal "for i in $(seq 10); do ") (append start talk)
+      (literal "done | uniq -c;");
+    must_say at asks "10 ?y=0"
+  )
+
+// A spawn gives 0 if the system refuses a part of it, and the next one can work again.
+let refusals : place -> u32 :=
+  | at -> (
+    let _    := crew at "tree"   " 7";
+    let _    := crew at "filled" "";
+    let _    := step at 0 "cp tests/compiler/darwin/refusing.c \"$2\"" (own_of at);
+    let _    := with_c at "tree.o refusing.c"   "tree_refused";
+    let _    := with_c at "filled.o refusing.c" "filled_refused";
+    let each := cat (literal "for f in mmap mprotect pthread_create; do ")
+      (literal "for l in 2 40 1000000; do REFUSED=$f FIRST=2 LAST=$l ./tree_refused | ")
+      (literal "od -An -tu4 | xargs; done; done | uniq -c;");
+    let _     := must_say at each "9 255";
+    let some  := literal "REFUSED=mmap FIRST=4 LAST=9 ./filled_refused | od -An -tu4;";
+    let _     := must_say at some "2 3";
+    let every := cat (literal "REFUSED=pthread_create FIRST=1 LAST=1000000 ")
+      (literal "./filled_refused; ") (literal "echo $?;");
+    must_say at every "1"
+  )
+
+// Link files with the C compiler of the system.
+let with_c : place -> bytes -> bytes -> u32 :=
+  | at files name -> (
+    let compiler := literal "/usr/bin/xcrun --sdk macosx cc -arch arm64 -o ";
+    let script   := cat compiler (literal name) (append (literal " ") (literal files));
+    joined_step at (own_of at) script 0
+  )
+
+// Functions of C run on the stack that the system gives to each thread. Two of them take 20
+// MiB there at once. A service of the process has the arguments in each thread too.
+let foreign : place -> u32 :=
+  | at -> (
+    let _     := object_of at lowerer (literal "foreign_threads");
+    let _     := step at 0 "cp tests/compiler/coda/linked/callee.c \"$2\"" (own_of at);
+    let _     := with_c at "foreign_threads.o callee.c" "foreign_threads";
+    let dives := cat (literal "ulimit -s 65520; for i in 1 2 3 4 5; do ")
+      (literal "./foreign_threads abcde; echo; ") (literal "done | uniq -c;");
+    must_say at dives "5 @@AA5"
+  )
+
+// No program for macOS lets a thread sleep yet. These forms have the cells of an atomic
+// one, so without a refusal they would become something else.
+let sleeping : place -> u32 :=
+  | at -> (
+    let place (tools := tools, made := made, own := own) := at;
+    let text   := literal "tests/compiler/coda/wire/text/waits.coda";
+    let module := finished (under made "assemble") text;
+    let path   := under own "waits";
+    let _      := save path module;
+    let said   := observed (under tools "aarch64_macos") path own;
+    must_be said (literal "1\nunsupported instruction\n\n") text
+  )
+
+// The example gives one sum, however many threads work.
+let example : place -> u32 :=
+  | at -> (
+    let _    := lowered at lowerer (literal "crew");
+    let sums := cat (literal "for n in 1 2 4 8 9; do ")
+      (literal "printf $n | ./crew || echo $?; ") (literal "done | uniq -c;");
+    must_say at sums "4 34359729837768192 1 1"
+  )

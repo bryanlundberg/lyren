@@ -42,6 +42,8 @@ let env.package.system.bridges
 
 let env.package.system.depth
 
+let env.package.system.threads
+
 let env.package.system.data
 
 let env.package.system.order
@@ -52,25 +54,19 @@ let env.package.arch.streams
 
 let stack_pages := 16
 
-// PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON on macOS, and PROT_NONE.
-let read_and_write := 3
-
-let private_anon   := 4098
-
-let no_access      := 0
-
 // The ways out that all functions share, the routines for the streams, and the code
 // that calls the imports of the module.
 let {pub} exits : bytes -> u32 -> u32 :=
   | b to -> (
     let _      := cells.store4 b tables.leave to;
-    let broken := frame.close b frame.all to;
+    let broken := threads.leave b to;
     let _      := cells.store4 b tables.broken broken;
     let trap   := status b 1 broken |> streams.routines b;
     let _      := cells.store4 b tables.trap trap;
-    jumps.to_known b branches.call tables.flush trap
+    jumps.to_known b branches.call tables.closing trap
       |> jumps.to_known b branches.jump tables.broken
       |> complaints b
+      |> threads.routines b
       |> bridges.all b
   )
 
@@ -81,7 +77,7 @@ let status : bytes -> u32 -> u32 -> u32 :=
 // x20 can keep the text and the status.
 let complaints : bytes -> u32 -> u32 :=
   | b say -> (
-    let fuel := jumps.to_known b branches.call tables.flush say
+    let fuel := jumps.to_known b branches.call tables.closing say
       |> encoder.add_number b 1 encoder.stack 29 0
       |> calls.enter b calls.getprogname
       |> encoder.push_two b 0 0 2
@@ -139,17 +135,11 @@ let {pub} main : bytes -> u32 -> u32 -> (u32, u32) :=
       |> bridges.keep_start b
       |> encoder.literal b 0 0 0
       |> encoder.literal b 1 (capacity.page * chunks) (chunks / 262144)
-      |> encoder.literal b 2 read_and_write 0
-      |> encoder.literal b 3 private_anon 0
-      |> encoder.literal b 4 4294967295 4294967295
-      |> encoder.literal b 5 0 0
-      |> calls.enter b calls.mmap
+      |> capacity.map b
       |> encoder.add_number b 1 16 0 1
       |> jumps.to_known b (branches.jump_if_zero 1 16) tables.broken
       |> encoder.move b 19 0
-      |> encoder.literal b 1 capacity.guard 0
-      |> encoder.literal b 2 no_access 0
-      |> calls.enter b calls.mprotect
+      |> capacity.protect b
       |> jumps.to_known b (branches.jump_if_zero 0 0 |> branches.unless) tables.broken
       |> encoder.literal b 16 below 0
       |> encoder.add b 1 bank.memory 19 16
@@ -157,13 +147,15 @@ let {pub} main : bytes -> u32 -> u32 -> (u32, u32) :=
       |> encoder.store b 16 29 frame.limit
       |> bring b from entry
       |> streams.begin b
+      |> threads.begin b
       |> careful b
       |> depth.ask b
       |> encoder.literal b bank.budget low high
       |> encoder.literal b bank.room (cells.load4 b places.room) 0
       |> encoder.sub_pages b encoder.stack bank.memory stack_pages
       |> jumps.to_function b branches.call f
-      |> jumps.to_known b branches.call tables.flush
+      |> threads.finish b
+      |> jumps.to_known b branches.call tables.closing
       |> status b 0;
     (entry, stop)
   )

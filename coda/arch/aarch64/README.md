@@ -245,9 +245,9 @@ cc "$P/main.c" "$P/sum.o" -o "$P/sum" && "$P/sum"
 This prints `0 5050`. The answers of the tool are those for the
 [spots](../../machine/README.md#print-the-spots), with an object file in the place of the
 lines. `unsupported instruction` means that the module has an
-[action](../../graph/README.md#actions) or an [atomic form](../../graph/atomics.md), since C
-brings no memory, streams or units for it. The file is written last, so a refused module
-leaves no part of one.
+[action](../../graph/README.md#actions), an [atomic form](../../graph/atomics.md) or a
+[thread](../../graph/threads.md), since C brings no memory, streams or units for it. The file is
+written last, so a refused module leaves no part of one.
 
 ## Programs
 
@@ -315,6 +315,9 @@ to x17, so a value can stay in x0 to x14. The output goes out before the
 program waits for more input, before `send`, and at the end. An input that has
 ended is not asked again. A program that uses `send` leaves the broken-pipe
 signal as it is.
+
+On macOS a program can have [threads](../../system/README.md#threads). Their state, with a table, stands
+in the 16 KiB between the buffers and the memory. Each has x26 and x29 for itself and shares x28.
 
 ### Wide accesses and ranges
 

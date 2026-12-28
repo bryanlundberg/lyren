@@ -14,7 +14,7 @@ let place := new (
   dir   : u32,
 )
 
-let suite_count := 11
+let suite_count := 14
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -65,30 +65,33 @@ let suite_at : place -> u32 -> (bytes, u32, u32) :=
     let place (boot := boot, tools := tools, dir := dir) := at;
     let driver := under boot "lyr";
     match i with
-      | 0 -> ("warm", hosts_files 0, fields tools (under dir "build-warm\twarm"))
-      | 1 -> ("cold", hosts_files 0, fields tools (under dir "build-cold\tcold"))
-      | 2 -> ("cli", cli_files 0, fields driver (own_directory at "cli"))
-      | 3 -> wasi_suite at "native"
-      | 4 -> wasi_suite at "manifest"
-      | 5 -> wasi_suite at "linker"
-      | 6 -> (
+      | 0  -> ("warm", hosts_files 0, fields tools (under dir "build-warm\twarm"))
+      | 1  -> ("cold", hosts_files 0, fields tools (under dir "build-cold\tcold"))
+      | 2  -> ("cli", cli_files 0, fields driver (own_directory at "cli"))
+      | 3  -> wasi_suite at "native"
+      | 4  -> wasi_suite at "manifest"
+      | 5  -> wasi_suite at "linker"
+      | 6  -> (
         let files := literal "tests/compiler/workers/replay.lyr";
         ("workers", files, fields (literal "none") (own_directory at "workers"))
       )
-      | 7 -> (
+      | 7  -> (
         let files := literal "tests/compiler/files/replay.lyr";
         ("files", files, fields (literal "none") (own_directory at "files"))
       )
-      | 8 -> (
+      | 8  -> (
         let paths := fields boot dir;
         ("tables", darwin_files "tables.lyr", fields paths (own_directory at "tables"))
       )
-      | 9 -> (
+      | 9  -> (
         let paths := fields boot dir;
         let files := darwin_files "lifted.lyr\ttests/compiler/darwin/changes.lyr";
         ("lifted", files, fields paths (own_directory at "lifted"))
       )
-      | _ -> (
+      | 10 -> thread_suite at "threads"        "\tstated"
+      | 11 -> thread_suite at "wrong_threads"  "\tmistaken"
+      | 12 -> thread_suite at "threads_at_end" "\tends"
+      | _  -> (
         let paths := fields tools dir;
         ("loaded", darwin_files "loaded.lyr", fields paths (own_directory at "loaded"))
       )
@@ -130,6 +133,13 @@ let wasi_suite : place -> bytes -> (bytes, u32, u32) :=
     let paths  := fields (under boot "lyr") (own_directory at mode);
     let flag   := cat (literal "\t--") (literal mode) (literal "-only");
     (mode, shell_files tests, append paths flag)
+  )
+
+let thread_suite : place -> bytes -> bytes -> (bytes, u32, u32) :=
+  | at name part -> (
+    let place (boot := boot, dir := dir, ..) := at;
+    let own := append (own_directory at name) (literal part);
+    (name, darwin_files "threads.lyr", fields (fields boot dir) own)
   )
 
 let own_directory : place -> bytes -> u32 :=
@@ -198,7 +208,7 @@ let stand_in : place -> u32 -> u32 -> u32 -> u32 :=
     system_call link (fields helper (append path (literal ".helper")))
   )
 
-// The programs that tables.lyr, loaded.lyr and lifted.lyr start.
+// The programs that tables.lyr, loaded.lyr, lifted.lyr and threads.lyr start.
 let fixtures : place -> u32 :=
   | at -> (
     let calls := "lyren/compiler/backends/native/";
@@ -232,6 +242,10 @@ let fixtures : place -> u32 :=
     let _     := native_program at "mixed"    (darwin_file "mixed.lyr");
     let _     := plain_program at "images" (darwin_file "images.lyr");
     let _     := plain_program at "words"  (darwin_file "words.lyr");
+    let _     := plain_program at "bound"  (darwin_file "bound.lyr");
+    let _     := wide_program at "wrap"     "tests/compiler/coda/machine/wrap.lyr";
+    let _     := wide_program at "assemble" "coda/graph/asm_main.lyr";
+    let _     := joined at "lowerer" "coda/targets/aarch64_macos.files";
     plain_program at "cases" (append (literal calls) (literal "darwin_cases.lyr"))
   )
 
@@ -252,6 +266,24 @@ let plain_program : place -> bytes -> u32 -> u32 :=
     let place (tools := tools, dir := dir, ..) := at;
     let image := append (under dir name) (literal ".b0");
     let _     := save image (finished (under tools "c0") source);
+    published at name (finished (under tools "darwin_arm64") image)
+  )
+
+// The text of a program whose files import others by name.
+let joined : place -> bytes -> bytes -> u32 :=
+  | at name path -> (
+    let place (tools := tools, dir := dir, ..) := at;
+    let flag := cat (literal "/bin/bash\t.x/join.sh\t--tools\t") tools (literal "\t");
+    let unit := append (under dir name) (literal ".lyr");
+    let _    := save unit (finished (append flag (literal path)) 0);
+    unit
+  )
+
+let wide_program : place -> bytes -> bytes -> u32 :=
+  | at name path -> (
+    let place (tools := tools, dir := dir, ..) := at;
+    let image := append (under dir name) (literal ".b0");
+    let _     := joined at name path |> finished (under tools "c0_wide") |> save image;
     published at name (finished (under tools "darwin_arm64") image)
   )
 

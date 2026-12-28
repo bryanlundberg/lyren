@@ -35,6 +35,7 @@ must be new. The unit, the table and the object of each program stay there.
 | `tables` | [tables.lyr](tables.lyr) | The [calls of a process](#calls-of-a-process), [malformed images](#malformed-images-and-runtime-guards) and the [word reader](#word-reader-leaf) |
 | `loaded` | [loaded.lyr](loaded.lyr) | [Programs in memory](#programs-in-memory) |
 | `lifted` | [lifted.lyr](lifted.lyr) | [Calls through Coda](#calls-through-coda) |
+| `threads` | [threads.lyr](threads.lyr) | [Programs with threads](#programs-with-threads) |
 | `workers` | [replay.lyr](../workers/replay.lyr) | [Worker threads](../workers/) of LRP5 programs, as suite 60 does on Linux |
 | `files` | [replay.lyr](../files/replay.lyr) | The [calls for files and folders](../files/), as suite 71 does on Linux |
 | `cold`, `warm` | [hosts.lyr](../../../lyren/build/tests/hosts.lyr) | The launcher, the [language server](../../../lyren/lsp/native/README.md#launch-and-test) and the [tool helper](../tools/). `warm` compares a server that has followed edits with fresh ones, which takes as long as the rest |
@@ -203,3 +204,35 @@ and [listed.lyr](listed.lyr) in the full dialect. They have to take the way thro
 The first one writes a file, adds to it and reads it. The second one names the error of
 a write to a closed descriptor and to a pipe that nobody reads. The third one lists a
 folder and says where a link in it leads.
+
+## Programs with threads
+
+[threads.lyr](threads.lyr) starts programs of Coda with
+[threads](../../../coda/system/README.md#threads). The model of [suite 64](../coda/machine/README.md#programs)
+has one thread, so nothing else runs this code. It compares with two tables:
+
+- The [runs of the interpreter](../coda/graph/README.md#runs) that have one end. A race is no end
+  of a program, nobody counts its steps, and a run that shows the limit of seven threads or takes
+  turns has another one here. A thread whose recursion has no bound gets no program.
+- [threads.txt](threads.txt) has what the interpreter has no room for, such as a recursion of
+  100,000 calls, a tree of 4,095 calls that all want threads, and 256 threads at once. In the
+  module of [bound.lyr](bound.lyr) a thread needs more of the stack than `main`.
+
+Each program runs 20 times as it is and 20 times after all passes. [threads.wrong.txt](threads.wrong.txt)
+has mistakes in the lowerer, in the form of [wrong_programs.txt](../coda/machine/README.md#programs). Each has to
+end as its line says.
+
+The other checks are scripts, since the order of the threads or the time matters:
+
+- No byte of four threads that write at once is lost, and each `send` stays whole. Four threads
+  read an input together, and each byte goes to one of them. If seven threads trap at once, no byte
+  comes twice.
+- A run ends while a thread waits for input that never comes, and a question is there before
+  its answer.
+- With [refusing.c](refusing.c) the system refuses memory, the guard page or the thread. Then a
+  `spawn` gives 0 and a later one works again.
+- In [foreign_threads.json](foreign_threads.json) two threads are in a function of C that takes 20
+  MiB of its stack, and a third one looks at the arguments of the process.
+- A module with [`wait` and `wake`](../../../coda/graph/threads.md#sleep) gets no program.
+- The [example](../../../coda/examples/crew.json) adds 16,000,000 numbers with one thread, two, four and
+  eight.

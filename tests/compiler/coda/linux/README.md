@@ -133,7 +133,7 @@ Where the machine has no AVX2, QEMU can take its place, with `-cpu max` and for 
 with `-cpu Nehalem`. It has to be a new one: 11.1 is right, but 8.2 reads 32 bytes for a
 `vinsertf128` from memory instead of 16. So a load of the last bytes of the memory traps there.
 
-No target starts [threads](../../../../coda/graph/threads.md) yet, so each has to refuse the
+No target here starts [threads](../../../../coda/graph/threads.md) yet, so each has to refuse the
 programs of [threadless.txt](threadless.txt).
 
 In the same way `shares` says whether the target knows

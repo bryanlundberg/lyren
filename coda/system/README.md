@@ -27,7 +27,7 @@ built.
 | | `main` | Write what runs first, and return its place and the one after the code |
 | `bridges` | `must_bind` | Refuse a module with an import that the target cannot call. Linux and macOS also have `all`, which writes the code for the [imports](#imports) |
 | `object` | `program` | Print the file |
-| `threads` | `must_fit` | Refuse a module with [threads](../graph/threads.md) that the system cannot start |
+| `threads` | `must_fit` | Refuse a module with [threads](#threads) that the system cannot start |
 | | `spawn`, `join` | Write a call of the routine that starts a thread or waits for one |
 | | `open_streams`, `guard_streams` | What the streams of [aarch64](../arch/aarch64/README.md#memory-and-streams) need around their routines |
 
@@ -254,7 +254,7 @@ them.
 
 ## macOS
 
-A program calls up to [eight functions of the library](macos/calls.lyr), as macOS promises
+A program without [threads](#threads) calls up to [eight functions of the library](macos/calls.lyr), as macOS promises
 nothing about the numbers of its calls. The [object file](macos/object.lyr) has a symbol
 and a relocation for each that it calls, as for each [function of C](#functions-of-c) that the module
 imports, and a linker makes the program.
@@ -269,6 +269,36 @@ they are full.
 
 aarch64 is the only processor of this system here, so [start.lyr](macos/start.lyr) uses
 its instructions as they are.
+
+### Threads
+
+A program for macOS can start [threads](../graph/threads.md#in-a-program-for-macos). That of a module
+without `spawn` and `join` has nothing of this. [threads.lyr](macos/threads.lyr) has the routines:
+
+- **Start.** `spawn` puts its inputs where a call of the function has them. The routine keeps
+  all those registers, and the words of the inputs without one, at the upper end of the new
+  stack. `pthread_create` starts a thread that loads them and calls the function. So an input can
+  have any type.
+- **State of a thread.** Each thread has a frame like that of `main` in x29, with the limit of its
+  stack and the words that a call passes without a register, and its room in x26. The functions
+  have the same code in every thread.
+- **Stack.** Each row of the table keeps the stack of its first thread, with a guard page of 16
+  KiB below it, for all later ones. Functions of C run on the one that the library makes. A module
+  that imports some asks for 8 MiB there, or for [what they state](#the-stack-of-c).
+- **Table of handles.** It has 256 rows in the 16 KiB below the memory. A handle is the number of
+  its row and 256 times how many threads the row has had. A `join` takes the handle out of the row
+  under a lock and then waits. It traps for a number that is in no row.
+- **Threads without a join.** They are counted. The return of `main` traps if any is left. The
+  streams look there too: without another thread they need no lock and cost two instructions more.
+- **Streams.** The output has a lock and the input has one. While a thread waits for input, each
+  byte that another one writes goes out at once.
+- **End.** A trap, `stop`, a full stack and the return of `main` take the lock of the output and
+  never give it back. Then they write what waits and call `exit`. So one thread ends the process,
+  and other threads run until then, but nothing that they write comes behind that.
+
+`must_fit` refuses a module with [`wait` or `wake`](../graph/threads.md#sleep). A program for another
+system passes on the names of [threadless.lyr](../machine/threadless.lyr),
+whose `must_fit` refuses the module.
 
 ## A board
 

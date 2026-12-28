@@ -174,7 +174,8 @@ It keeps the lower eight bytes of a v register, which is all that a float needs,
 [vectors](../../../../coda/graph/vectors.md). Those run in the
 [suite for Linux](../linux/README.md) on aarch64.
 
-The model has one thread, so a fence does nothing. Every other `stlxr` fails, as if somebody
+The model has one thread, so a fence does nothing, and programs that start
+[threads](../../../../coda/system/README.md#threads) run [on a Mac](../../darwin/README.md#programs-with-threads) only. Every other `stlxr` fails, as if somebody
 else had written to the word, and the code has to try again. The largest memory has no room
 here, so the line of [atomics.txt](../graph/atomics.txt) about its end runs only on Linux.
 

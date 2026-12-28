@@ -79,7 +79,7 @@ Both modules give 42 for the input 7. [Try it](#try-it) has the commands.
 | [Floats](graph/floats.md), [references to functions](graph/references.md), [atomic forms](graph/atomics.md) | The interpreter, WebAssembly and all targets but the board |
 | [Start data](graph/data.md) | The interpreter, WebAssembly and programs for Linux and macOS |
 | [Imports](graph/imports.md), such as [functions of C](system/README.md#functions-of-c) | WebAssembly, Linux and macOS, each with its own kinds |
-| [Threads](graph/threads.md) | The interpreter, which also finds races. No compiler has them yet |
+| [Threads](graph/threads.md) | The interpreter, which also finds races, and programs for macOS |
 
 The [targets](targets/README.md) are Linux on x86-64, aarch64, riscv64, loongarch64, ppc64le
 and s390x, macOS on aarch64, and a board with a Cortex-M3. Lyren builds its own tools on
