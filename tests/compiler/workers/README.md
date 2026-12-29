@@ -75,6 +75,10 @@ has to write.
 | `spent` | A job runs out of fuel between two others |
 | `outside` | The program stops when it calls `finish` itself |
 
+[Counts](counts/counts.lyr) must be complete decimal words. The suite checks
+that a suffix or overflow gives status 2 before a team starts. The copy
+example also requires a positive worker count and at least one file pair.
+
 On Linux `mixed` also runs with memory for two workers only, which gives the
 same lines, and as a user who may have one thread only, where each job gets no
 thread.
