@@ -239,7 +239,8 @@ Each case changes one thing next to a row or another case.
 | [capture_lend](cases/capture_lend.lyr) | capture_resource | A clause that only lends an owner's handle to a `ref` input keeps a view, and the owner's frame drops the handle. |
 | [lend_then_move](cases/lend_then_move.lyr) | capture_lend | The owner still holds the handle after the clause ran, and moves it on. |
 | [lend_escape](cases/lend_escape.lyr) | capture_lend | A returned lending clause reads the handle its maker's frame dropped: `invalid 5`. The checker rejects it. |
-| [lend_shadow](cases/lend_shadow.lyr) | capture_lend | The clause's input spells the callee, so it stays `unsupported 5`. |
+| [lend_shadow](cases/lend_shadow.lyr) | capture_lend | The callback's written type consumes the handle, which drops in `use`. |
+| [lend_untyped](cases/lend_untyped.lyr) | lend_shadow | Without that type the callback hides the declaration but leaves the use untold. |
 | [lend_match](cases/lend_match.lyr) | capture_lend | An arm's pattern inside the body binds the callee, so it stays `unsupported 5`. |
 | [lend_cell](cases/lend_cell.lyr) | cell_view | A clause writes an owner's cell through `cell.set`, which only lends it. |
 | [future_lend](cases/future_lend.lyr) | future_view | A future that only lends an owner's handle is awaited while the handle lives. |

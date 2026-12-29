@@ -99,8 +99,12 @@ on a vec lend it.
 Any other use of a part leaves the use untold. That callee
 must be the one the body calls at run time: no local or capture of the
 maker, no input of the clause value and no pattern of the body before that use
-may spell it. An input that a type
-letter types lends when the letter stands for a loan, as in
+may spell it. A direct call through a single typed callback input is
+also known when its first argument has a named nominal type. In
+[`(| (probe : handle -> u32) -> probe h)`](../../tests/compiler/execution/cases/lend_shadow.lyr)
+the callback consumes the handle, even if a declaration named `probe` would
+borrow it. [Without the annotation](../../tests/compiler/execution/cases/lend_untyped.lyr)
+the walk leaves the use untold. An input that a type letter types lends when the letter stands for a loan, as in
 [calls](README.md#ownership-at-run-time). The body did not run yet, so the
 walk reads the arguments before that one as they are written, as `size` in
 `(| () -> apply size h)`: a function or a loan that the maker holds, a

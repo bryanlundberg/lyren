@@ -118,6 +118,8 @@ Each of these changes made the replay fail when its cases were added.
 - Not checking the clause value's own inputs. In case lend_shadow the
   input `probe`, which is `use`, then consumes a view: `drops check
   value 1`, where the checker moved the handle into the clause.
+  Guessing a move when the callback writes no type also makes lend_untyped
+  complete despite the missing evidence.
 - Walking past patterns without asking whether one binds the callee. Case
   lend_match then completes the same way.
 - Retaining a frame for every final group or sequence. Cases lend_nested

@@ -16,7 +16,9 @@ let callee_input_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let aliased_input_use :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v name head k node left -> match binds_name b node name with
-    | true  -> 0
+    | true  -> match k with
+      | 0 -> callback_use b v head node
+      | _ -> 0
     | false -> (
       let inner := inner_binding b node name 0 0;
       match inner with
@@ -24,6 +26,35 @@ let aliased_input_use :
         | 1 -> 0
         | _ -> bound_input_use b v inner head k node left
     )
+
+// In (| (f : handle -> u32) -> f h), f consumes the handle even
+// when a declaration of the same name only borrows it. Require a direct
+// call in the body so no intervening pattern can hide this input.
+let callback_use : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v head node -> (
+    let clause := first_clause b node;
+    let input  := first_input  b clause;
+    let body   := inside_parentheses b (clause_body b clause);
+    let arrow  := inside_parentheses b (input_type  b input);
+    match true with
+      | _ when 0 < next_sibling b clause                -> 0
+      | _ when 0 < next_sibling b input                 -> 0
+      | _ when opposite (same_binder b input head)      -> 0
+      | _ when opposite (node_kind b body = tree_apply) -> 0
+      | _ when opposite (first_child b body = head)     -> 0
+      | _ when writes_loan b (next_sibling b head)      -> 0
+      | _ when opposite (node_with b arrow tree_infix 10) -> 0
+      | _ -> (
+        let name := type_named b (first_child b arrow);
+        match name with
+          | 0 -> 0
+          | _ when parameter_letter b name -> 0
+          | _ -> match lookup_declaration b v name with
+            | 0 -> 0
+            | found when declares_nominal b v (found - 1) -> 2
+            | _                                           -> 0
+      )
+  )
 
 // The use through what a let binds, which is a function of its own or only renames
 // another name.
