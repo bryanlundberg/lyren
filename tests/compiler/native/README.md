@@ -159,7 +159,10 @@ The full copy is `DIR/tree`. The [emulated targets](../coda/linux/README.md)
 and the [board](../coda/board/README.md) each build and run in `DIR/tree-N`
 for suite N. Its key hashes that same directory. It has only that processor
 under `coda/arch` and only the wrapper and stack size tables from the machine
-tests. These views share files by hard link inside DIR. Keep the inputs
+tests. Suite 83 reads the component tests in the full copy. Processor
+trees omit those tests before collecting graph module names, so a fixture
+used only there stays out of the processor keys and working directories.
+These views share files by hard link inside DIR. Keep the inputs
 read-only in the suites and write outputs in the suite directories.
 
 These suites open graph modules by name. The runner keeps every module whose

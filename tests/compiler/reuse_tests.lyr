@@ -2,6 +2,7 @@
 // Suite 2 never needs a writer. Suite 52 needs one and shares its output with
 // the other suites that take modules of the full dialect. Suites 74 and
 // 88 use AArch64, and 76 uses RISC-V. Their trees all include basics.coda.
+// Suite 83 reads the component tables in the full copy.
 let env.memory := 4
 
 let env.core.bool.(false, true)
@@ -9,7 +10,9 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.deps.compiler.backends.native.process.(arg_is)
 let env.deps.driver.native.host.(append_bytes, arg, no_args, spawn)
-let env.package.compiler.board.(empty_board, passed, set_state, state, waits, wishes)
+let env.package.compiler.board.(
+  board, empty_board, passed, set_state, state, waits, wishes
+)
 let env.package.compiler.inputs.(basic_tools)
 let env.package.compiler.native.checks.(checked, expect, expect_exit, path_arg)
 let env.package.compiler.native.checks.(require, save)
@@ -29,6 +32,7 @@ let main : u32 -> u32 :=
         let _ := set_state b 52 waits;
         let _ := set_state b 74 waits;
         let _ := set_state b 76 waits;
+        let _ := set_state b 83 waits;
         let _ := match arg_is (1, "first") with
           | true  -> set_state b 81 waits
           | false -> 0;
@@ -49,12 +53,16 @@ let main : u32 -> u32 :=
         let _ := require (state b 76 = waits)  "unknown status reused";
         require (state b 88 = waits) "truncated pass reused"
       )
-      | _ when arg_is (1, "graph") -> (
+      | _ when arg_is (1, "component") -> (
+        let _ := require (state b 83 = waits) "component suite kept a pass";
+        check_processors b
+      )
+      | _ when arg_is (1, "graph")     -> (
         let _ := require (state b 74 = waits) "AArch64 missed a module change";
         let _ := require (state b 88 = waits) "vectors missed a module change";
         require (state b 76 = waits) "RISC-V missed a module change"
       )
-      | _ when arg_is (1, "arm")   -> (
+      | _ when arg_is (1, "arm") -> (
         let _ := require (state b 2  = waits) "full tree kept a pass";
         let _ := require (state b 52 = waits) "full tree with S0 kept a pass";
         let _ := require (state b 74 = waits) "AArch64 kept a pass";
@@ -69,12 +77,12 @@ let main : u32 -> u32 :=
             let _ := keep_pass b 52;
             let _ := keep_pass b 74;
             let _ := keep_pass b 76;
+            let _ := keep_pass b 83;
             keep_pass b 88
           )
           | _ when arg_is (1, "same")  -> (
-            let _ := require (state b 74 = passed) "AArch64 lost its pass";
-            let _ := require (state b 76 = passed) "RISC-V lost its pass";
-            let _ := require (state b 88 = passed) "AArch64 vectors lost its pass";
+            let _ := require (state b 83 = passed) "component suite lost its pass";
+            let _ := check_processors b;
             require (state b 52 = passed) "same S0 lost its pass"
           )
           | _ -> (
@@ -98,6 +106,13 @@ let rejection : bytes -> bytes -> bytes -> u32 :=
     let _      := expect_exit pid 1 "./replay";
     let _      := expect "./replay" output "";
     expect "./replay" error (append_bytes diagnostic "./bind exit 1\n")
+  )
+
+let check_processors : board -> u32 :=
+  | b -> (
+    let _ := require (state b 74 = passed) "AArch64 lost its pass";
+    let _ := require (state b 76 = passed) "RISC-V lost its pass";
+    require (state b 88 = passed) "AArch64 vectors lost its pass"
   )
 
 // The basic tools are hashed but never run in these lookups.
