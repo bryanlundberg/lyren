@@ -46,9 +46,13 @@ line at all.
 The suites that start whole programs, 64, 69, 74, 76 to 79, 81, 87 and 88,
 and suites 52, 82 and 83 for passes, ownership and components each run thousands
 of cases.
-[lanes.lyr](lanes.lyr) divides these among four processes, or eight in suite 81.
-The suite builds its shared tools once, copies its directory for each lane and starts
-itself again. Each lane answers every fourth or eighth row of the shared tables.
+[lanes.lyr](lanes.lyr) divides these among four processes, six in suites 64
+and 69 and eight in suite 81. The suite builds its shared tools once, copies its
+directory for each lane and starts itself again. Usually the lanes take turns
+one row at a time. In suites 64 and 69 they take 16 consecutive rows at a time
+from each of the two pure tables and from the action and flat requests.
+Nearby rows often name the same module. Each row still runs in its own child,
+including the rows of a short final group.
 Suite 52 keeps the six scaled comparisons and its mutants in the parent.
 Most suites divide generated cases by seed. Suite 82 gives whole ranges of
 seeds to lanes so the minimum counts for acceptance still apply to each range.
