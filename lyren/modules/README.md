@@ -31,6 +31,7 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 | Next dialect | S0 |
 | --- | --- |
 | `bool`, `()` | the same |
+| [`char`](../.x/spec/14-data.md), its literals, patterns and comparisons | The Unicode scalar as a `u32` |
 | `u1` to `u32`, `i1` to `i32`, `fin n` | `u32`. A signed number has its sign bit in all bits above it, so `-1` is 4294967295 in each type. |
 | `+`, `-` and `*` on fewer than 32 bits | The operation in `u32` and `%` by the span of the type |
 | `&`, `\|`, `^`, `~`, `<<` and unsigned `>>` on integers of at most 32 bits | Helpers `word_and`, `word_or`, `word_xor` and `word_power` (added with the first use), subtraction from all ones for `~`, and `*` or `/` by a power of two for shifts, wrapping narrow `<<` |
@@ -214,6 +215,8 @@ have fewer values than their S0 types becomes two: one with its name checks what
 and ends the program with exit 1 if the type has no such value, and a private one with the
 body, which every call inside the module takes. The checks look into tuples, records, new
 types, options and sums, and ask an array or a fixed-length slice for its length.
+For a character they exclude the surrogates U+D800 through U+DFFF and values above
+U+10FFFF. An absent `option char` has no scalar to check.
 
 [border.lyr](border.lyr) refuses a public function that S0 could call in a way that the
 source forbids: with an erased input, or with two buffers if it writes to one of them, as
