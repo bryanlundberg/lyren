@@ -40,6 +40,14 @@ recovered
   adjacent `=` and `>` keep the clause and its body, with one `(error =>)` before
   the body. The editor offers to replace both signs with `->` there.
 
+## Nested paths
+
+In `let p : a = b = c := h` the second `=` belongs to the broken path.
+[Group the nested path](../.x/spec/10-elaboration.md#binding-update-and-equality)
+as `(a = b) = c` or `a = (b = c)`. The parser keeps `h` as the value.
+In `let p : a = b = h` there is no `:=` at the level of the binding.
+The editor still offers to replace the second `=` with `:=` there.
+
 ## Arms of several steps
 
 An arm of several steps needs parentheses of its own, as in `| 0 -> (a; b)`. If it lacks
