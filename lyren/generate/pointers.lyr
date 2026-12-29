@@ -116,26 +116,31 @@ let lend_place : bytes -> bytes -> u32 -> (u32, u32) :=
 
 let lend_place_for : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32, bool) :=
   | g b argument expected allow_temp -> (
-    let at    := node_start b argument;
-    let given := gives_place b (unwrapped b argument);
-    let held  := match given with
-      | true  -> 0
-      | false -> unlent (path_type g b argument);
-    let (ty, operand) := match true with
-      | _ when given         -> lower g b argument
-      | _ when is_array held -> lower_argument g b argument (exclusive_type held)
-      | _ when node_kind b (rooted b argument) = tree_index ->
-        name_element g b argument
-      | _                                                   -> named_place g b argument;
-    match true with
-      | _ when generation_failed g -> (0,  0,       false)
-      | _ when is_storage ty       -> (ty, operand, false)
-      | _ when is_array held       -> (ty, operand, false)
-      | _ when opposite allow_temp -> (
-        let (bad, _) := not_lowered g at;
-        (bad, 0, false)
+    let at       := node_start b argument;
+    let deferred := match allow_temp with
+      | true  -> false
+      | false -> require_place g b argument true;
+    match deferred with
+      | true  -> deferred_dummy g expected at
+      | false -> (
+        let given := gives_place b (unwrapped b argument);
+        let held  := match given with
+          | true  -> 0
+          | false -> unlent (path_type g b argument);
+        let (ty, operand) := match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when given               -> lower g b argument
+          | _ when is_array held -> lower_argument g b argument (exclusive_type held)
+          | _ when is_kind b (rooted b argument) tree_index ->
+            name_element g b argument
+          | _                                               -> named_place g b argument;
+        match true with
+          | _ when generation_failed g -> (0,  0,       false)
+          | _ when is_storage ty       -> (ty, operand, false)
+          | _ when is_array held       -> (ty, operand, false)
+          | _ when opposite allow_temp -> deferred_place g b argument expected ty at
+          | _ -> lend_temp_place g b argument expected given ty operand at
       )
-      | _ -> lend_temp_place g b argument expected given ty operand at
   )
 
 // An input mut a gives the letters in a the types that they have in the place which the
@@ -176,15 +181,19 @@ let learn_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let named_place : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b argument -> (
     let place := unwrapped b argument;
-    let local := match node_kind b place with
-      | 1 -> find_local g b place
-      | _ -> 0;
+    let local := named_local g b place;
     match node_kind b place with
       | 1 when gave_away g local ->
         failed_pair (refuse g violated_ownership (node_start b place))
       | 1 when 0 < local -> (local_type g (local - 1), local_operand g (local - 1))
       | 26 when names_held_array g b place -> (0, 0)
-      | 26 -> part_place g b place
+      | 26 -> (
+        let (own, record) := part_records g b place;
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when has_records g own   -> (place_of_type own, record)
+          | _                          -> (0, 0)
+      )
       | _  -> (0, 0)
   )
 
@@ -195,15 +204,6 @@ let names_owned : bytes -> bytes -> u32 -> bool :=
     match places_owner ty with
       | true  -> true
       | false -> 0 < named_owner g b argument
-  )
-
-let part_place : bytes -> bytes -> u32 -> (u32, u32) :=
-  | g b node -> (
-    let (own, record) := part_records g b node;
-    match true with
-      | _ when generation_failed g -> (0, 0)
-      | _ when has_records g own   -> (place_of_type own, record)
-      | _                          -> (0, 0)
   )
 
 // The type of a field of a place and the first record of its words.
@@ -351,14 +351,14 @@ let read_records : bytes -> u32 -> u32 -> u32 -> u32 :=
 // The type and the operand that a local of this name keeps in the steps from first
 // on: records of its own if they may write it. The marks are those of initial_value.
 let kept_local : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b name ty operand marks first -> match true with
-      | _ when opposite (needs_place g b name ty marks first) -> (ty, operand)
-      | _ -> (
-        let _      := note_cells g;
-        let _      := note_cell_use g uses_read;
-        let record := new_records g b operand (words_of ty) (node_start b name);
-        (place_of_type ty, record)
-      )
+  | g b name ty operand marks first -> match needs_place g b name ty marks first with
+    | false -> (ty, operand)
+    | true  -> (
+      let _      := note_cells g;
+      let _      := note_cell_use g uses_read;
+      let record := new_records g b operand (words_of ty) (node_start b name);
+      (place_of_type ty, record)
+    )
 
 // New cells with the words from operand on. Return the first one.
 let new_records : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -386,20 +386,21 @@ let emit_records : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // The end of a place with an owner drops what its records name then, and gives them back.
 let emit_place_end : bytes -> u32 -> u32 -> u32 :=
-  | g ty record -> match true with
-    | _ when opposite (places_owner ty) -> emit_place_drop g record (words_of ty)
-    | _ when is_loan (held_in ty) -> (
-      let _ := emit_owner_drop g (owned_in ty);
-      let _ := emit_text     g "(cell_read m ";
-      let _ := emit_variable g record;
-      let _ := emit_text     g ") + ";
-      emit_place_drop g record 1
-    )
-    | _ -> (
-      let _ := call_helper g helper_clear (dropped_form (owned_in ty));
-      let _ := emit_text g " m";
-      emit_whole g record (words_of ty)
-    )
+  | g ty record -> match places_owner ty with
+    | false -> emit_place_drop g record (words_of ty)
+    | true  -> match is_loan (held_in ty) with
+      | true  -> (
+        let _ := emit_owner_drop g (owned_in ty);
+        let _ := emit_text     g "(cell_read m ";
+        let _ := emit_variable g record;
+        let _ := emit_text     g ") + ";
+        emit_place_drop g record 1
+      )
+      | false -> (
+        let _ := call_helper g helper_clear (dropped_form (owned_in ty));
+        let _ := emit_text g " m";
+        emit_whole g record (words_of ty)
+      )
 
 let emit_owner_drop : bytes -> u32 -> u32 :=
   | g ty -> match true with
@@ -470,20 +471,22 @@ let take_place : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 // it, so its words have to tell. Those of an owner in a slot, a vec and a cell can.
 // A write earlier in a loop may refill a captured place on the next turn.
 let refills : bytes -> bytes -> u32 -> u32 -> bool :=
-  | g b index at -> match true with
-    | _ when opposite (only_slots g (owned_in (local_type g index))) -> false
-    | _ when captured_place g index -> true
-    | _ -> filled_later b (local_name g index) at (nodes_at b at)
+  | g b index at -> match only_slots g (owned_in (local_type g index)) with
+    | false -> false
+    | true  -> match captured_place g index with
+      | true  -> true
+      | false -> filled_later b (local_name g index) at (nodes_at b at)
 
 let only_slots : bytes -> u32 -> bool :=
-  | g ty -> match true with
-    | _ when opposite (owned ty)   -> true
-    | _ when in_slot ty            -> true
-    | _ when is_vec ty             -> true
-    | _ when is_cell ty            -> true
-    | _ when ty = type_string      -> true
-    | _ when opposite (in_line ty) -> false
-    | _                            -> slots_from g ty 0
+  | g ty -> match owned ty with
+    | false -> true
+    | true  -> match true with
+      | _ when in_slot ty       -> true
+      | _ when is_vec ty        -> true
+      | _ when is_cell ty       -> true
+      | _ when ty = type_string -> true
+      | _ when in_line ty       -> slots_from g ty 0
+      | _                       -> false
 
 let slots_from : bytes -> u32 -> u32 -> bool :=
   | g ty index -> match true with
@@ -554,16 +557,16 @@ let emit_place_helpers : bytes -> u32 :=
   | g -> (
     let _      := emit_owner_links g;
     let checks := load_word g generate_call_rooms = 0;
-    let _      := emit_text g "\nlet place_put :=\n";
-    let _      := emit_text g "  | (m : bytes) (cell contents : u32) : u32 ->\n    ";
-    let _      := match checks with
+    let _      := emit_text g
+      "\nlet place_put :=\n  | (m : bytes) (cell contents : u32) : u32 ->\n    ";
+    let _ := match checks with
       | true  -> emit_text g "cell_set m cell contents\n"
       | false -> (
         let _ := emit_small_way g "small_set m cell contents";
         emit_text g "set_word m (cell_word cell) contents\n"
       );
-    let _ := emit_text g "\nlet place_free :=\n";
-    let _ := emit_text g "  | (m : bytes) (cell : u32) : u32 -> (\n    let _ := ";
+    let _ := emit_text g
+      "\nlet place_free :=\n  | (m : bytes) (cell : u32) : u32 -> (\n    let _ := ";
     let _ := match checks with
       | true  -> emit_text g "cell_replace m cell 0 (word_at m 40);\n"
       | false -> emit_text g "set_word m (cell_word cell) (word_at m 40);\n";
@@ -587,12 +590,13 @@ let keep_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let mut_flag := match local_mutable g index with
         | true  -> local_changes
         | false -> 0;
-      let marks := owned_flag + mut_flag;
-      let _     := keep_names g;
-      let (ty, operand) := kept_local g b name (local_type g index)
-        (local_operand g index) marks body;
-      let _ := match true with
-        | _ when opposite (local_type g index = ty) -> (
+      let marks  := owned_flag + mut_flag;
+      let _      := keep_names g;
+      let old_ty := local_type g index;
+      let (ty, operand) :=
+        kept_local g b name old_ty (local_operand g index) marks body;
+      let _ := match old_ty = ty with
+        | false -> (
           let _ := store_word g (record + 4) ty;
           let _ := store_word g (record + 8) operand;
           // The place still belongs to this input. A new entry above later inputs
@@ -608,54 +612,48 @@ let keep_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             );
           store_word g (record + 12) (held + marks)
         )
-        | _ when 0 < owned_flag ->
-          store_word g (record + 12) (load_word g (record + 12) + local_owned)
-        | _                     -> 0;
+        | true  -> match owned_flag with
+          | 0 -> 0
+          | _ -> store_word g (record + 12) (load_word g (record + 12) + local_owned);
       keep_inputs g b (index + 1) own_floor first body
     )
-
-// changed_type in products.lyr always passes a number or bool to a mut
-// input by its records, even if the whole unit only reads the loan.
-let takes_records : bytes -> bytes -> u32 -> bool :=
-  | g b ty -> match pointed ty with
-    | true  -> true
-    | false -> names_writers g b
 
 // Of a value the checker lets nobody write a place that mut e did not make, so any other
 // local is a variable of S0 unless ptr.from_ref takes its place.
 let may_write : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | g b name ty marks first -> match true with
-    | _ when first = 0       -> false
-    | _ when words_of ty = 0 -> false
-    | _ when is_function ty  -> false
-    | _ when opposite (has_records g ty)     -> false
-    | _ when marks / local_changes % 2 = 0   -> match true with
-      | _ when marks / local_owned % 2 = 0    -> false
-      | _ when opposite (pointed ty)          -> false
-      | _ when opposite (names_addresses g b) -> false
+  | g b name ty marks first -> (
+    let records := match pointed ty with
+      | true  -> true
+      | false -> names_writers g b;
+    let (start, stop) := match true with
+      | _ when first = 0       -> (0, 0)
+      | _ when words_of ty = 0 -> (0, 0)
+      | _ when is_function ty  -> (0, 0)
+      | _ when opposite (has_records g ty) -> (0, 0)
+      | _ -> (node_start b first, node_end b (last_sibling b first));
+    match true with
+      | _ when stop = 0 -> false
+      | _ when marks / local_changes % 2 = 0 -> match true with
+        | _ when marks / local_owned % 2 = 0    -> false
+        | _ when opposite (pointed ty)          -> false
+        | _ when opposite (names_addresses g b) -> false
+        | _ when referred_in b name start stop (nodes_at b start) -> true
+        | _ -> handed_to_sharer g b name start stop (nodes_at b start)
+      | _ when opposite records -> false
       | _ -> (
-        let start := node_start b first;
-        let stop  := node_end b (last_sibling b first);
-        match referred_in b name start stop (nodes_at b start) with
+        let lent := match slot_in_place ty with
+          | true  -> match has_fillers g b with
+            | true  -> true
+            | false -> exchanged b name start stop (nodes_at b start)
+          | false -> true;
+        let taken := match lent with
+          | true  -> lent_between g b name start stop
+          | false -> false;
+        match taken with
           | true  -> true
-          | false -> handed_to_sharer g b name start stop (nodes_at b start)
+          | false -> assigned b 0 name start stop (nodes_at b start)
       )
-    | _ when opposite (takes_records g b ty) -> false
-    | _ -> (
-      let start := node_start b first;
-      let stop  := node_end b (last_sibling b first);
-      let lent  := match slot_in_place ty with
-        | true  -> match has_fillers g b with
-          | true  -> true
-          | false -> exchanged b name start stop (nodes_at b start)
-        | false -> true;
-      let taken := match lent with
-        | true  -> lent_between g b name start stop
-        | false -> false;
-      match taken with
-        | true  -> true
-        | false -> assigned b 0 name start stop (nodes_at b start)
-    )
+  )
 
 // Whether the words of a value may have records: all of them are words alone, or it is a
 // product, an option or a result with owners, or an owner in a slot.

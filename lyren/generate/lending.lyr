@@ -1,48 +1,152 @@
 // What a clause that hands a place to a call holds of it. A callee with an input of
 // type mut t writes the place, so the clause shares the records. Any other reads or
 // takes the value, so the clause holds a copy: x := e after the clause may fill the
-// place again and does not change what the clause has, chapter 26. For some callees
-// nothing here tells. Then the clause shares the records, as long as nothing writes the
-// place after it.
+// place again and does not change what the clause has, chapter 26. When a callee does
+// not tell up front, the clause holds a copy so an escaping closure never borrows a
+// dead place; if lowering the body later demands a mutable place, the next run of
+// lower_unit captures the records instead, see require_place and taken.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let call_use := (
-  | reads_place
-  | shares_place
-  | unclear_use
-)
-
 // Whether a clause writes a local with records of its own, passes its loan on or hands
-// it to a call that may write. Then the clause holds the records, as an input of type mut t does, and else a
-// copy of what they hold. The checker has seen that nobody else uses the place
-// meanwhile.
+// it to a call that may write. Then the clause holds the records, as an input of type
+// mut t does, and else a copy of what they hold. The checker has seen that nobody else
+// uses the place meanwhile.
 let writes_place : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | g b clause name local -> match true with
-      | _ when opposite (is_storage (local_type g local)) -> false
-      | _ when is_immutable_place g local                 -> false
-      | _ -> (
-        let start := node_start b clause;
-        let stop  := node_end   b clause;
-        let last  := nodes_at b start;
-        match true with
-          | _ when assigned b clause name start stop last -> true
-          | _ when passed_within g b clause name last     -> true
-          | _ -> match place_use g b clause name last with
-            | reads_place  -> false
-            | shares_place -> true
-            | unclear_use  -> stays_unwritten g b clause name
-      )
+    | _ when opposite (is_storage (local_type g local)) -> false
+    | _ when is_immutable_place g local                 -> false
+    | _ when spelled_pair g b true clause name 0        -> true
+    | _ -> (
+      let start := node_start b clause;
+      let stop  := node_end   b clause;
+      let last  := nodes_at b start;
+      match true with
+        | _ when assigned b clause name start stop last -> true
+        | _ when passed_within g b clause name last     -> true
+        | _ -> place_use g b clause name last
+    )
+
+// Ask the next run of lower_unit to capture a mutable place or live array for the root
+// of argument. With only_items = true, only trigger when the clause pre-copied a part
+// of that root or holds it as an unchanged borrowed local. Returns true when a demand
+// is deferred to the next run so this pass can keep collecting demands.
+let require_place : bytes -> bytes -> u32 -> bool -> bool :=
+  | g b argument only_items -> (
+    let cty := match load_word g 92 with
+      | 0 -> 0
+      | n -> clause_type g b (n - 1);
+    let root := match cty with
+      | 0 -> 0
+      | _ -> items_owner b argument;
+    let named := match root with
+      | 0 -> false
+      | _ -> is_kind b root tree_name;
+    let local := match named with
+      | true  -> find_local g b root
+      | false -> 0;
+    let held := match local with
+      | 0 -> false
+      | _ -> local - 1 - load_word g 24 < load_word g (shape_of cty + 12);
+    let check_copy := match local with
+      | 0 -> named
+      | _ -> held;
+    let copied := match check_copy with
+      | true  -> has_copied_part g b (shape_of cty) root 0
+      | false -> false;
+    let skip_items := match held with
+      | false -> true
+      | true  -> match true with
+        | _ when is_storage (local_type g (local - 1)) -> true
+        | _ when local_borrowed g (local - 1)          -> clause_changes g b (local - 1)
+        | _                                            -> true;
+    match true with
+      | _ when cty = 0 -> false
+      | _ when copied  -> ask_place g b root 1
+      | _ when held    -> match only_items with
+        | false -> ask_place g b (local_name g (local - 1)) 0
+        | true  -> match skip_items with
+          | true  -> false
+          | false -> ask_place g b (local_name g (local - 1)) 1
+      | _              -> false
+  )
+
+// Return a dummy operand of expected type for a deferred demand, or fail when none fits.
+let deferred_dummy : bytes -> u32 -> u32 -> (u32, u32, bool) :=
+  | g expected at -> match expected with
+    | 0 -> (
+      let (bad, _) := not_lowered g at;
+      (bad, 0, false)
+    )
+    | _ -> (expected, constant_operand 0, false)
+
+// Defer a missing mutable-place demand to the next run using a dummy place operand of
+// the expected type, or fail with not_lowered if no new demand can be recorded.
+let deferred_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, bool) :=
+  | g b argument expected ty at -> (
+    let dummy := match expected with
+      | 0 -> match has_records g ty with
+        | true  -> place_of_type ty
+        | false -> 0
+      | _ -> expected;
+    match require_place g b argument false with
+      | true  -> deferred_dummy g dummy at
+      | false -> deferred_dummy g 0     at
+  )
+
+// Propagate a demand recorded on a nested clause up to the enclosing clause
+// currently being lowered so the outer capture upgrades on the next run.
+let forward_demand : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b clause node original -> (
+    let outer := match load_word g 92 with
+      | 0 -> 0
+      | n -> held_code g b (n - 1);
+    let want_place := match outer with
+      | 0 -> false
+      | _ -> spelled_pair g b true clause node 0;
+    let want_items := match outer with
+      | 0 -> false
+      | _ -> spelled_pair g b true (clause + 1) node 0;
+    let ask_p := match want_place with
+      | false -> false
+      | true  -> match is_storage original with
+        | true  -> false
+        | false -> opposite (spelled_pair g b true outer node 0);
+    let ask_i := match true with
+      | _ when ask_p      -> false
+      | _ when want_items -> opposite (spelled_pair g b true (outer + 1) node 0)
+      | _                 -> false;
+    match true with
+      | _ when ask_p -> require_place g b node false
+      | _ when ask_i -> require_place g b node true
+      | _            -> false
+  )
+
+let has_copied_part : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b record root i -> match i = load_word g (record + 12) with
+    | true  -> false
+    | false -> (
+      let entry := load_word g (record + 20 + i * 8);
+      let hit   := match part_path b entry with
+        | true  -> same_spelling b (part_root b entry) root
+        | false -> false;
+      match hit with
+        | true  -> true
+        | false -> has_copied_part g b record root (i + 1)
+    )
 
 // Whether a node in a clause means what the name around the clause does. An input or a
 // let of the clause may give that name to a place of its own. Zero stands for no clause,
 // and then the spelling decides.
 let means : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b clause node name -> match true with
-    | _ when opposite (same_spelling b node name) -> false
-    | _ when clause = 0 -> true
-    | _                 -> opposite (rebound_in b clause node)
+  | b clause node name -> match same_spelling b node name with
+    | false -> false
+    | true  -> match clause with
+      | 0 -> true
+      | _ -> match rebound_in b clause node with
+        | true  -> false
+        | false -> true
 
 // An array or a vec is lent by its word, as mut xs is.
 let hands_block : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -62,29 +166,37 @@ let hand_block : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 // would take a copy along.
 let hands_place : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b index name -> (
-    let ty := local_type g index;
+    let ty    := local_type g index;
+    let block := match is_exclusive ty with
+      | true  -> names_block (unlent ty)
+      | false -> false;
     match true with
       | _ when is_storage ty -> match is_shared_place g index with
         | true  -> true
         | false -> passes_loan g b name
-      | _ when opposite (local_borrowed g index)  -> false
-      | _ when opposite (is_exclusive ty)         -> false
-      | _ when opposite (names_block (unlent ty)) -> false
-      | _                                         -> passes_loan g b name
+      | _ when local_borrowed g index -> match block with
+        | true  -> passes_loan g b name
+        | false -> false
+      | _                             -> false
   )
 
 // Whether the clause passes on the loan that the name holds, as in let j := k;.
 let passed_within : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | g b clause name node -> match true with
-    | _ when node = 0 -> false
-    | _ when not_kind b node tree_name ->
-      passed_within g b clause name (node_before b node)
-    | _ when opposite (lies_inside b node clause) ->
-      passed_within g b clause name (node_before b node)
-    | _ when opposite (passes_loan g b node) ->
-      passed_within g b clause name (node_before b node)
-    | _ when means b clause node name -> true
-    | _ -> passed_within g b clause name (node_before b node)
+  | g b clause name node -> match node with
+    | 0 -> false
+    | _ -> (
+      let ok := match is_kind b node tree_name with
+        | true  -> lies_inside b node clause
+        | false -> false;
+      let found := match ok with
+        | false -> false
+        | true  -> match passes_loan g b node with
+          | true  -> means b clause node name
+          | false -> false;
+      match found with
+        | true  -> true
+        | false -> passed_within g b clause name (node_before b node)
+    )
 
 // Whether a use of a local by value copies what its clause borrowed, an array or a value
 // that owns nothing but arrays. A clause that writes it has to keep the loan. One that
@@ -96,19 +208,23 @@ let copies_lent : bytes -> bytes -> u32 -> u32 -> bool :=
       let own := match is_storage ty with
         | true  -> owned_in ty
         | false -> owner_of ty;
-      match true with
-        | _ when opposite (owned own)                 -> false
-        | _ when opposite (arrays_own g b own 0 0 32) -> false
-        | _ when is_storage ty -> true
-        | _                    -> clause_changes g b index
+      let arr := match owned own with
+        | true  -> arrays_own g b own 0 0 32
+        | false -> false;
+      match arr with
+        | false -> false
+        | true  -> match is_storage ty with
+          | true  -> true
+          | false -> clause_changes g b index
     )
 
 // Whether the clause that is being lowered writes a part of a local around it.
 let clause_changes : bytes -> bytes -> u32 -> bool :=
   | g b index -> (
     let clause := held_code g b (load_word g 92 - 1);
-    match clause with
-      | 0 -> false
+    match true with
+      | _ when clause = 0 -> false
+      | _ when spelled_pair g b true (clause + 1) (local_name g index) 0 -> true
       | _ ->
         changes_items g b clause (local_name g index) (nodes_at b (node_start b clause))
   )
@@ -120,13 +236,13 @@ let changes_items : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     | 0 -> false
     | _ -> (
       let first := first_child b node;
-      let found := match true with
-        | _ when opposite (lies_inside b node clause) -> false
-        | _ when node_with b node tree_assignment role_update ->
-          means b clause (items_owner b first) name
-        | _ when is_kind b node tree_apply ->
-          lends_item g b clause name first (next_sibling b first) 0
-        | _                                -> false;
+      let found := match lies_inside b node clause with
+        | false -> false
+        | true  -> match node_kind b node with
+          | 25 when node_detail b node = role_update ->
+            means b clause (items_owner b first) name
+          | 7 -> use_among g b clause name first (next_sibling b first) 0 true
+          | _ -> false;
       match found with
         | true  -> true
         | false -> changes_items g b clause name (node_before b node)
@@ -141,236 +257,261 @@ let items_owner : bytes -> u32 -> u32 :=
       | false -> place
   )
 
-let lends_item : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | g b clause name head argument i -> match argument with
+// Whether any call in the clause shares a mutable place of the name, from node on.
+let place_use : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b clause name node -> match node with
     | 0 -> false
     | _ -> (
-      let own := match means b clause (items_owner b argument) name with
-        | false -> reads_place
-        | true  -> callee_use g b clause head i;
-      match own with
-        | shares_place -> true
-        | reads_place  ->
-          lends_item g b clause name head (next_sibling b argument) (i + 1)
-        | unclear_use  ->
-          lends_item g b clause name head (next_sibling b argument) (i + 1)
-    )
-
-let stays_unwritten : bytes -> bytes -> u32 -> u32 -> bool :=
-  | g b clause name -> (
-    let start := node_start b clause;
-    match assigned_behind b name (node_end b clause) (nodes_at b start) with
-      | false -> true
-      | true  -> 0 < lacking g lacking_expression start
-  )
-
-let assigned_behind : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b name at node -> match true with
-    | _ when node = 0 -> false
-    | _ when opposite (writes_local b node) ->
-      assigned_behind b name at (node_before b node)
-    | _ when node_start b node < at -> assigned_behind b name at (node_before b node)
-    | _ when same_spelling b (rooted b (first_child b node)) name -> true
-    | _ -> assigned_behind b name at (node_before b node)
-
-// What the calls in the clause do with the name, from node on. A future is a call too.
-let place_use : bytes -> bytes -> u32 -> u32 -> u32 -> call_use :=
-  | g b clause name node -> match node with
-    | 0 -> reads_place
-    | _ -> (
       let head := first_child b node;
-      let own  := match true with
-        | _ when node = clause              -> reads_place
-        | _ when not_kind b node tree_apply -> reads_place
-        | _ when opposite (lies_inside b node clause) -> reads_place
-        | _ -> use_among g b clause name head (next_sibling b head) 0;
-      match own with
-        | shares_place -> shares_place
-        | reads_place  -> place_use g b clause name (node_before b node)
-        | unclear_use  -> match place_use g b clause name (node_before b node) with
-          | shares_place -> shares_place
-          | reads_place  -> unclear_use
-          | unclear_use  -> unclear_use
+      let ok   := match is_kind b node tree_apply with
+        | false -> false
+        | true  -> match node = clause with
+          | true  -> false
+          | false -> lies_inside b node clause;
+      let hit := match ok with
+        | false -> false
+        | true  -> use_among g b clause name head (next_sibling b head) 0 false;
+      match hit with
+        | true  -> true
+        | false -> place_use g b clause name (node_before b node)
     )
 
-// The same for the arguments of one call, of which the first is number i.
-let use_among : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> call_use :=
-  | g b clause name head argument i -> match argument with
-    | 0 -> reads_place
+// The same for the arguments of one call, of which the first is number i. With
+// items = true, check items_owner (for array elements) instead of rooted.
+let use_among : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | g b clause name head argument i items -> match argument with
+    | 0 -> false
+    | _ when node_with b argument tree_group 123 ->
+      use_among g b clause name head (next_sibling b argument) i items
     | _ -> (
-      let own := match means b clause (rooted b argument) name with
-        | true  -> callee_use g b clause head i
-        | false -> reads_place;
-      match own with
-        | shares_place -> shares_place
-        | reads_place  ->
-          use_among g b clause name head (next_sibling b argument) (i + 1)
-        | unclear_use  -> unclear_use
+      let target := match items with
+        | true  -> items_owner b argument
+        | false -> rooted b argument;
+      let hit := match means b clause target name with
+        | false -> false
+        | true  -> callee_use g b clause head i;
+      match hit with
+        | true  -> true
+        | false ->
+          use_among g b clause name head (next_sibling b argument) (i + 1) items
     )
 
-// A declaration of kind 2 is a constructor and one of kind 3 a function. mut e writes a
-// place that it lends, and otherwise it copies e into a new one.
-let callee_use : bytes -> bytes -> u32 -> u32 -> u32 -> call_use :=
-  | g b clause head i -> match true with
-    | _ when is_kind b head tree_select -> member_use b (first_child b head)
-    | _ when not_kind b head tree_name  -> unclear_use
-    | _ -> (
-      let start    := node_start b clause;
-      let stop     := node_end   b clause;
-      let local    := find_local    g b head;
-      let declared := find_declared g b head;
-      let bound    := single_bound b head start stop (nodes_at b start) 0;
-      match true with
-        | _ when 0 < bound    -> bound_callee_use g b bound head start stop i
-        | _ when 0 < local    -> held_use g b (local_type g (local - 1)) i
-        | _ when 0 < declared -> match declared_kind g (declared - 1) with
-          | 2 -> reads_place
-          | 3 -> input_use g b declared i
-          | _ -> unclear_use
-        | _ when prelude_code b head = word_mut ->
-          match lends_operand g b head (unwrapped b (next_sibling b head)) with
-            | true  -> shares_place
-            | false -> reads_place
-        | _                                     -> word_use (prelude_code b head)
-    )
-
-// When a single local let inside the clause binds the callee before the call, read its
-// clause value directly.
-let bound_callee_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> call_use :=
-  | g b bound head start stop i -> (
-    let rhs := match bound < syntax_node_base with
-      | true  -> 0
-      | false -> bound_rhs b bound head start stop (nodes_at b start);
+// Whether calling head at argument i shares a mutable place (mut t or exclusive loan).
+// A declaration of kind 3 is a function; mem.* and ptr.from_mut / ptr_mut lend the place;
+// mut e writes a place that it lends and otherwise copies e into a new one.
+let callee_use : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b clause head i -> (
+    let callee := unwrapped b head;
+    let kind   := node_kind b callee;
+    let bound  := match true with
+      | _ when kind = tree_name    -> inner_binder b (first_child b clause) callee 1
+      | _ when kind = tree_clauses -> callee
+      | _                          -> 0;
     match true with
-      | _ when rhs = 0 -> unclear_use
-      | _ when not_kind b rhs tree_clauses            -> unclear_use
-      | _ when 0 < next_sibling b (first_child b rhs) -> unclear_use
-      | _                                             -> input_use g b rhs i
+      | _ when kind = tree_select -> (
+        let whole := first_child b callee;
+        match prelude_code b whole with
+          | 49 -> match pointer_call_of b whole with
+            | points_exclusive -> true
+            | _                -> false
+          | 97 -> true
+          | _  -> false
+      )
+      | _ when bound = 0 -> false
+      | _ when bound = 2 -> false
+      | _ when bound = 1 -> (
+        let n      := load_word g 92;
+        let inside := match n with
+          | 0 -> false
+          | _ -> held_code g b (n - 1) = clause;
+        let local := match inside with
+          | false -> find_local g b callee
+          | true  -> (
+            let cty   := clause_type g b (n - 1);
+            let floor := load_word g 24;
+            find_held_local g b callee floor (floor + load_word g (shape_of cty + 12))
+          );
+        let declared := find_declared g b (meant_name g b callee);
+        let word     := prelude_code b callee;
+        match true with
+          | _ when 0 < local    -> held_use g b (used_type g (local - 1)) i
+          | _ when 0 < declared -> (
+            let dk := declared_kind g (declared - 1);
+            let ok := match dk with
+              | 3 -> true
+              | 6 -> true
+              | _ -> dk = kind_unread;
+            let sig := match ok with
+              | true  -> value_written g b (declared - 1)
+              | false -> 0;
+            match true with
+              | _ when opposite ok -> false
+              | _ when 0 < sig     -> arrow_input_use g b sig i
+              | _                  -> input_use g b declared i
+          )
+          | _ when word = word_mut ->
+            lends_operand g b callee (unwrapped b (next_sibling b head))
+          | _                      -> word - 54 < 2
+      )
+      | _ -> match is_kind b bound tree_clauses with
+        | false -> arrow_input_use g b bound i
+        | true  -> match next_sibling b (first_child b bound) with
+          | 0 -> input_use g b bound i
+          | _ -> false
   )
 
-// The node between the offsets that has the spelling of a head without being one, as the
-// name of a let does, so the head may mean that. The head of another call is no such
-// node. Zero says that there is none, and one that there are several.
-let single_bound : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b head start stop node found -> match true with
-    | _ when node = 0    -> found
-    | _ when node = head -> single_bound b head start stop (node_before b node) found
-    | _ when not_kind b node tree_name ->
-      single_bound b head start stop (node_before b node) found
-    | _ when node_start b node < start ->
-      single_bound b head start stop (node_before b node) found
-    | _ when stop < node_end b node    ->
-      single_bound b head start stop (node_before b node) found
-    | _ when opposite (same_spelling b node head) ->
-      single_bound b head start stop (node_before b node) found
-    | _ when heads_call b node ->
-      single_bound b head start stop (node_before b node) found
-    | _ when 0 < found -> 1
-    | _                -> single_bound b head start stop (node_before b node) node
-
-let bound_rhs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b name head start stop node -> match true with
-    | _ when node = 0 -> 0
-    | _ when opposite (node_with b node tree_binding 0) ->
-      bound_rhs b name head start stop (node_before b node)
-    | _ when node_start b node < start ->
-      bound_rhs b name head start stop (node_before b node)
-    | _ when stop < node_end b node    ->
-      bound_rhs b name head start stop (node_before b node)
-    | _ -> (
-      let pat := first_child b node;
-      match true with
-        | _ when opposite (first_child b pat = name) ->
-          bound_rhs b name head start stop (node_before b node)
-        | _ when 0 < next_sibling b name ->
-          bound_rhs b name head start stop (node_before b node)
-        | _ when spans_after b (next_sibling b node) head ->
-          unwrapped b (next_sibling b pat)
-        | _ -> bound_rhs b name head start stop (node_before b node)
+let find_held_local : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b name i stop -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let held := local_name g i;
+      let hit  := match is_kind b held tree_name with
+        | true  -> same_spelling b held name
+        | false -> false;
+      match hit with
+        | true  -> i + 1
+        | false -> find_held_local g b name (i + 1) stop
     )
 
-let spans_after : bytes -> u32 -> u32 -> bool :=
-  | b sibling head -> match true with
-    | _ when sibling = 0 -> false
-    | _ when node_start b sibling < node_start b head + 1 ->
-      match node_end b head < node_end b sibling + 1 with
-        | true  -> true
-        | false -> spans_after b (next_sibling b sibling) head
-    | _ -> spans_after b (next_sibling b sibling) head
+// Walk lexical scopes inside a clause to find the innermost binder in scope at target:
+// 0 if target is absent, 1 if unbound inside the clause, 2 if bound opaquely, or a
+// node (>= syntax_node_base) giving its written arrow type or tree_clauses value.
+let inner_binder : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node target bound -> match true with
+    | _ when node = 0      -> 0
+    | _ when node = target -> bound
+    | _ -> (
+      let kind  := node_kind b node;
+      let pat   := first_child b node;
+      let binds := match kind with
+        | 22 -> patterns_bind b pat target
+        | 13 -> patterns_bind b pat target
+        | _  -> false;
+      let next := match true with
+        | _ when opposite binds -> bound
+        | _ when kind = 13 -> match pattern_callee b (first_child b pat) target with
+          | 0 -> 2
+          | t -> t
+        | _ -> (
+          let first := first_child b pat;
+          let bad   := match true with
+            | _ when 0 < node_detail b node   -> true
+            | _ when 0 < next_sibling b first -> true
+            | _ -> not_kind b (bare_pattern b first) tree_name;
+          let after_p := next_sibling b pat;
+          let inner   := unwrapped b first;
+          let rhs     := unwrapped b after_p;
+          match true with
+            | _ when bad -> 2
+            | _ when is_kind b after_p tree_signature -> first_child b after_p
+            | _ when is_kind b inner tree_ascription  ->
+              next_sibling b (first_child b inner)
+            | _ when is_kind b rhs tree_ascription    ->
+              next_sibling b (first_child b rhs)
+            | _ when is_kind b rhs tree_clauses -> rhs
+            | _                                 -> 2
+        );
+      let below := match kind with
+        | 22 -> bound
+        | _  -> next;
+      let after := match kind with
+        | 22 -> next
+        | _  -> bound;
+      match kind with
+        | 1 -> inner_binder b (next_sibling b node) target bound
+        | _ -> match inner_binder b pat target below with
+          | 0 -> inner_binder b (next_sibling b node) target after
+          | n -> n
+    )
 
-let held_use : bytes -> bytes -> u32 -> u32 -> call_use :=
-  | g b ty i -> match is_function ty with
-    | false -> unclear_use
-    | true  -> input_use g b (shape_code g ty) (supplied_count g ty + i)
+let pattern_callee : bytes -> u32 -> u32 -> u32 :=
+  | b pattern target -> match pattern with
+    | 0 -> 0
+    | _ -> (
+      let place := unwrapped b pattern;
+      let name  := input_name b place;
+      let hit   := match name with
+        | 0 -> false
+        | _ -> same_spelling b name target;
+      match hit with
+        | true  -> input_type b place
+        | false -> pattern_callee b (next_sibling b pattern) target
+    )
 
-let input_use : bytes -> bytes -> u32 -> u32 -> call_use :=
+let held_use : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b ty i -> match true with
+    | _ when is_function ty ->
+      input_use g b (shape_code g ty) (supplied_count g ty + i)
+    | _ when is_stored ty   -> match i + 1 < part_count g ty with
+      | false -> false
+      | true  -> (
+        let arg := part_type g ty i;
+        match is_storage arg with
+          | true  -> true
+          | false -> is_exclusive arg
+      )
+    | _                     -> false
+
+let input_use : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b code i -> (
-    let pattern := input_after b (first_input g b code) i;
+    let value   := code_value g code;
+    let pattern := match is_kind b value tree_clauses with
+      | true  -> input_after b (first_input g b code) i
+      | false -> 0;
     let written := match pattern with
       | 0 -> 0
       | _ -> input_written b pattern;
-    let place := match written with
-      | 0 -> 0
-      | _ -> unwrapped b written;
     match true with
-      | _ when place = 0       -> unclear_use
-      | _ when place = pattern -> reads_place
-      | _ when is_kind b place tree_apply -> match written_mut b place with
-        | true  -> shares_place
-        | false -> reads_place
-      | _ when not_kind b place tree_name -> reads_place
-      | _ -> match find_declared g b place with
-        | 0 -> reads_place
-        | _ -> match declared_kind g (find_declared g b place - 1) = kind_alias with
-          | true  -> unclear_use
-          | false -> reads_place
+      | _ when written = 0       -> false
+      | _ when written = pattern -> false
+      | _                        -> written_use g b written 8
   )
 
-// Those of mem write the place, and checked.add and the like read numbers. What cell and
-// vec change is the cell or the vec, which a copy of the place names too.
-let member_use : bytes -> u32 -> call_use :=
-  | b whole -> match prelude_code b whole with
-    | 22 -> reads_place
-    | 46 -> reads_place
-    | 49 -> match pointer_call_of b whole with
-      | points_exclusive -> shares_place
-      | _                -> reads_place
-    | 60 -> reads_place
-    | 61 -> reads_place
-    | 62 -> reads_place
-    | 97 -> shares_place
-    | _  -> unclear_use
+let arrow_input_use : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b written i -> match aliased_arrow g b written with
+    | 0     -> false
+    | arrow -> (
+      let dom := first_child b arrow;
+      match true with
+        | _ when node_with b dom tree_group 123 -> false
+        | _ when i = 0 -> written_use g b dom 8
+        | _            -> arrow_input_use g b (arrow_target b arrow) (i - 1)
+    )
 
-// from_mut and ptr_mut lend the place. The constructors of options, results and
-// sums take the value, and the name of a number type converts it.
-let word_use : u32 -> call_use :=
-  | code -> match code with
-    | 54 -> shares_place
-    | 55 -> shares_place
-    | 1  -> reads_place
-    | 6  -> reads_place
-    | 18 -> reads_place
-    | 28 -> reads_place
-    | 69 -> reads_place
-    | 70 -> reads_place
-    | 98 -> reads_place
-    | 99 -> reads_place
-    | _ when 32 < code -> match code < 40 with
-      | true  -> reads_place
-      | false -> unclear_use
-    | _                -> unclear_use
+let written_use : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b written fuel -> (
+    let place := unwrapped b written;
+    match place with
+      | 0 -> false
+      | _ -> match node_kind b place with
+        | 7 -> written_mut b place
+        | 1 -> (
+          let declared := find_declared g b (meant_name g b place);
+          match true with
+            | _ when declared = 0 -> false
+            | _ when fuel = 0     -> false
+            | _ when declared_kind g (declared - 1) = kind_alias ->
+              written_use g b (declared_value g (declared - 1)) (fuel - 1)
+            | _                                                  -> false
+        )
+        | _ -> false
+  )
 
 // Whether name := e; or name.field := e; stands between the offsets start and stop, in a
 // clause that the name is around or, with zero, in no clause.
 let assigned : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b clause name start stop node -> match true with
-    | _ when node = 0 -> false
-    | _ when opposite (writes_local b node) ->
-      assigned b clause name start stop (node_before b node)
-    | _ when opposite (lies_within b node start stop) ->
-      assigned b clause name start stop (node_before b node)
-    | _ when means b clause (rooted b (first_child b node)) name -> true
-    | _ -> assigned b clause name start stop (node_before b node)
+  | b clause name start stop node -> match node with
+    | 0 -> false
+    | _ -> (
+      let hit := match writes_local b node with
+        | false -> false
+        | true  -> match lies_within b node start stop with
+          | true  -> means b clause (rooted b (first_child b node)) name
+          | false -> false;
+      match hit with
+        | true  -> true
+        | false -> assigned b clause name start stop (node_before b node)
+    )
 
 // Whether something between the offsets start and stop lends the name or a part of it:
 // a call that takes it, or the end of an arm, of a block or of a typed let.
@@ -383,56 +524,70 @@ let lent_between : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   )
 
 let ends_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | g b name start stop node -> match true with
-    | _ when node = 0 -> false
-    | _ when opposite (lies_within b node start stop) ->
-      ends_within g b name start stop (node_before b node)
-    | _ when opposite (lends_named_place g b node)    ->
-      ends_within g b name start stop (node_before b node)
-    | _ when same_spelling b (rooted b node) name     -> true
-    | _ -> ends_within g b name start stop (node_before b node)
+  | g b name start stop node -> match node with
+    | 0 -> false
+    | _ -> (
+      let hit := match lies_within b node start stop with
+        | false -> false
+        | true  -> match lends_named_place g b node with
+          | true  -> same_spelling b (rooted b node) name
+          | false -> false;
+      match hit with
+        | true  -> true
+        | false -> ends_within g b name start stop (node_before b node)
+    )
 
 // Whether a call between the offsets start and stop has the name or a field of it as an argument. A
 // request copies its input, so it is no such call, and what vec and cell do needs no
 // place of the vec or the cell.
 let handed_on : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | g b name start stop node -> match true with
-    | _ when node = 0 -> false
-    | _ when not_kind b node tree_apply ->
-      handed_on g b name start stop (node_before b node)
-    | _ when opposite (lies_within b node start stop) ->
-      handed_on g b name start stop (node_before b node)
+  | g b name start stop node -> match node with
+    | 0 -> false
     | _ -> (
-      let head    := first_child b node;
-      let family  := child_of b head;
-      let changes := match true with
-        | _ when prelude_code b head = word_request -> true
-        | _ when not_kind b head tree_select        -> false
-        | _ when stands_for g b family word_vec     -> true
-        | _                                         -> stands_for g b family word_cell;
-      match true with
-        | _ when changes -> handed_on g b name start stop (node_before b node)
-        | _ when named_among b name (next_sibling b head) -> true
-        | _ -> handed_on g b name start stop (node_before b node)
+      let ok := match is_kind b node tree_apply with
+        | true  -> lies_within b node start stop
+        | false -> false;
+      let hit := match ok with
+        | false -> false
+        | true  -> (
+          let head   := first_child b node;
+          let family := child_of b head;
+          let skip   := match true with
+            | _ when prelude_code b head = word_request -> true
+            | _ when not_kind b head tree_select        -> false
+            | _ when stands_for g b family word_vec     -> true
+            | _ -> stands_for g b family word_cell;
+          match skip with
+            | true  -> false
+            | false -> named_among b name (next_sibling b head)
+        );
+      match hit with
+        | true  -> true
+        | false -> handed_on g b name start stop (node_before b node)
     )
 
 // Whether mem.replace or mem.swap has the name as an argument, or mut lends it.
 let exchanged : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b name start stop node -> match true with
-    | _ when node = 0 -> false
-    | _ when not_kind b node tree_apply ->
-      exchanged b name start stop (node_before b node)
-    | _ when opposite (lies_within b node start stop) ->
-      exchanged b name start stop (node_before b node)
+  | b name start stop node -> match node with
+    | 0 -> false
     | _ -> (
-      let head  := first_child b node;
-      let fills := match prelude_code b head = word_mut with
+      let ok := match is_kind b node tree_apply with
+        | true  -> lies_within b node start stop
+        | false -> false;
+      let hit := match ok with
+        | false -> false
+        | true  -> (
+          let head := first_child b node;
+          match true with
+            | _ when prelude_code b head = word_mut ->
+              named_among b name (next_sibling b head)
+            | _ when prelude_code b (child_of b head) = word_mem ->
+              named_among b name (next_sibling b head)
+            | _                                                  -> false
+        );
+      match hit with
         | true  -> true
-        | false -> prelude_code b (child_of b head) = word_mem;
-      match true with
-        | _ when opposite fills -> exchanged b name start stop (node_before b node)
-        | _ when named_among b name (next_sibling b head) -> true
-        | _ -> exchanged b name start stop (node_before b node)
+        | false -> exchanged b name start stop (node_before b node)
     )
 
 let named_among : bytes -> u32 -> u32 -> bool :=

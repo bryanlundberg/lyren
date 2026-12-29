@@ -91,3 +91,564 @@ let first_call := (
   check := (status := pass, checker := next, verdict := accept),
   execute := (status := pass, value := "(8, 2, 3)", native := pass),
 )
+
+// An escaping clause copies a mutable place passed to a callback parameter.
+let callback_param_copy := (
+  id := "MEM.PLACE.388",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let main :=
+      | () -> (
+        let f := (
+          let p := mut (point (x := 3, y := 4));
+          | (cb : point -> u32) -> cb p
+        );
+        let q := mut (point (x := 80, y := 90));
+        q.x := 81;
+        let read : point -> u32 :=
+          | r -> r.x * 100 + r.y;
+        f read * 1000 + f read + q.x * 10000
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1114304", native := pass),
+)
+
+// A typed local reader shadowing a mut function still lets the clause copy the place.
+let typed_local_callee_copy := (
+  id := "MEM.PLACE.389",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let touch : mut point -> u32 / state :=
+      | r -> (
+        r.x := r.x + 1;
+        r.x + r.y
+      )
+
+    let main :=
+      | () -> (
+        let f := (
+          let p := mut (point (x := 3, y := 4));
+          | () -> (
+            let touch : point -> u32 :=
+              | q -> q.x * 100 + q.y;
+            touch p
+          )
+        );
+        let q := mut (point (x := 80, y := 90));
+        q.x := 81;
+        f () * 1000 + f () + q.x * 10000
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1114304", native := pass),
+)
+
+// An escaping clause copies a place handed to a callee returned by a call.
+let returned_callee_copy := (
+  id := "MEM.PLACE.390",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let make_cb : () -> (point -> u32) :=
+      | () -> (| (r : point) -> r.x * 100 + r.y)
+
+    let main :=
+      | () -> (
+        let f := (
+          let p := mut (point (x := 3, y := 4));
+          | () -> (make_cb ()) p
+        );
+        let q := mut (point (x := 80, y := 90));
+        q.x := 81;
+        f () * 1000 + f () + q.x * 10000
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1114304", native := pass),
+)
+
+// An escaping clause copies a place handed to a record-field callee.
+let field_callee_copy := (
+  id := "MEM.PLACE.391",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let holder := (
+      f   : point -> u32,
+      tag : u32
+    )
+
+    let main :=
+      | () -> (
+        let f := (
+          let p := mut (point (x := 3, y := 4));
+          | (o : holder) -> (o.f) p
+        );
+        let q := mut (point (x := 80, y := 90));
+        q.x := 81;
+        let h := holder (
+          f :=
+            | (r : point) -> r.x * 100 + r.y,
+          tag := 1
+        );
+        f h * 1000 + f h + q.x * 10000
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1114304", native := pass),
+)
+
+// An escaping clause copies a place handed to a match-bound callee.
+let match_callee_copy := (
+  id := "MEM.PLACE.392",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let main :=
+      | () -> (
+        let f := (
+          let p := mut (point (x := 3, y := 4));
+          | (o : option (point -> u32)) -> match o with
+            | some cb -> cb p
+            | none    -> 0
+        );
+        let q := mut (point (x := 80, y := 90));
+        q.x := 81;
+        let read : point -> u32 :=
+          | r -> r.x * 100 + r.y;
+        f (some read) * 1000 + f (some read) + q.x * 10000
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1114304", native := pass),
+)
+
+// An escaping clause copies a mutable scalar promoted to storage.
+let scalar_callback_copy := (
+  id := "MEM.PLACE.393",
+  source := raw """
+    let bump : mut u32 -> u32 / state :=
+      | n -> (
+        n := n + 1;
+        n + 0
+      )
+
+    let main :=
+      | () -> (
+        let f := (
+          let p := mut (u32 3);
+          let _ := bump p;
+          | (cb : u32 -> u32) -> cb p
+        );
+        let q := mut (u32 80);
+        let _ := bump q;
+        let id : u32 -> u32 :=
+          | x -> x;
+        f id * 1000 + f id + q * 10000
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "814004", native := pass),
+)
+
+// A non-escaping nested clause mutating through a returned callee writes in place.
+let nested_returned_callee_mut := (
+  id := "MEM.PLACE.394",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let bump : mut point -> u32 / state :=
+      | r -> (
+        r.x := r.x + 10;
+        r.x + r.y
+      )
+
+    let make_mut : () -> (mut point -> u32 / state) :=
+      | () -> bump
+
+    let main :=
+      | () -> (
+        let p     := mut (point (x := 3, y := 4));
+        let outer :=
+          | () -> (
+            let inner :=
+              | () -> (make_mut ()) p;
+            inner ()
+          );
+        let a := outer ();
+        a * 100 + p.x
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1713", native := pass),
+)
+
+// An escaping clause that demands mut through a callback parameter is still rejected.
+let escaping_mut_callback_rejected := (
+  id := "MEM.PLACE.395",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let main :=
+      | () -> (
+        let f := (
+          let p := mut (point (x := 3, y := 4));
+          | (cb : mut point -> u32 / state) -> cb p
+        );
+        let bump : mut point -> u32 / state :=
+          | r -> (
+            r.x := r.x + 1;
+            r.x
+          );
+        f bump
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "|"),
+    message := "The escaping clause still holds a loan of p.",
+  ),
+)
+
+// An out-of-scope inner clause parameter ascription does not hide an outer reader.
+let inner_param_ascription_scoped := (
+  id := "MEM.PLACE.396",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let bump : mut point -> u32 / state :=
+      | r -> (
+        r.x := r.x + 10;
+        r.x
+      )
+
+    let touch : point -> u32 :=
+      | r -> r.x * 100 + r.y
+
+    let main :=
+      | () -> (
+        let f := (
+          let p := mut (point (x := 3, y := 4));
+          | () -> (
+            let k :=
+              | (touch : mut point -> u32 / state) -> 0;
+            touch p + k bump
+          )
+        );
+        let p := mut (point (x := 80, y := 90));
+        p.x := 81;
+        f () + p.x * 10000
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "810304", native := pass),
+)
+
+// An out-of-scope inner block let ascription does not hide an outer reader.
+let inner_block_ascription_scoped := (
+  id := "MEM.PLACE.397",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let bump : mut point -> u32 / state :=
+      | r -> (
+        r.x := r.x + 10;
+        r.x
+      )
+
+    let touch : point -> u32 :=
+      | r -> r.x * 100 + r.y
+
+    let main :=
+      | () -> (
+        let f := (
+          let p := mut (point (x := 3, y := 4));
+          | () -> (
+            let _ := (
+              let (touch : mut point -> u32 / state) := bump;
+              0
+            );
+            touch p
+          )
+        );
+        let p := mut (point (x := 80, y := 90));
+        p.x := 81;
+        f () + p.x * 10000
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "810304", native := pass),
+)
+
+// An out-of-scope signature-typed bare param does not hide an outer local reader.
+let inner_sig_param_outer_local_reader := (
+  id := "MEM.PLACE.398",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let bump : mut point -> u32 / state :=
+      | r -> (
+        r.x := r.x + 10;
+        r.x
+      )
+
+    let main :=
+      | () -> (
+        let touch : point -> u32 :=
+          | r -> r.x * 100 + r.y;
+        let f := (
+          let p := mut (point (x := 3, y := 4));
+          | () -> (
+            let k : (mut point -> u32 / state) -> u32 :=
+              | touch -> 0;
+            touch p + k bump
+          )
+        );
+        let p := mut (point (x := 80, y := 90));
+        p.x := 81;
+        f () + p.x * 10000
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "810304", native := pass),
+)
+
+// An out-of-scope inner ascription does not hide an outer reader on a promoted mut u32.
+let inner_param_ascription_scalar := (
+  id := "MEM.PLACE.399",
+  source := raw """
+    let bump : mut u32 -> u32 / state :=
+      | r -> (
+        r := r + 10;
+        r + 0
+      )
+
+    let touch : u32 -> u32 :=
+      | r -> r * 1000
+
+    let main :=
+      | () -> (
+        let f := (
+          let p := mut (u32 4);
+          | () -> (
+            let k :=
+              | (touch : mut u32 -> u32 / state) -> 0;
+            touch p + k bump
+          )
+        );
+        let q := mut (u32 80);
+        q := 81;
+        f () + q
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "4081", native := pass),
+)
+
+// Batching place demands lowers 100 unclear mut-demanding clauses without hitting
+// taken's 32-row cap or running out of fuel.
+let hundred_unclear_mut_clauses := (
+  id := "MEM.PLACE.400",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let bump : mut point -> u32 / state :=
+      | r -> (
+        r.x := r.x + 10;
+        r.x
+      )
+
+    let make_mut : () -> (mut point -> u32 / state) :=
+      | () -> bump
+
+    let one : (() -> u32 / state) -> u32 / state :=
+      | f -> f ()
+
+    let main :=
+      | () -> (
+        let p := mut (point (x := 3, y := 0));
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        let _ := one (| () -> (make_mut ()) p);
+        p.x
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1003", native := pass),
+)
+
+// A generic record literal instantiated before a demand retry resets its
+// expected-record mark back to the template before pass 2 runs.
+let generic_record_survives_demand_retry := (
+  id := "MEM.PLACE.401",
+  source := raw """
+    let point := (
+      x : u32,
+      y : u32
+    )
+
+    let bump : mut point -> u32 / state :=
+      | r -> (
+        r.x := r.x + 10;
+        r.x + r.y
+      )
+
+    let make_mut : () -> (mut point -> u32 / state) :=
+      | () -> bump
+
+    let pack :=
+      | a -> (item : a, size : u32)
+
+    let hold : a -> pack a :=
+      | x -> (item := x, size := 6)
+
+    let one : (() -> u32 / state) -> u32 / state :=
+      | f -> f ()
+
+    let main :=
+      | () -> (
+        let p := mut (point (x := 3, y := 4));
+        let s := hold (u32 5);
+        let t := hold (point (x := 1, y := 1));
+        one (| () -> (make_mut ()) p) + s.size + t.size
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "29", native := pass),
+)

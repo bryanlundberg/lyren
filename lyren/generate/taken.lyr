@@ -39,26 +39,67 @@ let take_node : bytes -> u32 -> u32 -> (u32, u32) :=
     not_lowered g at
   )
 
+// Record a demand for a mutable place (tag = 0) or live array (tag = 1) on the current
+// clause. Return true when the demand is new (or already recorded during this pass) so
+// lowering keeps collecting demands for the rest of the unit instead of aborting early.
+let ask_place : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node tag -> (
+    let fn    := load_word g 92;
+    let count := load_word g generate_demand_base;
+    let start := load_word g (generate_demand_base + 4);
+    let cl    := match fn with
+      | 0 -> 0
+      | _ -> match held_code g b (fn - 1) with
+        | 0 -> 0
+        | c -> c + tag;
+    match true with
+      | _ when generation_failed g -> false
+      | _ when cl = 0              -> false
+      | _ when spelled_pair g b true cl node 0 ->
+        spelled_pair g b true cl node start
+      | _ when count = generate_demand_limit   -> false
+      | _ -> (
+        let _ := ends_draft g;
+        add_pair g generate_demand_base cl node
+      )
+  )
+
 // Whether the clause takes the owner that the node in it names first.
 let takes_name : bytes -> u32 -> u32 -> bool :=
   | g clause name -> taken_among g clause name 0
 
 let taken_among : bytes -> u32 -> u32 -> u32 -> bool :=
-  | g clause name row -> match true with
-    | _ when row = load_word g generate_taken_base -> false
-    | _ when opposite (load_word g (taken_record row) = clause) ->
-      taken_among g clause name (row + 1)
-    | _ when load_word g (taken_record row + 4) = name -> true
-    | _ -> taken_among g clause name (row + 1)
+  | g clause name row -> match row = load_word g generate_taken_base with
+    | true  -> false
+    | false -> (
+      let rec := taken_record row;
+      let hit := match load_word g rec = clause with
+        | true  -> load_word g (rec + 4) = name
+        | false -> false;
+      match hit with
+        | true  -> true
+        | false -> taken_among g clause name (row + 1)
+    )
 
-// Whether the clause takes a field that is written like this one.
-let takes_part : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | g b clause path row -> match true with
-    | _ when row = load_word g generate_taken_base -> false
-    | _ when opposite (load_word g (taken_record row) = clause) ->
-      takes_part g b clause path (row + 1)
-    | _ when same_spelling b (load_word g (taken_record row + 4)) path -> true
-    | _ -> takes_part g b clause path (row + 1)
+// Whether a clause-and-name pair is recorded in generate_taken_base (demand = false)
+// or generate_demand_base (demand = true).
+let spelled_pair : bytes -> bytes -> bool -> u32 -> u32 -> u32 -> bool :=
+  | g b demand clause name row -> (
+    let base := match demand with
+      | true  -> generate_demand_base
+      | false -> generate_taken_base;
+    match row = load_word g base with
+      | true  -> false
+      | false -> (
+        let rec := base + 12 + row * 8;
+        let hit := match load_word g rec = clause with
+          | true  -> same_spelling b (load_word g (rec + 4)) name
+          | false -> false;
+        match hit with
+          | true  -> true
+          | false -> spelled_pair g b demand clause name (row + 1)
+      )
+  )
 
 // Lower the loaded unit. Before that, keep what another run needs, see tables.
 let lower_unit : bytes -> bytes -> ending -> u32 :=
@@ -79,7 +120,7 @@ let lower_unit : bytes -> bytes -> ending -> u32 :=
     let _        := store_word kept 20 nodes;
     let _        := store_word kept 24 marks;
     let _        := move_tables g kept false;
-    let _        := move_marks b kept syntax_node_base marks false;
+    let _        := move_marks g b kept syntax_node_base marks false;
     run_again g b kept last
   )
 
@@ -105,6 +146,9 @@ let run_again : bytes -> bytes -> bytes -> ending -> u32 :=
     match again with
       | false -> 0
       | true  -> (
+        // Restore syntax marks and tuple record expectations while this
+        // run's appended instance declarations are still intact.
+        let _      := move_marks g b kept syntax_node_base (load_word kept 24) true;
         let behind := declaration_record (load_word kept 16 / 28);
         let _      := clear_registers g (load_word kept 0) generate_taken_base;
         // Only declared callers can mark a row. Lowering appends declarations,
@@ -113,7 +157,6 @@ let run_again : bytes -> bytes -> bytes -> ending -> u32 :=
         let _ := clear_registers g generate_failed_base (generate_filler_base + 4);
         let _ := move_tables g kept true;
         let _ := forget_drafts g;
-        let _ := move_marks b kept syntax_node_base (load_word kept 24) true;
         run_again g b kept last
       )
   )
@@ -140,52 +183,70 @@ let move_part : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     | true  -> copy_between kept g    at    place count
     | false -> copy_between g    kept place at    count
 
-let move_marks : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
-  | b kept node at back -> match node < load_word kept 20 with
+let move_marks : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | g b kept node at back -> match node < load_word kept 20 with
     | false -> 0
     | true  -> (
       let _ := match back with
         | false -> put (kept, at, get (b, node + 2))
-        | true  -> put (b, node + 2, get (kept, at));
-      move_marks b kept (node + 20) (at + 1) back
+        | true  -> (
+          let _        := put (b, node + 2, get (kept, at));
+          let declared := match node_kind b node = tree_tuple with
+            | true  -> expected_declaration g node
+            | false -> 0;
+          let template := match declared with
+            | 0 -> 0
+            | _ -> template_behind g (declared - 1);
+          match template with
+            | 0 -> 0
+            | _ -> note_construction g node template
+        );
+      move_marks g b kept (node + 20) (at + 1) back
     )
 
-// Whether the run ended with a move that the next one may allow. Each run adds a row,
-// so the limit ends the runs too.
+// Whether the run recorded new place demands or ended with a move that the next one may
+// allow. Each retry adds at least one row, so the table limits end the runs too.
 let note_taken : bytes -> bytes -> bool :=
   | g b -> (
-    let function := load_word g (generate_taken_base + 4);
-    let name     := load_word g (generate_taken_base + 8);
-    let count    := load_word g generate_taken_base;
-    let crowded  := match true with
-      | _ when opposite (generation_verdict g = generation_limit) -> false
-      | _ when asks_workers g   -> false
-      | _ when takes_name g 0 2 -> false
-      | _ when load_word g 4 = exceeded_variables -> true
-      | _                                         -> load_word g 4 = exceeded_groups;
+    let place_cnt   := load_word g generate_demand_base;
+    let place_start := load_word g (generate_demand_base + 4);
+    let function    := load_word g (generate_taken_base  + 4);
+    let name        := load_word g (generate_taken_base  + 8);
+    let count       := load_word g generate_taken_base;
+    let _ := clear_registers g (generate_taken_base + 4) (generate_taken_base + 12);
+    let crowded := match generation_verdict g = generation_limit with
+      | false -> false
+      | true  -> match true with
+        | _ when asks_workers g   -> false
+        | _ when takes_name g 0 2 -> false
+        | _ when load_word g 4 = exceeded_variables -> true
+        | _                                         -> load_word g 4 = exceeded_groups;
     let clause := match function with
       | 0 -> 0
       | _ when name - keeps_choice < row_words + 1 -> function
       | _                                          -> held_code g b (function - 1);
-    let _ := clear_registers g (generate_taken_base + 4) (generate_taken_base + 12);
     match true with
+      | _ when place_start < place_cnt -> (
+        let _ := store_word g (generate_demand_base + 4) place_cnt;
+        true
+      )
       | _ when opposite (generation_failed g) -> false
       | _ when count = generate_taken_limit   -> false
       | _ when crowded    -> match parts_early g with
-        | false -> add_taken g 0 1
-        | true  -> add_taken g 0 2
+        | false -> add_pair g generate_taken_base 0 1
+        | true  -> add_pair g generate_taken_base 0 2
       | _ when 0 < clause -> match takes_name g clause name with
-        | false -> add_taken g clause name
+        | false -> add_pair g generate_taken_base clause name
         | true  -> gives_up g
       | _                 -> gives_up g
   )
 
-let add_taken : bytes -> u32 -> u32 -> bool :=
-  | g clause name -> (
-    let count := load_word g generate_taken_base;
-    let _     := store_word g (taken_record count) clause;
-    let _     := store_word g (taken_record count + 4) name;
-    let _     := store_word g generate_taken_base (count + 1);
+let add_pair : bytes -> u32 -> u32 -> u32 -> bool :=
+  | g base clause name -> (
+    let count := load_word g base;
+    let _     := store_word g (base + 12 + count * 8) clause;
+    let _     := store_word g (base + 16 + count * 8) name;
+    let _     := store_word g base (count + 1);
     true
   )
 
@@ -218,5 +279,5 @@ let gives_up : bytes -> bool :=
         | _ when load_word g 4 = exceeded_variables                 -> 3
         | _ when load_word g 4 = exceeded_groups -> 4
         | _                                      -> 5;
-      add_taken g 0 next
+      add_pair g generate_taken_base 0 next
     )

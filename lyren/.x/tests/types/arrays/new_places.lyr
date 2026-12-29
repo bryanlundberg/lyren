@@ -288,3 +288,223 @@ let lent_again := (
   check := (status := pass, checker := next, verdict := accept),
   execute := (status := pass, value := "ok 131308", native := pass),
 )
+
+// A clause that mutates an array through a callback parameter reads the live element.
+let mut_callback_reads_live := (
+  id := "TYP.ARRAY.458",
+  source := raw """
+    let bump : mut (array u32 2) -> u32 / state :=
+      | a -> (
+        a[0] := a[0] + 10;
+        a[0]
+      )
+
+    let main :=
+      | () -> (
+        let xs : array u32 2 := mut [3, 4];
+        let f :=
+          | (cb : mut (array u32 2) -> u32 / state) -> (
+            let _ := cb xs;
+            xs[0]
+          );
+        let r := f bump;
+        r * 100 + xs[0]
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1313", native := pass),
+)
+
+// A non-escaping clause mutating an array through a returned callee reads the live element.
+let mut_returned_callee_reads_live := (
+  id := "TYP.ARRAY.459",
+  source := raw """
+    let bump : mut (array u32 2) -> u32 / state :=
+      | a -> (
+        a[0] := a[0] + 10;
+        a[0]
+      )
+
+    let make_mut : () -> (mut (array u32 2) -> u32 / state) :=
+      | () -> bump
+
+    let main :=
+      | () -> (
+        let xs : array u32 2 := mut [3, 4];
+        let f :=
+          | () -> (
+            let _ := (make_mut ()) xs;
+            xs[0]
+          );
+        let r := f ();
+        r * 100 + xs[0]
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1313", native := pass),
+)
+
+// An out-of-scope inner reader parameter does not hide a real mut array callee.
+let inner_reader_param_does_not_hide_mut_array := (
+  id := "TYP.ARRAY.460",
+  source := raw """
+    let bumpa : mut (array u32 2) -> u32 / state :=
+      | a -> (
+        a[0] := a[0] + 1000;
+        a[0]
+      )
+
+    let reada : array u32 2 -> u32 :=
+      | a -> a[0]
+
+    let once : (() -> u32 / state) -> u32 / state :=
+      | g -> g ()
+
+    let main :=
+      | () -> (
+        let xs : array u32 2 := mut [313, 2];
+        let f :=
+          | () -> (
+            let k :=
+              | (bumpa : array u32 2 -> u32) -> 0;
+            let _ := bumpa xs;
+            xs[0] + k reada
+          );
+        once f
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1313", native := pass),
+)
+
+// A clause used as a value that mutates an array via an unclear callee reads live items.
+let value_clause_unclear_array_mut := (
+  id := "TYP.ARRAY.461",
+  source := raw """
+    let bumpa : mut (array u32 2) -> u32 / state :=
+      | a -> (
+        a[0] := a[0] + 1000;
+        a[0]
+      )
+
+    let make_muta : () -> (mut (array u32 2) -> u32 / state) :=
+      | () -> bumpa
+
+    let once : (() -> u32 / state) -> u32 / state :=
+      | g -> g ()
+
+    let main :=
+      | () -> (
+        let xs : array u32 2 := mut [313, 2];
+        let f :=
+          | () -> (
+            let _ := (make_muta ()) xs;
+            xs[0]
+          );
+        let (g, n) := (f, 1);
+        once g + n
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1314", native := pass),
+)
+
+// A value-used clause called twice observes each unclear array mutation live.
+let value_clause_twice_unclear_array_mut := (
+  id := "TYP.ARRAY.462",
+  source := raw """
+    let bumpa : mut (array u32 2) -> u32 / state :=
+      | a -> (
+        a[0] := a[0] + 1000;
+        a[0]
+      )
+
+    let make_muta : () -> (mut (array u32 2) -> u32 / state) :=
+      | () -> bumpa
+
+    let twice : (() -> u32 / state) -> u32 / state :=
+      | g -> (
+        let a := g ();
+        a + g () - 1303
+      )
+
+    let main :=
+      | () -> (
+        let xs : array u32 2 := mut [313, 2];
+        let f :=
+          | () -> (
+            let _ := (make_muta ()) xs;
+            xs[0]
+          );
+        twice f
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "2323", native := pass),
+)
+
+// A value-used clause mutating an array element via an unclear callee reads live items.
+let value_clause_unclear_element_mut := (
+  id := "TYP.ARRAY.463",
+  source := raw """
+    let bumpu : mut u32 -> u32 / state :=
+      | r -> (
+        r := r + 1000;
+        r + 0
+      )
+
+    let make_mutu : () -> (mut u32 -> u32 / state) :=
+      | () -> bumpu
+
+    let once : (() -> u32 / state) -> u32 / state :=
+      | g -> g ()
+
+    let main :=
+      | () -> (
+        let xs : array u32 2 := mut [313, 2];
+        let f :=
+          | () -> (
+            let _ := (make_mutu ()) xs[0];
+            xs[0]
+          );
+        once f
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "1313", native := pass),
+)
+
+// An escaping clause mutating a local array through an unclear callee is still rejected.
+let escaping_unclear_array_mut_rejected := (
+  id := "TYP.ARRAY.464",
+  source := raw """
+    let bumpa : mut (array u32 2) -> u32 / state :=
+      | a -> (
+        a[0] := a[0] + 1000;
+        a[0]
+      )
+
+    let make_muta : () -> (mut (array u32 2) -> u32 / state) :=
+      | () -> bumpa
+
+    let main :=
+      | () -> (
+        let f := (
+          let xs : array u32 2 := mut [313, 2];
+          | () -> (
+            let _ := (make_muta ()) xs;
+            xs[0]
+          )
+        );
+        f ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 14, text := "|"),
+    message := "The escaping clause still holds a loan of xs.",
+  ),
+)

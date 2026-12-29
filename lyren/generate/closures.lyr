@@ -246,6 +246,7 @@ let hold_names : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           let taken    := match is_storage original with
             | true  -> owned_in original
             | false -> original;
+          let _  := forward_demand g b clause node original;
           let ty := match true with
             | _ when takes_name g clause node                 -> taken
             | _ when writes_place g b clause node (local - 1) -> original
@@ -279,14 +280,20 @@ let lies_outside : bytes -> u32 -> u32 -> bool :=
 // or zero. The clause's own inputs hide the names that they bind, and what its body
 // binds does so from there on, see rebound_in.
 let outer_local : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b clause node -> match true with
-    | _ when not_kind b node tree_name       -> 0
-    | _ when lies_outside b clause node      -> 0
-    | _ when wildcard_name b node            -> 0
-    | _ when strays b clause node            -> 0
-    | _ when spells_field b node (node + 20) -> 0
-    | _ when binds_name g b (first_input g b clause) node -> 0
-    | _                                                   -> find_local g b node
+  | g b clause node -> match is_kind b node tree_name with
+    | false -> 0
+    | true  -> (
+      let stray := match node_detail b node with
+        | 1 -> opposite (stands_among b (first_child b clause) node)
+        | _ -> false;
+      match true with
+        | _ when lies_outside b clause node -> 0
+        | _ when wildcard_name b node       -> 0
+        | _ when stray -> 0
+        | _ when spells_field b node (node + 20)              -> 0
+        | _ when binds_name g b (first_input g b clause) node -> 0
+        | _                                                   -> find_local g b node
+    )
 
 // Whether a name is the field y of x.y or of y := e in the call of a constructor. The
 // node that holds a name follows it in the arena, after what starts behind the name.
@@ -299,13 +306,6 @@ let spells_field : bytes -> u32 -> u32 -> bool :=
     | _ when not_kind b node tree_assignment  -> false
     | _ when node_detail b node = role_update -> false
     | _                                       -> first_child b node = name
-
-// The parse filter gives a name that it makes the source it stands for, so only the
-// tree tells that such a name does not belong to the clause.
-let strays : bytes -> u32 -> u32 -> bool :=
-  | b clause name -> match node_detail b name with
-    | 1 -> opposite (stands_among b (first_child b clause) name)
-    | _ -> false
 
 let stands_among : bytes -> u32 -> u32 -> bool :=
   | b node name -> match true with
@@ -431,14 +431,15 @@ let capture_path : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 let hold_local : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b index name at -> (
     let ty   := used_type g index;
+    let lt   := local_type    g index;
+    let op   := local_operand g index;
     let lent := opposite (borrowed_type ty = ty);
     match true with
-      | _ when is_storage (local_type g index) ->
-        read_place g (local_type g index) (local_operand g index) at
-      | _ when local_borrowed g index  -> (ty, local_operand g index)
+      | _ when is_storage lt           -> read_place g lt op at
+      | _ when local_borrowed g index  -> (ty, op)
       | _ when opposite lent           -> use_local g b index name
       | _ when local_entry g index = 0 -> failed_pair (moved_away g b ty at)
-      | _ -> (borrowed_type ty, array_loan_operand g b ty (local_operand g index) at)
+      | _ -> (borrowed_type ty, array_loan_operand g b ty op at)
   )
 
 // The type of the value of the clause that an instance runs, or zero for any
@@ -634,31 +635,28 @@ let hold_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // has the type that the checker found for it. The key of an open input in a row is
 // its pattern plus two, see take_type.
 let type_operand : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b code row at -> match true with
-    | _ when row = 0                 -> 0
-    | _ when code < syntax_node_base -> 0
-    | _ when opposite (names_operator b code) -> 0
-    | _ -> (
-      let first := first_input g b code;
-      let given := kept_type g b row (first + 2);
-      let other := next_sibling b first + 2;
-      let open  := kept_type g b row other = 0;
-      let _     := match given with
-        | 0           -> false
-        | _ when open -> fill_row g (row_record row) other given at 0
-        | _           -> false;
-      0
-    )
-
-// Whether a clause is the one that the parse filter makes of an operator between
-// two holes. It keeps the operator as its detail, as its body does. A clause of the
-// source has none.
-let names_operator : bytes -> u32 -> bool :=
-  | b code -> match is_kind b code tree_clauses with
-    | false -> false
-    | true  -> (
-      let (_, _, body) := code_parts b code;
-      match is_kind b body tree_infix with
-        | false -> false
-        | true  -> node_detail b body = node_detail b code
-    )
+  | g b code row at -> (
+    let op := match true with
+      | _ when row = 0                 -> false
+      | _ when code < syntax_node_base -> false
+      | _ when is_kind b code tree_clauses -> (
+        let (_, _, body) := code_parts b code;
+        match is_kind b body tree_infix with
+          | false -> false
+          | true  -> node_detail b body = node_detail b code
+      )
+      | _                                  -> false;
+    match op with
+      | false -> 0
+      | true  -> (
+        let first := first_input g b code;
+        let given := kept_type g b row (first + 2);
+        let other := next_sibling b first + 2;
+        let open  := kept_type g b row other = 0;
+        let _     := match given with
+          | 0           -> false
+          | _ when open -> fill_row g (row_record row) other given at 0
+          | _           -> false;
+        0
+      )
+  )

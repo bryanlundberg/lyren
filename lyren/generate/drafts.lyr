@@ -59,6 +59,7 @@ let env.s0.mem.(bytes, get)
 //   draft_end     = draft_text + generate_output_limit (524288)
 //   shown_end     = shown_base + 8 + generate_shown_limit (64) * 4
 //   choice_end    = shown_end + generate_taken_limit (32) * (row_words + 1 = 41)
+//   demand_end    = choice_end (3984148) + 12 + generate_demand_limit (512) * 8
 let generate_draft_base := 3443764
 
 // For each function around the one that is being lowered.
@@ -90,9 +91,24 @@ let choice_stride       := 41
 
 let generate_choice_end := 3984148
 
-// What a pass that finds the type of a function does.
+// Places that non-escaping clauses demanded after copying an unclear capture, see
+// taken.lyr and lending.lyr. Kept separate from generate_taken_base so units with many
+// unclear callees never exhaust the 32-row owner-move and match-choice cap.
+let generate_demand_base  := 3984148
+
+let generate_demand_limit := 512
+
+let generate_demand_end   := 3988256
+
+let has_new_demands : bytes -> bool :=
+  | g -> load_word g (generate_demand_base + 4) < load_word g generate_demand_base
+
+// What a pass that finds the type of a function does. Once this pass has recorded a new
+// place demand it will retry, so drop draft text formatting for the rest of the pass.
 let typing_mode : bytes -> u32 :=
-  | g -> 2 - draft_word g 0
+  | g -> match has_new_demands g with
+    | true  -> 1
+    | false -> 2 - draft_word g 0
 
 let draft_word : bytes -> u32 -> u32 :=
   | g register -> load_word g (generate_draft_base + register)
@@ -261,20 +277,22 @@ let calls_hold : bytes -> u32 -> u32 -> bool :=
 // Whether a run with drafts met a limit and the unit has to be lowered without them, as
 // if there had been no run. Any other verdict comes from the path that both take.
 let gives_up_drafts : bytes -> bool :=
-  | g -> match true with
-    | _ when opposite (generation_verdict g = generation_limit) -> false
-    | _ when draft_word g 0 = 1 -> false
-    | _ -> (
-      // Clear the pause analysis up to the two request words. W, C, S and R
-      // came from the driver and must survive the retry without drafts.
-      let stop := generate_arena_size + wasm_workers_register;
-      let _    := clear_registers g generate_arena_size stop;
-      let _    := store_word g generate_taken_base 0;
-      // A new retry can assign the same row to a different match.
-      let _ := clear_registers g generate_shown_end generate_choice_end;
-      let _ := set_draft g 0 1;
-      true
-    )
+  | g -> match generation_verdict g = generation_limit with
+    | false -> false
+    | true  -> match draft_word g 0 with
+      | 1 -> false
+      | _ -> (
+        // Clear the pause analysis up to the two request words. W, C, S and R
+        // came from the driver and must survive the retry without drafts.
+        let stop := generate_arena_size + wasm_workers_register;
+        let _    := clear_registers g generate_arena_size stop;
+        let _    := store_word g generate_taken_base 0;
+        let _    := clear_registers g generate_demand_base (generate_demand_base + 8);
+        // A new retry can assign the same row to a different match.
+        let _ := clear_registers g generate_shown_end generate_choice_end;
+        let _ := set_draft g 0 1;
+        true
+      )
 
 let forget_drafts : bytes -> u32 :=
   | g -> (

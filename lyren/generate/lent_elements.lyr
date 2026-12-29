@@ -28,17 +28,17 @@ let gives_element : u32 -> bool :=
 let waits_element : u32 -> bool :=
   | action -> action - unwind_element - 2 < 2
 
-let waiting_element : bytes -> u32 -> u32 :=
-  | g element -> unwind_element + 1 + packed_bytes g element
-
 let borrows_element : bytes -> u32 -> u32 -> bool :=
-  | b argument expected -> (
-    let element := rooted b argument;
-    match true with
-      | _ when opposite (is_storage expected)              -> false
-      | _ when opposite (node_kind b element = tree_index) -> false
-      | _ -> opposite (selects_range b element)
-  )
+  | b argument expected -> match is_storage expected with
+    | false -> false
+    | true  -> (
+      let element := rooted b argument;
+      match node_kind b element = tree_index with
+        | false -> false
+        | true  -> match selects_range b element with
+          | true  -> false
+          | false -> true
+    )
 
 // The type of the part that a path names in an element, and its first word there.
 let part_of_element : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
@@ -49,13 +49,14 @@ let part_of_element : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | true  -> (
         let atom := first_child b inner;
         let (held, first) := part_of_element g b atom element;
-        match true with
-          | _ when generation_failed g        -> (0, 0)
-          | _ when opposite (is_product held) -> not_lowered g (node_start b inner)
-          | _ -> (
-            let label := next_sibling b atom;
-            field_words g b held 0 (first_field g b held) label first
-          )
+        match generation_failed g with
+          | true  -> (0, 0)
+          | false -> match is_product held with
+            | false -> not_lowered g (node_start b inner)
+            | true  -> (
+              let label := next_sibling b atom;
+              field_words g b held 0 (first_field g b held) label first
+            )
       )
   )
 
@@ -65,11 +66,12 @@ let element_named : bytes -> bytes -> u32 -> u32 :=
   | g b argument -> (
     let node    := rooted b argument;
     let operand := child_of b node;
-    let element := match true with
-      | _ when opposite (node_kind b node = tree_index) -> 0
-      | _ when selects_range b node  -> 0
-      | _ when names_vec g b operand -> named_element g b operand
-      | _                            -> held_element g b operand;
+    let element := match node_kind b node = tree_index with
+      | false -> 0
+      | true  -> match true with
+        | _ when selects_range b node  -> 0
+        | _ when names_vec g b operand -> named_element g b operand
+        | _                            -> held_element g b operand;
     match element with
       | 0 -> 0
       | _ -> (
@@ -113,19 +115,33 @@ let lower_kept : bytes -> bytes -> u32 -> (u32, u32) :=
 let names_slot_inside : bytes -> bytes -> u32 -> bool :=
   | g b argument -> (
     let element := rooted b argument;
-    match selects_element b element with
+    let ok      := selects_element b element;
+    let holder  := match ok with
+      | true  -> first_child b element
+      | false -> 0;
+    let stays := match ok with
       | false -> false
-      | true  -> match place_stays_in_slice g b (first_child b element) with
-        | true  -> match names_held_array g b argument with
-          | true  -> true
-          | false -> stays_one_word (element_named g b argument)
-        | false -> false
+      | true  -> match vec_changes g b holder with
+        | true  -> true
+        | false -> (
+          let place := unwrapped b holder;
+          let local := named_local g b place;
+          let ty    := found_local_type g local;
+          match is_exclusive ty with
+            | true  -> is_slice ty
+            | false -> false
+        );
+    match stays with
+      | false -> false
+      | true  -> match names_held_array g b argument with
+        | true  -> true
+        | false -> (
+          let ty := element_named g b argument;
+          match is_vec ty with
+            | true  -> true
+            | false -> in_slot ty
+        )
   )
-
-let stays_one_word : u32 -> bool :=
-  | ty -> match is_vec ty with
-    | true  -> true
-    | false -> in_slot ty
 
 // Whether a path names a vec that the program may change. One behind a shared loan
 // has no places, and its elements are only read.
@@ -136,28 +152,6 @@ let vec_changes : bytes -> bytes -> u32 -> bool :=
       | shared_loan    -> false
       | writable_place -> true
       | unstated_place -> true
-
-// Whether a path names a vec or an exclusive slice whose 1-word element handles stay
-// in place. Kept separate from vec_changes so names_held_array leaves plain-array
-// mut (slice flat) paths unchanged.
-let place_stays_in_slice : bytes -> bytes -> u32 -> bool :=
-  | g b node -> match vec_changes g b node with
-    | true  -> true
-    | false -> exclusive_slice_place g b node
-
-let exclusive_slice_place : bytes -> bytes -> u32 -> bool :=
-  | g b node -> (
-    let place := unwrapped b node;
-    let local := named_local g b place;
-    match local with
-      | 0 -> false
-      | _ -> (
-        let ty := local_type g (local - 1);
-        match is_exclusive ty with
-          | true  -> is_slice ty
-          | false -> false
-      )
-  )
 
 // The place of what a field belongs to.
 let place_around : bytes -> bytes -> u32 -> (u32, u32) :=
@@ -186,17 +180,29 @@ let held_element : bytes -> bytes -> u32 -> u32 :=
   )
 
 let pass_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | g b row pattern argument expected named at -> (
-    let _ := meet_row g b (row_owner g b argument) (owned_in expected);
-    let (action, record) := copy_element g b argument expected named;
-    let _     := note_effect g;
-    let taken := match generation_failed g with
-      | true  -> 0
-      | false -> fit_argument g b row pattern argument expected expected;
-    match taken with
-      | 0 -> 0
-      | _ -> push_words g taken record action 0 at
-  )
+  | g b row pattern argument expected named at ->
+    match require_place g b argument true with
+      | true  -> (
+        let taken := fit_argument g b row pattern argument expected expected;
+        match taken with
+          | 0 -> 0
+          | _ -> push_words g taken (constant_operand 0) 0 0 at
+      )
+      | false -> (
+        let _ := match generation_failed g with
+          | true  -> 0
+          | false -> meet_row g b (row_owner g b argument) (owned_in expected);
+        let (action, record) := match generation_failed g with
+          | true  -> (0, 0)
+          | false -> copy_element g b argument expected named;
+        let _     := note_effect g;
+        let taken := match generation_failed g with
+          | true  -> 0
+          | false -> fit_argument g b row pattern argument expected expected;
+        match taken with
+          | 0 -> 0
+          | _ -> push_words g taken record action 0 at
+      )
 
 // How the array of an element may be used, which a local or a field of one holds. What a
 // clause holds of a record around it does not tell, so there the checker alone decides.
@@ -238,14 +244,6 @@ let asks_writable : bytes -> bytes -> u32 -> u32 -> u32 :=
         | false -> refuse g violated_ownership begins
         | true  -> 0
   )
-
-// A name for the words of a record where they lie cannot name its arrays, which have no
-// blocks there.
-let keeps_blocks : bytes -> u32 -> bool -> bool -> bool :=
-  | g ty flat named -> match true with
-    | _ when opposite flat  -> false
-    | _ when opposite named -> false
-    | _                     -> lies_flat g ty
 
 // Whether a local is a place of mut or a loan. Any other owner stays as it is.
 let may_change : bytes -> u32 -> bool :=
@@ -346,16 +344,6 @@ let name_element : bytes -> bytes -> u32 -> (u32, u32) :=
       | _ -> not_lowered g (node_start b node)
   )
 
-// Whether the callee gets the places of the words where they lie. A call that gives the
-// loan back has to. Any other one gets records for an element of less than a word, whose
-// places take longer to use, and for the arrays of a flat one, which have no blocks.
-let lends_words : bytes -> u32 -> u32 -> bool -> bool -> bool :=
-  | g element ty flat named -> match true with
-    | _ when named -> true
-    | _ when opposite (packed_bytes g element = 0) -> false
-    | _ when flat -> opposite (lies_flat g ty)
-    | _           -> true
-
 let copy_element : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32) :=
   | g b argument expected named -> (
     let node    := rooted b argument;
@@ -389,15 +377,32 @@ let copy_element : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32) :=
     let width := match flat with
       | true  -> flat_words g element
       | false -> words_of element;
+    let keeps := match true with
+      | _ when flat -> match named with
+        | true  -> lies_flat g ty
+        | false -> false
+      | _           -> false;
+    let lends := match true with
+      | _ when named -> true
+      | _ when 0 < packed_bytes g element -> false
+      | _ when flat -> match lies_flat g ty with
+        | true  -> false
+        | false -> true
+      | _           -> true;
+    let bad := match true with
+      | _ when generation_failed g -> 1
+      | _ when has_records g ty    -> match words_of ty with
+        | 0 -> 2
+        | _ -> match place_of_type ty = expected with
+          | true  -> 0
+          | false -> 3
+      | _                          -> 2;
     match true with
-      | _ when generation_failed g         -> (0, 0)
-      | _ when opposite (has_records g ty) -> not_lowered g at
-      | _ when words_of ty = 0             -> not_lowered g at
-      | _ when opposite (place_of_type ty = expected) ->
-        failed_pair (refuse g violated_type at)
-      | _ when keeps_blocks g ty flat named -> failed_pair
-        (lacking g lacking_expression at)
-      | _ when lends_words g element ty flat named -> (
+      | _ when bad = 1 -> (0, 0)
+      | _ when bad = 2 -> not_lowered g at
+      | _ when bad = 3 -> failed_pair (refuse g violated_type at)
+      | _ when keeps   -> failed_pair (lacking g lacking_expression at)
+      | _ when lends   -> (
         let first := load_word g 36 + 1;
         let _     := note_cell_use g uses_read;
         let _     := note_cell_use g uses_inner;
@@ -433,7 +438,7 @@ let copy_element : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32) :=
           | false -> false;
         match own with
           | true  -> (held_part_base + product_place ty * 2 + 1, record)
-          | false -> (waiting_element g element, record)
+          | false -> (unwind_element + 1 + packed_bytes g element, record)
       )
   )
 

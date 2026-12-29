@@ -81,20 +81,16 @@ let follow_index : bytes -> bytes -> (u32, u32, bool) -> u32 -> (u32, u32, u32, 
       | _ when element = 0 -> (0, 0, 0, false)
       | _ when node_with b index tree_infix operator_range -> (
         let from := first_child b index;
-        match numerals_in_order b from extent with
+        let to   := next_sibling b from;
+        let ok   := match numeral_below b to extent with
+          | false -> false
+          | true  -> numeral_below b from (bound_number b (unwrapped b to) + 1);
+        match ok with
           | true  -> (0, element, told_length g b from, hidden)
           | false -> (0, 0, 0, false)
       )
       | _ when numeral_below b index (extent - 1) -> followed g element hidden
       | _                                         -> (0, 0, 0, false)
-  )
-
-let numerals_in_order : bytes -> u32 -> u32 -> bool :=
-  | b from extent -> (
-    let to := next_sibling b from;
-    match numeral_below b to extent with
-      | false -> false
-      | true  -> numeral_below b from (bound_number b (unwrapped b to) + 1)
   )
 
 // Whether an index is one numeral below the length.
@@ -149,19 +145,21 @@ let copied_part : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b clause node -> match part_path b node with
     | false -> 0
     | true  -> (
-      let kept := copied_local g b node;
-      let root := part_root b node;
+      let kept    := copied_local g b node;
+      let kept_ty := found_local_type g kept;
+      let root    := part_root b node;
       match true with
         | _ when node_start b node < node_start b clause -> 0
         | _ when node_end b clause < node_end b node     -> 0
-        | _ when takes_part g b clause node 0    -> match kept with
+        | _ when spelled_pair g b false clause node 0    -> match kept with
           | 0 -> copied_type g b node
-          | _ -> local_type g (kept - 1)
+          | _ -> kept_ty
         | _ when opposite (crosses_index b node) -> 0
-        | _ when 0 < kept -> local_type g (kept - 1)
+        | _ when 0 < kept -> kept_ty
         | _ when outer_local g b clause root = 0 -> 0
         | _ when rebound_in b clause root        -> 0
         | _ when passes_loan g b node            -> 0
+        | _ when spelled_pair g b true (clause + 1) root 0 -> 0
         | _ when changes_items g b clause root (nodes_at b (node_start b clause)) -> 0
         | _ -> (
           let (ty, _, _, hides) := followed_path g b node;
@@ -175,14 +173,19 @@ let copied_part : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Whether a name only starts such a path. The paths that start with a name follow it in
 // the arena, before any other node that starts there or earlier.
 let within_copied : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | g b clause name node -> match true with
-    | _ when opposite (node < load_word b 20) -> false
-    | _ when node_start b name < node_start b node ->
-      within_copied g b clause name (node + 20)
-    | _ when node_start b node < node_start b name -> false
-    | _ when opposite (part_path b node)     -> false
-    | _ when 0 < copied_part g b clause node -> true
-    | _ -> within_copied g b clause name (node + 20)
+  | g b clause name node -> match node < load_word b 20 with
+    | false -> false
+    | true  -> (
+      let start := node_start b name;
+      let at    := node_start b node;
+      match true with
+        | _ when at < start -> false
+        | _ when start < at -> within_copied g b clause name (node + 20)
+        | _ when part_path b node -> match 0 < copied_part g b clause node with
+          | true  -> true
+          | false -> within_copied g b clause name (node + 20)
+        | _                       -> false
+    )
 
 // The local that holds the copy of a path in the clause that is being lowered, as its
 // index plus one, or zero. A local of the clause itself hides the name around it.
