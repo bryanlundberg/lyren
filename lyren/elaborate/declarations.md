@@ -25,7 +25,8 @@ overload sets. The [other rules](rules.md) hold inside them.
   others. For a name without a signature, see [polymorphic inputs](#polymorphic-inputs)
   and [what the uses and the other clauses tell](awaited.md).
   In declarations and locals, `none` and `some _` give an input `option a`, and each
-  call chooses `a`. Other inputs can have different names in each arm and still share
+  call chooses `a`. [Parentheses](../.x/tests/types/clauses/shared.lyr) around the whole
+  set leave this choice to each call. Other inputs can have different names and share
   one type. See [TYP.CLAUSE.070](../.x/tests/types/clauses/values.lyr), 147 and
   [180–189 and 192–195](../.x/tests/types/clauses/inputs.lyr).
 - **Clause values without a type.** A name alone also takes its type from a function type
