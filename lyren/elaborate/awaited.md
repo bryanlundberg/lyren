@@ -202,6 +202,10 @@ still has to name one scalar. See
 [INF.APP.174–177](../.x/tests/inference/application/heads.lyr).
 The [unit argument](../.x/tests/inference/application/heads.lyr) in `(| x -> x) ()`
 gives the input its type too. Parentheses around it leave that type alone.
+A [text with a hole](../.x/spec/14-data.md#literal-ownership) gives its input
+the type `string`. The hole is checked at the argument. The clause may borrow
+the owner but cannot move it twice (INF.APP.189–190). Without a hole the text
+still waits for context to choose between `str` and `string`.
 In `| n -> (| m -> m + n) a` with `a : u32`, `m` does not wait, so the
 clause proves `n`. The arguments are still checked where they stand, after the head,
 so no move goes back with a type, see
