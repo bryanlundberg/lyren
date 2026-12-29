@@ -24,7 +24,7 @@ let main : u32 -> u32 :=
     let _        := out (literal "MoonBit | Node |\n");
     let _ := out (literal "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     let table := file (literal ".x/bench/awfy/programs.tsv");
-    all_rows (lyr, dir, original, ports) layout (buffer table) (0, 0)
+    all_rows (lyr, dir, original, ports) layout (buffer table) (0, 0) (alloc 0)
   )
 
 // A line for each column that has times, and one for each checkout.
@@ -108,8 +108,9 @@ let language : harness_kind -> bytes :=
     | node_tool -> "Node"
 
 // A record buffer includes one trailing NUL after the last LF.
-let all_rows : (u32, u32, u32, u32) -> row_layout -> bytes -> (u32, u32) -> u32 :=
-  | tools layout data cursor -> (
+let all_rows :
+  (u32, u32, u32, u32) -> row_layout -> bytes -> (u32, u32) -> bytes -> u32 :=
+  | tools layout data cursor previous -> (
     let (status, next, (a, b), (c, d), (e, f)) := next_benchmark data cursor;
     match status with
       | list_complete   -> 0
@@ -119,27 +120,28 @@ let all_rows : (u32, u32, u32, u32) -> row_layout -> bytes -> (u32, u32) -> u32 
         let name   := record_bytes data a b;
         let call   := record_bytes data c d;
         let answer := record_bytes data e f;
-        let _      := print_row tools layout (name, call, answer);
-        all_rows tools layout data next
+        let table  := print_row tools layout (name, call, answer) previous;
+        all_rows tools layout data next table
       )
   )
 
-let print_row : (u32, u32, u32, u32) -> row_layout -> (u32, u32, u32) -> u32 :=
-  | tools layout program -> match layout with
-    | oversized_table     -> fail "Timing table too large.\n"
-    | row_size dimensions -> (
-      let (lyr, dir, original, ports) := tools;
-      let (name, call, answer) := program;
-      let (stride, bytes_needed) := dimensions;
-      let table := alloc bytes_needed;
-      let path  := build_lyren lyr dir name;
-      let _     := ensure (set_program table stride 0 path) "Missing program slot.\n";
-      let _     := store_calls table stride (call, original, ports) 1;
-      let _     := rounds table stride (buffer answer) (begin_rounds table stride);
-      let _     := out (cat (literal "| `") name (literal "` |"));
-      let _     := print_cells table stride;
-      out (lf 0)
-    )
+let print_row :
+  (u32, u32, u32, u32) -> row_layout -> (u32, u32, u32) -> bytes -> bytes :=
+  | (lyr, dir, original, ports) layout (name, call, answer) previous -> (
+    let (valid, (stride, room)) := prepare_table layout previous;
+    let _     := ensure valid "Timing table too large.\n";
+    let table := match room with
+      | 0 -> previous
+      | _ -> alloc room;
+    let path := build_lyren lyr dir name;
+    let _    := ensure (set_program table stride 0 path) "Missing program slot.\n";
+    let _    := store_calls table stride (call, original, ports) 1;
+    let _    := rounds table stride (buffer answer) (begin_rounds table stride);
+    let _    := out (cat (literal "| `") name (literal "` |"));
+    let _    := print_cells table stride;
+    let _    := out (lf 0);
+    table
+  )
 
 let build_lyren : u32 -> u32 -> u32 -> u32 :=
   | lyr dir name -> (
@@ -156,8 +158,8 @@ let build_lyren : u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// The fresh table starts at zero, so columns with no checkout keep
-// their empty slots. A missing executable in a checkout also stays zero.
+// The table starts each benchmark with empty handles, including columns
+// without a checkout. A missing executable also keeps its zero handle.
 let store_calls : bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
   | table stride args start -> (
     let (call, original, ports) := args;

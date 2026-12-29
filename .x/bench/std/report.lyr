@@ -19,57 +19,60 @@ let main : u32 -> u32 :=
     let moon  := build_moon dir ports;
     let _     := out (literal "| Program | Lyren | Go | Rust | MoonBit |\n");
     let _     := out (literal "| --- | ---: | ---: | ---: | ---: |\n");
-    named_rows (lyr, dir, ports, moon) layout 5
+    named_rows (lyr, dir, ports, moon) layout 5 (alloc 0)
   )
 
-let named_rows : (u32, u32, u32, u32) -> row_layout -> u32 -> u32 :=
-  | tools layout i -> match select_program i (arg i) with
+let named_rows : (u32, u32, u32, u32) -> row_layout -> u32 -> bytes -> u32 :=
+  | tools layout i previous -> match select_program i (arg i) with
     | use_manifest   -> (
       let names := file (literal ".x/bench/std/programs.txt");
-      all_rows tools layout (buffer names) (0, 0)
+      all_rows tools layout (buffer names) (0, 0) previous
     )
     | names_complete -> 0
     | named_program step -> (
       let (name, next) := step;
-      let _ := print_row tools layout name;
-      named_rows tools layout next
+      let table := print_row tools layout name previous;
+      named_rows tools layout next table
     )
 
 // The record buffer has one trailing NUL after the last LF.
-let all_rows : (u32, u32, u32, u32) -> row_layout -> bytes -> (u32, u32) -> u32 :=
-  | tools layout data cursor -> (
+let all_rows :
+  (u32, u32, u32, u32) -> row_layout -> bytes -> (u32, u32) -> bytes -> u32 :=
+  | tools layout data cursor previous -> (
     let (status, next, (start, end)) := next_library data cursor;
     match status with
       | list_complete   -> 0
       | extra_program   -> fail "Extra program.\n"
       | invalid_program -> fail "Invalid library program.\n"
       | program_ready   -> (
-        let _ := print_row tools layout (record_bytes data start end);
-        all_rows tools layout data next
+        let table := print_row tools layout (record_bytes data start end) previous;
+        all_rows tools layout data next table
       )
   )
 
-let print_row : (u32, u32, u32, u32) -> row_layout -> u32 -> u32 :=
-  | (lyr, dir, ports, moon) layout name -> match layout with
-    | oversized_table     -> fail "Timing table too large.\n"
-    | row_size dimensions -> (
-      let (stride, bytes_needed) := dimensions;
-      let table := alloc bytes_needed;
-      let path  := build_lyren lyr dir name;
-      let (go, rust, other) := match ports with
-        | 0 -> (0, 0, 0)
-        | _ -> (
-          let go   := build_go   dir ports name;
-          let rust := build_rust dir ports name;
-          (go, rust, moon_program moon name)
-        );
-      let slots := library_slots table stride (path, go, rust, other);
-      let _     := ensure slots "Missing program slot.\n";
-      let want  := buffer (answer path);
-      let _     := rounds table stride want (begin_rounds table stride);
-      let cells := library_cells table stride;
-      out (cat (literal "| `") (append name (literal "` |")) (append cells (lf 0)))
-    )
+let print_row : (u32, u32, u32, u32) -> row_layout -> u32 -> bytes -> bytes :=
+  | (lyr, dir, ports, moon) layout id previous -> (
+    let (valid, (stride, room)) := prepare_table layout previous;
+    let _     := ensure valid "Timing table too large.\n";
+    let table := match room with
+      | 0 -> previous
+      | _ -> alloc room;
+    let path := build_lyren lyr dir id;
+    let (go, rust, other) := match ports with
+      | 0 -> (0, 0, 0)
+      | _ -> (
+        let go   := build_go   dir ports id;
+        let rust := build_rust dir ports id;
+        (go, rust, moon_program moon id)
+      );
+    let slots := library_slots table stride (path, go, rust, other);
+    let _     := ensure slots "Missing program slot.\n";
+    let want  := buffer (answer path);
+    let _     := rounds table stride want (begin_rounds table stride);
+    let row   := library_cells table stride;
+    let _ := out (cat (literal "| `") (append id (literal "` |")) (append row (lf 0)));
+    table
+  )
 
 let build_lyren : u32 -> u32 -> u32 -> u32 :=
   | lyr dir name -> (
