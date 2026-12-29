@@ -109,10 +109,15 @@ linter reports all of them in order.
 
 ## Source lint
 
-`bash .x/join.sh lyren/lint/lint.lyr` joins the linter with the modules of
-`std` that it imports. Compile the result with C0 and pass one source on stdin.
-An empty output means no warnings. Diagnostics use L followed by a rule
-number, an at sign, a one-based line and a one-based byte column.
+`bash .x/join.sh lyren/lint/lint.lyr` joins the linter and its imports,
+including the [line scan for L3](bars.lyr). Compile the result with C0 and pass
+one source on stdin. An empty output means no warnings. Diagnostics use L followed
+by a rule number, an at sign, a one-based line and a one-based byte column.
+
+For several bars on a line, L3 continues from the last bar it checked. Each open
+parenthesis saves one byte to tell a case from a value. A group restores the
+surrounding expression only if its closing parenthesis leaves at least one byte
+before the bar. The next source starts with an empty stack.
 
 A process for each source costs far more than the look at it. So one run also
 takes many sources. Its input starts with a zero byte and a record separator, the
