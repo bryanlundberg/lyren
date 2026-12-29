@@ -102,6 +102,19 @@ above. Expect 1,001,319 bytes. All three numbers are `32300`. The first
 kept note is `linked/032300` and the first path is `/w/linked/032299`.
 The merge needs file sizes only on an age tie.
 
+### A long workspace root
+
+Repeat the trailing `stale` case with 57,500 files, budget 28,750 and
+a root of slash, thirty copies of `v` and a final slash. Change the
+header and file paths only. Keep the six-digit notes relative.
+
+Expect exit zero and 1,725,019 bytes. All three numbers are `28750`.
+Keep notes from `linked/028750` through `linked/057499`. The first path
+after the empty line ends with `linked/028749`, the last with
+`linked/000000`. Include the entire root and a trailing zero for each.
+Scanning a matched root again to find LF in both listing passes used to
+exhaust the filter after 1,160,553 bytes.
+
 ## Deep keys and repeated notes
 
 The [path and note readers](../capacity/entries.lyr) return flat bounds

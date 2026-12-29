@@ -271,12 +271,9 @@ let {pub} row_span : ref (slice u8) -> u32 -> (u32, u32) :=
 
 // File paths from wc keep every byte before LF, including a final CR.
 let {pub} raw_span : ref (slice u8) -> u32 -> (u32, u32) :=
-  | text start -> (
-    let end := delimiter 10 text start;
-    match end with
-      | _ when end < slice.len text -> (end, end + 1)
-      | _                           -> (end, end)
-  )
+  | text start -> match delimiter 10 text start with
+    | end when end < slice.len text -> (end, end + 1)
+    | end -> (end, end)
 
 // Count an unterminated final line too. The table needs room for
 // every file before its first insertion.
@@ -290,30 +287,33 @@ let count_lines : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
 
 // Only spaces and tabs can pad the decimal count in a wc line.
 let {pub} count_start : ref (slice u8) -> u32 -> u32 :=
-  | text at when at < slice.len text -> (
-    match text[at] with
-      | 9  -> count_start text (at + 1)
-      | 32 -> count_start text (at + 1)
-      | _  -> at
-  )
+  | text at when at < slice.len text ∧ ((text[at] = 9) ∨ (text[at] = 32)) ->
+    count_start text (at + 1)
   | _ at -> at
 
-// wc prints the byte count, one separator and the absolute path.
-// Start zero means no path, as on a total line or part of a split name.
-// Even an empty count needs a separator, so a path always starts later.
+// Read a wc line only inside the filled prefix. The header root cannot
+// contain LF, so a match lets both listing passes skip it on the way
+// to the line ending. A count followed by LF ends on that byte.
+let {pub} listed_in :
+  ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | input _ width _ end n when n < end + 1 + width -> (0, delimiter 10 input end, 0)
+  | input root width count end _ when byte_at input end = 10 ->
+    listed_file input root width count end
+  | input root width count end _ ->
+    file_match input root width count end (end + 1 + width)
+
+// With an arbitrary root, scan from the separator. A zero start means
+// there was no path, as on a total line or part of a split name.
 let {pub} listed_file : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | input root width count end -> (
-    let stop := delimiter 10 input end;
-    let path := end + 1;
-    match path with
-      | _ when slice.len input < path -> (0, stop, 0)
-      | _ when matches_name width input root input path -> (
-        path + width,
-        stop,
-        div (count + 1023) 1024
-      )
-      | _                                               -> (0, stop, 0)
-  )
+  | input root width count end -> file_match input root width count end end
+
+let file_match : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | input root width count end at
+    when end + 1 ≤ slice.len input ∧ matches_name width input root input (end + 1) -> (
+      let stop := delimiter 10 input at;
+      (end + 1 + width, stop, div (count + 1023) 1024)
+    )
+  | input _ _ _ end _ -> (0, delimiter 10 input end, 0)
 
 // Each merge prepends the next row. Its two inputs therefore run in
 // the opposite direction from its result, including ties on names.
