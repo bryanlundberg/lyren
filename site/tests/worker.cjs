@@ -113,6 +113,33 @@ test('the two wrappers keep equal numbers distinct', async () => {
   assert.match(high.diagnostics[0].message, /out_of_range/)
 })
 
+test('counting lessons distinguish line feeds from changes of byte', async () => {
+  const { lessonDialect } = await import('../public/playground/lessons.js')
+  for (const [name, sample, expected, edits] of [
+    ['ex-count', 'red\n\nblue\n', '3\n', [
+      ['red\n\nblue', '2\n'], ['', '0\n'], ['\n'.repeat(12), '12\n'], ['a\r\nb\r', '1\n']
+    ]],
+    ['ex-run', 'aaabbacca\n', '5\n', [
+      ['', '0\n'], ['\nignore', '0\n'], ['aaabbbaaa', '3\n'], ['aaaaaaaaa', '1\n'],
+      ['aa\nbb', '1\n'], ['éé', '4\n']
+    ]]
+  ]) {
+    const dialect = lessonDialect(name)
+    assert.equal(dialect, 'full')
+    assert.equal(load('examples/' + name + '.in').length, 0)
+    const source = example(name)
+    const literal = JSON.stringify(sample)
+    assert.ok(source.includes(literal), name)
+    for (const [input, output] of [[sample, expected], ...edits]) {
+      const code = source.replace(literal, JSON.stringify(input))
+      const reply = await ask('run', code, '', dialect)
+      assert.ok(reply.ok, name + ': ' + reply.error)
+      assert.equal(reply.output, output, name + ' ' + JSON.stringify(input))
+      assert.equal(reply.written, Buffer.byteLength(output), name)
+    }
+  }
+})
+
 test('the tree lesson visits every branch in the chosen order', async () => {
   const { lessonDialect } = await import('../public/playground/lessons.js')
   const dialect = lessonDialect('ex-tree')
