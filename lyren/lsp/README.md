@@ -355,7 +355,7 @@ let area : shape -> u32 -> u32 :=
 
 | Name | Where its definition is |
 | --- | --- |
-| A local, an input, a letter of a type | At its binder. Each clause binds its own `n`, even with a written type. The binder of `(x : t) -> ...` holds for the signature alone |
+| A local, an input, a letter of a type | At its binder. Each clause binds its own `n`, even with a written type or after an [extractor](../elaborate/guards.md) moves the clause into a fallback match. The binder of `(x : t) -> ...` holds for the signature alone |
 | `shape`, `plain`, `area` | At the declaration or the constructor, also when that comes later |
 | A pattern head such as `meters` in `(meters n)` or in `meters n` in a `let` or `match` arm | At that type, or at the import that gives the name |
 | An operation, as `ask` in a row, in a clause of a handler or in a call | At its declaration |
