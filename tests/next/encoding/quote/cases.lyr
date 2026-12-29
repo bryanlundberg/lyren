@@ -9,7 +9,7 @@ let env.core.(
   result.(err, ok),
   text.(bytes, str, string),
 )
-let env.std.(encoding.quote, testing.(expect, it, missed, suite))
+let env.std.(encoding.quote, testing.(expect, it, missed, suite), text)
 
 let main :=
   | () -> with suite
@@ -38,6 +38,8 @@ let main :=
       wrong (bytes "\"a\\t\\x0G\\q\"") 7
     with it "round trips all 256 octets in one region"
       every_byte ()
+    with it "handles chunk boundaries, exact tail escapes and plain runs"
+      boundaries ()
 
 let spells : bytes -> string -> () / alloc, fail oom, missed :=
   | data wanted -> (
@@ -98,3 +100,36 @@ let numbered : u32 -> mut {r} (slice u8) -> () / state r :=
     numbered (i + 1) data
   )
   | _ _ -> ()
+
+let boundaries : () -> () / alloc, fail oom, missed :=
+  | () -> (
+    // Exact-fit quote.into ending with a 2-byte escape (write_escaped_tail) and 4-byte \x00.
+    let r4 := mut [u8 0, 0, 0, 0];
+    expect (stop (quote.into (mut r4[0..4]) 0 (bytes "\n"))) "4";
+    compare 0 (bytes "\"\\n\"") r4[0..4];
+    let r6 := mut [u8 0, 0, 0, 0, 0, 0];
+    expect (stop (quote.into (mut r6[0..6]) 0 (bytes "\x00"))) "6";
+    compare 0 (bytes "\"\\x00\"") r6[0..6];
+    // Encode/decode across 256-byte encode chunk boundary and 128-byte decode / 16+ plain runs.
+    let a251 := text.repeat 251 "a";
+    let a252 := text.repeat 252 "a";
+    let n63  := text.repeat 63  "\n";
+    let e63  := text.repeat 63  "\\n";
+    let t130 := text.repeat 130 "\\t";
+    let r130 := text.repeat 130 "\t";
+    let p40  := text.repeat 40  "x";
+    spells (
+      str.bytes (string.view "${string.view a251}\u{0}")
+    ) "\"${string.view a251}\\x00\"";
+    spells (
+      str.bytes (string.view "${string.view a252}\u{0}")
+    ) "\"${string.view a252}\\x00\"";
+    spells (str.bytes (string.view n63)) "\"${string.view e63}\"";
+    reads (
+      str.bytes (string.view "\"${string.view t130}${string.view p40}\\x41\"")
+    ) (str.bytes (string.view "${string.view r130}${string.view p40}A"));
+    // Missing closing quote after valid \x41, bad byte right after 128 decoded bytes & plain run.
+    wrong (bytes "\"\\x41") 5;
+    wrong (str.bytes (string.view "\"${string.view t130}\n\"")) 261;
+    wrong (str.bytes (string.view "\"${string.view p40}\\q\"")) 42
+  )
