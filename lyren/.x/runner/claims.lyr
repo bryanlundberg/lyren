@@ -1,7 +1,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read)
-let env.s0.mem.(bytes, put, size)
+let env.s0.mem.(alloc, bytes, put, size)
 
 // Decode a case string once, rejecting incomplete or oversized text. A string
 // behind the name bytes is a byte literal, whose \xHH writes any octet, so a
@@ -123,9 +123,9 @@ let passing : phase_status -> bool :=
 // reports its finding. Line 0 is no location.
 let location := new (u32, bytes)
 
-let read_location : case_reader -> location :=
-  | r -> (
-    let _    := product_open r "at";
+let read_location : case_reader -> bytes -> location :=
+  | r key -> (
+    let _    := product_open r key;
     let line := number_field r "line";
     let text := text_field r "text";
     let _    := product_close r;
@@ -140,7 +140,7 @@ let finding := new (bytes, location)
 let read_finding : case_reader -> finding :=
   | r -> (
     let rule    := name_field r "rule";
-    let at      := read_location r;
+    let at      := read_location r "at";
     let message := text_field r "message";
     let _       := reader_require r (present message) "missing message";
     finding (rule, at)
@@ -152,7 +152,7 @@ let read_finding : case_reader -> finding :=
 let syntax_claim := (
   | no_tree
   | complete_tree  (phase_status, bytes)
-  | recovered_tree (phase_status, bytes, finding)
+  | recovered_tree (phase_status, bytes, finding, u32)
 )
 
 let read_tree : case_reader -> bytes :=
@@ -162,8 +162,28 @@ let read_tree : case_reader -> bytes :=
     tree
   )
 
-let read_syntax : case_reader -> syntax_claim :=
-  | r -> match ahead r "syntax" with
+// A dependent lexer can stop at a reordering control before it sees
+// the missing operand. Keep its exact offset plus one, or zero if the
+// ordinary syntax check applies. A control is one whole UTF-8 scalar.
+let dependent_stop : case_reader -> bytes -> bytes -> u32 :=
+  | r id source -> match ahead r "dependent_at" with
+    | omitted -> 0
+    | follows -> (
+      let at := read_location r "dependent_at";
+      let _  := located id source at;
+      let location (_, text) := at;
+      let b     := alloc (syntax_source_base + size text + 1);
+      let _     := copy_into b text syntax_source_base 0;
+      let end   := lex_sequence_end b 0;
+      let valid := match end = size text with
+        | true  -> lex_reorders (lex_scalar b 0 end)
+        | false -> false;
+      let _ := case_require id valid "expected one reordering control";
+      located_end source at - size text + 1
+    )
+
+let read_syntax : case_reader -> bytes -> bytes -> syntax_claim :=
+  | r id source -> match ahead r "syntax" with
     | omitted -> no_tree
     | follows -> (
       let _      := product_open r "syntax";
@@ -172,7 +192,8 @@ let read_syntax : case_reader -> syntax_claim :=
         | omitted -> complete_tree (status, read_tree r)
         | follows -> (
           let missing := read_finding r;
-          recovered_tree (status, read_tree r, missing)
+          let stop    := dependent_stop r id source;
+          recovered_tree (status, read_tree r, missing, stop)
         )
     )
 
@@ -460,7 +481,7 @@ let read_editor : case_reader -> bytes -> bytes -> editor_claim :=
     | follows -> (
       let _       := product_open r "editor";
       let status  := status_field r;
-      let at      := read_location r;
+      let at      := read_location r "at";
       let _       := located id source at;
       let preview := text_field r "preview";
       let _       := reader_require r (present preview) "missing preview";
@@ -574,7 +595,7 @@ let read_case : case_reader -> fixture :=
     let dialect     := read_dialect     r;
     let environment := read_environment r;
     let source      := source_field r;
-    let parsed      := read_syntax  r;
+    let parsed      := read_syntax r id source;
     let checked     := read_check   r;
     let ran         := read_execute r;
     let edited      := read_editor r id source;

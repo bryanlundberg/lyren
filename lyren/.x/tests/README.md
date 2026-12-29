@@ -239,6 +239,9 @@ let output := (
 - `syntax := (status, tree)` compares the entire spelled tree. A
   recovered source adds the `rule`, `at` and `message` of the missing
   node it stands for, before the tree. Recovery must preserve siblings.
+  If the dependent lexer stops at a different reordering control, give
+  its location as `dependent_at := (line, text)` after the message.
+  The text must be one whole control. See [the dependent checker](#the-dependent-checker).
 - `check := (status, context, verdict, ...)` gives the type `target` is
   declared with as `context`, empty when it has none. A check that
   leaves `context` out covers its entire unit, which then needs no
@@ -565,6 +568,10 @@ the exit status, the reply and an empty line, as in
   for SYN.LIT.419. It stops with E30 at a byte that no source holds, outside
   UTF-8 or a character that reorders text, even inside a text, which has to
   be in the finding then, and the line says the same, as for SYN.LIT.707.
+  With `dependent_at`, only E30 at the first byte of that control passes.
+  In [SYN.OP.074 and 075](syntax/operators/comments.lyr) the parser must
+  still find the missing operand at `+`. The dependent lexer rejects
+  U+202E in the trailing comment before it can parse that expression.
 - A check that names `checker := dependent` must accept, and its
   `inferred` type must be the type of the first fact named `target`,
   without the `∀` that the filter writes before each binder. Text

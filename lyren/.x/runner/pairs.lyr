@@ -11,19 +11,6 @@ let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-// A number of a request, ended by LF.
-let case_number : u32 -> u32 :=
-  | n -> (
-    let c := read 0;
-    match c with
-      | 10 -> n
-      | _  -> (
-        let _ := case_require "request" (c - 48 < 10) "expected a number";
-        let _ := case_require "request" (n < 65536) "number too large";
-        case_number (10 * n + (c - 48))
-      )
-  )
-
 // Whether a request with a case number counts a case that it reads.
 let counting := (
   | counted
@@ -577,11 +564,17 @@ let stops_in_text : bytes -> finding -> bytes -> u32 -> bool :=
 // A recovered source is a syntax error, E31, or E65 at a line in the column of no step,
 // unless the checker stops at a text.
 let syntax_error_required :
-  bytes -> bytes -> finding -> bytes -> u32 -> dependent_reply -> bytes :=
-  | id source missing b n kind -> (
+  bytes -> bytes -> finding -> u32 -> bytes -> u32 -> dependent_reply -> bytes :=
+  | id source missing stop b n kind -> (
     let why := "no syntax error from the dependent checker";
     match kind with
       | reports_error  -> match true with
+        | _ when 0 < stop -> (
+          let offset := decimal_from b 4 (reply_head b 0 n) 0;
+          let exact  := both (occurs_at b "E30@" 0 0) (offset + 1 = stop);
+          let _      := case_require id exact "expected E30 at the reordering control";
+          ", lexical error at its control"
+        )
         | _ when stops_in_text source missing b n -> ", not read there"
         | _ -> (
           let misplaced := occurs_at b "E65@" 0 0;
@@ -599,8 +592,8 @@ let required_of :
   | id source parsed checked b n kind -> match parsed with
       | no_tree         -> check_required id source checked b n kind
       | complete_tree _ -> check_required id source checked b n kind
-      | recovered_tree (_, _, missing) ->
-        syntax_error_required id source missing b n kind
+      | recovered_tree (_, _, missing, stop) ->
+        syntax_error_required id source missing stop b n kind
 
 // Check the reply first, then show it with the claim that it satisfies.
 let pair_reply :
