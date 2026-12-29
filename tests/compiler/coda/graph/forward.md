@@ -82,7 +82,9 @@ the [result](modules/memory_versions_less.coda) with the
   plain store. To reuse a dominating fact of equal width and address,
   walk back to its state. Every intervening range must be disjoint.
   `overlap`, `potential` and `blocked` keep the load because a byte
-  overlaps, the offsets may coincide or a fence breaks the chain.
+  overlaps, the offsets may coincide or a fill breaks the chain.
+  `versions_stop` replaces the fill with a fence just for the pass.
+  Suite 80 also narrows the original module and refuses fences.
 
 The table holds 32 recent definitions. An overwritten slot cannot answer
 for the old state because the query compares its full number. Only plain
