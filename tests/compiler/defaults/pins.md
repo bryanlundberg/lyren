@@ -94,6 +94,12 @@ arguments for `main` to drop. If the last initializer fails instead,
 `b` is filled. The frame lists coincide but the last two owners switch
 places in the destruction trace.
 
+The `entry` pins check [constructor selection](../../../lyren/.x/spec/07-defaults.md#direct-construction)
+through an alias. Both `alias ()` and `alias 3` produce `count 3`.
+Only the log distinguishes the unit clause from the byte clause.
+The latter accepts 255. At 256 the checker must report a type error
+at the literal, with no fallback to the unit clause.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -172,3 +178,7 @@ places in the destruction trace.
 | [unwind_arg](pins/unwind_arg.lyr) | failure | Drop the two arguments in main. |
 | [unwind_gap](pins/unwind_gap.lyr) | failure | Drop the filled middle owner first. |
 | [unwind_last](pins/unwind_last.lyr) | failure | Drop supplied c last in packet. |
+| [entry_unit](pins/entry_unit.lyr) | direct | The unit clause logs once. |
+| [entry_same](pins/entry_same.lyr) | literal | Equal values have different logs. |
+| [entry_top](pins/entry_top.lyr) | literal | The largest byte fits. |
+| [entry_over](pins/entry_over.lyr) | range | The next numeral fails at the call. |
