@@ -3,6 +3,30 @@
 See the [workspace protocol](../../lyren/lint/README.md) for the input and
 output of the three rules. Use the packed driver from the repository root.
 
+## Replay one file with many findings
+
+L8 shares its message across findings. Rebuilding the literals for each
+line used to stop the rule after 13,596 complete reports. A single file
+cannot be split into smaller batches. Check all 14,000 reports and the
+terminator directly, before the workspace renderer limits the display.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+{
+  printf 'app.lyr\0'
+  printf -v row '%89s' x
+  for i in {1..14000}; do printf '%s\n' "$row"; done
+  printf '\0'
+} | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
+  for i in {1..14000}; do
+    printf 'L8@%d:89 Code exceeds 88 columns\t' "$i"
+    printf 'Break the expression at an argument boundary.\n'
+  done
+  printf '\0'
+)
+```
+
 ## Replay long comment batches
 
 After a comment or the first finding, L8 only needs to find the next

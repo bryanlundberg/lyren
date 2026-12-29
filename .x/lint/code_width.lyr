@@ -4,10 +4,10 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, put)
 
 let env.x.lint.core.coordinates.(first_place, next_digit)
-let env.x.lint.core.width.(consume, content, fence_byte, indent)
+let env.x.lint.core.width.(consume, content, fence_byte, indent, literal_byte)
 let env.x.lint.core.width.(foreign, foreign_block, open_fence, prose_line, read_tag)
 let env.x.lint.core.width.(file_kind, markdown, other, program)
 let env.x.lint.core.width.(block_line, check_line, leave_block, skip_line)
@@ -16,32 +16,42 @@ let env.x.lint.core.width.(language, lyren_byte, more, opened)
 
 let limit := 88
 
+// Share the diagnostic text across the stream. Rebuilding its three
+// literals per finding can exhaust the rule arena even in one file.
+// A single variant handle keeps the three fields out of the line loops.
+let warning := (
+  | diagnostic (bytes, bytes, bytes)
+)
+
+let message := diagnostic (
+  "L8@",
+  " Code exceeds ",
+  " columns\tBreak the expression at an argument boundary.\n"
+)
+
 let main : u32 -> u32 :=
-  | _ -> files (alloc 4096) (next 0)
+  | _ -> files message (alloc 4096) (next 0)
 
 // Each file comes as its path, NUL, its bytes and NUL. Answer it with its
 // findings and NUL.
-let files : bytes -> u32 -> u32 :=
-  | name x -> match x with
+let files : warning -> bytes -> u32 -> u32 :=
+  | notice name x -> match x with
     | 0 -> 0
     | _ -> (
       let n := read_path name x 0;
       let _ := match file_kind name n ".lyr" ".md" with
-        | program  -> source (next 0) 1
-        | markdown -> prose (next 0) 1
+        | program  -> source notice (next 0) 1
+        | markdown -> prose notice (next 0) 1
         | other    -> skip (next 0);
       let _ := write 0;
-      files name (next 0)
+      files notice name (next 0)
     )
 
 // The next byte of the input, or 0 behind its end.
 let next : u32 -> u32 :=
-  | _ -> (
-    let x := read 0;
-    match x with
-      | 4294967295 -> 0
-      | _          -> x
-  )
+  | _ -> match read 0 with
+    | 4294967295 -> 0
+    | x          -> x
 
 let read_path : bytes -> u32 -> u32 -> u32 :=
   | name x i -> match x with
@@ -55,41 +65,54 @@ let skip : u32 -> u32 :=
   | 0 -> 0
   | _ -> skip (next 0)
 
-// The lines come one by one. Each step returns the first byte of the next one.
-let source : u32 -> u32 -> u32 :=
-  | x line -> match x with
-    | 0 -> 0
-    | _ -> source (scan code x line 1 0) (line + 1)
+// Skip empty lines without entering the scanner. A bare CR can be
+// followed by the first byte of the next line, which tail preserves.
+let source : warning -> u32 -> u32 -> u32 :=
+  | notice x line -> match x with
+    | 0  -> 0
+    | 10 -> source notice (next 0) (line + 1)
+    | 13 -> source notice (tail x) (line + 1)
+    | _  -> (
+      let (below, column) := scan code x 1 0;
+      let _ := match column with
+        | 0 -> 0
+        | _ -> report notice line column;
+      source notice below (line + 1)
+    )
 
 // Skip ordinary prose without a second decision on every line.
 // Only read_tag consumes the first byte after the marks here.
-let prose : u32 -> u32 -> u32 :=
-  | x line -> match x with
+let prose : warning -> u32 -> u32 -> u32 :=
+  | notice x line -> match x with
     | 0 -> 0
     | _ -> (
-      let (mark, count, after, _) := fence 0 0 x 1;
+      let (mark, count, after, _) := indentation x 1;
       match mark with
-        | 0 -> prose (rest after) (line + 1)
+        | 0 -> prose notice (rest after) (line + 1)
         | _ -> match open_fence count after with
-          | prose_line    -> prose (rest after) (line + 1)
-          | foreign_block -> block mark count foreign (rest after) (line + 1)
+          | prose_line    -> prose notice (rest after) (line + 1)
+          | foreign_block -> block notice mark count foreign (rest after) (line + 1)
           | read_tag -> (
             let (holds, below) := marked (next 0) 1;
-            block mark count holds below (line + 1)
+            block notice mark count holds below (line + 1)
           )
     )
 
-let block : u32 -> u32 -> language -> u32 -> u32 -> u32 :=
-  | mark count holds x line -> match x with
-    | 0 -> 0
-    | _ -> (
+let block : warning -> u32 -> u32 -> language -> u32 -> u32 -> u32 :=
+  | notice mark count holds x line -> match x with
+    | 0  -> 0
+    | 10 -> block notice mark count holds (next 0) (line + 1)
+    | _  -> (
       let (found, n, after, col) := fence 0 0 x 1;
       match block_line holds mark count found n after with
-        | leave_block -> prose (rest after) (line + 1)
-        | skip_line   -> block mark count holds (rest after) (line + 1)
+        | leave_block -> prose notice (rest after) (line + 1)
+        | skip_line   -> block notice mark count holds (rest after) (line + 1)
         | check_line  -> (
-          let below := scan code after line col (col - 1);
-          block mark count holds below (line + 1)
+          let (below, column) := scan code after col (col - 1);
+          let _ := match column with
+            | 0 -> 0
+            | _ -> report notice line column;
+          block notice mark count holds below (line + 1)
         )
     )
 
@@ -121,51 +144,54 @@ let marked : u32 -> u32 -> (language, u32) :=
   )
 
 let rest : u32 -> u32 :=
-  | 0  -> 0
-  | 10 -> next 0
-  | _  -> rest (next 0)
+  | 0          -> 0
+  | 10         -> next 0
+  | 4294967295 -> 0
+  | _          -> rest (read 0)
 
+// Return the next byte and the first offending column or zero. This keeps
+// the line number and message out of the loop. Read lookahead directly
+// here and in the two skip loops to stay within the fuel budget.
 // One byte of lookahead distinguishes a slash at column 89 from a comment.
 // The byte 0 ends the file, so nothing looks behind it. CR ends a line too.
-let scan : mode -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | state x line col before -> match x with
-    | 0 -> 0
+let scan : mode -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | state x col before -> match x with
+    | 0 -> (0, 0)
     | _ -> (
-      let ahead := next 0;
+      let ahead := match read 0 with
+        | 4294967295 -> 0
+        | byte       -> byte;
       let (after, width, wide) := scan_byte state x ahead before limit;
       match after with
-        | crlf    -> next 0
-        | newline -> ahead
-        | ignore  -> (
-          let _ := match wide with
-            | true  -> report line col
-            | false -> 0;
-          tail ahead
-        )
-        | _       -> scan after ahead line (col + 1) width
+        | crlf    -> (next 0, 0)
+        | newline -> (ahead, 0)
+        | ignore  -> match wide with
+          | true  -> (tail ahead, col)
+          | false -> (tail ahead, 0)
+        | _       -> scan after ahead (col + 1) width
     )
 
 // Keep the first byte of the next line unless it finishes a CRLF.
 let tail : u32 -> u32 :=
   | 0 -> 0
-  | x -> (
-    let ahead := next 0;
-    match tail_byte x ahead with
+  | x -> match read 0 with
+    | 4294967295 -> 0
+    | ahead -> match tail_byte x ahead with
       | crlf    -> next 0
       | newline -> ahead
       | _       -> tail ahead
-  )
 
-let report : u32 -> u32 -> u32 :=
-  | line column -> (
-    let _ := emit "L8@";
-    let _ := emit line;
-    let _ := write 58;
-    let _ := emit column;
-    let _ := emit " Code exceeds ";
-    let _ := emit limit;
-    emit " columns\tBreak the expression at an argument boundary.\n"
-  )
+let report : warning -> u32 -> u32 -> u32 :=
+  | notice line column -> match notice with
+    | diagnostic (prefix, title, hint) -> (
+      let _ := emit prefix;
+      let _ := emit line;
+      let _ := write 58;
+      let _ := emit column;
+      let _ := emit title;
+      let _ := emit limit;
+      emit hint
+    )
 
 let emit :=
   | (text : bytes) : u32 -> write_bytes text 0
@@ -181,9 +207,9 @@ let number : u32 -> u32 -> u32 :=
   )
 
 let write_bytes : bytes -> u32 -> u32 :=
-  | text i -> match size text - i with
+  | text i -> match literal_byte text i with
     | 0 -> 0
-    | _ -> (
-      let _ := write (get (text, i));
+    | x -> (
+      let _ := write x;
       write_bytes text (i + 1)
     )
