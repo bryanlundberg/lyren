@@ -395,3 +395,49 @@ let main : () -> (result u32 u32, u32) / fs.read :=
       | err why -> err why;
     (a, rt_sys_stat (stat (lstat 20)))
   )
+
+=== read_dir_entries
+//? 0
+//> value (true, err 20, err 2, err 22)
+//= take_names "tests" = ok "fREADME.md\0dcompiler\0"
+//= take_names "README.md" = err 20
+//= take_names "none/such" = err 2
+//= take_names "tests\0x" = err 22
+// Listing a folder returns kind-prefixed NUL-terminated entries without . or ..,
+// and reports ENOTDIR on a regular file, ENOENT on missing, EINVAL on NUL paths.
+let take_names : ref string -> result string u32 / fs.read
+
+let same_at : bytes -> bytes -> u32 -> u32 -> bool / diverge, fail bounds :=
+  | data want i j when j < slice.len want -> (
+    match data[i + j] with
+      | c when c = want[j] -> same_at data want i (j + 1)
+      | _                  -> false
+  )
+  | _ _ _ _ -> true
+
+let has_readme : bytes -> bytes -> u32 -> bool / diverge, fail bounds :=
+  | data want i when i + slice.len want ≤ slice.len data -> (
+    match same_at data want i 0 with
+      | true  -> true
+      | false -> has_readme data want (i + 1)
+  )
+  | _ _ _ -> false
+
+let err_of : result string u32 -> result u32 u32 :=
+  | ok _    -> ok 0
+  | err why -> err why
+
+let main :
+  () -> (bool, result u32 u32, result u32 u32, result u32 u32)
+    / diverge, fail bounds, fs.read :=
+  | () -> (
+    let found := match take_names "tests" with
+      | err _ -> false
+      | ok s  -> has_readme (str.bytes (string.view s)) (str.bytes "fREADME.md\0") 0;
+    (
+      found,
+      err_of (take_names "README.md"),
+      err_of (take_names "none/such"),
+      err_of (take_names "tests\0x")
+    )
+  )

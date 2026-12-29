@@ -27,9 +27,9 @@ of Preview 1 and in components of WASI 0.2 and 0.3.
 
 ## A program for a processor
 
-Behind an `E` or an `M` in the [request](README.md), a program reads files, file metadata
-and the standard input, the time and random bytes. The module imports six functions of the
-system, each only if something calls it:
+Behind an `E` or an `M` in the [request](README.md), a program reads files, file metadata,
+folder entries and the standard input, the time and random bytes. The module imports seven
+functions of the system, each only if something calls it:
 
 | | `E`, Linux on x86-64 | `M`, macOS |
 | --- | --- | --- |
@@ -39,12 +39,13 @@ system, each only if something calls it:
 | The clock | `linux 228` | `c "clock_gettime"` |
 | File metadata | `linux 4` | `c "stat"` |
 | Link metadata | `linux 6` | `c "lstat"` |
+| Folder entries | `linux 217` | `c "__getdirentries64"` |
 
 Coda has had both [kinds of import](../../coda/graph/imports.md) before, and the
 [lifted](../../coda/lift/README.md) programs of the generator use the same numbers. Other
 processors have other numbers in Linux, so a bare `P` still refuses with `unsupported effects`
-or `unsupported expression`. Listing a folder and writing a file are refused with each letter,
-and `lyr build` takes such a program through the [generator](../generate/program.md).
+or `unsupported expression`. Reading symbolic links and writing files are refused with each
+letter, and `lyr build` takes such a program through the [generator](../generate/program.md).
 
 [native_figures.lyr](native_figures.lyr) reads `CLOCK_MONOTONIC`, and random bytes come from
 `/dev/urandom`, which is opened for each request for them, as in the generator's program. A
