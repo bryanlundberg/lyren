@@ -386,24 +386,30 @@ let push_slot : bytes -> u32 -> u32 -> u32 :=
       handle
     )
 
+// A counted handle ends in push_slot itself. Leave the parent on the list
+// until its second field has ended, even when that field owns a tree of slots.
 let drain_slots : bytes -> u32 -> u32 :=
   | m handle -> match handle with
     | 0 -> 0
     | _ -> (
       let slot   := slot_record handle;
       let layout := get (m, slot + 1);
-      let next   := get4 (m, slot + 12);
-      let first  := match layout / 2 % 2 with
-        | 1 -> push_slot m (slot_first m handle) next
-        | _ -> next;
-      let second := match layout / 8 % 2 with
-        | 1 -> push_slot m (slot_second m handle) first
-        | _ -> first;
-      let _ := drop_blocks m slot layout;
-      let _ := put4 (m, slot, 0);
-      let _ := put4 (m, slot + 12, get4 (m, 8));
-      let _ := put4 (m, 8, handle);
-      drain_slots m second
+      match layout / 8 % 2 with
+        | 1 -> (
+          let _ := put (m, slot + 1, layout - 8);
+          drain_slots m (push_slot m (slot_second m handle) handle)
+        )
+        | _ -> (
+          let _     := drop_blocks m slot layout;
+          let next  := get4 (m, slot + 12);
+          let first := match layout / 2 % 2 with
+            | 1 -> push_slot m (slot_first m handle) next
+            | _ -> next;
+          let _ := put4 (m, slot, 0);
+          let _ := put4 (m, slot + 12, get4 (m, 8));
+          let _ := put4 (m, 8, handle);
+          drain_slots m first
+        )
     )
 
 // Drop what the first slot of the free list owned, whose words these were, and take the

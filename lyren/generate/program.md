@@ -87,7 +87,12 @@ A slot serves again once it is dropped. In a program without
 and the request that takes it from there puts what it owned on the list and gives back
 the blocks of its fields. So a drop takes the same short time for a leaf and for a long
 list and needs no nested calls. Where an upgrade could see a drop,
-`drain_slots` visits the owned fields before the next instruction.
+`drain_slots` visits the owned fields before the next instruction. A counted
+handle can run its destructor as soon as it is released. The slot waits on
+the list until its second field has finished, so even a [nested
+constructor](../../tests/compiler/program/count_fields.lyr) drops its fields
+in [reverse declaration order](../.x/spec/26-destruction.md#exit-paths).
+
 Slot h is the 16 bytes at `16 * h`. A constructor without a payload is the number 2^31 + t
 for its tag t, and that place wraps to the one of slot t. So the first 256 are no slots but
 hold their own numbers as tags, and `slot_tag` is one load for either kind of value.

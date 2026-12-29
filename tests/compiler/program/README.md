@@ -29,7 +29,7 @@ file.
 
 On Linux on x86-64 each program is built a second time
 [through Coda](../../../lyren/generate/program.md#through-coda) and has to do the same.
-The suite fails if fewer than 110 runs go through Coda. Raise the number in replay.lyr
+The suite fails if fewer than 119 runs go through Coda. Raise the number in replay.lyr
 when new programs do.
 
 The generator writes each program twice, with request `P` and with `p`, which takes no
@@ -102,6 +102,9 @@ Each of these changes makes the suite fail:
 - [count_drop.lyr](count_drop.lyr) moves the final owner of a receiver
   with a declared destructor to a child. The replay checks that the
   generator allows its frame to leave.
+- [count_fields.lyr](count_fields.lyr) checks the order of the destructor
+  calls when the two fields of a constructor hold counted handles, another
+  constructor or a record.
 - [count_logs.lyr](count_logs.lyr) checks the child's own log and its
   destructor log before a text result, with and without a spare worker.
 - [count_cancel.lyr](count_cancel.lyr) checks that a sibling failure
