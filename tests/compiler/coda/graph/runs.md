@@ -6,6 +6,13 @@ ANSWER`, a [request](../../../../coda/graph/README.md#run-a-module) to the inter
 and the whole answer. The answers were worked out from the rules by hand, including the
 fuel: `sum 5` takes two transitions before its loop, five a round and two after it.
 
+The WebAssembly compiler takes a module without the request. For a fixed
+fixture, [compiled_fixture](modules.lyr) leaves its output beside
+`of.NAME.cw` in the private directory of this run. Each request starts the
+engine anew with its own input and checks the full answer. Generated modules,
+expected refusals, WASI programs and altered compilers still run the compiler
+for each case.
+
 Put new pure arithmetic cases in the second table. Both tables go through
 the same passes, word splitting, machine model and program suites. Each
 starts its own row count, preserving the lanes of the first table.
