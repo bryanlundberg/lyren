@@ -13,60 +13,58 @@ let main : u32 -> u32 :=
     let lyr  := arg 1;
     let dir  := arg 2;
     let runs := decimal_at (buffer (arg 3)) 0;
-    let _    := ensure (0 < runs) "Expected LYR DIR RUNS [OTHERS [NAME...]].\n";
+    let (valid, layout) := report_layout library_report runs;
+    let _    := ensure valid "Expected LYR DIR RUNS [OTHERS [NAME...]].\n";
     let moon := build_moon dir;
     let _    := out (literal "| Program | Lyren | Go | Rust | MoonBit |\n");
     let _    := out (literal "| --- | ---: | ---: | ---: | ---: |\n");
     match arg 5 with
       | 0 -> (
         let names := file (literal ".x/bench/std/programs.txt");
-        all_rows (lyr, dir, moon) runs (buffer names) 0 0
+        all_rows (lyr, dir, moon) layout (buffer names) 0 0
       )
-      | _ -> named_rows (lyr, dir, moon) runs 5
+      | _ -> named_rows (lyr, dir, moon) layout 5
   )
 
 // The record buffer has one trailing NUL after the last LF.
-let all_rows : (u32, u32, u32) -> u32 -> bytes -> u32 -> u32 -> u32 :=
-  | tools runs data start i -> (
+let all_rows : (u32, u32, u32) -> row_layout -> bytes -> u32 -> u32 -> u32 :=
+  | tools layout data start i -> (
     let (status, end) := library_entry data start i;
     match status with
       | list_complete   -> 0
       | extra_program   -> fail "Extra program.\n"
       | invalid_program -> fail "Invalid library program.\n"
       | program_ready   -> (
-        let _ := print_row tools runs (record_bytes data start end);
-        all_rows tools runs data (end + 1) (i + 1)
+        let _ := print_row tools layout (record_bytes data start end);
+        all_rows tools layout data (end + 1) (i + 1)
       )
   )
 
-let named_rows : (u32, u32, u32) -> u32 -> u32 -> u32 :=
-  | tools runs i -> match arg i with
+let named_rows : (u32, u32, u32) -> row_layout -> u32 -> u32 :=
+  | tools layout i -> match arg i with
     | 0 -> 0
     | _ -> (
-      let _ := print_row tools runs (arg i);
-      named_rows tools runs (i + 1)
+      let _ := print_row tools layout (arg i);
+      named_rows tools layout (i + 1)
     )
 
-// The languages in the order of the columns. A row of the table has the path of the
-// program, or zero without its compiler, and then the times in ascending order.
-let language_count := 4
-
-let print_row : (u32, u32, u32) -> u32 -> u32 -> u32 :=
-  | (lyr, dir, moon) runs name -> (
-    let (valid, (stride, bytes_needed)) := table_size runs language_count;
-    let _     := ensure valid "Timing table too large.\n";
-    let table := alloc bytes_needed;
-    let path  := build_lyren lyr dir name;
-    let go    := build_go   dir name;
-    let rust  := build_rust dir name;
-    let other := moon_program moon name;
-    let slots := library_slots table stride (path, go, rust, other);
-    let _     := ensure slots "Missing program slot.\n";
-    let want  := buffer (answer path);
-    let _     := rounds table stride want 0 0;
-    let cells := library_cells table stride;
-    out (cat (literal "| `") (append name (literal "` |")) (append cells (lf 0)))
-  )
+let print_row : (u32, u32, u32) -> row_layout -> u32 -> u32 :=
+  | (lyr, dir, moon) layout name -> match layout with
+    | oversized_table     -> fail "Timing table too large.\n"
+    | row_size dimensions -> (
+      let (stride, bytes_needed) := dimensions;
+      let table := alloc bytes_needed;
+      let path  := build_lyren lyr dir name;
+      let go    := build_go   dir name;
+      let rust  := build_rust dir name;
+      let other := moon_program moon name;
+      let slots := library_slots table stride (path, go, rust, other);
+      let _     := ensure slots "Missing program slot.\n";
+      let want  := buffer (answer path);
+      let _     := rounds table stride want 0 0;
+      let cells := library_cells table stride;
+      out (cat (literal "| `") (append name (literal "` |")) (append cells (lf 0)))
+    )
 
 let build_lyren : u32 -> u32 -> u32 -> u32 :=
   | lyr dir name -> (

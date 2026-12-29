@@ -15,13 +15,14 @@ let main : u32 -> u32 :=
     let lyr  := arg 1;
     let dir  := arg 2;
     let runs := decimal_at (buffer (arg 3)) 0;
-    let _    := ensure (0 < runs) "Expected LYR DIR RUNS [UPSTREAM [OTHERS]].\n";
-    let _    := print_versions 0 (arg 4) (arg 5);
-    let _    := out (literal "| Benchmark | Lyren | C++ | Rust | Go | Zig | ");
-    let _    := out (literal "MoonBit | Node |\n");
+    let (valid, layout) := report_layout awfy_report runs;
+    let _ := ensure valid "Expected LYR DIR RUNS [UPSTREAM [OTHERS]].\n";
+    let _ := print_versions 0 (arg 4) (arg 5);
+    let _ := out (literal "| Benchmark | Lyren | C++ | Rust | Go | Zig | ");
+    let _ := out (literal "MoonBit | Node |\n");
     let _ := out (literal "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     let table := file (literal ".x/bench/awfy/programs.tsv");
-    all_rows (lyr, dir) runs (buffer table) 0 0
+    all_rows (lyr, dir) layout (buffer table) 0 0
   )
 
 // A line for each column that has times, and one for each checkout.
@@ -39,10 +40,6 @@ let print_versions : u32 -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ -> print_versions next original ports
   )
-
-// The languages in the order of the columns. A row of the table has the command of each,
-// or zero without one, and then the times in ascending order.
-let column_count := 7
 
 let print_checkout : bytes -> u32 -> u32 :=
   | name folder -> (
@@ -107,8 +104,8 @@ let version_call : harness_kind -> u32 -> u32 :=
     | _         -> cat (literal "cat\t") (tool_dir tool folder) (literal "/version")
 
 // A record buffer includes one trailing NUL after the last LF.
-let all_rows : (u32, u32) -> u32 -> bytes -> u32 -> u32 -> u32 :=
-  | tools runs data start i -> (
+let all_rows : (u32, u32) -> row_layout -> bytes -> u32 -> u32 -> u32 :=
+  | tools layout data start i -> (
     let (status, a, b, end) := awfy_entry data start i;
     match status with
       | list_complete   -> 0
@@ -118,26 +115,27 @@ let all_rows : (u32, u32) -> u32 -> bytes -> u32 -> u32 -> u32 :=
         let name   := record_bytes data start a;
         let call   := record_bytes data (a + 1) b;
         let answer := record_bytes data (b + 1) end;
-        let _      := print_row tools runs (name, call, answer);
-        all_rows tools runs data (end + 1) (i + 1)
+        let _      := print_row tools layout (name, call, answer);
+        all_rows tools layout data (end + 1) (i + 1)
       )
   )
 
-let print_row : (u32, u32) -> u32 -> (u32, u32, u32) -> u32 :=
-  | tools runs program -> (
-    let (lyr, dir) := tools;
-    let (name, call, answer) := program;
-    let (valid, (stride, bytes_needed)) := table_size runs column_count;
-    let _     := ensure valid "Timing table too large.\n";
-    let table := alloc bytes_needed;
-    let path  := build_lyren lyr dir name;
-    let _     := ensure (set_program table stride 0 path) "Missing program slot.\n";
-    let _     := store_calls table stride (call, arg 4, arg 5) 1;
-    let _     := rounds table stride (buffer answer) 0 0;
-    let _     := out (cat (literal "| `") name (literal "` |"));
-    let _     := print_cells table stride;
-    out (lf 0)
-  )
+let print_row : (u32, u32) -> row_layout -> (u32, u32, u32) -> u32 :=
+  | tools layout program -> match layout with
+    | oversized_table     -> fail "Timing table too large.\n"
+    | row_size dimensions -> (
+      let (lyr, dir) := tools;
+      let (name, call, answer) := program;
+      let (stride, bytes_needed) := dimensions;
+      let table := alloc bytes_needed;
+      let path  := build_lyren lyr dir name;
+      let _     := ensure (set_program table stride 0 path) "Missing program slot.\n";
+      let _     := store_calls table stride (call, arg 4, arg 5) 1;
+      let _     := rounds table stride (buffer answer) 0 0;
+      let _     := out (cat (literal "| `") name (literal "` |"));
+      let _     := print_cells table stride;
+      out (lf 0)
+    )
 
 let build_lyren : u32 -> u32 -> u32 -> u32 :=
   | lyr dir name -> (
