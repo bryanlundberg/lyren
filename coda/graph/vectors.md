@@ -163,14 +163,23 @@ the loop.
 
   Use [entry arcs](checks.md#short-loops) to rule out each order
   separately. Let x range over a..b and y over c..d, in increasing
-  order modulo 2^32 even when b < a or d < c. For y to follow x
-  by 1 through 15 bytes, the reverse distance x - y must reach one of
-  the greatest 15 words. Start at b - c modulo 2^32. If this already
-  hits, keep the order. Otherwise the difference can decrease by up to
-  b - a and then by d - c. It can hit only by going below zero.
-  [Subtract each width separately](bounds.lyr) because their sum may
-  need 33 bits. Overlap between the intervals can still give equal
-  starts without a hazard in one direction.
+  order modulo 2^32 even when b < a or d < c. Keep the stride of
+  the wider arc. A full arc can have lost its stride. In that case
+  allow every gap at this stage.
+
+  Suppose y is on the wider arc. For y to follow x by h in 1..15,
+  `y - a = h + (x - a)` must lie in `1..(15 + b - a)`. Test the
+  progression from c - a through d - a. If x is on the wider arc,
+  use `d - x = h + (d - y)` instead. Its progression runs from
+  d - b through d - a. A window as wide as the modulus covers
+  every word. Check the width before adding 15.
+
+  [These tests](affine_gaps.lyr) allow every byte in the narrower
+  arc, even when only some are reachable. Exchanging the roles
+  cannot rule out another order. For two or more terms in the
+  narrower arc, the wider arc already spans at least their stride.
+  Widening by that much leaves no holes between targets. See
+  [independent strides](../../tests/compiler/coda/graph/loops.md#independent-strides).
 
   When the [difference](affine.lyr) has at most one variable, bound
   it directly too. Subtract scales and offsets modulo 2^32 before
@@ -242,9 +251,11 @@ the loop.
   shifted gap in 0..cap, keep the scalar loop alone. For two orders
   require the residue to rule out zero first. To test containment,
   subtract cap from the shifted gaps. The complement becomes
-  1..(2^32 - 1 - cap), so [confined](bounds.lyr) can use the same
-  distance query as above. For a reverse order, negate the relative
-  arc and exchange its endpoints. See [unavoidable dependences](../../tests/compiler/coda/graph/loops.md#unavoidable-dependences).
+  1..(2^32 - 1 - cap). Here [confined](bounds.lyr) allows every byte
+  in both arcs. Start with the largest reverse distance and subtract
+  each width separately since their sum can need 33 bits. For a
+  reverse order, negate the relative arc and exchange its endpoints.
+  See [unavoidable dependences](../../tests/compiler/coda/graph/loops.md#unavoidable-dependences).
 
   Two remaining pairs can need the same test. For loads from `x`
   and `x + 64` followed by stores to `y` and `y + 64`, four pairs

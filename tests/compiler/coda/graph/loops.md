@@ -399,7 +399,8 @@ functions, including the trap at x = 1.
 Suite 52 runs [distances.lyr](distances.lyr) twice to give each group
 its own step budget. Empty input checks pairs of intervals from
 [the same endpoints](samples.lyr) as [bounds.lyr](bounds.lyr).
-The byte `a` checks affine extrema, exit steps and [wrapped gaps](#wrapped-gaps).
+The byte `a` checks affine extrema, exit steps, [wrapped gaps](#wrapped-gaps)
+and [independent strides](#independent-strides).
 Empty input also checks 282,880 progressions starting at −64 through 63
 with magnitudes 0 through 64 in both directions and 1 through 17 steps.
 Compare the test for 1..15 with direct enumeration, including the start.
@@ -562,3 +563,27 @@ For each width 0..17, [distances.lyr](distances.lyr) enumerates the
 two orders with 64 scales near a half, third, quarter or seventh of
 the modulus and offsets −16..15. Check six whole-word inputs separately
 where the period alone determines the reachable offsets.
+
+## Independent strides
+
+In [apart](modules/separate_steps.coda) one start is in 32..38 and
+the other takes eight values starting at 16, spaced 38 bytes apart.
+The second start can be 16 or 54 but nothing between them. The
+minimum gap of 16 allows a [copy](modules/separate_steps_less.coda)
+without a distance test. A spacing of 37 in `near` admits 53.
+With the other start at 38 the gap is 15, so the copy must test
+the forward direction. Exchange the streams in `back` and `close`.
+
+In `fall` the larger range counts down from 54. In `cross` it starts
+at −1 and crosses zero. In `high` the first start uses a mask that
+forces the high bits. In `over` the product wraps more than once.
+Input 4 gives 48, only ten bytes above 38. In `almost` both arcs
+are wide enough to overflow the enlarged window. Keep both orders
+in these last two functions. Check [edits](remaining.txt) on each
+side of the 16-byte boundary and compare [original](remaining_actions.txt)
+and [rewritten](vectors.txt) runs including traps.
+
+[distances.lyr](distances.lyr) compares both orders against all pairs
+from a dense interval of width 0..15 and four addresses starting in
+−40..23 with a spacing of 1..40. A separate check makes the enlarged
+window exactly 2^32 bytes wide.
