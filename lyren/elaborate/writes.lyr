@@ -161,21 +161,22 @@ let lends_cell : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
   )
 
 // The same for one argument. A function may store what the arena serves in a place that
-// it captured, but has to get that from the call first.
+// it captured, but has to get that from the call first. For digits and texts any function
+// counts, also a pure one: it may give the call the place that it captured, or another
+// function that writes there.
 let lends_older : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
-  | b e argument domain end unplaced -> (
-    let (lends, served) := match unplaced with
-      | true  -> (lends_unplaced e domain, 1)
-      | false -> (false, served_word e);
-    match true with
-      | _ when lends -> true
+  | b e argument domain end unplaced -> match unplaced with
+    | true  -> match true with
+      | _ when lends_unplaced e domain -> true
+      | _ when can_run e domain -> captures_older b e (unwrapped b argument) end true
+      | _                       -> false
+    | false -> match true with
       | _ when opposite (reaches_cell e domain) -> false
-      | _ when can_run e domain -> match served with
-        | 0 when gets_none e domain -> false
-        | _ -> captures_older b e (unwrapped b argument) end unplaced
-      | _ when unplaced -> false
-      | _               -> opposite (lasting b e argument end = lasts_shorter)
-  )
+      | _ when opposite (can_run e domain) ->
+        opposite (lasting b e argument end = lasts_shorter)
+      | _ when 0 < served_word e  -> captures_older b e (unwrapped b argument) end false
+      | _ when gets_none e domain -> false
+      | _                         -> captures_older b e (unwrapped b argument) end false
 
 // Whether no input of a function has room for a box, a vec or a function, and its
 // result leads to no place that somebody else has.
@@ -525,7 +526,13 @@ let call_result : bytes -> bytes -> u32 -> u32 -> u32 :=
       | true  -> held
       | false -> 0;
     let now := join_arenas given (served_word e);
-    let all := match returns_input b e callee argument with
+    // A result with the type of an input for every such type can be nothing but a value
+    // that the call was given.
+    let result  := left_result b e callee argument;
+    let returns := match type_kind e result = type_meta with
+      | false -> false
+      | true  -> takes_type b e callee argument result;
+    let all := match returns with
       | true  -> joins_arena (join_arenas given borrowed)
       | false -> joins_arena (made_by_call b e head ty (join_arenas given borrowed));
     let _ := check_stored b e head callee now borrowed;
@@ -538,16 +545,6 @@ let call_result : bytes -> bytes -> u32 -> u32 -> u32 :=
       | product -> product;
     let _ := check_given b e head made (join_arenas given held);
     made
-  )
-
-// Whether the result has the type of an input for every such type, so that the
-// call can give nothing but a value that it was given.
-let returns_input : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e callee argument -> (
-    let result := left_result b e callee argument;
-    match type_kind e result = type_meta with
-      | false -> false
-      | true  -> takes_type b e callee argument result
   )
 
 // The result after these arguments, as the arrow has it.

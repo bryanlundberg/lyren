@@ -530,6 +530,16 @@ unsupported `region`, also in some correct programs:
   too, or that [a function captured](../../tests/soundness/ownership/text_copy_stored_by_closure.lyr).
   Nor may an [`await`](../../tests/soundness/ownership/text_copy_awaited.lyr) or the
   [initializer of a field](../../tests/soundness/ownership/text_copy_initialized.lyr).
+  A type counts as giving them if it holds them in any way, also in a
+  [cell](../../tests/soundness/ownership/text_copy_in_cell.lyr) or behind a
+  [refinement](../../tests/soundness/ownership/digits_refined.lyr), and if it has a
+  function or a future, whose [captures](../../tests/soundness/ownership/text_copy_captured.lyr)
+  no type shows. A [type parameter](../../tests/soundness/ownership/text_copy_as_letter.lyr)
+  may stand for any of these. A function that a call is given counts even if it is pure,
+  since it may [give the place](../../tests/soundness/ownership/text_copy_lent_by_function.lyr)
+  that it captured. An operation of the program counts as well, since its
+  [handler](../../tests/soundness/ownership/text_copy_handed_to_operation.lyr) may stand
+  outside of the scope.
   This holds for a provider that is
   [an input](../../tests/soundness/ownership/text_copy_stored_by_provider.lyr), and for a
   place that [ends before the arena](../../tests/soundness/ownership/text_copy_taken_from_cell.lyr),

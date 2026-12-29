@@ -76,8 +76,16 @@ let raise_kept : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite (can_keep e payload) -> 0
       | _ when opposite (leaves_arena e end origin) ->
         join_into e region_raised (loosened word)
-      | _ when known -> raise_region e region
-      | _            -> unclear_region e reason_failure_arena at
+      | _ when opposite known -> unclear_region e reason_failure_arena at
+      | _ -> (
+        // A clause value may run under an attempt within the arena that it captured.
+        let captured := match load_word e region_tried with
+          | 0 -> region_end e region < scope_end (capture_floor e)
+          | _ -> false;
+        match captured with
+          | true  -> unclear_region e reason_failure_arena origin
+          | false -> escape_at e region origin
+      )
   )
 
 // x? raises the error that x carries.
@@ -92,17 +100,6 @@ let raise_error : bytes -> u32 -> u32 -> u32 :=
     raise_kept e error (arena_of e error % arena_kept) (held_region e error) at
   )
 
-// A clause value may run under an attempt within the arena that it captured.
-let raise_region : bytes -> u32 -> u32 :=
-  | e region -> (
-    let captured := match load_word e region_tried with
-      | 0 -> region_end e region < scope_end (capture_floor e)
-      | _ -> false;
-    match captured with
-      | true  -> unclear_region e reason_failure_arena (type_second e region)
-      | false -> escape_at e region (type_second e region)
-  )
-
 // What a failure may carry: nothing of an arena, storage, or a value of a type
 // that nothing names.
 let carried := (
@@ -111,12 +108,15 @@ let carried := (
   | carries_any
 )
 
-// Digits and texts count if unplaced is true, and storage with a region otherwise.
+// Digits and texts count if unplaced is true, and storage with a region otherwise. An
+// operation of the program hands its inputs to a handler, which may stand anywhere.
 let carried_by : bytes -> u32 -> bool -> carried :=
   | e ran unplaced -> match true with
     | _ when payload_stores e (payloads_of e ran) unplaced -> carries_storage
     | _ when holds_letter e ran        -> carries_any
     | _ when unnamed e ran effect_fail -> carries_any
+    | _ when opposite unplaced         -> carries_none
+    | _ when holds_entry e ran         -> carries_any
     | _                                -> carries_none
 
 let payload_stores : bytes -> u32 -> bool -> bool :=
@@ -125,16 +125,25 @@ let payload_stores : bytes -> u32 -> bool -> bool :=
     | _ -> (
       let payload := payload_at e payloads;
       let stores  := match unplaced with
-        | true  -> contains e payload content_unplaced
+        | true  -> hides_unplaced e payload
         | false -> can_keep e payload;
       match stores with
         | true  -> true
         | false -> payload_stores e (more_payloads e payloads) unplaced
     )
 
+// Whether a value of this type may give digits or a text: one that it holds, or one that
+// a function, a future or a task in it captured and that no type shows. That also counts
+// a type parameter, which may stand for any of these.
+let hides_unplaced : bytes -> u32 -> bool :=
+  | e ty -> match contains e ty content_unplaced with
+    | true  -> true
+    | false -> can_run e ty
+
 // Whether a value of this type leads to a place for digits or a text, by itself or in a
 // component, a field or a payload. No set tells what a loan inside of those lends, so any
-// loan there counts, and so does any cell.
+// loan there counts, and so does any cell. What a function leads to depends on what it
+// captured, see lends_older.
 let lends_unplaced : bytes -> u32 -> bool :=
   | e ty -> (
     let t     := resolve e ty;
@@ -142,7 +151,7 @@ let lends_unplaced : bytes -> u32 -> bool :=
     match type_kind e t with
       | 8  -> lends_unplaced e first
       | 28 -> lends_unplaced e first
-      | 9 when contains e first content_unplaced -> true
+      | 9 when hides_unplaced e first -> true
       | 9  -> lends_unplaced e first
       | 10 -> false
       | 14 -> false
@@ -160,7 +169,7 @@ let refuse_served_parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when elaborate_failed e -> 0
     | _ when region = 0         -> 0
     | _ when opposite (may_have e word effect_alloc) -> 0
-    | _ when contains e result content_unplaced      -> note_risk e unplaced_risk at
+    | _ when hides_unplaced e result                 -> note_risk e unplaced_risk at
     | _ -> match carried_by e word true with
       | carries_none    -> 0
       | carries_storage -> note_risk e unplaced_risk at
