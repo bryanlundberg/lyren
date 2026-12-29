@@ -10,6 +10,7 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(
+  fs.path,
   host.(success),
   io.(println),
   list.(cons, list, nil),
@@ -29,19 +30,25 @@ let files : array string 7 := [
   "src/util.o"
 ]
 
-let rule := (
+let {package} rule := (
   names : pattern.glob,
   keep  : bool
 )
 
 let main :=
   | () -> (
-    // A bare return at the end of the file belongs to the last pattern.
-    let lines  := text.replace "\r\n" "\n" rules;
-    let latest := text.split "\n" read nil (string.view lines);
+    let latest := parse rules;
     slice.each (show latest) files[0..len files];
     success
   )
+
+let {package} parse : str -> list rule / alloc, fail oom, diverge, log :=
+  | source when text.ends "\r" source -> (
+    // lines strips one return. Give a final bare return its own CRLF.
+    let ended := "${source}\r\n";
+    text.lines read nil (string.view ended)
+  )
+  | source -> text.lines read nil source
 
 let read : list rule -> str -> list rule / alloc, fail oom, diverge, log :=
   | done "" -> done
@@ -52,10 +59,10 @@ let read : list rule -> str -> list rule / alloc, fail oom, diverge, log :=
 
 let add : list rule -> bool -> str -> list rule / alloc, fail oom, diverge, log :=
   | done keep words -> (
-    let anywhere := match text.has "/" words with
-      | true  -> "${words}"
-      | false -> "**/${words}";
-    match pattern.for_path (string.view anywhere) with
+    let parsed := match text.has "/" words with
+      | true  -> pattern.for_path words
+      | false -> pattern.for_text words;
+    match parsed with
       | pattern.parsed found -> cons (rule (names := found, keep := keep), done)
       | pattern.wrong  why   -> (
         println (pattern.explain why.flaw);
@@ -64,10 +71,22 @@ let add : list rule -> bool -> str -> list rule / alloc, fail oom, diverge, log 
   )
 
 let show : ref (list rule) -> ref string -> () / diverge, log :=
-  | nil file -> println file
-  | (cons (first, rest)) file ->
-    match pattern.matches first.names (string.view file) with
-      | false -> show rest file
-      | true  -> match first.keep with
-        | true  -> println file
-        | false -> ()
+  | latest file -> match keep latest (string.view file) with
+    | true  -> println file
+    | false -> ()
+
+// A rule without a slash matches the final name, even if it is empty.
+// Borrow that name once instead of walking the folders for every rule.
+let {package} keep : ref (list rule) -> str -> bool / diverge :=
+  | latest file -> decide latest file (path.name file)
+
+let decide : ref (list rule) -> str -> str -> bool / diverge :=
+  | nil _ _ -> true
+  | (cons (first, rest)) file name -> (
+    let subject := match ref first.names with
+      | pattern.whole _ -> name
+      | pattern.path  _ -> file;
+    match pattern.matches first.names subject with
+      | true  -> first.keep
+      | false -> decide rest file name
+  )

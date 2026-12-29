@@ -149,6 +149,14 @@ bytes, leaving two. A broken escape such as `=Z0` prints `damaged`.
 `out/old copy.txt`. The rule `out/**` excludes the whole path. Splitting it
 at the space would print an extra `copy.txt` in the transcript.
 
+A rule with a slash matches the whole path. Without a slash, it matches
+only the last name. For `src/lib/keep.o`, the program borrows `keep.o` once
+and tries the rules in reverse order. The later `!keep.o` keeps the file
+before `*.o` can exclude it. This saves walking `src/lib/` again for every
+name rule. A final slash leaves an empty name. Try `out/**` against `out`
+and `out/` in the [paired cases](ignored_spec.lyr). Only the latter has a
+component after `out`.
+
 Append `!main.o\r` to the rules in both programs. The return belongs to
 the pattern, so `*.o` still excludes `main.o`. End the rule with `\r\n` or
 `\n` instead and `main.o` appears just after `main.c`.
