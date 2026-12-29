@@ -60,7 +60,11 @@ fixture the root [typed/root.lyr](typed/root.lyr), whose tasks cover every
 action. `lyr` must list, explain, dry-run and plan them as
 [typed/transcript.txt](typed/transcript.txt) says, a warm
 build must reuse the root's rows, and every rejected root must
-stop before `.work` exists. With [typed/members.lyr](typed/members.lyr)
+stop before `.work` exists. After a root edit, dialect lookup reuses the
+rows of the open workspace. An unknown name in the target leaves the old
+root key intact. The next successful build publishes the edited root.
+
+With [typed/members.lyr](typed/members.lyr)
 the members own tasks: `app#check` waits for `app#build`, `lyr run -r
 build` plans both members' builds in member order, and an invalid last
 step stops the plan before the first build. The root's `ci` waits for
