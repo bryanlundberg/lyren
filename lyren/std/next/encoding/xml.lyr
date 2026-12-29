@@ -19,7 +19,9 @@ let {pub} env.std.encoding.xml.syntax.(
 let env.std.(
   encoding.html, encoding.xml.prolog, text.normal,
   encoding.xml.syntax.(checked, expected, name_end, octet, part, position, skip, wrong),
-  encoding.xml.values, list,
+  encoding.xml.values,
+  encoding.xml.values.(add),
+  list,
   list.(cons, list, nil),
   text, text.rules.substrings,
   text.rules.byte_runs.(until_either),
@@ -48,14 +50,15 @@ let frame := (
 let {pub} parse : str -> node / alloc, fail oom, fail problem :=
   | source -> (
     let at := prolog.front source;
-    match step_at at source with
+    // The first piece outside an element is already an error.
+    match step_at 1 at source with
       | empty (it, next) -> (
         prolog.finish next source;
         it
       )
       | opens (name, attrs, next) -> (
         let root := frame (name := name, own := attrs, before := nil);
-        read (str.len source) next source "" nil (cons (root, nil))
+        read (str.len source) next source nil (cons (root, nil))
       )
       | _                         -> wrong at outside
   )
@@ -63,33 +66,36 @@ let {pub} parse : str -> node / alloc, fail oom, fail problem :=
 // Each step advances by at least one byte. Flush a text only at an
 // element boundary, even if comments or references split the run.
 let read :
-  u32 -> u32 -> str -> string -> list node -> list frame ->
+  u32 -> u32 -> str -> list node -> list frame ->
     node / alloc, fail oom, fail problem :=
-  | left at source words done stack when 0 < left -> (
-    match step_at at source with
-      | piece (more, next) -> read (left - 1) next source "${words}${more}" done stack
-      | empty (it, next)   -> (
-        let all := cons (it, flush words done);
-        read (left - 1) next source "" all stack
+  | left at source done stack when 0 < left -> (
+    match step_at (str.len source) at source with
+      | piece (words, next) -> (
+        let all := flush words done;
+        read (left - 1) next source all stack
+      )
+      | empty (it, next)    -> (
+        let all := cons (it, done);
+        read (left - 1) next source all stack
       )
       | opens (name, attrs, next) -> (
-        let parent := frame (name := name, own := attrs, before := flush words done);
-        read (left - 1) next source "" nil (cons (parent, stack))
+        let parent := frame (name := name, own := attrs, before := done);
+        read (left - 1) next source nil (cons (parent, stack))
       )
       | closes (end, next) -> match stack with
         | nil -> wrong at outside
         | cons ((name := name, own := attrs, before := before), rest) -> (
-          let it := element (name, attrs, list.reverse (flush words done));
+          let it := element (name, attrs, list.reverse done);
           closing it end at;
           match rest with
             | nil  -> (
               prolog.finish next source;
               it
             )
-            | more -> read (left - 1) next source "" (cons (it, before)) more
+            | more -> read (left - 1) next source (cons (it, before)) more
         )
   )
-  | _ _ source _ _ _ -> wrong (str.len source) no_end
+  | _ _ source _ _ -> wrong (str.len source) no_end
 
 let closing : ref node -> string -> u32 -> () / fail problem :=
   | (element (name, _, _)) end _ when string.view name = string.view end -> ()
@@ -99,33 +105,72 @@ let flush : string -> list node -> list node / alloc, fail oom :=
   | words done when string.view words = "" -> done
   | words done -> cons (data words, done)
 
-let step_at : u32 -> str -> step / alloc, fail oom, fail problem :=
-  | at source -> match octet at source with
-    | 38  -> piece (values.reference at source)
+let step_at : u32 -> u32 -> str -> step / alloc, fail oom, fail problem :=
+  | limit at source -> match octet at source with
     | 60  -> (
       match octet (at + 1) source with
-        | 33 -> special at source
+        | 33 -> content limit at source
         | 47 -> close_at (at + 2) source
-        | 63 -> piece ("", prolog.aside at source)
+        | 63 -> content limit at source
         | _  -> open_at (at + 1) source
     )
     | 256 -> wrong at no_end
+    | _   -> content limit at source
+
+// No element starts inside a text run. Finish its escapes and line
+// breaks in a single buffer before returning to the element stack.
+let content : u32 -> u32 -> str -> step / alloc, fail oom, fail problem :=
+  | limit at source -> (
+    let room := arena 4294967295;
+    let out  := mut (vec.empty_in room ());
+    let next := run limit at source out;
+    piece (normal.text_of out, next)
+  )
+
+let run :
+  u32 -> u32 -> str -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, fail problem, state r :=
+  | left at source out when 0 < left -> (
+    let next := fragment at source out;
+    match at < next with
+      | true  -> run (left - 1) next source out
+      | false -> at
+  )
+  | _ at _ _ -> at
+
+let fragment :
+  u32 -> str -> mut {r} (vec u8) -> u32 / alloc, fail oom, fail problem, state r :=
+  | at source out -> match octet at source with
+    | 38  -> values.append_reference at source out
+    | 60  -> (
+      match octet (at + 1) source with
+        | 33 -> special at source out
+        | 63 -> prolog.aside at source
+        | _  -> at
+    )
+    | 256 -> at
     | _   -> (
       let stop  := until_either 38 60 (str.bytes source) at;
       let words := part at stop source;
       match substrings.first (str.bytes "]]>") (str.bytes words) with
         | substrings.found n -> wrong (at + n) bad_text
-        | substrings.missing -> piece (values.with_lf words, stop)
+        | substrings.missing -> (
+          values.lines (str.len words) 0 words false out;
+          stop
+        )
     )
 
-let special : u32 -> str -> step / fail problem :=
-  | at source -> match prolog.aside at source with
-    | next when at < next -> piece ("", next)
+let special :
+  u32 -> str -> mut {r} (vec u8) -> u32 / alloc, fail oom, fail problem, state r :=
+  | at source out -> match prolog.aside at source with
+    | next when at < next -> next
     | _ -> match prolog.token "<![CDATA[" at source with
       | false -> wrong at bad_markup
       | true  -> (
-        let stop := position "]]>" (at + 9) source;
-        piece (values.with_lf (part (at + 9) stop source), stop + 3)
+        let stop  := position "]]>" (at + 9) source;
+        let words := part (at + 9) stop source;
+        values.lines (str.len words) 0 words false out;
+        stop + 3
       )
 
 let close_at : u32 -> str -> step / fail problem :=
@@ -203,11 +248,6 @@ let contents : ref (list node) -> mut {r} (vec u8) -> () / alloc, fail oom, stat
     contents all   out;
     contents later out
   )
-
-let add : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | words out -> match vec.append (str.bytes words) out with
-    | ok _  -> ()
-    | err _ -> fail (oom ())
 
 // An invalid tree has a reason but no input offset. Quote the characters
 // a reader would otherwise normalize, including CR in ordinary data.

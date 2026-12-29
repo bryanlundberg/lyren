@@ -61,3 +61,8 @@ mixed content, failure positions, a rejected child loan and the
 The prefix check visits every UTF-8 boundary before the end of the sample.
 The first result is zero when every prefix is incomplete. Each remaining
 pair counts bytes of descendant text and of the serialized element.
+
+The [long input](../../../tests/next/encoding/xml/runs.lyr) puts the same
+12,000 references between CRLF and CR in an attribute and in element
+content. Each run collects bytes until its delimiter. The reader copies
+the result once when it finishes that value or text node.

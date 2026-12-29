@@ -4,10 +4,11 @@ let env.core.(
   arith.(div),
   array.(vec),
   bool.(bool, false, true),
-  effect.(fail),
+  effect.(fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(u32),
+  num.(u8, u32),
+  result.(err, ok),
   option.(none, option, some),
   text.(str, string),
 )
@@ -52,45 +53,59 @@ let value_at : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
       | 61 -> (
         let start := skip (sign + 1) source;
         match octet start source with
-          | 34 -> quoted (str.len source) 34 (start + 1) source ""
-          | 39 -> quoted (str.len source) 39 (start + 1) source ""
+          | 34 -> quoted 34 (start + 1) source
+          | 39 -> quoted 39 (start + 1) source
           | _  -> expected start source bad_value
       )
       | _  -> expected sign source bad_value
   )
 
-let quoted :
-  u32 -> u32 -> u32 -> str -> string -> (string, u32) / alloc, fail oom, fail problem :=
-  | left quote at source made when 0 < left -> (
+let quoted : u32 -> u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
+  | quote at source -> (
+    let room := arena 4294967295;
+    let out  := mut (vec.empty_in room ());
+    let end  := read_value (str.len source) quote at source out;
+    (text_of out, end)
+  )
+
+let read_value :
+  u32 -> u32 -> u32 -> str -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, fail problem, state r :=
+  | left quote at source out when 0 < left -> (
     let stop  := until_any quote 38 60 (str.bytes source) at;
-    let plain := blanks (part at stop source);
+    let plain := part at stop source;
+    lines (str.len plain) 0 plain true out;
     match octet stop source with
       | 60  -> wrong stop bad_value
       | 256 -> wrong stop no_end
       | 38  -> (
-        let (word, next) := reference stop source;
-        quoted (left - 1) quote next source "${made}${plain}${word}"
+        let next := append_reference stop source out;
+        read_value (left - 1) quote next source out
       )
-      | _   -> ("${made}${plain}", stop + 1)
+      | _   -> stop + 1
   )
   | _ _ _ source _ -> wrong (str.len source) no_end
 
+// Release the temporary text before continuing the attribute loop.
+let {package} append_reference :
+  u32 -> str -> mut {r} (vec u8) -> u32 / alloc, fail oom, fail problem, state r :=
+  | at source out -> (
+    let (word, next) := reference at source;
+    add (string.view word) out;
+    next
+  )
+
 // One pass over a literal. The byte after a CR can only join that
 // line break if it is still in the same literal run.
-let blanks : str -> string :=
-  | source -> lines (str.len source) 0 source true ""
-
-let {package} with_lf : str -> string :=
-  | source -> lines (str.len source) 0 source false ""
-
-let lines : u32 -> u32 -> str -> bool -> string -> string :=
-  | left at source attr made when 0 < left -> (
+let {package} lines :
+  u32 -> u32 -> str -> bool -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left at source attr out when 0 < left -> (
     let stop := match attr with
       | true  -> until_any 9 10 13 (str.bytes source) at
       | false -> until 13 (str.bytes source) at;
-    let plain := part at stop source;
+    add (part at stop source) out;
     match octet stop source with
-      | 256 -> "${made}${plain}"
+      | 256 -> ()
       | c   -> (
         let next := match c with
           | 13 when octet (stop + 1) source = 10 -> stop + 2
@@ -98,17 +113,23 @@ let lines : u32 -> u32 -> str -> bool -> string -> string :=
         let space := match attr with
           | true  -> " "
           | false -> "\n";
-        lines (left - 1) next source attr "${made}${plain}${space}"
+        add space out;
+        lines (left - 1) next source attr out
       )
   )
-  | _ _ _ _ made -> made
+  | _ _ _ _ _ -> ()
+
+let {package} add : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | words out -> match vec.append (str.bytes words) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
 let {package} lookup : str -> ref (list (string, string)) -> option string :=
   | _ nil -> none
   | name (cons ((key, value), _)) when name = string.view key -> some "${value}"
   | name (cons (_, rest)) -> lookup name rest
 
-let {package} reference : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
+let reference : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
   | at source -> match octet (at + 1) source with
     | 35 -> (
       match octet (at + 2) source with
