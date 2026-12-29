@@ -18,19 +18,17 @@ let synth : bytes -> bytes -> u32 -> u32 -> u32 :=
         | true  -> (
           let base := loan_count e;
           let ty   := mark_type e node (ascend_by e frames (synth_node b e node how));
-          let _    := match true with
-            | _ when loan_count e = base      -> 0
-            | _ when lends_field b e node how -> 0
-            | _ when loan_free e ty           -> end_value e base held_by_value false
-            | _                               -> 0;
+          let keep := match true with
+            | _ when loan_count e = base -> true
+            | _ when how = use_shared    -> projects b (lent_node b e node)
+            | _                          -> false;
+          let _ := match true with
+            | _ when keep           -> 0
+            | _ when loan_free e ty -> end_value e base held_by_value false
+            | _                     -> 0;
           left_refinement e node how ty
         )
   )
-
-let lends_field : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e node how -> match how = use_shared with
-    | false -> false
-    | true  -> projects b (lent_node b e node)
 
 // Without an expected type a numeral has an open one, see numerals.lyr.
 let synth_node : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -51,20 +49,15 @@ let synth_node : bytes -> bytes -> u32 -> u32 -> u32 :=
       let _    := refuse_duty e duty (node_start b node);
       ty
     )
+    | _ when leading_path b node true   ->
+      reject_because e reason_projection 0 rule_ambiguous (node_start b node)
+    | 26 when leading_path b node false ->
+      unsupported e missing_expression (node_start b node)
     | 26 -> synth_select b e node how
     | 27 when node_detail b node = 33           -> computed_anew b e node
     | 27 when node_detail b node = 126          -> computed_anew b e node
     | 27 when node_detail b node = cleanup_slot -> synth_slot b e node
     | 27 when numeral_node b node               -> open_numeral b e node
-    // Signatures, arguments and pipe stages expand their paths before synthesis.
-    | 27 when node_detail b node = 46 -> (
-      let member := first_child b node;
-      let at     := node_start b node;
-      match node_kind b member with
-        | 1 when opposite (spells_part b member "await " 0) ->
-          reject_because e reason_projection 0 rule_ambiguous at
-        | _ -> unsupported e missing_expression at
-    )
     | 28 -> synth_scope b e node how 0
     | 29 -> array_value b e node
     | 30 when selects_range b node -> synth_range b e node how
@@ -388,11 +381,17 @@ let check_against : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     let _       := mark_type e node  target;
     let _       := mark_type e inner target;
     let kind    := type_kind e target;
+    let open_ty := match target with
+      | 0 -> true
+      | _ -> kind = type_meta;
     let bounded := match numeral_type e target with
       | true  -> counting_node b inner
       | false -> false;
     match node_kind b inner with
       | _ when opposite (has_room e (node_start b node)) -> false
+      | _ when leading_path b inner false -> match open_ty with
+        | true  -> 0 < synth b e inner how
+        | false -> 0 < unsupported e missing_expression (node_start b inner)
       | _ when names_hole b e inner    -> refuse_hole b e inner target
       | _ when kind = type_polymorphic -> check_polymorphic b e node target how
       | 1 when type_argument_name b e inner kind ->
