@@ -68,8 +68,8 @@ the observer. The run filter also uses these files in order.
     [addresses.lyr](addresses.lyr) has those that derive a pointer, and asks each access
     of a place that has a pointer or a loan whether it is valid, and
     [part_places.lyr](part_places.lyr) finds the fields and elements that they name.
-15. [operators.lyr](operators.lyr) runs the operators on integers and truth
-    values.
+15. [operators.lyr](operators.lyr) runs integer and truth operations. Integers
+    and float significands share [word arithmetic](words/arithmetic.lyr).
 16. [overflow.lyr](overflow.lyr) runs `checked.add`, `overflowing.add` and
     `saturating.add`, and the same forms of `sub` and `mul`.
 17. [bits.lyr](bits.lyr) and wide.lyr share [word shifts](words/bits.lyr).

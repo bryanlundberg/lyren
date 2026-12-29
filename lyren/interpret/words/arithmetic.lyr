@@ -1,0 +1,54 @@
+// Two's complement has the same low words for signed and unsigned
+// arithmetic. The caller cuts the result to the scalar's width.
+let env.core.(arith.(div, mod), num.(u32))
+
+// A sum wrapped past the end of a word is smaller than its first addend.
+// In a difference the same test compares the minuend with the subtrahend.
+let {pub} carried : u32 -> u32 -> u32 :=
+  | sum first -> match sum < first with
+    | true  -> 1
+    | false -> 0
+
+let {pub} carried_sum : u32 -> u32 -> (u32, u32) :=
+  | x y -> (
+    let sum := x + y;
+    (sum, carried sum x)
+  )
+
+// A product row adds a full word of carry, so both additions may wrap.
+let {pub} added_word : u32 -> u32 -> u32 -> (u32, u32) :=
+  | x y carry -> (
+    let (part, one) := carried_sum x y;
+    let (sum, two) := carried_sum part carry;
+    (sum, one + two)
+  )
+
+// Four products of halves fit separately. The three halves at bit 16
+// contribute at most two more units to the upper word.
+let {pub} wide_product : u32 -> u32 -> (u32, u32) :=
+  | x y -> (
+    let a      := mod x 65536;
+    let b      := mod y 65536;
+    let c      := div x 65536;
+    let d      := div y 65536;
+    let left   := c * b;
+    let right  := a * d;
+    let middle := div (a * b) 65536 + mod left 65536 + mod right 65536;
+    let carry  := div left 65536 + div right 65536 + div middle 65536;
+    (x * y, c * d + carry)
+  )
+
+let {pub} sum_pair : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | x high y upper -> (
+    let (sum, carry) := carried_sum x y;
+    (sum, high + upper + carry)
+  )
+
+let {pub} difference_pair : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | x high y upper -> (x - y, high - upper - carried x y)
+
+let {pub} product_pair : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | x high y upper -> (
+    let (low, carry) := wide_product x y;
+    (low, carry + high * y + x * upper)
+  )
