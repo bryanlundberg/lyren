@@ -8,9 +8,51 @@ let env.s0.mem.(bytes, get, put, size)
 // The half of .x/cli_tests.lyr that is about the library, but for the numbers.
 let library_checks : u32 -> u32 :=
   | driver -> (
-    let _ := check_library driver;
-    let _ := replay_library driver;
-    replay_encodings driver
+    let _      := check_library driver;
+    let path   := buffer driver;
+    let one    := start_transcripts path false;
+    let two    := start_transcripts path true;
+    let first  := finish_transcripts one;
+    let second := finish_transcripts two;
+    let _      := show_transcripts first;
+    show_transcripts second
+  )
+
+// The groups have separate working directories. A fork shares the seek
+// position of the record file. Keep the driver path as bytes until each
+// child has a fresh store, then leave off the buffer's trailing NUL.
+let start_transcripts : bytes -> bool -> (u32, u32, u32) :=
+  | path encodings -> (
+    let (pid, dst, err) := fork_child 0;
+    let _ := match pid with
+      | 0 -> (
+        let _      := redirect dst 1;
+        let _      := redirect err 2;
+        let _      := initialize_driver 0;
+        let driver := record_bytes path 0 (size path - 1);
+        let _      := match encodings with
+          | false -> replay_library   driver
+          | true  -> replay_encodings driver;
+        process_exit 0
+      )
+      | _ -> 0;
+    (pid, dst, err)
+  )
+
+// Reap both before reporting the first failure in transcript order.
+let finish_transcripts : (u32, u32, u32) -> (u32, u32, u32) :=
+  | child -> (
+    let code := end_child child;
+    (code, stream 1, stream 2)
+  )
+
+let show_transcripts : (u32, u32, u32) -> u32 :=
+  | (code, dst, err) -> (
+    let _ := out dst;
+    let _ := log err;
+    match code with
+      | 0 -> 0
+      | _ -> process_exit code
   )
 
 // The modules of the next dialect for files, texts and items. One function holds only

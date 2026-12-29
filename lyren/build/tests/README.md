@@ -434,9 +434,13 @@ It checks each module of the [library](../../std/next/README.md) by itself, sinc
 [has only what it names](../next.md#modules-and-files) of one.
 Up to four of these independent checks run at once in a directory. The driver
 waits for each group and reports the first failure in the listed order.
-Then it replays all transcripts, on Linux and on a
-[Mac](../../../tests/compiler/darwin/README.md#run-it). typed.lyr reads its
-transcript with the same functions.
+Then it replays the library transcripts on Linux and on a
+[Mac](../../../tests/compiler/darwin/README.md#run-it). The encodings,
+HTTP and guide examples run beside the other library transcripts. The
+groups use separate directories and record files. Each transcript keeps
+its command order. The parent waits for both groups and reports the first
+failure in the original order. typed.lyr reads its transcript with the
+same functions.
 
 The CLI driver compares [cleanup.lyr](../../../tests/next/exits/cleanup.lyr)
 with a [two-file model](../../../tests/next/exits/model.lyr). The caller can use
