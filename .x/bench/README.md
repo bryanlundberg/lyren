@@ -124,6 +124,9 @@ at most 58 bytes for the five measured fields, sample count and LF.
 Only a zero RSS becomes `NA`. Run
 `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_csv.lyr`
 to check field order, zero values, full-width numbers and short buffers.
+The same test covers Markdown conversion. Native fields have no quoting
+or embedded commas. The driver converts only the data rows of a copy,
+leaving the saved CSV and the bytes after its last row untouched.
 
 See reports/native.md for the table, native.csv for machine-readable
 results and the per-language JSON files for the individual measurements.
