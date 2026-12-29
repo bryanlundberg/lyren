@@ -131,7 +131,7 @@ instead of 1 for `16 16384 4`.
 
 Run the same requests on the [original](flat.txt) and
 [vectorized](vectors.txt) modules. The usual sequence in
-[through_passes](modules.lyr) leaves vectorization to a separate pass.
+[through_passes](requests.lyr) leaves vectorization to a separate pass.
 
 In `forty` the last pair has the same gap as an earlier pair,
 `(194 - 185) * x = (185 - 176) * x`. The table is already full.
