@@ -215,8 +215,8 @@ let text_end := (
 )
 
 // One or two quotes open an ordinary string or the empty one. A run of n
-// of three or more and a line break open a multiline string. Any other run
-// stays one error token instead of a guess at its contents.
+// of three or more and a line break open a multiline string, see lex_run.
+// Any other run stays one error token instead of a guess at its contents.
 let lex_quote : bytes -> u32 -> u32 -> text_spelling -> (u32, u32) :=
   | b i n text -> (
     let opening := lex_quotes_end b i;
@@ -224,7 +224,7 @@ let lex_quote : bytes -> u32 -> u32 -> text_spelling -> (u32, u32) :=
     match true with
       | _ when opening - i < 3 -> lex_text b (i + 1) n text to_quote
       | _ when first = opening -> (token_error, opening)
-      | _                      -> lex_block b first first n (opening - i) text
+      | _                      -> lex_run b i first n (opening - i) text
   )
 
 let lex_quotes_end : bytes -> u32 -> u32 :=
@@ -238,6 +238,70 @@ let lex_next_line : bytes -> u32 -> u32 :=
     | 10 -> i + 1
     | 13 when source_byte b (i + 1) = 10 -> i + 2
     | _                                  -> i
+
+// A run before a line break opens a multiline string unless it closes the text of a
+// run of as many quotes that opened none, as the second run of """a""" does. Then it
+// is an error token too, and the lines below it stay code. The run before it is an
+// error already, so no valid source reads otherwise.
+let lex_run : bytes -> u32 -> u32 -> u32 -> u32 -> text_spelling -> (u32, u32) :=
+  | b i first n width text -> match lex_closes_text b i width with
+    | true  -> (token_error, i + width)
+    | false -> lex_block b first first n width text
+
+// Runs that opened none pair up from the start of their line, so a run closes one
+// after an odd number of them. It has to start a token, as register 36 says, so a run
+// in the hole of a well-formed literal never pairs with one outside it.
+let lex_closes_text : bytes -> u32 -> u32 -> bool :=
+  | b i width -> match load_word b 36 with
+    | start when start = i -> (
+      let line := lex_line_start b i;
+      let runs := lex_refused_runs b (token_count b) line i width 0;
+      runs % 2 = 1
+    )
+    | _                    -> false
+
+// The start of the line around i.
+let lex_line_start : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ when source_byte b (i - 1) = 10 -> i
+    | _                                 -> lex_line_start b (i - 1)
+
+// How many of the tokens below token k that start from line on and before i are runs
+// of width quotes that opened none, plus count. The walk ends at the first token out
+// of that span, so a line costs its own tokens once, and the tokens of a hole that the
+// parser lexes behind the table stop at the end token of the source.
+let lex_refused_runs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k line i width count -> match k with
+    | 0 -> count
+    | _ -> (
+      let token := k - 1;
+      let start := token_start b token;
+      let runs  := match lex_refused_run b token width with
+        | true  -> count + 1
+        | false -> count;
+      match true with
+        | _ when start < line -> count
+        | _ when start < i    -> lex_refused_runs b token line i width runs
+        | _                   -> count
+    )
+
+// Whether token k is an error token of width quotes alone, or of raw and them, as
+// a run that opened none is.
+let lex_refused_run : bytes -> u32 -> u32 -> bool :=
+  | b k width -> (
+    let run := lex_run_start b (token_start b k);
+    match token_kind b k with
+      | 4 when token_end b k - run = width -> lex_quotes_end b run = run + width
+      | _                                  -> false
+  )
+
+// Where the quotes of a token from start begin, past raw and the spaces and tabs
+// after it.
+let lex_run_start : bytes -> u32 -> u32 :=
+  | b start -> match load_word b (syntax_source_base + start) % 16777216 with
+    | word when word = word_raw -> lex_indent_end b (start + 3)
+    | _                         -> start
 
 // Read string text from i, or say where it failed. A hole reads the same
 // for both ends, so a string in it may carry a line on.

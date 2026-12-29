@@ -6,7 +6,7 @@ One program of the [syntax tests](README.md) checks the token table of
 ## Cases
 
 [tokens.lyr](tokens.lyr) lists the token table, each kind with its byte
-span, for 90 sources written from the
+span, for 144 sources written from the
 [source profile](../../../lyren/.x/spec/03-syntax.md). Malformed UTF-8
 gives one error token per byte: a lone `ff` between two names, as in
 `syntax_invalid` of [the source profile](README.md#scenarios-of-the-source-profile),
@@ -33,7 +33,14 @@ the closing line has spaces makes the literal one error token. An
 unclosed literal is one error token up to the end of input, including a
 declaration after it, and a run of three on one line is one error token.
 A blank behind the opening run is no line break, so in `open_blank` that
-run and the one that would close it stay an error token each.
+run and the one that would close it stay an error token each. The run that
+closes such a run before a line break opens nothing either: in `inline_line`,
+`inline_crlf` and `inline_raw` the next line keeps its tokens, where the lexer
+that opened every run before a line break made it part of one error token up to
+the end of input. Runs pair by width and from the start of their line, so in
+`inline_widths` a run of three after one of four still opens a string, and in
+`inline_pair` the run after a pair does. A run in a hole pairs with none outside
+it, so `inline_hole` keeps its string token.
 A quote inside a line is text, so in a line `x"""""` the run after the
 first quote closes nothing. A lexer that ended the line at that quote,
 as an ordinary string ends, read the run as a closing line and failed.
@@ -227,6 +234,6 @@ other byte fails. The runner compares the summary lines of the halves
 with [tokens.out](tokens.out):
 
 ```text
-tokens: 138 cases, 1 edit, 2000 random
+tokens: 144 cases, 1 edit, 2000 random
 tokens: 8000 holes and 15000 lines in one literal, 10000 unclosed
 ```

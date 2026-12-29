@@ -148,18 +148,18 @@ the rest of its line, closing brace included, and a line break or the end of inp
 before the hole closes makes the whole literal one error token, as in `"${a"`. Each
 nested hole takes one level of the nesting limit. `\$` keeps `${` as text.
 
-A run of three or more quotes followed by a line break opens a multiline
-string. It ends on the first line that holds optional spaces and tabs,
-exactly as many quotes and then a space, a tab, a line break, the end of
-input or one of `) ] } , ;`. Shorter and longer runs inside are text, so
-`""""` can enclose `a"""b`. Every nonblank line in between, one with more
-than spaces, tabs and carriage returns, must start with the closing
-line's indentation, byte for byte, or the whole literal is one error
-token. Without a closing line the rest of the input is one
-error token. Reading the lines after an unclosed run as code would let
-every later run scan to the end again, and 10,000 lines of `a """` then
-ran out of native fuel. A run of three or more on one line, as in
-`"""x"""`, stays one error token.
+A run of three or more quotes followed by a line break opens a multiline string. It ends
+on the first line that holds optional spaces and tabs, exactly as many quotes and then a
+space, a tab, a line break, the end of input or one of `) ] } , ;`. Shorter and longer
+runs inside are text, so `""""` can enclose `a"""b`. Every nonblank line in between, one
+with more than spaces, tabs and carriage returns, must start with the closing line's
+indentation, byte for byte, or the whole literal is one error token. Without a closing
+line the rest of the input is one error token. Reading the lines after an unclosed run
+as code would let every later run scan to the end again, and 10,000 lines of `a """`
+then ran out of native fuel. A run of three or more on one line, as in `"""x"""`, stays
+one error token, and so does a run before a line break that closes such a run on its
+line, as in `let c := """abc"""`, so the declaration below keeps its tree. Runs pair by
+width from the start of their line, and a run in a hole pairs with none outside it.
 
 A hole in a multiline string reads as in an ordinary one and must close on its line, so a
 multiline string embedded in the hole closes itself before the hole does, not the string
