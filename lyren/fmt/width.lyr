@@ -4,7 +4,7 @@
 // the tree offers a break: lyren/fmt/width.md gives the rules.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, put)
+let env.s0.mem.(bytes, get, put)
 
 // The columns that a line may have, 88 unless main reads another number. The alignment
 // pass runs later and never makes a line pass that limit, so lines are measured without
@@ -40,26 +40,68 @@ let fmt_column_after : bytes -> u32 -> u32 -> u32 :=
   | b i column -> (
     let start := token_start b i;
     let end   := token_end   b i;
+    let len   := end - start;
     match true with
-      | _ when end - start = 1      -> column + 1
+      | _ when len = 0 -> column
+      | _ when len = 1 -> column + 1
+      | _              -> fmt_long_column b i start end len column
+  )
+
+let fmt_long_column : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i start end len column -> (
+    let kind := token_kind b i;
+    match true with
+      | _ when kind = token_name   -> (
+        let s := syntax_source_base;
+        fmt_measure_ascii b (s + start) (s + end) column
+      )
+      | _ when kind = token_number -> column + len
+      | _ when kind - 5 < 5 -> column + len
+      | _ when kind = token_arrow -> match len with
+        | 2 -> column + 2
+        | _ -> column + 1
+      | _ when kind - 12 < 3 -> column + len
+      | _ when kind - 20 < 4 -> column + len
+      | _ when kind = token_string  -> (
+        let s := syntax_source_base;
+        fmt_string_column b start end (s + start) (s + end) column
+      )
       | _ when 0 < token_symbol b i -> column + 1
-      | _ -> (
-        // Only a string holds a line feed, so no other token is searched for one.
-        let resume := match token_kind b i = token_string with
-          | true  -> fmt_resume b start end start
-          | false -> start;
-        match resume = start with
-          | true  -> fmt_measure b start end column
-          | false -> (
-            let quotes  := lex_indent_end b resume;
-            let opening := lex_text_end b start end;
-            let limit   := fmt_columns b;
-            match true with
-              | _ when limit < fmt_measure b start opening column -> limit + 1
-              | _ when lex_quotes_end b quotes = end ->
-                fmt_measure b quotes end (load_word b fmt_indent + 2)
-              | _                                    -> fmt_measure b resume end 0
-          )
+      | _                           -> fmt_measure b start end column
+  )
+
+let fmt_measure_ascii : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end column -> match i < end with
+    | false -> column
+    | true  -> match get (b, i) < 128 with
+      | true  -> fmt_measure_ascii b (i + 1) end (column + 1)
+      | false -> table.measure b i end column
+
+let fmt_string_column : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start end i stop column -> match i < stop with
+    | false -> column + (end - start)
+    | true  -> (
+      let x := get (b, i);
+      match true with
+        | _ when x = 10  -> fmt_string_slow b start end column
+        | _ when x < 128 -> fmt_string_column b start end (i + 1) stop column
+        | _              -> fmt_string_slow b start end column
+    )
+
+let fmt_string_slow : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start end column -> (
+    let resume := fmt_resume b start end start;
+    match resume = start with
+      | true  -> fmt_measure b start end column
+      | false -> (
+        let quotes  := lex_indent_end b resume;
+        let opening := lex_text_end b start end;
+        let limit   := fmt_columns b;
+        match true with
+          | _ when limit < fmt_measure b start opening column -> limit + 1
+          | _ when lex_quotes_end b quotes = end ->
+            fmt_measure b quotes end (load_word b fmt_indent + 2)
+          | _                                    -> fmt_measure b resume end 0
       )
   )
 
@@ -275,14 +317,14 @@ let fmt_drop_body : bytes -> u32 -> u32 -> u32 -> u32 :=
 let fmt_clause : bytes -> u32 -> u32 -> u32 :=
   | b clause body -> (
     let arrow := first_token b body - 1;
-    // The token after the last of the body.
-    let after := token_at b (node_end b body) 0 (token_count b);
     match true with
       | _ when 63 < token_indent b (first_token b clause) -> 0
       | _ when opposite (fmt_too_wide b arrow)            -> 0
       | _ -> (
-        let _ := fmt_header b clause body arrow after;
-        let _ := fmt_long_slots b clause body after;
+        // The token after the last of the body.
+        let after := token_at b (node_end b body) 0 (token_count b);
+        let _     := fmt_header b clause body arrow after;
+        let _     := fmt_long_slots b clause body after;
         fmt_drop_body b body arrow after
       )
   )
@@ -317,23 +359,36 @@ let fmt_lines : bytes -> u32 -> u32 -> u32 :=
 let fmt_group : bytes -> u32 -> u32 :=
   | b node -> (
     let content := first_child b node;
-    let close   := token_at b (node_end b node - 1) 0 (token_count b);
-    let open    := first_token b node;
     let _       := match true with
       | _ when content = 0             -> 0
       | _ when fmt_number_group b node -> 0
-      | _ when hidden b open           -> 0
-      | _ when starts_line (token_layout b close) -> 0
-      | _ when fmt_too_wide b open                -> fmt_open b node
-      | _                                         -> 0;
+      | _                              -> fmt_group_break b node;
     fmt_wrap b content
   )
 
-let fmt_open : bytes -> u32 -> u32 :=
+let fmt_group_break : bytes -> u32 -> u32 :=
   | b node -> (
+    let open := first_token b node;
+    match hidden b open with
+      | true  -> 0
+      | false -> (
+        let close := token_at b (node_end b node - 1) 0 (token_count b);
+        match true with
+          | _ when starts_line (token_layout b close) -> 0
+          | _ when fmt_too_wide b open                -> fmt_open_at b node open close
+          | _                                         -> 0
+      )
+  )
+
+let fmt_open : bytes -> u32 -> u32 :=
+  | b node ->
+    fmt_open_at b node (first_token b node)
+      (token_at b (node_end b node - 1) 0 (token_count b))
+
+let fmt_open_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node open close -> (
     let content := first_child b node;
-    let close   := token_at b (node_end b node - 1) 0 (token_count b);
-    let level   := fmt_level b (fmt_line_start b (first_token b node));
+    let level   := fmt_level b (fmt_line_start b open);
     let listed  := match node_kind b content = tree_tuple with
       | true  -> first_child b content
       | false -> content;
@@ -481,11 +536,11 @@ let fmt_signature : bytes -> u32 -> u32 -> u32 :=
     let kind  := first_child b node;
     let first := first_token b kind;
     let start := first_token b value;
-    let short := token_at b (node_end b value) 0 (token_count b) = start + 1;
-    let last  := match true with
-      | _ when fmt_starts b start -> start - 1
-      | _ when short              -> start
-      | _                         -> start - 1;
+    let last  := match fmt_starts b start with
+      | true  -> start - 1
+      | false -> match token_at b (node_end b value) 0 (token_count b) = start + 1 with
+        | true  -> start
+        | false -> start - 1;
     match fmt_passes b first last with
       | false -> 0
       | true  -> (
@@ -501,16 +556,16 @@ let fmt_signature : bytes -> u32 -> u32 -> u32 :=
 // inside a value that stays move in with the last line of its type.
 let fmt_value : bytes -> u32 -> u32 :=
   | b value -> (
-    let start  := first_token b value;
-    let after  := token_at b (node_end b value) 0 (token_count b);
-    let sign   := start - 1;
-    let shared := match true with
-      | _ when fmt_function b value -> after - 1
-      | _                           -> fmt_shared_part b value start after;
+    let start := first_token b value;
+    let sign  := start - 1;
     match true with
       | _ when fmt_starts b start -> 0
       | _ when opposite (token_kind b sign = token_define) -> 0
       | _ -> (
+        let after  := token_at b (node_end b value) 0 (token_count b);
+        let shared := match true with
+          | _ when fmt_function b value -> after - 1
+          | _                           -> fmt_shared_part b value start after;
         let line := fmt_line_start b sign;
         match fmt_passes b line shared with
           | false -> fmt_shift_by b (start + 1) after (fmt_level b line)
