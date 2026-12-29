@@ -106,7 +106,7 @@ let is_layout : u32 -> bool :=
 // No value in this line can have a reference.
 let declared_to : bytes -> [(bytes, bytes)] -> u32 -> u32 -> past :=
   | text own at next -> match true with
-    | _ when is_cut "?>" text next     -> stands (size text, no_end)
+    | _ when characters.is_cut_part "?>" text next -> stands (size text, no_end)
     | _ when find.is_at "?>" text next -> match find.next "&" text at with
       | find.missing     -> declared text own at (next + 2)
       | find.found place -> match place < next with
@@ -185,9 +185,9 @@ let read_prolog : bytes -> u32 -> kind -> reading :=
 
 let past_front : bytes -> u32 -> kind -> past :=
   | text at before -> match true with
-    | _ when find.is_at "<!DOCTYPE" text at -> past_kind text at before
-    | _ when is_cut "<!DOCTYPE" text at     -> stands (size text, no_end)
-    | _                                     -> past_aside text at
+    | _ when find.is_at "<!DOCTYPE" text at             -> past_kind text at before
+    | _ when characters.is_cut_part "<!DOCTYPE" text at -> stands (size text, no_end)
+    | _                                                 -> past_aside text at
 
 let kind_after : bytes -> u32 -> kind -> kind :=
   | text at before -> match find.is_at "<!DOCTYPE" text at with
@@ -197,18 +197,10 @@ let kind_after : bytes -> u32 -> kind -> kind :=
 // A comment or an instruction for a program, if one stands here.
 let past_aside : bytes -> u32 -> past :=
   | text at -> match true with
-    | _ when find.is_at "<!--" text at -> past_comment     text (at + 4)
-    | _ when find.is_at "<?" text at   -> past_instruction text (at + 2)
-    | _ when is_cut "<!--" text at     -> stands (size text, no_end)
-    | _                                -> passes at
-
-// Whether the document ends in the middle of something that starts here.
-let is_cut : bytes -> bytes -> u32 -> bool :=
-  | part text at -> match size text - at with
-    | 0 -> false
-    | _ -> match size text - at < size part with
-      | true  -> find.is_at (copy.drop at text) part 0
-      | false -> false
+    | _ when find.is_at "<!--" text at             -> past_comment     text (at + 4)
+    | _ when find.is_at "<?" text at               -> past_instruction text (at + 2)
+    | _ when characters.is_cut_part "<!--" text at -> stands (size text, no_end)
+    | _                                            -> passes at
 
 // No comment has two hyphens inside.
 let past_comment : bytes -> u32 -> past :=
@@ -228,7 +220,8 @@ let past_instruction : bytes -> u32 -> past :=
       | false -> match stop with
         | _ when stop = at                 -> placed text at bad_name |> stands
         | _ when find.is_at "?>" text stop -> passes (stop + 2)
-        | _ when scan.past_layout text stop = stop ->
+        | _ when characters.is_cut_part "?>" text stop -> stands (size text, no_end)
+        | _ when scan.past_layout text stop = stop     ->
           placed text stop bad_markup |> stands
         | _ -> match find.next "?>" text stop with
           | find.missing     -> stands (size text, no_end)
@@ -246,19 +239,30 @@ let past_kind : bytes -> u32 -> kind -> past :=
         | _ when stop = start   -> placed text start bad_name   |> stands
         | _ -> match past_file text stop with
           | stands (place, why) -> stands (place, why)
-          | passes after        -> past_kind_end text (scan.past_layout text after)
+          | passes after        -> past_kind_end text (scan.past_layout text after) true
 
-let past_kind_end : bytes -> u32 -> past :=
-  | text at -> match byte_at text at with
-    | 62 -> passes (at + 1)
-    | 91 -> stands (at, has_declarations)
-    | _  -> placed text at bad_markup |> stands
+let past_kind_end : bytes -> u32 -> bool -> past :=
+  | text at open -> match byte_at text at with
+    | 62           -> passes (at + 1)
+    | 91 when open -> past_subset text (at + 1)
+    | _            -> placed text at bad_markup |> stands
 
-// What the public name of such a file can have.
-let public_characters := copy.concat [
-  " \r\nabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
-  "0123456789-'()+,./:=?;!*#@$_%",
-]
+let past_subset : bytes -> u32 -> past :=
+  | text at ->
+    let next := scan.past_layout text at
+    match past_aside text next with
+      | stands (place, why) -> stands (place, why)
+      | passes after -> match true with
+        | _ when next < after -> past_subset text after
+        | _ when byte_at text next = 93 ->
+          past_kind_end text (scan.past_layout text (next + 1)) false
+        | _                             -> subset_end text next
+
+let subset_end : bytes -> u32 -> past :=
+  | text next -> match characters.declaration_at text next with
+    | characters.declares   -> stands (next, has_declarations)
+    | characters.cut_off    -> stands (size text, no_end)
+    | characters.other_mark -> placed text next bad_markup |> stands
 
 let past_file : bytes -> u32 -> past :=
   | text at ->
@@ -270,13 +274,13 @@ let past_file : bytes -> u32 -> past :=
         | stands (place, why) -> stands (place, why)
         | passes after ->
           let first := scan.past_layout text (next + 6) + 1
-          let bad   := scan.past_in public_characters text first
+          let bad   := scan.past_in characters.public_characters text first
           match bad < after - 1 with
             | true  -> stands (bad, bad_markup)
             | false -> past_quoted text after
-      | _ when is_cut "SYSTEM" text next     -> stands (size text, no_end)
-      | _ when is_cut "PUBLIC" text next     -> stands (size text, no_end)
-      | _                                    -> passes next
+      | _ when characters.is_cut_part "SYSTEM" text next -> stands (size text, no_end)
+      | _ when characters.is_cut_part "PUBLIC" text next -> stands (size text, no_end)
+      | _                                                -> passes next
 
 // Blanks and a text in quotes.
 let past_quoted : bytes -> u32 -> past :=
@@ -408,7 +412,7 @@ let special_at : bytes -> u32 -> step :=
         piece (words, place + 3)
     | false -> match find.is_at "<!--" text at with
       | true  -> aside_at text at
-      | false -> match is_cut "<![CDATA[" text at with
+      | false -> match characters.is_cut_part "<![CDATA[" text at with
         | true  -> misfit (size text, no_end)
         | false -> misfit (at, bad_markup)
 

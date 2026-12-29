@@ -186,3 +186,59 @@ let {pub} is_version : bytes -> bool :=
       | 2 -> false
       | _ -> scan.past_digits said 2 = size said
     | false -> false
+
+// What the public name of an external DTD can have, 2.3.
+let {pub} public_characters := copy.concat [
+  " \r\nabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  "0123456789-'()+,./:=?;!*#@$_%",
+]
+
+// What starts an entry of an internal subset that is neither a comment nor an
+// instruction: a declaration or parameter entity reference, a prefix cut off by the
+// end of the text, or something else.
+let {pub} subset_mark := (
+  | declares
+  | cut_off
+  | other_mark
+)
+
+let {pub} declaration_at : bytes -> u32 -> subset_mark :=
+  | text at -> match at < size text with
+    | false -> cut_off
+    | true  -> match get (text, at) with
+      | 37 -> parameter_at text (at + 1)
+      | _  -> keyword_at ["<!ELEMENT", "<!ATTLIST", "<!ENTITY", "<!NOTATION"] text at
+
+let parameter_at : bytes -> u32 -> subset_mark :=
+  | text at ->
+    let stop := past_name text at
+    match true with
+      | _ when at = size text        -> cut_off
+      | _ when stop = at             -> other_mark
+      | _ when stop = size text      -> cut_off
+      | _ when get (text, stop) = 59 -> declares
+      | _                            -> other_mark
+
+let keyword_at : [bytes] -> bytes -> u32 -> subset_mark :=
+  | words text at -> match words with
+    | [] -> other_mark
+    | [word, ..rest] -> match find.is_at word text at with
+      | true  -> keyword_after text (at + size word)
+      | false -> match is_cut_part word text at with
+        | true  -> cut_off
+        | false -> keyword_at rest text at
+
+let keyword_after : bytes -> u32 -> subset_mark :=
+  | text after -> match after < size text with
+    | false -> cut_off
+    | true  -> match ascii.layout (get (text, after)) with
+      | true  -> declares
+      | false -> other_mark
+
+// Whether the document ends in the middle of a fixed part that starts here.
+let {pub} is_cut_part : bytes -> bytes -> u32 -> bool :=
+  | part text at -> match at < size text with
+    | false -> false
+    | true  -> match size text - at < size part with
+      | true  -> find.is_at (copy.drop at text) part 0
+      | false -> false
