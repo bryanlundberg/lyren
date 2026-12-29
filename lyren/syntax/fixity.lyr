@@ -48,12 +48,11 @@ let fx_follow : bytes -> unit_grammar :=
     let _    := forget_steps b;
     let _    := store_word b fx_count  13;
     let _    := store_word b fx_budget 1000000;
-    let _    := fx_clear b 0;
     let _    := fx_collect b 0 0;
     let _    := fx_validate b 0 0 (fx_section b 0);
     let last := load_word b fx_count;
-    let _    := fx_bounds b 13 last;
-    let _    := fx_close b last 1 1 1;
+    let _    := fx_clear b (fixity_cell last 0);
+    let _    := fx_bounds b 2  last;
     let _    := fx_finish b 13 last;
     let _    := fx_install b 0;
     let _    := fx_imports b 0 (fx_section b 0);
@@ -98,12 +97,13 @@ let fx_hole : bytes -> u32 -> bool :=
     | _ when token_end b i = token_start b i + 1 -> source_byte b (token_start b i) = 95
     | _                                          -> false
 
+// The active rows end at a word boundary. Clear them on every reread.
 let fx_clear : bytes -> u32 -> u32 :=
   | b i -> match i with
-    | 4096 -> 0
-    | _    -> (
-      let _ := put (b, syntax_table_base + i, 0);
-      fx_clear b (i + 1)
+    | _ when i = syntax_table_base -> 0
+    | _ -> (
+      let _ := store_word b (i - 4) 0;
+      fx_clear b (i - 4)
     )
 
 // A descriptor has literal fields and ends at the next declaration. It cannot consume a
@@ -463,10 +463,15 @@ let fx_shadowed : bytes -> u32 -> u32 -> bool :=
       | 11 -> true
       | g  -> opposite (head = load_word b (fx_group g))
 
+// Install the built-in chain, then user edges. Close only a complete graph.
 let fx_bounds : bytes -> u32 -> u32 -> u32 :=
   | b g last -> match true with
     | _ when 0 < repairs b -> 0
-    | _ when g = last      -> fx_builtins b 2
+    | _ when g = last      -> fx_close b last 1 1
+    | _ when g < 13 -> (
+      let _ := put (b, fixity_cell g (g - 1), 1);
+      fx_bounds b (g + 1) last
+    )
     | _ -> (
       let i     := load_word b (fx_group g);
       let path  := load_word b (fx_group g + 8);
@@ -482,27 +487,27 @@ let fx_bounds : bytes -> u32 -> u32 -> u32 :=
         )
     )
 
-let fx_builtins : bytes -> u32 -> u32 :=
-  | b g -> match g with
-    | 13 -> 0
-    | _  -> (
-      let _ := put (b, fixity_cell g (g - 1), 1);
-      fx_builtins b (g + 1)
+// If i reaches k, copy the edges from k into row i. Test once per row.
+// The diagonal detects cycles before it holds associativity.
+let fx_close : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n k i -> match true with
+    | _ when k = n -> 0
+    | _ when i = n -> fx_close b n (k + 1) 1
+    | _ -> (
+      let _ := match get (b, fixity_cell i k) with
+        | 0 -> 0
+        | _ -> fx_row b (fixity_cell i 0) (fixity_cell k 0) (n - 1);
+      fx_close b n k (i + 1)
     )
 
-// Close the finite graph. The diagonal must be empty before it can
-// hold the associativity of each user group.
-let fx_close : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n k i j -> match true with
-    | _ when k = n -> 0
-    | _ when i = n -> fx_close b n (k + 1) 1 1
-    | _ when j = n -> fx_close b n k (i + 1) 1
-    | _ when get (b, fixity_cell i k) = 0 -> fx_close b n k (i + 1) 1
+let fx_row : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b to from j -> match j with
+    | 0 -> 0
     | _ -> (
-      let _ := match get (b, fixity_cell k j) with
+      let _ := match get (b, from + j) with
         | 0 -> 0
-        | _ -> put (b, fixity_cell i j, 1);
-      fx_close b n k i (j + 1)
+        | _ -> put (b, to + j, 1);
+      fx_row b to from (j - 1)
     )
 
 let fx_finish : bytes -> u32 -> u32 -> u32 :=
