@@ -101,7 +101,9 @@ An unreadable path stops the batch before any later file is read.
 `groups DIR/` reads `pins` and checks the pinned fixtures in order.
 Spaces and line breaks separate names. An empty list or one longer
 than 65536 bytes fails. The program waits for each child before starting
-the next one because the filters share image files. The driver checks
+the next one because the filters share image files.
+[`controls --pins DIR/`](listings.md#pin-collection) stages the result in
+`DIR/defaults-pins.out` and verifies it against `pins.txt`. The driver checks
 the status, stderr and both listings. A pin list containing only
 separators produces no lines and fails the comparison with `pins.txt`.
 
@@ -519,6 +521,8 @@ cmp "$dir/input" "$dir/defaults-input"
 cmp tests/compiler/defaults/rows.txt "$dir/listing"
 "$w/groups" "$dir/" > "$dir/pins"
 cmp tests/compiler/defaults/pins.txt "$dir/pins"
+"$w/controls" --pins "$dir/"
+cmp "$dir/pins" "$dir/defaults-pins.out"
 printf 'a\000b' > "$dir/binary"
 : > "$dir/empty"
 "$w/request" --copy "$dir/binary" "$dir/empty" "$dir/binary" > "$dir/joined"

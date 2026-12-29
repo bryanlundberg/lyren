@@ -46,3 +46,43 @@ for pair in full:a a:full a:b a:missing; do
   esac | cmp - "$probe/err"
 done
 ```
+
+## Pin collection
+
+After the native row check, the driver runs `controls --pins DIR/`.
+The controls run `groups DIR/` into `DIR/defaults-pins.out`. They wait
+for a zero status before feeding that file to `request --verify` with
+`tests/compiler/defaults/pins.txt` as the reference. The file stays
+available for the independent native check. The controls do not print
+the pin listing. The standalone group still writes it to stdout.
+
+With the same `w`, check that even a complete listing cannot mask a
+failed group. Then append one byte and let the group succeed.
+
+```bash
+set -eo pipefail
+trial=$(mktemp -d "$w/pins.XXXXXXXX")
+ln -s "$(cd "$w" && pwd)/request" "$trial/defaults-prefix"
+cat > "$trial/defaults-groups" <<'GROUP'
+#!/bin/bash
+cat tests/compiler/defaults/pins.txt
+if test -f "$1/extra"; then
+  printf '\0'
+else
+  exit 47
+fi
+GROUP
+chmod 700 "$trial/defaults-groups"
+status=0
+"$w/controls" --pins "$trial/" > "$trial/out" 2> "$trial/err" || status=$?
+test "$status" = 47
+test ! -s "$trial/out"
+test ! -s "$trial/err"
+cmp tests/compiler/defaults/pins.txt "$trial/defaults-pins.out"
+touch "$trial/extra"
+status=0
+"$w/controls" --pins "$trial/" > "$trial/out" 2> "$trial/err" || status=$?
+test "$status" = 1
+test ! -s "$trial/out"
+echo "listing differs from tests/compiler/defaults/pins.txt" | cmp - "$trial/err"
+```
