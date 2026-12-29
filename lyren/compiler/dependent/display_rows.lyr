@@ -189,18 +189,16 @@ let pair_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
 // Only closed levels with the same offset. Leave maxima and variables
 // to conversion, which already ran before the failure.
 let leading_type : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b i x y -> match tag_of b x with
-    | _ when 1 < i -> false
-    | 3 when tag_of b y = 3 -> (
-      let u := first b x;
-      let v := first b y;
-      match tag_of b u with
-        | 15 when tag_of b v = 15 -> match first b u + first b v with
-          | 0 -> second b u = second b v
-          | _ -> false
-        | _                       -> false
-    )
-    | _                     -> false
+  | b i x y -> match i with
+    | 1 when closed_type b x -> match closed_type b y with
+      | true  -> second b (first b x) = second b (first b y)
+      | false -> false
+    | _                      -> false
+
+let closed_type : bytes -> u32 -> bool :=
+  | b t -> match tag_of b t with
+    | 3 when tag_of b (first b t) = 15 -> first b (first b t) = 0
+    | _                                -> false
 
 let different_types : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
   | b x y i -> match true with
@@ -230,63 +228,54 @@ let distinct_names : bytes -> u32 -> u32 -> bool :=
         | true  -> false
         | false -> true
 
+// An absent spelling also has length zero.
 let named : bytes -> u32 -> bool :=
   | b x -> match tag_of b x with
-    | 1 when 0 < third b x -> first b (third b x) - 1 < 96
-    | _                    -> false
+    | 1 -> first b (third b x) - 1 < 96
+    | _ -> false
 
-// The witness repeats the left path. Only inspect the two saved bodies
-// when neither has a restricted face. No conversion runs after rejection.
+// The witness repeats the left path. Use only the two saved bodies.
 let {super} explain_paths : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b pool goal actual budget -> (
-    let x := second b goal;
-    let y := third b goal;
-    match tag_of b actual with
-      | 36 when first b goal = first b actual -> match true with
-        | _ when x = y -> 0
-        | _ when 0 < second b actual - x     -> 0
-        | _ when 0 < third b actual - x      -> 0
-        | _ when 0 < second b x + second b y -> 0
-        | _ -> match tag_of b x with
-          | 64 when tag_of b y = 64 ->
-            points b pool (first b x) (first b y) (third b x) (third b y) budget
-          | _                       -> 0
-      | _                                     -> 0
-  )
-
-// Follow only one branch at each application. Skip the function when
-// it is physically shared. Stop at the first unknown shape or name.
-let points : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b pool i j x y fuel -> match tag_of b x with
-      | _ when fuel = 0 -> 0
-      | 10 when tag_of b y = 10 -> match first b x = first b y with
-        | true  -> points b pool i j (second b x) (second b y) (fuel - 1)
-        | false -> points b pool i j (first  b x) (first  b y) (fuel - 1)
-      | 65 when tag_of b y = 65 -> (
-        let a := direction b i (third b x);
-        let c := direction b j (third b y);
-        match true with
-          | _ when a = 0 -> 0
-          | _ when c = 0 -> 0
-          | _ when distinct_names b (first b x) (first b y) -> show_points b pool x y
-          | _ when a = c -> 0
-          | _ when first b x = first b y -> match named b (first b x) with
-            | true  -> show_points b pool x y
-            | false -> 0
-          | _                            -> 0
+  | b pool goal actual budget -> match tag_of b actual with
+    | 36 when second b actual = third b actual -> match true with
+      | _ when 0 < second b actual - second b goal -> 0
+      | _ -> (
+        let (x, a, left) := point_of b (second b goal) budget;
+        let (y, c, right) := point_of b (third b goal) budget;
+        let differs := match true with
+          | _ when 0 < left - right -> false
+          | _ when x = 0            -> false
+          | _ when y = 0            -> false
+          | _ when 0 < a - c        -> true
+          | _ when same_name b (third b (first b x)) (third b (first b y)) -> false
+          | _                                                              -> true;
+        match differs with
+          | true  -> show_points b pool x y
+          | false -> 0
       )
-      | _                       -> 0
+    | _                                        -> 0
 
-// A single atom of the bound dimension. Zero means unknown.
-let direction : bytes -> u32 -> u32 -> u32 :=
-  | b key cells -> (
-    let atom := first b cells;
-    match second b cells + third b atom with
-      | 0 when first b atom = key -> match named b key with
-        | true  -> 1 + second b atom
-        | false -> 0
-      | _                         -> 0
-  )
+// Follow the argument once per level, even in f v v. Compare points
+// only at the same depth, on a single atom of each bound dimension.
+// Return the point, the direction and the remaining preview budget.
+let point_of : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b x budget -> match tag_of b x with
+    | 64 when second b x = 0 -> descend b (first b x) (third b x) budget
+    | _                      -> (0, 0, 0)
+
+let descend : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b key p n -> match tag_of b p with
+    | 10 when 0 < n -> descend b key (second b p) (n - 1)
+    | 65 when named b (first b p) -> (
+      let cells := third b p;
+      let atom  := first b cells;
+      match true with
+        | _ when 0 < second b cells + third b atom -> (0, 0, 0)
+        | _ when 0 < first b atom - key            -> (0, 0, 0)
+        | _ when named b key -> (p, second b atom, n)
+        | _                  -> (0, 0, 0)
+    )
+    | _                           -> (0, 0, 0)
 
 let show_points : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b pool x y -> (

@@ -85,11 +85,11 @@ When the witness repeats the left path and the preview runs out, the
 uses q i.” It can also show a change from `p i` to `p (¬i)`. See the
 [examples](../../../tests/compiler/evidence/rows.lyr).
 
-The printer checks only paths without a face restriction. It follows at
-most 32 applications, taking the argument if the function is shared and
-the function otherwise. It stops at a point on the bound dimension or
-its reversal. If names or shapes do not establish a difference, it leaves
-the previews alone. It never retries conversion after a rejection.
+The printer checks only paths without a face restriction. On each side,
+it follows the argument of at most 32 applications, so it visits just one
+copy of v in `f v v`. It compares points at the same depth on the bound
+dimension or its reversal. If names or shapes do not establish a difference,
+it leaves the previews alone. It never retries conversion after a rejection.
 
 ## Points of a path
 
