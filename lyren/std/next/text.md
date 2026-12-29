@@ -5,7 +5,8 @@ This page documents the current implementation. For the target names, types and
 [text operations](../../.x/spec/14-data.md#text-operations).
 
 `env.std.text` finds, cuts and changes a text. The text comes last, so a pipeline
-reads in order. The [laws](#signatures-and-laws) say what each function gives.
+reads in order. For named holes and repeating rows, see
+[text templates](template.md). The [laws](#signatures-and-laws) say what each function gives.
 
 ```text
 $ cat settings.lyr

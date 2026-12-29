@@ -1,0 +1,50 @@
+// The missing value must win even though the expansion alone would
+// exceed the native memory budget. With no rows the same name is unused.
+let env.core.(
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  list,
+  list.(cons, nil),
+  text, text.template,
+  text.template.(row, rows, value),
+)
+
+let main :=
+  | () -> (
+    let block  := text.repeat 4096 "x";
+    let source := "{all:rows}${block}{end}{last}";
+    let group  := "{all:rows}{first}{end}{last}";
+    (missing (string.view source) 16384, missing group 24000, missing group 0, deep ())
+  )
+
+let missing : str -> u32 -> string / diverge, alloc, fail oom, fail template.problem :=
+  | source count -> (
+    let all := rows (list.build count empty);
+    let values : row := template.bindings (cons (("all", all), nil));
+    let form := template.parse source;
+    match with (attempt template.missing) (template.fill values form) with
+      | err why -> why.name
+      | ok _    -> "filled"
+  )
+
+let empty : u32 -> row / alloc, fail oom :=
+  | _ -> template.bindings nil
+
+let deep :
+  () ->
+    string / diverge, alloc, fail oom, fail template.problem, fail template.missing :=
+  | () -> (
+    let first  := text.repeat 500 "{yes:rows}";
+    let last   := text.repeat 500 "{end}";
+    let source := "${first}tea${last}";
+    let form   := template.parse (string.view source);
+    let yes    := rows (cons (empty 0, nil));
+    let values : row := template.bindings (cons (("yes", yes), nil));
+    template.fill values form
+  )

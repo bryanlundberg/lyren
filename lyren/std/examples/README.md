@@ -74,7 +74,8 @@ A reference such as `&#13;` still gives a CR. In `A` followed by a CR,
 [guest_book](guest_book.lyr) passes the same request bytes as the
 [S0 guest book](s0/guest_book.lyr) to `http.talk`. The example reads a simple
 name cookie and splits the form before decoding it, so `%26` in a message stays
-part of the message. The HTTP writer counts the escaped body, including its
+part of the message. A [template](../next/template.md) inserts the escaped
+name and message as text. The HTTP writer counts the escaped body, including its
 last newline. The two versions print the same 137 bytes.
 
 In either guest book, try `theme=dark; name = Mio` as the cookie and

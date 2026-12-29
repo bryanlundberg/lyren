@@ -1,0 +1,136 @@
+// The S0 template examples use the same brace grammar. Check the full
+// reader and renderer independently, including reuse and lexical lookup.
+let env.core.(
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  list,
+  list.(cons, list, nil),
+  testing.(expect, it, suite),
+  text.template,
+  text.template.(number, row, rows, value, words),
+)
+
+let main :=
+  | () -> with suite
+    with it "reuses a template and never reads a value as markup"
+      let form := template.parse "{{{name}}} {{}} {qty:number}"
+      let mio  := fields "{x}" 42
+      let tea  := fields "茶"  4294967295
+      expect (template.fill mio form) "{{x}} {} 42"
+      expect (template.fill tea form) "{茶} {} 4294967295"
+      expect (template.fill mio form) "{{x}} {} 42"
+      expect (show "" mio) ""
+      expect (show "{name:words}" mio) "{x}"
+    with it "records qualified holes once in order and checks sorts per path"
+      let source := "{name}{r:rows}{name:number}{qty}{name:number}{end}{name}"
+      let form   := template.parse source
+      expect (
+        list.look describe "" (template.holes form)
+      ) " name:w r:r r.name:n r.qty:w"
+      expect (problem "{x}{x:number}") (at 3 template.two_sorts)
+      expect (
+        problem "{x:rows}{n}{end}{x:rows}{n:number}{end}"
+      ) (at 24 template.two_sorts)
+    with it "shadows outer values and restores both scopes between rows"
+      let all   := samples ()
+      let group := "{groups:rows}{name}:{kids:rows}{item}{name}{qty:number}{end};{end}"
+      expect (show group all) "A:yA1xA1;Mio:;C:zC1;"
+      expect (show "{groups:rows}{name} {end}{name}" all) "A Mio C Mio"
+      expect (show "<{no:rows}{absent}{end}>" all) "<>"
+      expect (show "{yes:rows}{yes:rows}{name}{end}{end}" all) "Mio"
+    with it "strips standalone row marks on LF and CRLF lines only"
+      let all := samples ()
+      expect (show "A\n\t {yes:rows}\t\r\nB\r\n\t{end} \t" all) "A\nB\r\n"
+      expect (show "A\n {no:rows} \nX\n {end}\t\r\nB\n"    all) "A\nB\n"
+      expect (show "  {name} \n" all) "  Mio \n"
+      expect (show " {yes:rows}\r{end}" all) " \r"
+      expect (show "a\n{yes:rows}{end}\nb" all) "a\n\nb"
+      expect (show "{{x}}\n  {yes:rows}\n}}{{\n{end}" all) "{x}\n}{\n"
+    with it "reports the first missing or wrongly typed value by local name"
+      let all := samples ()
+      expect (show "{name}{other}{none}" all) "other:w"
+      expect (show "{qty}" all) "qty:w"
+      expect (show "{name:number}" all) "name:n"
+      expect (show "{qty:rows}{end}" all) "qty:r"
+      expect (show "{groups:rows}{missing}{end}" all) "missing:w"
+      let inner := one "name" (number 8)
+      let group := rows (cons (inner, nil))
+      let bad   := pair "r" group "name" (words "outer")
+      expect (show "{r:rows}{name}{end}" bad) "name:w"
+    with it "keeps byte positions after escapes and chooses the first bad marker"
+      expect (problem "茶{{x}}}") (at 8 template.lone_brace)
+      expect (problem "x{outer:rows}{inner:rows}{end}") (at 1 template.no_end)
+      expect (problem "{x:rows}{y:rows}") (at 8 template.no_end)
+      expect (problem "{{}}\n  {end}")    (at 7 template.lone_end)
+      expect (problem "{1")        (at 0 template.open_hole)
+      expect (problem "{1}")       (at 0 template.bad_name)
+      expect (problem "{end:rows") (at 0 template.bad_name)
+      expect (problem "{a:word}")  (at 0 template.bad_sort)
+      expect (problem "{a:word")   (at 0 template.open_hole)
+      expect (problem "{endless} {x:rowsx}") (at 10 template.bad_sort)
+
+let fields : string -> u32 -> row / alloc, fail oom :=
+  | name n -> pair "name" (words name) "qty" (number n)
+
+let one : string -> value row -> row / alloc, fail oom :=
+  | key item -> template.bindings (cons ((key, item), nil))
+
+let samples : () -> row / alloc, fail oom :=
+  | () -> (
+    let y      := one "item" (words "y");
+    let x      := one "item" (words "x");
+    let z      := one "item" (words "z");
+    let both   := cons (y, cons (x, nil));
+    let a      := group "A" (rows both);
+    let b      := one "kids" (rows nil);
+    let c      := group "C" (rows (cons (z, nil)));
+    let after  := cons (b, cons (c, nil));
+    let groups := rows (cons (a, after));
+    let empty : row := template.bindings nil;
+    let yes := rows (cons (empty, nil));
+    let last    : list (string, value row) := cons (("no", rows nil), nil);
+    let flags   : list (string, value row) := cons (("yes",    yes),    last);
+    let entries : list (string, value row) := cons (("groups", groups), flags);
+    let qty     : list (string, value row) := cons (("qty", number 1), entries);
+    let other   : list (string, value row) := cons (("name", words "second"), qty);
+    template.bindings (cons (("name", words "Mio"), other))
+  )
+
+let group : string -> value row -> row / alloc, fail oom :=
+  | name kids -> pair "name" (words name) "kids" kids
+
+let pair : string -> value row -> string -> value row -> row / alloc, fail oom :=
+  | key a other b -> (
+    let rest := cons ((other, b), nil);
+    template.bindings (cons ((key, a), rest))
+  )
+
+let describe : string -> ref (string, template.sort) -> string :=
+  | done (name, kind) -> "${done} ${name}:${tag kind}"
+
+let tag : template.sort -> str :=
+  | template.wants_words  -> "w"
+  | template.wants_number -> "n"
+  | template.wants_rows   -> "r"
+
+let show : str -> ref row -> string / diverge, alloc, fail oom, fail template.problem :=
+  | source values -> (
+    let form := template.parse source;
+    match with (attempt template.missing) (template.fill values form) with
+      | ok made -> made
+      | err why -> "${why.name}:${tag why.kind}"
+  )
+
+let problem : str -> string / alloc, fail oom :=
+  | source -> match with (attempt template.problem) (template.parse source) with
+    | ok _    -> "parsed"
+    | err why -> at why.at why.what
+
+let at : u32 -> template.flaw -> string :=
+  | pos why -> "${pos} ${template.explain why}"
