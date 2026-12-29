@@ -11,7 +11,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
-let env.package.compiler.book.keys.(row_count)
+let env.package.compiler.book.keys.(handlers, row_count)
 let env.package.compiler.book.scan.(find, occurrences, prefix_at)
 
 // Leave room in the arena beyond the current page for growth.
@@ -150,22 +150,34 @@ let check_keys : bytes -> u32 -> u32 -> u32 :=
 // connection comes first, then the filter's.
 let connection : bytes -> u32 -> u32 -> u32 :=
   | html script n -> (
-    let _       := require (find_text html "<script" 0 = script) "First script";
-    let code    := expect_at html "<script type=\"module\">\n" script;
-    let tail    := "</script>\n</body>\n</html>\n";
-    let close   := find_text html "</script>" code;
-    let _       := require (close + size tail = n) tail;
-    let module  := "new WebAssembly.Module(";
-    let first   := find_text html module code;
+    let _      := require (find_text html "<script" 0 = script) "First script";
+    let code   := expect_at html "<script type=\"module\">\n" script;
+    let tail   := "</script>\n</body>\n</html>\n";
+    let close  := find_text html "</script>" code;
+    let _      := require (expect_at html tail close = n) tail;
+    let _      := reject_script "new new new";
+    let _      := reject_script "new <script new";
+    let module := "new WebAssembly.Module(";
+    let (valid, pair) := handlers html "<script" module code close;
+    let _ := require valid "Two handlers in one script";
+    let (first, second) := pair;
     let sync    := find_text html "box.checked = chosen.has(box.value)\n" first;
     let change  := find_text html "controls.addEventListener('change'"    sync;
     let presets := find_text html "invoke(root, button.dataset.keys))\n"  change;
-    let second  := find_text html module presets;
-    let key     := find_text html "query.addEventListener('keydown'" second;
-    let extra   := occurrences html module (second + 1) key 0;
-    let _       := require (extra = 0) "Two handlers";
+    let _       := require (presets < second) "Picker before filter";
+    let key     := find_text html "query.addEventListener('keydown'"     second;
     let focus   := find_text html "first.querySelector('input').focus()" key;
     let queued  := "queueMicrotask(filter)\n";
     let filter  := find_text html queued focus + size queued;
     expect_at html "invoke(root)\n</script>" filter
+  )
+
+// Use the short constructor marker to isolate the number of handlers
+// and the single-script rule from the rest of the connection.
+let reject_script : bytes -> u32 :=
+  | text -> (
+    let (valid, _) := handlers text "<script" "new" 0 (size text);
+    match valid with
+      | true  -> fail "Accepted extra picker markup"
+      | false -> 0
   )
