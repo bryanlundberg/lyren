@@ -104,8 +104,9 @@ let long_runs : () -> () / alloc, fail oom, fail utf16.problem, missed :=
     let be_m  := utf16.encode big    (string.view mixed);
     expect (utf16.decode little (vec.view le_m)) "${string.view mixed}";
     expect (utf16.decode big    (vec.view be_m)) mixed;
-    // Late errors after a 64-unit ASCII prefix (128 bytes): odd tail, high_alone, low_alone.
+    // Late errors after a 64-unit ASCII prefix (chunk boundary) and 40-unit prefix (mid-chunk).
     let p64 := text.repeat 64 "x";
+    let p40 := text.repeat 40 "x";
     expect (late_err little (string.view p64) (bytes "\x41")) (at 128 utf16.short_unit);
     expect (late_err big    (string.view p64) (bytes "\x41")) (at 128 utf16.short_unit);
     expect (
@@ -117,7 +118,9 @@ let long_runs : () -> () / alloc, fail oom, fail utf16.problem, missed :=
     expect (
       late_err little (string.view p64) (bytes "\x00\xdc")
     ) (at 128 utf16.low_alone);
-    expect (late_err big (string.view p64) (bytes "\xdc\x00")) (at 128 utf16.low_alone)
+    expect (late_err big (string.view p64) (bytes "\xdc\x00")) (at 128 utf16.low_alone);
+    expect (late_err little (string.view p40) (bytes "\x41")) (at 80 utf16.short_unit);
+    expect (late_err big (string.view p40) (bytes "\xd8\x00")) (at 80 utf16.high_alone)
   )
 
 let late_err : binary.order -> str -> bytes -> string / alloc, fail oom :=
@@ -152,7 +155,18 @@ let slack_arenas : () -> () / alloc, fail oom, missed :=
     expect "${vec.capacity v16}" "16";
     match with (attempt oom) (utf16.write big "0123456789abcdef" v16) with
       | ok _  -> expect "accepted" "out of room"
-      | err _ -> expect (hex.encode hex.lower (vec.view v16)) "2a2a2a2a2a2a2a2a"
+      | err _ -> expect (hex.encode hex.lower (vec.view v16)) "2a2a2a2a2a2a2a2a";
+    // Full cap=8 vec in arena 126 (15 used -> +16 +32 = 63 used, 63 free -> refuses 64).
+    // An unrestricted 32-byte append would request 40 slots and wrongly succeed.
+    let r126 := arena 126;
+    let v126 := mut (vec.empty_in r126 ());
+    push_n 8 42 v126;
+    match with (attempt oom) (utf16.write little "0123456789abcdef" v126) with
+      | ok _  -> expect "accepted" "out of room"
+      | err _ -> (
+        expect "${vec.capacity v126}" "32";
+        expect (hex.encode hex.lower (vec.view v126)) "2a2a2a2a2a2a2a2a"
+      )
   )
 
 let push_n : u32 -> u8 -> mut {r} (vec u8) -> () / alloc, state r :=
