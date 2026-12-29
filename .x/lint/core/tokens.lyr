@@ -22,6 +22,50 @@ let leading : u32 -> ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
   )
   | _ _ _ end -> (end, end)
 
+let {pub} outcome := (
+  | linked
+  | read_slot
+  | write_word
+  | read_rows
+)
+
+// Each call advances past a word, so there cannot be more calls than
+// input bytes. Report the count or the operation that ran out of space.
+let {pub} link_calls :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (outcome, u32, u32) / state :=
+  | data end rows stride names count pairs tests offered ->
+    link end data 0 end 0 0 rows stride names count pairs tests offered
+
+let link :
+  u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> u32 -> u32 -> (outcome, u32, u32) / state :=
+  | left data i end row calls rows stride names count pairs tests offered
+    when 0 < left -> (
+      let (here, place, stop) := next_call data i end row rows stride names count;
+      match stop with
+        | 0 -> (linked, calls, 0)
+        | _ when 2 ≤ slice.len data ∧ place ≤ slice.len data - 2 -> (
+          let to   := u32 data[place] + 256 * u32 data[place + 1];
+          let pair := pairs + 8 * calls;
+          match call_pair data pair here to with
+            | short_caller -> (write_word, pair, here)
+            | short_target -> (write_word, pair + 4, to)
+            | pair_saved   -> (
+              let caller := rows + stride * (here - 1);
+              let target := rows + stride * (to   - 1);
+              match link_caller data caller target here tests offered with
+                | false -> (read_rows, caller + 8, target + 12)
+                | true  ->
+                  link (left - 1) data stop end here (
+                    calls + 1
+                  ) rows stride names count pairs tests offered
+            )
+        )
+        | _ -> (read_slot, place, 0)
+    )
+  | _ _ _ _ _ calls _ _ _ _ _ _ _ -> (linked, calls, 0)
+
 // Resume after a word or at the beginning. Neither leaves a dot, comma
 // or opening parenthesis pending. Return the caller, name slot
 // and end of the word. Zero end means no remaining call.
@@ -41,21 +85,18 @@ let following :
         following (left - 1) data stop end (row + 1) kind rows stride names count
       | _ when is_word kind -> (
         let (place, owner) := lookup data start stop rows stride names count;
-        match candidate data place owner row stop end before with
+        // An exhausted table needs a checked read even though it has no owner.
+        let found := match owner with
+          | 0 -> decide_bool (place = slice.len data)
+          | _ when owner = row -> false
+          | _                  -> ¬no_use data stop end before;
+        match found with
           | true  -> (row, place, stop)
           | false -> following (left - 1) data stop end row kind rows stride names count
       )
       | _ -> following (left - 1) data stop end row kind rows stride names count
   )
   | _ _ _ _ row _ _ _ _ _ -> (row, 0, 0)
-
-// Leave a failed lookup to the adapter's checked slot read.
-let candidate : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | data place _ _ _ _ _ when place = slice.len data -> true
-  | _ _ 0 _ _ _ _ -> false
-  | _ _ found row _ _ _ when found = row -> false
-  | data _ _ _ stop end before when no_use data stop end before -> false
-  | _ _ _ _ _ _ _ -> true
 
 // The order rule reads a source terminated by NUL at end. For a word
 // return 97, for a mark its byte and for the end zero.

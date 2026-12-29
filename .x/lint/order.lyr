@@ -11,14 +11,14 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 
 let env.x.lint.core.tokens.(label_byte, label_end, line_of)
 let env.x.lint.core.tokens.(
-  clear_names, register_name, next_finding, link_caller, open_row
+  clear_names, register_name, next_finding, open_row
 )
 let env.x.lint.core.tokens.(
   helper_row, offered_row, row_kind, test_row, unnamed_row, value_row
 )
-let env.x.lint.core.tokens.(next_call, path_suffix, source_row)
+let env.x.lint.core.tokens.(path_suffix, source_row)
 let env.x.lint.core.tokens.(
-  call_pair, pair_result, pair_saved, short_caller, short_target
+  link_calls, outcome, linked, read_slot, write_word, read_rows
 )
 
 // One arena keeps a file as its bytes and a NUL, a row for each declaration of
@@ -243,7 +243,7 @@ let same : bytes -> bytes -> u32 -> bool :=
 let file : bytes -> u32 -> u32 :=
   | b end -> (
     let rows  := declare b 0 end 0 "env" "let" "pub" "type";
-    let calls := link b 0 end 0 0;
+    let calls := link b end;
     let _     := check b 1 rows calls 0 1;
     forget b rows
   )
@@ -282,15 +282,11 @@ let declare_row : bytes -> u32 -> u32 -> u32 -> row_kind -> u32 :=
 // A row holds where its name starts and ends, its kind, the first row that
 // calls it, the last row from which reach came here, and its place in the
 // table of names.
-let row_size  := 24
+let row_size := 24
 
-let to_end    := 4
+let to_end   := 4
 
-let to_kind   := 8
-
-let to_caller := 12
-
-let to_place  := 20
+let to_place := 20
 
 let save_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b row start stop kind -> (
@@ -328,32 +324,16 @@ let name_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let half : bytes -> u32 -> u32 :=
   | b at -> get (b, at) + 256 * get (b, at + 1)
 
-// The reader skips non-calls and returns the caller and the name slot.
-// Read that slot here so an exhausted table still fails its bounds check.
-let link : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b i end row calls -> (
-    let (here, place, stop) := next_call b i end row at_rows row_size at_names 8192;
-    match stop with
-      | 0 -> calls
-      | _ -> link b stop end here (call b here (half b place) calls)
-  )
-
-let call : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b from to calls -> (
-    let at   := row_at to;
-    let pair := at_calls + 8 * calls;
-    let _    := match call_pair b pair from to with
-      | pair_saved   -> 0
-      | short_caller -> save b pair from
-      | short_target -> save b (pair + 4) to;
-    let caller := row_at from;
-    match link_caller b caller at from tests offered with
-      | true  -> calls + 1
-      | false -> (
-        // Repeat a short read with the original bounds check.
-        let _ := word b (caller + to_kind);
-        word b (at + to_caller)
-      )
+// Retry incomplete operations with the original checked reads and writes.
+let link : bytes -> u32 -> u32 :=
+  | b end -> (
+    let (status, x, y) :=
+      link_calls b end at_rows row_size at_names 8192 at_calls tests offered;
+    match status with
+      | linked     -> x
+      | read_slot  -> half b x
+      | write_word -> save b x y
+      | read_rows  -> (let _ := word b x; word b y)
   )
 
 let word : bytes -> u32 -> u32 :=

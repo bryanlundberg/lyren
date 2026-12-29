@@ -3,11 +3,14 @@ let env.core.(
   array.(vec),
   bool.(false, true),
   effect.(fail, state),
-  mem.(alloc, arena, mut),
+  mem.(alloc, arena, mut, ref),
   num.(u8),
   option.(some),
 )
-let env.tokens.(claim_name, clear_names, open_row, register_name)
+let env.tokens.(
+  link_calls, outcome, linked, read_slot, read_rows, write_word, claim_name,
+  clear_names, open_row, register_name
+)
 let env.std.(
   encoding.binary.(little, problem, put_u16, put_u32, u32_at),
   host.(exit, failure, success),
@@ -85,7 +88,7 @@ let collisions : () -> exit / alloc, fail problem, state :=
             (true, 1),
             some 52,
             some 65538
-          ) -> success
+          ) -> edges ()
           | _ -> failure 4
       )
       | _  -> failure 5
@@ -100,3 +103,58 @@ let blank_row : mut (vec u8) -> () / alloc, fail problem, state :=
     put_u32 little 0 b;
     put_u32 little 0 b
   )
+
+// The second row calls the first twice. Put the slot at byte 8, two
+// pairs at 12 and rows at 28 and 52. Keep the last word as a sentinel.
+let edges : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in storage ());
+    // "a\nb a a\n"
+    put_u16 little (97 + 256 * 10) b;
+    put_u16 little (98 + 256 * 32) b;
+    put_u16 little (97 + 256 * 32) b;
+    put_u16 little (97 + 256 * 10) b;
+    put_u32 little 1 b;
+    put_u32 little 0 b;
+    put_u32 little 0 b;
+    put_u32 little 0 b;
+    put_u32 little 0 b;
+    blank_row b;
+    blank_row b;
+    put_u32 little 17 b;
+    match vec.len b with
+      | 80 -> (
+        let _     := open_row (mut b[0..80]) 28 0 1 1;
+        let _     := open_row (mut b[0..80]) 52 2 3 3;
+        let slot  := link_calls (mut b[0..80]) 8 28 24 8 0 12 3 2;
+        let left  := link_calls (mut b[0..80]) 8 28 24 8 1 77 3 2;
+        let right := link_calls (mut b[0..75]) 8 28 24 8 1 68 3 2;
+        let row   := link_calls (mut b[0..63]) 8 28 24 8 1 12 3 2;
+        let done  := link_calls (mut b[0..80]) 8 28 24 8 1 12 3 2;
+        match (slot, left, right, row, done) with
+          | (
+            (read_slot, 80, 0),
+            (write_word, 77, 2),
+            (write_word, 72, 1),
+            (read_rows, 60, 40),
+            (linked, 2, 0)
+          ) -> inspect b
+          | _ -> failure 6
+      )
+      | _  -> failure 7
+  )
+
+let inspect : ref (vec u8) -> exit :=
+  | b when vec.len b = 80 -> (
+    let from_one := u32_at little 12 b[0..80];
+    let to_one   := u32_at little 16 b[0..80];
+    let from_two := u32_at little 20 b[0..80];
+    let to_two   := u32_at little 24 b[0..80];
+    let kind     := u32_at little 36 b[0..80];
+    let caller   := u32_at little 40 b[0..80];
+    let last     := u32_at little 76 b[0..80];
+    match (from_one, to_one, from_two, to_two, kind, caller, last) with
+      | (some 2, some 1, some 2, some 1, some 2, some 2, some 17) -> success
+      | _                                                         -> failure 8
+  )
+  | _                     -> failure 9
