@@ -7,6 +7,7 @@ let fact_boundaries : u32 -> u32 :=
   | dir -> (
     let server   := tool (dir, "lsp_server");
     let snapshot := literal "\x01\x00\x00\x00a\r\n\xf0\x9f\x98\x83\xe5\xad\x97 item";
+    let _        := selection_routes server;
     let _        := formatter_failure server snapshot;
     let split    := append (literal "\x01") (no_hover 0);
     let cursor   := literal "\x0c\x0c\x00\x00\x00\"h\\\"\"";
@@ -42,6 +43,46 @@ let unicode_definition : bytes -> u32 :=
     let _      := send_packet (c, row);
     let head   := literal "{\"jsonrpc\":\"2.0\",\"id\":\"d\",\"result\":";
     expect_raw c (cat head (found_at 1 5 8) (literal "}"))
+  )
+
+// The last line fills the snapshot. A selection can ask near the end 32
+// times in one request. A bad final column must reject the whole array.
+let selection_routes : bytes -> u32 :=
+  | server -> (
+    let first := literal "\x01\x00\x00\x00a\r\n\xf0\x9f\x98\x83z\n";
+    let text  := append first (literal (fill (alloc 131063) 131063 120));
+    let end   := literal "{\"line\":2,\"character\":131063},";
+    let part  := literal "{\"line\":1,\"character\":2},";
+    let last  := literal "{\"line\":2,\"character\":131062},";
+    let three := cat end part last;
+    let head  := append three (literal "{\"line\":0,\"character\":0},");
+    let many  := append (repeated_points head 15) three;
+    let tail  := literal "\t131072\t7\t131071\t0";
+    let reply := append (literal "\x10P1") (repeated_points tail 16);
+    let good  := append many (point (0, 0));
+    let _     := selection_route server text good reply;
+    let bad   := append many (point (1, 1));
+    let front := literal "\x01{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{";
+    let error := literal "\"code\":-32602,\"message\":\"Invalid position\"}}";
+    selection_route server text bad (append front error)
+  )
+
+let repeated_points : u32 -> u32 -> u32 :=
+  | part n -> match n with
+    | 0 -> 0
+    | _ -> append part (repeated_points part (n - 1))
+
+let selection_route : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | server text positions expected -> (
+    let c      := launch server;
+    let _      := raw (c, "\x14\x01");
+    let start  := literal "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":";
+    let method := literal "\"textDocument/selectionRange\",\"params\":{";
+    let doc    := literal "\"textDocument\":{\"uri\":\"x\"},\"positions\":[";
+    let query  := cat (cat start method doc) positions (literal "]}}");
+    let _      := send_packet (c, query);
+    let _      := send_packet (c, text);
+    expect_raw c expected
   )
 
 let formatter_failure : bytes -> u32 -> u32 :=

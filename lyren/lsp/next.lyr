@@ -3,7 +3,8 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(alloc, bytes, size)
+let env.package.common.(save, word)
 let env.package.message.(
   about, array_at, doc_of, identifier, invalid_position, is_set, message, success,
 )
@@ -76,78 +77,64 @@ let outline_of : message -> outline_form :=
     | _                                     -> no_outline
 
 let {package} outline : message -> reader -> bytes -> u32 -> u32 :=
-  | request dialect text uri -> match true with
-      | _ when places_valid request text -> match dialect with
-        | configuration -> success request "null"
-        | first_dialect -> success request "null"
-        | next_dialect  -> tree_request request text uri
-      | _                                -> invalid_position request
+  | request dialect text uri -> (
+    let form := outline_of request;
+    match places_of form request text with
+      | position.invalid -> invalid_position request
+      | position.offsets points -> match dialect with
+        | next_dialect -> tree_request request form points uri
+        | _            -> success request "null"
+  )
 
-// Whether each place that the request names is in the text.
-let places_valid : message -> bytes -> bool :=
-  | request text -> match outline_of request with
-    | symbols -> true
-    | folds   -> true
+// Validate every position before sending any part of the request to
+// the host. Even a document without a tree must reject invalid positions.
+let places_of : outline_form -> message -> bytes -> position.locations :=
+  | form request text -> match form with
     | selections -> match array_at "/params/positions" request with
-      | json.missing -> false
+      | json.missing -> position.invalid
       | json.found positions -> (
         let doc := doc_of request;
         let (item, last) := json.inside doc positions;
-        positions_valid text doc last item 0
+        position.locate_many text doc item last
       )
-    | fixes      -> range_valid request text
-    | no_outline -> true
+    | fixes -> range_offsets request text
+    | _     -> position.offsets (alloc 0)
 
-// Every position must lie in the text, off a surrogate pair, before any
-// of them reaches the host. A request names at most 64.
-let positions_valid : bytes -> json.document -> u32 -> u32 -> u32 -> bool :=
-  | text doc last item count -> match item with
-      | _ when item = last -> true
-      | _ when count = 64  -> false
-      | _ -> match position.locate text doc item with
-        | position.malformed -> false
-        | position.outside   -> false
-        | position.inside _  ->
-          positions_valid text doc last (json.after doc item) (count + 1)
-
-// Both ends of the requested range lie in the text, off a surrogate pair,
-// and the start comes no later than the end.
-let range_valid : message -> bytes -> bool :=
-  | request text -> (
-    let first := position.locate_at "/params/range/start" request text;
-    let last  := position.locate_at "/params/range/end"   request text;
-    match first with
-      | position.malformed -> false
-      | position.outside   -> false
-      | position.inside start -> match last with
-        | position.malformed   -> false
-        | position.outside     -> false
-        | position.inside stop -> start < stop + 1
-  )
+// Both ends must lie in the text and the start must come first or equal the end.
+let range_offsets : message -> bytes -> position.locations :=
+  | request text -> match position.locate_at "/params/range/start" request text with
+    | position.inside start ->
+      match position.locate_at "/params/range/end" request text with
+        | position.inside stop -> match stop with
+          | _ when stop < start -> position.invalid
+          | _ -> (
+            let points := alloc 8;
+            let _      := save points 0 start;
+            let _      := save points 4 stop;
+            position.offsets points
+          )
+        | _                    -> position.invalid
+    | _                     -> position.invalid
 
 // Operation 16 asks the host for an outline reply, which lsp_syntax writes
 // whole from the request byte and the encoded ID. A selection request
 // adds the offsets of its positions and a quick fix request those of its
 // range and the URI. A .config.lyr has no tree.
-let tree_request : message -> bytes -> u32 -> u32 :=
-  | request text uri -> match outline_of request with
-      | symbols -> tree_head 83 request
-      | folds   -> tree_head 82 request
-      | selections -> (
-        let _ := tree_head 80 request;
-        match array_at "/params/positions" request with
-          | json.missing -> 0
-          | json.found positions -> (
-            let doc := doc_of request;
-            let (item, last) := json.inside doc positions;
-            position_offsets text doc last item
-          )
-      )
-      | fixes -> (
-        let _ := tree_head 65 request;
-        range_offsets request text uri
-      )
-      | no_outline -> 0
+let tree_request : message -> outline_form -> bytes -> u32 -> u32 :=
+  | request form points uri -> match form with
+    | symbols -> tree_head 83 request
+    | folds   -> tree_head 82 request
+    | selections -> (
+      let _ := tree_head 80 request;
+      position_offsets points 0
+    )
+    | fixes -> (
+      let _ := tree_head 65 request;
+      let _ := position_offsets points 0;
+      let _ := write 9;
+      json.print_source (doc_of request) uri
+    )
+    | no_outline -> 0
 
 let tree_head : u32 -> message -> u32 :=
   | kind request -> (
@@ -157,30 +144,14 @@ let tree_head : u32 -> message -> u32 :=
   )
 
 // The byte offset of each position, after a tab.
-let position_offsets : bytes -> json.document -> u32 -> u32 -> u32 :=
-  | text doc last item -> match item with
-    | _ when item = last -> 0
+let position_offsets : bytes -> u32 -> u32 :=
+  | points at -> match at with
+    | _ when at = size points -> 0
     | _ -> (
       let _ := write 9;
-      let _ := position.locate text doc item |> position.index_of |> print.decimal;
-      position_offsets text doc last (json.after doc item)
+      let _ := print.decimal (word points at);
+      position_offsets points (at + 4)
     )
-
-// The byte offsets of both ends of the range, then the URI as JSON that
-// the quick fixes edit, each after a tab.
-let range_offsets : message -> bytes -> u32 -> u32 :=
-  | request text uri -> (
-    let _ := write 9;
-    let _ := position.locate_at "/params/range/start" request text
-      |> position.index_of
-      |> print.decimal;
-    let _ := write 9;
-    let _ := position.locate_at "/params/range/end" request text
-      |> position.index_of
-      |> print.decimal;
-    let _ := write 9;
-    json.print_source (doc_of request) uri
-  )
 
 // Request N asks the host for the types that patterns leave out. The encoded ID is
 // followed by the wanted lines, which server.lyr writes.

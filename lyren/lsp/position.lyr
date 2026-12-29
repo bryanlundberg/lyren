@@ -2,7 +2,8 @@
 let env.core.bool.(true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, size)
+let env.package.common.(save)
 let env.package.message.(count_of, doc_of, message, no_number, value_at, whole)
 let env.std.encoding.json
 let env.std.text.lines
@@ -51,6 +52,62 @@ let {package} place_of : bytes -> u32 -> u32 -> place :=
           | past_line _  -> outside
           | in_pair      -> outside
       )
+
+let {package} locations := (
+  | invalid
+  | offsets bytes
+)
+
+// Each position carries its slot in the reply. Locate up to 64 in
+// document order, even when the client needs them in a different order.
+let wanted := new (u32, u32, u32)
+
+let {package} locate_many : bytes -> json.document -> u32 -> u32 -> locations :=
+  | text doc item last -> collect text doc item last [] 0
+
+let collect :
+  bytes -> json.document -> u32 -> u32 -> [wanted] -> u32 -> locations :=
+  | text doc item last points count -> match item with
+    | _ when item = last -> walk text (alloc (4 * count)) points lines.top 0
+    | _ when count = 64  -> invalid
+    | _ -> match point_of doc item with
+      | no_point -> invalid
+      | point_at (line, column) -> (
+        let next := insert points (wanted (line, column, count * 4));
+        collect text doc (json.after doc item) last next (count + 1)
+      )
+
+let insert : [wanted] -> wanted -> [wanted] :=
+  | points point -> match points with
+    | [] -> [point]
+    | [first, ..rest] -> (
+      let wanted (line, column, _) := point;
+      let wanted (row,  col,    _) := first;
+      match true with
+        | _ when row < line   -> [first, ..insert rest point]
+        | _ when line < row   -> [point, ..points]
+        | _ when col < column -> [first, ..insert rest point]
+        | _                   -> [point, ..points]
+    )
+
+let walk : bytes -> bytes -> [wanted] -> lines.place -> u32 -> locations :=
+  | text out points cursor before -> match points with
+    | [] -> offsets out
+    | [first, ..rest] -> (
+      let wanted (line, column, slot) := first;
+      let lines.place (at := from, line := row, start := start) := cursor;
+      match line with
+        | _ when row < line -> match lines.down text cursor line with
+          | lines.missing    -> invalid
+          | lines.found next -> walk text out points next 0
+        | _ -> match on_line text from (column - before) with
+          | column_at at -> (
+            let _    := save out slot at;
+            let next := lines.place (at := at, line := row, start := start);
+            walk text out rest next column
+          )
+          | _            -> invalid
+    )
 
 // What a count of UTF-16 units from an index on its line leads to: an index, the
 // end of a line that has fewer units, or the inside of a surrogate pair.
