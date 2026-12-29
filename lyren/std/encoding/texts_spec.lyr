@@ -5,7 +5,7 @@ let env.package.cmp.(same)
 let env.package.encoding.html
 let env.package.encoding.percent
 let env.package.encoding.quote
-let env.package.encoding.quoted.(agrees, all_bytes, wrong_at)
+let env.package.encoding.quoted.(agrees, all_bytes, rejects, wrong_at)
 let env.package.encoding.quoted.octets
 let env.package.num.digits
 let env.package.text.copy
@@ -17,6 +17,9 @@ let is : bytes -> bytes -> u32 :=
 
 let reads : bytes -> bytes -> u32 :=
   | input wanted -> agrees input wanted (quote.decode input)
+
+let refuses : bytes -> u32 -> u32 :=
+  | input place -> rejects input place (quote.decode input)
 
 let quoted_between : u32 -> u32 -> bytes -> bytes -> u32 :=
   | start stop data wanted -> (
@@ -177,12 +180,12 @@ env.test (
     | expect (reads mixed "a\x00\t\xff\"\\") to_be 1
 
   | it "stops only at a bare quote"
-    | expect (reads "\"\\\"\""  "\"") to_be 1
-    | expect (reads "\"\\x22\"" "\"") to_be 1
-    | expect (quote.decode "\"\\\""     |> wrong_at 3) to_be 1
-    | expect (quote.decode "\"\\x22"    |> wrong_at 5) to_be 1
-    | expect (quote.decode "\"\\\"\"x"  |> wrong_at 4) to_be 1
-    | expect (quote.decode "\"\\x22\"x" |> wrong_at 6) to_be 1
+    | expect (reads   "\"\\\"\""   "\"") to_be 1
+    | expect (reads   "\"\\x22\""  "\"") to_be 1
+    | expect (refuses "\"\\\""     3)    to_be 1
+    | expect (refuses "\"\\x22"    5)    to_be 1
+    | expect (refuses "\"\\\"\"x"  4)    to_be 1
+    | expect (refuses "\"\\x22\"x" 6)    to_be 1
 
   | it "keeps error offsets distinct from decoded text"
     | expect (reads "\"no3\"" "no3") to_be 1
@@ -190,31 +193,37 @@ env.test (
     | expect (quote.decode "\"a\"b" |> agrees "\"no3\"" "no3") to_be 0
 
   | it "names the first byte that means nothing in quotes"
-    | expect (quote.decode ""         |> wrong_at 0) to_be 1
-    | expect (quote.decode "a"        |> wrong_at 0) to_be 1
-    | expect (quote.decode "\"a"      |> wrong_at 2) to_be 1
-    | expect (quote.decode "\"a\"b"   |> wrong_at 3) to_be 1
-    | expect (quote.decode "\"\n\""   |> wrong_at 1) to_be 1
-    | expect (quote.decode "\"\\q\""  |> wrong_at 2) to_be 1
-    | expect (quote.decode "\"\\"     |> wrong_at 2) to_be 1
-    | expect (quote.decode "\"\\x4\"" |> wrong_at 4) to_be 1
-    | expect (quote.decode "\"\\x"    |> wrong_at 3) to_be 1
+    | expect (refuses ""         0) to_be 1
+    | expect (refuses "a"        0) to_be 1
+    | expect (refuses "\"a"      2) to_be 1
+    | expect (refuses "\"a\"b"   3) to_be 1
+    | expect (refuses "\"\n\""   1) to_be 1
+    | expect (refuses "\"\\q\""  2) to_be 1
+    | expect (refuses "\"\\"     2) to_be 1
+    | expect (refuses "\"\\x4\"" 4) to_be 1
+    | expect (refuses "\"\\x"    3) to_be 1
 
   | it "accepts only printable ASCII between escapes"
-    | expect (reads "\" ~\"" " ~") to_be 1
-    | expect (quote.decode "\"\x1f\""  |> wrong_at 1) to_be 1
-    | expect (quote.decode "\"~\x7f\"" |> wrong_at 2) to_be 1
+    | expect (reads   "\" ~\""    " ~") to_be 1
+    | expect (refuses "\"\x1f\""  1)    to_be 1
+    | expect (refuses "\"~\x7f\"" 2)    to_be 1
     | expect (reads "\"\\x1f\\x7f\"" "\x1f\x7f") to_be 1
     | expect (quote.decode "\"~\x7f\"" |> wrong_at 1) to_be 0
 
   | it "counts error offsets in the input after a hexadecimal escape"
-    | expect (quote.decode "\"\\x41\\xG0\"" |> wrong_at 7) to_be 1
-    | expect (quote.decode "\"\\x41\\x0g\"" |> wrong_at 8) to_be 1
-    | expect (quote.decode "\"\\x41\\x0"    |> wrong_at 8) to_be 1
-    | expect (quote.decode "\"\\x41\\"      |> wrong_at 6) to_be 1
-    | expect (quote.decode "\"\\x41\\n"     |> wrong_at 7) to_be 1
-    | expect (quote.decode "\"\\x41\"x"     |> wrong_at 6) to_be 1
-    | expect (quote.decode "\"\\x41\x80\""  |> wrong_at 5) to_be 1
+    | expect (refuses "\"\\x41\\xG0\"" 7) to_be 1
+    | expect (refuses "\"\\x41\\x0g\"" 8) to_be 1
+    | expect (refuses "\"\\x41\\x0"    8) to_be 1
+    | expect (refuses "\"\\x41\\"      6) to_be 1
+    | expect (refuses "\"\\x41\\n"     7) to_be 1
+    | expect (refuses "\"\\x41\"x"     6) to_be 1
+    | expect (refuses "\"\\x41\x80\""  5) to_be 1
+
+  | it "checks the byte reader even when the adapter result looks right"
+    | expect (rejects "\"\\q\"" 2 (quote.wrong 2)) to_be 1
+    | expect (rejects "\"\\q\"" 1 (quote.wrong 1)) to_be 0
+    | expect (rejects "\"x\""   3 (quote.wrong 3)) to_be 0
+    | expect (rejects "\"x\"a"  2 (quote.wrong 2)) to_be 0
 
   | it "writes the characters of markup as entities"
     | expect (html.encode "a<b && c>d" |> is "a&lt;b &amp;&amp; c&gt;d") to_be 1

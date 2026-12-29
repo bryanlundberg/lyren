@@ -173,6 +173,30 @@ let check_from :
     )
   | _ _ _ _ _ -> 0
 
+// Follow the byte reader's stops on malformed input. The adapter must
+// report the same source offset, even after a four-byte escape.
+let {package} rejects : ref (slice u8) -> u32 -> decoded -> u32 :=
+  | input wanted got when 0 < slice.len input ∧ (input[0] = 34) ->
+    wrong_at wanted got * stops_at input wanted 1 (slice.len input)
+  | _ 0 got -> wrong_at 0 got
+  | _ _ _   -> 0
+
+let stops_at : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | input wanted at left when 0 < left -> (
+    match read_byte input at with
+      | ok (_, stop) when at < stop ∧ stop ≤ slice.len input   ->
+        stops_at input wanted stop (left - 1)
+      | err place when at < slice.len input ∧ (input[at] = 34) -> (
+        // Only a trailing byte makes a closing quote an error.
+        match place with
+          | _ when (place = at) ∧ at + 1 < slice.len input ∧ (wanted = at + 1) -> 1
+          | _                                                                  -> 0
+      )
+      | err place when place = wanted -> 1
+      | _                             -> 0
+  )
+  | _ _ _ _ -> 0
+
 // The suite checks the error variant as well as its input position.
 let {package} wrong_at : u32 -> decoded -> u32 :=
   | wanted (wrong at) when wanted = at -> 1
