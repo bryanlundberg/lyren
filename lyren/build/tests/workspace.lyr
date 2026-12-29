@@ -349,7 +349,6 @@ let program_suites : u32 -> u32 -> u32 :=
     let judged := append scans (literal "tests/compiler/fmt/runner.lyr");
     let _      := suite_program work tools judged;
 
-    let _ := cli_suite work tools "coda.lyr";
     let _ := run_suite work tools "tests/compiler/binder/input.lyr";
     let _ := run_suite work tools "tests/compiler/binder/library.lyr";
     let _ := run_suite work tools "tests/compiler/lowering/replay.lyr";
@@ -421,6 +420,13 @@ let command_suites : u32 -> u32 -> u32 -> u32 :=
     out (checked_output fuzz (end_child child))
   )
 
+// Keep both builds after the other users of the checkout and suite-runner.
+let last_builds : u32 -> u32 -> u32 :=
+  | work tools -> (
+    let _ := cli_suite work tools "coda.lyr";
+    mac_suite work tools
+  )
+
 // Without a second argument all groups run, one after the other, and the documents beside
 // them. With the name of a group only this one runs. CI gives each group a checkout of its
 // own, since they share the directory .work of it.
@@ -435,15 +441,18 @@ let main : u32 -> u32 :=
       | _ when is group "boots"     -> boot_suites work tools driver
       | _ when is group "programs"  -> program_suites work tools
       | _ when is group "coda"      -> coda_suites work tools
-      | _ when is group "commands"  -> command_suites work tools driver
       | _ when is group "documents" -> with_documents work tools 0
+      | _ when is group "commands" -> (
+        let _ := command_suites work tools driver;
+        last_builds work tools
+      )
       | _ -> fail "Expected boots, programs, coda, commands or documents.\n";
     out (literal "Native workspace CLI passed.\n")
   )
 
 // Run the document suite, and beside it the other groups if there is a driver
-// for them. Wait for both halves before the shared cache tests and Mac
-// units in either mode. The cache tests have their own fixture roots.
+// for them. In an ungrouped run the builds must also wait for both halves
+// and the shared cache tests. In CI the commands have a separate checkout.
 let with_documents : u32 -> u32 -> u32 -> u32 :=
   | work tools driver -> (
     let cases   := documents_command work tools "cases";
@@ -461,7 +470,9 @@ let with_documents : u32 -> u32 -> u32 -> u32 :=
     let _ := out (checked_output syntax (end_child beside));
     let _ := out (checked_output cases  (end_child running));
     let _ := cli_pair work tools "copies.lyr\t" "shared.lyr";
-    mac_suite work tools
+    match driver with
+      | 0 -> 0
+      | _ -> last_builds work tools
   )
 
 let nothing : u32 -> u32 :=

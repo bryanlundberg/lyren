@@ -33,18 +33,18 @@ the other leaves 31 of them idle. So the long ones do several things at a time:
 | `report`, `coverage` | The [measurements](../../.github/workflows/resources.yml), only on main. Those of time have a machine for themselves |
 
 On 29 December the median of 14 runs was 43 to 44 seconds for `programs`
-and `commands`, and 33 for `boots` and `documents`. So `boots` also runs the
+and `commands`, and 33 for `boots` and `documents`. So `boots` also took the
 [build scenarios](../../lyren/.x/tests/build/README.md) in their own clean roots,
-and `documents` compiles the [Mac units](../../lyren/build/tests/darwin_units.lyr)
+and `documents` took the [Mac units](../../lyren/build/tests/darwin_units.lyr)
 after both halves of the document suite finish. Keep the formatter in
 `programs` after the checkout configuration is warm. Otherwise the trace of
 the first configuration check adds a line to the expected empty standard error.
 
 With the [shared cache tests](../../lyren/build/tests/shared.lyr) in `commands`,
 that group finished last in six successful runs after the cache landed. Its
-median was 43.5 seconds and that of `documents` was 36.5. Run the cache tests
-in `documents` after both children finish and before the Mac units. The
-ungrouped driver also runs them after the documents.
+median was 43.5 seconds and that of `documents` was 36.5. The cache tests moved to
+`documents` after both children finish. The ungrouped driver also runs
+them after the documents.
 
 In the next sample of 14 successful runs through
 [52465643812](https://github.com/ubugeeei-prod/lyren/actions/runs/52465643812),
@@ -56,6 +56,13 @@ those groups took 27 and 48 seconds respectively. Instead, start fuzz at
 the beginning of the command tests and check its result at the end. It
 uses its own copy of the tools because other suites replace the runner
 and test what happens when a tool changes.
+
+After that change, eight successful pull requests through
+[52501170505](https://github.com/ubugeeei-prod/lyren/actions/runs/52501170505)
+had median times of 41 seconds for `programs`, 40 for `documents` and 27 for
+`commands`. The [Coda package builds](../../lyren/build/tests/coda.lyr)
+from `programs` and the Mac units from `documents` now run in `commands`
+after the fuzz runner exits. Without a group the driver runs both once,
 
 ## Renew the history
 
