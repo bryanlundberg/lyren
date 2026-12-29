@@ -30,6 +30,12 @@ recovered
   and puts the missing comma at the end of the first value. In
   `(x := 1,` above `y := 2` above `z := 3)`, the editor can insert a comma just after
   `2`. With no separator to settle the choice, the first reading stands.
+- Three or more assignments can lack separators. When trying the second
+  assignment, stop before a third name followed by `:=` at the same column.
+  Otherwise the second value can take the name as an argument. For the first
+  pair, the first comma or semicolon at this level settles the choice even
+  when it follows the third assignment. A separator inside a value belongs
+  to its own group.
 - A line further right goes on with its step, a line at the first column may start a
   declaration, and a minus goes on with the step above it.
 - An error of another kind in the step stays, since the second reading has it as well.

@@ -173,7 +173,10 @@ let parse_apart :
     let _      := store_word b 20 (state_node after);
     let _      := parse_element b separator;
     let split  := match cursor b = line with
-      | true  -> parse_element b separator
+      | true  -> (
+        let _ := trial_limit b line;
+        parse_element b separator
+      )
       | false -> 0;
     let sign := match true with
       | _ when split = 0       -> 0
@@ -190,7 +193,8 @@ let parse_apart :
         whole
       )
       | _ -> (
-        let _     := parse_resume  b before;
+        let _     := parse_resume b before;
+        let _     := store_word b step_stop line;
         let first := parse_element b separator;
         let _     := match sign with
           | 44 -> assign_roles b first role_field
@@ -200,6 +204,26 @@ let parse_apart :
     let _ := store_word b step_stop around;
     held
   )
+
+// The trial of a second assignment must stop before a third one at
+// the same column, or its value can take the next name as an argument.
+let trial_limit : bytes -> u32 -> u32 :=
+  | b line -> match named_assignment b line with
+    | false -> 0
+    | true  -> (
+      let at   := assignment_edge b (line + 2) 0 true;
+      let next := at - 1;
+      match named_assignment b next with
+        | false -> 0
+        | true  -> match starts_below b (token_start b line) (token_start b next) with
+          | true  -> store_word b step_stop next
+          | false -> 0
+    )
+
+let named_assignment : bytes -> u32 -> bool :=
+  | b i -> match token_kind b i with
+    | 1 -> token_kind b (i + 1) = token_define
+    | _ -> false
 
 // An explicit separator distinguishes two fields from two updates.
 // For a comma the second line must itself start a named assignment.
@@ -214,10 +238,26 @@ let split_sign : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when separator = 44 -> 0
         | _                     -> 59
     | _ when opposite (node_kind b split = tree_assignment) -> 0
-    | _ when opposite (token_kind b line = token_name)         -> 0
-    | _ when opposite (token_kind b (line + 1) = token_define) -> 0
+    | _ when opposite (named_assignment b line) -> 0
     | 44 -> 44
-    | _  -> separator
+    | 1 when separator = 0 -> match at_next_step b with
+      | true  -> match token_kind b (assignment_edge b (cursor b + 2) 0 false) with
+        | 44 -> 44
+        | 59 -> 59
+        | _  -> 0
+      | false -> 0
+    | _                    -> separator
+
+// For the second assignment stop at the next := or the end of the
+// element. Only the first pair also needs the first explicit separator.
+// Signs inside a group belong to that group.
+let assignment_edge : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b i depth define -> match token_kind b i with
+    | 0 -> i
+    | kind when 0 < depth -> assignment_edge b (i + 1) (depth_after kind depth) define
+    | 9 when define       -> i
+    | kind when list_end kind -> i
+    | kind -> assignment_edge b (i + 1) (depth_after kind depth) define
 
 // The current token, the next free node, the nodes with an error, the steps taken and the
 // tokens in holes.
