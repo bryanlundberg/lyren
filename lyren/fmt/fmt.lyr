@@ -544,18 +544,16 @@ let refuse_reordering : u32 -> u32 -> u32 -> u32 :=
 // Lay out only text that is UTF-8 throughout. In another encoding, the byte
 // of a quote or a bar can be a part of some character. And leave a text alone
 // when the layout would make other steps of its lines.
-let laid_out :
-  bytes -> bytes -> steps.reading -> steps.reading -> bool -> u32 -> bool :=
-  | b edits source laid ok n -> match true with
-      | _ when utf8_valid_prefix b < n -> false
-      | _ when ok -> match mark (b, edits, 0, 0, false, file_start) with
-        | true  -> (
-          let kept := keeps_steps b edits source laid 0 steps.expects_any;
-          let _    := put (edits, line_state, 0);
-          kept
-        )
-        | false -> false
-      | _         -> false
+let laid_out : bytes -> bytes -> steps.reading -> steps.reading -> bool -> bool :=
+  | b edits source laid valid -> match valid with
+    | false -> false
+    | true  -> match mark (b, edits, 0, 0, false, file_start) with
+      | true  -> (
+        let kept := keeps_steps b edits source laid 0 steps.expects_any;
+        let _    := put (edits, line_state, 0);
+        kept
+      )
+      | false -> false
 
 // How to write a sequence that takes more than one line: as the source has it, or
 // as a block.
@@ -568,8 +566,8 @@ let buffers := new (bytes, steps.reading, steps.reading, align.page)
 
 // Write the layout of a source of n bytes, or the source if it has none.
 let finish : bytes -> buffers -> u32 -> bool -> bool -> spelling -> u32 :=
-  | b (buffers (edits, source, laid, page)) n ok crlf form -> (
-    match laid_out b edits source laid ok n with
+  | b (buffers (edits, source, laid, page)) n valid crlf form -> (
+    match laid_out b edits source laid valid with
       | false -> print.part b 0 n
       | true  -> (
         let text := align.begin page table.max_width;
@@ -589,10 +587,18 @@ let ingest :
   bytes -> buffers -> u32 -> u32 -> u32 -> bool -> bool -> spelling -> u32 -> u32 :=
   | b work i x window ok crlf form stop -> match true with
     | _ when x = stop -> (
+      // A zero ends the source for the lexer but is valid UTF-8. Byte 255
+      // stops validation at this source even in the middle of a scalar.
+      let _     := put (b, i, source_end);
+      let valid := match ok with
+        | false -> false
+        | true  -> utf8_valid_prefix b = i;
+      // The lexer needs zeros for lookups of up to four bytes.
+      let _ := little.store b 0 i;
       let _ := match stop with
-        | 255 -> restart b work i
+        | 255 -> restart work i
         | _   -> 0;
-      finish b work i ok crlf form
+      finish b work i valid crlf form
     )
     | _ when x = input_end -> write 256
     | _ when i = 65535     -> match stop with
@@ -615,10 +621,9 @@ let ingest :
     )
 
 // Only the gaps and shifts of this source can be read. A new parenthesis clears
-// its own arm, and a word of zeros ends the source even for four-byte lookups.
-let restart : bytes -> buffers -> u32 -> u32 :=
-  | b (buffers (edits, source, laid, _)) n -> (
-    let _ := little.store b 0 n;
+// its own arm.
+let restart : buffers -> u32 -> u32 :=
+  | (buffers (edits, source, laid, _)) n -> (
     let _ := copy.fill edits 0 (n + 1) 0;
     let _ := copy.fill edits 0 (n + 1) shift_base;
     let _ := put (edits, 65540, 0);
