@@ -40,6 +40,12 @@ after both halves of the document suite finish. Keep the formatter in
 `programs` after the checkout configuration is warm. Otherwise the trace of
 the first configuration check adds a line to the expected empty standard error.
 
+With the [shared cache tests](../../lyren/build/tests/shared.lyr) in `commands`,
+that group finished last in six successful runs after the cache landed. Its
+median was 43.5 seconds and that of `documents` was 36.5. Run the cache tests
+in `documents` after both children finish and before the Mac units. The
+ungrouped driver also runs them after the documents.
+
 ## Renew the history
 
 [fetch.lyr](fetch.lyr) saves the logs of these jobs from the last 50 completed runs, of
