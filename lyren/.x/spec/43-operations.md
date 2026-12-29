@@ -200,9 +200,9 @@ overflow, rounding and effects. Keep the specified sequential fold for ordinary 
 addition. Report surviving buffers, calls, checks, task costs and scalar tails in
 [inspection](45-inspection.md).
 
-[S0](../../std/iter/) and the [next dialect](../../std/next/iter.md) cover subsets of
-the [traversal cases](../tests/operations/traversal/). See [model limits](../tests/models.md#traversal-models)
-and the [pull operations](46-library-laws.md#pull-operations).
+[S0](../../std/iter/) and the [next dialect](../../std/next/iter.md) cover subsets of the
+[traversal cases](../tests/operations/traversal/). See [model limits](../tests/models.md#traversal-models).
+The [pull laws](46-library-laws.md#pull-operations) define strides, observation and ordering.
 
 ## Functions
 

@@ -3,12 +3,13 @@ let env.core.(
   array.(vec),
   bool.(bool, false, true),
   effect.(diverge, fail),
-  failure.(oom),
+  failure.(bounds, oom),
   mem.(alloc, mut, provider, ref),
   num.(u32),
   option.(none, option, some),
   result.(err, ok),
 )
+let env.std.cmp.(greater, larger, ordering, smaller)
 
 let {pub} step :=
   | s a -> (
@@ -43,6 +44,21 @@ let mapped :
     | done            -> done
     | skip later      -> skip later
     | emit (x, later) -> emit (f x, later)
+
+// Visit a loan and give the same item to the next stage.
+let {pub} inspect :
+  (ref a -> () / e) -> (s, s -> step s a / e) ->
+    (
+      (s, s -> step s a / e),
+      (s, s -> step s a / e) -> step (s, s -> step s a / e) a / e
+    ) :=
+  | visit source -> map (visited visit) source
+
+let visited : (ref a -> () / e) -> a -> a / e :=
+  | visit x -> (
+    visit x;
+    x
+  )
 
 let {pub} filter :
   (ref a -> bool / e) -> (s, s -> step s a / e) ->
@@ -142,6 +158,34 @@ let taken : (u32, (s, s -> step s a / e)) -> step (u32, (s, s -> step s a / e)) 
     | done            -> done
     | skip later      -> skip (n, later)
     | emit (x, later) -> emit (x, (n - 1, later))
+
+// The counter gives the emissions to discard before the next item.
+// skip_n resets it to zero, step_by to the gap between successive items.
+let {pub} skip_n :
+  u32 -> (s, s -> step s a / e) ->
+    (
+      (u32, (s, s -> step s a / e)),
+      (u32, (s, s -> step s a / e)) -> step (u32, (s, s -> step s a / e)) a / e
+    ) :=
+  | n source -> ((n, source), spaced 0)
+
+let {pub} step_by :
+  u32 -> (s, s -> step s a / e) ->
+    (
+      (u32, (s, s -> step s a / e)),
+      (u32, (s, s -> step s a / e)) -> step (u32, (s, s -> step s a / e)) a / e
+    ) / fail bounds :=
+  | 0 _      -> fail (bounds ())
+  | n source -> ((0, source), spaced (n - 1))
+
+let spaced :
+  u32 -> (u32, (s, s -> step s a / e)) -> step (u32, (s, s -> step s a / e)) a / e :=
+  | gap (left, source) -> match next source with
+    | done       -> done
+    | skip later -> skip (left, later)
+    | emit (x, later) -> match left with
+      | 0 -> emit (x, (gap, later))
+      | _ -> skip (left - 1, later)
 
 // Advance left first. A right skip keeps the item and the successor of left.
 let {pub} zip :
@@ -265,6 +309,36 @@ let {pub} reduce :
     | done            -> none
     | skip later      -> reduce join later
     | emit (x, later) -> some (fold x join later)
+
+// The same tie rules as the explicit fold consumers in env.std.iter.
+let {pub} min_by :
+  (ref a -> ref a -> ordering) -> (s, s -> step s a / e) -> option a / diverge, e :=
+  | order source -> reduce (smaller order) source
+
+let {pub} max_by :
+  (ref a -> ref a -> ordering) -> (s, s -> step s a / e) -> option a / diverge, e :=
+  | order source -> reduce (larger order) source
+
+let {pub} is_sorted_by :
+  (ref a -> ref a -> ordering / e) -> (s, s -> step s a / e) -> bool / diverge, e :=
+  | order source -> sorted order none source
+
+let sorted :
+  (ref a -> ref a -> ordering / e) -> option a -> (s, s -> step s a / e) ->
+    bool / diverge, e :=
+  | order prev source -> match next source with
+    | done       -> true
+    | skip later -> sorted order prev later
+    | emit (x, later) -> match follows order prev x with
+      | true  -> sorted order (some x) later
+      | false -> false
+
+// Consume the previous item before the next pull, even on a tie.
+let follows : (ref a -> ref a -> ordering / e) -> option a -> ref a -> bool / e :=
+  | _ none _ -> true
+  | order (some prev) x -> match order prev x with
+    | greater -> false
+    | _       -> true
 
 let {pub} last : (s, s -> step s a / e) -> option a / diverge, e :=
   | source -> reduce latest source

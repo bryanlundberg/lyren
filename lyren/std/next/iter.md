@@ -118,6 +118,29 @@ The [prefix example](../../../tests/next/iter/prefixes.lyr) emits 4, 2 and
 result is 4 and the source never reads 1. With `skip_while` the result
 is 2 then 1, and the predicate never sees 1. Neither predicate runs on a skip.
 
+## Skipping and observing emissions
+
+`skip_n n` discards the first n items. `step_by n` keeps the first
+item and then one every n items. Both count emissions, so an upstream skip
+leaves the counter alone. Each request pulls at most once. The
+[edge cases](../../../tests/next/iter/stride_edges.lyr) include a stride of
+4294967295. A stride of zero raises `fail bounds` before any pull.
+
+In the [stride example](../../../tests/next/iter/strides.lyr), the source
+emits 7 and 6, skips once and then emits 4, 3, 2 and 1 on demand.
+
+```text
+source |> skip_n 1 |> step_by 2 |> inspect visit |> take 2
+```
+
+The first item past 7 is 6. The next selected item is 3. The visitor
+borrows each of these once, and the consumer receives the original items.
+It never asks for 2. A [visitor failure](../../../tests/next/iter/owned_steps.lyr)
+stops the pull. Its [effects](../../../tests/next/iter/inspect_effect.lyr)
+belong to the consumer.
+
+## Consuming a pull source
+
 Use these [consumers](../../../tests/next/iter/consumers.lyr) when no vec is needed.
 
 | Call | Result | On [empty input](../../../tests/next/iter/empty_pull.lyr) |
@@ -127,13 +150,28 @@ Use these [consumers](../../../tests/next/iter/consumers.lyr) when no vec is nee
 | `find_map f` | First `some` from f | `none` |
 | `all test` | Stop at the first false answer | `true` |
 | `reduce join` | Left fold starting with the first emission | `none` |
+| `min_by order` | First minimum | `none` |
+| `max_by order` | Last maximum | `none` |
+| `is_sorted_by order` | Stop at the first descending pair | `true` |
 | `for_each visit` | Pass each item by value to visit | `()` |
+
+Pass a pure [order](cmp.lyr) to both extrema. The
+[rank example](../../../tests/next/iter/ranked.lyr) distinguishes tied
+keys by serial number. `is_sorted_by` also accepts an effectful order.
+It compares the previous emission with the current one across any skips,
+so a single item needs no comparison.
 
 The [pull laws](../../.x/spec/46-library-laws.md#pull-operations) apply to
 [owned inputs](../../../tests/next/iter/consume_owned.lyr) too. Each discarded
 item [drops before the next pull](../../../tests/compiler/placement/values/library_pull.out).
 The sink must admit [callback effects](../../../tests/next/iter/pick_effect.lyr)
 and consumes the source [even on early exit](../../../tests/next/iter/nth_twice.lyr).
+
+For a wide source, bind the result of `step_by` before passing it to
+`inspect`. In the [boxed example](../../../tests/compiler/placement/values/library_pull.lyr)
+writing the whole pipeline from `from read` through `min_by` and `zero`
+as one expression reaches the native frame limit N39. Naming
+`alternating` lets the generator split the work without pulling ahead.
 
 ## Combining two sources
 

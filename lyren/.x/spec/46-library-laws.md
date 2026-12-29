@@ -227,6 +227,14 @@ an emitted x the following rules apply.
 | `map_while f` | Consume x for f | Emit y for some y, stop for none |
 | `take_while p` | Borrow x for p | Emit x for true, stop for false |
 | `skip_while p` | Borrow x for p until the first false | Skip the true prefix, then emit that first false item and every later item |
+| `skip_n n` | None | Skip the first n emissions and emit all later items |
+| `step_by n` | None | Emit the first item and every nth item after it, skipping the rest |
+| `inspect visit` | Borrow x for visit | Emit x unchanged after visit returns |
+
+Both counts are u32. `skip_n 0` and `step_by 1` preserve every step.
+Constructing `step_by 0` raises `fail bounds` and releases the source
+without pulling it. Each skipped emission consumes one request. No
+counter advances on a source skip.
 
 A sink consumes the source and ignores skips. Its effects include the
 pulls, callbacks and cleanup that can run, and divergence even on a
@@ -241,6 +249,12 @@ once on early exit. None of these operations needs a collection.
   false answer. Exhaustion gives true.
 - `reduce join` follows the [left reduction](#fold-consumers) above.
   `last` chooses the later item at every join. Both give none on empty input.
+- `min_by order` reduces with `smaller order` and `max_by order` with
+  `larger order`. For equal keys they keep the first minimum and last
+  maximum. Both use a pure order and return none on empty input.
+- `is_sorted_by order` compares each adjacent pair once, earlier item
+  first. Stop with false at the first greater result. Propagate a failed
+  comparison. Exhaustion gives true, including zero or one emission.
 - `for_each visit` gives each item by value to visit in order and returns
   unit on exhaustion.
 
