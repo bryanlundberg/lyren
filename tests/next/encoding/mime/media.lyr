@@ -1,0 +1,70 @@
+// The S0 media reader examples, the folded header of letter.lyr and
+// offsets counted in bytes even when a quoted parameter contains UTF-8.
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(encoding.mime.media, testing.(expect, it, suite))
+
+let main :=
+  | () -> with suite
+    with it "folds names and retains the order and case of values"
+      expect (spelling "text/html;charset=utf-8")      "${page}"
+      expect (spelling "Text/HTML;Charset=\"utf-8\"")  "${page}"
+      expect (spelling "text/html; charset=\"utf-8\"") "${page}"
+      expect (get "CHARSET" "text/html;charset=UTF-8") "UTF-8"
+      expect (get "charset" "text/html") "missing"
+      expect (spelling " \tTEXT/CSV \t; X=1; ;x=2;") "text/csv; x=1; x=2"
+      expect (spelling "X; filename*=utf-8''a%20b")  "x; filename*=utf-8''a%20b"
+    with it "reads quoted separators, escapes and duplicate names"
+      expect (get "boundary" "multipart/mixed; boundary=\"b 1\"") "b 1"
+      expect (get "name" "form-data; name=\"a \\\"b\\\\\"; ;x = 1 ;") "a \"b\\"
+      expect (get "filename" files) "menu;;2.csv"
+      expect (get "X" "a;x=\"\";x=2")   ""
+      expect (get "X" "a;X=1;x=2")      "1"
+      expect (get "x" "a;x=\"\\日;é\"") "日;é"
+      expect (get "x" "a;x=1;broken")   "bad 12"
+    with it "writes only necessary quotes and reads the spelling back"
+      expect (spelling other)   "${written}"
+      expect (spelling written) "${written}"
+      expect (spelling files)   "attachment; filename=\"menu;;2.csv\"; filename=z"
+      expect (spelling "T; k=\"日 本\"") "t; k=\"日 本\""
+      expect (spelling "a;x=\"!#$%&'*+-.^_`|~\"") "a; x=!#$%&'*+-.^_`|~"
+    with it "reports the first unexpected byte"
+      expect (spelling "")         "bad 0"
+      expect (spelling " \t")      "bad 2"
+      expect (spelling "text/")    "bad 4"
+      expect (spelling "/x")       "bad 0"
+      expect (spelling "a/b c")    "bad 4"
+      expect (spelling "a; b")     "bad 4"
+      expect (spelling "a; =b")    "bad 3"
+      expect (spelling "a; b=;")   "bad 5"
+      expect (spelling "a; b=\"c") "bad 7"
+      expect (spelling "a;x=\"b\\")   "bad 7"
+      expect (spelling "a;x=\"日\"z") "bad 9"
+      expect (spelling "a;\rx=y")     "bad 2"
+      expect (spelling "a;x=é")       "bad 4"
+
+let page    := "text/html; charset=utf-8"
+
+let files   := "attachment; ; FILENAME=\"menu;;2.csv\"; filename=z"
+
+let other   := "Form-Data;name=\"a \\\"b\\\\\";X=\"\";y=\"z\""
+
+let written := "form-data; name=\"a \\\"b\\\\\"; x=\"\"; y=z"
+
+let spelling : str -> string / alloc, fail oom :=
+  | input -> match media.parse input with
+    | err at -> "bad ${at}"
+    | ok it  -> media.text_of it
+
+let get : str -> str -> string / alloc, fail oom :=
+  | key input -> match media.parse input with
+    | err at -> "bad ${at}"
+    | ok it  -> match media.parameter key it with
+      | none       -> "missing"
+      | some value -> value

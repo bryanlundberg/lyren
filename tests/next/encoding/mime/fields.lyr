@@ -1,0 +1,107 @@
+// Reference cases from the S0 MIME suite and byte offsets from a
+// second header in a larger buffer.
+let env.core.(
+  array.(slice),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(encoding.mime.fields, list, list.(cons, nil), testing.(expect, it, suite))
+
+let main :=
+  | () -> with suite
+    with it "stops at the empty line and keeps the body bytes"
+      expect (mail "To: a\r\nX:b : c \r\n\r\nb") "19 [To|a][X|b : c]"
+      expect (mail "To:\t\n\n")        "6 [To|]"
+      expect (mail "\r\nTo: a")        "2 "
+      expect (mail "A: b\n\n\t c\n\n") "6 [A|b]"
+      expect (mail "A: 日\n\n")        "8 [A|日]"
+    with it "joins mail continuations but refuses them for HTTP"
+      expect (mail "Subject: This\r\n is a test\r\n\r\n") "29 [Subject|This is a test]"
+      expect (mail "A:\n\t b\n\t\n c\n\n") "13 [A|b c]"
+      expect (web "A: b\n c\n\n") "5 a line starts with a space"
+      expect (mail " b: c\n\n") "0 a name has a character that it cannot have"
+    with it "distinguishes a bad line from an incomplete block"
+      expect (web "A: b\nCd\n\n")   "7 a line has no colon"
+      expect (web "A : b\n\n")      "1 a name has a character that it cannot have"
+      expect (web ": b\n\n")        "0 a name has a character that it cannot have"
+      expect (web "A: b\rC: d\n\n") "4 a value has a control character"
+      expect (web "A: b\u{0}\n\n")  "4 a value has a control character"
+      expect (web "A: b\u{7f}\n\n") "4 a value has a control character"
+      expect (web "")         (unfinished 0)
+      expect (web "A: b\r\n") (unfinished 6)
+      expect (web "A: b\r")   (unfinished 5)
+      expect (web "A: b")     (unfinished 4)
+      expect (web "Ab")       (unfinished 2)
+      expect (web "Ab\r")     (unfinished 2)
+    with it "keeps repeated fields and empty first values"
+      expect (names "HOST") "a [a][b]"
+      expect (names "to")   " [][c]"
+      expect (names "hos")  "none"
+    with it "writes CR LF and refuses the first unfit field"
+      expect (send "C" "") "A: b\r\nC: \r\n\r\n"
+      expect (send "C"   "d\r\nE: f") "bad 1"
+      expect (send "A b" "c")         "bad 1"
+      expect (send ""    "c")         "bad 1"
+      expect (send "X"   "a\tb")      "A: b\r\nX: a\tb\r\n\r\n"
+    with it "keeps octets outside UTF-8 at their original offsets"
+      expect (raw (bytes "xxVia: \xe9\n\nbody")) "10 [2..5 7..8 233]"
+      expect (raw (bytes "xxA:a\n b\n\n"))       "10 [2..3 4..5 97][6..6 7..8 98]"
+      expect (raw (bytes "xxA:a\nB:\x00\n\n"))   "bad 8"
+
+let mail : str -> string / alloc, fail oom :=
+  | source -> shown fields.joined source
+
+let web : str -> string / alloc, fail oom :=
+  | source -> shown fields.refused source
+
+let shown : fields.folding -> str -> string / alloc, fail oom :=
+  | mode source -> match fields.parse mode source 0 with
+    | err why           -> "${why.at} ${fields.explain why.flaw}"
+    | ok (pairs, after) -> list.look entry "${after} " pairs
+
+let entry : string -> ref (string, string) -> string :=
+  | made (key, value) -> "${made}[${key}|${value}]"
+
+let unfinished : u32 -> string :=
+  | at -> "${at} the empty line at the end is missing"
+
+let names : str -> string / alloc, fail oom :=
+  | key -> match fields.parse fields.joined "Host: a\nTo:\nhost:b\nTO:c\n\n" 0 with
+    | err _ -> "bad"
+    | ok (pairs, _) -> (
+      let values := fields.values_of key pairs;
+      match fields.value_of key pairs with
+        | none    -> "none"
+        | some it -> list.look bracket "${it} " values
+    )
+
+let bracket : string -> ref string -> string :=
+  | made value -> "${made}[${value}]"
+
+let send : str -> str -> string / alloc, fail oom :=
+  | key value -> (
+    let pairs := cons (("A", "b"), cons (("${key}", "${value}"), nil));
+    match fields.encode pairs with
+      | ok it     -> it
+      | err index -> "bad ${index}"
+  )
+
+let raw : bytes -> string :=
+  | input -> match fields.fold fields.joined (offsets input) "" input 2 with
+    | ok (made, after) -> "${after} ${made}"
+    | err why          -> "bad ${why.at}"
+
+let offsets : bytes -> string -> fields.line -> string :=
+  | input made item -> (
+    let range := "${item.start}..${item.colon} ${item.first}..${item.last}";
+    "${made}[${range} ${first item.first input}]"
+  )
+
+let first : u32 -> bytes -> u32 :=
+  | at input when at < slice.len input -> u32 input[at]
+  | _ _ -> 256

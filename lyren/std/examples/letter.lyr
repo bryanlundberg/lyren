@@ -7,12 +7,12 @@ let env.core.(
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(u8, u32),
-  option.(none, option, some),
+  option.(none, some),
   result.(err, ok),
   text.(str, string),
 )
 let env.std.(
-  encoding.base64, encoding.mime.quoted, fmt,
+  encoding.base64, encoding.mime.fields, encoding.mime.media, encoding.mime.quoted, fmt,
   host.(success),
   io.(println),
   list,
@@ -24,14 +24,14 @@ let env.std.(
 
 let main :=
   | () -> (
-    let mail := letter ();
-    match text.cut "\r\n\r\n" (string.view mail) with
-      | none -> println "missing headers"
-      | some (head, body) -> (
-        let unfolded := unfold head;
-        let kind := field "Content-Type" (string.view unfolded) |> option.or_value "";
+    let mail   := letter ();
+    let source := string.view mail;
+    match fields.parse fields.joined source 0 with
+      | err _ -> println "missing headers"
+      | ok (head, after) -> (
+        let kind     := fields.value_of "Content-Type" head |> option.or_value "";
         let boundary := parameter "boundary" (string.view kind);
-        parts (string.view boundary) body
+        parts (string.view boundary) (body_at after source)
       );
     success
   )
@@ -50,13 +50,11 @@ let letter : () -> string :=
     "${start}${second}${encoded}${file}dGVhLDMK\r\n--b 1--\r\n"
   )
 
-// A folded field continues after a space or a tab. Only unfold the headers:
-// the same bytes in a part's body count towards its size.
-let unfold : str -> string :=
-  | head -> (
-    let spaces := text.replace "\r\n " " " head;
-    text.replace "\r\n\t" " " (string.view spaces)
-  )
+// The index follows an ASCII line break, so it is a scalar boundary.
+let body_at : u32 -> str -> str :=
+  | at source -> match str.slice at (str.len source) source with
+    | ok body -> body
+    | err _   -> ""
 
 let parts : str -> str -> () / alloc, fail oom, log, diverge :=
   | "" _ -> println "missing boundary"
@@ -119,81 +117,32 @@ let row := (
 )
 
 let read : list row -> str -> list row / alloc, fail oom, diverge :=
-  | rows part -> match split_part part with
-    | none -> cons (row (name := "", kind := "?", size := "damaged"), rows)
-    | some (fields, body) -> (
-      let unfolded    := unfold fields;
-      let head        := string.view unfolded;
-      let disposition := field "Content-Disposition" head |> option.or_value "";
-      let name        := parameter "filename" (string.view disposition);
-      let media       := field "Content-Type" head |> option.or_value "text/plain";
-      let type_name   := match text.cut ";" (string.view media) with
-        | some (first, _) -> text.trim first
-        | none when string.view media = "" -> "?"
-        | none -> string.view media;
-      let kind   := ascii.lower type_name;
-      let coding := field "Content-Transfer-Encoding" head |> option.or_value "7bit";
-      let size   := length (string.view coding) body;
+  | rows part -> match fields.parse fields.joined part 0 with
+    | err _ -> cons (row (name := "", kind := "?", size := "damaged"), rows)
+    | ok (head, after) -> (
+      let disposition := fields.value_of "Content-Disposition" head
+        |> option.or_value "";
+      let name := parameter "filename" (string.view disposition);
+      let kind := match fields.value_of "Content-Type" head with
+        | none        -> "text/plain"
+        | some source -> type_name (string.view source);
+      let coding := fields.value_of "Content-Transfer-Encoding" head
+        |> option.or_value "7bit";
+      let size := length (string.view coding) (body_at after part);
       cons (row (name := name, kind := kind, size := size), rows)
     )
 
-// An empty first line ends the headers. A later blank line is body text.
-let split_part : str -> option (str, str) :=
-  | part -> match text.drop_start "\r\n" part with
-    | some body -> some ("", body)
-    | none      -> text.cut "\r\n\r\n" part
+// A malformed suffix invalidates the whole field, including any
+// otherwise usable parameters before it.
+let parameter : str -> str -> string / alloc, fail oom :=
+  | key source -> match media.parse source with
+    | err _ -> ""
+    | ok it -> media.parameter key it |> option.or_value ""
 
-// An empty first field is still a match.
-let field : str -> str -> option string :=
-  | key head -> text.lines (value key) none head
-
-let value : str -> option string -> str -> option string :=
-  | _ (some found) _ -> some found
-  | key none part    -> match text.cut ":" part with
-    | some (name, data) when ascii.same key (text.trim name) -> some "${text.trim data}"
-    | _                                                      -> none
-
-// A semicolon starts a new parameter only outside a quoted value.
-let parameter : str -> str -> string / diverge :=
-  | key source -> match text.cut ";" source with
-    | none           -> ""
-    | some (_, rest) -> first_parameter key rest
-
-let first_parameter : str -> str -> string / diverge :=
-  | key source -> match text.drop_start ";" (text.trim_start source) with
-    | some rest -> first_parameter key rest
-    | none -> match text.cut "=" source with
-      | none -> ""
-      | some (name, data) -> match parameter_value (text.trim_start data) with
-        | none -> ""
-        | some (found, _) when ascii.same key (text.trim name) -> found
-        | some (_, rest) -> first_parameter key rest
-
-let parameter_value : str -> option (string, str) / diverge :=
-  | source -> match text.drop_start "\"" source with
-    | some rest -> in_quotes "" rest
-    | none -> match text.cut ";" source with
-      | some (first, rest) -> some ("${text.trim first}",  rest)
-      | none               -> some ("${text.trim source}", "")
-
-let in_quotes : string -> str -> option (string, str) / diverge :=
-  | _ "" -> none
-  | made source -> (
-    let (first, rest) := utf8.cut 1 source;
-    match first with
-      | "\"" -> (
-        let after := text.trim_start rest;
-        match text.drop_start ";" after with
-          | some more            -> some (made, more)
-          | none when after = "" -> some (made, "")
-          | none                 -> none
-      )
-      | "\\" -> (
-        let (literal, more) := utf8.cut 1 rest;
-        in_quotes "${made}${literal}" more
-      )
-      | _    -> in_quotes "${made}${first}" rest
-  )
+let type_name : str -> string / alloc, fail oom :=
+  | source -> match media.parse source with
+    | err _ -> "?"
+    | ok it -> "${it.name}"
 
 let length : str -> str -> string / alloc, diverge :=
   | coding body when ascii.same "base64" coding -> (

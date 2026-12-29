@@ -65,6 +65,8 @@ the module header that gives its import path.
 | [encoding/quote.lyr](encoding/quote.lyr) | `env.std.encoding.quote`, see [quoted bytes](encoding.md#quoted-bytes) |
 | [encoding/csv.lyr](encoding/csv.lyr) and [encoding/pem.lyr](encoding/pem.lyr) | `env.std.encoding.csv`, see [tables as texts](csv.md), and `env.std.encoding.pem`, see [blocks with a label](encoding.md#blocks-with-a-label) |
 | [encoding/json.lyr](encoding/json.lyr) and [json/names.lyr](encoding/json/names.lyr) | `env.std.encoding.json`, see [JSON](json.md), and `env.std.encoding.json.names` below it |
+| [encoding/mime/fields.lyr](encoding/mime/fields.lyr) | `env.std.encoding.mime.fields`, see [header fields](mime.md#header-fields) |
+| [encoding/mime/media.lyr](encoding/mime/media.lyr) | `env.std.encoding.mime.media`, see [media types](mime.md#media-types) |
 | [encoding/mime/quoted.lyr](encoding/mime/quoted.lyr) | `env.std.encoding.mime.quoted`, see [quoted-printable](mime.md#quoted-printable) |
 | [encoding/binary.lyr](encoding/binary.lyr) and [encoding/percent.lyr](encoding/percent.lyr) | `env.std.encoding.binary`, see [numbers in bytes](encoding.md#numbers-in-bytes), and `env.std.encoding.percent`, see [texts inside of a URL](encoding.md#texts-inside-of-a-url) |
 | [size.lyr](size.lyr) | `env.std.size`, see [sizes in bytes](size.md) |

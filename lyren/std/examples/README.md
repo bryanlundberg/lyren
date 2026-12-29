@@ -12,7 +12,7 @@ lyr run lyren/std/examples/photos.lyr
 | [feed](feed.lyr) | Turns an RSS feed into HTML, resolving relative links and keeping HTTP and HTTPS links | [html](../next/encoding.md#texts-inside-of-html), [url](../next/url.md), [text](../next/text.md) |
 | [guest_book](guest_book.lyr) | Answers an HTTP form using a cookie and escapes both inputs for HTML | [http](../next/http.md), [percent](../next/encoding.md#texts-inside-of-a-url), [html](../next/encoding.md#texts-inside-of-html) |
 | [login](login.lyr) | Follows a relative redirect after login and sends the cookies for the new path | [url](../next/url.md), [text](../next/text.md) |
-| [letter](letter.lyr) | Lists the parts of a mail with their names, types and decoded sizes | [base64](../next/encoding.md#base64), [quoted-printable](../next/mime.md#quoted-printable), [fmt](../next/fmt.md) |
+| [letter](letter.lyr) | Lists the parts of a mail with their names, types and decoded sizes | [base64](../next/encoding.md#base64), [MIME](../next/mime.md), [fmt](../next/fmt.md) |
 | [strangers](strangers.lyr) | Finds the addresses in a log that are in no allowed network | [regex](../regex/README.md), [address and block](../next/address.md) |
 | [expenses](s0/expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/README.md#tables), [digits](../num/README.md#numerals), [table](../text/README.md#tables) |
 | [notes](s0/notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../encoding/README.md#json), [csv](../encoding/README.md#tables), [table](../text/README.md#tables) |
@@ -105,6 +105,10 @@ pair to fit. With `admin=Earl%20Grey`, both pairs go through.
 [original mail](s0/letter.lyr). Try `filename="menu;2.csv"` in the attachment
 header. The semicolon belongs to the name. If two parameters have the same
 name, the first one counts, even when its value is empty.
+The [media reader](../next/mime.md#media-types) checks the whole field.
+Append `; broken` to the CSV type or disposition. A malformed type gives
+`?` and a malformed disposition gives an empty name.
+
 Empty parameters are skipped. With `attachment; ; filename="menu;;2.csv"`,
 both semicolons inside the quotes stay in the name.
 The first header with a given name also wins. Insert an empty
