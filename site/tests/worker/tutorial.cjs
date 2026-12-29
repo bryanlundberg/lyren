@@ -70,4 +70,39 @@ module.exports = function tutorial({ test, example, ask, full }) {
       assert.equal(result.diagnostics[0].code, 'N30')
     }
   })
+
+  test('postfix pops the right operand first and discards only a refused line', async () => {
+    await compare('postfix', [
+      ['', ''], ['   \n\n 8 ', '8\n'], ['1 7 3 * +\n10 2-\n7 2/', '22\n8\n3\n'],
+      ['0 1 -\n999999999 9 *', '4294967295\n410065399\n'],
+      ['0000000000 1 +\n9', 'error: number over nine digits\n9\n'],
+      ['1 2 0 / 3 +\n4\n+ 5\n6', 'error: division by zero\n4\nerror: missing operand\n6\n'],
+      ['1 2\nx\n3\t4 +\n5', 'error: missing operator\nerror: unexpected byte\n' +
+        'error: unexpected byte\n5\n']
+    ])
+  })
+
+  test('shared rows count once per edge and only refer backwards', async () => {
+    const rows = example('full/tree')
+    await output(rows, 'A')
+    await output(rows.replace('leaf 1,', 'leaf 2,'), 'B')
+    await output(rows.replace('leaf 15', 'leaf 16'), 'C')
+    await output(rows.replace('leaf 1,', 'leaf 64,'), '128')
+    await output(rows.replace('branch (2, 3)', 'branch (4, 3)'), 'expected an earlier row')
+    await output(rows.replace('rows[0..6]', 'rows[0..0]'), 'empty tree')
+  })
+
+  test('a selected byte needs valid text and a call needs a known name', async () => {
+    const pick = example('full/example')
+    await output(pick, 'A\n')
+    await output(pick.replace('choose true', 'choose false'), 'B\n')
+    await output(pick.replace('-> 65', '-> 195'), 'incomplete character\n')
+    const bad = example('full/unknown')
+    const reply = await full('check', bad)
+    assert.equal(reply.ok, false)
+    const { code, line, column, start, end } = reply.diagnostics[0]
+    assert.deepEqual([code, line, column], ['N30', 11, 18])
+    assert.equal(bad.slice(start, end), 'total')
+    await output(bad.replace('total 64', 'next 64'), 'A')
+  })
 }

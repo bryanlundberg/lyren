@@ -1,0 +1,91 @@
+// One expression per line. Each new line starts with an empty stack.
+let env.core.(
+  arith.(div),
+  array.(slice),
+  effect.(diverge, fail, log),
+  failure.(oom),
+  mem.(alloc),
+  io.(println),
+  num.(u32),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+
+let input := "3 4 + 2 *\n10 2 - 4 /\n7 0 /\n1 +\n2 3\n"
+
+let stack := (
+  | empty
+  | push (u32, stack)
+)
+
+let main :=
+  | () -> scan (str.bytes input) 0 empty 0 0
+
+// Keep a pending number until its first non-digit. An operator may follow
+// the last digit directly, as in 10 2-.
+let scan : bytes -> u32 -> stack -> u32 -> u32 -> () / log, alloc, fail oom, diverge :=
+  | data i values n digits when i < slice.len data -> (
+    let byte := u32 data[i];
+    match byte with
+      | b when b - 48 < 10 -> (
+        match digits with
+          | 9 -> refuse data (i + 1) "number over nine digits"
+          | _ -> scan data (i + 1) values (n * 10 + b - 48) (digits + 1)
+      )
+      | _ -> (
+        let ready := finish values n digits;
+        match byte with
+          | 10 -> (
+            report ready;
+            scan data (i + 1) empty 0 0
+          )
+          | 32 -> scan data (i + 1) ready 0 0
+          | op -> match operate op ready with
+            | ok next -> scan data (i + 1) next 0 0
+            | err why -> refuse data (i + 1) why
+      )
+  )
+  | _ _ values n digits -> report (finish values n digits)
+
+let finish : stack -> u32 -> u32 -> stack / alloc, fail oom :=
+  | values _ 0 -> values
+  | values n _ -> push (n, values)
+
+let report : stack -> () / log :=
+  | empty           -> ()
+  | push (n, empty) -> println "${n}"
+  | push _          -> println "error: missing operator"
+
+// Check the operation before inspecting the stack. An unknown byte is
+// still an error on a line with no operands.
+let operate : u32 -> stack -> result stack string / alloc, fail oom :=
+  | 42 values -> combine 42 values
+  | 43 values -> combine 43 values
+  | 45 values -> combine 45 values
+  | 47 values -> combine 47 values
+  | _ _       -> err "unexpected byte"
+
+let combine : u32 -> stack -> result stack string / alloc, fail oom :=
+  | op (push (right, push (left, rest))) -> (
+    match op with
+      | 42               -> ok (push (left * right, rest))
+      | 43               -> ok (push (left + right, rest))
+      | 45               -> ok (push (left - right, rest))
+      | _ when right = 0 -> err "division by zero"
+      | _                -> ok (push (div left right, rest))
+  )
+  | _ _ -> err "missing operand"
+
+let refuse : bytes -> u32 -> string -> () / log, alloc, fail oom, diverge :=
+  | data i why -> (
+    println "error: ${why}";
+    scan data (after_line data i) empty 0 0
+  )
+
+let after_line : bytes -> u32 -> u32 :=
+  | data i when i < slice.len data -> (
+    match data[i] with
+      | 10 -> i + 1
+      | _  -> after_line data (i + 1)
+  )
+  | _ i -> i

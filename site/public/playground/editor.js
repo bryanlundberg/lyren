@@ -293,6 +293,10 @@ const workshops = {
   'full/clauses':t('Message size','メッセージの長さ'),
   'full/uppercase':t('Part labels','部品ラベル'),
   'full/identifiers':t('Post bylines','投稿と著者'),
+  'full/postfix':t('Postfix expressions','後置記法の計算'),
+  'full/tree':t('Shared branches','枝の共有'),
+  'full/example':t('Choose a byte','バイトを選ぶ'),
+  'full/unknown':t('Repair a name','名前を直す'),
   'full/frames':t('Framed input','フレームの読み取り')
 }
 const examplesInS0 = {

@@ -93,6 +93,20 @@ In the [earlier edit](#evaluation), `println (signal 45)` fails at the inner cal
 
 Try `println (signal (45 < 43))`. The comparison gives `false`, the matching clause gives `"-"` and the outer call prints it. Swap the numbers and the comparison gives `true`. Now the same functions produce `+`.
 
+## Follow a byte from a call to the screen {#choose-byte}
+
+Open [Choose a byte](/playground/?example=full/example). Predict the output
+when you change `choose true` to `choose false`. The function returns 66
+instead of 65, so the letter changes from `A` to `B`. Undo the edit and
+replace 65 with 195. That byte can start a two-byte UTF-8 character.
+On its own it cannot form one, so the error clause prints
+`incomplete character`.
+
+Now check [Repair a name](/playground/?example=full/unknown). The checker
+selects `total` in the array element. Find the function that adds one,
+replace `total 64` with `next 64` and run it. You get `A` again. This time
+`print` leaves the cursor right after the letter.
+
 ## Workshop — read the contract of a size label {#describe-labels}
 
 You need a short size label for a transfer. Sometimes you have the data

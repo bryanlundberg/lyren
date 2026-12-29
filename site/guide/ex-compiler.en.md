@@ -359,6 +359,20 @@ x   [7, 1]
 
 Notice how the multiplication preserves the saved `1`. A proof that starts every subexpression on an empty stack would have nothing to say about this step.
 
+## Run the instructions as a postfix expression {#postfix}
+
+Open [Postfix expressions](/playground/?example=full/postfix) and replace
+the string in `input` with `"1 7 3 * +\n10 2-\n7 2/"`. We have replaced
+`x` with its value. The first line leaves the same `22` on the stack.
+The second prints `8`. The operator ends the pending number, and the
+top of the stack supplies the right operand. Integer division on the
+last line gives `3` even without a final newline.
+
+Try `"1 2 0 / 3 +\n4"`. Division by zero discards the saved `1` and
+skips the rest of that line. The next line prints `4`. Spaces separate
+numbers, and a tenth digit refuses the whole line. The calculator uses
+`u32` arithmetic, so `0 1 -` gives `4294967295`.
+
 ## Prove the compiler correct {#proof}
 
 Fix any word `x`. Let `V(e)` denote evaluation of a finite tree, interpreting leaves as their digit or the chosen word and branches as their indicated operation modulo 2^32. Write `C(e)` for the instructions above, `++` for concatenation and `v :: S` for pushing onto stack `S`. Running a sequence means taking its instructions in order, failing if a pop finds an empty stack.

@@ -123,6 +123,16 @@ NUL, and one more NUL ends it. The filters share [links.lyr](../cli/links.lyr),
 driver. [store.lyr](store.lyr) holds the records in memory that the driver keeps in a file
 of the host.
 
+The hosted Workshops menu pairs each example below with a
+[full program](../../site/guide/examples/std) of the same file name.
+Use `?example=full/postfix` on the Playground to open the full calculator.
+Where the offline version reads standard input, edit the `input` string
+in the full version. The [worker tests](../../site/tests/worker/tutorial.cjs)
+exercise both routes, including line recovery and the order of operands.
+The full tree uses a table of sums, so the same row can contribute twice
+without a second traversal. In the rejected full example, N30 selects
+`total` on line 11, column 18. Change the call to `next 64` to print `A`.
+
 ## Examples
 
 The catalog names each example, its file and the standard input that
@@ -138,7 +148,7 @@ comes with it. Its order is the menu order and the frame order.
 | Evaluate postfix arithmetic | [examples/postfix.lyr](examples/postfix.lyr) | `14`, `2`, then three refused lines |
 | Shared subtree | [tree.lyr](../compiler/examples/tree.lyr) | `A` |
 | Choose a letter | [example.lyr](../compiler/examples/example.lyr) | `A` and LF |
-| A rejected program | [examples/unknown.lyr](examples/unknown.lyr) | E19 at line 10, column 25 |
+| A rejected program | [examples/unknown.lyr](examples/unknown.lyr) | E19 at line 10, column 17 |
 
 The frames example is a small instance of Lyren's motivating parser: it
 borrows one input buffer, and an ordered guard compares each offset with

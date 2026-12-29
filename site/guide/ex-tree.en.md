@@ -51,6 +51,22 @@ Change the two calls in the branch clause to `walk b;` followed by `walk a`. Doe
 You get `CBA` and a newline. The root visits `C` first. The same arm runs again at the inner branch, so `B` comes before `A` there too.
 :::
 
+## Reuse a branch {#sharing}
+
+In [Shared branches](/playground/?example=full/tree), each leaf holds a
+number. Each branch adds the sums of two children. Number the rows from
+zero. Row 2 adds 15 and 17. Row 4 uses that 32 once, and row 5 uses it
+again. The table of sums grows to `[15, 17, 32, 1, 33, 65]`. The final
+sum fits in one ASCII byte and prints as `A`.
+
+Change `leaf 1,` to `leaf 2,` to print `B`. Undo the edit and change
+`leaf 15` to `leaf 16`. Why does that print `C`? Both paths through
+row 2 contribute an extra one, even though the program computes the sum
+in row 2 only once.
+
+Now make row 4 refer to itself with `branch (4, 3)`. At that point the
+table has only four entries, so `child` reports `expected an earlier row`.
+
 ## Sources {#section-4}
 
 :::sources
