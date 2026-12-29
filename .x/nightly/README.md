@@ -60,9 +60,11 @@ source and destination overlap, followed by a record that must be skipped.
 
 The [full-dialect reference reader](core/refs.lyr) tracks either the highest
 serial seen or the serial to retry. A retry is provisional until every row
-has passed. The [planner](version.lyr) supplies the prefix and a zeroed
-table. The loop stays there because the [module writer](../../lyren/modules/border.lyr)
-rejects a writable buffer alongside another buffer at the S0 boundary.
+has passed. The reader checks the date and commit before returning
+serial 1 for an empty listing. For a nonempty listing the [planner](version.lyr)
+supplies the prefix and a zeroed table. The loop stays there because the
+[module writer](../../lyren/modules/border.lyr) rejects a writable buffer
+alongside another buffer at the S0 boundary.
 The reader checks the prefix, calls the shared decimal reader and
 rejects repeated serials even if a probe wraps around the table.
 The [offline tests](spec.lyr) cover collisions, both orders of a retry,
