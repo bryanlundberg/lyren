@@ -17,6 +17,13 @@ type, and all that do the same one, or they are an overload set, where a name al
 belongs to no function. A type that names an input, as `array u8 n`, is not shared.
 [TYP.CLAUSE.104–108](../.x/tests/types/clauses/shared.lyr) show the rule.
 
+When an argument is a match, an arm that binds no name can supply its
+result type. In `(| n -> n + 1) (match b with | true -> 1 | false -> u8 2)`
+the second arm fixes the width even if the first one runs. An arm such as
+`some x -> x` is skipped during this lookup because an outer `x` could have
+another type. The match still checks all arms, guards and coverage where
+it stands. See [the match arguments](../.x/tests/inference/application/matches.lyr).
+
 A clause value passed to a function with type parameters can also take its input from
 the last argument, see [declarations](declarations.md). That argument is checked first
 unless locals stand on both sides, whose uses keep the order in which they run. Then a
