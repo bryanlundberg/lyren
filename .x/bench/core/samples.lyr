@@ -82,6 +82,36 @@ let {pub} readings : ref (slice u8) -> u32 -> u32 -> (bool, u32, u32, u32) :=
     )
   | _ _ _ -> (false, 0, 0, 0)
 
+// Both reports time a process between these two calls. Pass the slot
+// with the launch so the host never computes a row or advances a round.
+let {pub} report_action := (
+  | timing_complete
+  | missing_slot
+  | run_sample (u32, u32, (u32, u32, u32))
+)
+
+let {pub} begin_rounds : ref (slice u8) -> u32 -> report_action / diverge :=
+  | table stride -> launch_action (next_launch table stride 0 0)
+
+let {pub} finish_sample :
+  mut (slice u8) -> u32 -> (u32, u32, u32) -> u32 -> report_action / state, diverge :=
+  | table stride (round, slot, row) us
+    when 0 < stride ∧ 0 < slot ∧ slot ≤ div (slice.len table) stride -> (
+      match keep_report_time table stride row round us with
+        | false -> missing_slot
+        | true  -> (
+          // The write already verified that stride divides the table.
+          let columns := div (slice.len table) stride;
+          let limit   := div stride 4;
+          launch_action (seek_launch table stride columns limit round slot)
+        )
+    )
+  | _ _ _ _ -> missing_slot
+
+let launch_action : option (u32, u32, u32, u32, u32) -> report_action :=
+  | some (i, slot, column, row, path) -> run_sample (path, column, (i, slot, row))
+  | none -> timing_complete
+
 // Rotate the starting column on every round, including the warmup at
 // round zero. A missing executable still occupies its turn in the cycle.
 // Return the round, next slot, column, row offset and executable handle.

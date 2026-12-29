@@ -6,16 +6,19 @@ let env.core.(
   option.(none, some),
 )
 let env.samples.(
-  awfy_report, library_report, mix_answer, mix_seed, next_launch, oversized_table,
-  report_layout, row_size, table_size
+  begin_rounds, finish_sample, missing_slot, run_sample, timing_complete, awfy_report,
+  library_report, mix_answer, mix_seed, next_launch, oversized_table, report_layout,
+  row_size, table_size
 )
 let env.std.host.(exit, failure, success)
 
 let main : () -> exit / state, diverge :=
-  | () ->
-    match order () ∧ later () ∧ bounds () ∧ layouts () ∧ seeds () ∧ vectors () with
-      | true  -> success
-      | false -> failure 1
+  | () -> match schedule () ∧ layouts () ∧ seeds () ∧ vectors () ∧ turn () with
+    | true  -> success
+    | false -> failure 1
+
+let schedule : () -> bool / diverge :=
+  | () -> order () ∧ later () ∧ bounds ()
 
 // The middle program is missing. The warmup visits columns 0 and 2,
 // then the first measured round starts at 1 and visits 2 before 0.
@@ -176,4 +179,23 @@ let seeds : () -> bool :=
     match (late, end) with
       | ((some 98, some 128, some 203, some 255), (none, none)) -> first
       | _                                                       -> false
+  )
+
+// One missing program, then a warmup which leaves the sample untouched.
+// The same timing slot receives the sole measured launch.
+let turn : () -> bool / state, diverge :=
+  | () -> (
+    let data  := mut [u8 0, 0, 0, 0, 0, 0, 0, 0, 41, 0, 0, 0, 77, 0, 0, 0];
+    let first := begin_rounds data[0..16] 8;
+    let warm  := finish_sample (mut data[0..16]) 8 (0, 2, 8) 91;
+    let kept  := match (first, warm, data[12]) with
+      | (run_sample (41, 1, (0, 2, 8)), run_sample (41, 1, (1, 1, 8)), 77) -> true
+      | _                                                                  -> false;
+    let done  := finish_sample (mut data[0..16]) 8 (1, 1, 8) 42;
+    let short := finish_sample (mut data[0..15]) 8 (1, 1, 8) 99;
+    let odd   := finish_sample (mut data[0..16]) 8 (1, 1, 4) 9;
+    let past  := finish_sample (mut data[0..16]) 8 (1, 3, 8) 9;
+    match (kept, done, short, odd, past, data[12]) with
+      | (true, timing_complete, missing_slot, missing_slot, missing_slot, 42) -> true
+      | _                                                                     -> false
   )
