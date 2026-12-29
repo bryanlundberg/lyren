@@ -111,6 +111,9 @@ The [evidence check](parse/check_evidence.lyr) exercises the four counts
 and the two witness columns of the [coverage report](../coverage.lyr).
 A header beginning with `Rule` is skipped. A row starting with `R` and a
 digit must include both pipe separators, even if a witness is absent.
+The [count check](parse/check_counts.lyr) keeps the search for all four
+counts on the third line. The collector reads the rule total before
+reporting a missing intermediate field or a missing final count.
 
 The [case scanner](parse/cases.lyr) feeds the same hash to insertion and
 lookup. The [collector unit](report.files) joins it with the record store
