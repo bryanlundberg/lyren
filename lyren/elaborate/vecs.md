@@ -271,7 +271,10 @@ reader which place receives the value. For a literal slot, the
 keeps the previous length when known and the new value is a name or
 `vec.empty_in p ()` with a named provider. A more general argument
 can [change that slot](../../tests/soundness/numbers/replace_result.lyr)
-before the exchange.
+before the exchange. A [fresh mutable local](../../tests/soundness/numbers/mut_replace_result_twin.lyr)
+starts with the length of the returned vec. The slot keeps the incoming
+length. Later writes to the local, such as a [pop](../../tests/soundness/numbers/mut_replace_result.lyr),
+can shorten it independently.
 
 If a function binds the old value
 from replacing a literal slot with a checked nonempty vec and returns

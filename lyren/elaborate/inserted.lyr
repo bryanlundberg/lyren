@@ -50,21 +50,47 @@ let starts_empty : bytes -> bytes -> u32 -> bool :=
           | _           -> false
     )
 
-let start_outer : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e p pattern rhs -> match plain_name b pattern with
+// In mut (mem.replace ...), mut only gives the returned vec a fresh place.
+// Running end_passing again for mut would forget the length put in the slot.
+let read_apply : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> (
+    let held := match word_code b (first_child b node) = word_mut with
+      | true  -> lent_value b e node
+      | false -> 0;
+    match displaced_vec b e held with
+      | true  -> read_value b e p held
+      | false -> read_call  b e p node
+  )
+
+// Only a call returning the vec itself can initialize a new owner.
+// The exchange itself decides whether the previous length is known.
+let displaced_vec : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match true with
+    | _ when node = 0 -> false
+    | _ when opposite (node_kind b node = tree_apply)                 -> false
+    | _ when opposite (type_kind e (marked_type b e node) = type_vec) -> false
+    | _ -> (
+      let (how, _, _) := resolved_exchange b e node;
+      match how with
+        | replaces_contents -> true
+        | _                 -> false
+    )
+
+let start_outer : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e p pattern rhs step -> match plain_name b pattern with
     | 0    -> 0
     | name -> (
       let ty := lent_type e (marked_type b e name);
       match true with
         | _ when opposite (type_kind e ty = type_vec) -> 0
         | _ when steady b e name -> 0
-        | _                      -> start_vector b e p name ty (lent_value b e rhs)
+        | _                      -> start_vector b e p name ty (lent_value b e rhs) step
     )
 
-let start_vector : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e p name ty initial -> match initial with
+let start_vector : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e p name ty initial step -> match initial with
     | 0 -> 0
-    | _ when starts_empty b e initial -> (
+    | _ when starts_empty b e initial  -> (
       let kind := type_kind e (resolve e (type_first e ty));
       match true with
         | _ when kind = type_vec     -> start_index e p name
@@ -72,8 +98,9 @@ let start_vector : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when kind = type_nominal -> start_index e p name
         | _                          -> 0
     )
-    | _ when single_vec b e initial   -> note e name (one_item p)
-    | _                               -> 0
+    | _ when single_vec b e initial    -> note e name (one_item p)
+    | _ when displaced_vec b e initial -> note e name step
+    | _                                -> 0
 
 // The index is a property of this straight-line construction. It is not a
 // new assumption about the initial length of any input.
