@@ -1,6 +1,6 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, put)
+let env.s0.mem.(alloc, bytes, size)
 let env.package.cmp.(same)
 let env.package.encoding.html
 let env.package.encoding.percent
@@ -26,13 +26,23 @@ let wrong_at : u32 -> quote.decoded -> u32 :=
       | _ when at = wanted -> 1
       | _                  -> 0
 
-let quoted_between : u32 -> u32 :=
+let quoted_between : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | start stop data wanted -> (
+    let row := alloc (size wanted);
+    let _   := octets.frame row start stop;
+    let end := quote.into row data start;
+    match end with
+      | _ when end = stop -> is wanted row
+      | _                 -> 0
+  )
+
+let adjacent : u32 -> u32 :=
   | _ -> (
-    let row := alloc 11;
-    let _   := put (row, 0,  60);
-    let _   := put (row, 10, 62);
-    match quote.into row "a\n\x00" 1 with
-      | 10 -> is "<\"a\\n\\x00\">" row
+    let row := alloc 14;
+    let _   := octets.frame row 2 12;
+    let at  := quote.into row "" 2;
+    match quote.into row "\x00\n" at with
+      | 12 -> is "<<\"\"\"\\x00\\n\">>" row
       | _  -> 0
   )
 
@@ -92,7 +102,13 @@ env.test (
     | expect (quote.encode "\"\\"         |> is "\"\\\"\\\\\"")        to_be 1
     | expect (quote.encode "\x00\x7f\xe3" |> is "\"\\x00\\x7f\\xe3\"") to_be 1
     | expect (quote.width "a\n\x00") to_be 9
-    | expect (quoted_between 0) to_be 1
+
+  | it "returns the next offset and preserves both sides of a write"
+    | expect (quoted_between 1 10 "a\n\x00" "<\"a\\n\\x00\">") to_be 1
+    | expect (quoted_between 3 5  ""        "<<<\"\">>")       to_be 1
+    | expect (quoted_between 2 7  "abc"     "<<\"abc\"")       to_be 1
+    | expect (quoted_between 0 4  "\t"      "\"\\t\">>>")      to_be 1
+    | expect (adjacent 0) to_be 1
 
   | it "counts the quotes and spells the edges of printable ASCII"
     | expect (quote.width (every_byte 0)) to_be 737
