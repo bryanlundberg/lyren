@@ -116,6 +116,11 @@ Warmup and measured launches share a capture buffer across all rows.
 The [reader](core/answers.lyr) asks for at least 32 bytes on first use
 so a longer short answer can fit too. It includes one byte for the
 terminating NUL and restores it when the next program prints less.
+When a capture no longer fits, both reports double the previous capacity
+up to 4096 bytes. A first capture over 31 bytes or a jump beyond that
+growth gets its exact length plus one. This bounds spare room for short
+lines while the host retains all previous buffers. Allocation happens
+after the clock stops.
 AWFY keeps the path to `request.json` across rows. Every timed launch
 opens it again and transfers the descriptor to the process launcher.
 A harness time needs a byte after the second colon

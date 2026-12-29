@@ -90,3 +90,24 @@ let {pub} capture_space : mut (slice u8) -> u32 -> option u32 / state :=
       | false when used < 32 -> some 32
       | false                -> some (used + 1)
   )
+
+// The host retains every allocation. Double small buffers to avoid
+// allocating again for every extra byte of a growing capture.
+// Limit speculative space to a 4 KiB buffer. Larger captures and jumps
+// beyond twice the old capacity request just the space they need.
+let {pub} capture_action := (
+  | invalid_capture
+  | keep_capture
+  | grow_capture u32
+)
+
+let {pub} next_capture : mut (slice u8) -> u32 -> capture_action / state :=
+  | data used -> (
+    let room := slice.len data;
+    match capture_space data used with
+      | none   -> invalid_capture
+      | some 0 -> keep_capture
+      | some need when room ≤ 2048 ∧ need < 2 * room -> grow_capture (2 * room)
+      | some need when 2048 < room ∧ need < 4096     -> grow_capture 4096
+      | some need -> grow_capture need
+  )
