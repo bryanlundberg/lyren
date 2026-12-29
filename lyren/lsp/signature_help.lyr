@@ -1,7 +1,7 @@
 // J asks for the written type of a function at its call. Resolve the head
 // exactly as for definition. A local with the same spelling hides a function
 // even if its type is unknown.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes)
@@ -27,11 +27,11 @@ let signature_result : bytes -> u32 -> u32 :=
             | no_name    -> say_text "null" 0
             | name_at at -> called_function b e g at 0
           | _ -> (
-            let head := first_child b call;
+            let head := unwrapped b (first_child b (held_call b call));
             match node_kind b head = tree_name with
               | false -> say_text "null" 0
               | true  -> (
-                let index := argument_at b cursor (next_sibling b head) 0;
+                let index := active_input b call cursor;
                 called_function b e g (node_start b head) index
               )
           )
@@ -49,21 +49,47 @@ let before_space : bytes -> u32 -> u32 :=
       | 32 -> before_space b (at - 1)
       | _  -> at
 
-// Applications have a flat list of arguments. Of nested calls that have
-// reached an argument, take the one that starts last.
+// Take the innermost call with an argument at the cursor. In a chain
+// x |> f a |> g the two calls start together. Prefer the shorter one
+// when the cursor is on x. A space can extend a call past its end.
 let call_around : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b cursor back node best -> match node = load_word b 20 with
     | true  -> best
     | false -> (
       let next := match true with
         | _ when opposite (node_kind b node = tree_apply) -> best
-        | _ when node_end b node < back -> best
-        | _ when opposite (node_end b (first_child b node) < cursor) -> best
+        | _ when node_end b node < back               -> best
+        | _ when cursor < node_start b node           -> best
+        | _ when opposite (at_argument b node cursor) -> best
         | _ when best = 0 -> node
         | _ when node_start b best < node_start b node -> node
+        | _ when node_start b node < node_start b best -> best
+        | _ when node_end b node < node_end b best     -> node
         | _                                            -> best;
       call_around b cursor back (node + 20) next
     )
+
+// The source of a pipeline stands before the head. The operator and
+// the gap between that source and the stage are not arguments.
+let at_argument : bytes -> u32 -> u32 -> bool :=
+  | b call cursor -> match node_end b (first_child b call) < cursor with
+    | true  -> true
+    | false -> match piped_input b call with
+      | 0     -> false
+      | input -> opposite (node_end b input < cursor)
+
+// x |> f a supplies x last. In (f a) b the inner call has already
+// supplied a. Count explicit arguments as for the termination check.
+let active_input : bytes -> u32 -> u32 -> u32 :=
+  | b call cursor -> (
+    let head := first_child b call;
+    match cursor < node_start b head with
+      | true  -> supplied b call 0 - 1
+      | false -> (
+        let skip := supplied b (inner_call b call) 0;
+        argument_at b cursor (next_sibling b head) skip
+      )
+  )
 
 let argument_at : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b cursor node i -> match true with

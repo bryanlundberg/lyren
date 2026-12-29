@@ -310,6 +310,11 @@ type supplies a signature. The label includes the original type and names.
 Each explicit input contributes one parameter, including a function type
 in parentheses. Braced inputs do not advance the active parameter.
 
+In `1 |> plus 2`, requesting help on `1` selects the second parameter
+and on `2` the first. The [pipeline](../../.x/spec/02-language.md#projections-and-pipelines)
+supplies its input last. In `(plus 1) 2` the argument inside the parentheses
+has already filled the first parameter when the cursor reaches `2`.
+
 An incomplete tree, a shadowing local, an imported function, a position
 inside a braced argument or a call with no parameter left gives `null`.
 So do S0 and configuration files.
