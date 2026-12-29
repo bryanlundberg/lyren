@@ -290,7 +290,10 @@ told_within in [told_inputs.lyr](told_inputs.lyr) and
 `some`, and one that a partial call keeps, as in `map (| n -> n * 10)`. The local is not
 general, so uses at two widths would be a type error in full Lyren, and they are
 `unsupported generic` here. A clause whose number nothing in the type of the local
-holds, as in `keep (| n -> n + 1)`, waits on, as before.
+holds, as in `keep (| n -> n + 1)`, waits on, as before. The value of a declaration that
+is no clause value, as a table `let ops := (inc := (| n -> n + 1), ...)`, does the same,
+and its uses fix the number as calls fix that of a function, see
+[TYP.TERM.190–194](../.x/tests/types/terms/tables.lyr).
 
 The local may also hold the very arrow of a clause whose input is still
 unknown. In `let fs := ((| s -> s), true); let (f, x) := fs; f x`, the call
