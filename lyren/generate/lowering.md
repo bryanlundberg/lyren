@@ -641,11 +641,11 @@ its value. Status 1 means it failed and already dropped what it held.
   scope gives back: one that its scope writes as `x := e;` or `x.y := e;` or hands to a
   call. A `mut t` is the [numbers of these records](places.lyr), so those of a field are
   some of them. A name that passes such a loan on, as `k` in `let j := k;`, gives these
-  numbers, and any other use reads the value. The checker tells which, see `passes_loan`
-  in [conversions.lyr](conversions.lyr). A function that gives a `mut t` back returns
-  these numbers, and its caller writes there or reads what the place holds. An element
-  `xs[i]` that such a call takes or gives is the [place of its words](lent_parts.lyr) in
-  the block of `xs`, or that of [its bytes](small_places.lyr) for a `u8` and the like.
+  numbers. Other uses read the value, see `passes_loan` in
+  [conversions.lyr](conversions.lyr). A function returning `mut t` gives its caller
+  these numbers to read or write. For `ptr.from_mut xs[i]` and calls taking or returning
+  that loan, the place is that of the [element's words](lent_elements.lyr) in the
+  block of `xs`, or that of [its bytes](small_places.lyr) for a `u8` and the like.
   A `ptr t` or `ptr_mut t` carries its scalar place records and byte offset
   ([pointer_addresses.lyr](pointer_addresses.lyr)); `ptr.address`, `ptr.offset`,
   `ptr.with_address`, `ptr.map_address` and `ptr.as_const` check `[0, stride]` and raise
