@@ -5,23 +5,31 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // A put spends one slot. The loan check has already established that the
-// guard excludes every other access to its owner. Count earlier writes
-// through this name, never through a captured guard or a second name.
+// guard excludes every other access to its owner. Follow direct moves
+// backwards, adding writes under each name up to the move.
 let require_room : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e use at -> (
+  | b e use at -> match guard_room b e use 0 with
+    | true  -> 0
+    | false -> reject_rule e rule_evidence at
+
+let guard_room : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e use spent -> (
     let name  := local_binder e use;
     let bound := match name with
       | 0 -> 0
       | _ -> storage_binding b e (name + 20) use;
-    let spent := private_writes b e name use 0;
-    let room  := match true with
-      | _ when bound = 0 -> 0
-      | _ when repeated_use b e name use (use + 20)       -> 0
-      | _ when first_child b (first_child b bound) = name -> free_slots b e name bound
-      | _                                                 -> 0;
-    match spent < room with
-      | true  -> 0
-      | false -> reject_rule e rule_evidence at
+    match true with
+      | _ when bound = 0 -> false
+      | _ when repeated_use b e name use (use + 20) -> false
+      | _ when opposite (first_child b (first_child b bound) = name) -> false
+      | _ -> match private_writes b e name use spent with
+        | total when total = most_word -> false
+        | total -> (
+          let source := storage_initializer b bound;
+          match node_kind b source = tree_name with
+            | true  -> guard_room b e source total
+            | false -> total < free_slots b e name bound
+        )
   )
 
 // A loop body and a clause value can both run again. Nodes follow
@@ -152,7 +160,7 @@ let fixed_slots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           | 110 -> 1
           | 111 -> 0
           | 112 -> 0
-          | 115 -> published_writes b e use before
+          | 115 -> published_writes b e (use + 20) before 0
           | _   -> most_word;
         match spent < left with
           | false -> 0
@@ -171,18 +179,26 @@ let initial_slots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _                                                      -> 0
 
-let published_writes : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e use before -> match storage_binding b e (use + 20) before with
+// Follow the same moves forwards for an earlier spare. Only finish
+// commits the writes, even if the last name never wrote a slot itself.
+let published_writes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e source before spent -> match storage_binding b e (source + 20) before with
     | 0 -> most_word
-    | bound when storage_initializer b bound = use + 20 -> (
+    | bound when storage_initializer b bound = source -> (
       let name := first_child b (first_child b bound);
       match previous_use b e (before - 20) name most_word with
         | 0 -> 0
-        | last when storage_use b e last = word_finish -> private_writes b e name last 0
-        | _ when private_writes b e name before 0 = most_word -> most_word
-        | _                                                   -> 0
+        | last when last = name -> most_word
+        | last -> (
+          let total := private_writes b e name last spent;
+          match storage_use b e last with
+            | _ when total = most_word        -> most_word
+            | code when code = word_finish    -> total
+            | code when code - word_write < 2 -> 0
+            | _                               -> published_writes b e last before total
+        )
     )
-    | _                                                 -> most_word
+    | _                                               -> most_word
 
 // Only a propagated reservation in the preceding step guarantees room.
 // The owner is compared by its binding, even when another has the same name.
