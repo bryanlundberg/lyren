@@ -542,6 +542,31 @@ Compare the [result](../../tests/compiler/coda/graph/modules/scaled_trips_less.c
 [scalar calls](../../tests/compiler/coda/graph/access_actions.txt) and
 [vector calls](../../tests/compiler/coda/graph/vector_loops.txt).
 
+### Tagged peaks
+
+A loop can also skip its body. When the two ends acquire a common base
+after [projection](affine.lyr), compare the unsigned words before
+subtracting them. On each part between wraps, take the greatest positive
+gap, or zero if the lower end never falls below the upper. Keep the
+smaller of this bound and the bounds from the original intervals and
+the modular difference. If the [walk](affine_gaps.lyr) runs out of
+steps, the other bounds still apply.
+
+In [tagged_peaks](../../tests/compiler/coda/graph/modules/tagged_peaks.coda)
+the quotient q runs from 0 to 15. In `seven` the ends reduce to
+`9*q` and `8*q + 7`. Their difference wraps for q above seven, but
+the body then runs zero times. The loop never reaches eight rounds.
+In `middle` the lower word is `5*q - 5`, the upper `4*q + 3`.
+Both endpoints of the domain skip the body. At q = 1 the lower
+word wraps to zero and the loop runs seven times. Raising the
+upper end by one in `longer` keeps the vector copy. In `stop` the
+maximum is three, below the threshold for hoisting the second test.
+
+See the [result](../../tests/compiler/coda/graph/modules/tagged_peaks_less.coda),
+[edits](../../tests/compiler/coda/graph/remaining.txt),
+[scalar calls](../../tests/compiler/coda/graph/loop_actions.txt) and
+[vector calls](../../tests/compiler/coda/graph/vector_loops.txt).
+
 ### Tagged operands
 
 [Scalar evolution](evolution.lyr) can use the same [base](affine.lyr)
