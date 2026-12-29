@@ -152,7 +152,7 @@ space stays bounded by one function.
 
 An optional ASCII request line precedes the Wire bytes.
 Only [loop offload](teams.md#recognizing-a-loop) also requires an
-`@gpu` line for the requested export. Use this
+`kernel name` line for the requested export. Use this
 [graph fixture](../../tests/compiler/coda/graph/modules/gpu_map.coda) to
 compare the report and the shader for the same pair of stages.
 

@@ -1,0 +1,119 @@
+// Compare resolved declarations so a shadow or an unrelated function
+// called offload cannot opt in.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes)
+
+let gpu_plan : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f first own name -> match true with
+    | _ when name = 0           -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let provider := find_declaration b e name;
+      match true with
+        | _ when fr_is_prog f -> gpu_bindings b e o f first own provider 0
+        | _ when gpu_asked f  -> gpu_bindings b e o f first own provider 0
+        | _                   -> 0
+    )
+
+// Public bindings in source order define the same one-based handles in
+// a program and in its GPU package. Zero is always an unbound descriptor.
+let gpu_bindings :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f node own provider count -> match true with
+    | _ when node = 0           -> 0
+    | _ when provider = 0       -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let name  := coda_bound_name b node;
+      let found := match true with
+        | _ when opposite (name_module b name = own) -> 0
+        | _ when names_public b (first_child b node) -> find_declaration b e name
+        | _                                          -> 0;
+      let total := match found with
+        | 0 -> count
+        | _ -> gpu_binding b e o f (found - 1) own provider count;
+      gpu_bindings b e o f (next_sibling b node) own provider total
+    )
+
+let gpu_binding :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f index own provider count -> (
+    let value := unwrapped b (declaration_value e index);
+    let head  := first_child b value;
+    let arg   := next_sibling b head;
+    match true with
+      | _ when opposite (declaration_kind e index = 3)         -> count
+      | _ when opposite (node_kind b value = tree_apply)       -> count
+      | _ when opposite (node_kind b head = tree_name)         -> count
+      | _ when opposite (find_declaration b e head = provider) -> count
+      | _ -> (
+        let target := gpu_target b e arg own;
+        let at     := node_start b value;
+        match target with
+          | 0 when gpu_asked f -> unsupported e missing_gpu at
+          | 0 -> count
+          | _ -> (
+            let _ := store_word o (gpu_base + index * 4) (count + 1);
+            let _ := match true with
+              | _ when opposite (gpu_asked f)       -> 0
+              | _ when 0 < gpu_alias o (target - 1) -> unsupported e missing_gpu at
+              | _ -> store_word o (gpu_names + (target - 1) * 4) (index + 1);
+            count + 1
+          )
+      )
+  )
+
+let gpu_target : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e arg own -> (
+    let name := unwrapped b arg;
+    match true with
+      | _ when 0 < next_sibling b arg -> 0
+      | _ when opposite (node_kind b name = tree_name) -> 0
+      | _ when opposite (name_module b name = own)     -> 0
+      | _ -> match find_declaration b e name with
+        | 0 -> 0
+        | n when declaration_kind e (n - 1) = 2 -> n
+        | _                                     -> 0
+  )
+
+let gpu_alias : bytes -> u32 -> u32 :=
+  | o index -> load_word o (gpu_names + 4 * index)
+
+let gpu_export_index : bytes -> u32 -> u32 :=
+  | o index -> match gpu_alias o index with
+    | 0 -> index
+    | n -> n - 1
+
+// The standard kernel descriptor has one word. Never call the source
+// function to construct the handle or to service a failed dispatch.
+let gpu_handle : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f n width at -> match width with
+    | 1 -> finish_tail e f (ir_vlist_one e f (emit_const32 e f n at) at) true
+    | _ -> (unsupported e missing_gpu at, 0)
+
+let gpu_flush : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := gpu_exports b e o 0;
+    w2_write_module o f
+  )
+
+let gpu_exports : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o i -> match i = declaration_count e with
+    | true  -> 0
+    | false -> (
+      let _ := match gpu_entry o i with
+        | 0 -> 0
+        | _ -> (
+          let name := declaration_name e i;
+          let _    := coda_write_text "kernel " 0;
+          let _    := write_arena_bytes b (syntax_source_base + node_start b name)
+            (syntax_source_base + node_end b name);
+          write 10
+        );
+      gpu_exports b e o (i + 1)
+    )
+
+let gpu_entry : bytes -> u32 -> u32 :=
+  | o index -> load_word o (gpu_base + 4 * index)

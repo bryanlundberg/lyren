@@ -31,11 +31,36 @@ static int word(uint32_t *out) {
   return 1;
 }
 
+// A typed dispatch specializes a seeded reduction to one iteration count.
+// Entry numbers refer to the same source unit as the executable.
+struct call {
+  uint32_t entry, iterations, seed;
+};
+
+static int typed_header(FILE *file, struct call *call) {
+  uint32_t words[3];
+  if (fread(words, 4, 3, file) != 3 || memcmp(words, "LGT1", 4) ||
+      !words[1] || words[1] > 4096 || !words[2] || words[2] > max_count)
+    return 0;
+  call->entry = words[1];
+  call->iterations = words[2];
+  return 1;
+}
+
 // In a session, a Lyren program supplies the data, never the file path,
 // shader, launch geometry or buffer capacities.
-static int dispatch(const char *path, FILE *request, FILE *reply) {
+static int dispatch(const char *path, FILE *request, FILE *reply,
+                    const struct call *typed) {
   FILE *f = fopen(path, "rb");
   if (!f) return 2;
+  if (typed) {
+    struct call record;
+    if (!typed_header(f, &record) || record.entry != typed->entry ||
+        record.iterations != typed->iterations) {
+      fclose(f);
+      return 2;
+    }
+  }
   uint32_t header[16];
   if (fread(header, sizeof(*header), 8, f) != 8) return 2;
   uint32_t n = header[1], tile = 1, height = 1, depth = 1, count;
@@ -75,7 +100,12 @@ static int dispatch(const char *path, FILE *request, FILE *reply) {
       fgetc(f) != EOF || ferror(f)) return 2;
   fclose(f);
 
-  if (request) {
+  if (typed) {
+    if (memcmp(header, "LGP2", 4) || count != 2 || n != 64 ||
+        height != 1 || depth != 1 || header[5] != 1 ||
+        words[0] != 1 || words[1] != 1 || access[0] != 1 || access[1] != 2)
+      return 2;
+  } else if (request) {
     uint32_t sizes[2], in = 0, out = 0;
     for (uint32_t i = 0; i < count && n; ++i) {
       if (access[i] & 1) in += 4 * words[i];
@@ -95,7 +125,9 @@ static int dispatch(const char *path, FILE *request, FILE *reply) {
     if (!data) { status = 1; goto done; }
     buffers[i] = (struct binding){data, words[i]};
     if (n && (access[i] & 1)) {
-      if (request) {
+      if (typed) {
+        data[0] = typed->seed;
+      } else if (request) {
         if (fread(data, 4, words[i], request) != words[i]) goto done;
       } else {
         for (uint32_t j = 0; j < words[i]; ++j)
@@ -103,7 +135,7 @@ static int dispatch(const char *path, FILE *request, FILE *reply) {
       }
     }
   }
-  if (!request) {
+  if (!request && !typed) {
     int c;
     do c = getchar(); while (isspace(c));
     if (c != EOF || ferror(stdin)) goto done;
@@ -111,7 +143,7 @@ static int dispatch(const char *path, FILE *request, FILE *reply) {
   status = 1;
   if (n && launch(shader, length, n, tile, height, depth, count, buffers, 1))
     goto done;
-  if (reply && fputc(0, reply) == EOF) goto done;
+  if (reply && !typed && fputc(0, reply) == EOF) goto done;
   for (uint32_t i = 0; i < count && n; ++i) {
     if (!(access[i] & 2)) continue;
     if (reply) {
@@ -137,13 +169,62 @@ static int serve(int count, char **paths, FILE *request, FILE *reply) {
     int slot = fgetc(request);
     if (slot == 255) break;
     if (slot < 0 || slot >= count) return 2;
-    int status = dispatch(paths[slot], request, reply);
+    int status = dispatch(paths[slot], request, reply, NULL);
     if (status) return status;
   }
   return 0;
 }
 
-static int session(char **args, int count) {
+static int field(FILE *stream, int end, uint32_t *value) {
+  uint64_t n = 0;
+  int c = fgetc(stream);
+  if (!isdigit(c)) return 0;
+  do {
+    n = n * 10 + (c - '0');
+    if (n > UINT32_MAX) return 0;
+    c = fgetc(stream);
+  } while (isdigit(c));
+  *value = (uint32_t)n;
+  return c == end;
+}
+
+// Reserve ASCII RS for env.std.gpu. Other bytes, including the printed
+// result of main, pass through. No shader runs until a complete request.
+static int serve_typed(int count, char **paths, FILE *request, FILE *reply) {
+  struct call records[255];
+  for (int i = 0; i < count; ++i) {
+    FILE *f = fopen(paths[i], "rb");
+    if (!f) return 2;
+    int ok = typed_header(f, &records[i]);
+    fclose(f);
+    if (!ok) return 2;
+    for (int j = 0; j < i; ++j)
+      if (records[j].entry == records[i].entry &&
+          records[j].iterations == records[i].iterations) return 2;
+  }
+  int c;
+  while ((c = fgetc(request)) != EOF) {
+    if (c != 30) {
+      if (putchar(c) == EOF) return 1;
+      continue;
+    }
+    struct call call;
+    char tag[4];
+    if (fread(tag, 1, 4, request) != 4 || memcmp(tag, "GPU ", 4) ||
+        !field(request, ' ', &call.entry) ||
+        !field(request, ' ', &call.iterations) ||
+        !field(request, '\n', &call.seed)) return 2;
+    int i = 0;
+    while (i < count && (records[i].entry != call.entry ||
+           records[i].iterations != call.iterations)) ++i;
+    if (i == count) return 2;
+    int status = dispatch(paths[i], NULL, reply, &call);
+    if (status) return status;
+  }
+  return ferror(request) || fflush(stdout);
+}
+
+static int session(char **args, int count, int typed) {
   if (count < 1 || count > 255) return 2;
   int input[2], output[2];
   if (pipe(input) || pipe(output)) return 1;
@@ -156,7 +237,7 @@ static int session(char **args, int count) {
       _exit(1);
     if (input[0] != STDIN_FILENO) close(input[0]);
     if (output[1] != STDOUT_FILENO) close(output[1]);
-    char *program[] = {args[0], NULL};
+    char *program[] = {args[0], typed ? "lyren-gpu-v1" : NULL, NULL};
     execv(program[0], program);
     _exit(1);
   }
@@ -165,10 +246,13 @@ static int session(char **args, int count) {
   signal(SIGPIPE, SIG_IGN);
   FILE *request = fdopen(output[0], "rb");
   FILE *reply = fdopen(input[1], "wb");
-  int status = request && reply ? serve(count, args + 1, request, reply) : 1;
+  int status = 1;
+  if (request && reply)
+    status = typed ? serve_typed(count, args + 1, request, reply)
+                   : serve(count, args + 1, request, reply);
   if (reply) fclose(reply);
   else close(input[1]);
-  if (!status) {
+  if (!status && !typed) {
     int c;
     while ((c = fgetc(request)) != EOF)
       if (putchar(c) == EOF) { status = 1; break; }
@@ -186,7 +270,8 @@ static int session(char **args, int count) {
 
 int main(int argc, char **argv) {
 #ifdef LYREN_GPU_SESSION
-  if (argc >= 4 && !strcmp(argv[1], "--run")) return session(argv + 2, argc - 3);
+  if (argc >= 4 && !strcmp(argv[1], "--run")) return session(argv + 2, argc - 3, 0);
+  if (argc >= 4 && !strcmp(argv[1], "--typed")) return session(argv + 2, argc - 3, 1);
 #endif
-  return argc == 2 ? dispatch(argv[1], NULL, NULL) : 2;
+  return argc == 2 ? dispatch(argv[1], NULL, NULL, NULL) : 2;
 }

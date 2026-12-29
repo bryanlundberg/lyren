@@ -6,8 +6,8 @@ The schemas extend [library profile 1](19-services.md) under env.std. The last
 data argument is the pipeline input. A bare input moves, ref borrows, mut borrows
 exclusively. A returned view keeps its loan. N is a checked natural extent, E and F
 are input effects and index has the target width. Count effects of mutation,
-cleanup, callbacks and providers where they run. Sinks, comparators and protocols
-are ordinary values without receiver search.
+cleanup, callbacks and providers where they run. Sinks and comparators, like
+protocols, are ordinary values without receiver search. See [GPU](../../std/next/gpu.md).
 
 ## Traversal
 

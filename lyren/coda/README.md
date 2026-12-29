@@ -75,17 +75,23 @@ and [typed refusal](../.x/spec/25-placement.md#backing-storage). Only the
 
 For [loop offload](../std/shader/teams.md#offload-an-ordinary-loop),
 use `printf V | cat - marked tree | next_coda > module.gpu-input`
-after the same checks. Only public function declarations marked
-[`@gpu`](../.x/spec/18-interfaces.md#gpu-loop-opt-in) in the root module
-are selected for export. With no such root the request fails with
-`unsupported gpu annotation@0`. A helper reached from a root does not
-acquire permission.
+after the same checks. Include [env.std.gpu](../std/next/gpu.lyr) in the
+linked sources. Only a public binding in the root module with a direct
+application of [gpu.offload](../std/next/gpu.md) to a named function in
+that module creates an entry. Linking resolves import aliases before
+[selection](gpu.lyr). Another module's `offload` has no such meaning.
 
-The result is one ASCII line `@gpu name\n` per export followed by a
-regular Wire v2 library. Feed the whole result after an explicit
-[`auto` request](../../coda/spirv/teams.md#recognizing-a-loop).
-Program and ordinary library mode ignore the marker and emit only Wire.
-None of these modes starts a GPU.
+The function may be private. Its export has the descriptor's name.
+Helpers remain internal. No qualifying root gives `unsupported gpu kernel@0`.
+This mode also refuses two exports for the same function and unsupported
+targets such as anonymous functions.
+
+The result is one ASCII line `kernel name\n` per descriptor in source order
+followed by a regular Wire v2 library. Feed the whole result after an
+explicit [`auto` request](../../coda/spirv/teams.md#recognizing-a-loop).
+Program mode binds each descriptor to its one-based position in that
+list. Programs and ordinary libraries emit only Wire. None of these
+modes starts a GPU.
 
 ## Wire v2
 

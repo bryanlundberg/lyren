@@ -82,16 +82,24 @@ operation needs synchronization across workgroups.
 
 `AP auto n 1 1 name` checks a permitted export and reports the schedule
 that `KP` or `DP` would emit. For [Lyren source](../../lyren/std/shader/teams.md#offload-an-ordinary-loop)
-use `let {pub} @gpu name` and the `V` output of `next_coda`. An ordinary
-library or program never opts in.
+use `let {pub} name := gpu.offload f` and the `V` output of `next_coda`.
+An ordinary library or program never opts in.
 
-For hand-written Coda, insert one ASCII `@gpu name\n` per permitted
+For hand-written Coda, insert one ASCII `kernel name\n` per permitted
 export between the request and the unmodified Wire module. For example,
-send `DP auto 129 1 1 sum\n@gpu sum\n` then the assembled sum module.
-The reader accepts up to 4096 lines and requires an exact match for the
-selected name. Missing permission gives `unsupported missing @gpu` even
-for analysis. These lines express the caller's intent. They are neither
-an authentication mechanism nor a claim about dependence.
+send `DP auto 129 1 1 sum\nkernel sum\n` then the assembled sum module.
+The reader accepts up to 4096 entries. It requires exactly one match
+for the selected name. Missing permission gives `unsupported missing kernel`
+even for analysis. Duplicate matches give `unsupported kernel entry`.
+These lines express the caller's intent. The compiler still checks
+dependence, and the caller must trust the module.
+
+`TP auto n 1 1 name` packages a seeded countdown for
+[typed dispatch](../../lyren/std/next/gpu.md). Other schedules are refused.
+The first twelve bytes are ASCII `LGT1`, the one-based line number of
+the selected descriptor and the iteration count n, both little-endian
+u32. The rest is the corresponding `DP` output, a 64-byte LGP2 record
+and the shader. The launch width is 64 even when n differs.
 
 The first argument is specialized to n.
 [Detection](offload.lyr) traces SSA definitions, checks the

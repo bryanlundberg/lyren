@@ -436,13 +436,38 @@ let clear_imports : bytes -> u32 -> u32 :=
       clear_imports l (at + 4)
     )
 
+// Module headers leave the linked tree. Preserve the identity of the
+// standard offload operation on its declaration for Coda. An importing
+// module can choose any local spelling. No call site gets a marker.
+let keep_gpu_origin : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b path first header -> match node_kind b path = tree_select with
+    | false -> 0
+    | true  -> (
+      let above := first_child b path;
+      match true with
+        | _ when opposite (first_part b above 3 (packed 115 116 100 0)) -> 0
+        | _ when spells_short b (next_sibling b above) 3 (packed 103 112 117 0) ->
+          mark_offload b first header
+        | _                                                                     -> 0
+    )
+
+let mark_offload : bytes -> u32 -> u32 -> u32 :=
+  | b node header -> match node = header with
+    | true  -> 0
+    | false -> match spells_one b (bound_pattern b node) "offload " 0 with
+      | true  -> put (b, node + 1, 2)
+      | false -> mark_offload b (next_sibling b node) header
+
 let link_modules : bytes -> bytes -> u32 -> u32 :=
   | b l row -> match row = load_word l 0 with
     | true  -> 0
     | false -> (
       let header := load_word l (row + 8);
-      let _      := enter_place b l (load_word l row);
-      let _      := link_module b l (load_word l (row + 4)) header (row_module row);
+      let path   := load_word l row;
+      let first  := load_word l (row + 4);
+      let _      := enter_place b l path;
+      let _      := link_module b l first header (row_module row);
+      let _      := keep_gpu_origin b path first header;
       let _      := match first_of_path b l row with
         | true  -> mark_linked b header
         | false -> mark_misplaced b (first_child b header);

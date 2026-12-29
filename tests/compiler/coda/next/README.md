@@ -5,11 +5,12 @@ On Apple silicon [`aarch64_macos`](../../darwin/README.md#sources-through-coda) 
 place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
 [on_linux.lyr](on_linux.lyr).
 
-[GPU selection](pairs.lyr) compares complete program and library bytes
-with and without `@gpu` in [gpu.txt](gpu.txt).
-It also checks that `V` refuses unmarked input
-and returns only explicitly marked exports with the expected permission
-lines and Wire payload when other public functions and `main` are present.
+[GPU selection](pairs.lyr) links [gpu.txt](gpu.txt) with the standard
+module and with a differently named control. Ordinary calls must produce
+identical program bytes. Only the standard operation selects exports,
+including through an import alias. The test compares the complete `V`
+output against the descriptor list in source order and the Wire library
+of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
 
 1. Every program in [programs.txt](programs.txt) (and its sibling program
    tables, including [float_programs.txt](float_programs.txt),

@@ -1,0 +1,57 @@
+// A kernel is a typed reference to a device entry. Only direct Coda
+// programs bind public offload definitions. Zero cannot name a shader.
+let env.core.(
+  array.(vec),
+  effect.(effect, fail, state),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(option, some),
+  result.(err, ok, result),
+  text.(string),
+)
+
+let {pub} kernel :=
+  | f -> (entry : u32,)
+
+let {pub} offload : (a -> b) -> kernel (a -> b) :=
+  | _ -> kernel (entry := 0,)
+
+// The typed Vulkan session owns standard input. A request has a reserved
+// record separator, three decimal words and LF. The response is one
+// little-endian word. No implicit device launch or CPU fallback.
+let {pub} execute : effect := (io, state, alloc, fail u32)
+
+let {pub} dispatch : kernel (u32 -> u32 -> u32) -> u32 -> u32 -> u32 / execute :=
+  | k count seed -> match k.entry with
+    | 0                -> fail 1
+    | _ when count = 0 -> fail 2
+    | _ when 1048576 < count -> fail 2
+    | n -> match argument 0 with
+      | some "lyren-gpu-v1" -> submit n count seed
+      | _                   -> fail 3
+
+let submit : u32 -> u32 -> u32 -> u32 / execute :=
+  | entry count seed -> match give_text 1 "\u{1e}GPU ${entry} ${count} ${seed}\n" with
+    | err _ -> fail 4
+    | ok () -> (
+      let data := mut (vec.empty ());
+      receive 4 data
+    )
+
+let receive : u32 -> mut (vec u8) -> u32 / execute :=
+  | fuel data -> match vec.len data with
+    | n when 3 < n    ->
+      u32 data[0] + (u32 data[1] << 8) + (u32 data[2] << 16) + (u32 data[3] << 24)
+    | _ when fuel = 0 -> fail 5
+    | n -> match pour_input (4 - n) data with
+      | ok 0  -> fail 5
+      | ok _  -> receive (fuel - 1) data
+      | err _ -> fail 5
+
+let argument : u32 -> option string / io
+
+let give_text : u32 -> ref string -> result () u32 / io
+
+let pour_input : u32 -> mut (vec u8) -> result u32 u32 / alloc, io, state
+
+let env.module := env.std.gpu

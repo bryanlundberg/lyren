@@ -65,18 +65,20 @@ and [executable fixtures](../../../tests/compiler/visibility/README.md).
 
 ## GPU loop opt-in
 
-In the full dialect, `let {pub} @gpu f` permits an explicit request to
-parallelize the loop in `f`. Write the annotation once, before the plain
-name of a public function with its own clauses. It grants no visibility
-and does not propagate to callees or through a selection. The name
-`gpu` on its own remains an ordinary identifier.
+A full-dialect program opts in with an ordinary binding, for example
+`let {pub} total_gpu := gpu.offload total` after `let env.std.gpu`. It may
+give the result the type `gpu.kernel (u32 -> u32 -> u32)`. The names,
+visibility, type applications and [effects](19-services.md) follow
+the ordinary rules. The binding grants no additional visibility to
+`total` or to its callees. An ordinary call of `total` stays on the CPU.
 
-Ordinary calls, library exports and program entry keep their semantics.
-The annotation neither starts a device nor asserts independence. The
-[GPU library request](../../coda/README.md#gpu-library-mode) selects
-annotated roots. An explicit [loop request](../../../coda/spirv/teams.md#recognizing-a-loop)
-must still establish a supported schedule or report refusal. Device
-execution requires a separate dispatch.
+The [GPU library request](../../coda/README.md#gpu-library-mode) recognizes
+the resolved [library operation](../../std/next/gpu.md) on a named function.
+It selects the public descriptor as the export. A [loop request](../../../coda/spirv/teams.md#recognizing-a-loop)
+must establish a supported schedule or report refusal. Neither operation
+launches a device. A call such as `gpu.dispatch total_gpu n seed` requests
+execution, with the effects of `gpu.execute`. Failure does not retry the
+source function on the CPU.
 
 ## Loading and coherence
 

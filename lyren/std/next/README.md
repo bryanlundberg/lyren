@@ -11,6 +11,7 @@ the module header that gives its import path.
 | [result.lyr](result.lyr) | `env.std.result` |
 | [container.lyr](container.lyr) | `env.std.container` |
 | [io.lyr](io.lyr) | `env.std.io`, see [output](io.md) |
+| [gpu.lyr](gpu.lyr) | `env.std.gpu`, see [kernel descriptors and dispatch](gpu.md) |
 | [host.lyr](host.lyr) | `env.std.host`, see [the host](host.md) |
 | [list.lyr](list.lyr) | `env.std.list`, see [lists](list.md) |
 | [vec.lyr](vec.lyr), [vec/fill.lyr](vec/fill.lyr) and [vec/stable.lyr](vec/stable.lyr) | `env.std.vec`, see [vecs of items](vec.md) |

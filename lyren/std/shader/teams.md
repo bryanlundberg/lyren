@@ -86,39 +86,42 @@ compilation or the [CPU checks](../../../coda/spirv/README.md#tests).
 
 ## Offload an ordinary loop
 
-Opt in at the public function declaration with
-[`@gpu`](../../.x/spec/18-interfaces.md#gpu-loop-opt-in). Ordinary builds
-and calls still run on the CPU. Use the separate `V` request to collect
-marked exports, then select one by name with `auto`. Analysis (`AP`) and
-generation (`KP`, `DP`) never launch the shader. Run it explicitly with
-the Vulkan host or [`run_gpu`](#run-a-lyren-program).
+Import [env.std.gpu](../next/gpu.md) in the full dialect. Keep the
+original function for ordinary CPU calls. Publish a descriptor and
+call `dispatch` explicitly, as in [total.lyr](../../../tests/next/gpu/total.lyr).
+
+```lyren
+let {pub} total_gpu : gpu.kernel (u32 -> u32 -> u32) := gpu.offload total
+
+let compute : u32 -> u32 / gpu.execute :=
+  | n -> gpu.dispatch total_gpu n 1
+```
 
 Here `auto` specializes the first argument to 129 and recognizes a sum.
 The only input word is the initial accumulator. The result should equal
-1 + 129 × 130 / 2.
+1 + 129 × 130 / 2. Build the executable and the typed shader from the
+same module. The CLI loads the standard module for the executable.
+Include it explicitly for the parse filter.
 
 ```bash
-cat > "$D/total.lyr" <<'LYREN'
-let env.core.num.(u32)
-
-let {pub} @gpu total : u32 -> u32 -> u32 :=
-  | n acc -> match n with
-    | 0 -> acc
-    | _ -> total (n - 1) (acc + n)
-LYREN
-printf I | cat - "$D/total.lyr" | "$tools/lsp_parse" > "$D/tree"
+cp tests/next/gpu/total.lyr "$D/total.lyr"
+"$lyr" build --dialect full "$D/total.lyr"
+printf I | cat - lyren/std/next/gpu.lyr "$D/total.lyr" | "$tools/lsp_parse" > "$D/tree"
 printf M | cat - "$D/tree" | "$tools/lsp_check" > "$D/marks"
 printf C | cat - "$D/marks" "$D/tree" | "$tools/lsp_settle" | grep -x accepted
 printf V | cat - "$D/marks" "$D/tree" | "$tools/next_coda" > "$D/total.gpu-input"
-{ echo 'AP auto 129 1 1 total'; cat "$D/total.gpu-input"; } |
+{ echo 'AP auto 129 1 1 total_gpu'; cat "$D/total.gpu-input"; } |
   "$D/compile_spirv" | grep -x 'parallel auto-countdown i32'
-{ echo 'DP auto 129 1 1 total'; cat "$D/total.gpu-input"; } |
-  "$D/compile_spirv" > "$D/total.gpu"
-tail -c +65 "$D/total.gpu" | spirv-val --target-env vulkan1.1 -
-echo 1 | "$D/vulkan" "$D/total.gpu" > "$D/out"
-printf '8386\n' | cmp - "$D/out"
+{ echo 'TP auto 129 1 1 total_gpu'; cat "$D/total.gpu-input"; } |
+  "$D/compile_spirv" > "$D/total.tgpu"
+tail -c +77 "$D/total.tgpu" | spirv-val --target-env vulkan1.1 -
+"$D/vulkan" --typed .work/next/total "$D/total.tgpu" > "$D/out"
+printf 'value 8386\n' | cmp - "$D/out"
 ```
 
-For a [memory loop](../../../coda/spirv/teams.md#recognizing-a-loop),
-supply the current memory prefix and apply an update result to that prefix.
-Offload is explicit. Unrecognized loops fail at compilation.
+For each additional descriptor or count, generate another `TP` file.
+Supply the files in any order. The host selects by entry and count.
+Only a dispatch requests execution. Running the executable on its own
+fails with code 3 in Lyren. For a [memory loop](../../../coda/spirv/teams.md#recognizing-a-loop),
+continue to use `DP` with the live memory prefix. Apply an update result
+to that prefix. Unrecognized loops fail at shader compilation.

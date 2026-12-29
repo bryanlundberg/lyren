@@ -3,7 +3,7 @@
 // image from lsp_parse (I) or next_run (K) for Library mode. Prefix the request
 // with 'B' for a host buffer and declarations ('A' adds the ABI map,
 // 'G' selects the map and JS adapter declarations),
-// 'V' for a GPU library with explicit offload annotations,
+// 'V' for the functions of public kernel descriptors,
 // 'P' for Program mode (exporting
 // only `main : () -> ()` that prints `value <result>\n`) or 'W' for World mode.
 // A letter behind the 'P' names the system, see README.md.
@@ -30,15 +30,16 @@ let main : u32 -> u32 :=
     let _    := match mode = mode_world with
       | true  -> store_word o out_world_off 1
       | false -> 0;
-    let _       := fr_reset_module f mode;
-    let _       := command_begin o f;
-    let _       := fr_begin_deep o f;
-    let _       := coda_link_names b e 0;
-    let first   := first_child b root;
-    let own_mod := coda_last_module b first 0;
-    let _       := fr_prescan_module b e f first (world_asked o);
-    let _       := coda_plan_decls b e o f first own_mod prog;
-    let _       := match elaborate_failed e with
+    let _     := fr_reset_module f mode;
+    let _     := command_begin o f;
+    let _     := fr_begin_deep o f;
+    let _     := coda_link_names b e 0;
+    let first := first_child b root;
+    let (own_mod, provider) := coda_modules b first 0 0;
+    let _ := gpu_plan b e o f first own_mod provider;
+    let _ := fr_prescan_module b e f first (world_asked o);
+    let _ := coda_plan_decls b e o f first own_mod prog;
+    let _ := match elaborate_failed e with
       | true  -> 0
       | false -> p2_analyze_module b e o f first prog;
     let _ := match true with
@@ -63,7 +64,7 @@ let main : u32 -> u32 :=
       | 0 when world_asked  o   -> world_flush o f
       | 0 when core_library o   -> core_flush o f map types
       | 0 when mode = mode_jspi -> jspi_flush o f
-      | 0 when mode = mode_gpu  -> gpu_flush o f
+      | 0 when mode = mode_gpu  -> gpu_flush b e o f
       | 0 -> w2_write_module o f
       | _ -> (
         let _ := coda_print_verdict e;
@@ -129,20 +130,24 @@ let coda_link_names : bytes -> bytes -> u32 -> u32 :=
     )
 
 // Module number of the last declaration in the unit (the exported module).
-let coda_last_module : bytes -> u32 -> u32 -> u32 :=
-  | b node cur -> match node with
-    | 0 -> cur
+// Detail 2 is the linked standard operation, see keep_gpu_origin.
+let coda_modules : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b node cur provider -> match node with
+    | 0 -> (cur, provider)
     | _ -> (
       let name := coda_bound_name b node;
       let next := match selects b name with
         | true  -> cur
         | false -> name_module b name;
-      coda_last_module b (next_sibling b node) next
+      let found := match node_detail b node with
+        | 2 -> name
+        | _ -> provider;
+      coda_modules b (next_sibling b node) next found
     )
 
 // Assign names for top-level declarations and enqueue reachable roots.
 // Ordinary libraries root `{pub}` and `main`, core libraries only `{pub}`,
-// GPU libraries only `{pub} @gpu` functions. Generic roots are unsupported.
+// GPU libraries only the targets of kernels. Generic roots are unsupported.
 // Unreachable private or imported declarations are never refused.
 let coda_plan_decls : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
   | b e o f node own_mod prog -> match node with
@@ -171,13 +176,10 @@ let coda_plan_one :
       | true  -> world_way_of b e o node index
       | false -> world_hidden;
     let exp := match true with
-      | _ when prog          -> false
-      | _ when opposite own  -> false
-      | _ when world_asked o -> way = world_plain
-      | _ when gpu_asked f    -> match kind with
-        | 2 when node_detail b node = gpu_declaration ->
-          names_public b (first_child b node)
-        | _                                           -> false
+      | _ when prog           -> false
+      | _ when opposite own   -> false
+      | _ when world_asked o  -> way = world_plain
+      | _ when gpu_asked f    -> 0 < gpu_alias o index
       | _ when core_library o -> coda_is_public b node
       | _ when jspi_asked f   -> coda_is_main   b name
       | _ -> match coda_is_public b node with
@@ -189,6 +191,7 @@ let coda_plan_one :
     let force := match true with
       | _ when opposite own       -> true
       | _ when prog               -> coda_prog_mangle b o name
+      | _ when gpu_asked f        -> opposite exp
       | _ when way = world_lifted -> true
       | _ when world_asked o      -> world_keeps_abi b name
       | _                         -> reserved;
@@ -196,7 +199,10 @@ let coda_plan_one :
       | _ when opposite exp  -> coda_plan_nonroot b e o name index kind ty exp force at
       | _ when world_asked o -> coda_plan_nonroot b e o name index kind ty exp force at
       | _ when reserved      -> unsupported e reserved_memory at
-      | _                    -> coda_plan_root b e o f name index kind ty force at
+      | _ -> (
+        let export := declaration_name e (gpu_export_index o index);
+        coda_plan_root b e o f export index kind ty force at
+      )
   )
 
 let core_reserved : bytes -> u32 -> bool :=
@@ -503,7 +509,9 @@ let coda_lower_remade_value :
         let _      := match out_n with
           | 0 -> 0
           | _ -> fr_set_out_vid f (ir_blk_args_vstart f blk);
-        let _ := lower_expr b e f value true;
+        let _ := match gpu_entry o index with
+          | 0 -> lower_expr b e f value true
+          | n -> gpu_handle e f n rcount at;
         let _ := match elaborate_failed e with
           | true  -> 0
           | false -> fr_finalize_func e f index at;
