@@ -129,7 +129,10 @@ expected answers.
 
 - The verdict's word must equal the status. A recovered tree, a missing
   feature and an exhausted limit never pass as a rejection.
-- An accepted scenario row must also complete its run. The listing shows
+- An accepted scenario row must also complete its run. The
+  [observer](../../../lyren/interpret/observe.lyr) prints `entries` and a
+  decimal guard count. The comparator requires at least one digit and
+  checks the whole count up to a space or the end of the line. It shows
   the run whole, as in `direct accepted entries 0 body - drops end value
   retry_count 3`: `main` returned a `retry_count` that holds 3, and it was
   dropped once after `main` ended. A run that logged lists its entries
