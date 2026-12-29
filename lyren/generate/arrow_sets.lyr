@@ -27,8 +27,8 @@ let arrow_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // | (s : seconds) : u32 -> 2). The value keeps the clauses of that type, and its span
 // shrinks to them, so it holds no local that only another clause names. Their guards
 // choose among them in source order as in any group, see clause_groups.lyr, also where
-// clauses of another type stand between them: the value leaves those out. The span
-// still covers them, so where one of them names a local around the value, or a clause
+// clauses of another type stand between them: the value leaves those out, and
+// lies_outside in closures.lyr holds no local that only they name. Where a clause
 // writes no type, the value stays as it is. It is lowered as before, so this gives
 // zero.
 let chosen_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -48,9 +48,8 @@ let chosen_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // The clauses from this one on whose first input meets what is wanted, an arrow for
 // zero or else that type, as the first and the last of them, and whether others stand
-// between them. Zeros where none does, where one that stands between them names a
-// local, or where a first input writes no type or a letter, which a function or any
-// type may meet.
+// between them. Zeros where none does, or where a first input writes no type or a
+// letter, which a function or any type may meet.
 let meeting_clauses :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32, bool) :=
   | g b clause wanted first last split -> match clause with
@@ -68,7 +67,6 @@ let meeting_clauses :
         | _ when first = 0 -> meeting_clauses g b next wanted clause clause false
         | _ when next_sibling b last = clause ->
           meeting_clauses g b next wanted first clause split
-        | _ when holds_locals g b (next_sibling b last) clause -> (0, 0, false)
         | _ -> meeting_clauses g b next wanted first clause true
     )
 
@@ -76,23 +74,6 @@ let input_meets : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b written wanted -> match wanted with
     | 0 -> 0 < aliased_arrow g b written
     | _ -> known_type g b 0 written = wanted
-
-// Whether a clause from this one up to stop names a local around the value, which the
-// value would hold, since hold_names in closures.lyr reads the names in its span.
-let holds_locals : bytes -> bytes -> u32 -> u32 -> bool :=
-  | g b clause stop -> match true with
-    | _ when clause = stop -> false
-    | _ when mentions_local g b (first_child b clause) -> true
-    | _ -> holds_locals g b (next_sibling b clause) stop
-
-let mentions_local : bytes -> bytes -> u32 -> bool :=
-  | g b node -> match true with
-    | _ when node = 0 -> false
-    | _ when mentions_local g b (first_child b node) -> true
-    | _ when node_kind b node = tree_name -> match find_local g b node with
-      | 0 -> mentions_local g b (next_sibling b node)
-      | _ -> true
-    | _                                   -> mentions_local g b (next_sibling b node)
 
 // The value keeps the clauses that its type chose, unless they are all of its clauses,
 // which stay the group that clause_groups.lyr joins.
@@ -131,3 +112,15 @@ let next_meeting : bytes -> bytes -> u32 -> u32 -> u32 :=
       | true  -> clause
       | false -> next_meeting g b (next_sibling b clause) wanted
   )
+
+// Whether a node lies in one of the clauses from this one on. A set value that keeps
+// some of its clauses still spans the others between them, see lies_outside in
+// closures.lyr, so only its clauses tell what it holds.
+let within_clauses : bytes -> u32 -> u32 -> bool :=
+  | b clause node -> match true with
+    | _ when clause = 0 -> false
+    | _ when node_start b node < node_start b clause ->
+      within_clauses b (next_sibling b clause) node
+    | _ when node_end b clause < node_end b node     ->
+      within_clauses b (next_sibling b clause) node
+    | _                                              -> true
