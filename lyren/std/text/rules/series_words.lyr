@@ -3,7 +3,7 @@
 let env.core.(
   arith.(div, mod),
   array.(slice),
-  bool.(bool, true),
+  bool.(bool, decide_bool, false, true),
   effect.(state),
   mem.(mut, ref),
   num.(u8, u32),
@@ -166,6 +166,45 @@ let probe : mut (slice u8) -> u32 -> u32 -> u32 -> option u32 / state :=
       | _                                                       -> none
   )
   | _ _ _ _ -> none
+
+// The same index serves both directions. A zero second code point
+// asks for the decomposition of the first. Otherwise match the pair.
+// An empty slot means a miss. A short table or a full turn without
+// finding the key leaves the lookup unresolved.
+let {pub} mapping_entry :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> option u32 :=
+  | list slots first second ->
+    search_slots 8192 list slots first second (slot_of first second)
+
+let search_slots :
+  u32 -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> option u32 :=
+  | left list slots first second slot when 0 < left -> (
+    match entry_at slots slot with
+      | some 0     -> some 0
+      | some entry -> (
+        match matches_entry list (entry * 3) first second with
+          | some true  -> some entry
+          | some false ->
+            search_slots (left - 1) list slots first second (following slot)
+          | none -> none
+      )
+      | none -> none
+  )
+  | _ _ _ _ _ _ -> none
+
+let matches_entry : ref (slice u8) -> u32 -> u32 -> u32 -> option bool :=
+  | list place first 0 -> word_is list place first
+  | list place first second -> (
+    match unpack list (place + 1) with
+      | some code when code = first -> word_is list (place + 2) second
+      | some _ -> some false
+      | none   -> none
+  )
+
+let word_is : ref (slice u8) -> u32 -> u32 -> option bool :=
+  | list place wanted -> match unpack list place with
+    | some code -> some (decide_bool (code = wanted))
+    | none      -> none
 
 // Each normalization slot has two three-byte words. The remaining
 // bytes at the end of the room hold the combining classes. Seek zero
