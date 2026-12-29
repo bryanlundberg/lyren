@@ -28,7 +28,18 @@ for the numbers that say where the memory starts and how large it is.
 
 That memory is a file for the emulator. The suite writes the input into it, starts the
 program and looks at the word that [says how the run stands](../../../../coda/system/README.md#a-board).
-Then it ends the emulator, since a program on a board waits after its end.
+The suite reads only that word until it sees an end. It then reads the mailbox
+and the word together before stopping the emulator. A program on a board waits
+after its end.
+
+For [#5437](https://github.com/ubugeeei-prod/lyren/issues/5437), the suite waits
+in [host_poll](../../../../lyren/compiler/backends/native/poll_process.lyr) with
+no descriptors. Starting a sleep process for every check also made the eight
+lanes compete to start thousands of extra processes. The first 50 ms use steps
+of 2 ms, then the steps take 10 ms. The small board below keeps 10 ms between
+monitor requests. Both allow a minute of waits and report the emulator log
+on timeout. To time the whole suite, compare the line `Passed  suite 81`
+in runs of `processors` that also ran the other suites.
 
 An emulator starts with empty registers and an empty memory, and a real board does not. So
 the file is full of garbage, and a program fills its registers with garbage first.

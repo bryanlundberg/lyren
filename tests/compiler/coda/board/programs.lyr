@@ -325,7 +325,7 @@ let run_on_board : bytes -> bytes -> bytes -> u32 :=
     let from   := memory_of dir |> append_bytes kind;
     let memory := ["-object", from, "-machine", "memory-backend=ram"];
     let (pid, writer) := start_board dir "mps2-an385" exe memory;
-    let _ := wait_for_end dir b 0;
+    let _ := wait_for_end dir b;
     let _ := read_memory dir b;
     stop_board pid writer
   )
@@ -369,31 +369,45 @@ let stop_board : u32 -> u32 -> u32 :=
     expect_exit pid 0 "the emulator"
   )
 
-// The word is 1 while the program runs, and garbage before it.
-let wait_for_end : bytes -> bytes -> u32 -> u32 :=
-  | dir b tries -> (
-    let _ := read_memory dir b;
+// Only the last word changes the wait. Read the whole mailbox once after
+// seeing an end, since the board could still be writing it on an earlier read.
+let wait_for_end : bytes -> bytes -> u32 :=
+  | dir b -> (
+    let path := memory_of dir;
+    let fd   := checked (open_file path 0 0) path;
+    let _    := watch_word dir fd b 0;
+    checked (host_close fd) path
+  )
+
+// The word is 1 while the program runs, and garbage before it. Most runs
+// end quickly. After 50 ms go back to checking every ten milliseconds.
+let watch_word : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | dir fd b waited -> (
+    let at := size b - 4;
+    let _  := checked (host_seek (fd, at, 0)) "memory seek";
+    let n  := checked (transfer true fd b at) "memory read";
+    let _  := require (n = size b) "short board memory";
     match standing b - 2 < 5 with
       | true  -> 0
       | false -> (
-        let _ := pause dir tries;
-        wait_for_end dir b (tries + 1)
+        let step := match waited < 50 with
+          | true  -> 2
+          | false -> 10;
+        watch_word dir fd b (pause dir waited step)
       )
   )
 
-// A run takes much less than the minute after which this gives up.
-let pause : bytes -> u32 -> u32 :=
-  | dir tries -> (
-    let _ := match tries < 6000 with
-      | true  -> 0
-      | false -> (
-        let said := append_bytes dir "lines" |> load;
-        append_bytes "no end: " said |> require false
-      );
-    let nap := words_of ["/bin/sleep", "0.01"];
-    let pid := checked (spawn nap "/dev/null" "/dev/null" "/dev/null" false) "sleep";
-    expect_exit pid 0 "sleep"
-  )
+// Wait in this process. Both boards give up after one minute of waits.
+let pause : bytes -> u32 -> u32 -> u32 :=
+  | dir waited step -> match waited < 60000 with
+    | false -> (
+      let said := append_bytes dir "lines" |> load;
+      append_bytes "no end: " said |> require false
+    )
+    | true  -> (
+      let _ := checked (host_poll (step, "")) "board wait";
+      waited + step
+    )
 
 // Read the front of the memory into b.
 let read_memory : bytes -> bytes -> u32 :=
@@ -469,15 +483,15 @@ let word_on_small : bytes -> bytes -> u32 :=
   )
 
 let word_said : bytes -> u32 -> u32 -> u32 :=
-  | dir writer tries -> (
+  | dir writer waited -> (
     let ask  := "xp /1xw 0x20001000\n";
     let _    := write_part writer ask 0 (size ask);
-    let _    := pause dir tries;
+    let next := pause dir waited 10;
     let text := append_bytes dir "said" |> load;
     let n    := last_word text (size text);
     match n - 2 < 5 with
       | true  -> n
-      | false -> word_said dir writer (tries + 1)
+      | false -> word_said dir writer next
   )
 
 let last_word : bytes -> u32 -> u32 :=
