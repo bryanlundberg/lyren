@@ -18,6 +18,8 @@ let env.package.graph.bit_facts
 
 let env.package.graph.notes
 
+let env.package.graph.affine
+
 // ranges owns these two scratch tables until the next pass. One index per
 // value, zero if no extra information. Row zero holds the count. On running
 // out of rows keep using intervals. Never evict a partially joined input.
@@ -157,9 +159,7 @@ let {pub} difference : bytes -> u32 -> u32 -> (u32, u32) -> (u32, (u32, u32)) :=
 
 // The xor of two interval prefixes is another prefix. In that case
 // bounds.result already has every bit we could save.
-// A product can gain low bits from either factor. Without a row, a
-// nonconstant interval leaves its low bit free. In a sum both terms
-// must already have fixed low bits.
+// In a sum both terms must already have fixed low bits.
 let {pub} result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b op v x y low high -> match op with
     | _ when low = high -> (low, high)
@@ -175,11 +175,30 @@ let {pub} result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
       scale b v y (notes.least b x) low high
     | 3 when x = y ->
       refine b v low high (bit_facts.square (bits b x))
-    | 3 when 0 < row b x + row b y ->
-      refine b v low high (bit_facts.product (bits b x) (bits b y))
+    | 3 -> refine b v low high (product b x y)
     | 1 when 0 < row b x + row b y ->
       refine b v low high (bit_facts.sum (bits b x) (bits b y))
     | _                            -> (low, high)
+
+// Nonconstant intervals leave the low bit free. Even with no rows the
+// two forms can share a base, as in i * (i + 1). Substitute its known
+// suffix in both factors. Different bases need independent variations.
+let product : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x y -> (
+    let known := match row b x + row b y with
+      | 0 -> (0, bounds.most)
+      | _ -> bit_facts.product (bits b x) (bits b y);
+    let (a, m, p) := affine.form b x;
+    let (c, n, q) := affine.form b y;
+    match a with
+      | 0 -> known
+      | _ when a = c -> (
+        let (r, d) := bit_facts.progression (bits b (a - 1));
+        let both := bit_facts.quadratic (p + m * r) (m * d) (q + n * r) (n * d);
+        bit_facts.longer both known
+      )
+      | _            -> known
+  )
 
 let scale : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b v x k low high -> match k % 2 with

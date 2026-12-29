@@ -80,6 +80,28 @@ To add a rule, check the masks against concrete results in
 a case where a bit decides the answer and one where it still varies. Facts
 learned on a branch hold only on that branch and where it dominates.
 
+## Products of affine forms
+
+The factors of a product can vary together. Use [affine forms](affine.lyr)
+only when both lead to the same SSA base. Write that base as `r + d*k`
+from its fixed low bits, then substitute in both forms. For example
+`4*x + 3` becomes `(4*r + 3) + 4*d*k`. A free low bit gives r = 0 and d = 1.
+
+For the resulting factors `p + m*k` and `q + n*k`, the first product is
+`p*q`. The difference to the next is `m*q + n*p + m*n`, and each difference
+grows by `2*m*n`. Take the greatest power of two that divides both the
+initial difference and its step. All products agree modulo that power,
+as [`low_quadratic`](../rules/fold.lyr) proves by induction. Reducing the
+coefficients modulo 2^32 preserves every such suffix up to 32 bits.
+Keep the longer of this suffix and the one from the independent masks.
+
+In [affine_products](../../tests/compiler/coda/graph/modules/affine_products.coda)
+`index` uses `i * (i + 1) & 3`. Both differences are 2, so the index is
+even. A bound of 3 suffices and a bound of 2 can still fail. In `distinct`
+the second factor is `j + 1`. With different bases only the independent
+masks apply. In `wrap` the two shifts scale the even product by 2^31,
+leaving zero in the word.
+
 ## Squares
 
 When both operands of an i32 product resolve to the same value, write
@@ -87,7 +109,7 @@ it as `r + d*k`, where d is the lowest free bit and r is the fixed
 suffix below it. The squares start at `r*r`. Their first difference
 is `2*r*d + d*d` and each later difference grows by `2*d*d`.
 Use the common power of two of those two numbers for the residue.
-[`low_square`](../rules/fold.lyr) proves the result by induction on k.
+[`low_square`](../rules/fold.lyr) specializes the affine product proof.
 For example every odd square is 1 modulo 8. The squares of 3 and 5
 also agree modulo 16, but the next square, 49, breaks that agreement.
 

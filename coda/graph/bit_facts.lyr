@@ -115,19 +115,25 @@ let {pub} apart : (u32, u32) -> (u32, u32) -> bool :=
       | _                  -> true
   )
 
-// A borrow can change every bit above the common suffix. Both this
-// suffix and the affine one give a residue modulo a power of two. Keep
-// the longer suffix, whose two masks are closer.
+// Of two residues modulo powers of two keep the longer suffix,
+// whose two masks are closer. Both must describe the same word.
+let {pub} longer : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    match b - a with
+      | width when width < d - c -> x
+      | _                        -> y
+  )
+
+// A borrow can change every bit above the common suffix.
 let {pub} difference :
   (u32, u32) -> (u32, u32) -> (u32, u32) -> (u32, (u32, u32)) :=
   | x y known -> (
     let (a, b) := x;
     let (c, d) := y;
-    let (lo, hi) := residue (a - c) (b - a) (d - c);
-    let (low, high) := known;
-    let (must, may) := match hi - lo with
-      | width when width < high - low -> (lo, hi)
-      | _                             -> known;
+    let found := residue (a - c) (b - a) (d - c);
+    let (must, may) := longer found known;
     // A required bit that the other operand cannot have excludes zero.
     // For a zero residue, may is -unit. The first positive difference
     // is then at least unit. This improves only the bound, never must.
@@ -176,22 +182,34 @@ let {pub} product : (u32, u32) -> (u32, u32) -> (u32, u32) :=
     residue (a * c) ((b - a) * d) (b * (d - c))
   )
 
-// Write the word as r + step*k. Its square differs from r*r by
-// k*(2*r*step + step*step) + k*(k-1)*step*step. The last coefficient
-// k*(k-1) is even. At r = 0 also keep the gap above the first free
-// bit. A square modulo four is either zero or one.
-let {pub} square : (u32, u32) -> (u32, u32) :=
+// Every word fits r + step*k. A constant has step zero.
+let {pub} progression : (u32, u32) -> (u32, u32) :=
   | x -> (
     let (a, b) := x;
     match b - a with
-      | 0    -> (a * a, a * a)
+      | 0    -> (a, 0)
       | free -> (
         let step := common_factor free 0 1;
-        let unit := step * step;
-        match a % step with
-          | 0 -> (0, 0 - unit - 2 * unit)
-          | r -> residue (r * r) (2 * r * step + unit) (2 * unit)
+        (a % step, step)
       )
+  )
+
+// (p + m*k) * (q + n*k) starts at p*q. Each first difference
+// grows by 2*m*n. Both differences must vanish in the suffix.
+let {pub} quadratic : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | p m q n -> residue (p * q) (m * q + n * p + m * n) (2 * m * n)
+
+// At r = 0 also keep the gap above the first free bit.
+// A square modulo four is either zero or one.
+let {pub} square : (u32, u32) -> (u32, u32) :=
+  | x -> (
+    let (r, step) := progression x;
+    match r with
+      | 0 -> (
+        let unit := step * step;
+        (0, 0 - unit - 2 * unit)
+      )
+      | _ -> quadratic r step r step
   )
 
 // A bit survives a join only if all incoming words agree on it.

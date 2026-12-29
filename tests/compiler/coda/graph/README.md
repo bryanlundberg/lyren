@@ -457,9 +457,9 @@ For [bit facts](../../../../coda/graph/bounds.md#bits-of-a-word) it also takes
 every three-bit number with every mask of fixed bits and repeats both in the
 top three bits. For all 4,096 pairs, each bit of the sum, difference, literal
 and variable products, AND, OR and XOR must fit the answer. The difference
-must reach its lower bound. Check each square too. Both samples must fit their join.
-For all 11,016 combinations of a four-bit interval and a valid pair of
-masks, enumerate the allowed keys. Whenever a key exists, the count
+must meet its lower bound. Check squares and joins too. For affine products
+test all 8^4 sets of three-bit coefficients against the first three products.
+For 11,016 four-bit intervals with masks, enumerate the keys. If any exist, the count
 from `capacity` and both endpoints from `ceiling` must be exact. Check
 the full word and all odd words too.
 In [stretched](stretched.lyr) `b4095` keeps the first and last product's
