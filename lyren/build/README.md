@@ -298,19 +298,14 @@ exact match. See [timings][library-edits] and the [reuse checks](shared_cache.md
 The task runner keeps the validated plans for one invocation. It reads
 sources and outputs when each action runs, including after a `run` step.
 
-Planning has its own cache. The newest plans come first in
-`.work/.config/plans.key`. The driver keeps complete request and plan pairs
-up to 512 KiB, including the shared header. A new plan displaces only the
-oldest pairs that no longer fit. The header holds the digests of lyr and of
-the planner and the whole graph. A command
-compares all of that, since two graphs can have one hash, and then looks for the
-plan of its request. New plans are published with the rows of the modules only
-when the command succeeds, and those of another graph then go. A command reuses
-a stored plan without running the planner only when the rows of every module came
-from the cache. Any edit to a `.config.lyr` plans again, even one that keeps the
-rows, and the actions can still be reused. All plans that a command has to make
-come from [one run](plan.md#plan-a-build) of the planner. `lyr pkg` and
-`--frozen` lock checks always run the planner.
+`.work/.config/plans.key` keeps complete request and plan pairs, newest first,
+up to 512 KiB including the header. The driver compares the digests of lyr and
+the planner and the entire graph, since two graphs can have the same hash.
+Reuse requires cached rows for every module. Any edit to a `.config.lyr`
+forces replanning even if the rows agree and the actions can still be reused.
+[One run](plan.md#plan-a-build) makes the missing plans. Only a successful
+command publishes them with the rows and drops plans for other graphs.
+`lyr pkg` and `--frozen` lock checks always run the planner.
 
 A successful lint task records the path and the text of each input in
 `.work/lint.key`, behind the digests of lyr and of the lint tool. The next run
