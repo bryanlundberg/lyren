@@ -156,6 +156,12 @@ Only the selected clause logs. Both 7 and 256 without a type leave
 the choice ambiguous. Writing `u8 256` makes the range error explicit
 even though the other entry takes a wider number.
 
+The `origin` pins import two constructors named `count` through
+[renamed imports](../../../lyren/elaborate/modules.md). Both results
+print as `count 3`, so only the logs show which entry ran first.
+A value from the west module cannot be returned as the east type.
+Two local names for the same east declaration can be interchanged.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -271,3 +277,7 @@ even though the other entry takes a wider number.
 | [twin_bare](pins/twin_bare.lyr) | literal | A bare 7 is ambiguous. |
 | [twin_large](pins/twin_large.lyr) | literal | A bare 256 is also ambiguous. |
 | [twin_range](pins/twin_range.lyr) | range | An explicit byte cannot hold 256. |
+| [origin_pair](pins/origin_pair.lyr) | alias | Call east before west. |
+| [origin_reverse](pins/origin_reverse.lyr) | alias | Call west before east. |
+| [origin_cross](pins/origin_cross.lyr) | alias | Distinct counts cannot mix. |
+| [origin_shared](pins/origin_shared.lyr) | alias | Both names denote the east count. |
