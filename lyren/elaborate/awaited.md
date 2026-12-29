@@ -179,11 +179,13 @@ see [INF.NAME.195](../.x/tests/inference/names/inferred.lyr). The value of a loc
 it as the type of its input, since every number is copied and lends nothing, and a
 later use fixes it as it fixes a numeral of the local: in `let twice := | n -> 2 * n`
 the call `twice (u32 4)` makes `n` a `u32`, and the numerals are checked where the
-declaration ends, see [TYP.TERM.072–076](../.x/tests/types/terms/inputs.lyr). An input
-that still waits outside the clause, as `m` in `| n -> (| m -> m + n)`, keeps the
-first one waiting too, since nothing would refuse it once the first had a type. A type
-that holds a function or a loan other than a text needs a written one: the stages after
-this one read from it how often a function runs and whether an input lends.
+declaration ends, see [TYP.TERM.072–076](../.x/tests/types/terms/inputs.lyr). One
+input that still waits outside the clause, as `m` in `| n -> (| m -> m + n)`, needs
+such a type by then too, since nothing would refuse it once the first had a type, see
+[TYP.TERM.082–088](../.x/tests/types/terms/returned.lyr); a second one keeps the first
+waiting. A type that holds a function or a loan other than a text needs a written one:
+the stages after this one read from it how often a function runs and whether an input
+lends.
 
 Each later verdict still refuses an input that waits, so an error in the clause, as a
 second move of the input, is `unsupported binder`, see
