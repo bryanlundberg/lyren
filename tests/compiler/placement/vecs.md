@@ -30,17 +30,19 @@ say of them. The expected events and values come from the rules of
 | vec_kept | A local for the box that a pop gives, which finds none. | `value 0` |
 | vec_viewed | The lengths of views of an empty vec, before and after a push, and of pairs. The replay has no answers of the checker, so RUN.STORE.056 to 060 read elements. | `value (0, 2, 3, 1)` |
 | vec_seen | A view of boxes. | `heap+4`, `r+[1]`, `heap-4`, `r-[1]`, `heap 1`, `value 1` |
-| vec_slice_array_row | A view of a `has_block` row containing an `array` (`(box u32, array u32 2)`). | unsupported expression at `vec.view` |
+| vec_slice_array_row | Count a view of a row containing a box and an array. The box drops once. | `heap+1`, `r+[1]`, `heap-1`, `r-[1]`, `heap 1`, `value 1` |
 | vec_slice_boxed_heap | Heap-style sift/swap over `mut (slice ...)` for inline two-word `(u32, box u32)` and `option (box u32)`. | `heap 0`, `value (10, 1, 0, 9, 4)`, in parts |
 | vec_slice_boxed_opt | Inline two-word `option (box u32)` through push (including OOM), pop, swap_remove, truncate, `vec.view`, `mut xs[a..b]`, writes, `mem.swap`, `mem.replace`, `ref`/`mut` calls, and `slice.get`. | `heap 0`, `value (0, 10, 0, 30, 0, 0, 30, 0, 0, 30, 40, 6, 7)`, in parts |
 | vec_slice_boxed_opt_small | Small-vec inline buffer (1 element, 8 bytes) of `option (box u32)` sliced, swapped, replaced, grown to 2 and 4, popped, and truncated. | `heap 0`, `value (1, 1, 2, 9, 4, 1)`, in parts |
 | vec_slice_boxed_pair | Inline two-word `boxed_pair` tuples `(u32, box u32)` and records `(n : u32, b : box u32)`, plus vec-only `has_block` row `(box u32, u32)`. | `heap 0`, `value (11, 22, 33, 44, 44, 56, 134, 72, 88, 24)`, in parts |
 | vec_slice_closure | A closure capturing a slice created while an unrelated local arena is open and a box from outer `r`. | `r+5`, `r-5`, `heap 0`, `value 8` |
 | vec_slice_conflict | A view of `option (box u32)`, now stored inline as two words in vecs to match arrays. | `heap+4`, `r+[1]`, `heap-4`, `r-[1]`, `heap 1`, `value 1` |
-| vec_slice_conflict_fin | A view of `fin 1` (zero storage with non-zero value words). | unsupported expression at `vec.view` |
-| vec_slice_conflict_flat | A view of a `lies_flat` record `(u8, array u32 3)`. | unsupported expression at `vec.view` |
-| vec_slice_conflict_result | A view of `result string u32`. | unsupported expression at `vec.view` |
-| vec_slice_conflict_texts | A view of a 9-word record of `string` (`owns_texts > 8`). | unsupported expression at `vec.view` |
+| vec_slice_conflict_fin | Count a view before and after two pushes of `fin 1` elements, which take no storage. | `heap 0`, `value (0, 2)` |
+| vec_slice_conflict_flat | Count a view of `(u8, array u32 3)`. | `heap 0`, `value 0` |
+| vec_slice_conflict_get | A lookup in a view of `result string u32` needs matching storage. The evaluator returns 1. | unsupported expression at `vec.view` |
+| vec_slice_conflict_result | Count a view of `result string u32` after a push. | `r+[1]`, `r-[1]`, `heap 0`, `value 1` |
+| vec_slice_conflict_size | General `len` counts a view through a loan before and after each push. | `r+[1]`, `r+[2]`, `r-[1]`, `r-[2]`, `heap 0`, `value (0, 1, 2)` |
+| vec_slice_conflict_texts | Count a view of a record with nine `string` fields. | `heap 0`, `value 0` |
 | vec_slice_drop | Drop order and RHS `oom` failure atomicity on `s[i] := e`, plus `mem.replace` (shell drop only) and `s[i] := e` (`end_row`) on a `has_block` row. | `log rhs runs`, `r+20`, `r-10`, `small!100`, `r-40`, `r-30`, `r-50`, `heap 0`, `value (1, 20, 8, 30, 59)`, in parts |
 | vec_slice_escape | Writing a box from an inner local arena through a `mut` slice whose owner outlives it. | rejected region at `s` |
 | vec_slice_escape_assigned_input | Writing an inner local-arena box through a slice of an assigned `mut` input vec (`emit_records` / `read_records`). | rejected region at `s` |

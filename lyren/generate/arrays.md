@@ -178,8 +178,9 @@ let main :=
   vec-only `has_block` rows (`slice_has_block`), reads, writes, exchanges and loans
   dereference the 1-word `kept_row` handle. The layout-conflicting vec types
   (`owns_texts > 8`, `result` with `string`, `lies_flat`, and zero-storage types with
-  words such as `fin 1`) plus vec-only `has_block` rows containing an `array` stay
-  rejected on `vec.view` and vec ranges until vec storage is unified.
+  words such as `fin 1`) plus vec-only `has_block` rows containing an `array`
+  still cannot supply a slice of the buffer or a vec range. A
+  [direct count of a view](general.lyr) reads only the length.
 - **Parts.** `p.xs[a..b]`, `g[i][a..b]` and `cs[i].xs[a..b]` select from the array in its
   place, so an index on the way runs once, before `a` and `b`.
 - **Lifetime.** A slice owns nothing, so no drop goes with it. The checker proves that

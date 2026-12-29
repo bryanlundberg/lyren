@@ -246,6 +246,11 @@ value (2, 2, 7, 11)
   while something uses the slice. `xs[a..b]` is one with the place `a` and the length
   `b - a`. A range that the checker proved has no step. Any other one compares the
   length that the vec has then with `b`, and `b` with `a`, before the loan starts.
+  For `slice.len (vec.view xs)` or `len (vec.view xs)`,
+  [general.lyr](general.lyr) borrows the vec once and reads its length.
+  This works even when a slice would have a different element layout.
+  [Saving or indexing the view](../../tests/compiler/placement/vecs.md)
+  still requires compatible storage.
 - **Owners.** A local, an input or a result owns a vec as it owns an array, so
   exactly one of them drops it. A vec that nothing names, as in `vec.len (make 3)`,
   is dropped after the expression that lends it. `ref (vec t)` and `mut (vec t)`

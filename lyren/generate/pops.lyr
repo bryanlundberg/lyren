@@ -200,32 +200,34 @@ let end_last_texts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // vec.view xs is a slice of all elements: the block of the buffer, the place 0 and
 // the length, see slices.lyr. The checker lets nothing change the vec meanwhile. A
-// slice reads every element whose layout matches vec storage (see lies_whole).
-let view_vec : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | g b target at -> (
+// slice needs matching storage for its elements. Counting the view reads
+// only the length of the borrowed vec.
+let view_vec : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32) :=
+  | g b target at counting -> (
     let (found, vec) := lend_local g b target;
     let ty      := unlent found;
     let element := match is_vec ty with
       | true  -> vec_element g ty
       | false -> 0;
-    let whole := lies_whole g element;
+    // A vec that the call made would end before the slice.
+    let temporary := match is_vec found with
+      | true  -> owned_vec g b target = 0
+      | false -> false;
     match true with
       | _ when generation_failed g -> (0, 0)
-      | _ when is_vec found        -> view_owned g b target vec element whole at
-      | _ when opposite whole      -> not_lowered g at
-      | _                          -> emit_view g vec element at
+      | _ when temporary           -> not_lowered g at
+      | _ when opposite (can_view g element counting) -> not_lowered g at
+      | _ when counting -> (type_word, count_through g b "vec_length m " vec at)
+      | _               -> emit_view g vec element at
   )
 
-// Whether a vec buffer holds an element of this type with the same layout as a
-// slice. Non-conflicting owned types (box, two-word boxed_item, vec, cell, in_slot
-// sums, and vec-only has_block rows) are accepted; conflicting layouts (owns_texts
-// > 8, result with string, lies_flat, and zero-storage types with words such as fin 1)
-// stay rejected until vec storage is unified.
-let lies_whole : bytes -> u32 -> bool :=
-  | g element -> match true with
+// A direct count needs a known element type but never reads the buffer.
+let can_view : bytes -> u32 -> bool -> bool :=
+  | g element counting -> match true with
     | _ when element = 0 -> false
     | _ when opposite (vec_contents element) -> false
-    | _                                      -> opposite (vec_array_conflict g element)
+    | _ when counting -> true
+    | _               -> opposite (vec_array_conflict g element)
 
 // xs[a..b] and mut xs[a..b] of a vec are the range of its view. The checker takes
 // only a vec that a name holds or lends.
@@ -233,20 +235,13 @@ let range_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) 
   | g b node range found vec at -> (
     let element := vec_element g (unlent found);
     match true with
-      | _ when generation_failed g  -> (0, 0)
-      | _ when lies_whole g element -> (
+      | _ when generation_failed g -> (0, 0)
+      | _ when can_view g element false -> (
         let (slice, place) := emit_view g vec element at;
         lower_range g b node range slice place at
       )
-      | _                           -> not_lowered g at
+      | _                               -> not_lowered g at
   )
-
-// A vec that the call made would end before the slice.
-let view_owned : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
-  | g b target vec element whole at -> match owned_vec g b target with
-      | _ when opposite whole -> not_lowered g at
-      | 0 -> not_lowered g at
-      | _ -> emit_view g vec element at
 
 let emit_view : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g vec element at -> (
