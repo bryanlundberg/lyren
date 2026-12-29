@@ -38,6 +38,14 @@ module.exports = function workshops({ test, example, load, full }) {
     assert.equal(await run('A <p>&lt;x&gt; &amp; <b>a</b>z<br>hey<'), title + '<x> & az\nhey<\n')
     assert.equal(await run('A ' + '<a href="B">x</a>'.repeat(10)),
       title + '[1]x[2]x[3]x[4]x[5]x[6]x[7]x[8]x\n[9]xx\n')
+    // A tokenizer chunk can end in the middle of a word. Only layout wraps it.
+    for (const length of [31, 32, 33, 63, 64]) {
+      const word = 'a'.repeat(length) + '&xy'
+      const input = 'A' + 'a'.repeat(length) + '&amp;<i>x</i>y<br>end'
+      const wrap = width => word.match(new RegExp('.{1,' + width + '}', 'g')).join('\n')
+      assert.equal(await run(input + '\n\nw'), title + wrap(32) + '\nend\n' +
+        '> w\n--- A / 20 cols ---\n' + wrap(20) + '\nend\n')
+    }
     const visits = await run('A <a href="A">x</a>\n\n' + '1'.repeat(64))
     assert.equal(visits.split(title).length - 1, 64)
     assert.ok(visits.endsWith('> 1\nHistory full.\n'))

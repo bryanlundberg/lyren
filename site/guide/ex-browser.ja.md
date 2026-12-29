@@ -12,13 +12,14 @@ CSS の宣言がレイアウトを経てピクセルになるまでを追いま�
 let env.core.(
   bool.(bool, false, true),
   effect.(log),
-  num.(u32),
+  mem.(ref),
+  num.(u8, u32),
   option.(none, some),
   result.(err, ok),
   text.(str, string),
 )
 
-let env.std.(io.(print, println), text, text.utf8)
+let env.std.(io.(print, println), slice, text, text.utf8)
 
 let input := """
   A <h1>Harbor guide</h1><p>Follow the blue tiles from the pier to the old town.</p><a href="B">Ferry</a> or <a href="C">Market</a>
@@ -59,12 +60,11 @@ let valid : bool -> str -> bool :=
   | false _ -> false
   | true row -> match utf8.next row with
     | some (id, body) when 65 ≤ id ∧ id ≤ 90 ∧ str.len body ≤ 511 ->
-      utf8.fold ascii true body
+      slice.all ascii (str.bytes body)
     | _ -> false
 
-let ascii : bool -> u32 -> bool :=
-  | ok b when b ≤ 126 -> ok
-  | _ _ -> false
+let ascii : ref u8 -> bool :=
+  | b -> b ≤ 126
 
 // Later definitions replace earlier ones, even with an empty body.
 let page : str -> str -> str :=
@@ -151,7 +151,7 @@ let follow : str -> session -> u32 -> session / log :=
   )
 
 let token := (
-  | glyph str
+  | chunk str
   | gap
   | boundary
   | heading
@@ -192,7 +192,7 @@ let advance : u32 -> line -> line / log :=
     let pending (body, col, word, links) := state;
     let (item, rest) := next_token body;
     match item with
-      | glyph s -> pending (rest, col, "${word}${s}", links)
+      | chunk s -> pending (rest, col, "${word}${s}", links)
       | hidden -> pending (rest, col, word, links)
       | gap -> pending (rest, place (string.view word) col width, "", links)
       | boundary -> (
@@ -237,19 +237,29 @@ let paint : str -> u32 -> u32 -> u32 / log :=
   | word _ _ -> (print "${word}"; str.len word)
 
 let next_token : str -> (token, str) :=
-  | "" -> (hidden, "")
-  | source -> (
-    let tail := part 1 (str.len source) source;
-    match utf8.next source with
-      | some (60, _) -> tag tail
-      | some (38, _) -> entity tail
-      | some (b, _) when b ≤ 32 -> (gap, tail)
-      | _ -> (glyph (part 0 1 source), tail)
-  )
+  | source -> match str.get 0 source with
+    | none -> (hidden, "")
+    | some 60 -> tag (part 1 (str.len source) source)
+    | some 38 -> entity (part 1 (str.len source) source)
+    | some b when b ≤ 32 -> (gap, part 1 (str.len source) source)
+    | _ -> (
+      let end := plain source 1 31;
+      (chunk (part 0 end source), part end (str.len source) source)
+    )
+
+// Collect ordinary ASCII together. Stop before a tag, an entity or a gap.
+// Bound the depth even for a word spanning the whole page.
+let plain : str -> u32 -> u32 -> u32 :=
+  | _ i 0 -> i
+  | source i left -> match str.get i source with
+    | some 60 -> i
+    | some 38 -> i
+    | some b when 32 < b -> plain source (i + 1) (left - 1)
+    | _ -> i
 
 let tag : str -> (token, str) :=
   | tail -> match text.cut ">" tail with
-    | none -> (glyph "<", tail)
+    | none -> (chunk "<", tail)
     | some ("h1", rest) -> (heading, rest)
     | some ("/h1", rest) -> (boundary, rest)
     | some ("p", rest) -> (boundary, rest)
@@ -265,10 +275,10 @@ let link : str -> token :=
       | _ -> hidden
 
 let entity : str -> (token, str) :=
-  | tail when text.starts "amp;" tail -> (glyph "&", part 4 (str.len tail) tail)
-  | tail when text.starts "lt;" tail -> (glyph "<", part 3 (str.len tail) tail)
-  | tail when text.starts "gt;" tail -> (glyph ">", part 3 (str.len tail) tail)
-  | tail -> (glyph "&", tail)
+  | tail when text.starts "amp;" tail -> (chunk "&", part 4 (str.len tail) tail)
+  | tail when text.starts "lt;" tail -> (chunk "<", part 3 (str.len tail) tail)
+  | tail when text.starts "gt;" tail -> (chunk ">", part 3 (str.len tail) tail)
+  | tail -> (chunk "&", tail)
 
 ```
 
@@ -321,7 +331,7 @@ No later page.
 
 ## HTML をトークンに分ける {#tokens}
 
-`next_token` が `<a href="B">Ferry</a>` をどう読むか追ってみましょう．開始タグは 12 バイトです．字句解析器は `anchor "B"` と，`F` から始まる残りの文字列を返します．続く 5 回の呼び出しで `Ferry` を 1 文字ずつ読みます．終了タグは，未知のタグと同じく `hidden` になります．
+`next_token` が `<a href="B">Ferry</a>` をどう読むか追ってみましょう．開始タグは 12 バイトです．字句解析器は `anchor "B"` と，`F` から始まる残りの文字列を返します．次の呼び出しは `chunk "Ferry"` を返します．普通の文字は空白，`<`，`&`，入力の終わりのいずれかまでまとめて読みます．`plain` の再帰を浅く保つため，32 バイトを超えると続きは次のトークンに回します．終了タグは，未知のタグと同じく `hidden` になります．
 
 ここで扱う HTML ではタグを小文字で書き，リンクは上の例と同じ形で二重引用符を使います．`<h1>` は見出し，`<p>` は段落，`<br>` は改行です．`&amp;`，`&lt;`，`&gt;` はそれぞれ 1 文字に戻して表示するので，幅は 1 桁です．
 
@@ -329,7 +339,7 @@ No later page.
 
 `pending` は未読の文字列，現在の桁，書きかけの単語，リンク先をまとめたものです．`advance` は 1 回に少なくとも 1 バイト読みます．最大 511 バイトを読むときに文字数だけ呼び出しが重なるのを避けるため，`scan` は処理を半分ずつ 9 回にわたって分けます．深さ 0 なら 1 個，深さ 1 なら 2 個，深さ 9 なら 512 個までのトークンを扱えます．
 
-ブラウザは文字を `word` にためます．各ページの先頭から 9 個までのリンクについて，`advance` は行き先を `links` に記録し，`[1]` のような番号をリンクの文字列と同じ単語に入れます．これで `[1]Ferry` を幅 8 桁の 1 語として扱えます．
+ブラウザは文字のまとまりを `word` にためます．まとまりが分かれても，間に空白は入りません．各ページの先頭から 9 個までのリンクについて，`advance` は行き先を `links` に記録し，`[1]` のような番号をリンクの文字列と同じ単語に入れます．これで `[1]Ferry` を幅 8 桁の 1 語として扱えます．
 
 空白を読むと，`place` がたまった単語を出力します．区切りの空白を出すかどうかは次の単語がそろってから決めます．フェリーのページでは `Boats leave at noon` が 19 桁です．空白と `&` を加えると 21 桁になるので，幅が 20 桁なら `&` は次の行の先頭に来ます．1 語だけで幅を超えるときは，`paint` が 1 行分ずつ出力します．
 

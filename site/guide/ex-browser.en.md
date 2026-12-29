@@ -13,13 +13,14 @@ Follow a CSS declaration through layout to the painted pixels.
 let env.core.(
   bool.(bool, false, true),
   effect.(log),
-  num.(u32),
+  mem.(ref),
+  num.(u8, u32),
   option.(none, some),
   result.(err, ok),
   text.(str, string),
 )
 
-let env.std.(io.(print, println), text, text.utf8)
+let env.std.(io.(print, println), slice, text, text.utf8)
 
 let input := """
   A <h1>Harbor guide</h1><p>Follow the blue tiles from the pier to the old town.</p><a href="B">Ferry</a> or <a href="C">Market</a>
@@ -60,12 +61,11 @@ let valid : bool -> str -> bool :=
   | false _ -> false
   | true row -> match utf8.next row with
     | some (id, body) when 65 ≤ id ∧ id ≤ 90 ∧ str.len body ≤ 511 ->
-      utf8.fold ascii true body
+      slice.all ascii (str.bytes body)
     | _ -> false
 
-let ascii : bool -> u32 -> bool :=
-  | ok b when b ≤ 126 -> ok
-  | _ _ -> false
+let ascii : ref u8 -> bool :=
+  | b -> b ≤ 126
 
 // Later definitions replace earlier ones, even with an empty body.
 let page : str -> str -> str :=
@@ -152,7 +152,7 @@ let follow : str -> session -> u32 -> session / log :=
   )
 
 let token := (
-  | glyph str
+  | chunk str
   | gap
   | boundary
   | heading
@@ -193,7 +193,7 @@ let advance : u32 -> line -> line / log :=
     let pending (body, col, word, links) := state;
     let (item, rest) := next_token body;
     match item with
-      | glyph s -> pending (rest, col, "${word}${s}", links)
+      | chunk s -> pending (rest, col, "${word}${s}", links)
       | hidden -> pending (rest, col, word, links)
       | gap -> pending (rest, place (string.view word) col width, "", links)
       | boundary -> (
@@ -238,19 +238,29 @@ let paint : str -> u32 -> u32 -> u32 / log :=
   | word _ _ -> (print "${word}"; str.len word)
 
 let next_token : str -> (token, str) :=
-  | "" -> (hidden, "")
-  | source -> (
-    let tail := part 1 (str.len source) source;
-    match utf8.next source with
-      | some (60, _) -> tag tail
-      | some (38, _) -> entity tail
-      | some (b, _) when b ≤ 32 -> (gap, tail)
-      | _ -> (glyph (part 0 1 source), tail)
-  )
+  | source -> match str.get 0 source with
+    | none -> (hidden, "")
+    | some 60 -> tag (part 1 (str.len source) source)
+    | some 38 -> entity (part 1 (str.len source) source)
+    | some b when b ≤ 32 -> (gap, part 1 (str.len source) source)
+    | _ -> (
+      let end := plain source 1 31;
+      (chunk (part 0 end source), part end (str.len source) source)
+    )
+
+// Collect ordinary ASCII together. Stop before a tag, an entity or a gap.
+// Bound the depth even for a word spanning the whole page.
+let plain : str -> u32 -> u32 -> u32 :=
+  | _ i 0 -> i
+  | source i left -> match str.get i source with
+    | some 60 -> i
+    | some 38 -> i
+    | some b when 32 < b -> plain source (i + 1) (left - 1)
+    | _ -> i
 
 let tag : str -> (token, str) :=
   | tail -> match text.cut ">" tail with
-    | none -> (glyph "<", tail)
+    | none -> (chunk "<", tail)
     | some ("h1", rest) -> (heading, rest)
     | some ("/h1", rest) -> (boundary, rest)
     | some ("p", rest) -> (boundary, rest)
@@ -266,10 +276,10 @@ let link : str -> token :=
       | _ -> hidden
 
 let entity : str -> (token, str) :=
-  | tail when text.starts "amp;" tail -> (glyph "&", part 4 (str.len tail) tail)
-  | tail when text.starts "lt;" tail -> (glyph "<", part 3 (str.len tail) tail)
-  | tail when text.starts "gt;" tail -> (glyph ">", part 3 (str.len tail) tail)
-  | tail -> (glyph "&", tail)
+  | tail when text.starts "amp;" tail -> (chunk "&", part 4 (str.len tail) tail)
+  | tail when text.starts "lt;" tail -> (chunk "<", part 3 (str.len tail) tail)
+  | tail when text.starts "gt;" tail -> (chunk ">", part 3 (str.len tail) tail)
+  | tail -> (chunk "&", tail)
 
 ```
 
@@ -322,7 +332,7 @@ No later page.
 
 ## Turn markup into tokens {#tokens}
 
-Trace `<a href="B">Ferry</a>` through `next_token`. The opening tag takes 12 bytes. The tokenizer returns `anchor "B"` and the rest of the text, starting with `F`. Five calls then supply the letters of the label. The closing tag becomes `hidden`, just like other unrecognized tags.
+Trace `<a href="B">Ferry</a>` through `next_token`. The opening tag takes 12 bytes. The tokenizer returns `anchor "B"` and the rest of the text, starting with `F`. The next call returns `chunk "Ferry"`. Ordinary text stops at a gap, `<`, `&` or the end of the input. A run longer than 32 bytes continues in another chunk to keep the recursion in `plain` shallow. The closing tag becomes `hidden`, just like other unrecognized tags.
 
 This small HTML subset expects lowercase tags and the exact double-quoted link form above. It recognizes `<h1>` for a heading, `<p>` for a paragraph and `<br>` for a line break. The entities `&amp;`, `&lt;` and `&gt;` each occupy one column after decoding.
 
@@ -330,7 +340,7 @@ This small HTML subset expects lowercase tags and the exact double-quoted link f
 
 The browser holds the unread text, the column, the current word and the link targets in `pending`. Each call to `advance` consumes at least one byte. To read up to 511 bytes without nesting a call for every letter, `scan` halves the work nine times. At depth zero it handles one token. At depth one it handles two, and at depth nine it can handle 512.
 
-The browser collects letters in `word`. For the first nine links on a page, `advance` stores the destination in `links` and adds a marker such as `[1]` to the same word as the label. That makes `[1]Ferry` one eight-column word.
+The browser collects chunks in `word`. A new chunk never introduces a space. For the first nine links on a page, `advance` stores the destination in `links` and adds a marker such as `[1]` to the same word as the label. That makes `[1]Ferry` one eight-column word.
 
 At a space, `place` prints the pending word. It waits until the next word is ready to print the separating space. On the ferry page, `Boats leave at noon` uses 19 columns. Adding a space and `&` would take 21, so at width 20 the ampersand starts a new line. If a single word exceeds the width, `paint` prints a line at a time.
 
