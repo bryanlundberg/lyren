@@ -242,9 +242,11 @@ the loop.
   common base subtract the scales first. With no variable term the
   shifted gap itself gives both bounds.
 
-  When a base is an AND or OR with a literal k, its possible bits
-  give a finer [progression](bit_facts.lyr). For AND the masks are
-  `(0, k)`, for OR they are `(k, 2^32 - 1)`. Let that progression be
+  For an AND, OR or XOR base, use the [bits of both operands](checks.md#short-loops)
+  to refine the [progression](bit_facts.lyr). For instance `(x & 28) | 1`
+  has masks (1, 29), so the base advances in steps of four. See
+  [nested masks](../../tests/compiler/coda/graph/dependences.md#nested-masks).
+  Let the progression be
   `r + t*j`. A term `m*base + p` now starts at `m*r + p` and steps
   by `m*t`. This holds modulo 2^32 even if the scale wraps. For a
   shared base subtracting the scales before this substitution gives

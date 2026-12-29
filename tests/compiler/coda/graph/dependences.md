@@ -67,3 +67,21 @@ Compare [edits](bounds.txt), [original calls](remaining_actions.txt)
 and [vector calls](vectors.txt). In [distances.lyr](distances.lyr)
 also check equality by walking the 24,576 pairs above and 36,864
 single progressions with scales near fractions of a word.
+
+## Nested masks
+
+In [these loops](modules/nested_masks.coda) the starts are `8*q + 16`
+and `13*q + 11`. Their difference is `5*(q - 1)`. In `apart` the base
+`(x & 28) | 1` is 1 modulo 4. In `flip` XOR has the same effect.
+The gap is zero or at least 20. Neither [copy](modules/nested_masks_less.coda)
+needs a guard. In `near` the mask 30 admits 3 at x = 2. A gap of 10
+can carry bytes across rounds. Keep the forward test. Compare the
+[scalar](remaining_actions.txt) and [vector](vectors.txt) calls at 12 rounds.
+
+The [same query](../../../../coda/graph/expression_bits.lyr) proves
+alignment in [field_masks](modules/field_masks.coda). In `carry`, adding
+one to a word ending in 11 clears both low bits even at wrap. In `pair`
+both operands of OR clear them. In `mixed` the second operand can set
+bit one. In `depth` the AND lies beyond the three levels inspected.
+Compare the [folded form](modules/field_masks_less.coda), [edits](bounds.txt)
+and [calls](arithmetic.txt).

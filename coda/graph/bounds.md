@@ -64,8 +64,8 @@ and `(0, 4294967295)` allows every word. A 1 in `may - must` is a free bit.
 The operations on masks are pure. [ranges](ranges.lyr) can use them together
 with tighter bounds and [save bits at a join](#bits-at-a-join). The Wasm
 [address calculation](spans.lyr) uses interval bounds. [fold](fold.lyr) asks
-only at `(p /u 4) * 4`. It follows at most three levels of i32 additions,
-products and masks. An input, a different operation or the depth
+only at `(p /u 4) * 4`. Its [query](expression_bits.lyr) follows three levels
+of i32 sums, products, masks, XOR and shifts. An input or the depth
 limit gives no information. When `may % 4 = 0`, p is already word aligned.
 This says nothing about the size or contents of memory.
 

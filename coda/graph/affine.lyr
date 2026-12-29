@@ -16,6 +16,8 @@ let env.package.graph.number
 
 let env.package.graph.bit_facts
 
+let env.package.graph.expression_bits
+
 let env.package.graph.bounds
 
 let env.package.graph.affine_gaps
@@ -116,22 +118,30 @@ let {pub} incoming : bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) :=
         | _                                  -> outer
     )
 
-// For an AND or OR with a constant the endpoints are also the
-// masks. The other operand is a literal or an unconstrained word.
-// Other instructions can have arbitrary endpoints, so allow every
-// intervening word. No path facts are needed at the loop entry.
+// Only use bit masks to establish a stride. Endpoints for a quotient
+// or another instruction need not describe its low bits.
 let inputs : bytes -> u32 -> (u32, u32, u32) :=
-  | b base -> (
-    let at := stand.definition b (base - 1);
-    let (lo, hi) := defined b at;
-    match hi - lo with
-      | 0                 -> (0,     0, lo)
-      | width when at = 0 -> (width, 1, lo)
-      | width -> match cells.load b at with
-        | 8 -> bit_facts.steps lo hi (lo, hi)
-        | 9 -> bit_facts.steps lo hi (lo, hi)
-        | _ -> (width, 1, lo)
-  )
+  | b base -> match stand.definition b (base - 1) with
+    | 0  -> (bounds.most, 1, 0)
+    | at -> match cells.load b at with
+      // A literal can retain a value number when the literal table is full.
+      | 0 -> (0, 0, cells.load4 b (at + 2))
+      | op when op - 8 < 3 -> (
+        let bits := expression_bits.of_definition b at;
+        let (lo, hi) := bits;
+        match hi - lo with
+          | 0 -> (0, 0, lo)
+          | _ -> bit_facts.steps lo hi bits
+      )
+      | op when op < 18    -> (
+        let (xl, xh) := operand b (at + 2);
+        let (yl, yh) := operand b (at + 4);
+        let (lo, hi) := bounds.result op xl xh yl yh;
+        match hi - lo with
+          | 0     -> (0,     0, lo)
+          | width -> (width, 1, lo)
+      )
+      | _                  -> (bounds.most, 1, 0)
 
 // Express the address as offset + scale*i for i in 0..width.
 // Keep the original base number to identify the index. Two inputs
@@ -153,23 +163,6 @@ let {pub} interval : bytes -> (u32, u32, u32) -> (u32, u32) :=
     let (width, m, p) := steps b expression;
     bounds.affine_arc 0 width m p |> bounds.clip bounds.most
   )
-
-// Check the whole instruction cell, including the type. A literal
-// can still have a value number when the literal table is full.
-let defined : bytes -> u32 -> (u32, u32) :=
-  | b at -> match at with
-    | 0 -> (0, bounds.most)
-    | _ -> match cells.load b at with
-      | 0 -> (
-        let k := cells.load4 b (at + 2);
-        (k, k)
-      )
-      | op when op < 18 -> (
-        let (xl, xh) := operand b (at + 2);
-        let (yl, yh) := operand b (at + 4);
-        bounds.result op xl xh yl yh
-      )
-      | _               -> (0, bounds.most)
 
 let operand : bytes -> u32 -> (u32, u32) :=
   | b at -> (
@@ -279,37 +272,20 @@ let {pub} residues : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 -> (u32,
       )
   )
 
-// For residues alone, refine a base defined by one AND or OR with
-// a literal. Its lowest free bit determines the extra power of two.
-// Keep the exact affine terms for equality and for sharing gap tests.
+// Use the same fixed low bits for a residue as for the entry range.
+// Keep the original terms for exact comparisons.
 let suffix : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b base m p -> match base with
     | 0            -> (m, p)
     | _ when m = 0 -> (0, p)
     | _ -> match stand.definition b (base - 1) with
-      | 0  -> (m, p)
-      | at -> match cells.load b at with
-        | 8 -> masked b at 8 m p
-        | 9 -> masked b at 9 m p
-        | _ -> (m, p)
-
-let masked : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b at op m p -> (
-    let y    := cells.load b (at + 4) |> stand.resolve b;
-    let word := match stand.meaning_of y with
-      | stand.known       -> y
-      | stand.other_value -> cells.load b (at + 2) |> stand.resolve b;
-    match stand.meaning_of word with
-      | stand.other_value -> (m, p)
-      | stand.known -> (
-        let k    := stand.low b word;
-        let bits := match op with
-          | 8 -> (0, k)
-          | _ -> (k, 4294967295);
+      | 0 -> (m, p)
+      | at when cells.load b at - 8 < 3 -> (
+        let bits := expression_bits.of_definition b at;
         let (r, step) := bit_facts.progression bits;
         (m * step, p + m * r)
       )
-  )
+      | _                               -> (m, p)
 
 // The input of a loop has no definition. On a back edge only coefficient
 // one on that same input gives an additive recurrence.

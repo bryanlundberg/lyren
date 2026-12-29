@@ -265,10 +265,16 @@ removes the comparison.
 
 When both ends depend on the same base, [maximize the distance](affine_gaps.lyr)
 over a [progression](bit_facts.lyr) covering its entry values.
-An AND or OR with a literal gives both masks. Starting at the least
-base, take steps of 2^k for k fixed low bits. Use unit steps for
-other operations. The endpoints of a quotient, for instance, need
-not describe its bits. See [masked bases](../../tests/compiler/coda/graph/loops.md#masked-bases).
+For an AND, OR or XOR at the root, ask for [bits](expression_bits.lyr)
+of the expression. This is the same query as in [fold](bounds.md#bits-of-a-word).
+It visits at most seven definitions, following both operands through
+three levels. A literal gives its exact bits. A block input or an
+unsupported definition leaves every bit free. It needs no path facts.
+
+Starting at the least base, take steps of 2^k for k fixed low bits.
+For other nonconstant roots take unit steps. The endpoints of a
+quotient, for instance, need not describe its bits. See
+[masked bases](../../tests/compiler/coda/graph/loops.md#masked-bases).
 
 Substitute this progression before comparing the two unsigned words.
 Multiply both scales by the step and use the number of steps as the
