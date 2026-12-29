@@ -67,6 +67,8 @@ The `nested` pins follow an expected record type into the `bounds`
 field of a frame. Giving a width skips the outer log but still fills
 height. Supplying both fields makes the construction pure. In each
 case depth reads the actual height of the completed inner record.
+An anonymous binding loses the expected type at the field. With an
+annotation, height is filled before the `saved` log and the frame call.
 
 ## Case list
 
@@ -134,3 +136,5 @@ case depth reads the actual height of the completed inner record.
 | [nested_inner](pins/nested_inner.lyr) | override | Only height logs. |
 | [nested_pure](pins/nested_pure.lyr) | override | An explicit height sets depth. |
 | [nested_bound](pins/nested_bound.lyr) | effects | Omitted height requires log. |
+| [nested_saved](pins/nested_saved.lyr) | depend | A saved product stays anonymous. |
+| [nested_typed](pins/nested_typed.lyr) | depend | Fill height once at the binding. |
