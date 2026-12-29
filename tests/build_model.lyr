@@ -46,8 +46,8 @@ let scenario : json.document -> u32 -> u32 -> u32 :=
   | doc base row -> (
     let pairs  := copy.filled 0 cache.pair_bytes;
     let events := copy.filled 0 cache.event_bytes;
-    let old    := needed "base" doc row;
-    let edit   := needed "edit" doc row;
+    let old    := settings "base" doc row;
+    let edit   := settings "edit" doc row;
     let _      := build (round (doc, base, old, old, pairs, events, 0));
     let made   := build (round (doc, base, old, edit, pairs, events, cache.stages));
     let flag   := needed "publish" doc row;
@@ -57,6 +57,7 @@ let scenario : json.document -> u32 -> u32 -> u32 :=
     let public        := json.text_of doc flag;
     let _             := ensure (cmp.same public (label made));
     let names         := needed "stages" doc base;
+    let _             := ensure (json.is_array doc names);
     let _             := ensure (position "publish" doc names = cache.stages);
     let published_now := match made with
       | published -> true
@@ -69,6 +70,16 @@ let scenario : json.document -> u32 -> u32 -> u32 :=
     let _   := replay events published_now 4;
     let _   := replay events published_now 16;
     write 10
+  )
+
+// A lookup in a non-object misses every option and would otherwise
+// turn a malformed edit into a successful build with no changes.
+let settings : bytes -> json.document -> u32 -> u32 :=
+  | name doc row -> (
+    let value := needed name doc row;
+    match json.kind_of doc value with
+      | json.object -> value
+      | _           -> write 256
   )
 
 let needed : bytes -> json.document -> u32 -> u32 :=
@@ -146,6 +157,11 @@ let option : bytes -> round -> u32 :=
       | json.missing     -> before
       | json.found value -> match value with
         | _ when json.is_same doc before value -> before
+        | _ when json.is_string doc before     -> (
+          match json.is (json.text_of doc before) doc value with
+            | true  -> before
+            | false -> value
+        )
         | _                                    -> value
   )
 
@@ -252,6 +268,7 @@ let letters : u32 -> u32 -> u32 :=
 // Compare the mark of each stage in a list.
 let all_are : u32 -> u32 -> json.document -> u32 -> u32 -> u32 :=
   | mark ran doc names list -> (
+    let _ := ensure (json.is_array doc list);
     let (first, end) := json.inside doc list;
     each_is mark ran doc names end first
   )
@@ -260,7 +277,9 @@ let each_is : u32 -> u32 -> json.document -> u32 -> u32 -> u32 -> u32 :=
   | mark ran doc names end item -> match item with
       | _ when item = end -> 0
       | _ -> (
+        let _      := ensure (json.is_string doc item);
         let number := position (json.text_of doc item) doc names;
+        let _      := ensure (number < cache.stages + 1);
         let _      := ensure (cache.mark ran number = mark);
         json.after doc item |> each_is mark ran doc names end
       )

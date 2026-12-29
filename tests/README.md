@@ -167,6 +167,12 @@ for a cache large enough for both builds, then 0, 64, 256 and 1024 bytes.
 Each group ends in a vertical bar. A through P follow the stages array in
 build-defaults.jsonl. An empty group means all queries hit.
 
+The `base` and `edit` fields are objects. Two string settings compare by
+their decoded bytes, including bytes after a NUL. Re-escaping an unchanged
+edition or body must leave the cache trace alone. A number and a string
+with the same digits remain distinct. The `must` and `skip` fields are
+arrays of stage names. A scalar cannot stand for an empty list.
+
 The [full Lyren model](build_model/cache.lyr) interns exact pairs within
 each scenario. Both builds use the same 256 slots. A collision advances
 to the next slot, wrapping at the end. Only a match on both 32-bit words
