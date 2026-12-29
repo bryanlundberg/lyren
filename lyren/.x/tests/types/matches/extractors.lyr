@@ -28,3 +28,114 @@ let failed_extractor_name := (
     message := "Nothing here has the name n.",
   ),
 )
+
+// The extractor reads 4. On 5 it returns none and the next arm opens the box.
+let owned_payload := (
+  id := "TYP.MATCH.339",
+  law := "R067",
+  source := raw """
+    let look : ref (box u32) -> option u32 :=
+      | box 4 -> some 1
+      | _     -> none
+
+    let f : option (box u32) -> u32 :=
+      | b -> match b with
+        | some (look n) -> n
+        | some (box n)  -> n * 10
+        | none          -> 0
+
+    let main :=
+      | () -> (f (some (box 4)), f (some (box 5)))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(1, 50)", native := pass),
+)
+
+// Even some 1 leaves the box for the next clause when k is 1.
+let guarded_payload := (
+  id := "TYP.MATCH.340",
+  law := "R067",
+  source := raw """
+    let held := (
+      | own (box u32)
+      | skip
+    )
+
+    let look : ref (box u32) -> option u32 :=
+      | box 4 -> some 1
+      | _     -> none
+
+    let f : held -> u32 -> u32 :=
+      | (own (look n)) k when n < k -> n
+      | (own (box n)) k -> n * 10 + k
+      | skip _ -> 0
+
+    let main :=
+      | () -> (f (own (box 4)) 2, f (own (box 4)) 1, f (own (box 5)) 2, f skip 3)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(1, 41, 52, 0)", native := pass),
+)
+
+// The temporary shared loan ends before the fallback reads the mutable input.
+let mutable_payload := (
+  id := "TYP.MATCH.341",
+  law := "R067",
+  source := raw """
+    let look : ref (box u32) -> option u32 :=
+      | box 4 -> some 1
+      | _     -> none
+
+    let f : mut (option (box u32)) -> u32 :=
+      | b -> match b with
+        | some (look n) -> n
+        | some (box n)  -> n * 10
+        | none          -> 0
+
+    let main :=
+      | () -> (
+        let a := mut (some (box 4));
+        let b := mut (some (box 5));
+        (f a, f b)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(1, 50)", native := pass),
+)
+
+// Taking the box by value still moves b before the fallback.
+let moved_payload := (
+  id := "TYP.MATCH.342",
+  law := "R067",
+  source := raw """
+    let look : box u32 -> option u32 :=
+      | box 4 -> some 1
+      | _     -> none
+
+    let f : option (box u32) -> u32 :=
+      | b -> match b with
+        | some (look n) -> n
+        | some (box n)  -> n * 10
+        | none          -> 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 6, text := "b with"),
+    message := "Calling look by value moved the box needed by the next arm.",
+  ),
+)

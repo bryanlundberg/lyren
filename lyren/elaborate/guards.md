@@ -134,7 +134,11 @@ In `get (half n) when n < 10`, only a `get` calls `half`. The call reads
 the payload. If it gives `none` or the guard fails, the next arm reads the
 original request. The filter writes the equivalent of
 `match request with | get x -> half x | _ -> none` and tests the result as
-above. See [payload_extractor.lyr](../../tests/next/rules/evaluation/payload_extractor.lyr).
+above. When the first input of `half` is written as a `ref`, the inner
+match reads `ref request` so the fallback can still take the original
+payload. Taking a noncopyable payload by value remains an ownership error.
+See [payload_extractor.lyr](../../tests/next/rules/evaluation/payload_extractor.lyr)
+and the [ownership cases](../.x/tests/types/matches/extractors.lyr).
 Deeper patterns and extractors from another module remain unsupported.
 
 A [function with a signature](declarations.md) can use a grouped extractor

@@ -26,7 +26,7 @@ let word_none   := 2
 let word_option := 8
 
 // The nodes that an extractor adds beside those of the path of its subject.
-let extractor_nodes := 24
+let extractor_nodes := 26
 
 // Write out the forms that no later stage reads: templates, spreads, derived
 // functions, chains, extractors, quotations and lazy inputs. Scan once for a
@@ -270,6 +270,27 @@ let other_arm : bytes -> u32 -> u32 -> u32 -> u32 :=
     hold b made patterns
   )
 
+// A shared extractor needs only a loan for the constructor test. Moving
+// the owner here would leave nothing for the fallback on none or a false
+// guard. Reserve two nodes for ref and its application in extractor_nodes.
+let payload_subject : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b unit head given -> (
+    let d  := declaration_of b head (first_child b unit);
+    let ty := written_input_type b d 0;
+    match ty with
+      | 0 -> given
+      | _ -> match applied b (input_place b ty) with
+        | 0 -> given
+        | t when denoted_word b (first_child b t) = word_lent -> (
+          let start := node_start b given;
+          let word  := new_word b word_lent start;
+          let loan  := new_node b tree_apply 0 start (node_end b given);
+          let _     := store_word b (word + 16) given;
+          hold b loan word
+        )
+        | _                                                   -> given
+  )
+
 // get (half n) asks for the result of
 //   match subject with | get x -> half x | _ -> none
 // where x spans the whole grouped pattern. Only a matching constructor
@@ -325,7 +346,7 @@ let ask_extractor : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> (
         let arg := bare_name b (next_sibling b (first_child b outer));
         let _   := store_word b (head + 16) arg;
-        payload_match b outer given (hold b apply head)
+        payload_match b outer (payload_subject b unit head given) (hold b apply head)
       );
     let next  := new_node b tree_match 0 (node_start b after) end;
     let again := copy_place b place;
