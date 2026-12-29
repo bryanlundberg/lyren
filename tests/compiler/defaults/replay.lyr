@@ -13,9 +13,8 @@ let env.deps.compiler.backends.native.host_process.(host_close, host_fork)
 let env.deps.compiler.backends.native.process.(argc, process_exit, select_output)
 let env.deps.driver.native.host.(append_bytes, arg, argv, exited, failed, no_args)
 let env.deps.driver.native.host.(open_file, signaled, spawn, wait_process)
-let env.package.compiler.native.checker.(check_image, joined_checkers)
-let env.package.compiler.native.checker.(joined_tool, next_filter, next_filters)
-let env.package.compiler.native.checker.(settle_image)
+let env.package.compiler.native.checker.(joined_checkers, joined_tool)
+let env.package.compiler.native.checker.(next_filter, next_filters, staged_request)
 let env.package.compiler.native.checks.(checked, expect, expect_exit, identical)
 let env.package.compiler.native.checks.(path_arg, require, show, unexpected)
 let env.package.compiler.native.run.(compile_wide, make_program, run)
@@ -93,10 +92,17 @@ let compile_program :
     let image   := append_bytes dir "defaults-tree";
     let _       := run dir (append_bytes dir "defaults-parse") input image 0;
     let reply   := append_bytes dir "defaults-checked";
-    let _       := check_image dir buffer "defaults" image reply;
+    let known   := append_bytes dir "next-checked";
+    let check   := append_bytes dir "defaults-check";
+    let settle  := append_bytes dir "defaults-settle";
+    let tree    := stage dir buffer prefix "C" image "";
+    let _       := run dir check tree known 0;
+    let query   := stage dir buffer prefix "C" known image;
+    let _       := run dir settle query reply 0;
     let _       := expect name reply "accepted\n";
     let solved  := append_bytes dir "defaults-solved";
-    let _       := settle_image dir buffer "defaults" "E" image solved;
+    let request := stage dir buffer prefix "E" known image;
+    let _       := run dir settle request solved 0;
     let program := generate_program dir buffer collect generate image solved prefix;
     let full    := append_bytes dir "defaults-full.lyr";
     let _       := match size prefix with
@@ -109,6 +115,21 @@ let compile_program :
     let _     := run dir binder full table 0;
     make_program dir "./link" table (append_bytes dir exe)
   )
+
+// Only the first build lacks a request filter. Wait for the complete
+// request before running a settler that may read just the checked image.
+let stage : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir buffer prefix mode first last -> match size prefix with
+    | 0 -> staged_request dir buffer mode first last
+    | _ -> (
+      let tail := match size last with
+        | 0 -> no_args
+        | _ -> arg (last, no_args);
+      let args := arg (prefix, arg (mode, tail));
+      let file := append_bytes dir "next-request";
+      let _    := capture dir args first file "observer request";
+      file
+    )
 
 // Unlike the modules of std/next, these package files need closing headers.
 let file_sources : u32 -> bytes -> u32 :=

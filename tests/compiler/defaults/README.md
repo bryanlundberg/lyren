@@ -41,6 +41,20 @@ The filter closes each package source with its module header. An unknown
 name fails before the first byte. A failed read stops the build before
 the parser can consume a partial unit.
 
+For the observer build, the native driver uses the request filter for
+both checker inputs and for solutions. It runs `request C` with the tree
+on stdin, then `request C TREE` and `request E TREE` with the checked
+image on stdin. Each writes the entire `next-request` file before the
+consumer starts. A failed tree read can leave the header and checked
+image in the file. The driver requires a clean exit and empty stderr
+before using it, even if the settler would accept just that prefix.
+Only the request filter itself needs the native writer for these inputs.
+
+The [copy controls](probes/probes.lyr) exercise each form with a
+65538-byte tree ending in NUL and LF. They check the exact bytes after
+the first full chunk on both stdin and the file, and check the partial
+output and nonzero status when the tree is missing.
+
 The same four builds use `request P TABLE SOLUTIONS` with the tree on
 stdin. The filter writes `P`, the byte 0x18 (16 MiB), the tree, its
 declaration table and the checker's solutions. Only the request filter
