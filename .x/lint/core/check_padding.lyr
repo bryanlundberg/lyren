@@ -3,7 +3,8 @@ let env.core.(bool.(false, true), num.(u32))
 let env.width.(
   text_width, ends_text, count_quotes, input_byte, advance, advance_pair, code, ignore,
   report_here, scan_byte, scan_bytes, block_line, check_line, foreign, leave_block,
-  lyren, mark_column, skip_line
+  lyren, mark_column, skip_line, hole_bytes, string, string_escape, character, raw_gap,
+  raw_text, prefix_mode, prefix_ra, check_prefix, interpolation
 )
 let env.std.host.(exit, failure, success)
 
@@ -78,7 +79,7 @@ let delimiters : () -> exit :=
 let bytes_read : u32 -> exit :=
   | 0 -> (
     match input_byte 4294967295 with
-      | 0 -> success
+      | 0 -> raw_prefix ()
       | _ -> failure 4
   )
   | n -> (
@@ -86,4 +87,61 @@ let bytes_read : u32 -> exit :=
     match input_byte byte with
       | x when x = byte -> bytes_read byte
       | _               -> failure 5
+  )
+
+// Leave r unread after punctuation. Inside a word the letters ra
+// cannot start a raw string. A raw backslash cannot escape a quote.
+let raw_prefix : () -> exit :=
+  | () -> (
+    let start := scan_bytes code      40  114 0  88;
+    let pair  := scan_bytes code      114 97  1  88;
+    let space := scan_bytes prefix_ra 119 32  3  88;
+    let slash := scan_bytes raw_text  92  34  90 88;
+    let end   := scan_bytes raw_text  34  120 91 88;
+    match (start, pair, space) with
+      | ((code, 1, advance), (code, 3, check_prefix), (raw_gap, 4, advance)) -> (
+        match (slash, end) with
+          | ((raw_text, 91, advance), (code, 92, advance)) -> boundary ()
+          | _                                              -> failure 9
+      )
+      | _ -> failure 8
+  )
+
+let boundary : () -> exit :=
+  | () -> match (prefix_mode 40, prefix_mode 95, prefix_mode 120, prefix_mode 173) with
+    | (prefix_ra, code, code, code) -> dollar ()
+    | _                             -> failure 10
+
+// A dollar can open a hole only when the outer quote did not escape it.
+let dollar : () -> exit :=
+  | () -> (
+    let pending := scan_bytes string        97 36  87 88;
+    let start   := scan_bytes string        36 123 88 88;
+    let escaped := scan_bytes string_escape 36 123 88 88;
+    let raw     := scan_bytes raw_text      36 123 88 88;
+    match (pending, start) with
+      | ((string, 88, advance), (code, 90, interpolation)) -> (
+        match (escaped, raw) with
+          | ((string, 90, advance_pair), (raw_text, 89, advance)) -> braces ()
+          | _                                                     -> failure 12
+      )
+      | _                                                  -> failure 11
+  )
+
+// A brace in a character or string leaves the depth alone. The closing
+// brace of the outer expression counts once and leaves its successor.
+let braces : () -> exit :=
+  | () -> (
+    let pair := hole_bytes code      97  123 88 1;
+    let open := hole_bytes code      123 125 89 1;
+    let text := hole_bytes string    125 34  90 2;
+    let char := hole_bytes character 125 39  91 2;
+    let end  := hole_bytes code      125 120 92 1;
+    match (pair, open, end) with
+      | ((code, 89, advance, 1), (code, 90, advance, 2), (code, 93, advance, 0)) -> (
+        match (text, char) with
+          | ((string, 91, advance, 2), (character, 92, advance, 2)) -> success
+          | _                                                       -> failure 14
+      )
+      | _ -> failure 13
   )

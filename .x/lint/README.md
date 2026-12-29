@@ -161,7 +161,9 @@ printf -v rows "$marks\n%.0s" {1..129}
 Inside a literal the [scanner](core/width.lyr) can consume two bytes
 even past column 88. A backslash can escape the second byte or leave
 the next byte escaped. A closing quote returns to code, where the next
-byte can start a comment or trigger a finding.
+byte can start a comment or trigger a finding. A raw backslash cannot
+escape the closing quote. An ordinary interpolation can contain its own
+quotes and braces. The scanner counts their width inside the outer string.
 
 The previous native rule stopped after 298 complete files. This Bash
 replay checks 375 files and a final comment and finding after a quote.
@@ -317,8 +319,7 @@ Both width and order stream decimal coordinates without allocating a
 string per finding. Check the shared digit reader through the largest
 `u32` with `"$lyr" exec --dialect full .x/lint/core/check_coordinates.lyr`.
 
-Run individual width and padding transitions separately to stay within
-the default checker budget.
+Run width and padding transitions separately to fit the default checker budget.
 
 ```bash
 "$lyr" exec --dialect full .x/lint/core/check_width.lyr

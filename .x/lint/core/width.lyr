@@ -48,6 +48,9 @@ let {pub} mode := (
   | character
   | string_escape
   | character_escape
+  | prefix_ra
+  | raw_gap
+  | raw_text
   | ignore
   | crlf
   | newline
@@ -265,6 +268,8 @@ let {pub} ends_text : u32 -> u32 -> u32 -> bool :=
 
 let {pub} scan_action := (
   | count_quotes
+  | check_prefix
+  | interpolation
   | advance
   | advance_pair
   | skip_comment
@@ -294,34 +299,26 @@ let {pub} scan_bytes : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, scan_acti
     | 10                 -> (newline, 0, keep_next)
     | _ -> (
       // Continuations add no column. Leading bytes from 227 count twice.
-      let width := match x - 128 < 64 with
-        | true  -> before
-        | false -> (
-          match x < 227 with
-            | true  -> before + 1
-            | false -> before + 2
-        );
+      let width := match x with
+        | _ when x < 128 -> before + 1
+        | _ when x < 192 -> before
+        | _ when x < 227 -> before + 1
+        | _              -> before + 2;
       match state with
-        | crlf    -> (crlf,    0, finish_crlf)
-        | newline -> (newline, 0, keep_next)
-        | code    -> (
+        | crlf     -> (crlf,    0, finish_crlf)
+        | newline  -> (newline, 0, keep_next)
+        | raw_text -> (
           match x with
-            | 47 when ahead = 47 -> (ignore, width, skip_comment)
-            | 34 when ahead = 34 -> (code, width + 1, count_quotes)
-            | 34                 -> quoted string    ahead width
-            | 39                 -> quoted character ahead width
-            | _ when width < limit -> lookahead ahead width
-            | 9  -> whitespace ahead width
-            | 32 -> whitespace ahead width
-            | _ when limit < width -> (ignore, width, report_here)
-            | _                    -> (code,   width, advance)
+            | 34 -> (code,     width, advance)
+            | _  -> (raw_text, width, advance)
         )
-        | ignore  -> (ignore, width, skip_comment)
+        | ignore   -> (ignore, width, skip_comment)
         | string_escape    -> quoted string    ahead width
         | character_escape -> quoted character ahead width
         | string    -> (
           match x with
             | 34 -> (code, width, advance)
+            | 36 when ahead = 123 -> (code, width + 1, interpolation)
             | 92 -> quoted string_escape ahead width
             | _  -> quoted string ahead width
         )
@@ -331,52 +328,144 @@ let {pub} scan_bytes : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, scan_acti
             | 92 -> quoted character_escape ahead width
             | _  -> quoted character ahead width
         )
+        | _ -> match x with
+          | 47 when ahead = 47 -> (ignore, width, skip_comment)
+          | 34                 -> opening_quote state ahead width
+          | 39                 -> quoted character ahead width
+          | 114 when decide_bool (ahead = 97) ∧ width < limit -> (
+            code,
+            width + 1,
+            check_prefix
+          )
+          | 119 when width ≤ limit -> after_w state ahead width limit
+          | 32 -> pad state ahead width limit
+          | 9  -> pad state ahead width limit
+          // A plain second byte that fits needs no further word-boundary check.
+          | _ when ahead - 48 < 80 ∧ ¬decide_bool (ahead = 114) ∧ width < limit -> (
+            code,
+            width + 1,
+            advance_pair
+          )
+          | _ when width < limit -> lookahead x ahead width
+          | _ when limit < width -> (ignore, width, report_here)
+          | _                    -> (code,   width, advance)
     )
+
+let after_w : mode -> u32 -> u32 -> u32 -> (mode, u32, scan_action) :=
+  | state ahead width limit -> match state with
+    | prefix_ra            -> (raw_gap, width, advance)
+    | _ when width < limit -> lookahead 119 ahead width
+    | _                    -> (code, width, advance)
+
+let opening_quote : mode -> u32 -> u32 -> (mode, u32, scan_action) :=
+  | state ahead width -> match state with
+    | raw_gap -> (
+      match ahead with
+        | 34 -> (raw_text, width + 1, count_quotes)
+        | _  -> (raw_text, width, advance)
+    )
+    | _ -> match ahead with
+      | 34 -> (code, width + 1, count_quotes)
+      | _  -> quoted string ahead width
+
+let pad : mode -> u32 -> u32 -> u32 -> (mode, u32, scan_action) :=
+  | state ahead width limit -> match state with
+    | raw_gap              -> (raw_gap, width, advance)
+    | _ when width < limit -> lookahead 32 ahead width
+    | _                    -> whitespace ahead width
+
+// The adapter keeps the last consumed byte. Only a separate ra
+// can start the raw prefix, with or without space before the quote.
+let {pub} prefix_mode : u32 -> mode :=
+  | previous -> match in_name previous with
+    | true  -> code
+    | false -> prefix_ra
+
+let in_name : u32 -> bool :=
+  | 95 -> true
+  | x  -> x - 97 < 26 ∨ x - 65 < 26 ∨ x - 48 < 10 ∨ 127 < x
+
+// In a hole the containing string still owns the width. Braces
+// outside embedded literals balance, even after a raw prefix that
+// turned out to be an ordinary name. Leave a following brace unread.
+let {pub} hole_bytes :
+  mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, scan_action, u32) :=
+  | state x ahead before depth -> (
+    let next := match ahead with
+      | _ when x = 125 -> 0
+      | 123 -> (
+        match state with
+          | string -> ahead
+          | _      -> 0
+      )
+      | 125 -> 0
+      | _   -> ahead;
+    let (after, width, step) := scan_bytes state x next before 4294967295;
+    let nesting := match state with
+      | code      -> brace_depth x depth
+      | raw_gap   -> brace_depth x depth
+      | prefix_ra -> brace_depth x depth
+      | _         -> depth;
+    (after, width, step, nesting)
+  )
+
+let brace_depth : u32 -> u32 -> u32 :=
+  | 123 depth                -> depth + 1
+  | 125 depth when 0 < depth -> depth - 1
+  | _ depth -> depth
 
 // Within a literal the next byte cannot report or start a comment.
 // Stop at file and line boundaries. An escaped byte always returns to
 // its enclosing quote, even if it is another backslash or the delimiter.
 let quoted : mode -> u32 -> u32 -> (mode, u32, scan_action) :=
-  | state 0  width -> (state, width, advance)
-  | state 10 width -> (state, width, advance)
-  | state 13 width -> (state, width, advance)
-  | state x  width -> (
-    let after := match state with
-      | string    -> (
-        match x with
-          | 34 -> code
-          | 92 -> string_escape
-          | _  -> string
-      )
-      | character -> (
-        match x with
-          | 39 -> code
-          | 92 -> character_escape
-          | _  -> character
-      )
-      | string_escape -> string
-      | _             -> character;
-    match x with
-      | _ when x < 128 -> (after, width + 1, advance_pair)
-      | _ when x < 192 -> (after, width, advance_pair)
-      | _ when x < 227 -> (after, width + 1, advance_pair)
-      | _              -> (after, width + 2, advance_pair)
-  )
+  | state x width -> match x with
+    | 0  -> (state, width, advance)
+    | 10 -> (state, width, advance)
+    | 13 -> (state, width, advance)
+    | 36 -> (
+      match state with
+        | string        -> (string, width, advance)
+        | string_escape -> (string,    width + 1, advance_pair)
+        | _             -> (character, width + 1, advance_pair)
+    )
+    | _  -> (
+      let after := match state with
+        | string    -> (
+          match x with
+            | 34 -> code
+            | 92 -> string_escape
+            | _  -> string
+        )
+        | character -> (
+          match x with
+            | 39 -> code
+            | 92 -> character_escape
+            | _  -> character
+        )
+        | string_escape -> string
+        | _             -> character;
+      match x with
+        | _ when x < 128 -> (after, width + 1, advance_pair)
+        | _ when x < 192 -> (after, width, advance_pair)
+        | _ when x < 227 -> (after, width + 1, advance_pair)
+        | _              -> (after, width + 2, advance_pair)
+    )
 
 // With one free column, consume printable punctuation except quotes
 // and slash. A slash might open a comment. UTF-8 leading bytes below
 // 227 also fit, even when followed by a malformed continuation.
-let lookahead : u32 -> u32 -> (mode, u32, scan_action) :=
-  | x width when x - 48  < 80 -> (code, width + 1, advance_pair)
-  | x width when x - 128 < 64 -> (code, width, advance_pair)
-  | 9 width                 -> (code, width + 1, advance_pair)
-  | 32 width                -> (code, width + 1, advance_pair)
-  | 47 width                -> (code, width, advance)
-  | x width when x - 40 < 7 -> (code, width + 1, advance_pair)
-  | x width when x - 35 < 4 -> (code, width + 1, advance_pair)
-  | 33 width                -> (code, width + 1, advance_pair)
-  | x width when x - 192 < 35 -> (code, width + 1, advance_pair)
-  | _ width -> (code, width, advance)
+let lookahead : u32 -> u32 -> u32 -> (mode, u32, scan_action) :=
+  | previous x width -> match x with
+    | 114 when ¬in_name previous -> (code, width, advance)
+    | _ when x - 48 < 80         -> (code, width + 1, advance_pair)
+    | _ when x - 40 < 7          -> (code, width + 1, advance_pair)
+    | 32 -> (code, width + 1, advance_pair)
+    | 9  -> (code, width + 1, advance_pair)
+    | _ when x - 128 < 64 -> (code, width, advance_pair)
+    | _ when x - 35 < 4   -> (code, width + 1, advance_pair)
+    | 33 -> (code, width + 1, advance_pair)
+    | _ when x - 192 < 35 -> (code, width + 1, advance_pair)
+    | _                   -> (code, width, advance)
 
 // At and beyond the limit padding still adds width without reporting.
 // Leave the first non-padding byte to check at its own byte column.

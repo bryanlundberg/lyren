@@ -22,6 +22,9 @@ let env.x.lint.core.width.(advance, advance_pair, finish_crlf, keep_next)
 let env.x.lint.core.width.(report_here, skip_comment)
 let env.x.lint.core.width.(count_quotes, string, text_width, ends_text)
 let env.x.lint.core.width.(language, lyren_byte, more, opened)
+let env.x.lint.core.width.(
+  interpolation, hole_bytes, check_prefix, prefix_mode, raw_text
+)
 
 let limit := 88
 
@@ -139,7 +142,7 @@ let block : warning -> u32 -> u32 -> language -> u32 -> u32 -> u32 -> u32 :=
           let (below, column, next) := match n with
             | 0 -> code_line delimiter after col
             | _ when delimiter = 0 ->
-              scan code after col (col - 1) (mark_column n end limit)
+              scan code after col (col - 1) (mark_column n end limit) 0
             | _                    -> (tail after, 0, delimiter);
           let _ := match column with
             | 0 -> 0
@@ -192,12 +195,12 @@ let rest : u32 -> u32 :=
 // run after horizontal indentation resumes code on this same line.
 let code_line : u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | delimiter x col -> match delimiter with
-    | 0 -> scan code x col (col - 1) 0
+    | 0 -> scan code x col (col - 1) 0 0
     | _ -> match x with
       | 34 -> (
         let (after, n) := run x 1;
         match ends_text delimiter n after with
-          | true  -> scan code after (col + n) (col + n - 1) 0
+          | true  -> scan code after (col + n) (col + n - 1) 0 34
           | false -> (tail after, 0, delimiter)
       )
       | _  -> match source_start x with
@@ -210,31 +213,75 @@ let code_line : u32 -> u32 -> u32 -> (u32, u32, u32) :=
 // Return the next byte, first offending column and opening width.
 // A multiline string can start even after a finding. Only a comment
 // lets us ignore the rest of the line without checking for quotes.
-let scan : mode -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | state x col before found -> match x with
-    | 0 -> (0, found, 0)
+let scan : mode -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | state x col before found previous -> match x with
+    | 0          -> (0, found, 0)
+    | 4294967295 -> (0, found, 0)
     | _ -> (
       let ahead := match read 0 with
         | 4294967295 -> 0
         | byte       -> byte;
       let (after, width, step) := scan_bytes state x ahead before limit;
       match step with
-        | advance      -> scan after ahead (col + 1) width found
-        | advance_pair -> scan after (input_byte (read 0)) (col + 2) width found
+        | advance      -> scan after ahead (col + 1) width found x
+        | advance_pair -> scan after (read 0) (col + 2) width found ahead
         | finish_crlf  -> (input_byte (read 0), found, 0)
         | keep_next    -> (ahead, found, 0)
         | skip_comment -> (tail (input_byte (read 0)), found, 0)
-        | count_quotes -> quotes col before found
-        | report_here -> (
+        | count_quotes -> quotes col before found after
+        | check_prefix  -> scan (prefix_mode previous) (input_byte (read 0))
+            (col + 2) width found ahead
+        | interpolation -> (
+          let (next, at, used) := hole 32 code (input_byte (read 0)) (col + 2)
+            width 1 123;
+          scan string next at used found 125
+        )
+        | report_here   -> (
           let first := match found with
             | 0 -> col
             | _ -> found;
-          scan code ahead (col + 1) 0 first
+          scan code ahead (col + 1) 0 first x
         )
     )
 
-let quotes : u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | col before found -> (
+// The syntax reader permits 32 nested interpolations. Keep the
+// line ending for scan even if a comment or an unfinished hole
+// leaves the rest of the line inside the outer string.
+let hole : u32 -> mode -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | room state x col before depth previous -> match x with
+    | 0               -> (x, col, before)
+    | 10              -> (x, col, before)
+    | 13              -> (x, col, before)
+    | _ when room = 0 -> (until_break x, col, before)
+    | _ -> (
+      let ahead := input_byte (read 0);
+      let (after, width, step, level) := hole_bytes state x ahead before depth;
+      match level with
+        | 0 -> (ahead, col + 1, width)
+        | _ -> match step with
+          | skip_comment  -> (until_break ahead, col, before)
+          | interpolation -> (
+            let (next, at, used) := hole (room - 1) code (input_byte (read 0))
+              (col + 2) width 1 123;
+            hole room string next at used level 125
+          )
+          | check_prefix  -> hole room (prefix_mode previous) (input_byte (read 0))
+              (col + 2) width level ahead
+          | advance_pair  -> hole room after (input_byte (read 0))
+              (col + 2) width level ahead
+          | count_quotes  -> hole room code (input_byte (read 0))
+              (col + 2) width level ahead
+          | _             -> hole room after ahead (col + 1) width level x
+    )
+
+let until_break : u32 -> u32 :=
+  | 0  -> 0
+  | 10 -> 10
+  | 13 -> 13
+  | _  -> until_break (input_byte (read 0))
+
+let quotes : u32 -> u32 -> u32 -> mode -> (u32, u32, u32) :=
+  | col before found opening_mode -> (
     let (after, n) := run 34 2;
     match after with
       | 10 -> (input_byte (read 0), found, text_width n after 0)
@@ -248,8 +295,10 @@ let quotes : u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | _  -> (
         let state := match n % 2 with
           | 0 -> code
-          | _ -> string;
-        scan state after (col + n) (before + n) found
+          | _ -> match opening_mode with
+            | raw_text -> raw_text
+            | _        -> string;
+        scan state after (col + n) (before + n) found 34
       )
   )
 
