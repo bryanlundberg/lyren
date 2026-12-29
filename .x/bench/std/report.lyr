@@ -3,7 +3,7 @@
 // with the same programs in go, rust and moonbit. The time runs from the start of a
 // process to its end. Each round runs every program once and starts with another one, and
 // the first round does not count.
-let env.core.bool.(bool, false, true)
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes)
 
@@ -73,8 +73,8 @@ let build_lyren : u32 -> u32 -> u32 -> u32 :=
     let path  := cat dir (literal "/lyren-") name;
     let build := append lyr (literal "\tbuild\t--dialect\tfull\t");
     let text  := cat (literal ".x/bench/std/") name (literal ".lyr");
-    let _     := built (append (cat build text (literal "\t--out\t")) path) 0;
-    path
+    let cmd   := append (cat build text (literal "\t--out\t")) path;
+    built lyren_compiler cmd 0 path
   )
 
 let build_go : u32 -> u32 -> u32 :=
@@ -99,9 +99,10 @@ let build_other : u32 -> u32 -> bytes -> u32 -> bytes -> u32 :=
       | _ -> (
         let text := cat (append (others 0) (literal folder)) name (literal ending);
         match capture_in (append (literal "test\t-e\t") text) 0 0 with
-          | 0 -> match built (cat build (append path (literal "\t")) text) 0 with
-            | true  -> path
-            | false -> 0
+          | 0 -> (
+            let cmd := cat build (append path (literal "\t")) text;
+            built optional_compiler cmd 0 path
+          )
           | _ -> 0
       )
 
@@ -117,9 +118,8 @@ let build_moon : u32 -> u32 :=
       | 0 -> 0
       | _ -> (
         let sources := append (others 0) (literal "/moonbit");
-        match built (append build path) sources with
-          | true  -> append path (literal "/native/release/build/")
-          | false -> 0
+        let dest    := append path (literal "/native/release/build/");
+        built optional_compiler (append build path) sources dest
       )
   )
 
@@ -133,22 +133,21 @@ let moon_program : u32 -> u32 -> u32 :=
         | _ -> 0
     )
 
-// Whether there is such a compiler. One that fails ends the report.
-let built : u32 -> u32 -> bool :=
-  | command dir -> (
+// Publish the destination only when the compiler succeeded.
+let built : compiler_kind -> u32 -> u32 -> u32 -> u32 :=
+  | compiler command dir dest -> (
     let status := capture_in command 0 dir;
-    match status with
-      | 0   -> true
-      | 127 -> (
+    match build_result compiler status dest with
+      | built_path path -> path
+      | skipped_build   -> (
         let _ := log (cat (literal "Skipped: ") command (lf 0));
-        false
+        0
       )
-      | _   -> (
+      | failed_build    -> (
         let _ := log (stream 1);
         let _ := log (stream 2);
         let _ := log (append command (lf 0));
-        let _ := fail "A program does not build.\n";
-        false
+        fail "A program does not build.\n"
       )
   )
 

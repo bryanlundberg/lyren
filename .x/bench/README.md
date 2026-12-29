@@ -22,6 +22,12 @@ The [imports](report_imports.lyr) come first after `--` in each build so
 the joined host and report can call the lowered modules. The host still
 captures the program's two output streams separately.
 
+Both reports require a successful Lyren build before using its output
+path, even if an executable already exists there. For the library's
+optional Go, Rust and MoonBit builds, status 127 skips that compiler.
+Other nonzero statuses fail the report. The [program checks](core/check_programs.lyr)
+cover both cases.
+
 After boot, run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check.lyr`
 from the root. The [check](core/check.lyr) exits silently with status zero.
 It covers decimal prefixes, the second colon in an upstream timing line,
