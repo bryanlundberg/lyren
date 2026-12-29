@@ -1,8 +1,9 @@
 // INF.APP - chapter 42, Inference across an application: a clause value that a call
 // applies where it stands takes the types that its arguments tell for its inputs, as a
-// callback takes the domain of its callee. Only a whole type tells, with no function and
-// no loan in it, and each argument is checked where it stands, so no move and no loan
-// goes back with the type. An input that nothing tells waits for a written type.
+// callback takes the domain of its callee. A whole type tells, a loan of one and a
+// function from one to another that may run again, and each argument is checked where
+// it stands, so no move and no loan goes back with the type. An input that nothing tells,
+// or a function that its call may consume, waits for a written type.
 
 // The argument tells n, which the numeral 1 alone would leave open.
 let applied_number := (
@@ -128,8 +129,7 @@ let applied_bool := (
   ),
 )
 
-// An input that takes a function needs a written type, since the stages after the
-// checker read from it how often the function runs.
+// inc may run again, as every function that a type writes may, so f takes its type.
 let applied_function := (
   id := "INF.APP.155",
   source := raw """
@@ -139,8 +139,12 @@ let applied_function := (
     let main : () -> u32 :=
       | () -> (| f -> f 1) inc
     """,
-  check := (status := pending, verdict := accept),
-  execute := (status := pending, value := "2"),
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "2", native := pass),
 )
 
 // The parse filter joins a clause whose input is a pattern into a match, so the record
@@ -414,5 +418,116 @@ let applied_char_surrogate := (
     rule := invalid_escape,
     at := (line := 2, text := raw "\u{d800}"),
     message := "U+D800 is a surrogate and no scalar.",
+  ),
+)
+
+// ref first tells ref rule, so the clause reads a field where the rule stays.
+let applied_loan := (
+  id := "INF.APP.178",
+  source := raw """
+    let rule := (
+      id    : str,
+      level : u32,
+    )
+
+    let main : () -> (u32, u32) :=
+      | () -> (
+        let first := rule (id := "R001", level := 2);
+        let shown := (| r -> r.level + 1) (ref first);
+        (shown, first.level)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(3, 2)", native := pass),
+)
+
+// A function that may run again runs twice.
+let applied_twice := (
+  id := "INF.APP.179",
+  source := raw """
+    let inc : u32 -> u32 :=
+      | n -> n + 1
+
+    let main : () -> u32 :=
+      | () -> (| f -> f (f 1)) inc
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// The effects of the function belong to the clause that calls it.
+let applied_effects := (
+  id := "INF.APP.180",
+  source := raw """
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "step";
+        n + 1
+      )
+
+    let main : () -> u32 / log :=
+      | () -> (| f -> f (f 1)) noisy
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("step", "step"),
+    value := "3",
+    native := pass,
+  ),
+)
+
+// inc takes a u32, so the clause cannot give it true.
+let applied_function_argument := (
+  id := "INF.APP.181",
+  source := raw """
+    let inc : u32 -> u32 :=
+      | n -> n + 1
+
+    let main : () -> u32 :=
+      | () -> (| f -> f true) inc
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := argument_type,
+    at := (line := 5, text := "true"),
+    message := "f is inc, which takes a u32.",
+  ),
+)
+
+// A pure main may not call a function that logs.
+let applied_effect_row := (
+  id := "INF.APP.182",
+  source := raw """
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "step";
+        n + 1
+      )
+
+    let main : () -> u32 :=
+      | () -> (| f -> f 1) noisy
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 7, text := ": () -> u32"),
+    message := "f is noisy, which logs, and the type of main has no log.",
   ),
 )

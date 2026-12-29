@@ -306,9 +306,9 @@ let applied_inputs  := 86068
 // that the arguments tell, as a callback takes the domain of its callee: in
 // (| n -> n + 1) (u32 2) the input n is a u32. Chapter 42 lets the type go back, but no
 // move and no loan, and each argument is checked where it stands, after the head. Only
-// a whole type tells, as in told_inputs.lyr, so an input that takes a function or a
-// loan, and each input after one that nothing tells, waits as before. goal_choice gives
-// the inputs alone, so the body keeps its own effects and result.
+// what whole_told takes tells, so each input after one that nothing tells waits as
+// before. goal_choice gives the inputs alone, so the body keeps its own effects and
+// result.
 let synth_applied : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e head argument -> (
     let clauses := unwrapped b head;
@@ -369,13 +369,28 @@ let told_parts : bytes -> u32 -> bool :=
     | _ when told_pattern b part -> told_parts b (next_sibling b part)
     | _                          -> false
 
-// What an argument tells, where that is a whole type, or zero.
+// What an argument tells, where that is a whole type, or zero. A loan of one tells too,
+// since request E names an input that lends, see bind_untyped, and so does a function
+// from one to another that may run again, as inc in (| f -> f 1) inc: no written type
+// shows how often a function runs, so the stages after this one take any as such a
+// function. One whose call may consume it keeps waiting.
 let whole_told : bytes -> bytes -> u32 -> u32 :=
   | b e argument -> match told_part b e argument told_depth with
     | 0  -> 0
-    | ty -> match told_whole e ty with
-      | true  -> ty
-      | false -> 0
+    | ty -> (
+      let t    := resolve e ty;
+      let kind := type_kind e t;
+      let told := match true with
+        | _ when told_whole e ty              -> true
+        | _ when kind - type_ref < 2          -> told_whole e (type_first e t)
+        | _ when opposite (kind = type_arrow) -> false
+        | _ when opposite (runs_of e t = runs_again) -> false
+        | _ when told_whole e (type_first e t)       -> told_whole e (type_second e t)
+        | _                                          -> false;
+      match told with
+        | true  -> ty
+        | false -> 0
+    )
 
 // The first input of the first clause.
 let first_pattern : bytes -> u32 -> u32 :=
