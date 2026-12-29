@@ -13,6 +13,8 @@ let env.package.encoding.leb128
 
 let env.package.encoding.little
 
+let env.package.encoding.leb.observed.(is_cut, is_number, is_too_large)
+
 let env.package.num.digits.(digit, mark, other)
 
 let is : bytes -> bytes -> u32 :=
@@ -115,18 +117,6 @@ let refused_write : bytes -> (bool, u32) -> u32 :=
     | true  -> 0
     | false -> is "[??" region
 
-let word_of : leb128.loaded -> u32 :=
-  | loaded -> match loaded with
-    | leb128.number (word := word, stop := _) -> word
-    | leb128.cut       -> 90
-    | leb128.too_large -> 91
-
-let stop_of : leb128.loaded -> u32 :=
-  | loaded -> match loaded with
-    | leb128.number (word := _, stop := stop) -> stop
-    | leb128.cut       -> 90
-    | leb128.too_large -> 91
-
 env.test (
   let env.test.(expect, to_be);
 
@@ -222,30 +212,36 @@ env.test (
     | expect (short_write false 0 4294967295) to_be 1
 
   | it "loads numbers and the index after them"
-    | expect (leb128.load "\x00\xe5\x8e\x26"     1 |> word_of) to_be 624485
-    | expect (leb128.load "\x00\xe5\x8e\x26"     1 |> stop_of) to_be 4
-    | expect (leb128.load "\xff\xff\xff\xff\x0f" 0 |> word_of) to_be 4294967295
-    | expect (leb128.load_signed "\x7f"         0 |> word_of) to_be 4294967295
-    | expect (leb128.load_signed "\xc0\x00"     0 |> word_of) to_be 64
-    | expect (leb128.load_signed "\xc0\xbb\x78" 0 |> word_of) to_be 4294843840
-    | expect (leb128.load_signed "\x80\x80\x80\x80\x78" 0 |> word_of) to_be 2147483648
+    | expect (leb128.load "\x00\xe5\x8e\x26" 1 |> is_number 624485 4) to_be 1
+    | expect (leb128.load "\x5a" 0 |> is_number 90 1) to_be 1
+    | expect (leb128.load "\xff\xff\xff\xff\x0f" 0 |> is_number 4294967295 5) to_be 1
+    | expect (leb128.load_signed "\x7f"         0 |> is_number 4294967295 1) to_be 1
+    | expect (leb128.load_signed "\xc0\x00"     0 |> is_number 64         2) to_be 1
+    | expect (leb128.load_signed "\xc0\xbb\x78" 0 |> is_number 4294843840 3) to_be 1
+    | expect (leb128.load_signed "\x80\x80\x80\x80\x78" 0 |> is_number 2147483648 5) to_be 1
+
+  | it "distinguishes failures from valid offsets"
+    | expect (leb128.number (word := 7, stop := 90) |> is_cut)       to_be 0
+    | expect (leb128.number (word := 7, stop := 91) |> is_too_large) to_be 0
+    | expect (leb128.cut |> is_number 90 1) to_be 0
+    | expect (leb128.too_large |> is_number 91 1) to_be 0
 
   | it "checks the high bits of the fifth byte before reading any further"
-    | expect (leb128.load        "\x80\x80\x80\x80\x08" 0 |> word_of) to_be 2147483648
-    | expect (leb128.load_signed "\xff\xff\xff\xff\x07" 0 |> word_of) to_be 2147483647
-    | expect (leb128.load_signed "\x80\x80\x80\x80\x77" 0 |> stop_of) to_be 91
-    | expect (leb128.load_signed "\xff\xff\xff\xff\x7f" 0 |> word_of) to_be 4294967295
-    | expect (leb128.load_signed "\x80\x80\x80\x80"     0 |> stop_of) to_be 90
-    | expect (leb128.load "\x11\x80\x80\x80\x80\x00\x22" 1 |> stop_of) to_be 6
+    | expect (leb128.load "\x80\x80\x80\x80\x08" 0 |> is_number 2147483648 5) to_be 1
+    | expect (leb128.load_signed "\xff\xff\xff\xff\x07" 0 |> is_number 2147483647 5) to_be 1
+    | expect (leb128.load_signed "\x80\x80\x80\x80\x77" 0 |> is_too_large) to_be 1
+    | expect (leb128.load_signed "\xff\xff\xff\xff\x7f" 0 |> is_number 4294967295 5) to_be 1
+    | expect (leb128.load_signed "\x80\x80\x80\x80" 0 |> is_cut) to_be 1
+    | expect (leb128.load "\x11\x80\x80\x80\x80\x00\x22" 1 |> is_number 0 6) to_be 1
 
   | it "refuses a number that ends early or has too many bits"
-    | expect (leb128.load ""         0 |> stop_of) to_be 90
-    | expect (leb128.load "\x80\x80" 0 |> stop_of) to_be 90
-    | expect (leb128.load "\x80"     7 |> stop_of) to_be 90
-    | expect (leb128.load        "\x80\x80\x80\x80\x10"     0 |> stop_of) to_be 91
-    | expect (leb128.load        "\x80\x80\x80\x80\x80\x00" 0 |> stop_of) to_be 91
-    | expect (leb128.load_signed "\x80\x80\x80\x80\x08"     0 |> stop_of) to_be 91
-    | expect (leb128.load_signed "\x80\x80\x80\x80\x70"     0 |> stop_of) to_be 91
+    | expect (leb128.load ""         0 |> is_cut) to_be 1
+    | expect (leb128.load "\x80\x80" 0 |> is_cut) to_be 1
+    | expect (leb128.load "\x80"     7 |> is_cut) to_be 1
+    | expect (leb128.load        "\x80\x80\x80\x80\x10"     0 |> is_too_large) to_be 1
+    | expect (leb128.load        "\x80\x80\x80\x80\x80\x00" 0 |> is_too_large) to_be 1
+    | expect (leb128.load_signed "\x80\x80\x80\x80\x08"     0 |> is_too_large) to_be 1
+    | expect (leb128.load_signed "\x80\x80\x80\x80\x70"     0 |> is_too_large) to_be 1
 
   | it "spells bytes as hexadecimal digits"
     | expect (hex.encode "\x00\x1f\xa5\xff" |> is "001fa5ff") to_be 1
