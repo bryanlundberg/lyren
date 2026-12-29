@@ -340,23 +340,42 @@ let starts_import : bytes -> u32 -> bool :=
   | b i -> (
     let path := past_scope b (i + 4);
     match little.load b path - env_word with
-      | 0 -> ends_import (get (b, path_end b (path + 4)))
+      | 0 -> (
+        let end := path_end b (path + 4);
+        match path + 4 < end with
+          | true  -> ends_import b (scan.past_blanks b end)
+          | false -> get (b, end) = 40
+      )
       | _ -> false
   )
 
 let past_scope : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
-    | 123 -> 2 + scan.until_any 0 10 125 b i
+    | 123 -> scope_path b (i + 1)
     | _   -> i
 
-let ends_import : u32 -> bool :=
-  | 40 -> true
-  | x  -> x - 10 < 4
+// Do not take the path from a later line when the scope never closes.
+let scope_path : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 0   -> i
+    | 10  -> i
+    | 13  -> i
+    | 125 -> scan.past_blanks b (i + 1)
+    | _   -> scope_path b (i + 1)
 
-// A blank, a list or a colon ends the path. What a name may hold is not asked here.
+// A trailing comment or the end of the file can end a bare import.
+// Look past blanks first so a spaced := still identifies a binding.
+let ends_import : bytes -> u32 -> bool :=
+  | b i -> match get (b, i) with
+    | 0  -> true
+    | 40 -> true
+    | 47 -> get (b, i + 1) = 47
+    | x  -> x - 10 < 4
+
 let path_end : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
     | 40 -> i
+    | 47 -> i
     | 58 -> i
     | x  -> match x < 33 with
       | true  -> i
@@ -366,7 +385,7 @@ let path_end : bytes -> u32 -> u32 :=
 // indented or start with a closing parenthesis.
 let declaration_start : bytes -> u32 -> u32 :=
   | b i -> (
-    let start := scan.back_until 10 b (i - 1);
+    let start := previous_start b (i - 1);
     match start with
       | 0 -> after_bom b
       | _ -> match get (b, start) with
@@ -374,6 +393,17 @@ let declaration_start : bytes -> u32 -> u32 :=
         | 41 -> declaration_start b start
         | _  -> start
   )
+
+// Begin at the final byte of the break. Skip a CR paired with that LF.
+// Any earlier CRLF is met at its LF, just like a lone LF.
+let previous_start : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ -> match get (b, i - 1) with
+      | 10 -> i
+      | 13 when get (b, i) = 10 -> previous_start b (i - 1)
+      | 13 -> i
+      | _  -> previous_start b (i - 1)
 
 let warn : u32 -> u32 -> u32 -> u32 :=
   | id line col -> (
