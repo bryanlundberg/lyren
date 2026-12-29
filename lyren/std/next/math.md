@@ -190,9 +190,14 @@ by the smallest positive number gives the same direction as scaling it by
 7 * 2^1019. In the second case the two legs fit and the length overflows.
 
 For parts zero or between 2^-400 and 2^400, an inner product and each part of
-`cross` round once, also where their terms nearly cancel. Within this range
-`between` rounds more than once. It was off by up to 2.3 units in the last place
-in 21,000 answers, a quarter of them for nearly parallel vectors.
+`cross` round once, also where their terms nearly cancel.
+
+`between` scales the two vectors independently before taking those products.
+The [angle of a corner](../../../tests/next/vector/corner.lyr) stays the same
+when distances change from the smallest positive number to 2^1023. A zero
+vector gives angle zero. The calculation rounds more than once. In a check
+of 65,536 pairs of finite vectors, including nearly parallel directions,
+the result was at most two steps from the nearest `f64` to the exact angle.
 
 Vectors of other lengths are not here. A type of an array has no name yet, and a native
 program has no record that holds one.
