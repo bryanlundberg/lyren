@@ -61,13 +61,6 @@ let unit_tools : u32 -> bytes -> u32 -> unit_kind -> (u32, u32, u32) :=
       | _                -> (selector, 0, 0)
   )
 
-// The complete plan and the tools of a product, whose key has them behind the sources.
-let fixed_fields : u32 -> u32 -> u32 -> unit_kind -> bool -> [u32] :=
-  | plan linker mode kind has_full -> (
-    let tools := product_tools mode kind has_full;
-    own_tools [plan, linker, tool "c0_wide", executable_filter mode kind, ..tools]
-  )
-
 let capture_product : planning -> u32 -> [prepared_module] -> product_snapshot :=
   | planned plan prepared -> (
     let b     := buffer plan;
@@ -90,6 +83,13 @@ let capture_product : planning -> u32 -> [prepared_module] -> product_snapshot :
         product_inputs keys data last (full_spans full) fixed
       );
     product_snapshot (data, full, linker, keys, input)
+  )
+
+// The complete plan and the tools of a product, whose key has them behind the sources.
+let fixed_fields : u32 -> u32 -> u32 -> unit_kind -> bool -> [u32] :=
+  | plan linker mode kind has_full -> (
+    let tools := product_tools mode kind has_full;
+    own_tools [plan, linker, tool "c0_wide", executable_filter mode kind, ..tools]
   )
 
 // Only a linked S0 consumer separates its own source from its libraries.
@@ -118,24 +118,6 @@ let row_kind := (
 // for their paths and the tool that compares consumers or 0.
 let key_walk := new (u32, bytes, u32, u32, row_kind, bytes, u32)
 
-// A consumer of full modules has a length before even its first stretch
-// of S0. At least one more length must fit behind it. Only key_module
-// can consume those bytes. An ambiguous prefix can at worst lead to
-// the ordinary lookup.
-let library_start : u32 -> u32 -> u32 -> (u32, u32) :=
-  | key keys total -> match keys with
-    | 0                -> (total, 0)
-    | _ when total < 8 -> (total, 0)
-    | _ -> (
-      let part := key_word key;
-      match total - 8 < part with
-        | false -> (part, total - 4 - part)
-        | true  -> (
-          let _ := position_fd key 20;
-          (total, 0)
-        )
-    )
-
 // Which tools belong in the tail depends on the dialects seen on the walk.
 let key_tail := new (u32, u32, u32, unit_kind)
 
@@ -162,6 +144,24 @@ let key_has_plan :
         key_rows walk first 0 part left [] [] tail
       )
   )
+
+// A consumer of full modules has a length before even its first stretch
+// of S0. At least one more length must fit behind it. Only key_module
+// can consume those bytes. An ambiguous prefix can at worst lead to
+// the ordinary lookup.
+let library_start : u32 -> u32 -> u32 -> (u32, u32) :=
+  | key keys total -> match keys with
+    | 0                -> (total, 0)
+    | _ when total < 8 -> (total, 0)
+    | _ -> (
+      let part := key_word key;
+      match total - 8 < part with
+        | false -> (part, total - 4 - part)
+        | true  -> (
+          let _ := position_fd key 20;
+          (total, 0)
+        )
+    )
 
 // The rows from i on. seen bytes of the part of the libraries in front of them agree,
 // and left bytes follow that part. full has the modules so far, the last one first.
@@ -233,8 +233,9 @@ let key_module :
       | _ when seen = part -> (
         let next := key_word key;
         match left - 4 < next with
-          | true -> (false, prepared)
-          | false -> key_rows walk i 0 next (left - next - 4) [row, ..full] prepared tail
+          | true  -> (false, prepared)
+          | false ->
+            key_rows walk i 0 next (left - next - 4) [row, ..full] prepared tail
       )
       | _                  -> (false, prepared)
   )
