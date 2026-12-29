@@ -25,7 +25,10 @@ let main : u32 -> u32 :=
     let _ := out (literal "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     let table   := file (literal ".x/bench/awfy/programs.tsv");
     let request := ".x/bench/awfy/request.json\x00";
-    let tools   := (lyr, dir, original, ports, records, request);
+    let cmd     := append lyr (literal "\tbuild\t--dialect\tfull\t.x/bench/awfy/");
+    let dest    := append dir (literal "/awfy-");
+    let build   := build_prefixes (cmd, literal ".lyr\t--out\t", dest);
+    let tools   := (build, original, ports, records, request);
     all_rows tools layout (buffer table) (0, 0) (alloc 0, alloc 0, alloc 0)
   )
 
@@ -119,7 +122,7 @@ let language : harness_kind -> bytes :=
 
 // A record buffer includes one trailing NUL after the last LF.
 let all_rows :
-  (u32, u32, u32, u32, bytes, bytes) -> row_layout -> bytes -> (u32, u32) ->
+  (build_paths, u32, u32, bytes, bytes) -> row_layout -> bytes -> (u32, u32) ->
     (bytes, bytes, bytes) -> u32 :=
   | tools layout data cursor previous -> (
     let (status, next, (a, b), (c, d), (e, f)) := next_benchmark data cursor;
@@ -137,10 +140,10 @@ let all_rows :
   )
 
 let print_row :
-  (u32, u32, u32, u32, bytes, bytes) -> row_layout -> (u32, u32, u32) ->
+  (build_paths, u32, u32, bytes, bytes) -> row_layout -> (u32, u32, u32) ->
     (bytes, bytes, bytes) -> (bytes, bytes, bytes) :=
   | tools layout (name, call, answer) (old, text, previous) -> (
-    let (lyr, dir, original, ports, records, request) := tools;
+    let (build, original, ports, records, request) := tools;
     let (valid, (stride, room, extra)) := prepare_row awfy_report layout old;
     let _     := ensure valid "Timing table too large.\n";
     let table := match room with
@@ -150,7 +153,7 @@ let print_row :
       | 0                -> text
       | _ when extra = 0 -> table
       | _                -> alloc extra;
-    let path    := build_lyren lyr dir name;
+    let path    := build_lyren build name;
     let _       := ensure (set_program table stride 0 path) "Missing program slot.\n";
     let _       := store_calls table stride (call, original, ports, records) 1;
     let start   := begin_rounds table stride;
@@ -161,12 +164,11 @@ let print_row :
     (table, output, capture)
   )
 
-let build_lyren : u32 -> u32 -> u32 -> u32 :=
-  | lyr dir name -> (
-    let path   := cat dir (literal "/awfy-") name;
-    let build  := append lyr (literal "\tbuild\t--dialect\tfull\t");
-    let text   := cat (literal ".x/bench/awfy/") name (literal ".lyr");
-    let status := capture_in (append (cat build text (literal "\t--out\t")) path) 0 0;
+let build_lyren : build_paths -> u32 -> u32 :=
+  | build name -> (
+    let path := append (destination build) name;
+    let ((cmd, first, sep), last) := command_parts lyren_compiler build name path;
+    let status := capture_in (append (cat cmd first sep) last) 0 0;
     match build_result lyren_compiler status path with
       | built_path exe -> exe
       | _ -> (

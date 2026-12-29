@@ -24,6 +24,13 @@ The [imports](report_imports.lyr) come first after `--` in each build so
 the joined host and report can call the lowered modules. The host still
 captures the program's two output streams separately.
 
+Both reports prepare the command and destination prefixes once. The
+[command planner](core/programs.lyr) puts the Lyren source before
+`--out` and the Go or Rust source after the destination. The host
+creates a port destination only after finding its source. Run
+`"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_ports.lyr`
+to check the record order, reuse across names and missing sources.
+
 Both reports require a successful Lyren build before using its output
 path, even if an executable already exists there. For the library's
 optional Go, Rust and MoonBit builds, status 127 skips that compiler.
