@@ -114,12 +114,17 @@ and its captures. A call in an arm has to bind its result before adding
 those tags. A submitted child carries its [queue link](#selected-handles)
 and stays in its original scope. The arms must agree on the operation,
 field labels and layout, including the scope and result of each task.
-Different layouts for captures that own storage remain unsupported.
+If a child already owns a handle, both arms can call the same function
+to build the group. This keeps the child's code and capture layout
+identical. [MEM.SHARE.613](../.x/tests/ownership/sharing/joins.lyr) checks
+that the awaited result and the unopened group each release their handle
+once. Distinct closures that capture owned handles remain unsupported.
 
 [RUN.UNIT.593–616](../.x/tests/evaluation/units/group_values.lyr) check
-selection, suspension, failure, cleanup and scope exit. In 613 the first
-task logs before the second even though the selected join reverses their
-results. See the [standalone cases](../../tests/compiler/placement/futures.md).
+selection, suspension, failure, cleanup and scope exit. In RUN.UNIT.613
+the first task logs before the second even though the selected join
+reverses their results. See the
+[standalone cases](../../tests/compiler/placement/futures.md).
 
 ## Children that pause
 
