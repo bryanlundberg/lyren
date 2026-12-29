@@ -107,7 +107,8 @@ extended acceptance with LF and a reply containing two lines. The
 driver appends the whole line only after success. For separate checks, `observe --check DIR/`
 prints the verdict and `observe --run DIR/` runs the last checked image.
 After the pin listing matches, the controls also check the
-[`unwind` and `target` pins](pins.md) one at a time. Each must return exactly
+[`unwind`, `target`, `stack` and `catch` pins](pins.md) one at a time.
+Each must return exactly
 `accepted` and LF before `observe --destroy DIR/` solves the image and
 runs [request D](../../../lyren/interpret/README.md). This includes
 declaration names in destruction order. The ordinary listing still uses

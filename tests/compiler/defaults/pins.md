@@ -168,6 +168,9 @@ makers. A failed initializer releases the handle inside `item` and keeps
 the two earlier logs. A failed argument reaches the handler before any
 initializer runs. An explicit limit suppresses the failure and lets
 the caller read the completed item. Only the success arm logs `ok`.
+Request D distinguishes the two drops in `main` on success. The item
+drops before its handle. In the failure arms, `main` drops the reason
+instead. Only the failed initializer drops a handle in `item`.
 
 ## Case list
 
