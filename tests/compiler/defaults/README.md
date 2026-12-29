@@ -206,6 +206,10 @@ on success or sends the partial listing to stderr on failure, so the log
 includes the failing row and reason.
 The inputs distinguish a pending row from a missing verdict and a
 checked neighbor from a scenario with a missing or completed run.
+The adjacent controls change the observed rule of `byte` or omit it.
+For `generalized` they substitute another feature or report a rejection
+in place of an unsupported feature. Each must fail on the named row
+with the expected reason.
 They also check ids with a shared prefix, repeated headers and reordered
 fixtures with a marker in the middle of a line. In the input of exactly
 196608 bytes, the last byte completes the fixture id. Dropping it would
