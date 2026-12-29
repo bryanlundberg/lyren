@@ -36,14 +36,25 @@ live arm and skip it on non-owning arms or moved values. Heap storage
 (boxes, cells, vecs, reference-counted blocks, declared and recursive
 sums) preserves these drop rows eagerly, while unplanned arrays of
 non-scalar nominal owners are refused by the generator rather than
-silently skipping destructors. Generic calls, capturing closures and
-owned nominal patterns all charge the destructor's effect row, and
-constructors inside a destructor or its helpers are tracked in the
-termination call graph so wrapped owners cannot bypass Chapter 26's
-non-divergence rule. See
+silently skipping destructors. Generic calls record which type parameters are dropped or overwritten (including
+through `mut` places, `mem.replace`, `vec.pop`, `vec.truncate`, `cell.set`,
+place assignments and higher-rank arguments) in
+[cleanup_effects.lyr](cleanup_effects.lyr) and charge the instantiated
+destructor effects at each call site, leaving read-only `ref`, non-retiring
+`mut` and `mem.swap` pure. Closures, futures and partial applications that
+capture an owner with a `/ log` destructor carry a drop-effect flag on their
+synthesized type so discarding them locally or through a generic requires
+`/ log`, while coercing them to a plain arrow type (including returning one or
+passing one to an effect-polymorphic callback) stops as unsupported rather than
+erasing `/ log` or rejecting non-owning closures. Destructors that move their
+own receiver whole stop at the declaration instead of scheduling recursive
+cleanup, and constructors inside a destructor or its helpers are tracked in the
+termination call graph (respecting local shadowing) so wrapped owners cannot
+bypass Chapter 26's non-divergence rule. See
 [RUN.PROG.424](../.x/tests/evaluation/programs/owned_paths.lyr),
-[RUN.PROG.752–764](../.x/tests/evaluation/programs/owned_holders.lyr) and
-[RUN.PROG.765–780](../.x/tests/evaluation/programs/owned_holder_edges.lyr).
+[RUN.PROG.752, 755–764 and 799–800](../.x/tests/evaluation/programs/owned_holders.lyr),
+[RUN.PROG.765–780](../.x/tests/evaluation/programs/owned_holder_edges.lyr) and
+[RUN.PROG.781–791](../.x/tests/evaluation/programs/owned_holder_guards.lyr).
 
 For a final match on a Boolean name with unguarded Boolean or wildcard
 patterns, [owned_inputs.lyr](owned_inputs.lyr) gives each arm the incoming

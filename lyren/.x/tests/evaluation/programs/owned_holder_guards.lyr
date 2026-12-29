@@ -1,0 +1,424 @@
+// RUN.PROG - 26, Destruction and 21, Resources. Guards for destructor receiver
+// borrowing, generic mutable-place retirement, capturing closures through
+// generics, non-owning closure purity and shadowed nominal names in drop.
+
+// Borrowing the receiver inside drop runs once without recursion.
+let destructor_borrows_receiver := (
+  id := "RUN.PROG.781",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let peek : ref file -> u32 :=
+      | (file n) -> n
+
+    let drop : file -> () / log :=
+      | f -> log "peek ${peek f}"
+
+    let main :=
+      | () -> (
+        let a := file 5;
+        log "b";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "peek 5"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Generic mem.replace through a mut parameter charges the instantiated destructor effect.
+let generic_mut_replace_requires_effect := (
+  id := "RUN.PROG.782",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let lose : mut (option a) -> () / state :=
+      | s -> (
+        let _ := mem.replace s none;
+        ()
+      )
+
+    let bad : mut (option (result file u32)) -> () / state :=
+      | s -> lose s
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 16, text := ":"),
+    message := "Replacing through mut drops the instantiated owner and requires log.",
+  ),
+)
+
+// Generic mem.replace with / log runs the instantiated destructor once.
+let generic_mut_replace_runs := (
+  id := "RUN.PROG.783",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let lose : mut (option a) -> () / state :=
+      | s -> (
+        let _ := mem.replace s none;
+        ()
+      )
+
+    let good : mut (option (result file u32)) -> () / log, state :=
+      | s -> lose s
+
+    let main :=
+      | () -> (
+        let s := mut (some (open 5));
+        good s;
+        log "after";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed 5", "after"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Generic vec.pop discarding the element charges the instantiated destructor effect.
+let generic_vec_pop_requires_effect := (
+  id := "RUN.PROG.784",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let lose : mut (vec a) -> () / state :=
+      | xs -> (
+        let _ := vec.pop xs;
+        ()
+      )
+
+    let bad : mut (vec (result file u32)) -> () / state :=
+      | xs -> lose xs
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 16, text := ":"),
+    message := "Discarding a popped generic element requires log.",
+  ),
+)
+
+// Generic vec.truncate charges the instantiated destructor effect.
+let generic_vec_truncate_requires_effect := (
+  id := "RUN.PROG.785",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let lose : mut (vec a) -> () / state :=
+      | xs -> vec.truncate 0 xs
+
+    let bad : mut (vec (result file u32)) -> () / state :=
+      | xs -> lose xs
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 13, text := ":"),
+    message := "Truncating a generic vec drops its elements and requires log.",
+  ),
+)
+
+// Generic cell.set charges the instantiated destructor effect.
+let generic_cell_set_requires_effect := (
+  id := "RUN.PROG.786",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let lose : ref (cell (option a)) -> () / state :=
+      | c -> cell.set c none
+
+    let bad : ref (cell (option (result file u32))) -> () / state :=
+      | c -> lose c
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 13, text := ":"),
+    message := "Overwriting a generic cell drops its old value and requires log.",
+  ),
+)
+
+// Non-retiring mut borrows and mem.swap stay free of / log.
+let generic_mut_non_retiring_stays_pure := (
+  id := "RUN.PROG.787",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let keep : mut (option a) -> u32 :=
+      | _ -> u32 7
+
+    let flip : mut (option a) -> mut (option a) -> () / state :=
+      | x y -> mem.swap x y
+
+    let read_mut : mut (option (result file u32)) -> u32 :=
+      | s -> keep s
+
+    let swap_mut :
+      mut (option (result file u32)) -> mut (option (result file u32)) -> () / state :=
+      | x y -> flip x y
+
+    let main :=
+      | () -> (
+        let a := mut (some (open 1));
+        let b := mut (some (open 2));
+        let n := read_mut a;
+        swap_mut a b;
+        log "swapped ${n}";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("swapped 7", "closed 1", "closed 2"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Passing a capturing closure to a generic sink still requires / log.
+let generic_sink_capturing_closure_requires_effect := (
+  id := "RUN.PROG.788",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let sink : a -> u32 :=
+      | _ -> u32 1
+
+    let bad : () -> u32 :=
+      | () -> (
+        let r := open 5;
+        let g :=
+          | (k : u32) -> (
+            let _ := r;
+            k
+          );
+        sink g
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 13, text := ":"),
+    message := "Dropping a capturing closure via a generic sink requires log.",
+  ),
+)
+
+// Non-owning closures carrying / log stay pure to discard when the unit has destructors.
+let non_owning_closures_stay_pure := (
+  id := "RUN.PROG.789",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let choose : bool -> (u32 -> () / log) -> (u32 -> () / log) -> (u32 -> () / log) :=
+      | true a _  -> a
+      | false _ b -> b
+
+    let hold : (u32 -> () / log) -> u32 :=
+      | _ -> u32 1
+
+    let drop_opt : option (u32 -> () / log) -> u32 :=
+      | _ -> u32 2
+
+    let unused_logger : () -> u32 :=
+      | () -> (
+        let f : u32 -> () / log :=
+          | _ -> log "x";
+        u32 3
+      )
+
+    let main :=
+      | () -> (
+        let f := choose true (| _ -> log "a") (| _ -> log "b");
+        f (u32 1);
+        hold (| _ -> log "c") + drop_opt (some (| _ -> log "d")) + unused_logger ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("a",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Dropping a partial application carrying an owner with / log runs drop once.
+let partial_application_capture_runs := (
+  id := "RUN.PROG.790",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let pair : result file u32 -> u32 -> u32 / log :=
+      | _ n -> n
+
+    let main :=
+      | () -> (
+        let g := pair (open 5);
+        log "b";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "closed 5"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A locally shadowed nominal name inside a destructor does not trigger termination.
+let destructor_shadowed_nominal_name := (
+  id := "RUN.PROG.791",
+  law := "R043",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> (
+        let file : u32 -> u32 :=
+          | k -> k + 1;
+        match some (file n) with
+          | some m -> log "shadow ${m}"
+          | none   -> ()
+      )
+
+    let main :=
+      | () -> (
+        let a := file 5;
+        log "b";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "shadow 6"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)

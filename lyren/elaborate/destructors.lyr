@@ -13,7 +13,7 @@
 // This runs behind all other checks, so a program with an error keeps that verdict.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 
 // A destructor that breaks its contract.
 let rule_destructor := 19
@@ -21,35 +21,6 @@ let rule_destructor := 19
 // The first registered destructor, or declaration_count when there
 // is none. Units without a destructor need no cleanup effect walk.
 let first_cleanup := 83592
-
-// Linked list of instantiated generic function types in the current body,
-// charged for owned nominal inputs once unknowns resolve. Lies in [99264, 99268).
-let generic_cleanups := 99264
-
-let record_generic_cleanup : bytes -> u32 -> u32 -> u32 :=
-  | e at ty -> (
-    let _ := match true with
-      | _ when load_word e first_cleanup = declaration_count e -> 0
-      | _ when elaborate_failed e -> 0
-      | _ -> (
-        let t := resolve e ty;
-        match type_kind e t = type_arrow with
-          | false -> 0
-          | true  -> store_word e generic_cleanups
-            (new_type e 0 t (load_word e generic_cleanups) at at)
-      );
-    ty
-  )
-
-let sweep_generic_cleanups : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node stop -> match true with
-    | _ when node = stop        -> store_word e generic_cleanups stop
-    | _ when node = 0           -> store_word e generic_cleanups stop
-    | _ when elaborate_failed e -> store_word e generic_cleanups stop
-    | _ -> (
-      let _ := counted_inputs b e (type_first e node) 1 (type_effects e node);
-      sweep_generic_cleanups b e (type_second e node) stop
-    )
 
 // When stop is zero, mark live bindings from i upward as unwound.
 // Otherwise charge custom destructor effects for live or unwound
@@ -80,14 +51,20 @@ let sweep_cleanups : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let find_cleanup : bytes -> bytes -> u32 -> u32 :=
-  | b e i -> match i = declaration_count e with
-    | true  -> i
-    | false -> (
-      let value := declaration_value e i;
-      match node_kind b value with
-        | 12 when node_fact b value = cleanup_type -> i
-        | _                                        -> find_cleanup b e (i + 1)
-    )
+  | b e i -> (
+    let _ := match i with
+      | 0 -> store_word e generic_cleanups 0 + store_word e capture_cleanup_log 0
+        + clear_words e cleanup_moved cleanup_moved_end
+      | _ -> 0;
+    match i = declaration_count e with
+      | true  -> i
+      | false -> (
+        let value := declaration_value e i;
+        match node_kind b value with
+          | 12 when node_fact b value = cleanup_type -> i
+          | _                                        -> find_cleanup b e (i + 1)
+      )
+  )
 
 // The provider can refuse a new block and drop the receiver before
 // returning. Later, every strong owner can be the last. Resolve the
@@ -111,7 +88,9 @@ let counted_arrow : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when i = declaration_count e -> 0
     | _ when load_word e elaborate_decl_now % raised_loan = i + 1 ->
       counted_arrow b e owner at (find_cleanup b e (i + 1))
-    | _ when opposite (in_module b e (declaration_name e i) (owner - 1)) ->
+    | _ when opposite
+        (name_module b (declaration_name e (owner - 1))
+          = name_module b (declaration_name e i)) ->
       counted_arrow b e owner at (find_cleanup b e (i + 1))
     | _ -> (
       let ty := resolve e (check_declaration b e i);
@@ -168,19 +147,15 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
             | false -> 0;
           counted_effect b e (type_second e t) at direct
         )
-        | 10 when direct -> (
-          let _ := match row_has (type_effects e t) effect_log with
-            | true  -> add_effect_word e effect_log
-            | false -> 0;
-          counted_effect b e (type_second e t) at direct
-        )
-        | 12 when direct -> counted_pair b e t at direct
-        | 14 when direct -> (
-          let _ := match row_has (type_effects e t) effect_log with
-            | true  -> add_effect_word e effect_log
-            | false -> 0;
-          counted_effect b e first at direct
-        )
+        | 10 when direct -> match drops_log_flag e t 0 with
+          | 0 -> 0
+          | _ -> add_effect_word e effect_log
+        | 11 when direct -> store_word e generic_cleanups
+          (new_type e 0 t (load_word e generic_cleanups) at at)
+        | 14 when direct -> match drops_log_flag e t 0 with
+          | 0 -> 0
+          | _ -> add_effect_word e effect_log
+        | 42 when direct -> note_param_dropped e t 0
         | 16 -> counted_effect b e first at direct
         | _ when kind = type_field -> (
           let _ := match branch e at with
@@ -188,8 +163,18 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
             | true  -> ascend e (counted_effect b e (field_type e t) at direct);
           counted_effect b e (next_field e t) at direct
         )
-        | 33 -> counted_pair   b e t     at direct
-        | 44 -> counted_pair   b e t     at direct
+        | _ when kind = 33 -> (
+          let _ := match branch e at with
+            | false -> 0
+            | true  -> ascend e (counted_effect b e first at direct);
+          counted_effect b e (type_second e t) at direct
+        )
+        | _ when kind = 44 -> (
+          let _ := match branch e at with
+            | false -> 0
+            | true  -> ascend e (counted_effect b e first at direct);
+          counted_effect b e (type_second e t) at direct
+        )
         | 7  -> counted_effect b e first at direct
         | 15 -> counted_effect b e first at direct
         | 27 -> counted_effect b e first at direct
@@ -197,20 +182,17 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
         | 30 -> counted_effect b e first at direct
         | 43 -> counted_effect b e first at direct
         | 46 -> counted_effect b e first at direct
-        | 48 -> counted_pair   b e t     at direct
+        | 48 -> (
+          let _ := match branch e at with
+            | false -> 0
+            | true  -> ascend e (counted_effect b e first at direct);
+          counted_effect b e (type_second e t) at direct
+        )
         | 58 -> counted_effect b e first at direct
         | 68 -> counted_effect b e first at direct
         | 77 -> counted_effect b e first at direct
         | _  -> 0
     )
-
-let counted_pair : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
-  | b e t at direct -> (
-    let _ := match branch e at with
-      | false -> 0
-      | true  -> ascend e (counted_effect b e (type_first e t) at direct);
-    counted_effect b e (type_second e t) at direct
-  )
 
 // One broken contract in an overload set is an error, whatever the others are.
 let check_destructors : bytes -> bytes -> u32 -> u32 :=
@@ -232,6 +214,8 @@ let check_destructors : bytes -> bytes -> u32 -> u32 :=
               unsupported e missing_destructor at
             | _ when opposite (node_kind b value = tree_clauses) ->
               unsupported e missing_destructor at
+            | _ when 0 < note_cleanup_receiver b e index 0 0     ->
+              unsupported e missing_destructor at
             | _ when node_fact b value = cleanup_type -> (
               let owner := destroyed_index e (first_type e rty);
               check_owner_sites b e index owner syntax_node_base at
@@ -250,81 +234,80 @@ let check_owner_sites : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e index owner node at -> match true with
     | _ when node = load_word b 20          -> 0
     | _ when opposite (elaborate_step e at) -> 0
-    | _ when unplanned_owner b e index owner node ->
-      unsupported e missing_destructor at
-    | _ -> check_owner_sites b e index owner (node + 20) at
-
-let unplanned_owner : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e index owner node -> (
-    let ty   := noted_type e node;
-    let fact := node_fact b node;
-    match node_kind b node with
-      | _ when builds_owner b e (next_sibling b node) owner -> true
-      | 7 when fact = cleanup_value -> match ty with
-        | 0 -> false
-        | _ when destroyed_index e ty = owner ->
-          opposite (makes_owner b e (first_child b node) owner)
-        | _ -> builds_owner b e (first_child b node) owner
-      | 7 when builds_owner b e (first_child b node) owner ->
-        opposite (linear_cleanup b e index owner node)
-      | _ when builds_owner b e (first_child b node) owner -> true
-      | 7 when fact = cleanup_transfer ->
-        opposite (takes_cleanup b e (first_child b node))
-      | 7 when fact = cleanup_holder   -> (
-        let head  := first_child b node;
-        let code  := word_code b head;
-        let known := match true with
-          | _ when code = 1           -> true
-          | _ when code - word_ok < 2 -> true
-          | _                         -> code - word_inl < 2;
-        let dty   := resolve e (declaration_type e index);
-        let input := resolve e (type_first e dty);
-        let eff   := type_effects e dty;
-        match true with
-          | _ when opposite known -> true
-          | _ when opposite (prelude_head b e head code)       -> true
-          | _ when opposite (type_kind e input = type_nominal) -> true
-          | _ when eff = 0          -> false
-          | _ when eff = effect_log -> false
-          | _                       -> true
-      )
-      | 7 when fact = cleanup_call     -> (
-        let head := first_child b node;
-        match same_global b head (declaration_name e index) with
-          | true  -> wrong_head e head (index + 1)
-          | false -> false
-      )
-      | 7 when fact = cleanup_field    -> wrong_field_action b e node index
-      | 7 when fact = cleanup_failure  -> match ty with
-        | 0 -> false
-        | _ -> (
-          let head := first_child b node;
-          match same_global b head (declaration_name e index) with
-            | true  -> wrong_head e head (index + 1)
+    | _ -> (
+      let ty   := noted_type e node;
+      let fact := node_fact b node;
+      let head := first_child b node;
+      let bad  := match node_kind b node with
+        | _ when builds_owner b e (next_sibling b node) owner -> true
+        | 7 when fact = cleanup_value -> match ty with
+          | 0 -> false
+          | _ when destroyed_index e ty = owner ->
+            opposite (makes_owner b e head owner)
+          | _                                   -> builds_owner b e head owner
+        | 7 when builds_owner b e head owner -> match true with
+          | _ when opposite (makes_owner b e head owner) -> true
+          | _ when ty = 0 -> true
+          | _ when destroyed_index e ty = owner ->
+            opposite (find_opening b e index node syntax_node_base)
+          | _                                   -> true
+        | _ when builds_owner b e head owner -> true
+        | 7 when fact = cleanup_transfer     -> opposite (takes_cleanup b e head)
+        | 7 when fact = cleanup_holder  -> (
+          let code  := word_code b head;
+          let known := match true with
+            | _ when code = 1           -> true
+            | _ when code - word_ok < 2 -> true
+            | _                         -> code - word_inl < 2;
+          let dty   := resolve e (declaration_type e index);
+          let input := resolve e (type_first e dty);
+          let eff   := type_effects e dty;
+          match true with
+            | _ when opposite known -> true
+            | _ when opposite (prelude_head b e head code)       -> true
+            | _ when opposite (type_kind e input = type_nominal) -> true
+            | _ when eff = 0          -> false
+            | _ when eff = effect_log -> false
+            | _                       -> true
+        )
+        | 7 when fact = cleanup_call    -> (
+          let same := same_global b head (declaration_name e index);
+          match same with
+            | true  ->
+              opposite (meaning_mark e head = declared_mark + index + 1)
             | false -> false
         )
-      | _ when ty = 0 -> false
-      | _ when opposite (destroyed_index e ty = owner) -> false
-      | 7 -> true
-      | 9 -> true
-      | _ -> false
-  )
-
-// The specialization must call exactly the same declared helper as
-// the destructor. Never dispatch to a local with the same spelling.
-let wrong_field_action : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e node index -> (
-    let clause := first_child b (declaration_value e index);
-    let body   := unwrapped b (clause_body b clause);
-    let head   := first_child b node;
-    let target := meaning_mark e head;
-    let ty     := noted_type e head;
-    match true with
-      | _ when opposite (node_kind b body = tree_apply) -> true
-      | _ when opposite (target - declared_mark - 1 < declaration_count e) -> true
-      | _ when wrong_head e (first_child b body) (target - declared_mark)  -> true
-      | _ -> wrong_field_inputs b e (next_sibling b head) ty
-  )
+        | 7 when fact = cleanup_field   -> (
+          let clause := first_child b (declaration_value e index);
+          let body   := unwrapped b (clause_body b clause);
+          let target := meaning_mark e head;
+          let fhead  := first_child b body;
+          let hty    := noted_type e head;
+          match true with
+            | _ when opposite (node_kind b body = tree_apply) -> true
+            | _ when opposite (target - declared_mark - 1 < declaration_count e) -> true
+            | _ when fhead = 0 -> true
+            | _ when opposite (meaning_mark e fhead = target) -> true
+            | _ -> wrong_field_inputs b e (next_sibling b head) hty
+        )
+        | 7 when fact = cleanup_failure -> (
+          let same := match ty with
+            | 0 -> false
+            | _ -> same_global b head (declaration_name e index);
+          match same with
+            | true  ->
+              opposite (meaning_mark e head = declared_mark + index + 1)
+            | false -> false
+        )
+        | _ when ty = 0 -> false
+        | _ when opposite (destroyed_index e ty = owner) -> false
+        | 7 -> true
+        | 9 -> true
+        | _ -> false;
+      match bad with
+        | true  -> unsupported e missing_destructor at
+        | false -> check_owner_sites b e index owner (node + 20) at
+    )
 
 // Check every input, including fields borrowed or copied by the helper.
 let wrong_field_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -362,18 +345,14 @@ let builds_owner : bytes -> bytes -> u32 -> u32 -> bool :=
         | _                                  -> false
     )
 
-let wrong_head : bytes -> u32 -> u32 -> bool :=
-  | e head owner -> match head with
-    | 0 -> true
-    | _ -> opposite (meaning_mark e head = declared_mark + owner)
-
 // The constructor itself or a direct call of a function whose
 // construction was checked in its body. Check the declaration, since
 // a local function can have exactly the same name and type.
 let makes_owner : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e head owner -> match true with
-    | _ when opposite (node_kind b head = tree_name) -> false
-    | _ when opposite (wrong_head e head owner)      -> true
+    | _ when head = 0 -> false
+    | _ when opposite (node_kind b head = tree_name)     -> false
+    | _ when meaning_mark e head = declared_mark + owner -> true
     | _ -> (
       let index := meaning_mark e head - declared_mark - 1;
       match index < declaration_count e with
@@ -408,22 +387,6 @@ let takes_cleanup : bytes -> bytes -> u32 -> bool :=
       )
   )
 
-// When an owner moved elsewhere in the rest, a call inserted by the
-// filter is not a second use written by the program. That transfer
-// needs a cleanup at its destination. A local named drop takes the
-// inserted call, which is no error of the program either.
-let cleanup_transferred : bytes -> bytes -> u32 -> bool :=
-  | b e work -> match node_kind b work with
-    | 7 when node_fact b work = cleanup_call -> (
-      let head := first_child b work;
-      let slot := find_local b e (next_sibling b head);
-      match slot with
-        | _ when 0 < find_local b e head -> true
-        | 0 -> false
-        | _ -> binding_moved e (slot - 1)
-    )
-    | _                                      -> false
-
 // Zero for an ordinary function, one for a destructor and two for a broken one. An
 // overload set is the worst of its functions.
 let judge_destructor : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -452,8 +415,9 @@ let judge_destructor : bytes -> bytes -> u32 -> u32 -> u32 :=
               | _ when row_has row effect_fail  -> false
               | _ when row_has row effect_async -> false
               | _ when row_has row effect_diverge -> false
-              | _ when opposite (in_module b e (declaration_name e index) (head - 1)) ->
-                false
+              | _ when opposite
+                  (name_module b (declaration_name e (head - 1))
+                   = name_module b (declaration_name e index)) -> false
               | _ when opposite (out = type_unit) -> false
               | _                                 -> distinct;
             match ok with
@@ -488,7 +452,9 @@ let declares_type : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e name index -> match index < declaration_count e with
     | false -> false
     | true  -> (
-      let self := match in_module b e name index with
+      let same :=
+        name_module b (declaration_name e index) = name_module b name;
+      let self := match same with
         | false -> false
         | true  -> destroyed_index e (declaration_type e index) = index + 1;
       match declaration_kind e index with
@@ -496,7 +462,3 @@ let declares_type : bytes -> bytes -> u32 -> u32 -> bool :=
         | 6 when self -> true
         | _           -> declares_type b e name (index + 1)
     )
-
-let in_module : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e name index -> name_module b (declaration_name e index) = name_module b name
-

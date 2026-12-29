@@ -191,7 +191,21 @@ let use_local : bytes -> bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
       | _ when opposite (index < capture_floor e) -> 0
       | _ when how = use_shared    -> 0
       | _ when how = use_exclusive -> 0
-      | _ -> counted_effect b e (binding_type e index) at true;
+      | _ when load_word e first_cleanup = declaration_count e -> 0
+      | _ -> (
+        let saved  := body_effects e;
+        let marker := arena_mark e;
+        let _      := restore_effects e marker;
+        let _      := counted_effect b e (binding_type e index) at true;
+        let added  := body_effects e - marker;
+        let _      := restore_effects e (merge_words e saved added);
+        let cur    := load_word e capture_cleanup_log;
+        match true with
+          | _ when opposite (row_has added effect_log) -> 0
+          | _ when cur = 0         -> store_word e capture_cleanup_log (index + 1)
+          | _ when index + 1 < cur -> store_word e capture_cleanup_log (index + 1)
+          | _                      -> 0
+      );
     let lent      := 0 < get (e, binding_row index + 9);
     let read_only := match index < guard_floor e with
       | true  -> true
@@ -306,7 +320,7 @@ let apply_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | true  -> (0, all)
           | false -> (applied_arrow b e (resolve e stage) input head, all)
       );
-    let made := asked_arrow e (end_calls e given) 0;
+    let made := asked_arrow e (end_calls e given) 0 |> partial_cleanup b e callee (node_start b head);
     let _    := counted_effect b e made (node_start b head) false;
     let _    := match true with
       | _ when load_word e first_cleanup = declaration_count e -> 0
@@ -315,7 +329,9 @@ let apply_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let f := resolve e callee;
         let h := unwrapped b head;
         match true with
-          | _ when opposite (type_kind e f = type_arrow)             -> 0
+          | _ when opposite (type_kind e f = type_arrow) -> 0
+          | _ when sets_cell b e h -> counted_effect b e
+            (type_first e (resolve e (type_second e f))) (node_start b head) true
           | _ when opposite (row_has (type_effects e f) effect_fail) -> 0
           | _ when opposite (node_kind b h = tree_name)              -> 0
           | _ when 0 < find_local b e h -> 0
@@ -332,8 +348,7 @@ let apply_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       );
     let _ := note_vec_argument b e head payload;
     let _ := start_call b e head payload input base;
-    let _ := end_loans e lent (keeping e callee made);
-    let _ := close_views e around;
+    let _ := end_loans e lent (keeping e callee made) + close_views e around;
     match true with
       | _ when may_be_lost e callee -> lost_request b e head base payload made
       | _ when opposite (effect_bits (type_effects e callee) = effect_fail) -> made
