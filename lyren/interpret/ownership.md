@@ -292,10 +292,17 @@ before testing a boolean or choosing the integer width. Failure and cancellation
 leave the operator unapplied. See
 [RUN.UNIT.655–658](../.x/tests/evaluation/units/operand_turns.lyr).
 
-A suspended write keeps the target node. It resolves
+A suspended write to a local or field keeps the target node. It resolves
 the place only when the right side succeeds. On cancellation the right side ends
 before the old fields, as in
 [MEM.PLACE.223–230](../.x/tests/ownership/places/empty_cancel.lyr).
+
+For an indexed write, the index runs and is checked before the right side
+starts. A direct write keeps the selected row. A nested write keeps the
+indices and finds the current array again on success, since the right side
+can replace it. A failure leaves the element alone. Cancellation drops the
+pending value before the array. See
+[RUN.UNIT.669–675](../.x/tests/evaluation/units/index_turns.lyr).
 
 In `mem.replace place value` a call or an index that selects the place has
 already run when the value pauses. The step keeps that selection. On
@@ -332,7 +339,7 @@ bindings without running a handler arm. See
 
 A turn is `unsupported` elsewhere:
 
-- in other arguments, in a guard, in an indexed or traced write and under a
+- in other arguments, in a guard, in an index or traced write and under a
   user-defined handler,
 - where a value that is still being made holds an arena. One that a binding of the task or
   the child holds waits with it.

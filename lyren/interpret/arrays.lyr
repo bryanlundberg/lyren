@@ -430,42 +430,57 @@ let rests_in_place : bytes -> bytes -> u32 -> bool :=
 // record that every loan of the element reads. A number that shows no scalar
 // takes that of the element before it or of the storage. An old element that owns
 // something drops last. For a vec see replace_element.
-let assign_element : bytes -> bytes -> u32 -> u32 :=
-  | b v node -> (
-    let target := first_child b node;
-    let place  := inside_parentheses b target;
-    let inside := match node_kind b place = tree_index with
-      | true  -> inside_parentheses b (first_child b place) |> leads_inside b v
-      | false -> false;
-    match inside with
-      | true  -> write_inside b v place (next_sibling b target) (node_start b node)
-      | false -> store_at b v place (next_sibling b target) (node_start b node)
-  )
-
-let store_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v place value at -> (
-    let (row, holder, _) := match node_kind b place = tree_index with
-      | true  -> selected_row b v place
-      | false -> (lacking v lacking_expression at, 0, false);
-    match true with
-      | _ when run_halted v -> 0
-      | _ when value_kind v holder = value_vec ->
-        replace_element b v holder row value at
+let assign_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v node place written at -> (
+    let open := open_node v node;
+    let root := match node_kind b place with
+      | 26 -> written_root b place
+      | 30 when leads_inside b v (inside_parentheses b (first_child b place)) -> place
+      | _                                                                     -> 0;
+    let (path, holder) := match root with
+      | 0 when node_kind b place = tree_index -> (
+        let (row, array, _) := selected_row b v place;
+        let _ := match true with
+          | _ when run_halted v -> 0
+          | _ when value_kind v array = value_vec -> 0
+          | _ -> check_written_array b v (first_child b place) array at;
+        (row, array)
+      )
+      | 0 -> (lacking v lacking_expression at, 0)
       | _ -> (
-        let _ := check_written_array b v (first_child b place) holder at;
-        write_element b v holder row value at
+        let (_, indices) := walk_path b v root;
+        (indices, 0)
+      );
+    match run_halted v with
+      | true  -> 0
+      | false -> (
+        let _     := hand_open v open written;
+        let given := evaluate b v written take_consume;
+        finish_element_write b v node path holder given
       )
   )
 
-let write_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v array row written at -> (
-    let given := match run_halted v with
-      | true  -> 0
-      | false -> evaluate b v written take_consume;
-    let value := match true with
-      | _ when run_halted v -> 0
-      | _                   -> own_arrays v given at;
-    fill_row b v array row value at
+// A direct write keeps a stable row and its holder. For a nested place the
+// indices alone are stable. Find its current storage once the value arrives.
+let finish_element_write : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v node path holder given -> (
+    let at     := node_start b node;
+    let target := first_child b node;
+    let place  := inside_parentheses b target;
+    match true with
+      | _ when run_halted v   -> 0
+      | _ when paused v given -> (
+        let rest := new_value v value_rest node path holder at;
+        pause_step v step_element_write rest given at
+      )
+      | _ when holder = 0     -> match node_kind b place with
+        | 26 -> write_in_element b v place path given at
+        | _  -> write_inside     b v place path given at
+      | _ when value_kind v holder = value_vec -> (
+        let kept := kept_value v given (node_start b (next_sibling b target));
+        exchange_element b v holder path (placed_value v kept at) at
+      )
+      | _ -> fill_row b v holder path (own_arrays v given at) at
   )
 
 // Nothing else may hold an array that comes here as the element.

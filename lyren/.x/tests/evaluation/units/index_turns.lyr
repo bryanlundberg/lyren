@@ -1,0 +1,251 @@
+// RUN.UNIT - 10, 26 and 29, assignment across task turns.
+
+// The checked index runs once before either turn.
+let index_once := (
+  id := "RUN.UNIT.669",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let index :=
+      | () -> (
+        log "index";
+        u32 1
+      )
+
+    let work : () -> (u8, u8) / log, state, async, fail bounds :=
+      | () -> (
+        let xs := mut [u8 1, 2];
+        xs[index ()] := (
+          log "begin";
+          give_turn ();
+          give_turn ();
+          log "end";
+          u8 7
+        );
+        log "row ${xs[1]}";
+        (xs[0], xs[1])
+      )
+
+    let main : () -> (u8, u8) / log, state, async, fail bounds :=
+      | () -> with scope
+        let t := spawn (future (work ()))
+        let _ := spawn (future (log "peer"))
+        t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("index", "begin", "peer", "end", "row 7"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The path reaches the replacement array after the right side returns.
+let new_storage := (
+  id := "RUN.UNIT.670",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work :=
+      | () -> (
+        let xs := mut [[u8 1, 2], [3, 4]];
+        xs[1][0] := (
+          give_turn ();
+          give_turn ();
+          xs := [[u8 4, 5], [6, 8]];
+          u8 7
+        );
+        (xs[0][0], xs[1][0], xs[1][1])
+      )
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (work ()))
+        t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(4, 7, 8)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Writing a field keeps its sibling.
+let field := (
+  id := "RUN.UNIT.671",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work :=
+      | () -> (
+        let xs := mut [(x := u8 1, y := u8 2), (x := u8 3, y := u8 4)];
+        xs[1].x := (
+          give_turn ();
+          give_turn ();
+          u8 7
+        );
+        (xs[1].x, xs[1].y)
+      )
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (work ()))
+        t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(7, 4)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The pending owner drops before both old elements.
+let losing_write := (
+  id := "RUN.UNIT.672",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let old   := new u8
+
+    let inner := new u8
+
+    let work :=
+      | () -> (
+        let xs := mut [old 1, old 2];
+        xs[1] := (
+          let held := inner 3;
+          log "held";
+          give_turn ();
+          log "never";
+          old 4
+        );
+        u8 1
+      )
+
+    let main :=
+      | () -> (
+        race (
+          future (work ()),
+          future (
+            log "won";
+            u8 9
+          ),
+        )
+      ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("held", "won"),
+    drops := ("work", "work", "work"),
+    destroys := ("inner", "old", "old"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failed right side leaves the selected element untouched.
+let failed_value := (
+  id := "RUN.UNIT.673",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work : result u8 u8 -> (result u8 u8, u8) / async, state :=
+      | (x : result u8 u8) -> (
+        let xs := mut [u8 1, 2];
+        let r  := with attempt
+          xs[0] := (
+            give_turn ();
+            x?
+          )
+          u8 5;
+        (r, xs[0])
+      )
+
+    let main :=
+      | () -> (join (future (work (err 7)), future (work (ok 4)))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "((err 7, 1), (ok 5, 4))",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An out of bounds selection never starts its right side.
+let before_value := (
+  id := "RUN.UNIT.674",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work : u32 -> u8 / fail bounds, async, state, log :=
+      | i -> (
+        let xs := mut [u8 1, 2];
+        xs[i] := (
+          log "rhs";
+          give_turn ();
+          u8 3
+        );
+        log "row ${xs[1]}";
+        xs[1]
+      )
+
+    let run :=
+      | (i : u32) -> with attempt bounds
+        with scope
+          let t := spawn (future (work i))
+          t.await
+
+    let main :=
+      | () -> (run 2, run 1)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("rhs", "row 3"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The vec owns its slot until the suspended write finishes.
+let vec_slot := (
+  id := "RUN.UNIT.675",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let r := arena 400
+
+    let work :=
+      | () -> (
+        let xs := mut (vec.empty_in r ());
+        vec.push (u32 1) xs;
+        xs[0] := (
+          give_turn ();
+          u32 7
+        );
+        xs[0] + 0
+      )
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (work ()))
+        t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "7",
+    drops := ("work",),
+    destroys := ("vec",),
+    native := pass,
+    heap := "0",
+  ),
+)
