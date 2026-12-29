@@ -98,7 +98,14 @@ gives to the next one.
 The type is `{a : type 0} -> a -> a / log`. An owner goes in and comes out, since the
 next function in a pipe may need it, and an input `ref a` could not give it on. To look
 at a value that stays where it is, lend it: `debug (ref name)` shows the name and gives
-the loan back. The effect is that of any output. A silent `debug` would look like a
+the loan back.
+
+For example, `debug (ref v)` shows the current elements of a vec
+like its view. A later push leaves that line unchanged. See the
+[vec](../../../tests/next/io/debug_vec.lyr) and
+[list](../../../tests/next/io/debug_list.lyr) examples.
+
+The effect is that of any output. A silent `debug` would look like a
 function that does nothing, and the optimizer may drop or move a call of such a one.
 
 A function, a cell and what else has no line of its own is

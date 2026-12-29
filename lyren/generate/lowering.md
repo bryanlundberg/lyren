@@ -348,9 +348,12 @@ its value. Status 1 means it failed and already dropped what it held.
   of `string` passed on, is a type error. `log`, `print` and `println` take either one.
 - **Values to look at.** `debug e` leaves the words of `e` where they are, calls the
   helper of their type and gives them on. It shows what `main` could give as its result,
-  also a sum in slots, and any other type is unsupported, as a function is. `debug`
-  without an argument is unsupported as well: `| x -> debug x` is a function that the
-  generator knows.
+  including a sum in slots. While the value is live, it can also show
+  [texts and other sums](shown_sums.lyr) in those slots. For a vec or a slice
+  the [array printer](nested.lyr) takes the current length and a start counted
+  in elements. Only elements that fit its layout and have a display qualify.
+  A function or a cell remains unsupported. Use `| x -> debug x` to pass
+  `debug` as a function.
 - **Types.** A function is typed by lowering it, a callee on its first
   call. That writes a [draft](drafts.lyr) of its text, and the program takes the draft
   if all that it rests on still holds. Otherwise the function is lowered once more, on
