@@ -15,30 +15,22 @@ let applied_hint := 86068
 // the head is a named call, meet_returned still gets the argument node.
 let synth_applied : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e head argument -> (
-    let inner := unwrapped b head;
-    let outer := load_word e applied_head;
-    let saved := load_word e applied_hint;
-    let (key, hint) := match true with
-      | _ when node_is b inner tree_clauses   -> (
-        let groups := match outer = inner with
-          | true  -> saved
-          | false -> 0;
+    let inner   := unwrapped b head;
+    let outer   := load_word e applied_head;
+    let saved   := load_word e applied_hint;
+    let clauses := immediate_clauses b inner told_depth;
+    let groups  := match outer = clauses with
+      | true  -> saved
+      | false -> 0;
+    let (key, hint) := match clauses with
+      | 0 when node_with b inner tree_apply 0 -> (inner, argument)
+      | 0 -> (0, 0)
+      | _ when clauses = inner -> (
         let first := first_pattern b inner;
         let told  := told_domains b e first argument groups told_depth;
         (applied_by e inner told, told)
       )
-      | _ when node_with b inner tree_apply 0 -> (
-        let clauses := immediate_clauses b inner told_depth;
-        match clauses with
-          | 0 -> (inner, argument)
-          | _ -> (
-            let groups := match outer = clauses with
-              | true  -> saved
-              | false -> 0;
-            (clauses, new_type e 0 argument groups 0 (node_start b argument))
-          )
-      )
-      | _                                     -> (0, 0);
+      | _ -> (clauses, new_type e 0 argument groups 0 (node_start b argument));
     let _  := store_word e applied_head key;
     let _  := store_word e applied_hint hint;
     let ty := synth b e head (use_of_head b e head);
@@ -65,34 +57,34 @@ let immediate_clauses : bytes -> u32 -> u32 -> u32 :=
 // one that the clause may prove once it knows the later domains.
 // Each argument is still checked once in its original place.
 let told_domains : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e pattern argument groups room -> (
-    let at   := node_start b pattern;
-    let told := match true with
-      | _ when pattern = 0       -> 0
-      | _ when argument = 0      -> 0
-      | _ when room = 0          -> 0
-      | _ when braced b pattern  -> 0
-      | _ when braced b argument -> 0
-      | _ when opposite (elaborate_step e at)    -> 0
-      | _ when 0 < input_type b pattern          -> fresh_meta e at
-      | _ when opposite (told_pattern b pattern) -> 0
-      | _ -> match whole_told b e argument with
-        | 0 when 0 < groups -> fresh_meta e at
-        | 0 when 0 < next_sibling b argument -> fresh_meta e at
-        | ty -> ty;
-    match told with
-      | 0  -> 0
-      | ty -> (
-        let next := next_sibling b pattern;
-        let (later, tail) := match next_sibling b argument with
-          | 0 when 0 < groups -> (type_first e groups, type_second e groups)
-          | node              -> (node, groups);
-        let rest := match told_domains b e next later tail (room - 1) with
-          | 0     -> fresh_meta e at
-          | inner -> inner;
-        new_type e type_arrow ty rest 0 at
-      )
-  )
+  | b e pattern argument groups room -> match true with
+    | _ when pattern = 0  -> 0
+    | _ when argument = 0 -> 0
+    | _ when room = 0     -> 0
+    | _ -> (
+      let at := node_start b pattern;
+      let (later, tail) := match next_sibling b argument with
+        | 0 when 0 < groups -> (type_first e groups, type_second e groups)
+        | node              -> (node, groups);
+      let told := match true with
+        | _ when braced b pattern               -> 0
+        | _ when braced b argument              -> 0
+        | _ when opposite (elaborate_step e at) -> 0
+        | _ when 0 < input_type b pattern       -> fresh_meta e at
+        | _ when opposite (told_pattern b pattern) -> 0
+        | _ -> match whole_told b e argument with
+          | 0 when 0 < later -> fresh_meta e at
+          | ty               -> ty;
+      match told with
+        | 0  -> 0
+        | ty -> (
+          let next := next_sibling b pattern;
+          let rest := match told_domains b e next later tail (room - 1) with
+            | 0     -> fresh_meta e at
+            | inner -> inner;
+          new_type e type_arrow ty rest 0 at
+        )
+    )
 
 // Whether an input takes a told type as it would take a written one: a name, or a
 // tuple of such inputs, which takes the type apart and chooses nothing, as in
