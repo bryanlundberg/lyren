@@ -326,7 +326,10 @@ the default checker budget.
 ```
 
 Run the [order rule](order.lyr) reader and row lifecycle cases separately
-so both fit the default checker budget.
+so both fit the default checker budget. The [token reader](core/tokens.lyr)
+skips multiline text through the exact closing delimiter. The
+[order fixture](../../tests/tooling/order.input) distinguishes a name
+inside that text from a call after it.
 
 ```bash
 "$lyr" exec --dialect full .x/lint/core/check_tokens.lyr

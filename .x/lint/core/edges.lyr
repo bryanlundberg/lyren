@@ -1,7 +1,9 @@
 let env.core.(
-  arith.(div),
+  arith.(div, rem),
   array.(slice),
-  mem.(ref),
+  bool.(bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
   num.(u8, u32),
 )
 
@@ -84,3 +86,131 @@ let bounds :
   | 0 _ _ low high _  0  _     -> (low, high, 0,     0,  0)
   | 0 _ _ low high lo hi calls -> (low, high, calls, lo, hi)
   | _ _ _ _ _ _ _ _            -> (0, 0, 0, 0, 0)
+
+// Return the helper row, name start and first caller in source order, even
+// when a later caller breaks the cycle. Row zero ends the search.
+let {pub} next_finding :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32) / state :=
+  | data row rows calls base stride pairs helper when 0 < row ∧ row ≤ rows ->
+    seek (rows - row + 1) data row calls base stride pairs helper
+  | _ _ _ _ _ _ _ _ -> (0, 0, 0)
+
+let seek :
+  u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32) / state :=
+  | left data row calls base stride pairs helper when 0 < left -> (
+    let at    := base + stride * (row - 1);
+    let first := offset data (at + 12);
+    match first with
+      | _ when row ≤ first ∧ (offset data (at + 8) = helper) -> (
+        let marks := base + 16 - stride;
+        match outside_cycle data row first calls pairs marks stride with
+          | true  -> (row, offset data at, first)
+          | false -> seek (left - 1) data (row + 1) calls base stride pairs helper
+      )
+      | _ -> seek (left - 1) data (row + 1) calls base stride pairs helper
+  )
+  | _ _ _ _ _ _ _ _ -> (0, 0, 0)
+
+// Seed the helper's own row, then close the set before checking callers.
+// A changing pass marks at least one new target of a call. Even in reverse
+// order there can be at most as many changing passes as there are calls.
+let {pub} outside_cycle :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / state :=
+  | data row first calls pairs marks stride ->
+    match store data (marks + stride * row) row with
+      | true  -> settle calls data row first calls pairs marks stride
+      | false -> false
+
+let settle :
+  u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / state :=
+  | left data row first calls pairs marks stride when 0 < left -> (
+    match mark_pass data row calls pairs marks stride with
+      | true  -> settle (left - 1) data row first calls pairs marks stride
+      | false -> has_stranger data row first calls pairs marks stride
+  )
+  | _ data row first calls pairs marks stride ->
+    has_stranger data row first calls pairs marks stride
+
+// Visit the pairs in order. A mark is visible to the rest of this pass.
+// Each new mark consumes at least one call, so calls bounds the writes.
+let {pub} mark_pass :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / state :=
+  | data row calls pairs marks stride ->
+    extend calls data row calls pairs marks stride false
+
+let extend :
+  u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool / state :=
+  | fuel data row left pair marks stride changed when 0 < fuel -> (
+    let (rest, target) := next_mark data row left pair marks stride;
+    match target with
+      | 0 -> changed
+      | _ -> (
+        let at := marks + stride * target;
+        match store data at row with
+          | true  ->
+            extend (fuel - 1) data row rest (pair + 8 * (left - rest)) marks stride true
+          | false -> changed
+      )
+  )
+  | _ _ _ _ _ _ _ changed -> changed
+
+let store : mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | data at n when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    data[at] := u8 (rem n 256);
+    data[at + 1] := u8 (rem (div n 256) 256);
+    data[at + 2] := u8 (rem (div n 65536) 256);
+    data[at + 3] := u8 (div n 16777216);
+    true
+  )
+  | _ _ _ -> false
+
+// A marked caller reaches an unmarked row. Return the remaining pair count
+// and the row to mark, or row zero if no pair extends the set.
+let {pub} next_mark : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | _ _ 0 _ _ _ -> (0, 0)
+  | data row left pair marks stride -> (
+    let caller := offset data pair;
+    match offset data (marks + stride * caller) with
+      | mark when mark = row -> (
+        let target := offset data (pair + 4);
+        match offset data (marks + stride * target) with
+          | seen when seen = row ->
+            next_mark data row (left - 1) (pair + 8) marks stride
+          | _                    -> (left - 1, target)
+      )
+      | _                    -> next_mark data row (left - 1) (pair + 8) marks stride
+  )
+
+// A caller outside the marked set suffices. If the first belongs to the
+// cycle, a later caller may still be outside it.
+let {pub} has_stranger :
+  ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | data row first calls pairs marks stride ->
+    match offset data (marks + stride * first) with
+      | mark when mark = row -> outside calls data row pairs marks stride
+      | _                    -> true
+
+// Each call stores two little-endian words, caller then callee.
+let outside : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | 0 _ _ _ _ _ -> false
+  | left data row pair marks stride -> (
+    let target := offset data (pair + 4);
+    match target with
+      | _ when target = row -> (
+        let caller := offset data pair;
+        match offset data (marks + stride * caller) with
+          | mark when mark = row -> outside (left - 1) data row (pair + 8) marks stride
+          | _                    -> true
+      )
+      | _                   -> outside (left - 1) data row (pair + 8) marks stride
+  )
+
+let offset : ref (slice u8) -> u32 -> u32 :=
+  | data at when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let low  := u32 data[at] + 256 * u32 data[at + 1];
+    let high := u32 data[at + 2] + 256 * u32 data[at + 3];
+    low + 65536 * high
+  )
+  | _ _ -> 0
