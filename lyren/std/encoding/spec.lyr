@@ -104,17 +104,23 @@ let store : bool -> bytes -> u32 -> u32 -> u32 :=
 // Check each suffix before the next write can hide an extra byte.
 let adjacent : u32 -> u32 :=
   | pad -> (
-    let row      := alloc 7;
-    let _        := guards.frame row pad;
-    let unsigned := 624485;
-    let signed   := 4294967231;
-    let next     := leb128.store row unsigned 1;
-    let first    := guards.written row next "[\xe5\x8e\x26" pad;
-    let stop     := leb128.store_signed row signed next;
-    let second   := guards.written row stop "[\xe5\x8e\x26\xbf\x7f" pad;
-    let closed   := guards.close_pair row (unsigned, next) (signed, stop);
-    let expected := "[\xe5\x8e\x26\xbf\x7f]";
-    first * second * guards.filled row expected closed
+    let row          := alloc 7;
+    let _            := guards.frame row pad;
+    let unsigned     := 624485;
+    let signed       := 4294967231;
+    let next         := leb128.store row unsigned 1;
+    let first        := guards.written row next "[\xe5\x8e\x26" pad;
+    let stop         := leb128.store_signed row signed next;
+    let pair         := "[\xe5\x8e\x26\xbf\x7f";
+    let second       := guards.written row stop pair pad;
+    let left         := (stop, pad);
+    let try_signed   := leb128.write_signed row 64 stop;
+    let no_signed    := guards.one_left row pair left try_signed;
+    let try_unsigned := leb128.write_unsigned row 128 stop;
+    let no_unsigned  := guards.one_left row pair left try_unsigned;
+    let closed       := guards.close_pair row (unsigned, next) (signed, stop);
+    let expected     := "[\xe5\x8e\x26\xbf\x7f]";
+    first * second * no_signed * no_unsigned * guards.filled row expected closed
   )
 
 // The row ends immediately after 128. Check it after each refused append.
@@ -298,6 +304,14 @@ env.test (
     | expect (leb128.store_signed (alloc 2) 4294967232 1) to_be 2
     | expect (stores true 4294967232 "\x40") to_be 1
     | expect (stores true 2147483647 "\xff\xff\xff\xff\x07") to_be 1
+
+  | it "requires exactly one untouched byte for the closing bracket"
+    | expect (guards.one_left "[A?"  "[A" (2, 63) (false, 0)) to_be 1
+    | expect (guards.one_left "[A?"  "[A" (2, 63) (true,  3)) to_be 0
+    | expect (guards.one_left "[B?"  "[A" (2, 63) (false, 0)) to_be 0
+    | expect (guards.one_left "[A!"  "[A" (2, 63) (false, 0)) to_be 0
+    | expect (guards.one_left "[A"   "[A" (2, 63) (false, 0)) to_be 0
+    | expect (guards.one_left "[A??" "[A" (2, 63) (false, 0)) to_be 0
 
   | it "keeps a complete word after a rejected append"
     | expect (cannot_append 3) to_be 1
