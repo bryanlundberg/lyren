@@ -211,6 +211,9 @@ or a value outside 1 through 999 leaves the previous target intact.
 The [field scanner](parse/fields.lyr) leaves ordinary UTF-8 runs intact.
 It distinguishes quotes, backslashes, tabs and carriage returns from the
 other control bytes below 32, which fail collection.
+The [escape check](parse/check_escapes.lyr) verifies both bytes of each
+JSON escape. An invalid control byte stops the writer before it emits the
+current run. A previous run ending in a valid escape has already been written.
 
 Run the focused full-dialect checks with the packed driver, then exercise
 the joined collector.
