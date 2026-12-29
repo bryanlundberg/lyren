@@ -1,11 +1,21 @@
-let env.core.(effect.(diverge), text.(str))
+let env.core.(
+  bool.(false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u8),
+  text.(str),
+)
 let env.std.host.(exit, failure, success)
-let env.x.bench.core.runs.(
-  awfy_time, check_capture, different_answer, hour_limit, inspect_output, library_time,
-  library_us, no_runtime, program_failed, sample_us, wall_limit, wrong_answer
+let env.x.(
+  bench.core.answers.(reuse_capture),
+  bench.core.runs.(
+    captured_time, awfy_time, check_capture, different_answer, hour_limit,
+    inspect_output, library_time, library_us, no_runtime, program_failed, sample_us,
+    wall_limit, wrong_answer
+  ),
 )
 
-let main : () -> exit / diverge :=
+let main : () -> exit / diverge, state :=
   | () -> (
     let tick   := check_capture 0 (4, 999999999, 5,    0);
     let zero   := check_capture 0 (4, 1000,      4,    1999);
@@ -25,7 +35,7 @@ let main : () -> exit / diverge :=
       | _ -> failure 1
   )
 
-let awfy : () -> exit / diverge :=
+let awfy : () -> exit / diverge, state :=
   | () -> (
     let want     := str.bytes "Sieve 669";
     let local    := str.bytes "Sieve 669\nSieve: runtime: 71us";
@@ -41,7 +51,7 @@ let awfy : () -> exit / diverge :=
       | _ -> failure 1
   )
 
-let library : () -> exit / diverge :=
+let library : () -> exit / diverge, state :=
   | () -> (
     let want  := str.bytes "sorted";
     let right := str.bytes "sorted\n7";
@@ -60,6 +70,39 @@ let library : () -> exit / diverge :=
         hour_limit,
         different_answer,
         different_answer
-      ) -> success
+      ) -> captures ()
       | _ -> failure 1
+  )
+
+// The old result was "x:: 79". Stop a shorter runtime at the new NUL.
+// A second colon at the end cannot skip the NUL and find the old 7.
+let captures : () -> exit / state, diverge :=
+  | () -> (
+    let data  := mut [u8 120, 58, 58, 32, 55, 57, 0];
+    let want  := str.bytes "x";
+    let full  := reuse_capture (mut data[0..7]) 7;
+    let large := reuse_capture (mut data[0..7]) 4294967295;
+    let old   := captured_time 1 0 want data[0..7] 6;
+    let kept  := reuse_capture (mut data[0..7]) 5;
+    let short := captured_time 1 0 want data[0..7] 5;
+    let last  := reuse_capture (mut data[0..7]) 3;
+    let colon := captured_time 1 0 want data[0..7] 3;
+    match (full, large, old, kept, short, last, colon) with
+      | (false, false, sample_us 79, true, sample_us 7, true, no_runtime) -> answers ()
+      | _                                                                 -> failure 1
+  )
+
+let answers : () -> exit / state, diverge :=
+  | () -> (
+    let data   := mut [u8 65, 66, 67, 0];
+    let want   := str.bytes "A";
+    let first  := reuse_capture (mut data[0..4]) 1;
+    let local  := captured_time 0 42 want data[0..4] 1;
+    let clocks := (0, 0, 0, 5000);
+    let same   := library_time want data[0..4] clocks;
+    let empty  := reuse_capture (mut data[0..4]) 0;
+    let bad    := library_time want data[0..4] clocks;
+    match (first, local, same, empty, bad, data[2]) with
+      | (true, sample_us 42, library_us 5, true, different_answer, 67) -> success
+      | _                                                              -> failure 1
   )

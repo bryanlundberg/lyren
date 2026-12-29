@@ -146,10 +146,10 @@ let print_row :
     let path := build_lyren lyr dir name;
     let _    := ensure (set_program table stride 0 path) "Missing program slot.\n";
     let _    := store_calls table stride (call, original, ports) 1;
-    let _    := rounds table stride (buffer answer) (begin_rounds table stride);
-    let _    := out (cat (literal "| `") name (literal "` |"));
-    let _    := print_cells table stride output;
-    let _    := out (lf 0);
+    let _ := rounds table stride (buffer answer) (begin_rounds table stride) (alloc 0);
+    let _ := out (cat (literal "| `") name (literal "` |"));
+    let _ := print_cells table stride output;
+    let _ := out (lf 0);
     (table, output)
   )
 
@@ -186,22 +186,22 @@ let store_calls : bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
       )
   )
 
-let rounds : bytes -> u32 -> bytes -> report_action -> u32 :=
-  | table stride answer action -> match action with
+let rounds : bytes -> u32 -> bytes -> report_action -> bytes -> u32 :=
+  | table stride answer action previous -> match action with
     | timing_complete -> 0
     | missing_slot    -> fail "Missing timing slot.\n"
     | run_sample sample -> (
       let (path, column, cursor) := sample;
-      let us   := timed path column answer;
+      let (us, data) := timed path column answer previous;
       let next := finish_sample table stride cursor us;
-      rounds table stride answer next
+      rounds table stride answer next data
     )
 
 // The microseconds of one run. Those of a program in Lyren go from the start of its
 // process to its end, and the original tells how long its benchmark took without the
 // start.
-let timed : u32 -> u32 -> bytes -> u32 :=
-  | argv column answer -> (
+let timed : u32 -> u32 -> bytes -> bytes -> (u32, bytes) :=
+  | argv column answer previous -> (
     let (start, ns) := host_monotonic 0;
     let status := capture_in argv (literal ".x/bench/awfy/request.json") 0;
     let (stop, end) := host_monotonic 0;
@@ -210,10 +210,18 @@ let timed : u32 -> u32 -> bytes -> u32 :=
       | wall_limit          -> fail "A program took an hour.\n"
       | inspect_output wall -> wall;
     let text := stream 1;
-    match awfy_time column us answer (buffer text) with
+    let used := length_only text;
+    let data := match reuse_capture previous used with
+      | false -> buffer text
+      | true  -> (
+        let _ := read_store (text + 4) previous 0 used;
+        previous
+      );
+    let value := match captured_time column us answer data used with
       | sample_us time -> time
       | wrong_answer   -> fail "A wrong answer.\n"
-      | no_runtime     -> fail "The original gives no time.\n"
+      | no_runtime     -> fail "The original gives no time.\n";
+    (value, data)
   )
 
 // Seven cells of at most 24 bytes each.
