@@ -14,7 +14,7 @@ let issue_links : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
     let start  := lists + 4;
     let end    := start + length_only lists;
     let _      := index_cases slots start end start 0;
-    let n      := link_batches (buffer links) (links + 4) slots end count 0 0;
+    let n      := link_batches (buffer links) slots end count 0 0;
     let m      := queue_links (buffer queue) shards prefix count 0 0 n;
     area_links guide prefix first m
   )
@@ -45,8 +45,8 @@ let index_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
 
 // As in write_cases, bound the arena spent on JSON by writing one group
 // at a time. Wait for its stdout and validation before the next group.
-let link_batches : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b links slots bound count i n -> (
+let link_batches : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b slots bound count i n -> (
     let (stop, k) := link_end b i 0;
     match k with
       | 0 -> n
@@ -54,20 +54,20 @@ let link_batches : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let pid := io_result (host_fork 0);
         match pid with
         | 0 -> (
-          let _ := explicit_links b links slots bound count i stop n;
+          let _ := explicit_links b slots bound count i stop n;
           process_exit 0
         )
         | _ -> (
           let _ := ensure (host_wait pid = 0) "Could not write issue links\n";
-          link_batches b links slots bound count stop (n + k)
+          link_batches b slots bound count stop (n + k)
         )
       )
   )
 
 // One exact case ID or rule ID and one #number per line. Reject a stale
 // association while the launcher can still keep the previous file.
-let explicit_links : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b links slots bound count i stop n -> match read_reference b i stop count with
+let explicit_links : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b slots bound count i stop n -> match read_reference b i stop count with
     | no_reference     -> n
     | empty_target     -> fail "Missing target in issues.txt\n"
     | expected_marker  -> fail "Expected ID #number in issues.txt\n"
@@ -75,26 +75,37 @@ let explicit_links : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
     | rule_reference (id, first, gap, next, span) -> (
       let _ := checked_rules span;
       let k := issue_link n id "rule" b first gap;
-      explicit_links b links slots bound count next stop k
+      explicit_links b slots bound count next stop k
     )
     | case_reference (id, first, gap, next) -> (
-      let (_, hash) := scan_case b first gap 0;
-      let at    := case_slot slots hash;
-      let found := known_case slots at bound (links + first) (gap + 1 - first);
+      let (at, width) := case_key slots b first gap;
+      let found := known_case slots at bound b first width;
       let _     := ensure found "Unknown case in issue links\n";
       let k     := issue_link n id "case" b first gap;
-      explicit_links b links slots bound count next stop k
+      explicit_links b slots bound count next stop k
     )
 
-// Compare through the separating space so that an ID cannot match a prefix.
-let known_case : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | slots at stop start width -> (
+// The issue list is already in memory. Read only the candidate from the
+// record store, and include the separating space to reject a prefix.
+let known_case : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | slots at stop links start width -> (
     let (row, next) := case_probe slots at stop width;
     match row with
       | 0 -> false
-      | _ -> match equal_data row start width with
+      | _ -> match same_case row links start width with
         | true  -> true
-        | false -> known_case slots next stop start width
+        | false -> known_case slots next stop links start width
+  )
+
+let same_case : u32 -> bytes -> u32 -> u32 -> bool :=
+  | row links start width -> (
+    let n := chunk (width, 32768);
+    let i := window_at row 16 n;
+    match equal_span (scratch 0) i links start (start + n) with
+      | false -> false
+      | true  -> match n = width with
+        | true  -> true
+        | false -> same_case (row + n) links (start + n) (width - n)
   )
 
 let queue_links : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
