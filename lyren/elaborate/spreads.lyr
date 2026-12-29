@@ -78,12 +78,14 @@ let spread_product : bytes -> bytes -> u32 -> u32 :=
           let _     := write_labels b product (product + 12);
           let first := first_child b product;
           let _     := match first_spread b first with
-            | 0 -> read_in_order b s product dots
-            | _ -> 0;
-          let _ := forget_spreads b first;
-          let _ := match first_spread b first with
-            | 0 -> 0
-            | _ -> take_apart b s product dots;
+            | 0 -> (
+              let _ := read_in_order b s product dots;
+              forget_spreads b first
+            )
+            | _ -> (
+              let _ := forget_spreads b first;
+              spread_sequence b s product dots 0
+            );
           1
         )
   )
@@ -145,11 +147,10 @@ let count_given : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
           let place  := first_child b part;
           let labels := place_labels b s place;
           let parts  := first_child b labels;
-          let fits   := match true with
-            | _ when labels = 0 -> false
-            | _ when node_kind b parts = tree_ascription -> true
-            | _ when node_kind b parts = tree_assignment -> true
-            | _                                          -> plain_so_far;
+          let fits   := match labels with
+            | 0 -> false
+            | _ when plain_so_far -> true
+            | _                   -> named_parts b parts;
           match fits with
             | false -> 0
             | true  -> (
@@ -159,6 +160,12 @@ let count_given : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
             )
         )
     )
+
+let named_parts : bytes -> u32 -> bool :=
+  | b field -> match node_kind b field with
+    | 11 -> true
+    | 25 -> true
+    | _  -> false
 
 let runs_nothing : bytes -> u32 -> bool :=
   | b part -> match node_kind b part with
@@ -180,12 +187,9 @@ let write_labels : bytes -> u32 -> u32 -> u32 :=
       | _ when part = 0 -> 0
       | 34 -> (
         let field := first_child b (labels_shown b part);
-        match node_kind b field with
-          | _ when node_kind b field = tree_ascription ->
-            write_fields b product slot field
-          | _ when node_kind b field = tree_assignment ->
-            write_fields b product slot field
-          | _ -> write_labels b product (part + 16)
+        match named_parts b field with
+          | true  -> write_fields b product slot field
+          | false -> write_labels b product (part + 16)
       )
       | 25 when node_fact b part < component_spread -> (
         let found := slot_of b (product + 12) part 0;
@@ -298,21 +302,28 @@ let forget_spreads : bytes -> u32 -> u32 :=
       forget_spreads b (next_sibling b part)
     )
 
-// The product becomes a sequence that takes each spread apart and ends with the product
-// of the names. dots is where the first spread starts, and .. alone the first name.
-let take_apart : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b s product dots -> (
+// The sequence ends with a copy of the product. Bind names for each
+// positional spread, or for the reads up to limit in a labeled product.
+// The first name starts at the dots and is just as long as they are.
+let spread_sequence : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b s product dots limit -> (
     let start := node_start b product;
     let end   := node_end   b product;
     let made  := copy_node b product;
     let group := new_node b tree_group 40 start end;
     let _     := store_word s spread_dots dots;
     let _     := store_word s spread_end (dots + 2);
-    let _     := name_parts b s (made + 12) (product + 12) group;
-    let _     := store_word b (made + 16) 0;
-    let _     := measure_node b made;
-    let _     := hold b group made;
-    let _     := put (b, product, tree_sequence);
+    let _     := match limit with
+      | 0 -> name_parts b s (made + 12) (product + 12) group
+      | _ -> (
+        let part := first_child b product;
+        let all  := runs_before b part limit;
+        bind_reads b s part 0 limit all (product + 12) group
+      );
+    let _ := store_word b (made + 16) 0;
+    let _ := measure_node b made;
+    let _ := hold b group made;
+    let _ := put (b, product, tree_sequence);
     put (b, product + 1, 0)
   )
 
