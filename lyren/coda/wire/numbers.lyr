@@ -1,0 +1,44 @@
+// Wire v2 integers. The writer supplies the words of a constant in
+// little-endian order. The order of two keys starts at the high word.
+let env.core.(
+  arith.(div),
+  bool.(bool, decide_bool, false, true),
+  num.(u32),
+)
+
+let {pub} w2_extent : u32 -> u32 :=
+  | n -> match true with
+    | _ when n < 128       -> 1
+    | _ when n < 16384     -> 2
+    | _ when n < 2097152   -> 3
+    | _ when n < 268435456 -> 4
+    | _                    -> 5
+
+// The sign stands in the lowest bit, so numbers near zero are short.
+let {pub} w2_zigzag : u32 -> u32 :=
+  | n -> match n < 2147483648 with
+    | true  -> 2 * n
+    | false -> 2 * (4294967295 - n) + 1
+
+// Within a constant pool of one type integers follow 0, -1, 1, -2, ...
+// Floating-point and vector constants keep the order of their bits.
+let {pub} w2_bits_before : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | kind lo hi other_lo other_hi -> (
+    let (low, high) := value_key kind lo hi;
+    let (next, above) := value_key kind other_lo other_hi;
+    match decide_bool (high = above) with
+      | true  -> low < next
+      | false -> high < above
+  )
+
+// For i64 the top bit of the low word carries into the high word
+// after complementing both words of a negative number.
+let value_key : u32 -> u32 -> u32 -> (u32, u32) :=
+  | kind low high -> match kind with
+    | 0 -> (w2_zigzag low, 0)
+    | 1 when high < 2147483648 -> (2 * low, 2 * high + div low 2147483648)
+    | 1 -> (
+      let x := 4294967295 - low;
+      (2 * x + 1, 2 * (4294967295 - high) + div x 2147483648)
+    )
+    | _ -> (low, high)

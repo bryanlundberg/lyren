@@ -308,6 +308,9 @@
     For `G`, [core_js.lyr](core_js.lyr) writes the [JS API types](../build/web/core.md#use-the-generated-module).
 42. [int_rt.lyr](int_rt.lyr) emits on-demand helpers that print integers and truth values.
 43. [wire2.lyr](wire2.lyr) holds the tables of a module in [Wire v2](README.md#wire-v2),
+    [wire/numbers.lyr](wire/numbers.lyr) computes integer widths, signed
+    keys and the order of constants in the full dialect. The module writer
+    lowers it before the rest of the filter joins it.
     [wire2_code.lyr](wire2_code.lyr) writes the bodies,
     [wire2_lanes.lyr](wire2_lanes.lyr) what [lane_ops.lyr](lane_ops.lyr) and
     [features.lyr](features.lyr) put into them,

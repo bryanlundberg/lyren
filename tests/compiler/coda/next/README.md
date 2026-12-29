@@ -504,6 +504,10 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    passes and the compilers read. `coda_dis` prints it where the suite looks at its
    instructions. In [pairs.lyr](pairs.lyr) stands a generated module of 507 functions with
    1,017 constants, most of whose numbers take two bytes.
+   [`wire_carries`](entry_number_programs.txt) returns eight unsigned bit
+   patterns. The [constant order](../../../../lyren/coda/wire/numbers.lyr)
+   for i64 uses signed zigzag even here. The inputs cross the low word's
+   carry for both signs and put the final two keys in reverse order.
    [`wire_constants`](programs.txt) adds three multiples of `2^32 - 31`
    with factors 1, 10,947 and 21,893. All three start at slot 5,478 with
    increment 303 in the [constant table](../../../../lyren/coda/wire2.lyr).
