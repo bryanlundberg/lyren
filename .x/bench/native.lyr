@@ -1,6 +1,6 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, put)
+let env.s0.mem.(alloc, bytes)
 
 let native : u32 -> u32 -> u32 :=
   | lyr tmp -> (
@@ -55,8 +55,8 @@ let compare_native : u32 -> u32 -> u32 :=
     let packed := join tmp (literal "lyr");
     let full   := append packed (literal "\texec\t--dialect\tfull\t.x/bench/");
     let direct := append full   (literal "mix_full.lyr");
-    let halves := append full   (literal "reference_full.lyr");
-    let _      := measure_samples t (oracle, direct, halves) (0, 0) (native_input 0);
+    let parts  := append full   (literal "reference_full.lyr");
+    let _ := measure_samples t (oracle, direct, parts, alloc 4) (0, 0) (native_input 0);
     let times  := literal "language,bytes,median_wall_ns,min_wall_ns,max_wall_ns,";
     let header := append times (literal "peak_rss_kib,samples\n");
     let _      := extend "compare.log" header;
@@ -99,7 +99,7 @@ let baseline : u32 -> (bytes, bytes, u32, bytes) -> u32 :=
   )
 
 let measure_samples :
-  bytes -> (u32, u32, u32) -> (u32, u32) -> native_step -> u32 :=
+  bytes -> (u32, u32, u32, bytes) -> (u32, u32) -> native_step -> u32 :=
   | t checks files step -> match step with
     | native_complete  -> 0
     | broken_schedule  -> fail "Incomplete native seed schedule.\n"
@@ -123,17 +123,17 @@ let measure_samples :
       measure_samples t checks files (next_probe t round next)
     )
 
-let verified_input : (u32, u32, u32) -> u32 -> (u32, u32) :=
-  | (oracle, direct, halves) value -> (
-    let seed     := alloc 1;
-    let _        := put (seed, 0, value);
-    let input    := stage_file (literal "reports") "seed" (literal seed);
-    let want     := run oracle input;
-    let expected := alloc 4;
-    let _        := ensure (mix_answer value expected) "Unknown benchmark input.\n";
-    let _        := ensure (is want expected) "Native reference differs.\n";
-    let _        := ensure (is (run direct input) expected) "Full mix differs.\n";
-    let _        := ensure (is (run halves input) expected) "Full reference differs.\n";
+let verified_input : (u32, u32, u32, bytes) -> u32 -> (u32, u32) :=
+  | (oracle, direct, halves, expected) value -> (
+    let seed := match stage_seed value expected with
+      | true  -> record_bytes expected 0 1
+      | false -> fail "Unknown benchmark input.\n";
+    let input := stage_file (literal "reports") "seed" seed;
+    let want  := run oracle input;
+    let _     := ensure (mix_answer value expected) "Unknown benchmark input.\n";
+    let _     := ensure (is want expected) "Native reference differs.\n";
+    let _     := ensure (is (run direct input) expected) "Full mix differs.\n";
+    let _     := ensure (is (run halves input) expected) "Full reference differs.\n";
     (input, want)
   )
 
