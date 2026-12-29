@@ -30,9 +30,15 @@ frame ends, in reverse order of acquisition, and a view never does.
   from `size` and lends `h`. The evaluator reads that off the arguments before
   `h`: a function that lends where its type names the letter, or a loan for an
   input that the letter types itself. A partial application keeps it for its
-  next 32 inputs. A name that braces bind works as a letter does. A call that
-  writes a loan in braces, as `{a := ref t}`, or a function that may give one,
-  as `{f := (| t -> t)}`, is unsupported 2, since no argument shows it.
+  next 32 inputs. A name that braces bind works as a letter does.
+- A type in braces, as `{a := ref t}` or `{f := (| t -> t)}`, can make an
+  input a loan without any earlier argument showing it. In a complete call
+  of a declared function with one clause, the checker can mark each name
+  that stays with its owner. The evaluator runs the call if at least one
+  argument is such a shared loan and every other argument is another one or
+  a declared function, which owns nothing. Otherwise the call still gives
+  `unsupported 2`. See [letter_written](../../tests/compiler/execution/cases/letter_written.lyr)
+  and [letter_identity](../../tests/compiler/execution/cases/letter_identity.lyr).
 - Where no argument shows the loan, the checker does. In `some h` for an
   `option (ref handle)`, or `same h` for `same : t -> t` and a result `ref handle`,
   the answers to request `E` name the `h` that stays with its owner, and that use

@@ -271,8 +271,10 @@ Each case changes one thing next to a row or another case.
 | [letter_types](cases/letter_types.lyr) | call_budget | Calls that search long function types for a letter end with `limit 6` while native fuel is left. |
 | [letter_inputs](cases/letter_inputs.lyr) | call_budget | So do calls that search the arguments of 24 inputs for one. |
 | [letter_named](cases/letter_named.lyr) | letter_lend | Names that braces bind stand for loans as letters do, in calls, a partial application and clause values, so `own` keeps its handle: `value 27`. |
-| [letter_written](cases/letter_written.lyr) | letter_named | No argument shows the loan that a call writes in braces as `{item := ref handle}`: `unsupported 2`. |
-| [letter_identity](cases/letter_identity.lyr) | letter_written | Nor that a function in braces gives its own input, which may be a loan: `unsupported 2`. |
+| [letter_written](cases/letter_written.lyr) | letter_named | Only `{item := ref handle}` shows that the call lends `h`. The checker marks it, so `own` can read it again and gives 6. |
+| [letter_identity](cases/letter_identity.lyr) | letter_written | A function in braces gives its input, a loan. The other argument is a declared function. Both calls of `probe` read the handle, giving 10 in all. |
+| [letter_waiting](cases/letter_waiting.lyr) | letter_written | The checker marks the first use of `h`, but a partial application has yet to see the second. The run stops with `unsupported 2`. |
+| [letter_hidden](cases/letter_hidden.lyr) | letter_identity | A local hides the declared function, so the mark on `h` alone cannot settle the call. The run stops with `unsupported 2`. |
 | [letter_inside](cases/letter_inside.lyr) | letter_untold | The walk cannot tell how a call takes the handle that writes in braces a function to a loan: `unsupported 5`. |
 | [letter_given](cases/letter_given.lyr) | letter_inside | When such a call is the first argument of `apply`, the checker marks the handle as lent: `value 5`. Before: `unsupported 5`. |
 | [set_order](cases/set_order.lyr) | argument_order | An overload set's argument runs first, then its value, a seconds handle, selects the seconds candidate, which runs and gives 2. |

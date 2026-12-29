@@ -9,7 +9,7 @@
 // its first argument. The forms are
 //
 //   1   a value: a function, a clause value, a constructor or a word of the prelude
-//   2   one with a type in braces that may stand for a loan, which is unsupported
+//   2   a type in braces may stand for a loan that the checker did not tell us about
 //   3   an operation of the host             4   a layout query
 //   5   a default call that the checker resolved
 //   6   checked.add and its siblings         7   a member of atomic
@@ -105,7 +105,7 @@ let numbered_node : u32 -> u32 :=
 let call_form : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v node head argument -> match argument with
     | _ when 0 < resolved_declaration v node 0   -> 5
-    | _ when writes_loan b (next_sibling b head) -> 2
+    | _ when writes_loan b (next_sibling b head) -> braced_form b v head argument
     | _ when calls_operation b head              -> 3
     | _ when 0 < attempted_type b node     -> match handler_word b v node with
       | 40 -> 32
@@ -139,6 +139,43 @@ let call_form : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when names_loan_place b v head argument -> 26
     | _ when node_kind b (inside_parentheses b head) = tree_clauses -> 27
     | _                                                             -> 1
+
+// A type in braces can lend an argument where the signature alone would move it.
+// In a complete call the checker can tell us about each such use. A partial call
+// would also need to know how to take the arguments that have yet to arrive.
+let braced_form : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v head argument -> match true with
+    | _ when argument = 0 -> 2
+    | _ when opposite (node_kind b head = tree_name) -> 2
+    | _ when local_place b v head -> 2
+    | _ -> match declared_clause b v head with
+      | 0 -> 2
+      | clause when 0 < next_sibling b clause -> 2
+      | clause -> match told_arguments b v (first_input b clause) argument false with
+        | true  -> 1
+        | false -> 2
+
+// Each argument either lends a name for reading or is a declared function,
+// which owns nothing. A local can hide that function.
+let told_arguments : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | b v pattern argument lent -> match true with
+    | _ when pattern = 0 -> match argument with
+      | 0 -> lent
+      | _ -> false
+    | _ when braced b pattern ->
+      told_arguments b v (next_sibling b pattern) argument lent
+    | _ when argument = 0     -> false
+    | _ -> (
+      let name := inside_parentheses b argument;
+      let next := next_sibling b argument;
+      let rest := next_sibling b pattern;
+      match true with
+        | _ when opposite (node_kind b name = tree_name) -> false
+        | _ when lends_shared v name          -> told_arguments b v rest next true
+        | _ when local_place b v name         -> false
+        | _ when declared_clause b v name = 0 -> false
+        | _                                   -> told_arguments b v rest next lent
+    )
 
 let run_form : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v last open head argument at form -> match form with
