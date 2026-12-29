@@ -132,9 +132,9 @@ let token : u32 -> (u32, u32, u32) :=
     match slice.get i data with
       | none -> (i, i, 0)
       | some b -> match u32 b with
-        | c when digit c -> (i, scan data i false, 256)
+        | c when digit c -> (i, scan data (i + 1) false, 256)
         | c when letter c -> (
-          let end := scan data i true;
+          let end := scan data (i + 1) true;
           (i, end, keyword (part i end))
         )
         | c -> (i, i + 1, c)
@@ -152,24 +152,20 @@ let skip : bytes -> u32 -> u32 :=
   | _ i -> i
 
 let digit : u32 -> bool :=
-  | c when 48 ≤ c ∧ c ≤ 57 -> true
-  | _ -> false
+  | c -> 48 ≤ c ∧ c ≤ 57
 
 let scan : bytes -> u32 -> bool -> u32 :=
   | data i word when i < slice.len data -> (
     let c := u32 data[i];
-    match word with
-      | _ when digit c -> scan data (i + 1) word
-      | true when letter c -> scan data (i + 1) word
-      | _ -> i
+    match digit c ∨ (word ∧ letter c) with
+      | true -> scan data (i + 1) word
+      | false -> i
   )
   | _ i _ -> i
 
 let letter : u32 -> bool :=
   | 95 -> true
-  | c when 65 ≤ c ∧ c ≤ 90 -> true
-  | c when 97 ≤ c ∧ c ≤ 122 -> true
-  | _ -> false
+  | c -> (65 ≤ c ∧ c ≤ 90) ∨ (97 ≤ c ∧ c ≤ 122)
 
 let part : u32 -> u32 -> str :=
   | start end -> match str.slice start end input with
@@ -379,12 +375,12 @@ let execute :
         | declare name -> bind s m r (string.view name) true
         | assign name -> bind s m r (string.view name) false
         | print -> (
-          let value := compute s m r.first r.stop;
+          let value := compute s m r r.first 0;
           emit m value;
           r.after
         )
         | block -> enter s m (i + 1)
-        | _ -> match compute s m r.first r.stop with
+        | _ -> match compute s m r r.first 0 with
           | 0 -> r.after
           | _ -> enter s m (i + 1)
     )
@@ -427,7 +423,7 @@ let bind :
       | (true, some _) -> fail "Duplicate declaration"
       | (false, none) -> fail "Uninitialized name"
       | _ -> ();
-    let value := compute s m r.first r.stop;
+    let value := compute s m r r.first 0;
     match i with
       | n when n < vec.len m.locals -> (m.locals[n].value := some value; ())
       | _ -> fail "Unknown name";
@@ -451,21 +447,21 @@ let emit : mut vm -> u32 -> () / state, log, fail string :=
     )
 
 let compute :
-  ref plan -> mut vm -> u32 -> u32 ->
+  ref plan -> mut vm -> ref row -> u32 -> u32 ->
     u32 / state, alloc, fail oom, fail string, diverge :=
-  | s m i stop when i < stop ∧ i < vec.len s.terms -> (
+  | s m r i top when i < r.stop ∧ i < vec.len s.terms -> (
+    match ref s.terms[i] with
+      | binary _ -> ()
+      | _ when r.first < i -> push top m.values
+      | _ -> ();
     let value := match ref s.terms[i] with
+      | binary op -> apply (u32 op) (take m) top
       | number n -> u32 n
-      | variable name -> read m (string.view name)
-      | binary op -> (
-        let b := take m;
-        let a := take m;
-        apply (u32 op) a b
-      );
-    push value m.values;
-    compute s m (i + 1) stop
+      | variable name -> read m (string.view name);
+    compute s m r (i + 1) value
   )
-  | _ m _ _ -> take m
+  | _ _ r i top when i = r.stop -> top
+  | _ _ _ _ _ -> fail "Missing operand"
 
 let read : ref vm -> str -> u32 / fail string :=
   | m key -> match lookup m key (vec.len m.locals) with
@@ -559,7 +555,12 @@ atom      = integer | name | "(" expr ")"
 `2 + day * rate` を追いましょう．構文解析器は値や変数を読むたびに `terms` に書き，
 演算子を `ops` に積みます．`*` は `+` より優先順位が高いので，その上に残ります．
 セミコロンで `drain` が上から順に演算子を取り出すと，`2 day rate * +` になります．
-`compute` はスタックの上の 2 つの値を掛け，その結果を 2 に足します．
+`compute` の動きを `values` と `top` の 2 列で追いましょう．
+最初の値を `top` に置き，次の値を読むたびに，それまでの `top` を `values` に積みます．
+`*` の直前には，スタックに 2 と `day` があり，`top` は `rate` です．
+`*` は左辺の `day` を取り出し，積を `top` に置きます．
+次に `+` が 2 を取り出し，`top` に残った和が式の値になります．
+次の式を読むときにはスタックはまた空です．
 
 新しい演算子を積む前に，それ以上の優先順位の演算子を取り出します．
 そのため引き算は左から計算します．`console.log(20 - 5 - 2);` を試すと 13 が出ます．

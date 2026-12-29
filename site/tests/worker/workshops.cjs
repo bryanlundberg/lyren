@@ -59,10 +59,16 @@ module.exports = function workshops({ test, example, load, full }) {
 
   test('the JavaScript lesson parses both arms and scopes each loop iteration', async () => {
     const { run, execute } = await workshop('ex-js')
+    assert.ok(Buffer.byteLength(example('ex-js')) <= 12 * 1024)
     const edit = example('ex-js').replace('let rate = 2;', 'rate = 2;')
     assert.equal(await execute(edit), '5\n13\n35\n55\n2\n')
     const count = 'let i=0;while(i<254){i=i+1;}console.log(i);console.log(i);'
     for (const [input, expected] of [
+      ['console.log(20-(5-2)*3);console.log(20-5*2-3);', '11\n7\n'],
+      ['let A0_9=9;let z1=0;console.log(A0_9);console.log(z1);', '9\n0\n'],
+      ['let j=0;while(j<3){let x=7-j;console.log(2*(x-j)-x);j=j+1;}', '7\n4\n1\n'],
+      ['console.log(0-(1-2));console.log(3<2<1);', '1\n1\n'],
+      ['console.log(1+(2*unknown));', 'Unknown name\n'],
       ['console.log(20 - 5 - 2);console.log(2+3*4<15);', '13\n1\n'],
       ['console.log(0-1);console.log(4294967296);', '4294967295\n0\n'],
       ['let x = 7; { console.log(x); let x = 9; }', 'Uninitialized name\n'],
