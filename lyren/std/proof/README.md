@@ -1,8 +1,8 @@
 # Proofs
 
 Proofs that a program can pass on as values. The files about paths, propositions,
-sets, subsets, quotients and natural numbers are modules for the
-[dependent checker](../../compiler/dependent/modules.md).
+sets, subsets, resizing, unions, fixed points, quotients and natural numbers
+are modules for the [dependent checker](../../compiler/dependent/modules.md).
 A proof imports them by name:
 
 ```lyren
@@ -104,9 +104,42 @@ constructor instead of a separate proof for every pair of constructors.
 
 `same` gives a path. `refl` does not prove the equation, since the proofs of a proposition
 do not convert. [The programs](../../../tests/dependent/library/transcript.txt) have both.
-One of them proves that excluded middle for a level makes its propositions
-[small](../../../tests/dependent/library/resized.lyr). The hypothesis is an input there, and
-the library assumes neither.
+
+## Resizing, unions and fixed points
+
+[resize.lyr](resize.lyr) defines `resizing u v`. Given a proposition `p` of level
+`u`, a witness `r` supplies a proposition `(r p).small` of level `v` and two maps
+`down` and `up`. The laws `round_trip` and `round_trip_small` prove that each
+composite returns its input. The types need not convert. The
+[example](../../../tests/dependent/library/resized.lyr) gets its witness from
+`resized u v decide`, where `decide` supplies excluded middle at level `u`.
+The library assumes neither excluded middle nor resizing.
+
+[union.lyr](union.lyr) hides the choice of a witness by propositional truncation.
+The [square roots example](../../../tests/dependent/library/unions.lyr) uses
+both ways of forming a union of subsets of `a : type u`.
+
+| Family | Union | Contains each part | Lies inside any upper bound |
+| --- | --- | --- | --- |
+| `f : i -> subset a` with `i : type u` | `indexed i f` | `include_index` | `indexed_least` |
+| `ss : subset (subset a)` | `union r ss` | `include_subset` | `union_least` |
+
+In the second row, `membership ss x` lives one level higher. Apply
+`r : resizing (u + 1) u` to it for the maps between this proposition and
+membership in the small union.
+[Dropping the witness](../../../tests/dependent/library/unbounded.lyr)
+gives E38.
+
+[fixed.lyr](fixed.lyr) uses the same resizing hypothesis to form `least r f`,
+the intersection of all subsets `s` with `within (f s) s`. The proof
+`leastness` puts the intersection inside each such subset. When `f` is
+monotone, `closed` puts its image inside it. The image is then closed too,
+so `fixed_of_least` gives the reverse inclusion and proves equality.
+Use `fixed r f mono` for the resulting fixed point law.
+A [constant map](../../../tests/dependent/library/fixed.lyr) preserves inclusions
+by returning its input proof. The
+[same argument for any map](../../../tests/dependent/library/not_fixed.lyr)
+fails with E37.
 
 ## Set quotients
 
