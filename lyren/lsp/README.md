@@ -454,16 +454,16 @@ with [related lines aligned](../fmt/README.md#alignment) as one edit of the
 whole text, so `let b :=` and `| x -> x` on the next line become `let b :=`
 and an indented `  | x -> x`. A declaration that
 did not parse keeps its bytes in that edit, and a source with no other
-declaration gets none, since an uncertain region is never rewritten. A
-parse limit
-fails with the formatter's line, such as
+declaration gets none, since an uncertain region is never rewritten.
+A parse limit fails with the formatter's line, such as
 `Depth limit at byte 16`. So does a source with a character that
 reorders text, as the formatter never writes one.
 
 The same tree, even a recovered one, answers `textDocument/documentSymbol`,
 `textDocument/foldingRange`, `textDocument/selectionRange` and
-`textDocument/codeAction`. For a source in S0 they answer `null`. The [document
-outline](native/#document-symbols) selects names and can show constructors and fields.
+`textDocument/codeAction`. [S0](s0_folds.lyr) folds multiline declarations and
+comment runs. Other methods here and an S0 file with no folds return `null`.
+The [outline](native/#document-symbols) can include constructors and fields.
 The [call hierarchy](native/#call-hierarchy) groups direct calls in this document.
 
 A declaration over several lines folds after its first line, as do

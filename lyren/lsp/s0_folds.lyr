@@ -1,0 +1,126 @@
+// A source in S0 has no tree in the editor. Use the same column-one
+// declarations as completion. Give them priority over comment runs,
+// as the tree filter does for the full dialect.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get, size)
+let env.deps.compiler.dependent.dialect.(dependent_source)
+let env.package.common.(line_break)
+let env.package.docs
+let env.package.message.(envelope, message, running, success, write_state)
+let env.package.tool_reply
+let env.std.io.print
+let env.std.text.lines
+
+let limit := 4096
+
+let {package} reply : message -> bytes -> u32 :=
+  | request text -> match dependent_source text 0 (size text) with
+    | true  -> success request "null"
+    | false -> (
+      let count := declarations request text 0 1 0 0 0 0;
+      match comments request text 0 1 0 count with
+        | 0 -> success request "null"
+        | _ -> print.text "]}"
+    )
+
+// Lines are counted from one so first can be zero before the first
+// declaration. Only a line of code advances last, leaving trailing
+// blank lines and documentation outside the fold. A local let cannot
+// start another declaration while its parentheses are open.
+let declarations :
+  message -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | request text i line depth first last count -> match true with
+    | _ when count = limit -> count
+    | _ when i = size text -> emit request first last count false
+    | _ -> (
+      let end := lines.end_of text i;
+      let at  := docs.skip_blanks text i end;
+      let (level, next) := tool_reply.line_depth text i (size text) depth;
+      let row := next_row text end next line;
+      match true with
+        | _ when trivia text at end ->
+          declarations request text next row level first last count
+        | _ when starts text i end depth -> (
+          let n := emit request first last count false;
+          declarations request text next row level line line n
+        )
+        | _ -> declarations request text next row level first line count
+    )
+
+// A comment can contain CR bytes before LF. Count their display rows
+// without treating a let on one of them as a new declaration.
+let next_row : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | text end next line -> (
+    let at := following text end;
+    match at < next with
+      | true  -> next_row text (lines.end_of text at) next (line + 1)
+      | false -> line + 1
+  )
+
+// end_of stops before the break. Skip both bytes of CR LF together.
+let following : bytes -> u32 -> u32 :=
+  | text end -> match end with
+    | _ when end = size text -> end
+    | _                      -> end + line_break text end (size text)
+
+let trivia : bytes -> u32 -> u32 -> bool :=
+  | text at end -> match at with
+    | _ when at = end -> true
+    | _               -> is_comment text at end
+
+let is_comment : bytes -> u32 -> u32 -> bool :=
+  | text at end -> match at with
+    | _ when at = end            -> false
+    | _ when get (text, at) = 47 -> tool_reply.comment_at text at end
+    | _                          -> false
+
+let starts : bytes -> u32 -> u32 -> u32 -> bool :=
+  | text i end depth -> match depth with
+    | 0 -> tool_reply.let_start text i end < end
+    | _ -> false
+
+// A run ends at any line other than a full-line comment. Quoted bytes
+// cannot span a line in S0.
+let comments : message -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | request text i line first count -> match true with
+    | _ when count = limit -> count
+    | _ when i = size text -> emit request first (line - 1) count true
+    | _ -> (
+      let end  := lines.end_of text i;
+      let at   := docs.skip_blanks text i end;
+      let next := following text end;
+      match is_comment text at end with
+        | true  -> match first with
+          | 0 -> comments request text next (line + 1) line  count
+          | _ -> comments request text next (line + 1) first count
+        | false -> (
+          let n := emit request first (line - 1) count true;
+          comments request text next (line + 1) 0 n
+        )
+    )
+
+// Delay the envelope until the first multiline range. With nothing to
+// fold the router keeps its null reply.
+let emit : message -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | request first last count comment -> match first with
+    | 0 -> count
+    | _ when first = last -> count
+    | _ -> (
+      let _ := match count with
+        | 0 -> (
+          let _ := write_state running;
+          let _ := envelope request;
+          print.text ",\"result\":["
+        )
+        | _ -> write 44;
+      let _ := print.text "{\"startLine\":";
+      let _ := print.decimal (first - 1);
+      let _ := print.text ",\"endLine\":";
+      let _ := print.decimal (last - 1);
+      let _ := match comment with
+        | true  -> print.text ",\"kind\":\"comment\"}"
+        | false -> write 125;
+      count + 1
+    )
