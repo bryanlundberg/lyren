@@ -329,6 +329,41 @@ let damaged := "a\xcc\x88\xef\xbf\xbd\xff\xcc\x81\xcc\xa3"
 
 let ordered := "\xc3\xa4\xef\xbf\xbd\xff\xcc\xa3\xcc\x81"
 
+// A comparison of identical text or of already normalized suffixes
+// has no reason to settle the shared decomposed letter in the room.
+let checked_room : normal.table -> u32 :=
+  | known ->
+    truth (scratch_byte known damaged damaged = 255)
+      + truth (scratch_byte known "e\xcc\x81xa" "e\xcc\x81xb" = 255)
+      + truth (scratch_byte known "e\xcc\x81" "\xc3\xa9" = 233)
+
+let scratch_byte : normal.table -> bytes -> bytes -> u32 :=
+  | known left right ->
+    let normal.table (_, _, _, room) := known
+    let _ := put (room, 0, 255)
+    let _ := normal.equal known left right
+    get (room, 0)
+
+let comparisons := [
+  ("", "", true),
+  ("x", "x\x00", false),
+  (damaged, damaged, true),
+  (damaged, ordered, true),
+  ("xe\xcc\x80", "xe\xcc\x81", false),
+  ("xe\xcc\x81", "x\xc3\xa9", true),
+  ("x\xc3\xa9", "xe\xcc\x81", true),
+  ("\xe2\x82", "\xe2\x82\xac", false),
+  ("xA\xcc\x8a", "x\xe2\x84\xab", true),
+]
+
+let wrong_pair : normal.table -> [(bytes, bytes, bool)] -> u32 -> u32 :=
+  | known pairs row -> match pairs with
+    | [] -> 0
+    | [(left, right, expected), ..rest] ->
+      match agree (normal.equal known left right) expected with
+        | 1 -> wrong_pair known rest (row + 1)
+        | _ -> row
+
 let group_row : u32 -> u32 -> u32 -> u32 :=
   | count second start ->
     let (valid, row) := series_words.group_row (grouped 0) count second start
@@ -495,6 +530,12 @@ env.test (
     | expect (as_nfc "\xcc\x88a\xcc\x88\xcc" "\xcc\x88\xc3\xa4\xcc")  to_be 1
     | expect (as_nfc "a\xff\xcc\x88"         "a\xff\xcc\x88")         to_be 1
     | expect (as_nfd "\x80\xc3\xa4\xe2\x82"  "\x80a\xcc\x88\xe2\x82") to_be 1
+
+  | it "compares the full part around a shared byte prefix"
+    | expect (wrong_pair (normal.prepare 0) comparisons 1) to_be 0
+
+  | it "skips a shared decomposed letter before a complete starter"
+    | expect (checked_room (normal.prepare 0)) to_be 3
 
   | it "tells whether two texts are canonically equivalent"
     | expect (normal.equal (normal.prepare 0) "\xc3\xa4" "a\xcc\x88" |> truth) to_be 1

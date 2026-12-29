@@ -7,11 +7,11 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
-let env.package.cmp.(larger, same)
+let env.package.cmp.(common, larger, same_run)
 let env.package.text.copy
 let env.package.text.rules.code_units.(character_width, read_character, write_character)
 let env.package.text.rules.series_words.(
-  advance_part, appended, ascii_end, can_join, next_class,
+  advance_part, appended, ascii_end, can_join, comparison_start, next_class,
 )
 let env.package.text.scalar
 let env.package.text.unicode.normal_table.(parts_of)
@@ -45,7 +45,25 @@ let {pub} is_nfd : table -> bytes -> bool :=
 
 // Whether two texts are canonically equivalent.
 let {pub} equal : table -> bytes -> bytes -> bool :=
-  | known left right -> same (nfc known left) (nfc known right)
+  | known left right ->
+    let (compare, at) := comparison_start left (size right) (common left right)
+    match compare with
+      | false -> true
+      | true  ->
+        let (a, i) := suffix known left at
+        let (b, j) := suffix known right at
+        match size a - i = size b - j with
+          | true  -> same_run (size a - i) a i b j
+          | false -> false
+
+// Borrow an unchanged suffix at its original offset. A changed one
+// starts at zero in a new region without the shared prefix.
+let suffix : table -> bytes -> u32 -> (bytes, u32) :=
+  | known text at ->
+    let start := first_change known (check_of composing) text at 0 at
+    match start < size text with
+      | false -> (text, at)
+      | true  -> (changed known composing text at start, 0)
 
 let is_normal : table -> form -> bytes -> bool :=
   | known to text -> first_change known (check_of to) text 0 0 0 = size text
@@ -55,14 +73,17 @@ let normal : table -> form -> bytes -> bytes :=
     let start := first_change known (check_of to) text 0 0 0;
     match start < size text with
       | false -> text
-      | true  -> (
-        let table (_, _, _, own) := known;
-        let (grown, room)        := measure known to text own start 0;
-        let region := alloc (size text + grown);
-        let _      := copy.part_into region text 0 start 0
-          |> normal_into region known to text room start;
-        region
-      )
+      | true  -> changed known to text 0 start
+  )
+
+let changed : table -> form -> bytes -> u32 -> u32 -> bytes :=
+  | known to text at start -> (
+    let table (_, _, _, own) := known;
+    let (grown, room)        := measure known to text own start 0;
+    let region := alloc (size text - at + grown);
+    let _      := copy.part_into region text at start 0
+      |> normal_into region known to text room start;
+    region
   )
 
 // The fact that holds what the check for a form sees. It is 254 for a code point
