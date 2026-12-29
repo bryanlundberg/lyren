@@ -118,6 +118,25 @@ Check the matrix with the same module name that
 lyr check --dialect full .work/nightly-matrix.lyr
 ```
 
+The [publisher](publish.lyr) asks [commands](flow/commands.lyr) which
+request to send after lookup. It keeps that same request to interpret the
+reply. Result 1 means a conflict for a reservation and an existing release
+for an inspection. The host runs the command and bundles the assets only
+on the upload action. Check the [dispatch cases](flow/check_commands.lyr)
+with the same module names. Running the last file alone cannot resolve
+the two workspace imports under their joined names.
+
+```sh
+{
+  cat .x/nightly/flow/steps.lyr
+  printf '\nlet env.module := env.x.nightly.flow.steps\n\n'
+  cat .x/nightly/flow/commands.lyr
+  printf '\nlet env.module := env.x.nightly.flow.commands\n\n'
+  cat .x/nightly/flow/check_commands.lyr
+} > .work/nightly-commands.lyr
+lyr exec --dialect full .work/nightly-commands.lyr
+```
+
 The proof covers transitions in the model. The serial and retry decisions
 of the publisher are tested separately. The model omits GitHub, process
 execution and network failure.

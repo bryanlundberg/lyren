@@ -8,10 +8,11 @@ let env.s0.mem.(bytes)
 let env.x.nightly.core.refs.(checkout_matches, read_invocation)
 let env.x.nightly.core.refs.(check_bundle, publish_run, invalid_commit)
 let env.x.nightly.version.(plan, tag, valid_sha)
-let env.x.nightly.flow.steps.(after_lookup, malformed, proceed, stale, transition)
-let env.x.nightly.flow.steps.(
-  after_reply, already_published, retry_with, stopped, upload
+let env.x.nightly.flow.commands.(
+  bad_listing, choose_request, create_ref, find_release, invalid_stage,
+  no_progress, resolve, send, uploaded
 )
+let env.x.nightly.flow.steps.(already_published, retry_with, stopped, upload)
 let env.x.nightly.host.(input, local, fail)
 let env.x.nightly.github.(day, require, tags, reserve, inspect, publish)
 let env.x.nightly.bundle.(bundle)
@@ -44,25 +45,26 @@ let checkout : bytes -> u32 :=
 let select : bytes -> bytes -> u32 -> u32 -> u32 :=
   | date sha previous retries -> (
     let (serial, found) := plan date sha (tags date);
-    let stage := match after_lookup previous serial found retries with
-      | malformed    -> fail "malformed tag list or exhausted serial"
-      | stale        -> fail "no new tag after conflict"
-      | proceed next -> next;
-    let name     := tag date serial;
-    let observed := match stage with
-      | 1 -> reserve name sha
-      | 2 -> inspect name
-      | _ -> fail "invalid tag state";
-    match after_reply stage observed retries with
-      | retry_with left -> select date sha serial left
-      | upload -> (
-        let _   := bundle name sha;
-        let end := transition 3 (publish name sha) retries;
-        let _   := require (end = 4) "upload failed, rerun this workflow";
-        report "Published " name
+    match choose_request previous serial found retries with
+      | bad_listing   -> fail "malformed tag list or exhausted serial"
+      | no_progress   -> fail "no new tag after conflict"
+      | invalid_stage -> fail "invalid tag state"
+      | send command  -> (
+        let name     := tag date serial;
+        let observed := match command with
+          | create_ref   -> reserve name sha
+          | find_release -> inspect name;
+        match resolve command observed retries with
+          | retry_with left -> select date sha serial left
+          | upload -> (
+            let _  := bundle name sha;
+            let ok := uploaded (publish name sha) retries;
+            let _  := require ok "upload failed, rerun this workflow";
+            report "Published " name
+          )
+          | already_published -> report "Already published " name
+          | stopped           -> fail "could not reserve a nightly version"
       )
-      | already_published -> report "Already published " name
-      | stopped           -> fail "could not reserve a nightly version"
   )
 
 let report : bytes -> bytes -> u32 :=
