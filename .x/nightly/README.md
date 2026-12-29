@@ -108,17 +108,19 @@ lyr exec --dialect full ".work/nightly-packing.lyr"
 The [full-dialect reference reader](core/refs.lyr) tracks either the highest
 serial seen or the serial to retry. A retry is provisional until every row
 has passed. The reader checks the date and commit before returning
-serial 1 for an empty listing. For a nonempty listing the [planner](version.lyr)
-supplies the prefix and a zeroed table. The loop stays there because the
+serial 1 for an empty listing. For a nonempty listing `daily_row` compares
+the fixed prefix, date and dot in place before reading the decimal serial.
+`first_result` finishes a single row or rejects a malformed first row.
+Only a valid first row with more input needs a zeroed table. The
+[planner](version.lyr) passes that row straight to the insertion loop.
+The loop stays there because the
 [module writer](../../lyren/modules/border.lyr) rejects a writable buffer
 alongside another buffer at the S0 boundary.
-The reader checks the prefix and calls the shared decimal reader.
-`record_serial` checks for a duplicate before finishing the last row.
-Only a fresh serial with another row pending tells the planner to continue.
+`record_serial` checks for duplicates through the last row.
 For a valid tag, `tag_layout` counts the 19 bytes of `nightly-YYYY-MM-DD.`
 and the decimal digits. The adapter allocates the final buffer once and
 writes the serial after the dot. The digit writer must end at the buffer
-length. Check the tag sizes, two-slot table and invalid cursor cases with
+length. Check the prefix, first row, tag sizes and two-slot table with
 `lyr exec --dialect full .x/nightly/core/check_refs.lyr`.
 The [offline tests](spec.lyr) cover collisions, both orders of a retry,
 the largest possible serial and failures after a match.

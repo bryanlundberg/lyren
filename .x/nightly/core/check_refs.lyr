@@ -8,7 +8,9 @@ let env.core.(
   option.(none, some),
   text.(str),
 )
-let env.refs.(looking, record_serial, retry, tag_layout)
+let env.refs.(
+  daily_row, first_result, invalid, looking, record_serial, retry, row, tag_layout
+)
 let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
 
 let storage := arena 128
@@ -45,6 +47,48 @@ let tags : () -> exit :=
     let zero    := tag_layout day 0;
     let invalid := tag_layout (str.bytes "2026-02-29") 1;
     match (first, next, last, zero, invalid) with
-      | (some (20, 1), some (21, 2), some (29, 10), none, none) -> success
+      | (some (20, 1), some (21, 2), some (29, 10), none, none) -> listings ()
       | _                                                       -> failure 3
+  )
+
+// The first row may finish a one-line listing. With another byte left,
+// even a matching commit still needs the table and the next read.
+let listings : () -> exit :=
+  | () -> (
+    let base := str.bytes "refs/tags/nightly-";
+    let date := str.bytes "2026-12-26";
+    let sha  := str.bytes "0123456789abcdef0123456789abcdef01234567";
+    let line :=
+      str.bytes
+        "refs/tags/nightly-2026-12-26.9 0123456789abcdef0123456789ABCDEF01234567\n";
+    let item := daily_row line base date 0 sha (looking 0);
+    let done := first_result item 72;
+    let more := first_result item 73;
+    let old  := row line (str.bytes "refs/tags/nightly-2026-12-26.") 0 sha (looking 0);
+    let late := daily_row line base date 0 sha (retry 7);
+    match (done, more, first_result old 72, first_result late 72) with
+      | (some (9, true), none, some (9, true), some (0, false)) -> prefixes ()
+      | _                                                       -> failure 4
+  )
+
+// The day and its separator must still match at a nonzero row start.
+let prefixes : () -> exit :=
+  | () -> (
+    let base := str.bytes "refs/tags/nightly-";
+    let date := str.bytes "2026-12-26";
+    let sha  := str.bytes "0123456789abcdef0123456789abcdef01234567";
+    let good :=
+      str.bytes
+        "xrefs/tags/nightly-2026-12-26.7 0123456789abcdef0123456789abcdef01234568\n";
+    let bad :=
+      str.bytes
+        "xrefs/tags/nightly-2026-12-26x7 0123456789abcdef0123456789abcdef01234568\n";
+    let tomorrow := str.bytes "2026-12-27";
+    let a        := daily_row good base date     1 sha (looking 0);
+    let b        := daily_row bad  base date     1 sha (looking 0);
+    let c        := daily_row good base tomorrow 1 sha (looking 0);
+    let d        := daily_row good base date 4294967295 sha (looking 0);
+    match (first_result a 73, b, c, d) with
+      | (some (8, false), invalid, invalid, invalid) -> success
+      | _                                            -> failure 5
   )

@@ -4,17 +4,21 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, put, size)
 let {pub} env.x.nightly.core.refs.(valid_date, valid_sha)
-let env.x.nightly.core.refs.(advance, invalid, row, search)
+let env.x.nightly.core.refs.(advance, first_result, daily_row, invalid, step)
 let env.x.nightly.core.refs.(complete, prepare, record_serial, scan_with, tag_layout)
 let env.std.num.words.(write_digits)
-let env.std.text.copy.(concat, into)
+let env.std.text.copy.(into)
 
 let {pub} plan : bytes -> bytes -> bytes -> (u32, bool) :=
   | date sha refs -> match prepare date sha (size refs) with
     | complete (serial, found) -> (serial, found)
     | scan_with (capacity, initial) -> (
-      let prefix := concat ["refs/tags/nightly-", date, "."];
-      scan refs prefix sha (alloc capacity) 0 initial
+      let prefix := "refs/tags/nightly-";
+      let first  := daily_row refs prefix date 0 sha initial;
+      let (done, result) := first_result first (size refs);
+      match done with
+        | true  -> result
+        | false -> scan refs prefix date sha (alloc capacity) first
     )
 
 let {pub} tag : bytes -> u32 -> bytes :=
@@ -37,14 +41,17 @@ let {pub} tag : bytes -> u32 -> bytes :=
       )
   )
 
-// prepare only requests a scan for a nonempty listing. Finish the
-// read before borrowing the serial table for the write.
-let scan : bytes -> bytes -> bytes -> bytes -> u32 -> search -> (u32, bool) :=
-  | refs prefix sha seen at state -> match row refs prefix at sha state with
+// Consume the already parsed first row. Each subsequent read starts
+// only after the preceding serial is known to be unique.
+let scan : bytes -> bytes -> bytes -> bytes -> bytes -> step -> (u32, bool) :=
+  | refs prefix date sha seen item -> match item with
     | invalid -> (0, false)
     | advance (serial, next, updated) -> (
       let (done, result) := record_serial seen serial next (size refs) updated;
       match done with
         | true  -> result
-        | false -> scan refs prefix sha seen next updated
+        | false -> (
+          let following := daily_row refs prefix date next sha updated;
+          scan refs prefix date sha seen following
+        )
     )

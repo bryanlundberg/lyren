@@ -28,8 +28,8 @@ let {pub} preparation := (
   | scan_with (u32, search)
 )
 
-// Validate both inputs even for an empty response. Only a nonempty
-// listing needs the prefix and a table of serials.
+// Validate both inputs even for an empty response. A nonempty
+// listing needs a first read before allocating a serial table.
 let {pub} prepare : ref (slice u8) -> ref (slice u8) -> u32 -> preparation :=
   | date sha length when valid_date date ∧ valid_sha sha -> (
     let initial := looking 0;
@@ -57,17 +57,26 @@ let {pub} tag_layout : ref (slice u8) -> u32 -> option (u32, u32) :=
 let {pub} table_size : u32 -> u32 :=
   | length -> (div length 36 + 1) * 4
 
+// Only a valid first row followed by more input needs a serial table.
+// Keep that row for insertion before reading the next one.
+let {pub} first_result : step -> u32 -> option (u32, bool) :=
+  | item end -> match item with
+    | invalid -> some (0, false)
+    | advance (_, next, state) -> match decide_bool (next = end) with
+      | true  -> some (finish state)
+      | false -> none
+
 // A retry stays provisional until even the last serial is unique.
 // Return no decision only when another row remains to be read.
 let {pub} record_serial :
   mut (slice u8) -> u32 -> u32 -> u32 -> search -> option (u32, bool) / state :=
-  | seen serial next end state when next ≤ end -> (
-    match remember seen serial with
-      | false                -> some (0, false)
-      | true when next = end -> some (finish state)
-      | true                 -> none
+  | seen serial next end state -> (
+    match next ≤ end ∧ remember seen serial with
+      | false -> some (0, false)
+      | true  -> match decide_bool (next = end) with
+        | true  -> some (finish state)
+        | false -> none
   )
-  | _ _ _ _ _ -> some (0, false)
 
 // The caller provides a zeroed table. Serial zero cannot occur in a row.
 let {pub} remember : mut (slice u8) -> u32 -> bool / state :=
@@ -80,10 +89,12 @@ let {pub} remember : mut (slice u8) -> u32 -> bool / state :=
   )
 
 // Probe at most once around the table, even if the caller supplied
-// nonzero storage. A collision is harmless, a repeated serial is not.
+// nonzero storage. A repeated serial fails even after a collision.
+// A complete slot needs room through its last byte at offset three.
 let insert : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
-  | seen serial at left
-    when 0 < left ∧ 4 ≤ slice.len seen ∧ at ≤ slice.len seen - 4 -> (
+  | seen serial at left -> match left with
+    | 0 -> false
+    | _ when 3 < slice.len seen ∧ at < slice.len seen - 3 -> (
       let low  := u32 seen[at] + 256 * u32 seen[at + 1];
       let high := u32 seen[at + 2] + 256 * u32 seen[at + 3];
       match low + 65536 * high with
@@ -96,13 +107,13 @@ let insert : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
         )
         | value when value = serial -> false
         | _ -> (
-          let next := match at + 4 ≤ slice.len seen - 4 with
+          let next := match at + 4 < slice.len seen - 3 with
             | true  -> at + 4
             | false -> 0;
           insert seen serial next (left - 1)
         )
     )
-  | _ _ _ _ -> false
+    | _                                                   -> false
 
 // Only the planner boundary uses zero for a failed or exhausted lookup.
 let {pub} finish : search -> (u32, bool) :=
@@ -113,8 +124,7 @@ let {pub} finish : search -> (u32, bool) :=
 
 // Reject calendar errors as well as noncanonical spellings of YYYY-MM-DD.
 let {pub} valid_date : ref (slice u8) -> bool :=
-  | date when slice.len date = 10 -> calendar date
-  | _                             -> false
+  | date -> decide_bool (slice.len date = 10) ∧ calendar date
 
 let {pub} date_output := (
   | wrong_length
@@ -160,8 +170,7 @@ let pair : ref (slice u8) -> u32 -> u32 :=
   | _ _ -> 100
 
 let dash : ref (slice u8) -> u32 -> bool :=
-  | date at when at < slice.len date -> decide_bool (date[at] = 45)
-  | _ _ -> false
+  | date at -> at < slice.len date ∧ decide_bool (date[at] = 45)
 
 let days : u32 -> u32 -> u32 :=
   | _ 0 -> 0
@@ -198,57 +207,81 @@ let {pub} read_invocation : ref (slice u8) -> ref (slice u8) -> invocation :=
   | _ _ -> invalid_commit
 
 let {pub} valid_sha : ref (slice u8) -> bool :=
-  | sha when width (slice.len sha) -> decide_bool (hex_end sha 0 = slice.len sha)
-  | _                              -> false
+  | sha -> width (slice.len sha) ∧ decide_bool (hex_end sha 0 = slice.len sha)
 
 // The caller has validated the supplied ID. Git must print exactly
 // that spelling followed by one LF. Only tag lookup folds hex case.
 let {pub} checkout_matches : ref (slice u8) -> ref (slice u8) -> bool :=
-  | head sha
-    when 0 < slice.len head ∧ decide_bool (slice.len head - 1 = slice.len sha) ->
-      newline head (slice.len sha) ∧ is_at sha head 0
-  | _ _ -> false
+  | head sha ->
+    0 < slice.len head
+      ∧ decide_bool (slice.len head - 1 = slice.len sha)
+      ∧ newline head (slice.len sha)
+      ∧ is_at sha head 0
 
 // The prefix is case sensitive, unlike the object ID.
 // Each row must start with the requested day's prefix, even after a hit.
 let {pub} row :
   ref (slice u8) -> ref (slice u8) -> u32 -> ref (slice u8) -> search -> step :=
-  | refs prefix at sha state when is_at prefix refs at -> (
-    let start := at + slice.len prefix;
-    match read_decimal refs start with
-      | spells (word := n, stop := end) -> read_row refs start end n sha state
-      | no_digit _  -> invalid
-      | too_large _ -> invalid
+  | refs prefix at sha state -> match is_at prefix refs at with
+    | true  -> serial_at refs (at + slice.len prefix) sha state
+    | false -> invalid
+
+// Match the date and its dot in place. Only the fixed part of the
+// prefix needs a buffer, shared by every row in the response.
+let {pub} daily_row :
+  ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> u32 -> ref (slice u8) ->
+    search -> step :=
+  | refs base date at sha state -> (
+    let day := at + slice.len base;
+    let dot := day + slice.len date;
+    match dot with
+      | _
+        when is_at base refs at
+          ∧ is_at date refs day
+          ∧ dot < slice.len refs
+          ∧ decide_bool (refs[dot] = 46) -> serial_at refs (dot + 1) sha state
+      | _ -> invalid
   )
-  | _ _ _ _ _ -> invalid
+
+let serial_at : ref (slice u8) -> u32 -> ref (slice u8) -> search -> step :=
+  | refs start sha state -> match read_decimal refs start with
+    | spells (word := n, stop := end) -> read_row refs start end n sha state
+    | no_digit _  -> invalid
+    | too_large _ -> invalid
 
 // A serial starts with a nonzero digit. A single space, a complete
 // object ID and LF must follow it.
 let {pub} read_row :
   ref (slice u8) -> u32 -> u32 -> u32 -> ref (slice u8) -> search -> step :=
-  | refs start end serial sha state
-    when start < end
-      ∧ end < slice.len refs
-      ∧ start < slice.len refs
-      ∧ 48 < refs[start]
-      ∧ decide_bool (refs[end] = 32) -> (
-        let first := end + 1;
-        let stop  := hex_end refs first;
-        match width (stop - first) ∧ newline refs stop with
-          | true  -> (
-            let hit := equal_id refs first sha 0 (stop - first);
-            observe state serial (stop + 1) hit
-          )
-          | false -> invalid
-      )
-  | _ _ _ _ _ _ -> invalid
+  | refs start end serial sha state -> match end with
+    | _
+      when start < end
+        ∧ end < slice.len refs
+        ∧ start < slice.len refs
+        ∧ 48 < refs[start]
+        ∧ decide_bool (refs[end] = 32) -> (
+          let first := end + 1;
+          let stop  := hex_end refs first;
+          let count := stop - first;
+          match width count ∧ newline refs stop with
+            | true  -> observe state serial (stop + 1) (equal_id refs first sha 0 count)
+            | false -> invalid
+        )
+    | _ -> invalid
 
+// Match the search once. A second hit invalidates a retry even when
+// the two references spell different serials.
 let observe : search -> u32 -> u32 -> bool -> step :=
-  | (retry _) _ _ true           -> invalid
-  | (looking _) serial next true -> advance (serial, next, retry serial)
-  | (looking high) serial next false when high < serial ->
-    advance (serial, next, looking serial)
-  | state serial next false -> advance (serial, next, state)
+  | state serial next hit -> match state with
+    | retry _ -> (
+      match hit with
+        | true  -> invalid
+        | false -> advance (serial, next, state)
+    )
+    | looking high -> match hit with
+      | true                 -> advance (serial, next, retry   serial)
+      | _ when high < serial -> advance (serial, next, looking serial)
+      | _                    -> advance (serial, next, state)
 
 let width : u32 -> bool :=
   | 40 -> true
@@ -269,8 +302,7 @@ let lowercase : u8 -> u8 :=
   | code -> code
 
 let newline : ref (slice u8) -> u32 -> bool :=
-  | text at when at < slice.len text -> decide_bool (text[at] = 10)
-  | _ _ -> false
+  | text at -> at < slice.len text ∧ decide_bool (text[at] = 10)
 
 let equal_id : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> u32 -> bool :=
   | _ _ sha i 0 -> decide_bool (i = slice.len sha)
