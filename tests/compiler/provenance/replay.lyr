@@ -22,6 +22,7 @@ let env.package.compiler.native.run.(build, run)
 let env.package.compiler.native.texts.(list_entry_at, no_entry, one_entry, slice)
 let env.package.compiler.native.units.(join_unit, source_path, write_part)
 let env.package.compiler.provenance.scan.(after_key, byte_at_or_stop, starts_with)
+let env.package.compiler.provenance.scan.diagnostic.(decimal_offset, place_at)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -179,16 +180,9 @@ let rejection_offset : bytes -> u32 :=
     let n          := checked (read_file image diagnostic) image;
     let mismatch   := starts_with diagnostic "E11@";
     let _          := require mismatch "provenance: rejected without E11";
-    decimal_from diagnostic 4 (n - 1) 0
-  )
-
-let decimal_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i stop value -> (
-    let digit := get (b, i) - 48;
-    match true with
-      | _ when i = stop  -> value
-      | _ when 9 < digit -> fail "provenance: bad E11 offset"
-      | _                -> decimal_from b (i + 1) stop (value * 10 + digit)
+    let (valid, at) := decimal_offset diagnostic 4 (n - 1);
+    let _ := require valid "provenance: bad E11 offset";
+    at
   )
 
 // The line and the column of a rejection in the file of the program, which
@@ -197,20 +191,22 @@ let place_in_program : bytes -> bytes -> u32 -> (u32, u32) :=
   | unit name at -> (
     let text := alloc 131072;
     let n    := checked (read_file unit text) unit;
-    let (all, _)       := place_from text n 0 1 1;
-    let (line, column) := place_from text at 0 1 1;
+    let (all, _) := checked_place text n;
+    let (line, column) := checked_place text at;
     let path   := fixture_path name;
     let length := checked (read_file path text) path;
-    let (own, _)       := place_from text length 0 1 1;
+    let (own, _) := checked_place text length;
     let _ := require (all < line + own) "provenance: E11 inside the library";
     (line + own - all, column)
   )
 
-let place_from : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | text at i line column -> match i with
-    | _ when i = at             -> (line, column)
-    | _ when get (text, i) = 10 -> place_from text at (i + 1) (line + 1) 1
-    | _                         -> place_from text at (i + 1) line (column + 1)
+// next_module represents the optional place by a flag and a pair.
+let checked_place : bytes -> u32 -> (u32, u32) :=
+  | text at -> (
+    let (valid, place) := place_at text at;
+    let _ := require valid "provenance: bad E11 offset";
+    place
+  )
 
 // Run a built program with empty stdin and append its output to the
 // listing. The first word must be the one that the row expects.
