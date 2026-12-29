@@ -12,7 +12,7 @@ let env.core.(
   arith.(bits, div, ieee, mod),
   bool.(bool),
   num.(f64, i32, u32, u64),
-  option.(none, option, some),
+  option.(none, some),
   simd.(simd),
 )
 let env.std.(math.single, num.f64, num.wide)
@@ -65,26 +65,54 @@ let {pub} truncate : f64 -> f64 :=
 // What a division of x by y leaves once the quotient lost its fraction, as in
 // x |> remainder y. It has the sign of x and is exact.
 let {pub} remainder : f64 -> f64 -> f64 :=
-  | y x -> match size y with
-    | _ when infinite ≤ size x -> nothing
-    | b when infinite ≤ b      -> x
-    | b when size x < b        -> x
-    | b when 0 < b             -> x |> left_over (f64.split b)
-    | _                        -> nothing
+  | y x -> (
+    let a := bits.u64 x & 0x7fffffffffffffff;
+    let b := bits.u64 y & 0x7fffffffffffffff;
+    match b with
+      | 0 -> nothing
+      | _ when 0x7ff0000000000000 ≤ a -> nothing
+      | _ when 0x7ff0000000000000 < b -> nothing
+      | _ when a < b -> x
+      | _            -> bits.f64 ((bits.u64 x & 0x8000000000000000) + residue a b)
+  )
 
-let left_over : option (f64, i32) -> f64 -> f64 :=
-  | y x -> match (y, f64.split x) with
-    | (some (b, n), some (a, m)) when n ≤ m ->
-      left (u32 (m - n & 4095)) (digits b) (digits a)
-        |> fraction
-        |> f64.scale n
-        |> like x
-    | _                                     -> x
+// In the lowest binade a single bit already counts one subnormal unit.
+// Keep that spacing for subnormals, with no implicit leading bit.
+let residue : u64 -> u64 -> u64 :=
+  | a b when a < 0x20000000000000 ∧ 0 < b -> mod a b
+  | a b -> (
+    let m := u32 (a >> 52 & 2047);
+    let n := u32 (b >> 52 & 2047);
+    match n with
+      | 0 -> shifted (m - 1) b (digits a)
+      | _ -> (
+        let r := shifted (m - n) (digits b) (digits a);
+        bits.u64 (fraction r * bits.f64 (b & 0x7ff0000000000000))
+      )
+  )
 
-let digits : f64 -> u64 :=
-  | x -> (bits.u64 x & 0xfffffffffffff) + 0x10000000000000
+let digits : u64 -> u64 :=
+  | x -> (x & 0xfffffffffffff) + 0x10000000000000
 
-// Each residue has at most 53 bits, leaving room for eleven more in a word.
+// Compute (a * 2^n) mod b. When both sides have a factor 2^32, remove
+// it and restore it on the residue. The smaller divisor leaves 43 bits
+// per shift after the first reduction instead of eleven.
+let shifted : u32 -> u64 -> u64 -> u64 :=
+  | n b a when n ≤ 11 ∧ 0 < b -> mod (a << n) b
+  | n b a when 32 ≤ n ∧ ((b & 0xffffffff) = 0) -> short_left (n - 32) (b >> 32) a << 32
+  | n b a when b < 0x200000 -> short_left n b a
+  | n b a -> left n b a
+
+let short_left : u32 -> u64 -> u64 -> u64 :=
+  | n b a when 0 < b -> in_steps n b (mod a b)
+  | _ _ _            -> 0
+
+let in_steps : u32 -> u64 -> u64 -> u64 :=
+  | _ _ 0 -> 0
+  | n b a when 43 < n ∧ 0 < b -> in_steps (n - 43) b (mod (a << 43) b)
+  | n b a when n ≤ 43 ∧ 0 < b -> mod (a << n) b
+  | _ _ _ -> 0
+
 let left : u32 -> u64 -> u64 -> u64 :=
   | _ _ 0 -> 0
   | n b a when 11 < n ∧ 0 < b -> left (n - 11) b (mod (a << 11) b)
