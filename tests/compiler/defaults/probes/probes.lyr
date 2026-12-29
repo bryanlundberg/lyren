@@ -41,7 +41,7 @@ let {pub} verify_request : str -> () / async, fail str, process :=
 
 // Use one full chunk and a NUL followed by LF. The copy must continue
 // past the boundary and the runtime separator must add a second LF.
-let {pub} copies : str -> () / async, fail str, process :=
+let {pub} copies : str -> () / async, diverge, fail str, process :=
   | dir -> (
     let path  := "${dir}defaults-prefix";
     let file  := "${dir}defaults-sample";
@@ -68,8 +68,8 @@ let image_requests : str -> string -> string -> () / async, fail str, process :=
     expect_output check "large checker image" 0 "C${data}";
     settle_image "${path}" "C" "${file}" "${data}";
     settle_image "${path}" "E" file data;
-    late_tail "${path}" "C" "${dir}";
-    late_tail path "E" "${dir}"
+    check_pair "${path}" "C" "${dir}" 1 "";
+    check_pair path "E" "${dir}" 1 ""
   )
 
 let settle_image : string -> str -> string -> string -> () / async, fail str, process :=
@@ -170,27 +170,44 @@ let {pub} expect_file :
 
 // Empty tail files cannot reveal a swap. Keep the input, table and
 // solutions distinct, including bytes after each NUL.
-let ordered_parts : str -> string -> string -> () / async, fail str, process :=
+let ordered_parts : str -> string -> string -> () / async, diverge, fail str, process :=
   | dir file data -> (
     let path := "${dir}defaults-prefix";
     let tail := "${dir}defaults-solutions-sample";
     sample "${path}" "${tail}" "s\u{0}d";
-    paired "${path}" "C" "${tail}";
-    paired "${path}" "E" "${tail}";
-    paired "${path}" "L" "${tail}";
-    paired "${path}" "D" "${tail}";
+    paired "${path}" "${tail}" 0 "s\u{0}d" 0;
     generator_order "${path}" "${file}" "${tail}" "${data}";
     partial_copies path tail
   )
 
-let paired : string -> str -> string -> () / async, fail str, process :=
-  | path mode file -> (
+// Check every two-part request with a real tail, a missing file
+// and a surplus operand. Only C also accepts stdin alone.
+let paired_mode : u32 -> option str / fail str :=
+  | 0 -> some "C"
+  | 1 -> some "E"
+  | 2 -> some "L"
+  | 3 -> some "D"
+  | 4 -> none
+  | _ -> fail "missing paired request mode"
+
+let paired :
+  string -> string -> u8 -> str -> u32 -> () / async, diverge, fail str, process :=
+  | path file code tail i -> match paired_mode i with
+    | none -> ()
+    | some mode -> (
+      check_pair "${path}" mode "${file}" code tail;
+      paired path file code tail (i + 1)
+    )
+
+let check_pair :
+  string -> str -> string -> u8 -> str -> () / async, fail str, process :=
+  | path mode file code tail -> (
     let child :=
       program path
         |> with_argument "${mode}"
         |> with_argument file
         |> with_input "a\u{0}b";
-    expect_output child mode 0 "${mode}a\u{0}bs\u{0}d"
+    expect_output child mode code "${mode}a\u{0}b${tail}"
   )
 
 // Reuse the same buffer for a long tree, a short table and long
@@ -228,7 +245,7 @@ let generator_table :
 
 // A path below the regular sample file cannot open, even if the
 // directory is reused. A later valid part must never follow the error.
-let partial_copies : string -> string -> () / async, fail str, process :=
+let partial_copies : string -> string -> () / async, diverge, fail str, process :=
   | path part -> (
     let bad := "${part}/absent";
     let out := "${part}.partial";
@@ -240,39 +257,28 @@ let partial_copies : string -> string -> () / async, fail str, process :=
 
 // A paired request writes the first part before opening its tail.
 // Invalid program names and generator argument counts fail earlier.
-let request_failures : string -> string -> string -> () / async, fail str, process :=
+let request_failures :
+  string -> string -> string -> () / async, diverge, fail str, process :=
   | path bad out -> (
-    late_tail "${path}" "C" "${bad}";
-    late_tail "${path}" "E" "${bad}";
-    late_tail "${path}" "L" "${bad}";
-    late_tail "${path}" "D" bad;
-    extra_part  "${path}";
-    extra_files "${path}";
+    paired "${path}" bad 1 "" 0;
+    extra_part "${path}";
+    extra_files "${path}" 0;
     unknown_unit path out
-  )
-
-let late_tail : string -> str -> string -> () / async, fail str, process :=
-  | path mode bad -> (
-    let child :=
-      program path
-        |> with_argument "${mode}"
-        |> with_argument bad
-        |> with_input "a\u{0}b";
-    expect_output child mode 1 "${mode}a\u{0}b"
   )
 
 // A surplus file must fail before the filter writes any part of its
 // answer. Empty input and /dev/null would otherwise compare equal.
-let extra_files : string -> () / async, fail str, process :=
-  | path -> (
-    extra_file "${path}" "C"         "/dev/null";
-    extra_file "${path}" "E"         "/dev/null";
-    extra_file "${path}" "L"         "/dev/null";
-    extra_file "${path}" "D"         "/dev/null";
-    extra_file "${path}" "--runtime" "/dev/null";
-    extra_file "${path}" "--verify"  "/dev/null";
-    extra_file path      "--unit"    "check"
-  )
+let extra_files : string -> u32 -> () / async, diverge, fail str, process :=
+  | path i -> match paired_mode i with
+    | some mode -> (
+      extra_file "${path}" mode "/dev/null";
+      extra_files path (i + 1)
+    )
+    | none -> (
+      extra_file "${path}" "--runtime" "/dev/null";
+      extra_file "${path}" "--verify"  "/dev/null";
+      extra_file path      "--unit"    "check"
+    )
 
 let extra_file : string -> str -> string -> () / async, fail str, process :=
   | path mode arg -> (
@@ -397,7 +403,7 @@ let batch : string -> string -> string -> () / async, fail str, process :=
 // E, L and D each require two binary parts. A missing file argument must
 // fail without writing even a request byte. An empty second file is
 // distinct from a missing argument and leaves the first part intact.
-let {pub} requests : option string -> () / async, fail str, process :=
+let {pub} requests : option string -> () / async, diverge, fail str, process :=
   | request -> match request with
     | none -> ()
     | some path -> (
@@ -408,10 +414,16 @@ let {pub} requests : option string -> () / async, fail str, process :=
           |> with_argument "C"
           |> with_input "a\u{0}b";
       expect_output checker "checker header" 0 "Ca\u{0}b";
-      parts "${path}" "E";
-      parts "${path}" "L";
-      parts "${path}" "D";
+      required_parts "${path}" 1;
       generator_parts path
+    )
+
+let required_parts : string -> u32 -> () / async, diverge, fail str, process :=
+  | path i -> match paired_mode i with
+    | none -> ()
+    | some mode -> (
+      parts "${path}" mode;
+      required_parts path (i + 1)
     )
 
 let parts : string -> str -> () / async, fail str, process :=

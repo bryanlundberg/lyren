@@ -234,6 +234,14 @@ bytes or starts assembling a source. The [group controls](probes/probes.lyr)
 supply an extra file after a valid operand. In particular, empty stdin
 matches `/dev/null`, so a verifier ignoring that extra file would succeed.
 
+The [request checks](probes/probes.lyr) visit `C`, `E`, `L` and `D` in
+that order. For each mode, compare the complete request with a real
+file, the prefix after a failed open, and the empty output after a
+surplus argument. The missing and empty file controls start at `E`,
+since `C` alone reads the checker input. Keep the explicit end after
+`D` so a gap fails the suite. Sharing each process call across modes
+leaves room for both consumers under the generator's output limit.
+
 Binary requests copy stdin before any file arguments. A single
 file for `C`, `E`, `L` or `D` fails quietly on a read error. A batch
 for `P` or `--copy` names the failed path on stderr, as does the runtime
