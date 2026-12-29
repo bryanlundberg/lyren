@@ -73,11 +73,12 @@ that leaves the local arena:
 - A call that builds such a tree in a scope of the provider that it is given, as
   `build a` for `build := | (p : provider) -> with alloc p (sample ())`, also behind
   `let _ := with (alloc p);`. The callee has one clause, that scope is its body, and
-  the body of the scope is a call that builds anew. So the tree keeps the arena of the
-  argument for `p`, as
-  [MEM.ALLOC.791 and 792](../.x/tests/ownership/allocation/providers.lyr) show. A
-  pattern of the clause named `alloc` or as the function called hides it. See
-  `built_by_input` in [storage.lyr](storage.lyr).
+  the body of the scope builds anew: a call that does, a constructor with a payload or
+  a match whose arms all are, as `body_builds` asks of a clause. So the tree keeps the
+  arena of the argument for `p`, as
+  [MEM.ALLOC.791, 792, 796 and 797](../.x/tests/ownership/allocation/builders.lyr) show.
+  A pattern of the clause named `alloc` or as the function or the constructor called
+  hides it. See `built_by_input` in [storage.lyr](storage.lyr).
 - A sequence gives the handler `alloc p` of such an arena, directly or through
   a local or the arms of a match. The handler keeps the arena whether or not a
   scope installs it, and [chapter 28](../.x/spec/28-computation.md#handler-values)
@@ -412,7 +413,7 @@ unsupported `region`, also in some correct programs:
   requests nothing.
 - A sequence or an arm gives a value that may keep the arena of one of its names,
   as `(let p := arena 1; build p)` does where `build` may serve the tree from another
-  provider ([MEM.ALLOC.794](../.x/tests/ownership/allocation/providers.lyr)), or where
+  provider ([MEM.ALLOC.794](../.x/tests/ownership/allocation/builders.lyr)), or where
   that call gives the value of a declaration and meets its type first, which notes no
   arena (MEM.ALLOC.795). So does a call under
   `let _ := with (alloc p);` whose callee may give something else in some clause, as

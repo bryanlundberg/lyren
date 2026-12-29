@@ -175,20 +175,23 @@ let clauses_build : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b e around clause left sum -> match true with
     | _ when clause = 0 -> true
     | _ when left = 0   -> false
-    | _ when opposite (node_kind b clause = 13)           -> false
-    | _ when opposite (body_builds b e around clause sum) -> false
-    | _ -> clauses_build b e around (next_sibling b clause) (left - 1) sum
+    | _ when opposite (node_kind b clause = 13) -> false
+    | _ -> (
+      let patterns := first_child b clause;
+      match body_builds b e around patterns (clause_body b clause) sum with
+        | false -> false
+        | true  -> clauses_build b e around (next_sibling b clause) (left - 1) sum
+    )
 
 // Whether the body of a clause calls a constructor of the sum with a payload, which a
 // slot of its own holds in a sum with handles, and no pattern of the clause or around
 // it hides the name of the constructor, nor a local of the caller, see
 // constructor_named in variants.lyr. Only the patterns name what the body sees.
-let body_builds : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e around clause sum -> (
-    let patterns := first_child b clause;
-    let node     := unwrapped b (clause_body b clause);
-    let head     := first_child b node;
-    let found    := match node_kind b node = tree_apply with
+let body_builds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e around patterns body sum -> (
+    let node  := unwrapped b body;
+    let head  := first_child b node;
+    let found := match node_kind b node = tree_apply with
       | true  -> constructor_named b e head
       | false -> 0;
     match true with
@@ -232,7 +235,7 @@ let nodes_without : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | rest -> nodes_without b (next_sibling b node) name depth rest
 
 // The arena of the provider that a call gives its callee for p, where the callee is a
-// checked function of the unit with one clause, a scope of alloc p around a call that
+// checked function of the unit with one clause, a scope of alloc p around a body that
 // builds anew, as | (p : provider) -> with alloc p (sample ()), also as the sequence
 // (let _ := with (alloc p); sample ()). The scope serves the outermost slot of the
 // result from the provider of the argument, by chapter 25, so the result keeps its
@@ -260,8 +263,10 @@ let built_by_input : bytes -> bytes -> u32 -> u32 -> u32 :=
   )
 
 // The arena of the argument for the input p that the handler alloc p of a scope names,
-// where the body of the scope is a call that builds anew. Neither alloc nor the
-// function that the body calls may be a pattern of the clause.
+// where the body of the scope builds anew: a call that does, or a constructor with a
+// payload or a match of them, as body_builds asks of the body of a clause, so
+// with alloc p (node (leaf n, leaf 2)) does too. Neither alloc nor the function or the
+// constructor that the body names may be a pattern of the clause.
 let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e patterns scope head ty -> (
     let handler := unwrapped b (first_child b scope);
@@ -278,12 +283,17 @@ let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let calls := match node_kind b body = tree_apply with
       | true  -> opposite (hides b patterns call)
       | false -> false;
+    let anew := match calls with
+      | true  -> builds_anew b e call ty
+      | false -> false;
+    let builds := match anew with
+      | true  -> true
+      | false -> body_builds b e 0 patterns body (resolve e ty);
     match true with
       | _ when opposite served        -> 0
       | _ when opposite named         -> 0
-      | _ when opposite calls         -> 0
+      | _ when opposite builds        -> 0
       | _ when hides b patterns alloc -> 0
-      | _ when opposite (builds_anew b e call ty) -> 0
       | _ -> (
         let callee   := load_word e region_callee;
         let argument := first_argument b head;
