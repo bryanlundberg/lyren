@@ -96,7 +96,8 @@ A signature-free function of one clause whose inputs are names or products of
 names takes any type where its body leaves the type open, and
 [chapter 10](../.x/spec/10-elaboration.md#which-names-can-be-omitted) infers the type
 from the body: `let same := | x -> x` is `a -> a`, `let swap := | x y -> (y, x)` is
-`a -> b -> (b, a)` and `let apply := | f x -> f x` is `(a -> b) -> a -> b`. So each
+`a -> b -> (b, a)` and `let apply := | f x -> f x` is
+`(a -> b / e) -> a -> b / e`. So each
 unknown of the type becomes a type parameter in [letters.lyr](letters.lyr), as a letter
 of `| (x : a) : a -> x` does, and each use instantiates them:
 `(same true, same (u32 3))` is `(true, 3)`. A parameter has the name of the input that it
@@ -134,8 +135,13 @@ allow its effects, see
 [INF.NAME.080–081 and 229–232](../.x/tests/inference/names/functions.lyr).
 A [local](local_types.lyr) that generalizes its inputs also generalizes this
 row. Its parameters cannot escape into the surroundings, see
-[INF.NAME.233–236](../.x/tests/inference/names/locals.lyr). Other inferred
-callbacks still need a written row to admit effects.
+[INF.NAME.233–236](../.x/tests/inference/names/locals.lyr).
+Repeated calls of the same input, as in `twice := | f x -> f (f x)`, share
+one row in `(a -> a / e) -> a -> a / e`. Each call still counts, so a callback
+that can run only once is rejected. See
+[INF.NAME.082 and 237–238](../.x/tests/inference/names/functions.lyr) and
+[INF.NAME.239–240](../.x/tests/inference/names/locals.lyr).
+Other inferred callbacks still need a written row to admit effects.
 
 A local function takes
 parameters of its own the same way, see [local_types.lyr](local_types.lyr), and each use
