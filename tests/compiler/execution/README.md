@@ -96,6 +96,15 @@ pending, and a program without a row fails the replay.
   the quotes of a text, and main's `value`. An empty field means the line
   has none. Log texts in these programs hold no space.
 
+The [full Lyren report reader](report/report.lyr) consumes each event
+field in order. It stops reading labels at `value` or `failed`. The rest
+of a value is data. For a failure, the last `@` and decimal offset follow
+the payload. The reader removes the two outer quotes of a text failure.
+Counts and failure offsets use the observer's decimal u32 spelling.
+Logs have no surrounding quotes. A space in a log can make it ambiguous
+where the result starts. The replay includes a refusal control with
+`logs a failed b value c value 1` outside the single-word convention.
+
 ## Rows
 
 Three rows have a program here. In `execution_shift` a checked operation
@@ -131,6 +140,10 @@ Each case changes one thing next to a row or another case.
 | [valid_input](cases/valid_input.lyr) | execution_shift | An input inside the contract gives the value, and the failing arm never runs. |
 | [sequence_stop](cases/sequence_stop.lyr) | execution_shift | The log before a failure stays, and the log after it never runs. |
 | [sequence_complete](cases/sequence_complete.lyr) | sequence_stop | Without the failure both logs run in order. |
+| [log_slot](cases/log_slot.lyr) | sequence_complete | A log named `failed` and a returned text containing `failed` leave the run completed. |
+| [failure_words](cases/failure_words.lyr) | sequence_stop | The failure contains `value`, `logs` and `@12`. Only the final offset belongs to the observer. |
+| [empty_log](cases/empty_log.lyr) | sequence_complete | The entry for a log of empty text still precedes the return value. |
+| [escaped_log](cases/escaped_log.lyr) | empty_log | The listing pins the escaped quote and backslash in the log. |
 | [argument_failure](cases/argument_failure.lyr) | sequence_stop | The callee whose argument fails never starts. The failing frame drops its handle first, then main drops the argument it gave. |
 | [argument_order](cases/argument_order.lyr) | argument_failure | Both arguments run, left to right, before the call. |
 | [arm_failure](cases/arm_failure.lyr) | execution_shift | A committed arm fails, and the arm's owner drops the payload in its frame. |

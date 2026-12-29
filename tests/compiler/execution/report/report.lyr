@@ -1,0 +1,136 @@
+// Request L prints four fields in order, omitting logs when none were
+// emitted. A value or failure can contain spaces and field names. Only
+// recognize labels up to the start of that payload.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+let {pub} report_end := (
+  | returned_value    u32
+  | delivered_failure (u32, u32)
+  | missing_result
+)
+
+// A field that is absent starts at stop. The log texts in suite 47
+// contain no spaces, so each field before the ending takes one word.
+let {pub} read_report :
+  bytes -> u32 -> u32 -> (bytes, bytes, bytes, bytes, bytes, bytes) ->
+    (u32, u32, u32, u32, report_end) / diverge :=
+  | line start stop (entries, body, drops, logs, value, failure) -> (
+    let count := field_start line start stop entries;
+    let head  := after_word line count stop;
+    let arm   := field_start line head stop body;
+    let drop  := field_start line (after_word line arm stop) stop drops;
+    let next  := after_word line drop stop;
+    let log   := after_label line next stop logs;
+    let tail  := match log with
+      | _ when log = stop -> next
+      | _                 -> after_word line log stop;
+    let valid := match head with
+      | 0 -> false
+      | _ -> decimal_span line count (head - 1);
+    let result := match valid with
+      | true  -> read_ending line tail stop value failure
+      | false -> missing_result;
+    (count, arm, drop, log, result)
+  )
+
+let {pub} read_ending : bytes -> u32 -> u32 -> bytes -> bytes -> report_end / diverge :=
+  | line start stop value failure -> (
+    let result := field_start line start stop value;
+    match result with
+      | _ when result < stop -> returned_value result
+      | _ -> failure_text line (field_start line start stop failure) stop
+  )
+
+// The log word may be empty for one log of the empty text. Every
+// other field requires a nonempty word after the label.
+let field_start : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | line i stop name -> (
+    let start := after_label line i stop name;
+    match start with
+      | _ when start < stop ∧ start < slice.len line -> (
+        match line[start] with
+          | 32 -> stop
+          | _  -> start
+      )
+      | _                                            -> stop
+  )
+
+// Each label includes its trailing space.
+let after_label : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | line i stop name
+    when i < stop
+      ∧ stop ≤ slice.len line
+      ∧ slice.len name < stop - i
+      ∧ field_label line i name 0 -> i + slice.len name
+  | _ _ stop _ -> stop
+
+let field_label : bytes -> u32 -> bytes -> u32 -> bool :=
+  | _ _ name j when j = slice.len name -> true
+  | line i name j when i < slice.len line ∧ j < slice.len name -> (
+    match line[i] with
+      | c when c = name[j] -> field_label line (i + 1) name (j + 1)
+      | _                  -> false
+  )
+  | _ _ _ _ -> false
+
+let after_word : bytes -> u32 -> u32 -> u32 / diverge :=
+  | line i stop when i < stop ∧ stop ≤ slice.len line -> (
+    match line[i] with
+      | 32 -> i + 1
+      | _  -> after_word line (i + 1) stop
+  )
+  | _ _ stop -> stop
+
+// Only a final @ followed by decimal digits gives the failure offset.
+// A text can contain other @ signs. Strip both quotes or neither.
+let failure_text : bytes -> u32 -> u32 -> report_end / diverge :=
+  | line start stop when start < stop ∧ stop ≤ slice.len line -> (
+    let end   := offset_mark line start stop;
+    let valid := decimal_span line (end + 1) stop;
+    match end with
+      | _ when start < end ∧ valid -> (
+        match line[start] with
+          | 34 when start + 1 < end ∧ end ≤ slice.len line ∧ (line[end - 1] = 34) ->
+            delivered_failure (start + 1, end - 1)
+          | 34 -> missing_result
+          | _  -> delivered_failure (start, end)
+      )
+      | _                          -> missing_result
+  )
+  | _ _ _ -> missing_result
+
+let offset_mark : bytes -> u32 -> u32 -> u32 / diverge :=
+  | line start i when start < i ∧ i ≤ slice.len line -> (
+    match line[i - 1] with
+      | 64 -> i - 1
+      | c when 48 ≤ c ∧ c ≤ 57 -> offset_mark line start (i - 1)
+      | _                      -> start
+  )
+  | _ start _ -> start
+
+// Both the entry count and the offset come from print_decimal. The last
+// digit at the largest possible prefix is at most five.
+let decimal_span : bytes -> u32 -> u32 -> bool / diverge :=
+  | line i end when i < end ∧ end ≤ slice.len line -> (
+    match line[i] with
+      | 48 when i + 1 < end -> false
+      | _                   -> count_digits line i end 0
+  )
+  | _ _ _ -> false
+
+let count_digits : bytes -> u32 -> u32 -> u32 -> bool / diverge :=
+  | line i end n when i < end ∧ end ≤ slice.len line -> (
+    match u32 line[i] with
+      | c when c < 48 ∨ 57 < c -> false
+      | c when n < 429496729 ∨ ((n = 429496729) ∧ c ≤ 53) ->
+        count_digits line (i + 1) end (n * 10 + (c - 48))
+      | _                                                 -> false
+  )
+  | _ i end _ when i = end -> true
+  | _ _ _ _                -> false

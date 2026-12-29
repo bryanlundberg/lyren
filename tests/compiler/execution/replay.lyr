@@ -19,6 +19,7 @@ let execution_rows : u32 -> bytes :=
 let execution_cases : u32 -> bytes :=
   | _ -> (
     let checks   := "valid_input sequence_stop sequence_complete ";
+    let reports  := "log_slot failure_words empty_log escaped_log ";
     let calls    := "argument_failure argument_order arm_failure unselected_failure ";
     let owners   := "typed_failure record_failure log_argument cell_write ";
     let captures := "capture capture_binder capture_escape capture_caller ";
@@ -31,8 +32,9 @@ let execution_cases : u32 -> bytes :=
     let typed    := "add_input add_capture add_alias add_alias_octet add_wide_capture ";
     let owning_partials := "partial_owned_twice partial_unapplied add_wide_constant ";
     let declared        := "add_result add_signature add_wide add_wide_chain ";
-    let failures        := append_bytes checks (append_bytes calls owners);
-    let kept            := append_bytes owned  (append_bytes lent  loans);
+    let sequences       := append_bytes checks reports;
+    let failures        := append_bytes sequences (append_bytes calls owners);
+    let kept            := append_bytes owned     (append_bytes lent  loans);
     let lends           := append_bytes kept (lending_cases 0);
     let later           := append_bytes owning_partials declared;
     let adding          := append_bytes awaited (append_bytes typed later);
@@ -269,7 +271,8 @@ let comparator_files : bytes -> bytes -> bytes -> bytes -> bytes :=
     let check := "tests/compiler/execution/check.lyr";
     let _     := join buffer tests shared rows check;
     let full  := append_bytes dir "execution-compare-full.lyr";
-    let _     := join buffer full parser "" tests;
+    let model := "tests/compiler/execution/report/report.lyr";
+    let _     := join buffer full parser model tests;
     full
   )
 
@@ -443,6 +446,30 @@ let refuse_broken_run : bytes -> bytes -> u32 :=
     observe dir compare input 1 "r0 replay FAIL rows: expected a string\n"
   )
 
+// A label in the result cannot turn a value into a failure. Neither
+// outcome can be inferred from the event fields alone.
+let refuse_wrong_end : bytes -> bytes -> u32 :=
+  | dir compare -> (
+    let fixture    := "// row x: result\n";
+    let key        := "{\"id\":\"x\",\"status\":\"accepted\",\"run\":";
+    let failed_row := append_bytes key (append_bytes "\"failed\"}\n"    fixture);
+    let completed  := append_bytes key (append_bytes "\"completed\"}\n" fixture);
+    let start      := "x accepted entries 0 body - drops - ";
+    let said       := append_bytes start "value \"a failed task\"\n";
+    let broken     := append_bytes start "failed \"lost\"@\n";
+    let wide       := append_bytes start "failed \"lost\"@4294967296\n";
+    let count      := "x accepted entries x body - drops - value 9\n";
+    let spaced     := append_bytes start "logs a failed b value c value 1\n";
+    let error      := "x replay FAIL run: differs from the expected run\n";
+    let _          := observe dir compare (append_bytes said   failed_row) 1 error;
+    let _          := observe dir compare (append_bytes broken failed_row) 1 error;
+    let _          := observe dir compare (append_bytes wide   failed_row) 1 error;
+    let _          := observe dir compare (append_bytes count  completed)  1 error;
+    let _          := observe dir compare (append_bytes spaced failed_row) 1 error;
+    let _          := observe dir compare (append_bytes spaced completed)  1 error;
+    observe dir compare (append_bytes "x accepted entries\n" completed) 1 error
+  )
+
 // Only the eight-byte text header follows the values in this run.
 // Cutting nine bytes from the end reaches the last value. Cutting
 // another KiB reaches the previous read of the same region.
@@ -484,6 +511,7 @@ let main : u32 -> u32 :=
     let rows       := append_bytes dir "execution-rows.out";
     let compare    := append_bytes dir "execution-compare";
     let _          := refuse_broken_run dir compare;
+    let _          := refuse_wrong_end  dir compare;
     let _          := compare_or_report dir compare input rows;
     let _          := identical "tests/compiler/execution/rows.txt" rows;
     let source     := "tests/compiler/execution/obligations.lyr";

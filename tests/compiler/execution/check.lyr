@@ -80,13 +80,6 @@ let space_or_end :=
       | _  -> space_or_end input (i + 1) stop
     | _               -> stop
 
-// The offset of the last @ in [floor, i), or floor.
-let last_at :=
-  | (input : bytes) (i floor : u32) : u32 -> match i with
-    | _ when i = floor               -> floor
-    | _ when get (input, i - 1) = 64 -> i - 1
-    | _                              -> last_at input (i - 1) floor
-
 // The run that a case names or the evaluator reported, or zero. A run that
 // ended at build time has the word comptime first.
 let named_run :=
@@ -136,88 +129,79 @@ let expected_run :=
     | _ when same_text input start stop "reject" -> rejection
     | _                                          -> unnamed
 
-// A run that ended with failed delivered a failure to main's caller.
-let observed_end :=
-  | (input : bytes) (i stop : u32) : u32 -> (
-    let found := find_text input " failed " i stop;
-    match found with
-      | _ when found = stop -> completed_run
-      | _                   -> failed_run
-  )
-
-// The run the evaluator reported from start on: its observation starts with
-// entries, or with the outcome of a run that did not complete.
-let observed_run :=
-  | (input : bytes) (start stop : u32) : u32 -> (
-    let word := space_or_end input start stop;
+// Read an evaluator line once. Build-time endings have no event fields.
+// Outcomes such as invalid and limit carry only a detail and offset.
+let observed_run :
+  bytes -> u32 -> u32 -> (u32, (u32, u32, u32, u32), report_end) :=
+  | input start stop -> (
+    let word  := space_or_end input start stop;
+    let empty := (stop, stop, stop, stop);
     match start with
-      | _ when same_text input start word "entries"  -> observed_end input start stop
-      | _ when same_text input start word "comptime" ->
-        named_run input start (space_or_end input (word + 1) stop)
-      | _                                            -> named_run input start word
+      | _ when same_text input start word "entries"  -> (
+        let labels := ("entries ", "body ", "drops ", "logs ", "value ", "failed ");
+        let (count, arm, drops, logs, result) := read_report input start stop labels;
+        (result_kind result, (count, arm, drops, logs), result)
+      )
+      | _ when same_text input start word "comptime" -> (
+        let next   := word + 1;
+        let end    := space_or_end input next stop;
+        let result := read_ending input next stop "value " "failed ";
+        let kind   := match result with
+          | missing_result -> outcome_kind input next end
+          | _              -> result_kind result;
+        match kind with
+          | 0 -> (0, empty, missing_result)
+          | _ -> (at_build + kind, empty, result)
+      )
+      | _ -> (outcome_kind input start word, empty, missing_result)
   )
 
-// The run that follows accepted.
-let reported_run :=
-  | (input : bytes) (said stop : u32) : u32 ->
-    observed_run input (after_text input " " said stop) stop
+let result_kind : report_end -> u32 :=
+  | returned_value _    -> completed_run
+  | delivered_failure _ -> failed_run
+  | missing_result      -> 0
 
-// A run reports a field as " word " and its text up to the next space,
-// and main's value up to the line's end. A line without the field gives
-// an empty span.
-let observed_field :=
-  | (input word : bytes) (i stop : u32) : (u32, u32) -> (
-    let start := after_text input word i stop;
-    match start with
-      | _ when same_text word 0 (size word) " value " -> (start, stop)
-      | _ -> (start, space_or_end input start stop)
+let outcome_kind : bytes -> u32 -> u32 -> u32 :=
+  | input start end -> (
+    let kind := ending_of input start end;
+    match kind with
+      | _ when kind = completed_run -> 0
+      | _ when kind = failed_run    -> 0
+      | _                           -> kind
   )
 
-// The failure a run delivered, before the offset of its fail, without
-// the quotes of a text.
-let observed_failure :=
-  | (input : bytes) (i stop : u32) : (u32, u32) -> (
-    let start  := after_text input " failed " i stop;
-    let finish := last_at input stop start;
-    match start with
-      | _ when starts_quoted input start finish -> (start + 1, finish - 1)
-      | _                                       -> (start, finish)
-  )
-
-// Quotes take two bytes.
-let starts_quoted :=
-  | (input : bytes) (start finish : u32) : bool -> match finish - start with
-    | 0 -> false
-    | 1 -> false
-    | _ -> get (input, start) = 34
-
-// A field the case leaves out matches any run.
-let differs :=
-  | (input word key : bytes) (row stop said finish : u32) : bool -> (
-    let (wanted, wanted_end) := text_field input key row stop;
-    let (seen, seen_end) := observed_field input word said finish;
+// A field the case leaves out matches any run. An empty field requires
+// the corresponding span to be empty.
+let differs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | input key row stop first last -> (
+    let (wanted, end) := text_field input key row stop;
     match wanted with
       | _ when wanted = stop -> false
-      | _ -> opposite (same_spans input wanted wanted_end seen seen_end)
+      | _                    -> opposite (same_spans input wanted end first last)
   )
 
-let failure_differs :=
-  | (input : bytes) (row stop said finish : u32) : bool -> (
-    let (wanted, wanted_end) := text_field input "\"failure\"" row stop;
-    let (seen, seen_end) := observed_failure input said finish;
-    match wanted with
-      | _ when wanted = stop -> false
-      | _ -> opposite (same_spans input wanted wanted_end seen seen_end)
-  )
+let event_differs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | input key row stop start end ->
+    differs input key row stop start (space_or_end input start end)
 
-let case_differs :=
-  | (input : bytes) (row stop said finish : u32) : bool -> match row with
-    | _ when differs input " entries " "\"entries\"" row stop said finish -> true
-    | _ when differs input " body " "\"body\"" row stop said finish       -> true
-    | _ when differs input " drops " "\"drops\"" row stop said finish     -> true
-    | _ when differs input " logs " "\"logs\"" row stop said finish       -> true
-    | _ when differs input " value " "\"value\"" row stop said finish     -> true
-    | _ -> failure_differs input row stop said finish
+let case_differs :
+  bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> report_end -> bool :=
+  | input row stop finish fields result -> (
+    let (count, arm, drops, logs) := fields;
+    let value := match result with
+      | returned_value start -> start
+      | _                    -> finish;
+    let (start, end) := match result with
+      | delivered_failure pair -> pair
+      | _                      -> (finish, finish);
+    match row with
+      | _ when event_differs input "\"entries\"" row stop count finish -> true
+      | _ when event_differs input "\"body\"" row stop arm finish      -> true
+      | _ when event_differs input "\"drops\"" row stop drops finish   -> true
+      | _ when event_differs input "\"logs\"" row stop logs finish     -> true
+      | _ when differs input "\"value\"" row stop value finish         -> true
+      | _ -> differs input "\"failure\"" row stop start end
+  )
 
 // A scenario row expects a run of a program that the checker accepted,
 // or a rejection, which an unsupported or limited verdict never passes
@@ -226,6 +210,7 @@ let compare_scenario :=
   | (input : bytes) (row stop said finish : u32) : u32 -> (
     let (expected, expected_end) := text_field input "\"expect\"" row stop;
     let verb := space_or_end input said finish;
+    let (kind, _, _) := observed_run input (after_text input " " said finish) finish;
     match expected_run input expected expected_end with
       | unnamed   -> fail_replay "row" "names no run"
       | rejection -> match verb with
@@ -234,7 +219,7 @@ let compare_scenario :=
       | run_ends wanted -> match verb with
         | _ when opposite (same_text input said verb "accepted") ->
           fail_replay "verdict" "is not accepted"
-        | _ when wanted = reported_run input said finish -> 0
+        | _ when wanted = kind -> 0
         | _ -> fail_replay "run" "differs from the category of the row"
   )
 
@@ -243,12 +228,14 @@ let compare_scenario :=
 let compare_witness :=
   | (input : bytes) (row stop said finish wanted : u32) : u32 -> (
     let start := after_text input "; " said finish;
+    let (kind, fields, result) := observed_run input start finish;
     match wanted with
-      | _ when opposite (wanted = observed_run input start finish) ->
+      | 0 when start < finish -> fail_replay "witness" "unexpected run"
+      | _ when opposite (wanted = kind) ->
         fail_replay "witness" "differs from the run of the case"
-      | _ when case_differs input row stop said finish ->
+      | _ when case_differs input row stop finish fields result ->
         fail_replay "witness" "differs from a field of the case"
-      | _                                              -> 0
+      | _                                                       -> 0
   )
 
 // A case states its status and its run, if one follows.
@@ -258,17 +245,19 @@ let compare_case :=
     let (named, named_end) := text_field input "\"run\"" row stop;
     let verb   := space_or_end input said finish;
     let wanted := named_run input named named_end;
+    let start  := after_text input " " said finish;
+    let (kind, fields, result) := observed_run input start finish;
     match wanted with
       | _ when opposite (same_spans input said verb status status_end) ->
         fail_replay "verdict" "differs from the status"
       | _ when opposite (same_text input said verb "accepted") ->
         compare_witness input row stop said finish wanted
       | 0 -> fail_replay "case" "names no run"
-      | _ when opposite (wanted = reported_run input said finish) ->
+      | _ when opposite (wanted = kind) ->
         fail_replay "run" "differs from the expected run"
-      | _ when case_differs input row stop said finish ->
+      | _ when case_differs input row stop finish fields result ->
         fail_replay "run" "differs from a field of the case"
-      | _                                              -> 0
+      | _                                                       -> 0
   )
 
 // Only a case has a status. A scenario row needs no run, but one that is no
