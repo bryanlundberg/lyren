@@ -40,18 +40,15 @@ let written_ref : bytes -> u32 -> bool :=
 
 let generate_sharer_base := 24580
 
-let sharer_place : u32 -> u32 :=
-  | row -> generate_sharer_base + 4 + row
-
 let is_sharer : bytes -> u32 -> bool :=
   | g row -> match row with
     | 0 -> false
-    | _ -> get (g, sharer_place row) = 2
+    | _ -> get (g, generate_sharer_base + 4 + row) = 2
 
 let sharer_maybe : bytes -> u32 -> bool :=
   | g row -> match row with
     | 0 -> false
-    | _ -> get (g, sharer_place row) = 1
+    | _ -> get (g, generate_sharer_base + 4 + row) = 1
 
 let refers_input : bytes -> bytes -> u32 -> bool :=
   | g b at -> match names_addresses g b with
@@ -71,50 +68,34 @@ let shared_place : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
         match true with
           | _ when generic_part g b inner = 0       -> refers_input g b at
           | _ when opposite (free_letter g b inner) -> false
-          | _ -> shared_letter g b (environment g) inner
+          | _ -> shared_letter g b (environment g) inner 0
       )
 
 // Whether a type parameter `name` is marked as carrying a shared scalar place
 // in `row` (stored under key `node + 3` so `% 4 = 3`, disjoint from normal keys).
-let shared_letter : bytes -> bytes -> u32 -> u32 -> bool :=
-  | g b row name -> match true with
+let shared_letter : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b row name i -> match true with
     | _ when row = 0                -> false
     | _ when row = environment_open -> false
     | _ -> (
       let record := row_record row;
-      let parent := match clause_key g b record with
-        | 0 -> 0
-        | _ -> load_word g (shape_of (load_word g (record + 4)) + 4);
+      let key    := match i = generate_row_limit with
+        | true  -> 0
+        | false -> load_word g (record + i * 8);
       match true with
-        | _ when has_shared_letter g b record name 0 -> true
-        | _ when parent = 0 -> false
-        | _                 -> shared_letter g b parent name
+        | _ when key = 0     -> (
+          let parent := match clause_key g b record with
+            | 0 -> 0
+            | _ -> load_word g (shape_of (load_word g (record + 4)) + 4);
+          match parent with
+            | 0 -> false
+            | _ -> shared_letter g b parent name 0
+        )
+        | _ when key % 4 = 3 -> match one_word g b (key - 3) name with
+          | true  -> true
+          | false -> shared_letter g b row name (i + 1)
+        | _                  -> shared_letter g b row name (i + 1)
     )
-
-let has_shared_letter : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | g b record name i -> (
-    let key := match i = generate_row_limit with
-      | true  -> 0
-      | false -> load_word g (record + i * 8);
-    match true with
-      | _ when key = 0     -> false
-      | _ when key % 4 = 3 -> match one_word g b (key - 3) name with
-        | true  -> true
-        | false -> has_shared_letter g b record name (i + 1)
-      | _                  -> has_shared_letter g b record name (i + 1)
-  )
-
-// Bind a generic `ref a` input against a live scalar storage place: `a` itself
-// binds to the pointee type, and `written + 3` records that `ref a` carries a
-// place in this instance (keeping non-sharer callers on a separate by-value row).
-let bind_shared_letter : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | g b row written ty at -> match pointed (owned_in ty) with
-    | false -> false
-    | true  -> match bind_letter g b row written (owned_in ty) at with
-      | false -> false
-      | true  -> match shared_letter g b row written with
-        | true  -> true
-        | false -> fill_row g (row_record row) (unwrapped b written + 3) 1 at 0
 
 // 0 = not `ref`, 1 = concrete/non-sharer `ref`, 2 = generic `ref a` of a sharer.
 let ref_mode : bytes -> bytes -> u32 -> u32 :=
@@ -154,24 +135,13 @@ let find_sharers : bytes -> bytes -> u32 :=
 let mark_sharer : bytes -> u32 -> u32 -> u32 :=
   | g row state -> match true with
     | _ when row = 0 -> 0
-    | _ when opposite (get (g, sharer_place row) < state) -> 0
+    | _ when opposite (get (g, generate_sharer_base + 4 + row) < state) -> 0
     | _ -> (
-      let _ := put (g, sharer_place row, state);
+      let _ := put (g, generate_sharer_base + 4 + row, state);
       match state with
         | 2 -> store_word g generate_sharer_base (load_word g generate_sharer_base + 1)
         | _ -> 0
     )
-
-let is_from_ref_call : bytes -> u32 -> bool :=
-  | b node -> (
-    let head := child_of b node;
-    match true with
-      | _ when not_kind b node tree_apply  -> false
-      | _ when not_kind b head tree_select -> false
-      | _ -> match pointer_call_of b (first_child b head) with
-        | points_shared -> true
-        | _             -> false
-  )
 
 let scan_sharers : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b node seen -> match true with
@@ -183,8 +153,15 @@ let scan_sharers : bytes -> bytes -> u32 -> u32 -> u32 :=
       scan_sharers g b (node + 20) 0
     )
     | _ -> (
+      let head     := child_of b node;
+      let from_ref := match true with
+        | _ when opposite (node_kind b node = tree_apply)  -> false
+        | _ when opposite (node_kind b head = tree_select) -> false
+        | _ -> match pointer_call_of b (first_child b head) with
+          | points_shared -> true
+          | _             -> false;
       let hit := match true with
-        | _ when is_from_ref_call b node        -> 2
+        | _ when from_ref -> 2
         | _ when prelude_code b node = word_ref -> 1
         | _                                     -> 0;
       let next := match true with
@@ -220,54 +197,54 @@ let spread_sharer_nodes : bytes -> bytes -> u32 -> u32 -> u32 :=
       let decl := match load_word b 52 < node with
         | true  -> nodes_at b (node_start b node)
         | false -> declaration;
-      let _ := match kind with
-        | 7 -> spread_sharer_call g b node (row_of_declaration g b decl)
-        | 1 -> spread_sharer_name g b node (row_of_declaration g b decl)
+      let owner  := row_of_declaration g b decl;
+      let callee := match kind with
+        | 7 -> called_row g b (first_child b node)
         | _ -> 0;
+      let _ := match true with
+        | _ when callee = 0 -> 0
+        | _ when opposite (is_sharer g owner)     -> 0
+        | _ when opposite (sharer_maybe g callee) -> 0
+        | _ when decl_gives_ref g b callee        -> mark_sharer g callee 2
+        | _                                       -> 0;
+      let _ := match true with
+        | _ when callee = 0 -> 0
+        | _ when opposite (is_sharer g callee) -> 0
+        | _ when decl_takes_ref g b callee     -> mark_sharer g owner 2
+        | _                                    -> 0;
+      let row := match kind with
+        | 1 -> find_declared g b node
+        | _ -> 0;
+      let value := match true with
+        | _ when row = 0 -> false
+        | _ when declared_name g (row - 1) = node -> false
+        | _ when opposite (heads_call b node)     -> true
+        | _                                       -> missing_from g b row node;
+      let taker := match value with
+        | true  -> taker_of g b node (node + 20)
+        | false -> 0;
+      let _ := match true with
+        | _ when opposite value             -> 0
+        | _ when opposite (is_sharer g row) -> 0
+        | _ -> (
+          let _ := match sharer_maybe g taker with
+            | true  -> mark_sharer g taker 2
+            | false -> 0;
+          match sharer_maybe g owner with
+            | true  -> mark_sharer g owner 2
+            | false -> 0
+        );
+      let _ := match true with
+        | _ when opposite value                -> 0
+        | _ when is_sharer g row               -> 0
+        | _ when opposite (sharer_maybe g row) -> 0
+        | _ when is_sharer g taker             -> mark_sharer g row 2
+        | _ when opposite (is_sharer g owner)  -> 0
+        | _ when decl_takes_ref g b owner      -> mark_sharer g row 2
+        | _ when decl_gives_ref g b owner      -> mark_sharer g row 2
+        | _                                    -> 0;
       spread_sharer_nodes g b (node - 20) declaration
     )
-
-let spread_sharer_call : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b node caller -> (
-    let callee := called_row g b (first_child b node);
-    let _      := match true with
-      | _ when opposite (is_sharer g caller)    -> 0
-      | _ when opposite (sharer_maybe g callee) -> 0
-      | _ when decl_gives_ref g b callee        -> mark_sharer g callee 2
-      | _                                       -> 0;
-    match true with
-      | _ when opposite (is_sharer g callee) -> 0
-      | _ when decl_takes_ref g b callee     -> mark_sharer g caller 2
-      | _                                    -> 0
-  )
-
-let spread_sharer_name : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b node enclosing -> (
-    let row   := find_declared g b node;
-    let value := match true with
-      | _ when row = 0 -> false
-      | _ when declared_name g (row - 1) = node -> false
-      | _ when opposite (heads_call b node)     -> true
-      | _                                       -> missing_from g b row node;
-    match value with
-      | false -> 0
-      | true  -> (
-        let taker := taker_of g b node (node + 20);
-        match true with
-          | _ when is_sharer g row -> (
-            let _ := match sharer_maybe g taker with
-              | true  -> mark_sharer g taker 2
-              | false -> 0;
-            match sharer_maybe g enclosing with
-              | true  -> mark_sharer g enclosing 2
-              | false -> 0
-          )
-          | _ when opposite (sharer_maybe g row) -> 0
-          | _ when is_sharer g enclosing         -> mark_sharer g row 2
-          | _ when is_sharer g taker             -> mark_sharer g row 2
-          | _                                    -> 0
-      )
-  )
 
 let decl_gives_ref : bytes -> bytes -> u32 -> bool :=
   | g b row -> (
