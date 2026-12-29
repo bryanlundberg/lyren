@@ -91,8 +91,11 @@ serial 1 for an empty listing. For a nonempty listing the [planner](version.lyr)
 supplies the prefix and a zeroed table. The loop stays there because the
 [module writer](../../lyren/modules/border.lyr) rejects a writable buffer
 alongside another buffer at the S0 boundary.
-The reader checks the prefix, calls the shared decimal reader and
-rejects repeated serials even if a probe wraps around the table.
+The reader checks the prefix and calls the shared decimal reader.
+`record_serial` checks for a duplicate before finishing the last row.
+Only a fresh serial with another row pending tells the planner to continue.
+Check the two-slot table and invalid cursor cases with
+`lyr exec --dialect full .x/nightly/core/check_refs.lyr`.
 The [offline tests](spec.lyr) cover collisions, both orders of a retry,
 the largest possible serial and failures after a match.
 
