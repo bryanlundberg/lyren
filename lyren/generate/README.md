@@ -635,10 +635,10 @@ several clauses without a pattern but for those of one input `(p : t)` or one tu
 lack, a field whose type only its initializer tells but for one whose value names a
 field before it, as `b` in `(a : u8 := 1, b := a)`,
 what [tasks and joins](lowering.md) lack, a constructor or a prelude word as a
-function, a parameter of a sum or a record that only a later use or a generic call
-tells, a type parameter that stands for a loan that the list of type parameters above
-leaves out, as `ref (array t n)`, `cell a` by value before an argument gives `a` its
-type, `decide`, an equality of anything but integers and bools or as a
+function, a parameter of a sum or a record that only a later use or a generic call of
+a numeral tells, a type parameter that stands for a loan that the list of type
+parameters above leaves out, as `ref (array t n)`, `cell a` by value before an argument
+gives `a` its type, `decide`, an equality of anything but integers and bools or as a
 value, `==` and `!=`, since [chapter
 10](../.x/spec/10-elaboration.md#binding-update-and-equality) gives this dialect no
 default `==`, a chain such as `a < b < c`, an order on anything but numbers and the

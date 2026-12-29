@@ -216,3 +216,77 @@ let marked_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> row
       | false -> environment_open
   )
+
+// The result of a full call of a generic function whose arguments show their types
+// before they run, as same (u32 2) shows u32 in node (leaf, (same (u32 2), 3), leaf) of
+// TYP.MATCH.312, so the leaf knows the v of tree v. The row of the call first takes
+// what the checker found for this use, as behind_given gives it, then the types that
+// the arguments show, and the instance that it asks for is typed as call_defined types
+// it once the arguments ran. They run later at those types, so the call finds the same
+// instance. An argument that shows no type, or a function or an array, leaves the call
+// to tell its type only as it runs, and the row goes back unused.
+let template_domain : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b code node -> (
+    let head     := first_child b node;
+    let argument := next_sibling b head;
+    let at       := node_start b node;
+    let row      := take_row g at;
+    let _        := match row with
+      | 0 -> 0
+      | _ -> behind_given g b row head argument;
+    let full := match true with
+      | _ when row = 0             -> false
+      | _ when generation_failed g -> false
+      | _ -> shows_inputs g b row (first_input g b code) argument;
+    let ready := match full with
+      | true  -> opposite (generation_failed g)
+      | false -> false;
+    match ready with
+      | true  -> function_type g b (close_row g b code row at) at
+      | false -> (
+        let _ := drop_row g row;
+        0
+      )
+  )
+
+// Give the row the type that each argument shows for its input, or false at the first
+// one that shows none that the input may take before the argument runs.
+let shows_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b row pattern argument -> match true with
+    | _ when pattern = 0  -> argument = 0
+    | _ when argument = 0 -> false
+    | _ -> match shows_input g b row pattern (unwrapped b argument) with
+      | false -> false
+      | true  -> shows_inputs g b row (next_sibling b pattern) (next_sibling b argument)
+
+// Only a type that is no guess counts, as sure_type finds it, so same 5 shows nothing:
+// the type of a numeral is a guess that the place of the call may contradict. A call
+// shows one only where it is sure, its own arguments too. An open input takes the type
+// as take_type gives it the type of its argument, unless the checker told it already.
+// A written type that names a parameter reads it as the argument's type does, and any
+// other written type has nothing to tell.
+let shows_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b row pattern value -> (
+    let ty   := evident_type g b value;
+    let sure := match node_kind b value = tree_apply with
+      | true  -> 0 < ty
+      | false -> sure_type g b value;
+    let written := input_written b pattern;
+    let at      := node_start b value;
+    match true with
+      | _ when ty = 0               -> false
+      | _ when opposite sure        -> false
+      | _ when function_or_arrow ty -> false
+      | _ when is_array ty          -> false
+      | _ when opposite (stands_for_letter ty) -> false
+      | _ when open_input b pattern -> match kept_type g b row (pattern + 2) with
+        | 0 -> (
+          let _ := guess_type g ty;
+          fill_row g (row_record row) (pattern + 2) ty at 0
+        )
+        | _ -> true
+      | _ when written = 0                 -> false
+      | _ when 0 < input_arrow g b written -> false
+      | _ when opposite (names_parameter g b written) -> true
+      | _ -> match_type g b row written 0 ty (known_type g b row written) at
+  )
