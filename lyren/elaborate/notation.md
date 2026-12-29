@@ -122,8 +122,12 @@ and other imports from `env.kit` leave the sign unknown.
   the sign has the group of `+`.
 
 [fixity_modules.lyr](../syntax/fixity_modules.lyr) finds the rows of a module by the path
-in its header, and behind it `⊗` is a plain name that the [linker](modules.md#linking)
-reads like any other.
+in its header. Each header gives its path to the rows behind the last header,
+walking back to the first row that already has a path. Only declared rows count
+when checking for a binding that hides a descriptor. A module
+[between two others](../../tests/next/rules/syntax/between_operators.lyr) can
+bind `operator` itself. After this pass `⊗` is a plain name that the
+[linker](modules.md#linking) reads like any other.
 
 ## What the errors say
 

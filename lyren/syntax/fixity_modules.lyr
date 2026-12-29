@@ -10,41 +10,40 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// Give the rows that have none yet this path.
-let fx_leave : bytes -> u32 -> u32 -> u32 :=
-  | b path i -> match i with
-    | 37 -> 0
-    | _  -> (
-      let _ := match i < load_word b fx_ops with
-        | true  -> fx_own b (fx_op i + 16) path
-        | false -> 0;
-      let _ := match i + 13 < load_word b fx_count with
-        | true  -> fx_own b (fx_group (i + 13) + 8) path
-        | false -> 0;
-      fx_leave b path (i + 1)
-    )
-
-let fx_own : bytes -> u32 -> u32 -> u32 :=
-  | b cell path -> match load_word b cell with
-    | 0 -> store_word b cell path
-    | _ -> 0
-
-// Whether the module with a path declares a group or an operator.
-let fx_declares : bytes -> u32 -> u32 -> bool :=
-  | b path i -> (
-    let sign  := i < load_word b fx_ops;
-    let group := i + 13 < load_word b fx_count;
-    match true with
-      | _ when i = 37 -> false
-      | _ when fx_held b (fx_op i + 16) path sign           -> true
-      | _ when fx_held b (fx_group (i + 13) + 8) path group -> true
-      | _ -> fx_declares b path (i + 1)
+// Declarations append rows in source order. Only the suffix behind
+// the last module still has path zero. A module may own just one kind.
+let fx_leave : bytes -> u32 -> u32 :=
+  | b path -> (
+    let _ := fx_own b path (fx_op 0 + 16) (fx_op (load_word b fx_ops) + 16) 32;
+    fx_own b path (fx_group 13 + 8) (fx_group (load_word b fx_count) + 8) 16
   )
 
-let fx_held : bytes -> u32 -> u32 -> bool -> bool :=
-  | b cell path used -> match used with
-    | true  -> load_word b cell = path
-    | false -> false
+let fx_own : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b path start end step -> match true with
+    | _ when start = end -> 0
+    | _ when 0 < load_word b (end - step) -> 0
+    | _ -> (
+      let _ := store_word b (end - step) path;
+      fx_own b path start (end - step) step
+    )
+
+// Only the live rows can bind a descriptor in this module.
+let fx_declares : bytes -> u32 -> bool :=
+  | b path -> (
+    let end := fx_op (load_word b fx_ops) + 16;
+    match fx_held b path (fx_op 0 + 16) end 32 with
+      | true  -> true
+      | false -> (
+        let stop := fx_group (load_word b fx_count) + 8;
+        fx_held b path (fx_group 13 + 8) stop 16
+      )
+  )
+
+let fx_held : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b path at end step -> match true with
+    | _ when at = end              -> false
+    | _ when load_word b at = path -> true
+    | _                            -> fx_held b path (at + step) end step
 
 // Enter a row for each operator that a module imports, from the token at i on.
 let fx_imports : bytes -> u32 -> u32 -> u32 :=
