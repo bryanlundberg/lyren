@@ -25,9 +25,8 @@ let is_shared_place : bytes -> u32 -> bool :=
   | g index -> load_word g (local_record index + 12) / local_shared % 2 = 1
 
 // Whether a storage local holds an immutable scalar place (a shared `ref` loan or an
-// owned non-`mut` local promoted solely for `ptr.from_ref`). Escaping closures must
-// copy such locals by value unless the closure itself takes `ptr.from_ref` or calls a
-// sharer.
+// owned non-`mut` local promoted solely for `ptr.from_ref`). Closures always copy such
+// locals by value so an escaping closure never retains a freed cell handle.
 let is_immutable_place : bytes -> u32 -> bool :=
   | g index -> match is_shared_place g index with
     | true  -> true
@@ -399,9 +398,14 @@ let is_owned_scalar_expr : bytes -> bytes -> u32 -> bool :=
 // Whether `name` is passed between `start` and `stop` to a sharer declaration or `ref`
 // inside a sharer (so `name` needs a cell-backed place to preserve its address).
 let handed_to_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | g b name start stop node -> match has_sharers g b with
+  | g b name start stop node -> match names_addresses g b with
     | false -> false
-    | true  -> hands_to_sharer g b name start stop node
+    | true  -> (
+      let _ := find_sharers g b;
+      match 1 < load_word g generate_sharer_base with
+        | false -> false
+        | true  -> hands_to_sharer g b name start stop node
+    )
 
 let hands_to_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | g b name start stop node -> match true with
@@ -430,21 +434,3 @@ let calls_sharer : bytes -> bytes -> u32 -> bool :=
       | _ when node_kind b head = tree_select          -> false
       | _ -> refers_input g b (node_start b head)
   )
-
-// Whether a closure body `[start, stop]` derives a pointer via `ptr.from_ref` or hands
-// `name` to a sharer, so it needs the cell handle rather than a copied value.
-let shares_address_in : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | g b name start stop -> (
-    let last := nodes_at b start;
-    match contains_from_ref b start stop last with
-      | true  -> true
-      | false -> handed_to_sharer g b name start stop last
-  )
-
-let contains_from_ref : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b start stop node -> match true with
-    | _ when node = 0 -> false
-    | _ when opposite (lies_within b node start stop) ->
-      contains_from_ref b start stop (node_before b node)
-    | _ when is_from_ref_call b node -> true
-    | _ -> contains_from_ref b start stop (node_before b node)
