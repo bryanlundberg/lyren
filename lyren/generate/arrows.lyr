@@ -70,21 +70,17 @@ let meet_chosen : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _ when generation_failed g -> 0
           | _ when target = 0          -> 0
           | _ when next = 0            -> typed_result g b (code - 1) at
-          | _                          -> held_until g b ty own first next at;
+          | _ -> (
+            // The arrow has fewer inputs, so it gives the function that holds them.
+            let draft := copied_shape g ty;
+            let _     := hold_inputs g b draft own first next at;
+            close_shape g draft at
+          );
         match true with
           | _ when given = 0 -> 0
           | _ when meet_target g b row target given at -> ty
           | _                                          -> 0
       )
-  )
-
-// What an arrow with fewer inputs than the function gives: the function that
-// holds them.
-let held_until : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b ty own first next at -> (
-    let draft := copied_shape g ty;
-    let _     := hold_inputs g b draft own first next at;
-    close_shape g draft at
   )
 
 // Walk the inputs of an arrow and those of a function together. Return the
@@ -235,12 +231,9 @@ let meet_target : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
 // that the arrow gives. Return the type of the function, or zero.
 let ask_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b row target own ty at -> (
-    let code := shape_code g ty;
-    let (_, slot, _) := code_parts b (code_value g code);
-    let written := match slot with
-      | 0 -> 0
-      | _ -> without_effect g b (child_of b slot);
-    let wanted := match aliased_arrow g b target with
+    let code    := shape_code g ty;
+    let written := result_node g b code;
+    let wanted  := match aliased_arrow g b target with
       | 0 -> known_type g b row target
       | _ -> 0;
     let asked := load_word g (shape_of ty + 8);
@@ -480,7 +473,7 @@ let letter_among : bytes -> bytes -> u32 -> u32 -> bool :=
       | false -> letter_among g b row (next_sibling b node)
 
 // The arrow of an input that takes a function, also behind a shared loan, or zero. One
-// behind mut t takes it too where nothing can write it, see words_written.
+// behind mut t takes it too where nothing can write it, see lends_apart.
 let input_arrow : bytes -> bytes -> u32 -> u32 :=
   | g b written -> match written with
     | 0 -> 0
@@ -493,22 +486,17 @@ let input_arrow : bytes -> bytes -> u32 -> u32 :=
 
 // Whether an input lends a function that cannot reach the callee as its words. A callee
 // could write the place behind mut t, which no copy of the words would show, and a copy
-// of an owner behind ref t would drop it twice.
+// of an owner behind ref t would drop it twice. Only a unit that writes a place or names
+// mem can write there, see names_writers, so elsewhere a copy of the words is the loan,
+// as for a tuple, see lend_unwritten.
 let lends_apart : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b written ty -> match true with
     | _ when written = 0                -> false
     | _ when lent_arrow g b written = 0 -> false
     | _ when holds_owner ty             -> true
-    | _ when written_mut b written      -> words_written g b ty
+    | _ when words_of ty = 0            -> false
+    | _ when written_mut b written      -> names_writers g b
     | _                                 -> false
-
-// Whether a callee could write the words of a function behind mut t. Only a unit that
-// writes a place or names mem can, see names_writers, so elsewhere a copy of the words
-// is the loan, as for a tuple, see lend_unwritten.
-let words_written : bytes -> bytes -> u32 -> bool :=
-  | g b ty -> match 0 < words_of ty with
-    | true  -> names_writers g b
-    | false -> false
 
 // An input that takes a function keeps the function's type in the row.
 let take_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=

@@ -122,17 +122,19 @@ let function_for : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// Give the open inputs of a function the types of wanted from the one index on. A
-// function without an input takes unit.
+// Give the open inputs of a function the types of wanted from the one index on, or
+// compare those of an instance, whose row is not filled any more. A function without an
+// input takes unit.
 let tell_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | g b own first pattern wanted index at -> (
     let ended := index + 1 = part_count g wanted;
     let ty    := part_type g wanted index;
     let fits  := match true with
-      | _ when ended       -> pattern = 0
-      | _ when first = 0   -> ty = type_unit
-      | _ when pattern = 0 -> false
-      | _                  -> tell_input g b own pattern ty at;
+      | _ when ended         -> pattern = 0
+      | _ when first = 0     -> ty = type_unit
+      | _ when pattern = 0   -> false
+      | _ when filling g own -> tell_input g b own pattern ty at
+      | _                    -> expected_input g b own pattern = ty;
     match true with
       | _ when opposite fits -> false
       | _ when ended         -> true
@@ -160,12 +162,9 @@ let tell_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
 // Ask an open function for the result, which a clause without a written one takes.
 let ask_kept : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b own ty wanted at -> (
-    let code := shape_code g ty;
-    let (_, slot, _) := code_parts b (code_value g code);
-    let written := match slot with
-      | 0 -> 0
-      | _ -> without_effect g b (child_of b slot);
-    let asked := load_word g (shape_of ty + 8);
+    let code    := shape_code g ty;
+    let written := result_node g b code;
+    let asked   := load_word g (shape_of ty + 8);
     match true with
       | _ when generation_failed g           -> 0
       | _ when 0 < aliased_arrow g b written -> ty
@@ -188,7 +187,7 @@ let fitting_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let next   := input_after b first (supplied_count g ty);
         let row    := instance_row g (code - 1);
         let result := part_type g wanted (part_count g wanted - 1);
-        match takes_inputs g b row first next wanted 0 with
+        match tell_inputs g b row first next wanted 0 at with
           | false -> 0
           | true  -> match typed_result g b (code - 1) at with
             | 0 -> 0
@@ -196,21 +195,6 @@ let fitting_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
             | _ when typed_result g b (code - 1) at = result    -> ty
             | _                                                 -> 0
       )
-  )
-
-let takes_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | g b row first pattern wanted index -> (
-    let ended := index + 1 = part_count g wanted;
-    let ty    := part_type g wanted index;
-    let fits  := match true with
-      | _ when ended       -> pattern = 0
-      | _ when first = 0   -> ty = type_unit
-      | _ when pattern = 0 -> false
-      | _                  -> expected_input g b row pattern = ty;
-    match true with
-      | _ when opposite fits -> false
-      | _ when ended         -> true
-      | _ -> takes_inputs g b row first (sibling_of b pattern) wanted (index + 1)
   )
 
 // The type of a place for the function that node gave where nothing tells an arrow, as

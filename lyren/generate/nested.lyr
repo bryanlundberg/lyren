@@ -307,6 +307,18 @@ let lend_inner_whole : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _                            -> (ty, pair)
   )
 
+// The end of a statement that copies the block of an array of type ty and gives it back.
+let emit_moved_block : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b ty value -> (
+    let _ := emit_byte g 32;
+    let _ := emit_operand g b value;
+    let _ := emit_byte g 32;
+    let _ := emit_decimal g (elements_size g ty 1);
+    let _ := emit_text g " + block_drop m ";
+    let _ := emit_operand g b value;
+    emit_byte g 59
+  )
+
 // Copy a whole array `value` into `block` starting at element offset `start`
 // (counted in elements of `array_element g ty`) and drop `value`.
 let store_array_at :
@@ -320,13 +332,7 @@ let store_array_at :
       let _ := emit_operand g b block;
       let _ := emit_byte g 32;
       let _ := emit_array_offset g b start ty;
-      let _ := emit_byte g 32;
-      let _ := emit_operand g b value;
-      let _ := emit_byte g 32;
-      let _ := emit_decimal g (elements_size g ty 1);
-      let _ := emit_text g " + block_drop m ";
-      let _ := emit_operand g b value;
-      emit_byte g 59
+      emit_moved_block g b ty value
     )
 
 // Read a fresh block copy of an array of type `ty` from `block` at element offset
@@ -428,13 +434,7 @@ let store_inner : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u3
     let _ := emit_operand g b block;
     let _ := emit_byte g 32;
     let _ := emit_inner_place g b start place ty;
-    let _ := emit_byte g 32;
-    let _ := emit_operand g b value;
-    let _ := emit_byte g 32;
-    let _ := emit_decimal g (elements_size g ty 1);
-    let _ := emit_text g " + block_drop m ";
-    let _ := emit_operand g b value;
-    emit_byte g 59
+    emit_moved_block g b ty value
   )
 
 // A literal whose elements are arrays. Each waits on the unwind stack as an owner, so one
@@ -461,21 +461,28 @@ let fill_inner :
       )
   )
 
+// An element of a literal checked against its type, or zero after a verdict. The input of
+// a pipeline ran before.
+let checked_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node element early operand -> (
+    let (found, value) := match node = early with
+      | true  -> (element, operand)
+      | false -> (
+        let _ := expect g b node element;
+        lower g b node
+      );
+    match generation_failed g with
+      | true  -> (0, 0)
+      | false -> (checked_type g b node found element, value)
+  )
+
 let lower_inner : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b node element early operand count -> match true with
     | _ when node = 0            -> count
     | _ when generation_failed g -> count
     | _ -> (
       let at := node_start b node;
-      let (found, value) := match node = early with
-        | true  -> (element, operand)
-        | false -> (
-          let _ := expect g b node element;
-          lower g b node
-        );
-      let taken := match generation_failed g with
-        | true  -> 0
-        | false -> checked_type g b node found element;
+      let (taken, value) := checked_element g b node element early operand;
       let _ := match taken with
         | 0 -> 0
         | _ -> push_unwind g (drop_action g element) value at;
