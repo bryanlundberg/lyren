@@ -146,13 +146,13 @@ let {pub} rounded : rounding -> u32 -> ref decimal -> result decimal cause :=
     )
     | _            -> err out_of_range
 
-// m / t rounded, for a power t of ten above 1.
+// m / t rounded, with the remainder from the same division.
 let cut : rounding -> sign -> u32 -> u64 -> u64 -> result decimal cause :=
   | how s p t m -> match t with
     | 0 -> err by_zero
     | u -> (
       let q := div m u;
-      finished how s p (u128 q) (compared (u128 (m - q * u)) (u128 u))
+      finished how s p (u128 q) (compared (m - q * u) u)
     )
 
 // x / y with p places.
@@ -185,51 +185,28 @@ let placed :
   | how s p a b m n -> match a < b with
     | _ when 36 < a -> err out_of_range
     | _ when 18 < b -> err out_of_range
-    | true          -> shortened how s p (ten_to (b - a)) m n
+    | _ when a = b  -> cut how s p n m
+    | true          -> shortened how s p (checked.mul n (ten_to (b - a))) m
     | false         -> extended how s p (a - b) m n
 
-// m / (n * t) for a power t of ten.
-let shortened : rounding -> sign -> u32 -> u64 -> u64 -> u64 -> result decimal cause :=
-  | how s p t m n -> match t with
-    | 0 -> err by_zero
-    | u -> (
-      let q := div m u;
-      parted how s p q (m - q * u) u n
-    )
+// An overflowing divisor exceeds 2^64 strictly since it contains a
+// factor of five. Even the least i64 then has size below its half.
+let shortened : rounding -> sign -> u32 -> option u64 -> u64 -> result decimal cause :=
+  | how s p (some d) m -> cut how s p d m
+  | how s p none 0     -> finished how s p 0 exact
+  | how s p none _     -> finished how s p 0 first_half
 
-// The same with q * t + r for m.
-let parted :
-  rounding -> sign -> u32 -> u64 -> u64 -> u64 -> u64 -> result decimal cause :=
-  | how s p q r t n -> match n with
-    | 0 -> err by_zero
-    | k -> (
-      let a := div q k;
-      finished how s p (u128 a) (between (q - a * k) r t k)
-    )
-
-// Where m * t + r lies for a division by n * t.
-let between : u64 -> u64 -> u64 -> u64 -> position :=
-  | m r t n -> compared (u128 m * u128 t + u128 r) (u128 n * u128 t)
-
-// m * 10^k / n for a k up to 36, in two steps of up to 18 places.
+// For k above 18, first multiply by 10^(k - 18). A result at least
+// 10n gives a quotient of at least 10^19, too large even before rounding.
+// Otherwise the full dividend is below 10^19 * 2^63 and fits in u128.
 let extended : rounding -> sign -> u32 -> u32 -> u64 -> u64 -> result decimal cause :=
-  | how s p k m n -> match k < 19 with
-    | true  -> ended how s p 0 n (divided n (lengthened k m))
-    | false -> carried how s p (k - 18) n (divided n (lengthened 18 m))
+  | how s p k m n when k < 19 -> ended how s p n (divided n (u128 m * u128 (ten_to k)))
+  | how s p k m n -> match lengthened (k - 18) m with
+    | a when a < u128 n * 10 -> ended how s p n (divided n (a * 1000000000000000000))
+    | _                      -> err out_of_range
 
-let carried :
-  rounding -> sign -> u32 -> u32 -> u64 -> (u128, u64) -> result decimal cause :=
-  | how s p k n (q, r) -> match q < 0x10000000000000000 with
-    | true  -> (
-      let first := lengthened k (low q);
-      ended how s p first n (divided n (lengthened k r))
-    )
-    | false -> err out_of_range
-
-// The first part and the quotient q, rounded by the rest r of a division by n.
-let ended :
-  rounding -> sign -> u32 -> u128 -> u64 -> (u128, u64) -> result decimal cause :=
-  | how s p first n (q, r) -> finished how s p (first + q) (compared (u128 r) (u128 n))
+let ended : rounding -> sign -> u32 -> u64 -> (u128, u64) -> result decimal cause :=
+  | how s p n (q, r) -> finished how s p q (compared r n)
 
 // The decimal of the lower size q and of what follows it.
 let finished : rounding -> sign -> u32 -> u128 -> position -> result decimal cause :=
@@ -243,11 +220,13 @@ let position := (
   | second_half
 )
 
-let compared : u128 -> u128 -> position :=
-  | r n -> match r + r with
-    | 0            -> exact
-    | t when t < n -> first_half
-    | t when n < t -> second_half
+// The remainder is below n. Compare it to the distance to the next
+// multiple so even a divisor above 2^63 needs only one word.
+let compared : u64 -> u64 -> position :=
+  | 0 _ -> exact
+  | r n -> match n - r with
+    | d when r < d -> first_half
+    | d when d < r -> second_half
     | _            -> middle
 
 // What to add to the lower size q, 1 or 0.
