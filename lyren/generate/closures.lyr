@@ -483,7 +483,34 @@ let bind_held_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // runs before it.
 let apply_value : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
-    let head  := first_child b node;
+    let head   := first_child b node;
+    let prefix := unwrapped b head;
+    let callee := first_child b prefix;
+    let join   := match true with
+      | _ when opposite (node_with b prefix tree_apply 0) -> false
+      | _ when 0 < node_detail b node -> false
+      | _ when 0 < node_fact b prefix -> false
+      | _ -> match node_kind b (unwrapped b callee) with
+        // A prelude member has its own calling convention.
+        | 26 -> 0 < find_local g b (first_child b (unwrapped b callee))
+        | 30 -> true
+        | _  -> false;
+    match join with
+      | false -> apply_head g b node head
+      | true  -> (
+        // A stored function needs all inputs at dispatch. Read (p.f x) y
+        // as p.f x y, then restore the prefix even on failure. A pipeline
+        // keeps its own order of evaluation.
+        let last   := last_sibling b callee;
+        let _      := store_word b (last + 16) (next_sibling b head);
+        let result := apply_head g b node callee;
+        let _      := store_word b (last + 16) 0;
+        result
+      )
+  )
+
+let apply_head : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b node head -> (
     let at    := node_start b node;
     let whole := load_word g 100;
     let kind  := node_kind b (unwrapped b head);
