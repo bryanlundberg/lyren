@@ -1,0 +1,186 @@
+// INF.APP - 42, Inference across an application: a rule renderer folds records into a
+// multiline text inside a scoped attempt, and a rule without a level takes the failure
+// path. The text that the fold's clause gives tells its accumulator, see texts.lyr, so
+// no input of the clause is written. A loan or a move in the clause still answers to
+// its owner.
+//
+// Each source is a fresh module, and a check covers its entire unit.
+
+// The page of the good rules, and the failure of a rule without a level.
+let rendered_page := (
+  id := "INF.APP.639",
+  source := raw """"
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let leveled : ref rule -> u32 / fail string :=
+      | r -> match r.level with
+        | 0 -> fail "no level"
+        | n -> n
+
+    let render : list rule -> string :=
+      | rules -> (
+        let page := with attempt (
+          fold (
+            | page r -> (
+              let level := leveled (ref r);
+              """
+              ${page}
+                <li>${r.id}: ${level}</li>
+              """
+            )
+          ) "<ul>" rules
+        );
+        match page with
+          | ok p    -> "${p}\n</ul>"
+          | err why -> "failed: ${why}"
+      )
+
+    let main :=
+      | () -> (
+        let good  := cons (rule (id := "R1", level := 2), nil);
+        let empty := rule (id := "R2", level := 0);
+        let bad   := cons (empty, cons (rule (id := "R3", level := 1), nil));
+        (render good, render bad)
+      )
+    """",
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(\"<ul>\\n  <li>R1: 2</li>\\n</ul>\", \"failed: no level\")",
+    native := pass,
+  ),
+)
+
+// leveled takes the rule, so its id is gone when the text reads it.
+let moved_rule := (
+  id := "INF.APP.640",
+  source := raw """"
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let leveled : rule -> u32 / fail string :=
+      | r -> match r.level with
+        | 0 -> fail "no level"
+        | n -> n
+
+    let render : list rule -> string :=
+      | rules -> (
+        let page := with attempt (
+          fold (
+            | page r -> (
+              let level := leveled r;
+              """
+              ${page}
+                <li>${r.id}: ${level}</li>
+              """
+            )
+          ) "<ul>" rules
+        );
+        match page with
+          | ok p    -> "${p}\n</ul>"
+          | err why -> "failed: ${why}"
+      )
+
+    let main :=
+      | () -> (
+        let good  := cons (rule (id := "R1", level := 2), nil);
+        let empty := rule (id := "R2", level := 0);
+        let bad   := cons (empty, cons (rule (id := "R3", level := 1), nil));
+        (render good, render bad)
+      )
+    """",
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 29, text := "r.id"),
+    message := "leveled took the rule, so the text cannot read its id.",
+  ),
+)
+
+// A failure of type str may be a view of the lent rule, which the clause drops when
+// the failure leaves it.
+let failure_holds_view := (
+  id := "INF.APP.641",
+  source := raw """"
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let leveled : ref rule -> u32 / fail str :=
+      | r -> match r.level with
+        | 0 -> fail "no level"
+        | n -> n
+
+    let render : list rule -> string :=
+      | rules -> (
+        let page := with attempt (
+          fold (
+            | page r -> (
+              let level := leveled (ref r);
+              """
+              ${page}
+                <li>${r.id}: ${level}</li>
+              """
+            )
+          ) "<ul>" rules
+        );
+        match page with
+          | ok p    -> "${p}\n</ul>"
+          | err why -> "failed: ${why}"
+      )
+
+    let main :=
+      | () -> (
+        let good  := cons (rule (id := "R1", level := 2), nil);
+        let empty := rule (id := "R2", level := 0);
+        let bad   := cons (empty, cons (rule (id := "R3", level := 1), nil));
+        (render good, render bad)
+      )
+    """",
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 26, text := "leveled (ref r)"),
+    message := "A str failure may view the lent rule past the clause that owns it.",
+  ),
+)
