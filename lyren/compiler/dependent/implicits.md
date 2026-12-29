@@ -41,6 +41,14 @@ no level. The same rule applies to the sort of an inferred type or family.
 A domain `type (max u v)` alone still fixes neither unknown. See the
 [level constraints](../../.x/tests/types/levels/constraints.lyr).
 
+When the explicit domain is already `nat` or `u32`, it determines the type
+of a numeral even if a later argument will supply the implicit inputs.
+For example, [lookup](../../../tests/dependent/library/literal_index.lyr)
+takes a natural index before a callback. In `lookup 0` the index is a
+natural while the callback result type and its level are still open.
+A numeral beyond the word range at a known `u32` input gives E70. With
+the domain itself unknown, the ordinary numeral default still applies.
+
 A filled type must inhabit its domain (E37). The argument is then checked against the
 filled domain (E37). An implicit input that no rule determines is never guessed: the
 argument reports E36. If the type of the argument's own input names it, the message has
