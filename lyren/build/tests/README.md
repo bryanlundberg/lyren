@@ -248,6 +248,25 @@ was not used for the longest time, a warm build evicts nothing, and the build af
 an eviction leaves the files of a cold one. A running task keeps all of them.
 Through a link to the `.work` of another workspace nothing goes.
 
+### Rebuild the eviction filter after edits
+
+The packed driver could build `//driver:evict` from scratch and reuse it, yet
+exit 1 without a diagnostic on the next edit when the filter imported separate
+full modules for rows and entries. It now reads both from
+[entries.lyr](../capacity/entries.lyr). Check the following in a disposable
+checkout with a packed `lyr` and an empty build directory.
+
+1. Run `lyr build //driver:evict` twice. Expect a build and then reuse.
+   Save a copy of `.work/dev/driver/evict.b0` for comparison.
+2. In [evict.lyr](../evict.lyr) change the literal `"linked"` to `"linkex"`.
+   Build again and compare with `cmp`. The image must differ. Undo the edit
+   and rebuild. The image must match the saved copy byte for byte.
+3. Repeat with the slash code 47 changed to 46 in `path_parts` in
+   [entries.lyr](../capacity/entries.lyr). Repeat both edits and restorations
+   once more. Leave the product and its key in place throughout.
+4. Expect reuse on the next unchanged build. Build `//driver/capacity:rows`
+   as well to check the original import of `field_ends`.
+
 [writes.lyr](writes.lyr) builds copies of the same fixture four times: from nothing,
 again without a change, behind a new comment and behind a changed body. It does so
 with room for everything and with a budget of 0. It fixes which files each build may
