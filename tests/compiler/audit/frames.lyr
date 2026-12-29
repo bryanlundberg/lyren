@@ -1,9 +1,11 @@
 // The input of lyren/audit/tests/pair.lyr: each session is a word with its length and
 // then its words, the low byte first.
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put4, size)
+let env.s0.mem.(alloc, bytes, size)
+let env.std.encoding.little.(store)
 let env.deps.driver.native.host.(append_bytes)
 let env.package.compiler.audit.changes.(concat)
+let env.package.compiler.audit.framing.(next_word, word_count)
 
 let {super} frames_of : [(bytes, bytes, [bytes])] -> bytes :=
   | rows -> match rows with
@@ -12,25 +14,16 @@ let {super} frames_of : [(bytes, bytes, [bytes])] -> bytes :=
 
 let frame_of : bytes -> bytes :=
   | text -> (
-    let count := numbers_in text 0 1;
+    let count := word_count text;
     let frame := alloc (4 * count + 4);
-    let _     := put4 (frame, 0, count);
-    let _     := fill frame text 4 0 0;
-    frame
+    let start := store frame count 0;
+    fill frame text start 0
   )
 
-let numbers_in : bytes -> u32 -> u32 -> u32 :=
-  | text i n -> match i with
-    | _ when i = size text      -> n
-    | _ when get (text, i) = 32 -> numbers_in text (i + 1) (n + 1)
-    | _                         -> numbers_in text (i + 1) n
-
-let fill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | frame text at i n -> match i with
-    | _ when i = size text -> put4 (frame, at, n)
-    | _ when get (text, i) = 32 -> (
-      let _ := put4 (frame, at, n);
-      fill frame text (at + 4) (i + 1) 0
+let fill : bytes -> bytes -> u32 -> u32 -> bytes :=
+  | frame text at i -> match at with
+    | _ when at = size frame -> frame
+    | _ -> (
+      let (word, next) := next_word text i;
+      fill frame text (store frame word at) next
     )
-    | _ ->
-      fill frame text at (i + 1) (n * 10 + get (text, i) - 48)
