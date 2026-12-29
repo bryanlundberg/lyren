@@ -91,6 +91,10 @@ The [claim reader](parse/claims.lyr) pairs a phase with a complete
 `pass` or `pending` word before a space, semicolon or LF in a T row.
 For example, `a passed b pass; c pending` contributes only `b` and `c`.
 The phase totals come independently from the [U report](../../lyren/.x/runner/summary.lyr).
+The [header check](parse/check_headers.lyr) bounds each label to its line.
+A missing count label stops before `caseCount`. A missing phase label stops
+after the count and the opening of `phases`. Neither failure publishes the
+partial snapshot.
 The [phase check](parse/check_phases.lyr) covers both entries in
 `syntax 86 pass and 0 pending, run 1 pass and 20 pending` and distinguishes
 a truncated field from a wrong pass or pending label.
