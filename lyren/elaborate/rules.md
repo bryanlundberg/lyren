@@ -372,18 +372,18 @@ have the rules for [guards and patterns](guards.md) and for
   `spawn (future (with attempt (e)))`, gives it as data. The `u32` `n` of
   `with (scope n) (e)` changes no rule for `e`.
 
-  A [match](../.x/tests/evaluation/units/task_handles.lyr) can select handles
-  of one scope with the same result type. An `attempt` can carry one in `ok`.
-  A task cannot leave its scope alone, in a product, a join or such a result
-  (`region`). A task of a scope further out may leave an inner one. A task in
-  an option, array, cell, future or clause value is unsupported, as is passing
-  one to a generic function or matching a task beside a future.
-  `spawn` goes to the scope around it in the same function. Where there
-  is none, as in a clause value or another future, it is unsupported,
-  since no effect row says that a function
-  spawns. A task keeps the [loans](loans.md#functions-and-futures) of its future
-  up to its await. One that nobody awaits may run after the names of `e` are
-  gone, see [tasks that nobody awaits](loans.md#tasks-that-nobody-awaits).
+  A [match](../.x/tests/evaluation/units/task_handles.lyr) can select tasks
+  with the same scope and result type. A kept `attempt` result can hold one
+  in `ok`. [Direct discard](../../tests/soundness/effects/task_left_by_attempt.lyr)
+  skips loan tracking for the payload and remains unsupported.
+  A task can leave an inner scope but never its own, even in a product,
+  join or result (`region`). A task in an option, array, cell, future or
+  clause value is unsupported, as are generic calls with a task and matches
+  of a task beside a future. A `spawn` needs a scope in the same function.
+  No effect row says that a function spawns. A task keeps the
+  [loans](loans.md#functions-and-futures) of its future until its await.
+  An [unawaited task](loans.md#tasks-that-nobody-awaits) may run after the
+  names of `e` are gone.
 
   A task may not share a cell with anybody, see
   [chapter 21](../.x/spec/21-resources.md#sharing-and-asynchronous-work). That is
