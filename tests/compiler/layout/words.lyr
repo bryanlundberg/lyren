@@ -1,7 +1,7 @@
 // The words in which a row of lyren/.x/tests/layout.jsonl spells what the
 // layout engine observes, and the text helpers under them. probes.lyr says
 // which observation answers which row.
-let env.core.bool.(bool, false, true)
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
@@ -19,36 +19,19 @@ let env.deps.compiler.layout.decode.(dropped, released, stopped)
 let env.deps.compiler.layout.decode.(drop_value, read_masked, read_value)
 let env.deps.compiler.layout.extents.(layout, layout_target, sysv64, wasm32)
 let env.deps.compiler.layout.extents.(explicit_tag, sole_none, spare_code)
+let env.package.compiler.layout.rows.(field)
 
-let {super} same : bytes -> bytes -> bool :=
-  | x y -> match size x - size y with
-    | 0 -> same_at x 0 y 0
-    | _ -> false
-
-let same_at : bytes -> u32 -> bytes -> u32 -> bool :=
-  | b i key j -> match size key - j with
-    | 0 -> true
-    | _ when get (b, i + j) = get (key, j) -> same_at b i key (j + 1)
-    | _                                    -> false
-
-let {super} line_end : bytes -> u32 -> u32 :=
-  | b i -> match true with
-    | _ when i = size b      -> i
-    | _ when get (b, i) = 10 -> i
-    | _                      -> line_end b (i + 1)
-
-// The string after key within the row [i, stop). A missing key traps.
+// A missing key or closing quote traps before the probe sees a value.
 let {super} string_field : bytes -> u32 -> u32 -> bytes -> bytes :=
-  | b i stop key -> match true with
-    | _ when stop < i + size key -> (
-      let _ := write 256;
-      alloc 0
-    )
-    | _ when same_at b i key 0   -> (
-      let start := i + size key;
-      copy_out b start (quote_end b start)
-    )
-    | _                          -> string_field b (i + 1) stop key
+  | b i stop key -> (
+    let (found, (start, end)) := field b i stop key;
+    match found with
+      | true  -> copy_out b start end
+      | false -> (
+        let _ := write 256;
+        alloc 0
+      )
+  )
 
 let {super} copy_out : bytes -> u32 -> u32 -> bytes :=
   | b start stop -> copy_into (alloc (stop - start)) b start 0
@@ -60,12 +43,6 @@ let copy_into : bytes -> bytes -> u32 -> u32 -> bytes :=
         let _ := put (part, i, get (b, start + i));
         copy_into part b start (i + 1)
       )
-
-// The rows quote no character inside a string.
-let quote_end : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 34 -> i
-    | _  -> quote_end b (i + 1)
 
 let {super} extent_of : representation -> u32 :=
   | r -> (

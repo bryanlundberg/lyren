@@ -1,11 +1,15 @@
 # Layout probes
 
 Suite 36 of the [native replay](../native/) runs [replay.lyr](replay.lyr). It
-joins [probes.lyr](probes.lyr) with the modules that it imports, which are
-[words.lyr](words.lyr) and the
-[layout engine and its reader](../../../lyren/compiler/layout/). It compiles the
-unit with the suite's wide compiler and runs it twice. Each run must exit 0 with empty
-stderr.
+joins [probes.lyr](probes.lyr) with [words.lyr](words.lyr), the
+[full Lyren row reader](rows/rows.lyr) and the
+[layout engine and its reader](../../../lyren/compiler/layout/). It compiles
+the unit with the suite's wide compiler. Both the listing and the model
+digits must exit 0 with empty stderr.
+
+The replay also sends an unfinished `expect` string on a pending row
+followed by a valid row. The closing quote must belong to the same line.
+The probe must exit 1 with both streams empty before printing either id.
 
 With [layout.jsonl](../../../lyren/.x/tests/layout.jsonl) on stdin, the
 probes print each row's id followed by checked or pending. A checked row
