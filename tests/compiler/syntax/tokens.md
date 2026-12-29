@@ -6,7 +6,7 @@ One program of the [syntax tests](README.md) checks the token table of
 ## Cases
 
 [tokens.lyr](tokens.lyr) lists the token table, each kind with its byte
-span, for 150 sources written from the
+span, for 155 sources written from the
 [source profile](../../../lyren/.x/spec/03-syntax.md). Malformed UTF-8
 gives one error token per byte: a lone `ff` between two names, as in
 `syntax_invalid` of [the source profile](README.md#scenarios-of-the-source-profile),
@@ -95,6 +95,12 @@ both sound marks into names and fails `sound_mark`. Four more read `Ґа`
 from the Cyrillic supplement, `ết` from Latin Extended Additional and
 `Άλ` with an accented Greek capital as one name each, while the Greek
 tonos U+0384, a symbol, is an error token.
+
+Five cover unified Han names. U+2A700 starts a name and U+30000 followed by
+U+33479 is one name. U+2B81E in a gap and U+3347A past the last assigned letter
+each form one error token, as does the compatibility ideograph U+2F800.
+[composed.lyr](composed.lyr) checks every position in planes two and three
+against the pinned Unicode tables.
 
 ## Numbers
 
@@ -239,6 +245,6 @@ other byte fails. The runner compares the summary lines of the halves
 with [tokens.out](tokens.out):
 
 ```text
-tokens: 150 cases, 1 edit, 2000 random
+tokens: 155 cases, 1 edit, 2000 random
 tokens: 8000 holes and 15000 lines in one literal, 10000 unclosed
 ```
