@@ -37,11 +37,12 @@ module.exports = ({ test, example, full }) => {
         assert.ok(guide.includes('](' + prefix + '/playground/?example=full/' + name + ')'))
         if (!order.length) continue
         const pieces = [...guide.matchAll(/^```lyren\n([^]*?)^```/gm)].map(m => m[1])
-        const end = pieces[0].indexOf('\n\n')
+        // The formatter can put a blank line between core and std.
+        const end = pieces[0].search(/^let (?!env\.)/m)
         assert.ok(end > 0)
         const imports = pieces[0].slice(0, end)
-        pieces[0] = pieces[0].slice(end + 2)
-        await run(imports + '\n\n' + order.map(i => pieces[i]).join('\n'), expected)
+        pieces[0] = pieces[0].slice(end)
+        await run(imports + order.map(i => pieces[i]).join('\n'), expected)
       }
     }
   })
