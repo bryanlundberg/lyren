@@ -73,7 +73,7 @@ let parse_root : bytes -> u32 :=
         let _           := parse_declarations b declaration;
         (declaration, 1)
       )
-      | 4 when token_kind b (past_errors b (cursor b)) = token_let -> (
+      | 4 when after_errors b (cursor b) syntax_token_limit = token_let -> (
         let junk := parse_junk b mode_arrows;
         let _    := parse_declarations b junk;
         (junk, 1)
@@ -81,12 +81,6 @@ let parse_root : bytes -> u32 :=
       | _ -> (parse_standalone b missing_value 0, 0);
     adopt b (new_node b tree_root detail 0 (source_length b)) first
   )
-
-// The first token from i on that the lexer did not refuse.
-let past_errors : bytes -> u32 -> u32 :=
-  | b i -> match token_kind b i with
-    | 4 -> past_errors b (i + 1)
-    | _ -> i
 
 // A declaration binds a name, or with a selection the names it selects,
 // as in let ops.(local := answer). Such a declaration ends at the next
@@ -161,9 +155,15 @@ let parse_definition : bytes -> u32 -> u32 :=
     let cut       := attach b name (parse_cut b);
     let signature := parse_signature b;
     let last      := attach b cut signature;
-    match cursor_kind b with
-      | 0 when requests b signature -> last
-      | 5 when requests b signature -> last
+    // A comment between declarations belongs to the unit. Look past its
+    // errors without consuming them, as parse_trailing leaves them there.
+    let at   := cursor b;
+    let next := match token_kind b at with
+      | 4 when comment_error b at -> after_errors b at syntax_token_limit
+      | kind -> kind;
+    match next with
+      | 0 when complete_head b last -> last
+      | 5 when complete_head b last -> last
       | _                           -> parse_value b last signature
   )
 
@@ -178,20 +178,18 @@ let parse_signature : bytes -> u32 :=
     )
     | _  -> 0
 
-// Whether a signature is an arrow whose last result has a row, a -> b -> c / e.
-let requests : bytes -> u32 -> bool :=
-  | b signature -> match signature with
-    | 0 -> false
-    | _ -> requests_after b (first_child b signature)
+// A selection on its own, or a signature whose last result has a row,
+// as in a -> b -> c / e. Neither needs a value.
+let complete_head : bytes -> u32 -> bool :=
+  | b last -> match node_kind b last with
+    | 26 -> true
+    | 19 -> requests_after b (first_child b last) false
+    | _  -> false
 
-let requests_after : bytes -> u32 -> bool :=
-  | b ty -> match infix_token b ty with
-    | 10 -> (
-      let result := next_sibling b (first_child b ty);
-      match infix_token b result with
-        | 47 -> true
-        | _  -> requests_after b result
-    )
+let requests_after : bytes -> u32 -> bool -> bool :=
+  | b ty result -> match infix_token b ty with
+    | 10 -> requests_after b (next_sibling b (first_child b ty)) true
+    | 47 -> result
     | _  -> false
 
 let infix_token : bytes -> u32 -> u32 :=
