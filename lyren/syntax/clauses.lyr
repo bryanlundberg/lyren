@@ -289,8 +289,7 @@ let parse_more_clauses : bytes -> u32 -> u32 :=
       | _                              -> last
   )
 
-// Read the header right after the bar. Never scan ahead for an arrow: a
-// header without one keeps a missing arrow and a missing body.
+// Read the header right after the bar without scanning ahead for an arrow.
 let parse_clause : bytes -> u32 :=
   | b -> (
     let bar    := cursor b;
@@ -308,18 +307,17 @@ let parse_header : bytes -> u32 :=
     let start := cursor_start b;
     let kind  := cursor_kind  b;
     match true with
-      | _ when atom_start kind     -> (
+      | _ when atom_start kind -> (
         let first := parse_pattern b;
         let _     := parse_patterns b first;
         let node  := new_node b tree_patterns 0 start (cursor_after b);
         adopt b node first
       )
-      | _ when header_follows kind -> new_node b tree_patterns 0 start start
-      | _                          -> parse_missing b missing_header
+      | _ when header_follows b kind -> new_node b tree_patterns 0 start start
+      | _                            -> parse_missing b missing_header
   )
 
-// A pattern is an atom, and a name may select a constructor of a module, as
-// in | shapes.line n ->.
+// A pattern may select a constructor of a module, as in | shapes.line n ->.
 let parse_pattern : bytes -> u32 :=
   | b -> (
     let atom := parse_atom b;
@@ -335,9 +333,9 @@ let parse_patterns : bytes -> u32 -> u32 :=
       parse_patterns b (link_after b last (parse_pattern b))
     | _                              -> last
 
-// A clause header ends at a result type, a guard or the arrow.
-let header_follows : u32 -> bool :=
-  | kind -> match kind with
+let header_follows : bytes -> u32 -> bool :=
+  | b kind -> match kind with
+    | 61 -> arrow_tip b (cursor b)
     | 8  -> true
     | 10 -> true
     | 58 -> true
@@ -347,7 +345,7 @@ let header_follows : u32 -> bool :=
 let parse_clause_rest : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b start header result -> (
     let guard := match cursor_kind b with
-      | 8 -> parse_slot b tree_guard mode_slot
+      | 8 -> parse_slot b tree_guard mode_guard
       | _ -> 0;
     let slots := attach b (attach b header result) guard;
     let _     := match cursor_kind b with
@@ -355,7 +353,9 @@ let parse_clause_rest : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := cursor_skip b;
         parse_loose b (attach b slots (parse_body b))
       )
-      | _  -> (
+      | 61 when arrow_tip b (cursor b) ->
+        parse_loose b (attach b (link_after b slots (wrong_arrow b)) (parse_body b))
+      | _ -> (
         let arrow := parse_missing b missing_arrow;
         let _     := link_after b slots arrow;
         link_after b arrow (parse_missing b missing_body)

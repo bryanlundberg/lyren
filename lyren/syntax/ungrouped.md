@@ -36,7 +36,9 @@ recovered
   parenthesis of all of them. Such an error has the fact 1, printed as `(error ; #1)`.
 - The bars behind the `:=` of a declaration are constructors if each has a name behind it
   and none has an arrow or a guard. A written type has to end in `type`. The parser looks
-  ahead for that up to the next declaration, once for each.
+  ahead for that up to the next declaration, once for each. At a clause arrow,
+  adjacent `=` and `>` keep the clause and its body, with one `(error =>)` before
+  the body. The editor offers to replace both signs with `->` there.
 
 ## Arms of several steps
 
