@@ -19,13 +19,20 @@ let future_index : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Mark the body before settling pauses. A plain await shares the
 // caller's turn and does not introduce a new boundary here.
 let scheduled_future : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b ty at -> (
-    let known := known_future g b ty at;
-    let _     := match generation_failed g with
-      | true  -> 0
-      | false -> mark_task_body g (future_index g b known at);
-    known
-  )
+  | g b ty at -> match is_task ty with
+    | true  -> (
+      let state := load_word g (task_record (ty - type_task_base) + 4);
+      match group_state state with
+        | true  -> ty
+        | false -> lacking g lacking_expression at
+    )
+    | false -> (
+      let known := known_future g b ty at;
+      let _     := match generation_failed g with
+        | true  -> 0
+        | false -> mark_task_body g (future_index g b known at);
+      known
+    )
 
 let task_body : bytes -> u32 -> bool :=
   | g index -> get (g, generate_arena_size + 2792 + index) = 1
@@ -65,19 +72,21 @@ let nested_queue : bytes -> bool :=
 // A conditional submission cannot be scheduled statically. Like a future
 // with owned captures it needs a runtime queue even if no handle is awaited.
 let prepare_submission : bytes -> u32 -> u32 -> bool :=
-  | g scope known -> match true with
-    | _ when opposite (queue_reaches g scope) -> false
-    | _ when static_submission g scope known  -> true
-    | _ when ends_draft g -> (
-      let _ := keep_tasks g;
-      true
-    )
-    | _                   -> keeps_tasks g
-
-let static_submission : bytes -> u32 -> u32 -> bool :=
-  | g scope known -> match reaches_scope g scope with
-    | true  -> opposite (owns_storage g known)
-    | false -> false
+  | g scope known -> (
+    let static := match reaches_scope g scope with
+      | false -> false
+      | true  -> match is_task known with
+        | true  -> false
+        | false -> opposite (owns_storage g known);
+    match true with
+      | _ when opposite (queue_reaches g scope) -> false
+      | _ when static -> true
+      | _ when ends_draft g -> (
+        let _ := keep_tasks g;
+        true
+      )
+      | _                   -> keeps_tasks g
+  )
 
 // A match arm, attempt or provider can use the queue without updating
 // the enclosing scope's static schedule. Return the previous boundary.
@@ -280,7 +289,11 @@ let queue_point : bytes -> bytes -> bool -> u32 -> u32 -> u32 -> u32 :=
 
 let meet_queue : bytes -> bytes -> bool -> bool -> u32 -> u32 -> u32 -> u32 :=
   | g b direct narrow status value at -> (
-    let _ := note_turn_scope g (task_register g 4) at;
+    let scope := task_register g 4;
+    let _     := match true with
+      | _ when reaches_scope g scope   -> 0
+      | _ when pause_register g 28 = 0 -> 0
+      | _                              -> note_awaited_scope g scope at;
     let _ := match nested_queue g with
       | true  -> emit_text g "; queue_turn m "
       | false -> emit_text g "; tasks_turn m ";

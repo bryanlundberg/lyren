@@ -2,6 +2,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes)
 
+// The clause node of the call whose arguments are being lowered, see one_of.lyr.
+let generate_call_clause := 58992
+
 // Applications of constructors, functions and the prelude, including placement
 // with an explicit provider. The parse filter makes the group (_ - _) the clause
 // | x y -> x - y, so a call of an operator by name has a clause as its head.
@@ -374,15 +377,10 @@ let typed_input : bytes -> bytes -> u32 -> (u32, u32) :=
       | _                           -> (name, written_type g b ty lacking_input)
   )
 
-// Evaluate the arguments left to right against the inputs. Each one then
-// waits on the unwind stack, an owned one as a live entry and a copy as a
-// dead one, so the call finds them in order on top. A unit argument holds
-// nothing and passes none, an option passes its tag and its payload, and a
-// function what it holds. Each is checked against its input as checked_type
-// checks it, so a text literal lends its text to a str input. Return how many
-// words there are. early is the entry of an argument that ran before the
-// others, see early_input. types is the row that gives the inputs their types,
-// and row the same one while the arguments of the call fill it.
+// Evaluate the arguments left to right against the inputs. Each waits on the unwind
+// stack (owned as a live entry, copy as a dead one) so the call finds them in order.
+// early is the entry of a piped argument, types the row giving inputs their types,
+// and row the same one while arguments fill it. Return how many words there are.
 let lower_arguments :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | g b row types pattern argument count at early named -> match true with
@@ -461,7 +459,9 @@ let pass_value :
           | 0 -> 0
           | _ -> type_bytes
       | _                           -> expected;
-    let (found, operand) := as_octets g b given value input (node_start b argument);
+    let (raw, raw_op)    := as_octets g b given value input (node_start b argument);
+    let (found, operand) :=
+      align_future g b pattern argument raw raw_op expected (node_start b argument);
     let ty     := passed_type found expected;
     let action := match temp with
       | true  -> ty
@@ -611,8 +611,11 @@ let call_defined :
     let named := match known with
       | 0 -> true
       | _ -> gives_loan known;
+    let prior := load_word g generate_call_clause;
+    let _     := store_word g generate_call_clause (code_value g code);
     let count := lower_arguments g b row types pattern argument held at ran named;
     let _     := leave_lent_call g lent;
+    let _     := store_word g generate_call_clause prior;
     let _     := match row with
       | 0 -> 0
       | _ -> settle_call_row g b row first missing at;

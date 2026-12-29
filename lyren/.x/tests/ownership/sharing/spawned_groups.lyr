@@ -1,0 +1,618 @@
+// MEM.SHARE - chapters 21 and 29. Spawned join and race groups and partially applied
+// polymorphic functions over distinct futures: ownership, drop order, cancellation,
+// suspension and worker-crossing controls.
+
+let spawned_join_pauses := (
+  id := "MEM.SHARE.636",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        let left := future (
+          log "l1";
+          give_turn ();
+          log "l2";
+          u32 20
+        );
+        let right := future (
+          log "r1";
+          give_turn ();
+          log "r2";
+          u32 22
+        );
+        with scope
+          let sib := spawn (
+            future (
+              log "s1";
+              give_turn ();
+              log "s2";
+              u32 0
+            )
+          )
+          let child := spawn (join (left, right))
+          let (a, b) := child.await
+          sib.await + a + b
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("s1", "l1", "r1", "s2", "l2", "r2"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+let spawned_join_sibling_fails := (
+  id := "MEM.SHARE.637",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> (
+        let res := with attempt
+          let t1    := arc.new (token 1)
+          let left  := future (box    t1)
+          let right := future (refuse 9)
+          with scope
+            let child := spawn (join (left, right))
+            let (_, _) := child.await
+            u32 0;
+        log "after";
+        match res with
+          | ok v  -> v
+          | err _ -> u32 9
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "after"),
+    native := pass,
+  ),
+)
+
+let spawned_join_unpolled_sibling := (
+  id := "MEM.SHARE.638",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> (
+        let res := with attempt
+          let b2    := box (arc.new (token 2))
+          let left  := future (refuse 7)
+          let right := future (
+            log "unexpected";
+            b2;
+            u32 22
+          )
+          with scope
+            let child := spawn (join (left, right))
+            let (_, b) := child.await
+            b;
+        log "after";
+        match res with
+          | ok v  -> v
+          | err _ -> u32 7
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "after"),
+    native := pass,
+  ),
+)
+
+let spawned_join_cancelled_unstarted := (
+  id := "MEM.SHARE.639",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> (
+        let res := with attempt
+          let b1   := box (arc.new (token 1))
+          let b2   := box (arc.new (token 2))
+          let left := future (
+            log "bad1";
+            b1;
+            u32 10
+          )
+          let right := future (
+            log "bad2";
+            b2;
+            u32 20
+          )
+          with scope
+            let _ := spawn (join (left, right))
+            refuse 5;
+        log "after";
+        match res with
+          | ok _  -> u32 0
+          | err _ -> u32 5
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "closed 1", "after"),
+    native := pass,
+  ),
+)
+
+let spawned_join_unawaited_owned := (
+  id := "MEM.SHARE.640",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> (
+        let left  := future (box (arc.new (token 1)));
+        let right := future (box (arc.new (token 2)));
+        let ans   := with scope
+          let _ := spawn (join (left, right))
+          u32 42;
+        log "after";
+        ans
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "closed 1", "after"),
+    native := pass,
+  ),
+)
+
+let spawned_race_owned := (
+  id := "MEM.SHARE.641",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> (
+        let b1   := box (arc.new (token 1));
+        let b2   := box (arc.new (token 2));
+        let fast := future (
+          b1;
+          u32 42
+        );
+        let slow := future (
+          log "slow_start";
+          give_turn ();
+          log "unexpected";
+          b2;
+          u32 99
+        );
+        let ans := with scope
+          let child := spawn (race (fast, slow))
+          child.await;
+        log "after";
+        ans
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "closed 2", "after"),
+    native := pass,
+  ),
+)
+
+let spawned_join_worker_scope := (
+  id := "MEM.SHARE.642",
+  source := raw """
+    let main :=
+      | () -> (
+        let left  := future (u32 20);
+        let right := future (u32 22);
+        with scope 2
+          let child := spawn (join (left, right))
+          let other := spawn (future (u32 100))
+          let (a, b) := child.await
+          a + b + other.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "142",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+let partial_drop_unpolled_owner := (
+  id := "MEM.SHARE.643",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let second :=
+      | (x : a) (y : a) -> (
+        x;
+        y
+      )
+
+    let main :=
+      | () -> (
+        let b1   := box (arc.new (token 1));
+        let half := second (
+          future (
+            log "unexpected";
+            b1;
+            u32 1
+          )
+        );
+        let work := half (future (u32 42));
+        log "made";
+        with scope
+          let child := spawn work
+          child.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "made"),
+    native := pass,
+  ),
+)
+
+let partial_widen_owned_second := (
+  id := "MEM.SHARE.644",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let second :=
+      | (x : a) (y : a) -> (
+        x;
+        y
+      )
+
+    let main :=
+      | () -> (
+        let b2   := box (arc.new (token 2));
+        let half := second (
+          future (
+            log "unexpected";
+            u32 1
+          )
+        );
+        let work := half (
+          future (
+            b2;
+            u32 42
+          )
+        );
+        log "made";
+        let ans := with scope
+          let child := spawn work
+          child.await;
+        log "done";
+        ans
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "closed 2", "done"),
+    native := pass,
+  ),
+)
+
+let partial_mixed_owned_captures := (
+  id := "MEM.SHARE.645",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let second :=
+      | (x : a) (y : a) -> (
+        x;
+        y
+      )
+
+    let main :=
+      | () -> (
+        let b1   := box (arc.new (token 1));
+        let s1   := "${u32 12345}";
+        let a2   := arc.new (token 2);
+        let half := second (
+          future (
+            b1;
+            s1;
+            u32 1
+          )
+        );
+        let work := half (
+          future (
+            a2;
+            u32 42
+          )
+        );
+        log "made";
+        let ans := with scope
+          let child := spawn work
+          child.await;
+        log "done";
+        ans
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "made", "closed 2", "done"),
+    native := pass,
+  ),
+)
+
+let partial_drop_unused_and_await := (
+  id := "MEM.SHARE.646",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let second :=
+      | (x : a) (y : a) -> (
+        x;
+        y
+      )
+
+    let main :=
+      | () -> (
+        let b0    := box (arc.new (token 0));
+        let stale := second (
+          future (
+            b0;
+            u32 99
+          )
+        );
+        stale;
+        log "dropped_half";
+        let b1   := box (arc.new (token 1));
+        let b2   := box (arc.new (token 2));
+        let half := second (
+          future (
+            b1;
+            u32 1
+          )
+        );
+        let work := half (
+          future (
+            b2;
+            u32 42
+          )
+        );
+        log "made";
+        let ans := work.await;
+        log "done";
+        ans
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 0", "dropped_half", "closed 1", "made", "closed 2", "done"),
+    native := pass,
+  ),
+)
+
+let partial_pausing_and_unused_work := (
+  id := "MEM.SHARE.647",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let second :=
+      | (x : a) (y : a) -> (
+        x;
+        y
+      )
+
+    let main :=
+      | () -> (
+        let b0     := box (arc.new (token 0));
+        let b1     := box (arc.new (token 1));
+        let b2     := box (arc.new (token 2));
+        let unused := second (
+          future (
+            give_turn ();
+            b0;
+            u32 1
+          )
+        ) (
+          future (
+            b1;
+            u32 2
+          )
+        );
+        unused;
+        log "dropped_work";
+        let half := second (
+          future (
+            log "unused";
+            give_turn ();
+            u32 1
+          )
+        );
+        let work := half (
+          future (
+            log "p1";
+            give_turn ();
+            b2;
+            log "p2";
+            u32 42
+          )
+        );
+        with scope
+          let child := spawn work
+          child.await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 0", "closed 1", "dropped_work", "p1", "closed 2", "p2"),
+    native := pass,
+  ),
+)
+
+let spawned_race_abandoned_owned := (
+  id := "MEM.SHARE.648",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> (
+        let b2   := box (arc.new (token 2));
+        let slow := future (
+          log "s1";
+          give_turn ();
+          log "unexpected";
+          b2;
+          box (arc.new (token 9))
+        );
+        let fast := future (box (arc.new (token 1)));
+        let ans  := with scope
+          let _ := spawn (race (slow, fast))
+          u32 42;
+        log "after";
+        ans
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("s1", "closed 2", "closed 1", "after"),
+    native := pass,
+  ),
+)
+
+let spawned_race_of_join_abandoned_owned := (
+  id := "MEM.SHARE.649",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> (
+        let b3   := box (arc.new (token 3));
+        let slow := future (
+          log "s1";
+          give_turn ();
+          log "unexpected";
+          b3;
+          (box (arc.new (token 8)), box (arc.new (token 9)))
+        );
+        let left  := future (box (arc.new (token 1)));
+        let right := future (box (arc.new (token 2)));
+        let ans   := with scope
+          let _ := spawn (race (slow, join (left, right)))
+          u32 42;
+        log "after";
+        ans
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("s1", "closed 3", "closed 2", "closed 1", "after"),
+    native := pass,
+  ),
+)
+
+let spawned_nested_race_abandoned_owned := (
+  id := "MEM.SHARE.650",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> (
+        let b3    := box (arc.new (token 3));
+        let b2    := box (arc.new (token 2));
+        let outer := future (
+          log "o1";
+          give_turn ();
+          log "unexpected_o";
+          b3;
+          box (arc.new (token 8))
+        );
+        let inner := future (
+          log "i1";
+          give_turn ();
+          log "unexpected_i";
+          b2;
+          box (arc.new (token 9))
+        );
+        let fast := future (box (arc.new (token 1)));
+        let ans  := with scope
+          let _ := spawn (race (outer, race (inner, fast)))
+          u32 42;
+        log "after";
+        ans
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("o1", "i1", "closed 2", "closed 3", "closed 1", "after"),
+    native := pass,
+  ),
+)

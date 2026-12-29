@@ -29,28 +29,30 @@ let task_race_register := 2776
 
 let emit_tasks_runtime : bytes -> u32 :=
   | g -> (
-    let _ := emit_frame_runtime  g;
-    let _ := emit_queue_runtime  g;
-    let _ := emit_result_runtime g;
-    let _ := emit_turn_runtime   g;
+    let _ := emit_section g
+      "\nlet frame_new:=\n |(m:bytes)(count point child:u32):u32->(\n"
+      " let frame:=block_new m (count+2);\n let _:=block_put m frame 0 point;\n"
+      " let _:=block_put m frame 1 child;\n frame)\n\nlet frame_child:=\n"
+      " |(m:bytes)(frame:u32):u32->(\n let child:=block_word m frame 1;\n";
+    let _ := emit_section g
+      " let _:=block_drop m frame;\n child)\n\nlet pause_status:=\n"
+      " |(status w:u32):u32->match w with\n |0->(match status with\n |1->0\n"
+      " |_->status)\n |_->status\n\n"
+      "";
+    let _ := emit_tasks_alone   g;
+    let _ := emit_queue_runtime g;
+    let _ := emit_section g
+      "\nlet task_end:=\n |(m:bytes)(task status value second:u32):u32->(\n"
+      " let left:=block_word m task 6;\n let _:=block_put m task 1 2;\n"
+      " let _:=block_put m task 6 status;\n let _:=block_put m task 7 value;\n"
+      " match status with\n |1->(\n let scope:=block_word m task 4;\n";
+    let _ := emit_section g
+      " let _:=match scope with\n |0->0\n |_->block_put m scope 6 1;\n 1)\n"
+      " |_->(\n let _:=keep m 0 second;\n let _:=task_keep m task 0;\n"
+      " match left with\n |4->drop_task_result m task\n"
+      " |_->0))\n";
+    let _ := emit_turn_runtime g;
     emit_scope_runtime g
-  )
-
-let emit_frame_runtime : bytes -> u32 :=
-  | g -> (
-    let _ := emit_section g
-      "\nlet frame_new :=\n  | (m : bytes) (count point child : u32) : u32 -> (\n"
-      "    let frame := block_new m (count + 2);\n"
-      "    let _     := block_put m frame 0 point;\n"
-      "    let _     := block_put m frame 1 child;\n    frame\n  )\n\n";
-    let _ := emit_section g
-      "let frame_child :=\n  | (m : bytes) (frame : u32) : u32 -> (\n"
-      "    let child := block_word m frame 1;\n"
-      "    let _     := block_drop m frame;\n    child\n  )\n\n"
-      "let pause_status :=\n  | (status w : u32) : u32 -> match w with\n";
-    let _ := emit_text g "    | 0 -> match status with\n      | 1 -> 0\n";
-    let _ := emit_text g "      | _ -> status\n    | _ -> status\n\n";
-    emit_tasks_alone g
   )
 
 // Share the calls for a fixed section of the task runtime. Keep the
@@ -66,122 +68,84 @@ let emit_section : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
 let emit_queue_runtime : bytes -> u32 :=
   | g -> (
     let _ := emit_section g
-      "\nlet tasks_open :=\n  | (m : bytes) (workers : u32) : u32 -> (\n"
-      "    let scope := block_zeros m 7;\n    let _     := match workers with\n"
-      "      | 0 -> 0\n      | _ -> block_put m scope 5 (workers - 1);\n"
-      "    let _     := block_put m scope 3 (word_at m 0);\n";
+      "\nlet tasks_open:=\n |(m:bytes)(workers:u32):u32->(\n"
+      " let scope:=block_zeros m 7;\n let _:=match workers with\n |0->0\n"
+      " |_->block_put m scope 5 (workers-1);\n"
+      " let _:=block_put m scope 3 (word_at m 0);\n";
     let _ := emit_section g
-      "    let _     := block_put m scope 4 (word_at m 36);\n    scope\n  )\n"
-      "\nlet task_queue :=\n  | (m : bytes) (scope task : u32) : u32 -> (\n"
-      "    let _ := block_put m task 2 0;\n"
-      "    let _ := match block_word m scope 0 with\n";
+      " let _:=block_put m scope 4 (word_at m 36);\n scope)\n\nlet task_queue:=\n"
+      " |(m:bytes)(scope task:u32):u32->(\n let _:=block_put m task 2 0;\n"
+      " let _:=match block_word m scope 0 with\n |0->block_put m scope 0 task\n"
+      " |_->block_put m (block_word m scope 1) 2 task;\n block_put m scope 1 task)\n";
     let _ := emit_section g
-      "      | 0 -> block_put m scope 0 task\n"
-      "      | _ -> block_put m (block_word m scope 1) 2 task;\n"
-      "    block_put m scope 1 task\n  )\n\nlet task_last :=\n"
-      "  | (m : bytes) (task : u32) : u32 -> match block_word m task 3 with\n";
+      "\nlet task_last:=\n |(m:bytes)(task:u32):u32->match block_word m task 3"
+      " with\n |0->task\n |_->task_last m (block_word m task 3)\n\nlet task_spawn:=\n"
+      " |(m:bytes)(scope frame further cleanup:u32):u32->(\n"
+      " let task:=block_zeros m (further+10);\n let _:=block_put m task 0 frame;\n";
     let _ := emit_section g
-      "    | 0 -> task\n    | _ -> task_last m (block_word m task 3)\n"
-      "\nlet task_spawn :=\n"
-      "  | (m : bytes) (scope frame further cleanup : u32) : u32 -> (\n"
-      "    let task := block_zeros m (further + 10);\n";
+      " let _:=block_put m task 4 scope;\n"
+      " let _:=block_put m task 5 (block_word m scope 3);\n"
+      " let _:=block_put m task 8 further;\n"
+      " let _:=block_put m task (9+further) cleanup;\n";
     let _ := emit_section g
-      "    let _    := block_put m task 0 frame;\n"
-      "    let _    := block_put m task 4 scope;\n"
-      "    let _    := block_put m task 5 (block_word m scope 3);\n"
-      "    let _    := block_put m task 8 further;\n";
+      " let _:=match block_word m scope 2 with\n |0->block_put m scope 2 task\n"
+      " |_->block_put m (task_last m (block_word m scope 2)) 3 task;\n"
+      " let _:=task_queue m scope task;\n task)\n\nlet task_keep:=\n"
+      "";
     let _ := emit_section g
-      "    let _    := block_put m task (9 + further) cleanup;\n"
-      "    let _    := match block_word m scope 2 with\n"
-      "      | 0 -> block_put m scope 2 task\n"
-      "      | _ -> block_put m (task_last m (block_word m scope 2)) 3 task;\n";
-    let _ := emit_section g
-      "    let _ := task_queue m scope task;\n    task\n  )\n\nlet task_keep :=\n"
-      "  | (m : bytes) (task i : u32) : u32 -> match i < block_word m task 8 with\n"
-      "    | false -> 0\n    | true  -> (\n"
-      "      let _ := block_put m task (i + 9) (kept m i);\n";
-    let _ := emit_section g
-      "      task_keep m task (i + 1)\n    )\n\nlet task_kept :=\n"
-      "  | (m : bytes) (task i : u32) : u32 -> match i < block_word m task 8 with\n"
-      "    | false -> 0\n    | true  -> (\n"
-      "      let _ := keep m i (block_word m task (i + 9));\n";
-    emit_text g "      task_kept m task (i + 1)\n    )\n"
-  )
-
-let emit_result_runtime : bytes -> u32 :=
-  | g -> (
-    let _ := emit_section g
-      "\nlet task_end :=\n"
-      "  | (m : bytes) (task status value second : u32) : u32 -> (\n"
-      "    let left := block_word m task 6;\n    let _ := block_put m task 1 2;\n"
-      "    let _ := block_put m task 6 status;\n";
-    let _ := emit_section g
-      "    let _ := block_put m task 7 value;\n    match status with\n"
-      "      | 1 -> (\n        let scope := block_word m task 4;\n"
-      "        let _     := match scope with\n          | 0 -> 0\n"
-      "          | _ -> block_put m scope 6 1;\n        1\n      )\n      | _ -> (\n";
-    let _ := emit_text g
-      "        let _ := keep m 0 second;\n        let _ := task_keep m task 0;\n";
-    let _ := emit_text g "        match left with\n";
-    let _ := emit_text g "          | 4 -> drop_task_result m task\n";
-    emit_text g "          | _ -> 0\n      )\n  )\n"
+      " |(m:bytes)(task i:u32):u32->match i<block_word m task 8 with\n |false->0\n"
+      " |true->(\n let _:=block_put m task (i+9) (kept m i);\n"
+      " task_keep m task (i+1))\n\nlet task_kept:=\n"
+      " |(m:bytes)(task i:u32):u32->match i<block_word m task 8 with\n |false->0\n";
+    emit_text g
+      " |true->(\n let _:=keep m i (block_word m task (i+9));\n task_kept m task (i+1))\n"
   )
 
 let emit_turn_runtime : bytes -> u32 :=
   | g -> (
     let _ := emit_section g
-      "\nlet task_run :=\n"
-      "  | (m : bytes) (scope task w : u32) : (u32, u32, u32) -> (\n"
-      "    let provider := word_at m 0;\n    let link     := word_at m 36;\n"
-      "    let _        := set_word m 0  (block_word m task  5);\n";
+      "\nlet task_run:=\n |(m:bytes)(scope task w:u32):(u32,u32,u32)->(\n"
+      " let provider:=word_at m 0;\n let link:=word_at m 36;\n"
+      " let _:=set_word m 0 (block_word m task 5);\n"
+      " let _:=set_word m 36 (block_word m scope 4);\n";
     let _ := emit_section g
-      "    let _        := set_word m 36 (block_word m scope 4);\n"
-      "    let (status, value, second) := resume m (block_word m task 0) w;\n"
-      "    let _ := block_put m task 5 (word_at m 0);\n"
-      "    let _ := set_word m 0  provider;\n    let _ := set_word m 36 link;\n";
+      " let (status,value,second):=resume m (block_word m task 0) w;\n"
+      " let _:=block_put m task 5 (word_at m 0);\n let _:=set_word m 0 provider;\n"
+      " let _:=set_word m 36 link;\n (status,value,second))\n\nlet task_turn:=\n"
+      " |(m:bytes)(scope:u32):u32->(\n let task:=block_word m scope 0;\n";
     let _ := emit_section g
-      "    (status, value, second)\n  )\n\nlet task_turn :=\n"
-      "  | (m : bytes) (scope : u32) : u32 -> (\n"
-      "    let task := block_word m scope 0;\n"
-      "    let _    := block_put m scope 0 (block_word m task 2);\n";
+      " let _:=block_put m scope 0 (block_word m task 2);\n"
+      " match block_word m task 1 with\n |2->0\n |_->task_poll m scope task 0)\n"
+      "\nlet task_poll:=\n |(m:bytes)(scope task race:u32):u32->(\n"
+      "";
+    let _ := match pause_register g joins_register with
+      | 2 -> emit_text g " let group:=block_word m (block_word m task 0) 0;\n"
+      | _ -> 0;
     let _ := emit_section g
-      "    match block_word m task 1 with\n      | 2 -> 0\n"
-      "      | _ -> task_poll m scope task 0\n  )\n\nlet task_poll :=\n"
-      "  | (m : bytes) (scope task race : u32) : u32 -> (\n"
-      "    let (status, value, second) := task_run m scope task 0;\n";
+      " let (status,value,second):=task_run m scope task 0;\n match status with\n"
+      " |3->(\n let _:=block_put m task 0 value;\n let _:=block_put m task 1 1;\n"
+      " match race with\n |0->(\n let _:=task_queue m scope task;\n 0)\n"
+      " |1->task_poll m scope task race\n |_->0)\n";
+    let _ := match pause_register g joins_register with
+      | 2 -> emit_text g " |0 when group=65536->group_end m task value\n"
+      | _ -> 0;
+    let _ := emit_text g " |_->task_end m task status value second)\n\n";
     let _ := emit_section g
-      "    match status with\n      | 3 -> (\n"
-      "        let _ := block_put m task 0 value;\n"
-      "        let _ := block_put m task 1 1;\n        match race with\n"
-      "          | 0 -> (\n            let _ := task_queue m scope task;\n";
-    let _ := emit_text g
-      "            0\n          )\n          | 1 -> task_poll m scope task race\n";
-    let _ := emit_text g "          | _ -> 0\n      )\n      | _ -> ";
-    let _ := emit_text g "task_end m task status value second\n  )\n\n";
-    emit_round_runtime g
-  )
-
-let emit_round_runtime : bytes -> u32 :=
-  | g -> (
-    let _ := emit_text g
-      "let tasks_count :=\n  | (m : bytes) (task count : u32) : u32 -> match task ";
-    let _ := emit_text g "with\n    | 0 -> count\n";
-    let _ := emit_text g "    | _ -> tasks_count m (block_word m task 2) (count + 1)\n";
-    let _ := emit_text g
-      "\nlet tasks_round :=\n  | (m : bytes) (scope count : u32) : u32 -> match ";
-    let _ := emit_text g
-      "count with\n    | 0 -> 0\n    | _ -> match task_turn m scope with\n";
-    let _ := emit_text g
-      "      | 1 -> 1\n      | _ -> tasks_round m scope (count - 1)\n\n";
-    let _ := emit_text g
-      "let tasks_turn :=\n  | (m : bytes) (scope status value second : u32) : ";
-    let _ := emit_text g "(u32, u32, u32)\n    -> match status with\n    | 3 -> (\n";
-    let _ := emit_text g "      let failed := tasks_round m scope (tasks_count m ";
-    let _ := emit_text g "(block_word m scope 0) 0);\n";
+      "let tasks_count:=\n |(m:bytes)(task count:u32):u32->match task with\n"
+      " |0->count\n |_->tasks_count m (block_word m task 2) (count+1)\n\n"
+      "let tasks_round:=\n |(m:bytes)(scope count:u32):u32->match count with\n"
+      " |0->0\n |_->(match task_turn m scope with\n |1->1\n";
+    let _ := emit_section g
+      " |_->tasks_round m scope (count-1))\n\nlet tasks_turn:=\n"
+      " |(m:bytes)(scope status value second:u32):(u32,u32,u32)->match status"
+      " with\n |3->(\n let failed:=tasks_round m scope "
+      "(tasks_count m (block_word m scope 0) 0);\n";
     let _ := emit_group_clock g true;
-    let _ := emit_text g "      let (after, given, other) := resume m value failed;\n";
-    let _ := emit_text g "      tasks_turn m scope after given other\n    )\n";
-    emit_text g "    | _ -> (status, value, second)\n"
+    emit_section g
+      " let (after,given,other):=resume m value failed;\n"
+      " tasks_turn m scope after given other)\n"
+      " |_->(status,value,second)\n"
+      ""
   )
 
 // At the outer retry the body and its queue have each had one turn.
@@ -208,24 +172,33 @@ let group_clock : bytes -> bool :=
 let emit_scope_runtime : bytes -> u32 :=
   | g -> (
     let _ := emit_section g
-      "\nlet task_pair :=\n  | (m : bytes) (task : u32) : (u32, u32, u32) -> (\n"
-      "    let _      := match block_word m task 4 with\n      | 0 -> 0\n"
-      "      | _ -> take_task_result m task;\n    let _      := task_kept m task 0;\n"
-      "    let second := match block_word m task 8 with\n";
-    let _ := emit_text g
-      "      | 0 -> 0\n      | _ -> kept m 0;\n    (block_word m task 6, ";
-    let _ := emit_text g "block_word m task 7, second)\n  )\n\n";
+      "\nlet task_pair:=\n |(m:bytes)(task:u32):(u32,u32,u32)->(\n"
+      " let _:=match block_word m task 4 with\n |0->0\n |_->take_task_result m task;\n"
+      " let _:=task_kept m task 0;\n let second:=match block_word m task 8 with\n"
+      " |0->0\n |_->kept m 0;\n (block_word m task 6,block_word m task 7,second))\n\n";
     let _ := match pause_register g task_race_register with
       | 0 -> 0
-      | _ -> emit_task_race g;
+      | _ -> (
+        let _ := emit_ready_task g "task_race";
+        emit_section g
+          " |_->(match task_poll m (block_word m task 4) task 1 with\n"
+          " |1->(1,0,0)\n"
+          " |_->task_pair m task)\n\n"
+          ""
+      );
     let _ := emit_section g
-      "let task_cancel :=\n"
-      "  | (m : bytes) (task : u32) : u32 -> match block_word m task 1 with\n"
-      "    | 2 -> drop_task_result m task\n    | _ -> (\n"
-      "      let _ := take_task_result m task;\n      let _ := block_put m task 1 2;\n";
-    let _ := emit_text g
-      "      let (_, _, _) := task_run m (block_word m task 4) task 1;\n";
-    let _ := emit_text g "      0\n    )\n\n";
+      "let task_cancel:=\n |(m:bytes)(task:u32):u32->match block_word m task 1"
+      " with\n |2->drop_task_result m task\n |state->(\n"
+      " let _:=take_task_result m task;\n let _:=block_put m task 1 2;\n"
+      "";
+    let _ := match pause_register g joins_register with
+      | 2 -> emit_section g
+        " let w:=match state with\n"
+        " |0 when block_word m (block_word m task 0) 0=65536->2\n"
+        " |_->1;\n"
+        " let (_,_,_):=task_run m (block_word m task 4) task w;\n"
+      | _ -> emit_text g " let (_,_,_):=task_run m (block_word m task 4) task 1;\n";
+    let _ := emit_text g " 0)\n\n";
     emit_task_await_runtime g
   )
 
@@ -234,17 +207,11 @@ let emit_ready_task : bytes -> bytes -> u32 :=
   | g name -> (
     let _ := emit_text g "let ";
     let _ := emit_text g name;
-    let _ := emit_text g " :=\n  | (m : bytes) (task : u32) : (u32, u32, u32) -> ";
-    emit_text g "match block_word m task 1 with\n    | 2 -> task_pair m task\n"
-  )
-
-// A race polls its first task in place. A worker may still need
-// turns to deliver the report. Never append a second queue link.
-let emit_task_race : bytes -> u32 :=
-  | g -> (
-    let _ := emit_ready_task g "task_race";
-    let _ := emit_text g "    | _ -> match task_poll m (block_word m task 4) ";
-    emit_text g "task 1 with\n      | 1 -> (1, 0, 0)\n      | _ -> task_pair m task\n\n"
+    emit_section g
+      ":=\n |(m:bytes)(task:u32):(u32,u32,u32)->"
+      "match block_word m task 1 with\n"
+      " |2->task_pair m task\n"
+      ""
   )
 
 let emit_task_await_runtime : bytes -> u32 :=
@@ -253,50 +220,37 @@ let emit_task_await_runtime : bytes -> u32 :=
     // must still start fresh siblings before returning the result.
     let _ := emit_ready_task g "task_await";
     let _ := match group_clock g with
-      | false -> emit_plain_wait g
+      | false -> (
+        let _ := emit_section g
+          " |_->task_wait m task\n\nlet task_wait:=\n"
+          " |(m:bytes)(task:u32):(u32,u32,u32)->(\n let scope:=block_word m task 4;\n"
+          " let head:=block_word m scope 0;\n let ends:=match block_word m task 1 with\n"
+          " |2->(match head with\n |0->1\n |_->block_word m head 1%2)\n |_->0;\n";
+        let _ := emit_section g
+          " match ends with\n |0->(match task_turn m scope with\n |1->(1,0,0)\n"
+          " |_->task_wait m task)\n |_->task_pair m task)\n\nlet tasks_finish:=\n"
+          " |(m:bytes)(scope:u32):(u32,u32,u32)->match block_word m scope 0 with\n"
+          " |0->(0,0,0)\n |_->(match task_turn m scope with\n |1->(1,0,0)\n";
+        emit_text g " |_->tasks_finish m scope)\n"
+      )
       | true  -> (
-        let _ := emit_text g "    | _ -> task_wait m (block_word m task 4) task\n\n";
-        let _ := emit_text g "let tasks_finish :=\n";
-        let _ := emit_text g "  | (m : bytes) (scope : u32) : (u32, u32, u32) -> ";
-        let _ := emit_text g "task_wait m scope 0\n\n";
+        let _ := emit_section g
+          " |_->task_wait m (block_word m task 4) task\n\n"
+          "let tasks_finish:=\n"
+          " |(m:bytes)(scope:u32):(u32,u32,u32)->task_wait m scope 0\n\n"
+          "";
         emit_wait_step g false
       );
-    emit_tasks_free g
-  )
-
-let emit_plain_wait : bytes -> u32 :=
-  | g -> (
     let _ := emit_section g
-      "    | _ -> task_wait m task\n\nlet task_wait :=\n"
-      "  | (m : bytes) (task : u32) : (u32, u32, u32) -> (\n"
-      "    let scope := block_word m task 4;\n    let head  := block_word m scope 0;\n"
-      "    let ends  := match block_word m task 1 with\n      | 2 -> match head with\n";
-    let _ := emit_section g
-      "        | 0 -> 1\n        | _ -> block_word m head 1 % 2\n      | _ -> 0;\n"
-      "    match ends with\n      | 0 -> match task_turn m scope with\n"
-      "        | 1 -> (1, 0, 0)\n        | _ -> task_wait m task\n"
-      "      | _ -> task_pair m task\n  )\n\nlet tasks_finish :=\n";
-    let _ := emit_text g "  | (m : bytes) (scope : u32) : (u32, u32, u32) -> match ";
-    let _ := emit_text g "block_word m scope 0 with\n    | 0 -> (0, 0, 0)\n";
-    let _ := emit_text g "    | _ -> match task_turn m scope with\n";
-    emit_text g "      | 1 -> (1, 0, 0)\n      | _ -> tasks_finish m scope\n"
-  )
-
-let emit_tasks_free : bytes -> u32 :=
-  | g -> (
-    let _ := emit_section g
-      "\nlet tasks_free :=\n"
-      "  | (m : bytes) (scope task : u32) : u32 -> match task with\n"
-      "    | 0 -> block_drop m scope\n    | _ -> (\n"
-      "      let next := block_word m task 3;\n      let _    := task_cancel m task;\n";
-    let _ := emit_text g
-      "      let _ := block_drop m task;\n      tasks_free m scope next\n    )\n";
-    let _ := emit_text g
-      "\nlet tasks_drop :=\n  | (m : bytes) (scope : u32) : u32 -> tasks_free m ";
-    let _ := emit_text g "scope (block_word m scope 2)\n\nlet task_past :=\n";
-    let _ := emit_text g "  | (m : bytes) (status scope : u32) : (u32, u32, u32) -> ";
-    let _ := emit_text g "match status with\n    | 1 -> (block_word m scope 6, 0, 0)\n";
-    emit_text g "    | _ -> (0, 0, 0)\n"
+      "\nlet tasks_free:=\n |(m:bytes)(scope task:u32):u32->match task with\n"
+      " |0->block_drop m scope\n |_->(\n let next:=block_word m task 3;\n"
+      " let _:=task_cancel m task;\n let _:=block_drop m task;\n"
+      " tasks_free m scope next)\n\nlet tasks_drop:=\n";
+    emit_section g
+      " |(m:bytes)(scope:u32):u32->tasks_free m scope (block_word m scope 2)\n\n"
+      "let task_past:=\n |(m:bytes)(status scope:u32):(u32,u32,u32)->"
+      "match status with\n |1->(block_word m scope 6,0,0)\n"
+      " |_->(0,0,0)\n"
   )
 
 // The scope of a function whose tasks may pause lies in the machine, and its variable
@@ -331,8 +285,8 @@ let close_tasks : bytes -> u32 -> u32 -> u32 :=
 // A child runs under its scope's provider and failure handlers. Account for
 // calls deferred at spawn after leaving the arm, attempt or inner provider.
 // The code survives an await that replaced the record's type with its result.
-let note_submissions : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g scope task at -> match true with
+let note_submissions : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b scope task at -> match true with
     | _ when generation_failed g       -> 0
     | _ when task = task_register g 12 -> 0
     | _ -> (
@@ -341,15 +295,32 @@ let note_submissions : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when task_ran < load_word g (record + 4) -> 0
         | _ when load_word g record = scope ->
           match load_word g (record + 16) with
-            | 0    -> 0
+            | 0 -> 0
+            | code when is_task code ->
+              note_group_calls g b (code - type_task_base) 0 at
             | code -> note_call g (code - 1) at
         | _                                 -> 0;
-      note_submissions g scope (task + 1) at
+      note_submissions g b scope (task + 1) at
     )
+
+let note_group_calls : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b group i at -> (
+    let count := load_word g (task_record group + 8);
+    match i < count with
+      | false -> 0
+      | true  -> (
+        let ty := load_word g (task_record (group + 1 + i) + 8);
+        let _  := match true with
+          | _ when submitted g ty -> 0
+          | _ when is_task ty     -> note_group_calls g b (ty - type_task_base) 0 at
+          | _                     -> note_call g (future_index g b ty at) at;
+        note_group_calls g b group (i + 1) at
+      )
+  )
 
 let finish_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b scope first at -> (
-    let _ := note_submissions g (task_register g 4) first at;
+    let _ := note_submissions g b (task_register g 4) first at;
     let (status, value) := begin_step g at;
     let _ := match nested_queue g with
       | true  -> (
@@ -406,39 +377,65 @@ let emit_result_cleanup : bytes -> u32 -> u32 -> u32 :=
 // variable, the type of the result and any call deferred to the scope.
 let start_frame : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32, u32) :=
   | g b known operand direct at -> (
-    let index := future_index g b known at;
-    let given := function_type g b index at;
-    let code  := match direct with
-      | true  -> (
-        let _ := note_call g index at;
-        0
-      )
-      | false -> index + 1;
-    let _ := mark_callee g index;
+    let group := is_task known;
+    let index := match group with
+      | true  -> 0
+      | false -> future_index g b known at;
+    let given := match group with
+      | true  -> child_type g b known at
+      | false -> function_type g b index at;
     let _ := match true with
+      | _ when generation_failed g   -> 0
       | _ when copies_result g given -> 0
       | _ when holdable given        -> 0
       | _                            -> lacking g lacking_expression at;
-    let _     := add_flag g index pause_started;
-    let _     := set_pause_register g 32 1;
-    let count := push_words g known operand 0 0 at;
-    let frame := fresh_variable g at;
-    let _     := emit_binding g frame;
-    let _     := emit_text    g "frame_new m ";
-    let _     := emit_decimal g count;
-    let _     := emit_byte    g 32;
-    let _     := emit_decimal g (index * 64);
-    let _     := emit_text g " 0;";
-    let _     := match count with
-      | 0 -> 0
-      | _ -> (
-        let _ := reserve_wildcard g at;
-        let _ := emit_on_line g 0 "let _ := ";
-        let _ := emit_future_words g b frame count 0;
-        emit_byte g 59
-      );
-    let _ := pop_unwind g count;
-    (frame, given, code)
+    let _ := set_pause_register g 32 1;
+    match group with
+      | true  -> (
+        let id   := known - type_task_base;
+        let word := match load_word g (task_record id + 4) with
+          | 75 -> 0
+          | _  -> 1;
+        let _     := set_pause_register g joins_register 2;
+        let frame := match generation_failed g with
+          | true  -> 0
+          | false -> start_group g b id word false direct at;
+        let _ := match frame with
+          | 0 -> 0
+          | _ -> unbind_from g (frame + 1) (load_word g 36 + 1);
+        let code := match direct with
+          | true  -> 0
+          | false -> known;
+        (frame, given, code)
+      )
+      | false -> (
+        let code := match direct with
+          | true  -> (
+            let _ := note_call g index at;
+            0
+          )
+          | false -> index + 1;
+        let _     := mark_callee g index;
+        let _     := add_flag g index pause_started;
+        let count := push_words g known operand 0 0 at;
+        let frame := fresh_variable g at;
+        let _     := emit_binding g frame;
+        let _     := emit_text    g "frame_new m ";
+        let _     := emit_decimal g count;
+        let _     := emit_byte    g 32;
+        let _     := emit_decimal g (index * 64);
+        let _     := emit_text g " 0;";
+        let _     := match count with
+          | 0 -> 0
+          | _ -> (
+            let _ := reserve_wildcard g at;
+            let _ := emit_on_line g 0 "let _ := ";
+            let _ := emit_future_words g b frame count 0;
+            emit_byte g 59
+          );
+        let _ := pop_unwind g count;
+        (frame, given, code)
+      )
   )
 
 let emit_future_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=

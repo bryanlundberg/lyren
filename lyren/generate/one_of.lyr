@@ -99,6 +99,90 @@ let choice_full : u32 -> bool :=
     | true  -> false
     | false -> (slot - generate_shown_end) % choice_stride = row_words
 
+let future_width : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g clause count best -> match count with
+    | 0 -> best
+    | _ -> (
+      let row  := taken_record (count - 1);
+      let mark := load_word g (row + 4);
+      let next := match true with
+        | _ when opposite (load_word g row = clause) -> best
+        | _ when mark - keeps_choice < row_words + 1 ->
+          larger_of best (mark - keeps_choice)
+        | _                                          -> best;
+      future_width g clause (count - 1) next
+    )
+
+// Pack a concrete future for a generic parameter that mixes distinct futures,
+// or request a retry with a width large enough for both captures.
+let align_future :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b pattern argument found operand expected at -> (
+    let clause := load_word g generate_call_clause;
+    let is_fut := match is_function found with
+      | false -> false
+      | true  -> first_input g b (shape_code g found) = 0;
+    let stored_child := match stored_future g expected with
+      | false -> false
+      | true  -> child_owner - record_owner g expected < row_words + 1;
+    let expect_fut := match is_function expected with
+      | false -> false
+      | true  -> first_input g b (shape_code g expected) = 0;
+    let written := input_written b pattern;
+    let generic := match true with
+      | _ when open_input b pattern -> true
+      | _ when written = 0          -> false
+      | _                           -> free_letter g b (unwrapped b written);
+    let width := match true with
+      | _ when opposite is_fut  -> 0
+      | _ when clause = 0       -> 0
+      | _ when 0 < expected     -> 0
+      | _ when opposite generic -> 0
+      | _ -> future_width g clause (load_word g generate_taken_base) 0;
+    match true with
+      | _ when generation_failed g -> (found, operand)
+      | _ when clause = 0          -> (found, operand)
+      | _ when opposite is_fut     -> (found, operand)
+      | _ when 0 < width    -> (
+        let known := known_function g b found at;
+        let words := larger_of width (words_of known + 1);
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when row_words < words   -> not_lowered g at
+          | _ -> (
+            let result := typed_result g b (shape_code g known - 1) at;
+            let _      := wait_part g type_unit at;
+            let _      := wait_part g result    at;
+            let place  := entry_kept g (child_owner - words) 2 at;
+            store_known g b known operand (child_place place words) at
+          )
+      )
+      | _ when stored_child -> store_function g b argument found operand expected
+      | _ when expect_fut   -> (
+        let k1 := chosen_function g b expected at;
+        let k2 := known_function g b found at;
+        let r1 := match true with
+          | _ when generation_failed g -> 0
+          | _ when k1 = k2             -> 0
+          | _                          -> typed_result g b (shape_code g k1 - 1) at;
+        let r2 := match r1 with
+          | 0 -> 0
+          | _ -> typed_result g b (shape_code g k2 - 1) at;
+        let needed := larger_of (words_of k1) (words_of k2) + 1;
+        match true with
+          | _ when generation_failed g -> (0, 0)
+          | _ when k1 = k2             -> (found, operand)
+          | _ when opposite (r1 = r2)  -> (found, operand)
+          | _ when row_words < needed  -> not_lowered g at
+          | _ -> (
+            let _ := store_word g (generate_taken_base + 4) clause;
+            let _ := store_word g (generate_taken_base + 8) (keeps_choice + needed);
+            not_lowered g at
+          )
+      )
+      | _                   -> (found, operand)
+  )
+
 // Visit the leaves of a packed group in the order group_parts gives them.
 // With a total, remember the largest width at each position. Without one,
 // just step past a nested group to find the slot of its next sibling.

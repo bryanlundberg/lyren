@@ -177,7 +177,11 @@ let tasks_within : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
 let spawn_future : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b head argument at -> (
     let (ty, operand) := lower g b argument;
-    let known  := scheduled_future g b ty at;
+    let word  := group_word ty;
+    let inner := match word with
+      | 0 -> ty
+      | _ -> type_task_base + unpack_group g b word ty operand argument at;
+    let known  := scheduled_future g b inner at;
     let leaves := may_leave g b head argument known at;
     let _      := match leaves with
       | true  -> note_leaving g
@@ -185,6 +189,9 @@ let spawn_future : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let scope  := task_register g 4;
     let task   := task_register g 12;
     let record := task_record task;
+    let value  := match word with
+      | 0 -> operand
+      | _ -> 0;
     match true with
       | _ when generation_failed g -> (0, 0)
       | _ when scope = 0           -> failed_pair (lacking g lacking_handler at)
@@ -192,8 +199,8 @@ let spawn_future : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         failed_pair (lacking g lacking_expression at)
       | _ -> (
         let (held, handle, source) := match keeps_tasks g with
-          | true  -> start_task g b known operand leaves (talks b argument) at
-          | false -> (operand, 0, argument);
+          | true  -> start_task g b known value leaves (talks b argument) at
+          | false -> (value, 0, argument);
         let _ := store_word g record scope;
         let _ := keep_record g task task_waits known held source at;
         let _ := set_task_register g 12 (task + 1);
@@ -351,14 +358,6 @@ let reaches_scope : bytes -> u32 -> bool :=
 // Whether the step can submit or await through the enclosing runtime queue.
 let queue_reaches : bytes -> u32 -> bool :=
   | g scope -> load_word g task_queue_wall < scope
-
-// Giving the parent task's turn can expose a child failure just as
-// awaiting that child can. An inner attempt must let it through.
-let note_turn_scope : bytes -> u32 -> u32 -> u32 :=
-  | g scope at -> match true with
-    | _ when reaches_scope g scope   -> 0
-    | _ when pause_register g 28 = 0 -> 0
-    | _                              -> note_awaited_scope g scope at
 
 let note_awaited_scope : bytes -> u32 -> u32 -> u32 :=
   | g scope at -> (
@@ -570,12 +569,15 @@ let run_alone : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let whole  := load_word g 100;
     let future := load_word g (record + 16);
     let known  := load_word g (record + 8);
-    let _      := match generation_failed g with
-      | true  -> 0
-      | false -> refuse_kept g (future_index g b known at) at;
-    let _ := store_word g 100 0;
-    let (ty, operand) :=
-      run_code g b known (load_word g (record + 12)) future at;
+    let _      := store_word g 100 0;
+    let (ty, operand) := match is_task known with
+      | true  -> await_task g b (known - type_task_base) false at
+      | false -> (
+        let _ := match generation_failed g with
+          | true  -> 0
+          | false -> refuse_kept g (future_index g b known at) at;
+        run_code g b known (load_word g (record + 12)) future at
+      );
     let _ := store_word g 100 whole;
     (ty, operand)
   )
