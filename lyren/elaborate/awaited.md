@@ -232,7 +232,9 @@ such names and leaves the first waiting if it cannot check all of them, see
 [TYP.TERM.099–113](../.x/tests/types/terms/returned_free.lyr).
 A type that holds a function or a loan other than a text needs a written type.
 The stages after this one read from it how often a function runs and whether an
-input lends.
+input lends. So no input around it takes a letter either, wherever the two stand, as in
+`| g -> (| m -> take g + take g)` and `| m g -> take g`, see awaits_input and
+[untold_function_outside](../../tests/soundness/ownership/untold_function_outside.lyr).
 
 Each later verdict still refuses an input that waits, so an error in the clause, as a
 second move of the input, is `unsupported binder`, see
@@ -253,7 +255,7 @@ See [INF.NAME.209–228](../.x/tests/inference/names/numbers.lyr).
 | --- | --- |
 | `dbl (u32 3) true` and `dbl 4 "b"` | Accepted, with a letter for `m` at each call |
 | `dbl true true` | A type error at the first `true` |
-| None, or only `dbl 3 true` | `unsupported binder` at `n`, since nothing chooses a width, also [behind a free input](../../tests/next/untyped/behind.lyr) |
+| None, or only `dbl 3 true` | `unsupported binder` at `n`, since nothing chooses a width, also [behind a free input](../../tests/next/untyped/behind.lyr) or [behind a let](../../tests/soundness/types/number_behind_let.lyr) |
 | `dbl (u32 3) true` and `dbl (u16 4) true` | `unsupported generic`, also from two declarations |
 | `dbl (u32 3) true` and `u8 300`, in any order | A type error at `300`, which has nothing to do with `dbl` |
 

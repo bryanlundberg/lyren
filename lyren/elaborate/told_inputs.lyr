@@ -64,7 +64,7 @@ let told_inputs : bytes -> bytes -> u32 -> u32 -> told_widths -> u32 :=
       | true  -> (
         let _ := clear_words e untold_at (untold_checks + 4);
         let _ := state_inputs e ty;
-        ty
+        mark_type e value ty
       )
   )
 
@@ -196,55 +196,92 @@ let mark_held : bytes -> u32 -> u32 -> u32 :=
 // source has to write that type, which comes before a feature that this checker lacks,
 // since only the open number may ask for it. Then the digits of each numeral meet the
 // type that the calls gave it.
-let close_held : bytes -> bytes -> u32 -> u32 :=
-  | b e index -> match true with
-    | _ when load_word e held_checks = 0  -> 0
-    | _ when verdict e = verdict_rejected -> 0
-    | _ when verdict e = verdict_limit    -> 0
-    | _ when index = declaration_count e  -> match elaborate_failed e with
-      | true  -> 0
-      | false -> (
+let close_held : bytes -> bytes -> u32 :=
+  | b e -> (
+    let checks := load_word e held_checks;
+    let end    := load_word b 20 - 20;
+    match true with
+      | _ when checks = 0 -> 0
+      | _ when verdict e = verdict_rejected -> 0
+      | _ when verdict e = verdict_limit    -> 0
+      | _ when awaits_input b e syntax_node_base end 0 false an_open_number -> (
+        let _ := forget_verdict e;
+        let _ := store_word e untold_checks (checks - 1);
+        refuse_untold e reason_untold
+      )
+      | _ when elaborate_failed e -> 0
+      | _ -> (
         let _ := store_word e held_checks 0;
         close_numerals b e elaborate_type_base
       )
-    | _ -> (
-      let ty    := declaration_type  e index;
-      let value := declaration_value e index;
-      let whole := match parameters_of e index with
-        | 0 -> ty
-        | _ -> 0;
-      match refuse_open b e value 0 ty whole with
-        | true  -> 0
-        | false -> close_held b e (index + 1)
-    )
-
-// Whether an input from this pattern on, or one of a clause that body gives behind the
-// last, has an open number, which refuses it. whole is the type of the clause, or zero
-// where a letter stands for another input, which needs no written type.
-let refuse_open : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b e body pattern ty whole -> (
-    let t      := resolve e ty;
-    let held   := type_first e t;
-    let given  := unwrapped b body;
-    let clause := first_child b given;
-    match true with
-      | _ when pattern = 0 -> match node_kind b given = tree_clauses with
-        | false -> false
-        | true  -> (
-          let first := first_child b (first_child b clause);
-          refuse_open b e (clause_body b clause) first ty whole
-        )
-      | _ when opposite (type_kind e t = type_arrow) -> false
-      | _ when opposite (leaves_part e held type_numeral) ->
-        refuse_open b e body (next_sibling b pattern) (type_second e t) whole
-      | _ -> (
-        let _ := forget_verdict e;
-        let _ := clear_words e untold_at (untold_checks + 4);
-        let _ := store_word e untold_at (node_start b pattern + 1);
-        let _ := store_word e untold_type  held;
-        let _ := store_word e untold_whole whole;
-        let _ := store_word e untold_checks (load_word e held_checks - 1);
-        let _ := refuse_untold e reason_untold;
-        true
-      )
   )
+
+// What an input without a written type must not have in the end: a number that no call
+// fixed, or, once the inputs around it take letters, a loan or a function whose calls
+// nothing counted, as those of g in | g -> (| m -> once g + once g).
+let input_fault := (
+  | an_open_number
+  | an_untold_use
+)
+
+// Whether an input whose type nothing in front of it told has the fault, from this
+// pattern on or in a clause behind the record on, up to last. The first one in the
+// source waits from here, and found says whether there is one so far. A clause may give
+// another one behind a let, in an arm or in a tuple, so this reads every clause, and an
+// inner one stands before the one around it.
+let awaits_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> input_fault -> bool :=
+  | b e on last pattern found fault -> match true with
+    | _ when pattern = 0 -> match on < last with
+      | false -> found
+      | true  -> (
+        let input := match node_kind b (on + 20) = tree_clause with
+          | true  -> first_child b (first_child b (on + 20))
+          | false -> 0;
+        awaits_input b e (on + 20) last input found fault
+      )
+    | _ when node_kind b (unwrapped b pattern) = tree_tuple -> (
+      let part   := first_child b (unwrapped b pattern);
+      let inside := awaits_input b e (last + 20) last part found fault;
+      awaits_input b e on last (next_sibling b pattern) inside fault
+    )
+    | _ -> (
+      let number := load_half e (mark_row pattern);
+      let first  := elaborate_type_base + (number - 1) * 16;
+      let untold := match number with
+        | 0 -> false
+        | _ -> type_kind e first = type_meta;
+      let ty := match untold with
+        | true  -> resolve e first
+        | false -> 0;
+      let wrong := match fault with
+        | an_open_number -> leaves_part e ty type_numeral
+        | an_untold_use  -> match type_kind e ty with
+          | _ when ty = 0 -> false
+          | 10            -> runs_of e ty = runs_shape
+          | _ when has_gap e ty -> false
+          | _                   -> opposite (told_whole e ty);
+      let next   := next_sibling b pattern;
+      let place  := node_start b pattern + 1;
+      let sooner := match true with
+        | _ when opposite wrong -> false
+        | _ when found          -> place < load_word e untold_at
+        | _                     -> true;
+      match sooner with
+        | false -> awaits_input b e on last next found fault
+        | true  -> (
+          let checks := load_word e untold_checks;
+          let whole  := match last < on with
+            | true  -> 0
+            | false -> noted_type e (on + 20);
+          let _ := clear_words e untold_at (untold_checks + 4);
+          let _ := store_word e untold_at     place;
+          let _ := store_word e untold_name   pattern;
+          let _ := store_word e untold_type   ty;
+          let _ := store_word e untold_checks checks;
+          let _ := match true with
+            | _ when opposite (node_kind b (on + 20) = tree_clauses) -> 0
+            | _ when leaves_part e whole type_parameter              -> 0
+            | _ -> store_word e untold_whole whole;
+          awaits_input b e on last next true fault
+        )
+    )
