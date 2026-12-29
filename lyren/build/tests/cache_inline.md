@@ -143,6 +143,13 @@ end, contain at least one byte and fit its source. Compare each preceding
 gap and the final suffix byte for byte. Tags must match and lie in 0–5.
 The two bodies at a given position can have different lengths.
 
+For short gaps, the [comparison](../cache_selection.lyr) keeps one 16 KiB
+window per source in the driver's existing scratch space. Each cursor can
+cross a window boundary independently. A longer gap uses both windows
+and leaves both cursors past their old contents. The [replay](inline_relocation.lyr)
+changes 512 unused bodies, checks the clean B0 bytes and rejects a retained
+byte change on either side of the boundary in either source.
+
 The [body filter](../../compiler/body_key.lyr) uses C0's worklist to propose
 unused bodies. An empty table costs no second scan. Before publishing any
 row, the [independent scan](../../compiler/suite_closure.lyr) checks that

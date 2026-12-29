@@ -33,6 +33,7 @@ let check_relocation : u32 -> u32 -> bool -> u32 :=
     let _     := ensure (matching_parts src now a b) "Rejected two unused edits.\n";
     let _     := reject_parts now live b (run_filter key live);
     let c0    := under tools "c0_wide";
+    let _     := check_gap_windows key c0;
     let old   := run_filter c0 src;
     let fresh := run_filter c0 now;
     let _     := ensure (same old fresh) "An unused edit changed B0.\n";
@@ -44,6 +45,45 @@ let check_relocation : u32 -> u32 -> bool -> u32 :=
     let after  := relocation_case tools work probe now fresh base "now";
     ensure (before < after) "The raw instruction count did not grow.\n"
   )
+
+// The two inputs cross the 16 KiB boundary at different declarations.
+// Each omitted expression grows, but no retained byte or B0 byte changes.
+let check_gap_windows : u32 -> u32 -> u32 :=
+  | key c0 -> (
+    let old := cold_source (literal "1\n");
+    let now := cold_source (literal "100000\n");
+    let a   := run_filter key old;
+    let b   := run_filter key now;
+    let _   := ensure (length a = 512 * 12) "Missing unused functions.\n";
+    let _   := ensure (matching_parts old now a b) "Lost a shifted gap.\n";
+    let _   := ensure (same (run_filter c0 old) (run_filter c0 now))
+      "Changed the clean image after unused edits.\n";
+    let _ := reject_parts (change_gap old 16383) now a b;
+    let _ := reject_parts (change_gap old 16384) now a b;
+    let _ := reject_parts old (change_gap now 16383) a b;
+    reject_parts old (change_gap now 16384) a b
+  )
+
+let cold_source : u32 -> u32 :=
+  | suffix -> (
+    let header := literal "let env.core.num.(u32)\n";
+    let entry  := literal "let main : u32 -> u32 := | x -> 42\n";
+    cat header (cold_functions suffix 0 512) entry
+  )
+
+let cold_functions : u32 -> u32 -> u32 -> u32 :=
+  | suffix i end -> match end - i with
+    | 1 -> (
+      let body := literal " : u32 -> u32 := | x -> x + ";
+      append (cat (literal "let cold") (digits i) body) suffix
+    )
+    | _ -> (
+      let mid := (i + end) / 2;
+      append (cold_functions suffix i mid) (cold_functions suffix mid end)
+    )
+
+let change_gap : u32 -> u32 -> u32 :=
+  | src i -> cat (slice src 0 i) (literal "!") (slice src (i + 1) (length src))
 
 let relocation_probe : u32 -> u32 -> bool -> u32 :=
   | tools work darwin -> (

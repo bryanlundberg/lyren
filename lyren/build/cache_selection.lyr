@@ -1,7 +1,7 @@
 // Shared by the packaged driver and the native selection replay.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(alloc, bytes, size)
 
 let image_limit := 16777216
 
@@ -40,18 +40,23 @@ let matching_parts : u32 -> u32 -> u32 -> u32 -> bool :=
   | old now prior spans -> match length_only spans with
     | 0                 -> false
     | n when 0 < n % 12 -> false
-    | n when length_only prior = n ->
-      equal_parts old now (buffer prior) (buffer spans) 0 0 0
+    | n when length_only prior = n -> (
+      // Remember both limits even when the two length cache slots coincide.
+      let windows := alloc 16;
+      let _       := store_word windows 8  (length_only old);
+      let _       := store_word windows 12 (length_only now);
+      equal_parts old now (buffer prior) (buffer spans) windows 0 0 0
+    )
     | _                            -> false
 
 // The two cursors advance independently. Compare each retained gap, the
 // scalar tag and the entire suffix. The tags are 0 through 5 in unused_rows.
 // Check order before unsigned subtraction.
-let equal_parts : u32 -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | old now a b i x y -> match size a - 1 - i with
-    | 0 -> match length_only old - x = length_only now - y with
+let equal_parts : u32 -> u32 -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | old now a b windows i x y -> match size a - 1 - i with
+    | 0 -> match load_word windows 8 - x = load_word windows 12 - y with
       | false -> false
-      | true  -> equal_data (old + 4 + x) (now + 4 + y) (length_only old - x)
+      | true  -> equal_data (old + 4 + x) (now + 4 + y) (load_word windows 8 - x)
     | _ when 5 < load_word a (i + 8) -> false
     | _ when load_word a (i + 8) = load_word b (i + 8) -> (
       let left    := load_word a i;
@@ -59,19 +64,49 @@ let equal_parts : u32 -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       let old_end := load_word a (i + 4);
       let new_end := load_word b (i + 4);
       match left with
-        | _ when bad_span old x left old_end  -> false
-        | _ when bad_span now y right new_end -> false
+        | _ when bad_span (load_word windows 8) x left old_end   -> false
+        | _ when bad_span (load_word windows 12) y right new_end -> false
         | _ when left - x = right - y ->
-          match equal_data (old + 4 + x) (now + 4 + y) (left - x) with
+          match same_gap windows old now x y (left - x) with
             | false -> false
-            | true  -> equal_parts old now a b (i + 12) old_end new_end
+            | true  -> equal_parts old now a b windows (i + 12) old_end new_end
         | _                           -> false
     )
     | _                                                -> false
 
 let bad_span : u32 -> u32 -> u32 -> u32 -> bool :=
-  | unit cursor start end -> match start with
-    | _ when start < cursor         -> true
-    | _ when length_only unit < end -> true
-    | _ when start < end            -> false
-    | _                             -> true
+  | limit cursor start end -> match start with
+    | _ when start < cursor -> true
+    | _ when limit < end    -> true
+    | _ when start < end    -> false
+    | _                     -> true
+
+// Nearby gaps usually share both reads. No other operation between
+// comparisons uses the two transfer windows. A longer gap overwrites
+// both, but leaves both cursors beyond the ends saved here.
+let same_gap : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | windows old now x y n -> match n with
+    | 0                -> true
+    | _ when 16384 < n -> equal_data (old + 4 + x) (now + 4 + y) n
+    | _ -> (
+      let b := scratch 0;
+      let i := gap_start windows 0 old x n;
+      let j := gap_start windows 4 now y n;
+      equal_words b i b j n
+    )
+
+// Keep the nominal end of each window in source coordinates. The
+// last read stops at the record end. bad_span already checked the gap.
+let gap_start : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | windows slot unit x n -> (
+    let end := load_word windows slot;
+    let pos := 16 + slot * 4096;
+    match end < x + n with
+      | false -> pos + 16384 + x - end
+      | true  -> (
+        let k := chunk (load_word windows (slot + 8) - x, 16384);
+        let _ := read_store (unit + 4 + x) (scratch 0) pos k;
+        let _ := store_word windows slot (x + 16384);
+        pos
+      )
+  )
