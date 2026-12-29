@@ -1,11 +1,14 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, size)
-let env.std.text.copy.(filled)
+let env.std.text.copy.(filled, take)
+let env.std.text.rules.substrings.(is_at)
 let env.deps.compiler.backends.native.host_process.(host_close)
 let env.deps.driver.native.host.(append_bytes, open_file)
 let env.package.compiler.book.comparison.frames.(text_length)
-let env.package.compiler.book.comparison.visibility.(reveal, rule_index, title_start)
+let env.package.compiler.book.comparison.visibility.(
+  reveal, reveal_rules, rule_index, title_start
+)
 let env.package.compiler.book.content.(find_text)
 let env.package.compiler.book.hooks.(coda_wasm, link_handler)
 let env.package.compiler.book.link
@@ -140,6 +143,10 @@ let check_cards : bytes -> bytes -> u32 :=
 let check_titles : bytes -> bytes -> bytes -> u32 :=
   | dir program pages -> (
     let _ := check_width (alloc 2);
+    let _ := check_visibility "0010010030";
+    let _ := check_visibility "00100100300";
+    let _ := check_visibility "001001003000";
+    let _ := check_visibility "001001003004";
     let (long, _) := title_start "R0010</em>" "</em>" 0 0 269;
     let _ := match long with
       | true  -> fail "Accepted a truncated rule ID"
@@ -215,17 +222,20 @@ let check_width : bytes -> u32 :=
 
 let only_rules : bytes -> bytes -> bytes :=
   | ids count -> (
-    let mask := filled 1 269;
-    let _    := reveal_rules mask ids 0;
-    append_bytes mask count
+    let buf := append_bytes (filled 1 269) ids;
+    let _   := require (reveal_rules buf 269) "invalid search rule ID";
+    append_bytes (take 269 buf) count
   )
 
-// List the visible rules as consecutive three-digit numbers.
-let reveal_rules : bytes -> bytes -> u32 -> u32 :=
-  | mask ids i -> match i with
-    | _ when i = size ids -> 0
-    | _ -> (
-      let entry := rule_index ids i (size mask);
-      let _     := require (reveal mask entry) "invalid search rule ID";
-      reveal_rules mask ids (i + 3)
-    )
+// On failure retain preceding reveals and leave the encoded IDs alone.
+let check_visibility : bytes -> u32 :=
+  | ids -> (
+    let mask := append_bytes (filled 1 3) ids;
+    let _    := match reveal_rules mask 3 with
+      | true  -> fail "Accepted an invalid final rule ID"
+      | false -> 0;
+    let _ := require (get (mask, 0) = 0) "Repeated visible rule";
+    let _ := require (get (mask, 1) = 1) "Unlisted rule";
+    let _ := require (get (mask, 2) = 0) "Last visible rule";
+    require (is_at ids mask 3) "Rule list changed"
+  )
