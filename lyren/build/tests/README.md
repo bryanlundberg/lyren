@@ -266,7 +266,7 @@ checkout with a packed `lyr` and an empty build directory.
 2. In [evict.lyr](../evict.lyr) change the literal `"linked"` to `"linkex"`.
    Build again and compare with `cmp`. The image must differ. Undo the edit
    and rebuild. The image must match the saved copy byte for byte.
-3. Repeat with the slash code 47 changed to 46 in `path_parts` in
+3. Repeat with the slash code 47 changed to 46 in `place_in` in
    [entries.lyr](../capacity/entries.lyr). Repeat both edits and restorations
    once more. Leave the product and its key in place throughout.
 4. Expect reuse on the next unchanged build. Build `//driver/capacity:rows`

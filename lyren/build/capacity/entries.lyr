@@ -11,31 +11,40 @@ let env.core.(
 // linked/. A key such as .config/plans.key keeps its full name and
 // must still be printed after non-key files.
 let {pub} owner_span : ref (slice u8) -> bool -> (u32, bool) :=
-  | name linked -> (
-    let (stop, key) := entry_suffix name;
+  | name linked -> owner_in name 0 (slice.len name) linked
+
+// Find the owner before copying its name. The offsets exclude the
+// cache root and the line break, even in the last row without LF.
+let {pub} owner_in : ref (slice u8) -> u32 -> u32 -> bool -> (u32, bool) :=
+  | input start end linked -> (
+    let (stop, key) := suffix_in input start end;
     match linked with
-      | true -> (stop, key)
-      | _ when stop = slice.len name -> (stop, key)
-      | _ -> match place_of name with
+      | true              -> (stop, key)
+      | _ when stop = end -> (stop, key)
+      | _ -> match place_in input start end with
         | deep _ -> (stop, key)
-        | _      -> (slice.len name, key)
+        | _      -> (end,  key)
   )
 
 // A cache file can be the product, its key, its object or a temporary
 // file left by an interrupted move. Return the length before the suffix
 // and whether this is the key, which must go last.
 let {pub} entry_suffix : ref (slice u8) -> (u32, bool) :=
-  | name -> (
-    let n := slice.len name;
-    match byte_at name (n - 1) with
+  | name -> suffix_in name 0 (slice.len name)
+
+let suffix_in : ref (slice u8) -> u32 -> u32 -> (u32, bool) :=
+  | input start end when start < end ∧ end ≤ slice.len input -> (
+    match byte_at input (end - 1) with
       // .key and .o
       | 121
-        when (byte_at name (n - 4) = 46)
-          ∧ (byte_at name (n - 3) = 107)
-          ∧ (byte_at name (n - 2) = 101) -> (n - 4, true)
-      | 111 when byte_at name (n - 2) = 46 -> (n - 2, false)
-      | _                                  -> (before_number name n, false)
+        when (4 ≤ end - start)
+          ∧ (byte_at input (end - 4) = 46)
+          ∧ (byte_at input (end - 3) = 107)
+          ∧ (byte_at input (end - 2) = 101) -> (end - 4, true)
+      | 111 when (2 ≤ end - start) ∧ (byte_at input (end - 2) = 46) -> (end - 2, false)
+      | _ -> (before_number input start end end, false)
   )
+  | _ _ end -> (end, false)
 
 // A missing byte cannot be part of any of the suffixes.
 let byte_at : ref (slice u8) -> u32 -> u8 :=
@@ -43,15 +52,14 @@ let byte_at : ref (slice u8) -> u32 -> u8 :=
   | _ _ -> 0
 
 // Keep the old convention that even a trailing dot ends the stem.
-let before_number : ref (slice u8) -> u32 -> u32 :=
-  | name 0 -> slice.len name
-  | name end when end - 1 < slice.len name -> (
-    match name[end - 1] with
-      | 46                 -> end - 1
-      | c when c - 48 < 10 -> before_number name (end - 1)
-      | _                  -> slice.len name
+let before_number : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | input start end at when start < at ∧ at - 1 < slice.len input -> (
+    match input[at - 1] with
+      | 46                 -> at - 1
+      | c when c - 48 < 10 -> before_number input start end (at - 1)
+      | _                  -> end
   )
-  | name _ -> slice.len name
+  | _ _ end _ -> end
 
 // Suite notes already hold the path. A product note starts with the
 // label //PACKAGE:TARGET. A colon in a later field cannot split it.
