@@ -430,6 +430,9 @@ its value. Status 1 means it failed and already dropped what it held.
   or `let held := pair (first (box 1));`, keeps it open, and each use finds its
   instance. The checker gives the local one type for all of its uses, and its answers
   give the numerals of those uses that type, so all the instances are one.
+  In `run (| h -> h 1) next`, the arrow from `run` tells the clause that `h` is
+  a function. The [input](instances.lyr) waits for the call of the clause to supply
+  its [code and captures](../.x/tests/effects/rows/parameters.lyr).
 - **One function for a result.** Code that a call reaches is known, so a match whose arms
   give two functions gives a value of a [place](stored.md#arms-that-give-different-functions).
   A recursive function that gives a function is typed until its passes agree: a call of
