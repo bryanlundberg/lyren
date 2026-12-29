@@ -31,6 +31,8 @@ let env.package.machine.constants
 
 let env.package.machine.tables
 
+let env.package.arch.access
+
 let env.package.arch.forms
 
 let env.package.arch.alike
@@ -108,6 +110,9 @@ let entries := tables.lists + 32096
 
 // Whether this is about the loops with a call.
 let is_busy := tables.lists + 32098
+
+// One cell after is_busy, before the rows of upward.lyr.
+let writing := tables.lists + 32100
 
 let busy : bytes -> bool :=
   | b -> cells.load b is_busy = 1
@@ -436,6 +441,7 @@ let settle : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let _      := candidates.begin b;
+      let _      := cells.store b writing 0;
       let _      := each_block b reached head to false k stop;
       let taken  := cells.load b entries;
       let room   := (most_entries - taken) / span;
@@ -486,14 +492,35 @@ let body : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
     | _ when at = stop -> 0
     | _ -> (
       let _ := match code.form b at with
-        | words.pair -> match forms.held b at with
+        | words.pair   -> match forms.held b at with
           | forms.first   -> 0
           | forms.second  -> 0
           | forms.neither -> each b head to n ends (at + 2) (at + 6)
+        | words.acting -> address b at ends
+        | words.atomic -> cells.store b writing 1
         | words.on_floats -> each b head to n ends (at + 2) (code.after b at)
         | _               -> 0;
       body b head to n ends (code.after b at) stop
     )
+
+// Only the first walk collects stores. The second can ask for a scaled
+// offset if the loop has no store to feed a later load. This is a cost
+// choice only. The load stays in place, with the same bounds check.
+let address : bytes -> u32 -> bool -> u32 :=
+  | b at ends -> match ends with
+    | false -> match code.operation b at |> words.writes_memory with
+      | true  -> cells.store b writing 1
+      | false -> 0
+    | true  -> match code.operation b at with
+      | 28 when cells.load b writing = 0 -> mark_load b at (cells.load b (at + 2))
+      | _                                -> 0
+
+let mark_load : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match busy b with
+    | true  -> 0
+    | false -> match constants.is_known b v with
+      | true  -> cells.store b at access.loop_word
+      | false -> 0
 
 let each : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
   | b head to n ends place stop -> match place with

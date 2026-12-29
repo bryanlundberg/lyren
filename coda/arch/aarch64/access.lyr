@@ -117,9 +117,28 @@ let is_zero : bytes -> u32 -> bool :=
       | true  -> false
       | false -> true
 
+// early.lyr marks a load32 (28) with 2 in the upper byte. This is
+// distinct from 1 for a proof in within.lyr. Read the marker first and
+// check the literal again, independently of the loop analysis.
+let {pub} loop_word := 28 + 2 * 256
+
 // Find the address of the access at a place, and trap if one of its bytes is outside of
 // the memory. within.lyr knows the accesses that cannot be.
 let {pub} reach : bytes -> u32 -> u32 -> width -> u32 -> (place, u32) :=
+  | b at v many to -> match cells.load b at with
+    | cell when cell = loop_word -> loop_load b v many to
+    | _                          -> ordinary b at v many to
+
+let loop_load : bytes -> u32 -> width -> u32 -> (place, u32) :=
+  | b v many to -> match constants.is_known b v with
+    | false -> checked b v many to
+    | true  -> match constants.low b v with
+      | n when 16383 < n          -> fixed b n many to
+      | n when 0 < n % 4          -> fixed b n many to
+      | n when is_inside b n many -> (number n, to)
+      | n -> fixed b n many to
+
+let ordinary : bytes -> u32 -> u32 -> width -> u32 -> (place, u32) :=
   | b at v many to -> match within.is_known b at with
     | false -> checked b v many to
     | true  -> match v with
