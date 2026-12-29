@@ -279,7 +279,10 @@ argument (join_arguments in [arms.lyr](arms.lyr)), so `(| some n -> n | none -> 
 covers both cases, `(| 0 -> 1 | n -> n) x` tests the number that `x` tells, and a
 record pattern takes the record apart. A tuple of names chooses nothing, so it stays an
 input and takes the told type apart as a written one, as `(a, b)` in
-`(| (a, b) -> a + b) (u32 1, u32 2)` does. In
+`(| (a, b) -> a + b) (u32 1, u32 2)` does. The parts tell their types as they
+would on their own. In `(| (xs, n) -> xs[0] + n) ([u8 1], u8 2)` the first part
+tells an array of one byte. See
+[INF.APP.224–228](../.x/tests/inference/application/shapes.lyr). In
 `(| p -> p.age + 1) (age := u8 7,)` the argument tells a product with the label
 `age` and the type `u8`. Each field must tell its type and each label must be
 unique. See [INF.APP.195–199](../.x/tests/inference/application/constraints.lyr).
