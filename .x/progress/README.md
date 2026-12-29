@@ -118,7 +118,12 @@ the final zero byte. It validates each issue number before looking up the
 target, so a bad number cannot be masked by an unknown case or rule.
 
 The [span searches](parse/spans.lyr) stop at the end of the current field
-or line. A handoff column needs a space on each side of the pipe. An escaped
+or line. The [handoff check](parse/check_handoff.lyr) looks for the header
+at a line start and skips one separator line. A missing header and an empty
+table have separate diagnostics. A truncated header or separator without
+its final LF stops collection before any area is written.
+
+A handoff column needs a space on each side of the pipe. An escaped
 pipe inside a cell stays in the text, and a partial separator at the end of
 a row cannot supply a missing column. The area list and its issue links
 use the same [three cell spans](parse/check_cells.lyr), including empty
