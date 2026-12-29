@@ -111,7 +111,17 @@ arm that gives a function tells the arrow.
 A [selected child of a join or race](turns.md#returned-groups) can own
 its captures. It uses a separate entry for each width and result type.
 The [arm table](dispatch.lyr) tells the [drop helper](holders.lyr) what
-each tag holds. The restrictions below apply to copyable places.
+each tag holds.
+
+A stored signature lists the inputs and result of a call. The tag selects
+the actual captures. Both [copy checks](value_copies.lyr) stop at a stored
+child that owns its captures, even inside another future. Awaiting a local
+moves the group once. [MEM.SHARE.634–635](../.x/tests/ownership/sharing/races.lyr)
+check cleanup in a loop and under shadowing.
+[RUN.UNIT.646–648](../.x/tests/evaluation/units/task_results.lyr) check box
+lifetimes and scalar captures through locals and futures.
+
+The restrictions below apply to copyable places.
 
 ## Not yet
 

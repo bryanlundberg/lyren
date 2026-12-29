@@ -497,3 +497,127 @@ let growing_choices := (
     heap := "0",
   ),
 )
+
+// Awaiting a local join releases its box once. The next two boxes stay distinct.
+let shadowed_join := (
+  id := "RUN.UNIT.646",
+  law := "R022",
+  source := raw """
+    let peek : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let choose :=
+      | (k : u32) -> match k with
+        | 0 -> join (future (u32 7), future (u32 1))
+        | _ -> (
+          let o := box (u32 4);
+          join (
+            future (
+              o;
+              u32 5
+            ),
+            future (u32 6)
+          )
+        )
+
+    let run :=
+      | () -> (
+        let job := choose 1;
+        let (r, _) := job.await;
+        let job := u32 0;
+        r + job
+      )
+
+    let main :=
+      | () -> (
+        let r := run ();
+        let a := box (u32 111);
+        let b := box (u32 222);
+        (r, peek a, peek b)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(5, 111, 222)",
+    drops := ("run", "main", "main"),
+    destroys := ("box", "box", "box"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// A pattern binds the scalar arm. Await the owning arm directly for comparison.
+let bound_race := (
+  id := "RUN.UNIT.647",
+  law := "R022",
+  source := raw """
+    let choose :=
+      | (k a b : u32) -> match k with
+        | 0 -> race (future (a * 1000 + b), future (u32 1))
+        | _ -> (
+          let o := box (u32 4);
+          race (
+            future (
+              o;
+              u32 5
+            ),
+            future (u32 6)
+          )
+        )
+
+    let main :=
+      | () -> (
+        let (job, n) := (choose 0 10 20, u32 1);
+        let r   := job.await;
+        let job := u32 0;
+        (r, n + job, (choose 1 10 20).await)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(10020, 1, 5)",
+    drops := ("main",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// Another future captures the selected race before the name is rebound.
+let captured_race := (
+  id := "RUN.UNIT.648",
+  law := "R022",
+  source := raw """
+    let choose :=
+      | (k a b : u32) -> match k with
+        | 0 -> race (future (a * 1000 + b), future (u32 1))
+        | _ -> (
+          let o := box (u32 4);
+          race (
+            future (
+              o;
+              u32 5
+            ),
+            future (u32 6)
+          )
+        )
+
+    let main :=
+      | () -> (
+        let job  := choose 0 10 20;
+        let work := future (job.await);
+        let r    := work.await;
+        let job  := u32 0;
+        r + job
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "10020",
+    native := pass,
+    heap := "0",
+  ),
+)

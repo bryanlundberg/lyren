@@ -518,3 +518,100 @@ let live_winner := (
     native := pass,
   ),
 )
+
+// Each iteration consumes one clone. The outer owner survives both awaits.
+let local_in_loop := (
+  id := "MEM.SHARE.634",
+  law := "R022",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let choose :=
+      | (k : u32) (o : arc token) -> match k with
+        | 0 -> race (future (u32 7), future (u32 1))
+        | _ -> race (
+          future (
+            o;
+            u32 5
+          ),
+          future (u32 6)
+        )
+
+    let main :=
+      | () -> (
+        let keep := arc.new (token 1);
+        loop (u32 1) with
+          | 3 -> ()
+          | n -> (
+            let job := choose n (arc.clone keep);
+            let r   := job.await;
+            log "turn ${n} gave ${r}";
+            next (n + 1)
+          );
+        log "end"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("turn 1 gave 5", "turn 2 gave 5", "end", "closed 1"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// Cancellation releases the paused child once, even when job is rebound.
+let shadowed_loser := (
+  id := "MEM.SHARE.635",
+  law := "R022",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let give_turn : () -> () / async
+
+    let choose :=
+      | (k : u32) (o : arc token) -> match k with
+        | 0 -> race (future (u32 7), future (u32 1))
+        | _ -> race (
+          future (
+            give_turn ();
+            o;
+            u32 5
+          ),
+          future (u32 6)
+        )
+
+    let run :=
+      | (o : arc token) -> (
+        let job := choose 1 o;
+        let r   := job.await;
+        let job := u32 0;
+        r + job
+      )
+
+    let main :=
+      | () -> (
+        let keep := arc.new (token 1);
+        let r    := run (arc.clone keep);
+        log "back ${r}";
+        log "end"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("back 6", "end", "closed 1"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
