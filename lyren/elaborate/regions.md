@@ -62,7 +62,7 @@ that leaves the local arena:
   `let h := alloc a;` are values, as
   [MEM.ALLOC.780–788](../.x/tests/ownership/allocation/results.lyr) show. See
   `stored_side` in [regions.lyr](regions.lyr), which `held_storage`, `under_options`
-  and `sum_needs` follow.
+  and `noted_needs` follow.
 - A call that builds such a tree: its head is a function of the unit whose clauses, or
   the arms of their match, each give a constructor with a payload of a sum with handles,
   as `sample` in MEM.ALLOC.580. The scope's provider serves the outermost slot, by
@@ -70,6 +70,14 @@ that leaves the local arena:
   callee or a local of the caller with the constructor's name hides it, and a call
   that leaves inputs builds nothing yet. See `builds_anew` in
   [storage.lyr](storage.lyr).
+- A call that builds such a tree in a scope of the provider that it is given, as
+  `build a` for `build := | (p : provider) -> with alloc p (sample ())`, also behind
+  `let _ := with (alloc p);`. The callee has one clause, that scope is its body, and
+  the body of the scope is a call that builds anew. So the tree keeps the arena of the
+  argument for `p`, as
+  [MEM.ALLOC.791 and 792](../.x/tests/ownership/allocation/providers.lyr) show. A
+  pattern of the clause named `alloc` or as the function called hides it. See
+  `built_by_input` in [storage.lyr](storage.lyr).
 - A sequence gives the handler `alloc p` of such an arena, directly or through
   a local or the arms of a match. The handler keeps the arena whether or not a
   scope installs it, and [chapter 28](../.x/spec/28-computation.md#handler-values)
@@ -86,8 +94,8 @@ that leaves the local arena:
   of it as `make a`, since the call brings the provider of its argument.
 - A sequence gives a clause value that captured a box, a tree, the provider or a
   handler of such an arena. Its type notes the arena beside its kind, see
-  `captured_type` in [owners.lyr](owners.lyr) and `capture_needs` in
-  [storage.lyr](storage.lyr). The reason is `arena`, as in
+  `captured_type` and `noted_needs` in [owners.lyr](owners.lyr). The reason is
+  `arena`, as in
   [EFF.HANDLE.254](../.x/tests/effects/handlers/held.lyr) and
   [MEM.ALLOC.747](../.x/tests/ownership/allocation/providers.lyr) and
   [748](../.x/tests/ownership/allocation/trees.lyr). A function that captured only a
@@ -403,7 +411,10 @@ unsupported `region`, also in some correct programs:
   value, a text or unit, as the box that a function returns, unless its body
   requests nothing.
 - A sequence or an arm gives a value that may keep the arena of one of its names,
-  as `(let p := arena 1; build p)` does. So does a call under
+  as `(let p := arena 1; build p)` does where `build` may serve the tree from another
+  provider ([MEM.ALLOC.794](../.x/tests/ownership/allocation/providers.lyr)), or where
+  that call gives the value of a declaration and meets its type first, which notes no
+  arena (MEM.ALLOC.795). So does a call under
   `let _ := with (alloc p);` whose callee may give something else in some clause, as
   its input: a call only may keep what serves it then.
 - A write moves the box into an older cell that a later expression names again, before

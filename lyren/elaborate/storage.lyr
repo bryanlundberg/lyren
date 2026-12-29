@@ -55,12 +55,9 @@ let lending_kind : bytes -> u32 -> u32 -> u32 :=
   | e t word -> match type_kind e t with
     | 31 when lent_arena e t = word -> 31
     | 32 when lent_arena e t = word -> 32
-    | 7 when branch e 0             -> ascend e (lending_payload   e t word)
-    | 44 when branch e 0            -> ascend e (lending_component e t word)
-    | _                             -> 0
-
-let lending_payload : bytes -> u32 -> u32 -> u32 :=
-  | e option word -> lending_kind e (resolve e (type_first e option)) word
+    | 7 when branch e 0  -> ascend e (lending_kind e (resolve e (type_first e t)) word)
+    | 44 when branch e 0 -> ascend e (lending_component e t word)
+    | _                  -> 0
 
 let lending_component : bytes -> u32 -> u32 -> u32 :=
   | e product word -> match true with
@@ -70,14 +67,6 @@ let lending_component : bytes -> u32 -> u32 -> u32 :=
     | _ -> match lending_kind e (resolve e (type_first e product)) word with
       | 0    -> lending_component e (type_second e product) word
       | kind -> kind
-
-// A clause value notes beside its kind the arena of what it captured, see
-// captured_type, so one that captured a box, a provider or a handler alloc a of a
-// local arena keeps that arena wherever it goes, as a sum does, see sum_needs.
-let capture_needs : bytes -> u32 -> u32 -> bool :=
-  | e t word -> match type_kind e t = type_arrow with
-    | true  -> noted_arena e t = word
-    | false -> false
 
 // The body's effects are those of the enclosing computation, except that box
 // marks its type with the region of a local arena or of an input. A scope
@@ -126,7 +115,7 @@ let check_region : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let held := held_storage e ty;
     let made := match single_slot (type_kind e held) with
       | true  -> type_second e held = region
-      | false -> sum_needs e (resolve e ty) (region_word e region);
+      | false -> noted_needs e (resolve e ty) (region_word e region);
     match true with
       | _ when opposite (can_keep e ty) -> 0
       | _ when opposite made            -> unclear_region e reason_local_arena   at
@@ -136,11 +125,17 @@ let check_region : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // The arenas that the result of a call keeps, if the result is no input that it gives
 // back: those that its arguments and its head brought, maybe, and the one that serves
-// the call, maybe or, where the callee builds the result there, for sure.
+// the call, maybe or, where the callee builds the result there, for sure. A callee
+// that builds it in the arena of a provider that it is given keeps that one for sure.
 let made_by_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e head ty brought -> match builds_anew b e head ty with
-    | true  -> join_arenas (loosened brought) (served_word e)
-    | false -> loosened (join_arenas brought (served_word e))
+  | b e head ty brought -> (
+    let maybe := loosened (join_arenas brought (served_word e));
+    match true with
+      | _ when builds_anew b e head ty -> join_arenas (loosened brought) (served_word e)
+      | _ -> match built_by_input b e head ty with
+        | 0    -> maybe
+        | word -> join_arenas maybe word
+  )
 
 // Whether a call surely gives a value whose outermost slot the provider around it
 // served: the head is a function of the unit, and the body of each of its clauses is
@@ -235,3 +230,66 @@ let nodes_without : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ -> match nodes_without b (first_child b node) name (depth - 1) (left - 1) with
       | 0    -> 0
       | rest -> nodes_without b (next_sibling b node) name depth rest
+
+// The arena of the provider that a call gives its callee for p, where the callee is a
+// checked function of the unit with one clause, a scope of alloc p around a call that
+// builds anew, as | (p : provider) -> with alloc p (sample ()), also as the sequence
+// (let _ := with (alloc p); sample ()). The scope serves the outermost slot of the
+// result from the provider of the argument, by chapter 25, so the result keeps its
+// arena for sure. Zero for any other call.
+let built_by_input : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head ty -> (
+    let found  := checked_callee b e (unwrapped b head);
+    let clause := match found with
+      | 0 -> 0
+      | _ -> only_clause b (declaration_value e (found - 1));
+    let scope := match clause with
+      | 0 -> 0
+      | _ -> (
+        let body := unwrapped b (clause_body b clause);
+        match node_kind b body with
+          | 10 when next_sibling b (first_child b body) = 0 -> first_child b body
+          | _                                               -> body
+      );
+    match true with
+      | _ when scope = 0                -> 0
+      | _ when applies_part b e head ty -> 0
+      | _ -> match node_kind b scope with
+        | 28 -> scope_input b e (first_child b clause) scope head ty
+        | _  -> 0
+  )
+
+// The arena of the argument for the input p that the handler alloc p of a scope names,
+// where the body of the scope is a call that builds anew. Neither alloc nor the
+// function that the body calls may be a pattern of the clause.
+let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e patterns scope head ty -> (
+    let handler := unwrapped b (first_child b scope);
+    let alloc   := first_child b handler;
+    let input   := next_sibling b alloc;
+    let body    := unwrapped b (scope_body_of b scope);
+    let call    := first_child b body;
+    let served  := match node_kind b handler = tree_apply with
+      | true  -> prelude_head b e alloc word_alloc
+      | false -> false;
+    let named := match node_kind b input = tree_name with
+      | true  -> next_sibling b input = 0
+      | false -> false;
+    let calls := match node_kind b body = tree_apply with
+      | true  -> opposite (hides b patterns call)
+      | false -> false;
+    match true with
+      | _ when opposite served        -> 0
+      | _ when opposite named         -> 0
+      | _ when opposite calls         -> 0
+      | _ when hides b patterns alloc -> 0
+      | _ when opposite (builds_anew b e call ty) -> 0
+      | _ -> (
+        let callee   := load_word e region_callee;
+        let argument := first_argument b head;
+        let given    := argument_for b e callee argument (noted_type e input);
+        match supplied_provider b e given (node_start b head) with
+          | 0        -> 0
+          | provider -> named_arena e provider
+      )
+  )
