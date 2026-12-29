@@ -146,27 +146,26 @@ let start_loans : bytes -> u32 -> u32 :=
       let _ := match loan_holder e i = held_by_guard with
         | true  -> write_loan e i (loan_place e i) held_by_value (loan_flags e i)
         | false -> 0;
-      let _ := match loan_mark e i with
+      let mark := loan_mark e i;
+      let _    := match mark with
         | 0 -> 0
         | _ when 0 < loan_holder e i -> 0
-        | _                          -> start_loan e i (loan_mark e i - 1);
+        | _ -> (
+          let at    := mark - 1;
+          let place := loan_place    e i;
+          let part  := loan_elements e i;
+          let _     := match get (e, binding_row (place - 1) + 9) with
+            | 0 -> 0
+            | _ when overlap part whole_place ->
+              reject_because e reason_lent 0 rule_ownership at
+            | _                               -> 0;
+          let _ := store_half e (loan_row i) place_unused;
+          let _ := use_elements e (place - 1) part claiming at;
+          let _ := store_half e (loan_row i) place;
+          mark_loan_at e i 0
+        );
       start_loans e (i + 1)
     )
-
-let start_loan : bytes -> u32 -> u32 -> u32 :=
-  | e i at -> (
-    let place := loan_place    e i;
-    let part  := loan_elements e i;
-    let _     := match get (e, binding_row (place - 1) + 9) with
-      | 0 -> 0
-      | _ when overlap part whole_place ->
-        reject_because e reason_lent 0 rule_ownership at
-      | _                               -> 0;
-    let _ := store_half e (loan_row i) place_unused;
-    let _ := use_elements e (place - 1) part claiming at;
-    let _ := store_half e (loan_row i) place;
-    mark_loan_at e i 0
-  )
 
 // A body being checked for a later run captures the bindings below the
 // capture floor. A place that it lends stays lent to the clause value or the
@@ -214,13 +213,11 @@ let capture_place : bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
       | _ -> 0
   )
 
-// How the function of a holder has the loan of a row.
-let captured_use := (
-  | never_captured
-  | captured_to_read
-  | captured_to_change
-)
-
+// How the function of a holder has the loan of a row:
+//   0  never captured
+//   1  captured to read
+//   2  captured to change
+//
 // Whether the value whose loans stand from row first on has a function that may change
 // what it captured. A function that only reads through an exclusive loan keeps that
 // loan too, but it borrows the name that has it for reading.
@@ -228,21 +225,20 @@ let updates_captured : bytes -> u32 -> u32 -> u32 -> bool :=
   | e first i holder -> match i < loan_count e with
     | false -> false
     | true  -> match captured_as e i holder with
-      | never_captured     -> updates_captured e first (i + 1) holder
-      | captured_to_read   -> updates_captured e first (i + 1) holder
-      | captured_to_change -> match read_through e first i holder with
+      | 2 -> match read_through e first i holder with
         | true  -> updates_captured e first (i + 1) holder
         | false -> true
+      | _ -> updates_captured e first (i + 1) holder
 
-let captured_as : bytes -> u32 -> u32 -> captured_use :=
+let captured_as : bytes -> u32 -> u32 -> u32 :=
   | e i holder -> (
     let flags := loan_flags e i;
     match true with
-      | _ when opposite (elaborate_step e 0)           -> never_captured
-      | _ when opposite (loan_holder e i = holder)     -> never_captured
-      | _ when opposite (mask_has flags loan_retained) -> never_captured
-      | _ when mask_has flags loan_exclusive           -> captured_to_change
-      | _                                              -> captured_to_read
+      | _ when opposite (elaborate_step e 0)           -> 0
+      | _ when opposite (loan_holder e i = holder)     -> 0
+      | _ when opposite (mask_has flags loan_retained) -> 0
+      | _ when mask_has flags loan_exclusive           -> 2
+      | _                                              -> 1
   )
 
 // Whether a name that the function from row i on only reads has the loan of row row.
@@ -250,15 +246,14 @@ let read_through : bytes -> u32 -> u32 -> u32 -> bool :=
   | e i row holder -> match i < loan_count e with
     | false -> false
     | true  -> match captured_as e i holder with
-      | never_captured     -> read_through e (i + 1) row holder
-      | captured_to_change -> read_through e (i + 1) row holder
-      | captured_to_read   -> (
+      | 1 -> (
         let name := lent_name (loan_place e i);
         match name with
           | 0 -> read_through e (i + 1) row holder
           | _ when has_loan e name row 0 -> true
           | _                            -> read_through e (i + 1) row holder
       )
+      | _ -> read_through e (i + 1) row holder
 
 // Whether a name, counted from one, has a loan of the place of this row.
 let has_loan : bytes -> u32 -> u32 -> u32 -> bool :=
@@ -292,18 +287,15 @@ let judge_captures : bytes -> u32 -> u32 -> u32 :=
     | true  -> (
       let _ := match mask_has (name_state e i) state_captured with
         | false -> 0
-        | true  -> judge_capture e i;
+        | true  -> (
+          let _ := use_held e i;
+          match i < capture_floor e with
+            | true  -> 0
+            | false -> put
+              (e, binding_row i + 8, without_flag (name_state e i) state_captured)
+        );
       judge_captures e (i + 1) stop
     )
-
-let judge_capture : bytes -> u32 -> u32 :=
-  | e index -> (
-    let _ := use_held e index;
-    match index < capture_floor e with
-      | true  -> 0
-      | false -> put
-        (e, binding_row index + 8, without_flag (name_state e index) state_captured)
-  )
 
 // A body that runs later has read a part that copies of a name, counted from
 // one, and what it captured for that starts at row i. The part may be copied
@@ -437,21 +429,15 @@ let open_store_body : bytes -> u32 :=
 let close_store_body : bytes -> u32 -> u32 -> u32 :=
   | e node saved -> (
     let opaque := load_word e store_body_state;
-    let _      := match opaque with
-      | 0 -> 0
-      | _ -> record_opaque_closure e node;
-    store_word e store_body_state saved
-  )
-
-let record_opaque_closure : bytes -> u32 -> u32 :=
-  | e node -> (
-    let count := load_word e store_opaque_count;
-    match count < store_opaque_limit with
-      | false -> 0
-      | true  -> (
+    let count  := load_word e store_opaque_count;
+    let _      := match true with
+      | _ when opaque = 0 -> 0
+      | _ when opposite (count < store_opaque_limit) -> 0
+      | _ -> (
         let _ := store_word e (store_opaque_nodes + count * 4) node;
         store_word e store_opaque_count (count + 1)
-      )
+      );
+    store_word e store_body_state saved
   )
 
 let is_opaque_closure : bytes -> u32 -> bool :=

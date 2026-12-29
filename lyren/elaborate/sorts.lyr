@@ -10,19 +10,27 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // The type a signature writes, or zero without one and for the sort of a type.
-// signature_mode tells which parameters it may introduce.
+// mode tells which parameters it may introduce (word 124 of arena.lyr): clauses
+// and a word of the prelude take any parameter, a value takes type letters alone,
+// and by chapter 35 a foreign function takes no binder in braces.
 let written_type : bytes -> bytes -> u32 -> u32 :=
   | b e index -> (
-    let name      := declaration_name e index;
+    let name      := declaration_name  e index;
+    let value     := declaration_value e index;
     let signature := declaration_signature b name;
     let given     := match true with
       | _ when signature = 0            -> true
       | _ when 0 < named_entries b name -> true
       | _ when 0 < declared_sort b name -> true
       | _                               -> false;
-    let mode := signature_mode b e name (declaration_value e index);
-    let _    := store_word e 124 mode;
-    let ty   := match given with
+    let mode := match true with
+      | _ when node_kind b value = tree_clauses -> 1
+      | _ when declares_primitive b name        -> 1
+      | _ when foreign_body b e value           -> 4
+      | _ when foreign_match b e value          -> 4
+      | _                                       -> 3;
+    let _  := store_word e 124 mode;
+    let ty := match given with
       | true  -> 0
       | false -> type_of_tree b e (signature_binders b e (first_child b signature));
     let _ := store_word e 124 0;
@@ -31,38 +39,24 @@ let written_type : bytes -> bytes -> u32 -> u32 :=
       | _ -> open_function e ty
   )
 
-// What a signature may introduce, as word 124 of arena.lyr holds it. Clauses and a word
-// of the prelude take any parameter, and a value type letters alone. By chapter 35 a
-// foreign function has no generics, so it takes no binder in braces either. An effect
-// letter gets through, since external.lyr rejects it at the row of a callback.
-let signature_mode : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e name value -> match true with
-    | _ when node_kind b value = tree_clauses -> 1
-    | _ when declares_primitive b name        -> 1
-    | _ when foreign_body b e value           -> 4
-    | _ when foreign_match b e value          -> 4
-    | _                                       -> 3
-
 // A declaration is evaluated once. Instantiating its type must not give
 // two types to a shared place or let an outstanding loan or duty escape.
 let checked_value : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e index written -> (
     let value := declaration_value e index;
     match parameters_of e index with
-      | 0 -> (kind_value,   check_value    b e value written)
-      | _ -> (kind_generic, reusable_value b e value written)
-  )
-
-let reusable_value : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e value written -> (
-    let at := node_start b value;
-    let (_, state) := initial_value b e (unwrapped b value);
-    match true with
-      | _ when 0 < state                -> reject_rule e rule_ownership at
-      | _ when contains_state e written -> reject_rule e rule_type at
-      | _ when opposite (asks_free e written)    -> unsupported e missing_generic at
-      | _ when opposite (asks_unbound e written) -> unsupported e missing_generic at
-      | _                                        -> check_value b e value written
+      | 0 -> (kind_value, check_value b e value written)
+      | _ -> (
+        let at := node_start b value;
+        let (_, state) := initial_value b e (unwrapped b value);
+        let ty := match true with
+          | _ when 0 < state                -> reject_rule e rule_ownership at
+          | _ when contains_state e written -> reject_rule e rule_type at
+          | _ when opposite (asks_free e written)    -> unsupported e missing_generic at
+          | _ when opposite (asks_unbound e written) -> unsupported e missing_generic at
+          | _                                        -> check_value b e value written;
+        (kind_generic, ty)
+      )
   )
 
 // Whether a declared name is an alias of the word that its value names.
@@ -124,12 +118,18 @@ let zero_universe : bytes -> u32 -> bool :=
 
 let inferred_sort : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e index kind found -> (
-    let name  := declaration_name  e index;
-    let value := declaration_value e index;
+    let name    := declaration_name  e index;
+    let value   := declaration_value e index;
+    let is_prim := declares_primitive b name;
+    let code    := word_code b value;
+    let alias   := match true with
+      | _ when is_prim  -> false
+      | _ when code = 0 -> false
+      | _               -> prelude_head b e value code;
     match kind with
-      | _ when declares_primitive b name -> sort_of_word (word_code b value)
-      | _ when prelude_alias b e value   -> sort_of_word (word_code b value)
-      | 1 -> makes_type
+      | _ when is_prim -> sort_of_word code
+      | _ when alias   -> sort_of_word code
+      | 1              -> makes_type
       | 6 when type_first e found = 0            -> makes_type
       | 6 when family_record e index             -> record_sort e (type_first e found)
       | 8 when type_kind e found = type_function -> takes_one
@@ -195,15 +195,6 @@ let names_row : bytes -> u32 -> bool :=
     | true  -> false
     | false -> 0 < named_entries b name
 
-// Whether a value is a word of the prelude alone, as in let word : type 0 := u32.
-let prelude_alias : bytes -> bytes -> u32 -> bool :=
-  | b e value -> (
-    let code := word_code b value;
-    match code with
-      | 0 -> false
-      | _ -> prelude_head b e value code
-  )
-
 // The sort of a word that makes a type or names an effect, or zero for one that does
 // neither or both. int is a type alone and also takes a width, and state is an effect of a
 // type and also the handler that starts with a value.
@@ -239,30 +230,17 @@ let sort_of_word : u32 -> u32 :=
     | _                            -> 0
 
 // The type of the word that a declaration of env.core names, once the written one says
-// just that. Zero is a sort, which check_sort compares, or a verdict.
+// just that. Zero is a sort, which check_sort compares, or a verdict. Two unknowns are
+// the most that a word has; each must stand for a distinct letter and no other letter
+// may be written.
 let primitive_type : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e index written -> (
     let name  := declaration_name  e index;
     let value := declaration_value e index;
     let at    := node_start b (first_child b (declaration_signature b name));
-    let made  := match written with
-      | 0 -> 0
-      | _ -> type_of_word b e value;
-    match true with
-      | _ when written = 0        -> 0
-      | _ when elaborate_failed e -> 0
-      | _ when opposite (unify e written made)     -> refuse_type e written made at
-      | _ when opposite (same_type e written made) -> refuse_type e written made at
-      | _ when says_all e made -> made
-      | _                      -> refuse_type e written made at
-  )
-
-// The type of a word that is a value or a function, with an unknown for each type that
-// it takes, or a verdict. Two unknowns are the most that one has.
-let type_of_word : bytes -> bytes -> u32 -> u32 :=
-  | b e value -> (
-    let code := word_code b value;
-    match true with
+    let code  := word_code b value;
+    let made  := match true with
+      | _ when written = 0       -> 0
       | _ when code = word_fail  -> failing e
       | _ when code - 1 < 4      -> prelude_value b e value
       | _ when code = word_cell  -> prelude_value b e value
@@ -271,24 +249,27 @@ let type_of_word : bytes -> bytes -> u32 -> u32 :=
       | _ when writes_text code  -> prelude_value b e value
       | _ when code = word_debug -> prelude_value b e value
       | _ when result_word code  -> prelude_value b e value
-      | _                        -> unsupported e missing_type_form (node_start b value)
-  )
-
-// Whether a type that met the written one has a letter of its own for each unknown, and
-// the declaration writes no other letter.
-let says_all : bytes -> u32 -> bool :=
-  | e made -> (
-    let first   := unknown_in e made 0;
-    let second  := unknown_in e made first;
-    let letters := parameter_count e (load_word e 120);
-    match first with
-      | 0 -> letters = 0
-      | _ when opposite (stands_for_letter e first) -> false
-      | _ -> match second with
-        | 0 -> letters = 1
-        | _ when opposite (stands_for_letter e second) -> false
-        | _ when resolve e first = resolve e second    -> false
-        | _                                            -> letters = 2
+      | _ -> unsupported e missing_type_form (node_start b value);
+    match true with
+      | _ when written = 0        -> 0
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (unify e written made)     -> refuse_type e written made at
+      | _ when opposite (same_type e written made) -> refuse_type e written made at
+      | _ -> (
+        let first   := unknown_in e made 0;
+        let second  := unknown_in e made first;
+        let letters := parameter_count e (load_word e 120);
+        let covers  := match true with
+          | _ when first = 0 -> letters = 0
+          | _ when opposite (stands_for_letter e first) -> false
+          | _ when second = 0 -> letters = 1
+          | _ when opposite (stands_for_letter e second) -> false
+          | _ when resolve e first = resolve e second    -> false
+          | _                                            -> letters = 2;
+        match covers with
+          | true  -> made
+          | false -> refuse_type e written made at
+      )
   )
 
 let stands_for_letter : bytes -> u32 -> bool :=

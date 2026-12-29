@@ -170,28 +170,35 @@ let synth_sum : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                              -> ty
   )
 
-// What an expression tells of the range of its number: one that is known when the
-// program is built, that the number may be any one of nat or int, or neither.
-let number_range := (
-  | range_known
-  | range_endless
-  | range_unread
-)
-
+// What an expression tells of the range of its number, ordered by rank:
+//   0  known when the program is built
+//   1  unread (a proof could still show nothing is requested)
+//   2  endless (may be any nat or int)
+//
 // The type of an operation on two operands, with the storage that its number may need.
 // A written row that leaves the request out is broken at the operation, as it is at a
 // fail. If the range is unread a proof could still show that nothing is requested.
-let request_digits : bytes -> u32 -> number_range -> u32 -> u32 :=
-  | e ty range at -> (
+let request_digits : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty rank at -> (
     let found := resolve e ty;
-    let rank  := range_rank range;
-    let _     := match true with
+    let row   := load_word e allowed_row;
+    let ruled := match true with
+      | _ when rank = 0           -> false
+      | _ when elaborate_failed e -> false
+      | _ when is_open e found    -> false
+      | _ when opposite (exact_type e found) -> false
+      | _ when 0 < current_region e          -> false
+      | _ when opposite (tells_all e row)    -> false
+      | _ when row_has (body_effects e) effect_alloc -> false
+      | _ when row_has row effect_alloc              -> leaves_out e failure_oom
+      | _                                            -> true;
+    let _ := match true with
       | _ when rank = 0           -> 0
       | _ when elaborate_failed e -> 0
       | _ when is_open e found    -> ask_width e found fixed_width
-      | _ when opposite (exact_type e found)  -> 0
-      | _ when 0 < current_region e           -> unsupported e missing_region at
-      | _ when opposite (rules_out_storage e) -> add_effect_word e (unplaced_row e)
+      | _ when opposite (exact_type e found) -> 0
+      | _ when 0 < current_region e          -> unsupported e missing_region at
+      | _ when opposite ruled                -> add_effect_word e (unplaced_row e)
       | _ when rank = 1 -> unsupported e missing_effect_set at
       | _               -> reject_rule e rule_effect at;
     ty
@@ -204,45 +211,56 @@ let unplaced_row : bytes -> u32 :=
     storage_row e
   )
 
-let range_rank : number_range -> u32 :=
-  | range -> match range with
-    | range_known   -> 0
-    | range_unread  -> 1
-    | range_endless -> 2
-
-// Whether the row that is written around a computation leaves the request out. An
-// earlier call may have broken that row already, and then its verdict stands.
-let rules_out_storage : bytes -> bool :=
-  | e -> (
-    let row := load_word e allowed_row;
-    match true with
-      | _ when opposite (tells_all e row)            -> false
-      | _ when row_has (body_effects e) effect_alloc -> false
-      | _ when row_has row effect_alloc              -> leaves_out e failure_oom
-      | _                                            -> true
-  )
-
 // The number of an operation has a known range if both operands have one, since each
 // operator maps two ranges to one.
-let joined_range : number_range -> number_range -> number_range :=
-  | left right -> match range_rank left < range_rank right with
+let joined_range : u32 -> u32 -> u32 :=
+  | left right -> match left < right with
     | true  -> right
     | false -> left
 
+// The state of a local whose value has a known range, beside those of zero_state.
+let known_range := 3
+
 // The range of a number that an expression gives. entered counts the declarations on
 // the way, as for written_number.
-let range_of : bytes -> bytes -> u32 -> u32 -> number_range :=
+let range_of : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e written entered -> (
     let node := unwrapped b written;
     let left := first_child b node;
     match true with
-      | _ when opposite (has_room e (node_start b node)) -> range_unread
-      | _ when numeral_node b node    -> range_known
+      | _ when opposite (has_room e (node_start b node)) -> 1
+      | _ when numeral_node b node    -> 0
       | _ when arithmetic_node b node -> (
         let first := range_of b e left entered;
         joined_range first (range_of b e (next_sibling b left) entered)
       )
-      | _ when node_kind b node = tree_name  -> range_of_name b e node entered
+      | _ when node_kind b node = tree_name  -> (
+        let found := match entered with
+          | 0 -> find_local b e node
+          | _ -> 0;
+        match true with
+          | _ when 0 < found -> (
+            let ty    := resolve e (binding_type e (found - 1));
+            let inner := match loan_of_number e ty with
+              | 0 -> ty
+              | _ -> type_first e ty |> resolve e;
+            let state := match is_mutable e found with
+              | true  -> 0
+              | false -> zero_state e found;
+            match true with
+              | _ when integer_form e inner - 1 < integer_exact - 1 -> 0
+              | _ when state = 1           -> 2
+              | _ when state = known_range -> 0
+              | _                          -> 1
+          )
+          | _ when entered = constant_limit -> 1
+          | _ -> (
+            let value := constant_value b e node;
+            match value with
+              | 0 -> 1
+              | _ -> range_of b e value (entered + 1)
+          )
+      )
       | _ when node_kind b node = tree_apply -> (
         let hidden := match entered with
           | 0 -> find_local b e left
@@ -251,67 +269,29 @@ let range_of : bytes -> bytes -> u32 -> u32 -> number_range :=
           | 0 -> nominal_named b e left |> integer_form e
           | _ -> 0;
         match true with
-          | _ when form = 0                -> range_unread
-          | _ when form < integer_exact    -> range_known
-          | _ when next_sibling b left = 0 -> range_unread
+          | _ when form = 0                -> 1
+          | _ when form < integer_exact    -> 0
+          | _ when next_sibling b left = 0 -> 1
           | _                              -> range_of b e (next_sibling b left) entered
       )
-      | _                                    -> range_unread
-  )
-
-// A local of a fixed width has the range of its type, also behind a loan. One that is
-// open may hold any number, see zero_state, and a let tells the range of its value.
-let range_of_name : bytes -> bytes -> u32 -> u32 -> number_range :=
-  | b e node entered -> (
-    let found := match entered with
-      | 0 -> find_local b e node
-      | _ -> 0;
-    match true with
-      | _ when 0 < found                -> range_of_local e found
-      | _ when entered = constant_limit -> range_unread
-      | _ -> (
-        let value := constant_value b e node;
-        match value with
-          | 0 -> range_unread
-          | _ -> range_of b e value (entered + 1)
-      )
-  )
-
-// The state of a local whose value has a known range, beside those of zero_state.
-let known_range := 3
-
-let range_of_local : bytes -> u32 -> number_range :=
-  | e found -> (
-    let ty    := resolve e (binding_type e (found - 1));
-    let inner := match loan_of_number e ty with
-      | 0 -> ty
-      | _ -> type_first e ty |> resolve e;
-    let state := match is_mutable e found with
-      | true  -> 0
-      | false -> zero_state e found;
-    match true with
-      | _ when integer_form e inner - 1 < integer_exact - 1 -> range_known
-      | _ when state = 1           -> range_endless
-      | _ when state = known_range -> range_known
-      | _                          -> range_unread
+      | _                                    -> 1
   )
 
 // The value of a let without mut tells the range of the numbers of its name.
-let range_of_value : bytes -> bytes -> u32 -> u32 -> u32 -> number_range :=
+let range_of_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e ty value state -> (
     let found  := resolve e ty;
     let counts := match is_open e found with
       | true  -> true
       | false -> exact_type e found;
     match true with
-      | _ when elaborate_failed e -> range_unread
-      | _ when 0 < state          -> range_unread
+      | _ when elaborate_failed e -> 1
+      | _ when 0 < state          -> 1
       | _ when counts             -> range_of b e value 0
-      | _                         -> range_unread
+      | _                         -> 1
   )
 
-let note_range : bytes -> u32 -> number_range -> u32 :=
+let note_range : bytes -> u32 -> u32 -> u32 :=
   | e index range -> match range with
-    | range_known   -> note_zero e (index + 1) known_range
-    | range_endless -> 0
-    | range_unread  -> 0
+    | 0 -> note_zero e (index + 1) known_range
+    | _ -> 0

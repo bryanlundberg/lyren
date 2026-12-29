@@ -127,18 +127,19 @@ let views_array : bytes -> u32 -> u32 -> bool :=
       | _                                    -> lent_type e found;
     match type_kind e slice with
       | _ when opposite (type_kind e array = type_array) -> false
-      | 28 when lengths_meet (type_second e slice) (stated_extent e array) ->
-        lends_as e target (type_first e slice) (type_first e array)
-      | _                                                                  -> false
+      | 28 -> (
+        let wanted := type_second e slice;
+        let given  := stated_extent e array;
+        let meets  := match wanted with
+          | 0                -> true
+          | _ when given = 0 -> true
+          | _                -> wanted = given;
+        match meets with
+          | true  -> lends_as e target (type_first e slice) (type_first e array)
+          | false -> false
+      )
+      | _  -> false
   )
-
-// Whether two lengths, counted from one, may be the same. Zero is one that a slice
-// hides or that an array leaves open.
-let lengths_meet : u32 -> u32 -> bool :=
-  | wanted given -> match wanted with
-    | 0                -> true
-    | _ when given = 0 -> true
-    | _                -> wanted = given
 
 // The value of a bound that is a numeral. One that no length reaches, below
 // zero, with a fraction or past a word, is refuted.
@@ -206,93 +207,12 @@ let range_step : bytes -> u32 -> u32 -> u32 :=
       | _                                               -> unwrapped b step
   )
 
-// Check a range against the length, counted from one, that its operand
-// states. Return the length of the slice, counted from one, or zero where it
-// is hidden, and the elements that the slice may borrow. A refuted bound is a
-// type error, as a refuted index is. One that is not proved here waits for the
-// prover, see settle_range.
-let checked_range : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, elements) :=
-  | b e node from to held -> (
-    let extent := stated_extent e held;
-    let length := extent - 1;
-    let low    := numeral_node b (unwrapped b from);
-    let high   := numeral_node b (unwrapped b to);
-    let first  := match low with
-      | true  -> numeral_bound b e from
-      | false -> 0;
-    let last := match high with
-      | true  -> numeral_bound b e to
-      | false -> length;
-    let past := match true with
-      | _ when elaborate_failed e -> 0
-      | _ when length < last ->
-        reject_because e reason_past 0 rule_type (node_start b to)
-      | _ when last < first  ->
-        reject_because e reason_backwards 0 rule_type (node_start b from)
-      | _                    -> 0;
-    let lower := match low with
-      | true  -> 0
-      | false -> bound_type b e from;
-    let upper := match high with
-      | true  -> 0
-      | false -> bound_type b e to;
-    let proven := match true with
-      | _ when extent = 0 -> false
-      | _ when low  -> match high with
-        | true  -> true
-        | false -> match first with
-          | 0 -> bound_within b e to upper length
-          | _ -> false
-      | _ when high -> bound_within b e from lower last
-      | _           -> false;
-    let _ := match proven with
-      | true  -> 0
-      | false -> (
-        let _     := store_word e elaborate_unproved 1;
-        let _     := defer b e (bounds_range node) 0;
-        let limit := match extent with
-          | 0 -> 1
-          | _ -> extent;
-        note_standing b e failure_bounds (match true with
-          | _ when passes_length b e from lower limit -> proof_barred
-          | _ when passes_length b e to upper limit   -> proof_barred
-          | _ when high -> vec_end_ahead b e node held last
-          | _           -> proof_open)
-      );
-    let stated := match low with
-      | true  -> high
-      | false -> false;
-    let part := elements (first, last, whole_fields);
-    let step := range_step b from to;
-    match step with
-      | _ when stated -> (told_extent (last - first + 1), part)
-      | 0             -> (0, part)
-      | _             -> (told_extent (numeral_bound b e step + 1), part)
-  )
-
 // A length, counted from one, that a type can state. The words from index_open on are no
 // numbers there, so a range of more elements hides its length.
 let told_extent : u32 -> u32 :=
   | extent -> match closed_index (extent - 1) with
     | true  -> extent
     | false -> 0
-
-// Even a literal end above zero can exceed a vec's length. A resize
-// marked possible_length may let the settling filter prove the range,
-// so do not add a failure to the inferred row ahead of that proof.
-let vec_end_ahead : bytes -> bytes -> u32 -> u32 -> u32 -> prospect :=
-  | b e node held last -> match true with
-    | _ when last = 0 -> proof_open
-    | _ when opposite (type_kind e held = type_vec) -> proof_open
-    | _ -> (
-      let found := named_local b e (first_child b node);
-      match true with
-        | _ when opposite (load_word e elaborate_floor < found) -> proof_open
-        | _ when noted_zero e found = possible_length           -> proof_open
-        | _ when noted_zero e found = empty_origin              -> proof_barred
-        | _ when length_open e found -> proof_barred
-        | _                          -> proof_open
-    )
 
 // Whether a bound is a name that may hold any value of its type, some of them past the
 // length. limit is the least number past it, which is 1 where the length is hidden. Both
@@ -317,8 +237,12 @@ let synth_range : bytes -> bytes -> u32 -> u32 -> u32 :=
     let use     := match how with
       | 2 -> use_exclusive
       | _ -> use_shared;
-    let owner  := place_owner b e operand;
-    let named  := named_range b from to;
+    let owner := place_owner b e operand;
+    let named := match true with
+      | _ when opposite (plain_bound b from) -> whole_place
+      | _ when opposite (plain_bound b to)   -> whole_place
+      | _ -> elements
+        (word_value b (unwrapped b from), word_value b (unwrapped b to), whole_fields);
     let inside := parts_range b e operand;
     let _      := match inside with
       | true  -> focus_span b e operand (ranged_span b e node named)
@@ -327,40 +251,13 @@ let synth_range : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _     := match inside with
       | true  -> focus_off e
       | false -> 0;
-    let held := lent_type e found;
-    let _    := ranges_over b e operand owner found use at;
-    let stop := loan_count e;
-    let _    := lend_operand b e operand owner;
-    let (extent, part) := checked_range b e node from to held;
-    let _ := end_value e stop held_by_value false;
-    let _ := match node_kind b (lent_node b e operand) with
-      | _ when elaborate_failed e -> 0
-      | 1 when 0 < owner          -> lend_range e (owner - 1) part use at
-      | _ when inside             -> lend_ranged b e node owner part use at
-      | _                         -> 0;
-    let region := match type_kind e found with
-      | 8             -> type_second  e found
-      | 9             -> type_second  e found
-      | 28            -> type_effects e found
-      | _ when inside -> part_region b e node owner
-      | _             -> owner;
-    match elaborate_failed e with
-      | true  -> 0
-      | false -> new_type e type_slice (type_first e held) extent region at
-  )
-
-// Whether a range may select from an operand of type found. An array that no
-// loan and no local gives must be a declared one. An exclusive range of an array
-// that a local owns asks for a place that may be written, as xs[i] := e; does. So does
-// one of a vec, which a name has to hold or to lend, as vec.view asks.
-let ranges_over : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e operand owner found use at -> (
+    let held  := lent_type e found;
     let start := node_start b operand;
     let lends := type_kind e found - type_ref < 2;
     let local := match node_kind b (lent_node b e operand) with
       | 1 -> owner
       | _ -> 0;
-    let _ := match type_kind e (lent_type e found) with
+    let _ := match type_kind e held with
       | _ when elaborate_failed e -> 0
       | 28                -> 0
       | 30 when owner = 0 -> unsupported e missing_expression at
@@ -379,13 +276,97 @@ let ranges_over : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> unsupported e missing_expression at
         | _ -> 0
       | _                        -> unsupported e missing_expression at;
-    match type_kind e found with
+    let _ := match type_kind e found with
       | _ when use = use_shared -> 0
       | 8  -> reject_because e reason_read_only 0 rule_type at
       | 28 -> match selects_range b operand with
         | true  -> 0
         | false -> reject_because e reason_read_only 0 rule_type at
-      | _  -> 0
+      | _  -> 0;
+    let stop   := loan_count e;
+    let _      := lend_operand b e operand owner;
+    let span   := stated_extent e held;
+    let length := span - 1;
+    let low    := numeral_node b (unwrapped b from);
+    let high   := numeral_node b (unwrapped b to);
+    let first  := match low with
+      | true  -> numeral_bound b e from
+      | false -> 0;
+    let last := match high with
+      | true  -> numeral_bound b e to
+      | false -> length;
+    let _ := match true with
+      | _ when elaborate_failed e -> 0
+      | _ when length < last ->
+        reject_because e reason_past 0 rule_type (node_start b to)
+      | _ when last < first  ->
+        reject_because e reason_backwards 0 rule_type (node_start b from)
+      | _                    -> 0;
+    let lower := match low with
+      | true  -> 0
+      | false -> bound_type b e from;
+    let upper := match high with
+      | true  -> 0
+      | false -> bound_type b e to;
+    let proven := match true with
+      | _ when span = 0 -> false
+      | _ when low  -> match high with
+        | true  -> true
+        | false -> match first with
+          | 0 -> bound_within b e to upper length
+          | _ -> false
+      | _ when high -> bound_within b e from lower last
+      | _           -> false;
+    let _ := match proven with
+      | true  -> 0
+      | false -> (
+        let _     := store_word e elaborate_unproved 1;
+        let _     := defer b e (bounds_range node) 0;
+        let limit := match span with
+          | 0 -> 1
+          | _ -> span;
+        let vec_ahead := match true with
+          | _ when last = 0 -> proof_open
+          | _ when opposite (type_kind e held = type_vec) -> proof_open
+          | _ -> (
+            let name := named_local b e operand;
+            match true with
+              | _ when opposite (load_word e elaborate_floor < name) -> proof_open
+              | _ when noted_zero e name = possible_length           -> proof_open
+              | _ when noted_zero e name = empty_origin              -> proof_barred
+              | _ when length_open e name -> proof_barred
+              | _                         -> proof_open
+          );
+        note_standing b e failure_bounds (match true with
+          | _ when passes_length b e from lower limit -> proof_barred
+          | _ when passes_length b e to upper limit   -> proof_barred
+          | _ when high -> vec_ahead
+          | _           -> proof_open)
+      );
+    let stated := match low with
+      | true  -> high
+      | false -> false;
+    let part   := elements (first, last, whole_fields);
+    let step   := range_step b from to;
+    let extent := match step with
+      | _ when stated -> told_extent (last - first + 1)
+      | 0             -> 0
+      | _             -> told_extent (numeral_bound b e step + 1);
+    let _ := end_value e stop held_by_value false;
+    let _ := match node_kind b (lent_node b e operand) with
+      | _ when elaborate_failed e -> 0
+      | 1 when 0 < owner          -> lend_range e (owner - 1) part use at
+      | _ when inside             -> lend_ranged b e node owner part use at
+      | _                         -> 0;
+    let region := match type_kind e found with
+      | 8             -> type_second  e found
+      | 9             -> type_second  e found
+      | 28            -> type_effects e found
+      | _ when inside -> part_region b e node owner
+      | _             -> owner;
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> new_type e type_slice (type_first e held) extent region at
   )
 
 // The slice borrows these elements of a local. An exclusive loan starts with
@@ -400,15 +381,6 @@ let lend_range : bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
         mark_loan_at e made (at + 1)
       )
   )
-
-// The elements that two numeral bounds name, or every one.
-let named_range : bytes -> u32 -> u32 -> elements :=
-  | b from to -> match true with
-    | _ when opposite (plain_bound b from) -> whole_place
-    | _ when opposite (plain_bound b to)   -> whole_place
-    | _ ->
-      elements (word_value b (unwrapped b from), word_value b (unwrapped b to),
-        whole_fields)
 
 let plain_bound : bytes -> u32 -> bool :=
   | b bound -> (
@@ -428,17 +400,17 @@ let declared_operand : bytes -> bytes -> u32 -> u32 :=
 
 // mut xs[a..b] gives a loan of the slice as a value, which takes effect at
 // once, as chapter 26 says of an explicit loan.
-let explicit_slice : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e head argument -> match true with
-    | _ when argument = 0                -> false
-    | _ when 0 < next_sibling b argument -> false
-    | _ when opposite (selects_range b argument) -> false
-    | _                                          -> prelude_head b e head word_mut
-
 let lends_explicitly : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e head argument -> match explicit_slice b e head argument with
+  | b e head argument -> (
+    let slice := match true with
+      | _ when argument = 0                -> false
+      | _ when 0 < next_sibling b argument -> false
+      | _ when opposite (selects_range b argument) -> false
+      | _                                          -> prelude_head b e head word_mut;
+    match slice with
       | true  -> true
       | false -> explicit_place b e head argument
+  )
 
 let synth_exclusive : bytes -> bytes -> u32 -> u32 :=
   | b e argument -> (
@@ -472,9 +444,38 @@ let synth_at : bytes -> bytes -> u32 -> u32 -> u32 :=
     let head     := first_child b node;
     let argument := next_sibling b head;
     let at       := node_start b head;
-    let extent   := match count_arguments b argument 0 with
-      | 2 -> named_extent b e (next_sibling b argument)
+    let operand  := match count_arguments b argument 0 with
+      | 2 -> next_sibling b argument
       | _ -> 0;
+    let place := match operand with
+      | 0 -> 0
+      | _ -> unwrapped b operand;
+    let found := match operand with
+      | 0 -> 0
+      | _ -> named_local b e operand;
+    let held := match found with
+      | 0 -> 0
+      | _ -> resolve e (lent_type e (binding_type e (found - 1)));
+    let extent := match true with
+      | _ when operand = 0 -> 0
+      | _ when selects_range b place -> (
+        let (from, to) := range_bounds b place;
+        let step := range_step b from to;
+        match true with
+          | _ when 0 < step -> told_extent (word_value b step + 1)
+          | _ when opposite (plain_bound b from) -> 0
+          | _ when opposite (plain_bound b to)   -> 0
+          | _ -> (
+            let first := word_value b (unwrapped b from);
+            let last  := word_value b (unwrapped b to);
+            match last < first with
+              | true  -> 1
+              | false -> told_extent (last - first + 1)
+          )
+      )
+      | _ when held = 0 -> 0
+      | _ when type_kind e held = type_slice -> type_second e held
+      | _                                    -> 0;
     match extent with
       | 0 -> unsupported e missing_expression at
       | _ -> (
@@ -490,40 +491,5 @@ let synth_at : bytes -> bytes -> u32 -> u32 -> u32 :=
         match elaborate_failed e with
           | true  -> 0
           | false -> apply_call b e head callee argument (earlier_input b e node)
-      )
-  )
-
-// The length of a slice that a name or a range states, counted from one, or zero.
-let named_extent : bytes -> bytes -> u32 -> u32 :=
-  | b e operand -> (
-    let place := unwrapped b operand;
-    let found := named_local b e operand;
-    let held  := match found with
-      | 0 -> 0
-      | _ -> resolve e (lent_type e (binding_type e (found - 1)));
-    match true with
-      | _ when selects_range b place -> (
-        let (from, to) := range_bounds b place;
-        range_extent b from to
-      )
-      | _ when held = 0 -> 0
-      | _ when type_kind e held = type_slice -> type_second e held
-      | _                                    -> 0
-  )
-
-// A range that runs backwards is a type error of its own, see checked_range.
-let range_extent : bytes -> u32 -> u32 -> u32 :=
-  | b from to -> (
-    let step := range_step b from to;
-    match true with
-      | _ when 0 < step -> told_extent (word_value b step + 1)
-      | _ when opposite (plain_bound b from) -> 0
-      | _ when opposite (plain_bound b to)   -> 0
-      | _ -> (
-        let first := word_value b (unwrapped b from);
-        let last  := word_value b (unwrapped b to);
-        match last < first with
-          | true  -> 1
-          | false -> told_extent (last - first + 1)
       )
   )

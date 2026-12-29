@@ -48,7 +48,26 @@ let head_type : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e head argument -> (
     let _  := store_word e proof_head head;
     let _  := applied_local b e head argument;
-    let ty := callee_type b e head argument;
+    let ty := match true with
+      | _ when argument = 0                 -> synth b e head (use_of_head b e head)
+      | _ when opposite (braced b argument) -> synth_applied b e head argument
+      | _ -> (
+        let declared := match true with
+          | _ when opposite (node_kind b head = tree_name) -> 0
+          | _ when 0 < find_local b e head                 -> 0
+          | _                                              -> find_declaration b e head;
+        let used := match declared with
+          | 0 -> synth b e head (use_of_head b e head)
+          | _ -> 0;
+        match declared with
+          | 0 -> (
+            let _ := fill_opened b e (opened_parameters b e head) argument;
+            used
+          )
+          | _ ->
+            proven_use b e head (declared - 1) argument (node_start b head)
+            |> mark_type e head
+      );
     match true with
       | _ when elaborate_failed e -> 0
       | _ when argument = 0       -> ty
@@ -60,28 +79,6 @@ let head_type : bytes -> bytes -> u32 -> u32 -> u32 :=
         reject_rule e rule_type (node_start b (unwrapped b argument))
       | _                                                                    -> ty
   )
-
-let callee_type : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e head argument -> match true with
-    | _ when argument = 0                 -> synth b e head (use_of_head b e head)
-    | _ when opposite (braced b argument) -> synth_applied b e head argument
-    | _ -> (
-      let declared := match true with
-        | _ when opposite (node_kind b head = tree_name) -> 0
-        | _ when 0 < find_local b e head                 -> 0
-        | _                                              -> find_declaration b e head;
-      let used := match declared with
-        | 0 -> synth b e head (use_of_head b e head)
-        | _ -> 0;
-      match declared with
-        | 0 -> (
-          let _ := fill_opened b e (opened_parameters b e head) argument;
-          used
-        )
-        | _ ->
-          proven_use b e head (declared - 1) argument (node_start b head)
-          |> mark_type e head
-    )
 
 // The parameters of a local that has a polymorphic type, whose third words hold the
 // unknowns of its latest use, or zero.
@@ -185,18 +182,53 @@ let all_named : bytes -> u32 -> u32 -> u32 -> bool :=
 // What braces from given on write: a list of records of kind zero, the last
 // first, each with the type, its parameter and the list before it. They
 // name parameters in the order in which the signature introduces them, and
-// may leave out some.
+// may leave out some. A label that names no type parameter is a type error,
+// unless braces of the declaration bind it, as {e : effect}, which no use can
+// write yet. A universe lives a level above {a : type 0}; the one level so far
+// is zero.
 let read_given : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e index given list -> match true with
-    | _ when given = 0                 -> list
-    | _ when opposite (braced b given) -> list
-    | _ when opposite (elaborate_step e (node_start b given)) -> 0
-    | _ -> match argument_label b e given with
-      | 0     -> 0
-      | label -> (
-        let earlier := read_argument b e index label list;
+  | b e index given list -> (
+    let label := match true with
+      | _ when given = 0                 -> 0
+      | _ when opposite (braced b given) -> 0
+      | _ when opposite (elaborate_step e (node_start b given)) -> 0
+      | _ -> argument_label b e given;
+    match true with
+      | _ when given = 0                 -> list
+      | _ when opposite (braced b given) -> list
+      | _ when label = 0                 -> 0
+      | _ -> (
+        let at        := node_start b label;
+        let parameter := find_parameter b e label (parameters_of e index);
+        let last      := match list with
+          | 0 -> 0
+          | _ -> type_second e list;
+        let earlier := match true with
+          | _ when parameter = 0    -> (
+            let first := node_start b (declaration_name e index);
+            match binds_label b e label (declaration_value e index) first with
+              | true  -> unsupported e missing_generic at
+              | false -> reject_rule e rule_type at
+          )
+          | _ when parameter = last -> reject_rule e rule_type at
+          | _ when parameter < last -> unsupported e missing_generic at
+          | _ when type_kind e parameter = type_effect_parameter ->
+            unsupported e missing_generic at
+          | _ -> (
+            let value    := next_sibling b label;
+            let value_at := node_start b value;
+            let supplied := match parameter_sort e parameter with
+              | 1 when names_universe b e value -> reject_rule e rule_type value_at
+              | 2 when level_zero b (unwrapped b value) -> prim type_unit
+              | 2 -> unsupported e missing_binder_type value_at
+              | 3 -> constructor_of_tree b e value
+              | 4 -> index_type e (index_value b e value)
+              | _ -> type_of_tree b e value;
+            new_type e 0 supplied parameter list at
+          );
         read_given b e index (next_sibling b given) earlier
       )
+  )
 
 // Braces hold one argument by name, as {a := u8}. A missing module
 // member must fail before its last name can match a parameter.
@@ -216,36 +248,6 @@ let argument_label : bytes -> bytes -> u32 -> u32 :=
       | _                         -> label
   )
 
-let read_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e index label list -> (
-    let at        := node_start b label;
-    let parameter := find_parameter b e label (parameters_of e index);
-    let last      := match list with
-      | 0 -> 0
-      | _ -> type_second e list;
-    match true with
-      | _ when parameter = 0    -> unknown_label b e index label
-      | _ when parameter = last -> reject_rule e rule_type at
-      | _ when parameter < last -> unsupported e missing_generic at
-      | _ when type_kind e parameter = type_effect_parameter ->
-        unsupported e missing_generic at
-      | _ -> (
-        let value := supplied_value b e parameter (next_sibling b label);
-        new_type e 0 value parameter list at
-      )
-  )
-
-// A label that names no type parameter is a type error, unless braces of
-// the declaration bind it, as {e : effect}, which no use can write yet.
-let unknown_label : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e index label -> (
-    let first := node_start b (declaration_name e index);
-    let at    := node_start b label;
-    match binds_label b e label (declaration_value e index) first with
-      | true  -> unsupported e missing_generic at
-      | false -> reject_rule e rule_type at
-  )
-
 // Whether braces from this node back to the offset first bind the name. The
 // parser makes a node after those below it.
 let binds_label : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
@@ -262,20 +264,6 @@ let binds_label : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | _ when inner = 0                -> binds_label b e label (node - 20) first
       | _ when same_name b name label   -> true
       | _                               -> binds_label b e label (node - 20) first
-  )
-
-// What braces write for a parameter, by its sort. A universe lives a level
-// above the types of {a : type 0}. The one level so far is zero.
-let supplied_value : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e parameter value -> (
-    let at := node_start b value;
-    match parameter_sort e parameter with
-      | 1 when names_universe b e value         -> reject_rule e rule_type at
-      | 2 when level_zero b (unwrapped b value) -> prim type_unit
-      | 2 -> unsupported e missing_binder_type at
-      | 3 -> constructor_of_tree b e value
-      | 4 -> index_type e (index_value b e value)
-      | _ -> type_of_tree b e value
   )
 
 let names_universe : bytes -> bytes -> u32 -> bool :=
@@ -313,7 +301,32 @@ let constructor_of_tree : bytes -> bytes -> u32 -> u32 :=
         let value := type_of_tree b e (next_sibling b (first_child b node));
         constructor_around e type_result value 0 0 at
       )
-      | 12 -> constructor_clause b e (first_child b node) at
+      | 12 -> (
+        // | x -> t gives the type t for x, which t may name, and | _ -> t gives
+        // the same type for each.
+        let clause   := first_child b node;
+        let patterns := first_child b clause;
+        let name     := type_input b (first_child b patterns);
+        let body     := next_sibling b patterns;
+        let mark     := binding_count e;
+        let plain    := match true with
+          | _ when name = 0 -> false
+          | _ when 0 < next_sibling b clause -> false
+          | _ when 0 < next_sibling b (first_child b patterns) -> false
+          | _ when 0 < next_sibling b body -> false
+          | _                              -> word_code b name = 0;
+        match plain with
+          | false -> unsupported e missing_generic at
+          | true  -> (
+            let own := new_type e type_parameter name 0 0 at;
+            let _   := match wildcard b name with
+              | true  -> 0
+              | false -> push_binding b e name own;
+            let made := type_of_tree b e body;
+            let _    := pop_bindings b e mark;
+            new_type e type_function own made 0 at
+          )
+      )
       | _  -> no_constructor b e node
   )
 
@@ -348,56 +361,27 @@ let written_constructor : bytes -> bytes -> u32 -> u32 -> u32 :=
     match true with
       | _ when 0 < bound               -> constructor_parameter e bound at
       | _ when 0 < find_local b e name -> unsupported e missing_type_form at
-      | _ when 0 < declared            -> declared_constructor b e (declared - 1) at
-      | _ when 0 < letter              -> constructor_parameter e letter at
-      | _ when wraps_one kind          -> constructor_around e kind 0 0 0 at
-      | _ when 0 < kind                -> unsupported e missing_generic at
-      | _ when code = word_future      -> unsupported e missing_generic at
-      | _ when code = word_result      -> reject_rule e rule_type at
-      | _                              -> no_constructor b e name
+      | _ when 0 < declared   -> (
+        // A name imported from the standard library, kind 4, has no type yet.
+        let index    := declared - 1;
+        let function := stands_for b e index;
+        match declaration_kind e index with
+          | _ when 0 < function -> function
+          | 4 -> unsupported e missing_generic at
+          | _ -> reject_rule e rule_type at
+      )
+      | _ when 0 < letter     -> constructor_parameter e letter at
+      | _ when wraps_one kind -> constructor_around e kind 0 0 0 at
+      | _ when 0 < kind           -> unsupported e missing_generic at
+      | _ when code = word_future -> unsupported e missing_generic at
+      | _ when code = word_result -> reject_rule e rule_type at
+      | _                         -> no_constructor b e name
   )
 
 let constructor_parameter : bytes -> u32 -> u32 -> u32 :=
   | e parameter at -> match parameter_sort e parameter with
     | 3 -> parameter
     | _ -> reject_rule e rule_type at
-
-// A name imported from the standard library, kind 4, has no type yet.
-let declared_constructor : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e index at -> (
-    let function := stands_for b e index;
-    match declaration_kind e index with
-      | _ when 0 < function -> function
-      | 4 -> unsupported e missing_generic at
-      | _ -> reject_rule e rule_type at
-  )
-
-// | x -> t gives the type t for x, which t may name, and | _ -> t gives the
-// same type for each.
-let constructor_clause : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e clause at -> (
-    let patterns := first_child b clause;
-    let name     := type_input b (first_child b patterns);
-    let body     := next_sibling b patterns;
-    let mark     := binding_count e;
-    let plain    := match true with
-      | _ when name = 0 -> false
-      | _ when 0 < next_sibling b clause -> false
-      | _ when 0 < next_sibling b (first_child b patterns) -> false
-      | _ when 0 < next_sibling b body -> false
-      | _                              -> word_code b name = 0;
-    match plain with
-      | false -> unsupported e missing_generic at
-      | true  -> (
-        let own := new_type e type_parameter name 0 0 at;
-        let _   := match wildcard b name with
-          | true  -> 0
-          | false -> push_binding b e name own;
-        let made := type_of_tree b e body;
-        let _    := pop_bindings b e mark;
-        new_type e type_function own made 0 at
-      )
-  )
 
 // The name of an input that stands for a type, as x or (x : type), or zero.
 let type_input : bytes -> u32 -> u32 :=
@@ -412,26 +396,23 @@ let type_input : bytes -> u32 -> u32 :=
 
 // Whether a declaration's value names a constructor, as option, result t or
 // a sum with a parameter, so that the declaration is an alias of it.
+// cell and box alone are the functions that make a cell and a box.
 let aliases_constructor : bytes -> bytes -> u32 -> bool :=
   | b e value -> match node_kind b value with
-    | 1 -> stands_for_types b e value
+    | 1 -> (
+      let found := find_declaration b e value;
+      let code  := word_code b value;
+      let kind  := applied_kind code;
+      match true with
+        | _ when 0 < found          -> 0 < stands_for b e (found - 1)
+        | _ when kind = type_cell   -> false
+        | _ when kind = type_box    -> false
+        | _ when code = word_result -> true
+        | _ when code = word_future -> true
+        | _                         -> 0 < kind
+    )
     | 7 -> partial_result b e value
     | _ -> false
-
-// cell and box alone are the functions that make a cell and a box.
-let stands_for_types : bytes -> bytes -> u32 -> bool :=
-  | b e name -> (
-    let found := find_declaration b e name;
-    let code  := word_code b name;
-    let kind  := applied_kind code;
-    match true with
-      | _ when 0 < found          -> 0 < stands_for b e (found - 1)
-      | _ when kind = type_cell   -> false
-      | _ when kind = type_box    -> false
-      | _ when code = word_result -> true
-      | _ when code = word_future -> true
-      | _                         -> 0 < kind
-  )
 
 // The type function that an alias stands for. result alone takes two types,
 // which no parameter of a function takes yet.

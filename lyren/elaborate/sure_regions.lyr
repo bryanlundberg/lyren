@@ -19,9 +19,67 @@ let sure_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     match node_kind b node with
       | _ when written = 0 -> 0
       | _ when depth = 0   -> 0
-      | 1 -> local_region b e node end depth
+      | 1 -> (
+        // What a local holds at a use: what the last write put there, or its let.
+        // Nothing else may have named the place, see one_name.
+        let found := find_local b e node;
+        let name  := match found with
+          | 0 -> 0
+          | _ -> binding_name e (found - 1);
+        let last := match found with
+          | 0 -> 0
+          | _ -> used_before b e (node - 20) name;
+        let value := match true with
+          | _ when found = 0 -> 0
+          | _ when last = 0  -> let_value b e name (name + 20) node
+          | _                -> written_value b e last;
+        match true with
+          | _ when found = 0 -> 0
+          | _ when opposite (selector_binds b e name node) -> 0
+          | _ when opposite (one_name b e found node)      -> 0
+          | _ -> sure_region b e value end (depth - 1)
+      )
       | 9 -> sure_among b e (first_child b node) end depth
-      | 7 -> made_region b e node end depth
+      | 7 -> (
+        // box e and vec.empty_in s () are new, so the call's type names the arena.
+        let head   := first_child b node;
+        let ty     := noted_type e node;
+        let word   := meant_word b e head;
+        let region := match true with
+          | _ when ty = 0 -> 0
+          | _ when opposite (has_region (type_kind e ty)) -> 0
+          | _ when word = word_box    -> type_second e ty
+          | _ when makes_vec b e head -> type_second e ty
+          | _                         -> 0;
+        let sure  := ends_surely e region end;
+        let inner := unwrapped b head;
+        let mark  := match true with
+          | _ when sure     -> 0
+          | _ when 0 < word -> 0
+          | _ when node_is b inner tree_name -> meaning_mark e inner
+          | _                                -> 0;
+        let idx  := mark - declared_mark - 1;
+        let ctor := match true with
+          | _ when sure     -> false
+          | _ when 0 < word -> false
+          | _ when mark < declared_mark + 1             -> false
+          | _ when opposite (mark < prelude_mark)       -> false
+          | _ when opposite (idx < declaration_count e) -> false
+          | _ -> match declaration_kind e idx with
+            | 1 -> constructing_type e (declaration_type e idx) = 0
+            | 7 -> true
+            | _ -> false;
+        let puts := match word with
+          | 1  -> true
+          | 22 -> true
+          | 45 -> true
+          | 0  -> ctor
+          | _  -> false;
+        match true with
+          | _ when sure -> region
+          | _ when puts -> sure_among b e (first_argument b head) end depth
+          | _           -> 0
+      )
       | 28 when serves_scope b e node ->
         sure_region b e (scope_body_of b node) end (depth - 1)
       | _                             -> 0
@@ -33,33 +91,6 @@ let sure_among : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> match sure_region b e (component_value b item) end (depth - 1) with
       | 0     -> sure_among b e (next_sibling b item) end depth
       | found -> found
-
-// box e and vec.empty_in s () are new, so the type of the call names the arena of
-// what it gives.
-let made_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e node end depth -> (
-    let head   := first_child b node;
-    let ty     := noted_type e node;
-    let region := match true with
-      | _ when ty = 0 -> 0
-      | _ when opposite (has_region (type_kind e ty)) -> 0
-      | _ when meant_word b e head = word_box         -> type_second e ty
-      | _ when makes_vec b e head -> type_second e ty
-      | _                         -> 0;
-    match ends_surely e region end with
-      | true  -> region
-      | false -> (
-        let puts := match meant_word b e head with
-          | 1  -> true
-          | 22 -> true
-          | 45 -> true
-          | 0  -> means_constructor b e (unwrapped b head)
-          | _  -> false;
-        match puts with
-          | true  -> sure_among b e (first_argument b head) end depth
-          | false -> 0
-      )
-  )
 
 let ends_surely : bytes -> u32 -> u32 -> bool :=
   | e region end -> match true with
@@ -93,89 +124,58 @@ let meant_word : bytes -> bytes -> u32 -> u32 :=
       | _                                         -> 0
   )
 
-let means_constructor : bytes -> bytes -> u32 -> bool :=
-  | b e node -> (
-    let mark := match node_is b node tree_name with
-      | true  -> meaning_mark e node
-      | false -> 0;
-    let index := mark - declared_mark - 1;
-    match true with
-      | _ when mark < declared_mark + 1               -> false
-      | _ when opposite (mark < prelude_mark)         -> false
-      | _ when opposite (index < declaration_count e) -> false
-      | _ -> match declaration_kind e index with
-        | 1 -> constructing_type e (declaration_type e index) = 0
-        | 7 -> true
-        | _ -> false
-  )
-
 let serves_scope : bytes -> bytes -> u32 -> bool :=
   | b e scope -> match noted_type e (first_child b scope) with
     | 0  -> false
     | ty -> type_kind e ty = type_alloc
 
 // A direct helper can put a box from the current arena into the caller's
-// vec. Require the same lifetime evidence as for a push at the call site.
+// vec, via one unguarded clause (vec.push (box e) xs; ()). Require the same
+// lifetime evidence as for a push at the call site.
 let check_vec_fill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head argument end at -> (
     let region := current_region e;
     let (_, clause) := selector_target b e head;
-    let kept := match true with
+    let ready := match true with
       | _ when clause = 0 -> false
       | _ when end = 0    -> false
       | _ when opposite (ends_surely e region end) -> false
       | _ when named_vec b e argument = 0          -> false
-      | _ when opposite (fills_vec b e clause)     -> false
-      | _ -> lasting b e argument end = lasts_longer;
+      | _                                          -> true;
+    let fills := match ready with
+      | false -> false
+      | true  -> (
+        let patterns := first_child b clause;
+        let input    := first_child b patterns;
+        let body     := unwrapped b (next_sibling b patterns);
+        let call     := first_child b body;
+        let last     := next_sibling b call;
+        let call_hd  := first_child b (unwrapped b call);
+        let item     := next_sibling b call_hd;
+        let made     := unwrapped b item;
+        let target   := next_sibling b item;
+        match true with
+          | _ when input_name b input = 0           -> false
+          | _ when 0 < next_sibling b input         -> false
+          | _ when node_is_not b body tree_sequence -> false
+          | _ when node_is_not b (unwrapped b call) tree_apply -> false
+          | _ when opposite (unit_group b last)                -> false
+          | _ when 0 < next_sibling b last -> false
+          | _ when opposite (family_word b e call_hd = word_vec) -> false
+          | _ when node_is_not b made tree_apply                 -> false
+          | _ when opposite (meant_word b e (first_child b made) = word_box) -> false
+          | _ when node_is_not b target tree_name -> false
+          | _ -> match member_of b (next_sibling b (first_child b call_hd)) with
+            | pushes -> selector_binds b e (input_name b input) target
+            | _      -> false
+      );
+    let kept := match fills with
+      | true  -> lasting b e argument end = lasts_longer
+      | false -> false;
     match kept with
       | true  -> check_kept b e argument region region
       | false -> unclear_region e reason_call_store at
   )
-
-// One unguarded clause with the body (vec.push (box e) xs; ()).
-let fills_vec : bytes -> bytes -> u32 -> bool :=
-  | b e clause -> (
-    let patterns := first_child b clause;
-    let input    := first_child b patterns;
-    let body     := unwrapped b (next_sibling b patterns);
-    let call     := first_child b body;
-    let last     := next_sibling b call;
-    let head     := first_child b (unwrapped b call);
-    let item     := next_sibling b head;
-    let made     := unwrapped b item;
-    let target   := next_sibling b item;
-    match true with
-      | _ when input_name b input = 0           -> false
-      | _ when 0 < next_sibling b input         -> false
-      | _ when node_is_not b body tree_sequence -> false
-      | _ when node_is_not b (unwrapped b call) tree_apply -> false
-      | _ when opposite (unit_group b last)                -> false
-      | _ when 0 < next_sibling b last -> false
-      | _ when opposite (family_word b e head = word_vec) -> false
-      | _ when node_is_not b made tree_apply              -> false
-      | _ when opposite (meant_word b e (first_child b made) = word_box) -> false
-      | _ when node_is_not b target tree_name -> false
-      | _ -> match member_of b (next_sibling b (first_child b head)) with
-        | pushes -> selector_binds b e (input_name b input) target
-        | _      -> false
-  )
-
-// What a local holds at a use: what the last write put there, or the value of its let.
-// Nothing else may have named the place, see one_name.
-let local_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e use end depth -> match find_local b e use with
-    | 0     -> 0
-    | found -> (
-      let name  := binding_name e (found - 1);
-      let last  := used_before b e (use - 20) name;
-      let value := match last with
-        | 0 -> let_value b e name (name + 20) use
-        | _ -> written_value b e last;
-      match true with
-        | _ when opposite (selector_binds b e name use) -> 0
-        | _ when opposite (one_name b e found use)      -> 0
-        | _ -> sure_region b e value end (depth - 1)
-    )
 
 // The value in let x := v; or let x := mut v; for the binder x, or zero where the name
 // comes from anywhere else. The binding is the node behind its value.
@@ -214,8 +214,20 @@ let one_name : bytes -> bytes -> u32 -> u32 -> bool :=
 // as each node here ends before the use.
 let only_written : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b e node name target around -> (
-    let start    := node_start b node;
-    let named    := written_local b e node name;
+    let start := node_start b node;
+    let head  := first_child b node;
+    let given := match node_kind b node with
+      | 7  -> next_sibling b head
+      | 25 -> head
+      | _  -> 0;
+    let place := match node_kind b node with
+      | 7 when family_word b e head = word_vec -> next_sibling b given
+      | _                                      -> given;
+    let named := match true with
+      | _ when place = 0 -> 0
+      | _ when opposite (uses_local b e place name) -> 0
+      | _ when written_value b e place = 0          -> 0
+      | _                                           -> place;
     let in_place := match node_kind b node with
       | 8  -> true
       | 10 -> true
@@ -234,24 +246,6 @@ let only_written : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | _ when named = 0 -> only_written b e (node - 20) name target first
       | _ when opposite (start < around) -> false
       | _ -> only_written b e (node - 20) name named first
-  )
-
-// The use of the local that a write names as its place, or zero for any other node.
-let written_local : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node name -> (
-    let head  := first_child b node;
-    let given := match node_kind b node with
-      | 7  -> next_sibling b head
-      | 25 -> head
-      | _  -> 0;
-    let place := match node_kind b node with
-      | 7 when family_word b e head = word_vec -> next_sibling b given
-      | _                                      -> given;
-    match true with
-      | _ when place = 0 -> 0
-      | _ when opposite (uses_local b e place name) -> 0
-      | _ when written_value b e place = 0          -> 0
-      | _                                           -> place
   )
 
 // Whether something keeps a loan of the place of a local, or the local itself keeps one

@@ -100,26 +100,24 @@ let declare_name : bytes -> bytes -> u32 -> u32 -> u32 :=
     let bucket := name_bucket b name;
     match true with
       | _ when unresolved b name -> reject_because e reason_taken 0 rule_scope at
-      | _ when 0 < find_in_bucket b e name (bucket_first e bucket) ->
-        match selection_behind b name value with
-          | 0      -> reject_rule e rule_scope at
-          | behind -> reject_because e reason_taken behind rule_scope at
+      | _ when 0 < find_in_bucket b e name (bucket_first e bucket) -> (
+        // 1 for a name that let ops.(a, b := c) binds, or zero for any other.
+        let behind := match selects b value with
+          | false -> 0
+          | true  -> (
+            let root := receiver_name b value;
+            match word_code b root with
+              | word when word = word_env     -> 0
+              | _ when node_start b root < at -> 1
+              | _                             -> 0
+          );
+        match behind with
+          | 0 -> reject_rule e rule_scope at
+          | _ -> reject_because e reason_taken behind rule_scope at
+      )
       | _ when value = 0 -> unsupported e missing_effect_set at
       | _                -> add_declaration e name value bucket at
   )
-
-// 1 for a name that let ops.(a, b := c) binds, or zero for any other name. Only a
-// selection writes the path in front of the name. So does an import, from env.
-let selection_behind : bytes -> u32 -> u32 -> u32 :=
-  | b name value -> match selects b value with
-    | false -> 0
-    | true  -> (
-      let root := receiver_name b value;
-      match word_code b root with
-        | word when word = word_env -> 0
-        | _ when node_start b root < node_start b name -> 1
-        | _                                            -> 0
-    )
 
 let receiver_name : bytes -> u32 -> u32 :=
   | b path -> match selects b path with
@@ -157,20 +155,6 @@ let projects : bytes -> u32 -> bool :=
       | 21 -> false
       | _  -> true
 
-// The path env.std.default, as the nested selections the parser builds.
-let default_path : bytes -> u32 -> bool :=
-  | b path -> match selects b path with
-    | false -> false
-    | true  -> (
-      let parent := first_child b path;
-      let root   := first_child b parent;
-      match true with
-        | _ when opposite (selects b parent)            -> false
-        | _ when opposite (word_code b root = word_env) -> false
-        | _ when opposite (word_code b (next_sibling b root) = word_std) -> false
-        | _ -> word_code b (next_sibling b parent) = word_default
-    )
-
 let import_names : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e select name -> match name with
     | 0 -> 0
@@ -179,36 +163,6 @@ let import_names : bytes -> bytes -> u32 -> u32 -> u32 :=
       import_names b e select (next_sibling b name)
     )
     | _ -> unsupported e missing_import (node_start b name)
-
-// The imports and headers that link.lyr could not link. One that stands
-// after a declaration, or that names a module or a name twice or a name
-// that its module does not give, is rejected. The one module outside the
-// unit is env.std.default, as in let env.std.default.(default), and such an
-// import declares the name, with the selection as its value. A rename of it
-// and other paths are missing.
-let collect_import : bytes -> bytes -> u32 -> u32 :=
-  | b e select -> (
-    let path          := first_child b select;
-    let group         := next_sibling b path;
-    let parenthesized := node_with b group tree_group 40;
-    let first         := first_child b group;
-    let names         := match node_kind b first = tree_tuple with
-      | true  -> first_child b first
-      | false -> first;
-    let wrong := match parenthesized with
-      | true  -> first_unresolved b names
-      | false -> 0;
-    let known := match parenthesized with
-      | true  -> default_path b path
-      | false -> false;
-    match true with
-      | _ when node_detail b select = module_unresolved ->
-        reject_rule e rule_scope (node_start b select)
-      | _ when 0 < wrong      -> reject_rule e rule_scope (node_start b wrong)
-      | _ when opposite known -> unsupported e missing_import (node_start b select)
-      | _ when first = 0      -> unsupported e missing_import (node_start b group)
-      | _                     -> import_names b e select first
-  )
 
 // An import declares a name inside its own selection, as default in
 // env.std.default.(default), while a value such as f.await follows the
@@ -283,6 +237,15 @@ let names_public : bytes -> u32 -> bool :=
       | _                                              -> false
   )
 
+// How far a scope lets a name go: 0 for its module, 1 for {pub}, and more the fewer
+// modules it reaches, up to scope_wrong for one that names none around its module. The
+// parse filter leaves the last ones, see mark_scope in audience.lyr.
+let scope_mark : bytes -> u32 -> u32 :=
+  | b scope -> match true with
+    | _ when names_public b scope      -> 1
+    | _ when opposite (braced b scope) -> 0
+    | _                                -> node_fact b scope
+
 // The head of the call that requests the operation of a declaration, or zero.
 let request_head : bytes -> bytes -> u32 -> u32 :=
   | b e index -> (
@@ -298,15 +261,6 @@ let request_head : bytes -> bytes -> u32 -> u32 :=
       | _ when opposite (node_kind b call = tree_apply) -> 0
       | _                                               -> first_child b call
   )
-
-// How far a scope lets a name go: 0 for its module, 1 for {pub}, and more the fewer
-// modules it reaches, up to scope_wrong for one that names none around its module. The
-// parse filter leaves the last ones, see mark_scope in audience.lyr.
-let scope_mark : bytes -> u32 -> u32 :=
-  | b scope -> match true with
-    | _ when names_public b scope      -> 1
-    | _ when opposite (braced b scope) -> 0
-    | _                                -> node_fact b scope
 
 let audience_mark : bytes -> u32 -> u32 :=
   | e index -> get (e, elaborate_public + index)
@@ -342,8 +296,8 @@ let collect_one : bytes -> bytes -> u32 -> u32 :=
     let name := match braced b head with
       | true  -> next_sibling b head
       | false -> head;
-    match node_detail b node = gpu_declaration with
-      | true  -> match node_kind b name with
+    match true with
+      | _ when node_detail b node = gpu_declaration -> match node_kind b name with
         | 1 when names_public b head -> (
           let body := declaration_body b name;
           match node_kind b body = tree_clauses with
@@ -351,9 +305,38 @@ let collect_one : bytes -> bytes -> u32 -> u32 :=
             | false -> reject_rule e rule_scope (node_start b name)
         )
         | _                          -> reject_rule e rule_scope (node_start b name)
-      | false -> match selects b name with
-        | true  -> collect_import b e name
-        | false -> declare_name b e name (declaration_body b name)
+      | _ when opposite (selects b name) ->
+        declare_name b e name (declaration_body b name)
+      | _ -> (
+        // The imports and headers that link.lyr could not link. The one module
+        // outside the unit is env.std.default.
+        let path          := first_child b name;
+        let group         := next_sibling b path;
+        let parenthesized := node_with b group tree_group 40;
+        let first         := first_child b group;
+        let names         := match node_kind b first = tree_tuple with
+          | true  -> first_child b first
+          | false -> first;
+        let wrong := match parenthesized with
+          | true  -> first_unresolved b names
+          | false -> 0;
+        let parent := first_child b path;
+        let root   := first_child b parent;
+        let known  := match true with
+          | _ when opposite parenthesized                 -> false
+          | _ when opposite (selects b path)              -> false
+          | _ when opposite (selects b parent)            -> false
+          | _ when opposite (word_code b root = word_env) -> false
+          | _ when opposite (word_code b (next_sibling b root) = word_std) -> false
+          | _ -> word_code b (next_sibling b parent) = word_default;
+        match true with
+          | _ when node_detail b name = module_unresolved ->
+            reject_rule e rule_scope (node_start b name)
+          | _ when 0 < wrong      -> reject_rule e rule_scope (node_start b wrong)
+          | _ when opposite known -> unsupported e missing_import (node_start b name)
+          | _ when first = 0      -> unsupported e missing_import (node_start b group)
+          | _                     -> import_names b e name first
+      )
   )
 
 // The innermost visible binding index plus one, or zero.
@@ -496,8 +479,14 @@ let push_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _   := put (e, elaborate_lent    + index, 0);
         let _   := put (e, elaborate_numeral + index, 0);
         let _   := put (e, elaborate_open + index + 1, 0);
-        let _   := link_binding b e index (spelling b e name);
-        let _   := store_word e 16 (index + 1);
+        // The low ten bits of the second word of a spelling's row hold its
+        // newest binding, counted from one, or zero.
+        let spelled := spelling b e name;
+        let word    := load_word b (spelled + 4);
+        let older   := word % 1024;
+        let _       := store_word e (hidden_row index) (spelled + older * 4194304);
+        let _       := store_word b (spelled + 4) (word - older + index + 1);
+        let _       := store_word e 16 (index + 1);
         index
       )
   )
@@ -506,16 +495,6 @@ let push_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
 // addresses have 22 bits, and above it that binding, counted from one, or zero.
 let hidden_row : u32 -> u32 :=
   | index -> elaborate_hidden_base + index * 4
-
-// The low ten bits of the second word of a spelling's row hold its newest binding,
-// counted from one, or zero. The rest is what find_declaration knows.
-let link_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e index row -> (
-    let word  := load_word b (row + 4);
-    let older := word % 1024;
-    let _     := store_word e (hidden_row index) (row + older * 4194304);
-    store_word b (row + 4) (word - older + index + 1)
-  )
 
 // Undo in reverse order.
 let pop_bindings : bytes -> bytes -> u32 -> u32 :=

@@ -17,25 +17,22 @@ let env.s0.mem.(bytes)
 
 let chosen_regions : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e head argument callee -> (
-    let made := chosen_before b e argument callee;
-    let _    := allow_letters b e head argument made;
+    let made := match true with
+      | _ when elaborate_failed e -> callee
+      | _ when callee = 0         -> callee
+      | _ when load_word e 84 = 0 -> callee
+      | _ -> (
+        let first := load_word e 60;
+        let _     := ask_callbacks b e argument callee first;
+        let out   := match load_word e 60 = first with
+          | true  -> callee
+          | false -> changed_regions b e (by_choice first) callee;
+        let _ := store_word e 60 first;
+        out
+      );
+    let _ := allow_letters b e head argument made;
     made
   )
-
-let chosen_before : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e argument callee -> match true with
-    | _ when elaborate_failed e -> callee
-    | _ when callee = 0         -> callee
-    | _ when load_word e 84 = 0 -> callee
-    | _ -> (
-      let first := load_word e 60;
-      let _     := ask_callbacks b e argument callee first;
-      let made  := match load_word e 60 = first with
-        | true  -> callee
-        | false -> changed_regions b e (by_choice first) callee;
-      let _ := store_word e 60 first;
-      made
-    )
 
 // Add a row for each region that an argument chooses, from the first argument on.
 let ask_callbacks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -46,27 +43,18 @@ let ask_callbacks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite (type_kind e f = type_arrow)               -> 0
       | _ when opposite (elaborate_step e (node_start b argument)) -> 0
       | _ -> (
-        let given := passed_callback b e argument;
-        let _     := match given with
+        let place := unwrapped b argument;
+        let found := match node_kind b place = tree_name with
+          | true  -> find_local b e place
+          | false -> 0;
+        let ty := match found with
           | 0 -> 0
-          | _ -> choose_for e (type_first e f) given first;
+          | _ -> resolve e (binding_type e (found - 1));
+        let _ := match type_kind e ty = type_arrow with
+          | true  -> choose_for e (type_first e f) ty first
+          | false -> 0;
         ask_callbacks b e (next_sibling b argument) (type_second e f) first
       )
-  )
-
-// The type of an argument that names a local function, or zero.
-let passed_callback : bytes -> bytes -> u32 -> u32 :=
-  | b e argument -> (
-    let place := unwrapped b argument;
-    let found := match node_kind b place = tree_name with
-      | true  -> find_local b e place
-      | false -> 0;
-    let ty := match found with
-      | 0 -> 0
-      | _ -> resolve e (binding_type e (found - 1));
-    match type_kind e ty = type_arrow with
-      | true  -> ty
-      | false -> 0
   )
 
 // Each input of the callback and its last result.
@@ -89,13 +77,17 @@ let choose_for : bytes -> u32 -> u32 -> u32 -> u32 :=
 // What a place holds that may be written agrees both ways, so nothing below one chooses.
 let choose_regions : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
   | e wanted given chooses first -> (
-    let left  := resolve e wanted;
-    let right := resolve e given;
-    let kind  := type_kind e left;
-    let _     := match chooses with
-      | false -> 0
-      | true  -> choose_region e (named_region (loan_region e left))
-        (named_region (loan_region e right)) first;
+    let left   := resolve e wanted;
+    let right  := resolve e given;
+    let kind   := type_kind e left;
+    let stated := named_region (loan_region e left);
+    let found  := named_region (loan_region e right);
+    let _      := match true with
+      | _ when opposite chooses                 -> 0
+      | _ when opposite (left_to_call e stated) -> 0
+      | _ when opposite (region_bound e found)  -> 0
+      | _ when 0 < find_solution e stated first -> 0
+      | _                                       -> add_row e stated found;
     match true with
       | _ when opposite (holds_part kind)          -> 0
       | _ when opposite (kind = type_kind e right) -> 0
@@ -115,13 +107,6 @@ let choose_regions : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
           | false -> 0
       )
   )
-
-let choose_region : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e stated given first -> match true with
-    | _ when opposite (left_to_call e stated) -> 0
-    | _ when opposite (region_bound e given)  -> 0
-    | _ when 0 < find_solution e stated first -> 0
-    | _                                       -> add_row e stated given
 
 let left_to_call : bytes -> u32 -> bool :=
   | e region -> match region - first_region < region_untold - first_region with
@@ -166,10 +151,27 @@ let instance_for : bytes -> u32 -> u32 -> u32 :=
 // whole is the function, whose inputs tell what is left to choose.
 let fix_regions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e stated given whole first -> (
-    let left  := resolve e stated;
-    let right := resolve e given;
-    let kind  := type_kind e left;
-    let _     := fix_region e (loan_region e left) (loan_region e right) whole first;
+    let left     := resolve e stated;
+    let right    := resolve e given;
+    let kind     := type_kind e left;
+    let r_stated := loan_region e left;
+    let r_given  := loan_region e right;
+    let open     := match true with
+      | _ when kept_region r_given = r_stated -> true
+      | _ when left_to_call e r_given         -> an_input_names e whole r_given
+      | _                                     -> false;
+    let stands := match region_bound e r_stated with
+      | true  -> true
+      | false -> left_to_call e r_stated;
+    let _ := match true with
+      | _ when r_given = r_stated           -> 0
+      | _ when opposite stands              -> 0
+      | _ when opposite (is_region r_given) -> 0
+      | _ when region_bound e r_given       -> 0
+      | _ when 0 < find_solution e r_given first -> 0
+      | _ when opposite open -> 0
+      | _ when free_to_choose e whole r_given -> add_row e r_given r_stated
+      | _                                     -> 0;
     match true with
       | _ when left = right               -> 0
       | _ when opposite (holds_part kind) -> 0
@@ -185,32 +187,6 @@ let fix_regions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | false -> 0
       )
   )
-
-let fix_region : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e stated given whole first -> (
-    let open := match kept_region given = stated with
-      | true  -> true
-      | false -> match left_to_call e given with
-        | true  -> an_input_names e whole given
-        | false -> false;
-    match true with
-      | _ when given = stated -> 0
-      | _ when opposite (stands_for_one e stated) -> 0
-      | _ when opposite (is_region given)         -> 0
-      | _ when region_bound e given               -> 0
-      | _ when 0 < find_solution e given first    -> 0
-      | _ when opposite open                -> 0
-      | _ when free_to_choose e whole given -> add_row e given stated
-      | _                                   -> 0
-  )
-
-// Whether a region that a type names is one of the caller, or one that a call has yet to
-// choose. In comp thru pick x x the letter b stands for a function of the region z of thru
-// when pick goes in, and pick is one for z as well.
-let stands_for_one : bytes -> u32 -> bool :=
-  | e region -> match region_bound e region with
-    | true  -> true
-    | false -> left_to_call e region
 
 // Whether an input of the function itself names the region, and not only one of a function
 // that it gives inside another value.

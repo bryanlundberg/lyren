@@ -110,81 +110,83 @@ let propagate : bytes -> bytes -> u32 -> u32 :=
         match type_kind e found with
           | 8 -> unsupported e missing_pattern at
           | 9 -> unsupported e missing_pattern at
-          | 33 when opposite (is_either e found) ->
-            propagate_error e found base at (fact = cleanup_result)
+          | 33 when opposite (is_either e found) -> (
+            let ok    := type_first e found;
+            let error := resolve e (type_second e found);
+            match error_reachability e error with
+              | 0 -> ok
+              | 2 -> unsupported e missing_effect_set at
+              | _ -> (
+                let split := fact = cleanup_result;
+                let _     :=
+                  propagate_failure e error base at split (portion_of e found 2 error);
+                let _ := take_part e base (portion_of e found 1 ok);
+                ok
+              )
+          )
           | _                                    -> reject_rule e rule_type at
       );
     give_type e around value
   )
 
-// Whether an error type has no value, has one, or holds never in a shape whose
-// reachability is undecided here. An option, slice or vec always has an empty
-// value, so option never is inhabited and its failure remains.
-let error_values := (
-  | error_empty
-  | error_inhabited
-  | error_open
-)
-
-let error_reachability : bytes -> u32 -> error_values :=
+// Whether an error type has no value (0), has one (1), or holds never in a shape
+// whose reachability is undecided here (2). An option, slice or vec always has an
+// empty value, so option never is inhabited and its failure remains.
+let error_reachability : bytes -> u32 -> u32 :=
   | e ty -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     match true with
-      | _ when kind = type_never -> error_empty
-      | _ when opposite (holds_kind e t type_never) -> error_inhabited
-      | _ when kind = type_option  -> error_inhabited
-      | _ when kind = type_slice   -> error_inhabited
-      | _ when kind = type_vec     -> error_inhabited
+      | _ when kind = type_never -> 0
+      | _ when opposite (holds_kind e t type_never) -> 1
+      | _ when kind = type_option  -> 1
+      | _ when kind = type_slice   -> 1
+      | _ when kind = type_vec     -> 1
       | _ when kind = type_linear  -> error_inner_values e t
       | _ when kind = type_box     -> error_inner_values e t
       | _ when kind = type_cell    -> error_inner_values e t
-      | _ when kind = type_result  -> error_sum_values   e t
-      | _ when kind = type_product -> error_pair_values  e t
+      | _ when kind = type_result  -> match branch e 0 with
+        | false -> 2
+        | true  -> (
+          let first  := error_reachability e (type_first e t);
+          let _      := ascend e 0;
+          let second := match first with
+            | 1 -> 1
+            | _ -> error_reachability e (type_second e t);
+          match true with
+            | _ when first = 1  -> 1
+            | _ when first = 0  -> second
+            | _ when second = 1 -> 1
+            | _                 -> 2
+        )
+      | _ when kind = type_product -> match branch e 0 with
+        | false -> 2
+        | true  -> (
+          let first  := error_reachability e (type_first e t);
+          let _      := ascend e 0;
+          let second := match first with
+            | 0 -> 0
+            | _ -> error_reachability e (type_second e t);
+          match true with
+            | _ when first = 0  -> 0
+            | _ when first = 1  -> second
+            | _ when second = 0 -> 0
+            | _                 -> 2
+        )
       | _ when kind = type_array   -> match stated_extent e t with
-        | 0 -> error_open
-        | 1 -> error_inhabited
+        | 0 -> 2
+        | 1 -> 1
         | _ -> error_inner_values e t
-      | _                          -> error_open
+      | _                          -> 2
   )
 
-let error_inner_values : bytes -> u32 -> error_values :=
+let error_inner_values : bytes -> u32 -> u32 :=
   | e t -> match branch e 0 with
-    | false -> error_open
+    | false -> 2
     | true  -> (
       let result := error_reachability e (type_first e t);
       let _      := ascend e 0;
       result
-    )
-
-let error_sum_values : bytes -> u32 -> error_values :=
-  | e t -> match branch e 0 with
-    | false -> error_open
-    | true  -> (
-      let first := error_reachability e (type_first e t);
-      let _     := ascend e 0;
-      match first with
-        | error_inhabited -> error_inhabited
-        | error_empty     -> error_reachability e (type_second e t)
-        | error_open -> match error_reachability e (type_second e t) with
-          | error_inhabited -> error_inhabited
-          | error_empty     -> error_open
-          | error_open      -> error_open
-    )
-
-let error_pair_values : bytes -> u32 -> error_values :=
-  | e t -> match branch e 0 with
-    | false -> error_open
-    | true  -> (
-      let first := error_reachability e (type_first e t);
-      let _     := ascend e 0;
-      match first with
-        | error_empty     -> error_empty
-        | error_inhabited -> error_reachability e (type_second e t)
-        | error_open -> match error_reachability e (type_second e t) with
-          | error_empty     -> error_empty
-          | error_inhabited -> error_open
-          | error_open      -> error_open
     )
 
 // An explicit ? raises its entire error. Only a generated re-raise
@@ -210,20 +212,6 @@ let propagate_failure : bytes -> u32 -> u32 -> u32 -> bool -> portion -> u32 :=
       | false -> raise_value e base at part;
     let _ := count_loans e error;
     raise_error e error at
-  )
-
-let propagate_error : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | e found base at split -> (
-    let value := type_first e found;
-    let error := resolve e (type_second e found);
-    match error_reachability e error with
-      | error_empty -> value
-      | error_open  -> unsupported e missing_effect_set at
-      | error_inhabited -> (
-        let _ := propagate_failure e error base at split (portion_of e found 2 error);
-        let _ := take_part e base (portion_of e found 1 value);
-        value
-      )
   )
 
 // A pattern ok p, err p, inl p or inr p matches the payload against p. One without a

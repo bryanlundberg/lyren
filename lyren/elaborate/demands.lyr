@@ -6,7 +6,8 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // Whether a use of the target type demands a loan of what node reads, or the owner of
-// what a loan keeps, see taken.lyr.
+// what a loan keeps, see taken.lyr. A field behind a loan returned from a function
+// without a signature is lent for reading when its owner type is known non-copyable.
 let demands_part : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e node target how -> (
     let place := match projects b node with
@@ -15,33 +16,27 @@ let demands_part : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     match type_kind e target with
       | 8  -> place
       | 9  -> place
-      | 11 -> lends_undemanded b e node how
+      | 11 -> match true with
+        | _ when opposite (how = use_consume)    -> false
+        | _ when opposite (projects b node)      -> false
+        | _ when load_word e top_clause = 0      -> false
+        | _ when reads_element b e node          -> false
+        | _ when opposite (behind_loan b e node) -> false
+        | _ -> (
+          // A type parameter copies for some types and not for others, so it
+          // needs a written result.
+          let ty    := selected_type b e node;
+          let known := match true with
+            | _ when copyable e ty             -> false
+            | _ when holds_kind e ty type_meta -> false
+            | _ when holds_kind e ty type_parameter -> false
+            | _ -> opposite (holds_kind e ty type_applied);
+          match known with
+            | true  -> node = last_value b e (first_child b (load_word e top_clause))
+            | false -> false
+        )
       | _  -> takes_lent b e node target how
   )
-
-// Whether node is a field behind a loan that a function without a signature gives. Its
-// result is known at the end of the clause, where chapter 26 lends a field that does not
-// copy for reading. An unknown type anywhere else may still get a demand from what is
-// checked later. So may the result of a match, whose arms share one type.
-let lends_undemanded : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e node how -> match true with
-    | _ when opposite (how = use_consume)    -> false
-    | _ when opposite (projects b node)      -> false
-    | _ when load_word e top_clause = 0      -> false
-    | _ when reads_element b e node          -> false
-    | _ when opposite (behind_loan b e node) -> false
-    | _ when known_owner e (selected_type b e node) ->
-      node = last_value b e (first_child b (load_word e top_clause))
-    | _                                             -> false
-
-// A type parameter copies for some types and not for others, so it needs a written
-// result.
-let known_owner : bytes -> u32 -> bool :=
-  | e ty -> match true with
-    | _ when copyable e ty             -> false
-    | _ when holds_kind e ty type_meta -> false
-    | _ when holds_kind e ty type_parameter -> false
-    | _                                     -> opposite (holds_kind e ty type_applied)
 
 // The expression behind the last of these siblings that gives its value, as the body of
 // a clause or the end of a sequence does. A crafted image may link them into a ring.
@@ -55,50 +50,84 @@ let last_value : bytes -> bytes -> u32 -> u32 :=
       | _                                        -> whole
   )
 
+// A field that stores a loan of the field's own type has it for a ref or mut.
+// Otherwise the part is lent in place; shared access never becomes exclusive.
 let check_part : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e node target how -> match type_kind e target with
-    | 8  -> shared_part b e node target
-    | 9  -> exclusive_part b e node target how
-    | 11 -> undemanded_part b e node target
-    | _  -> refuse_taken b e node target
-
-let undemanded_part : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e node target -> (
+  | b e node target how -> (
+    let at   := node_start b node;
     let base := loan_count e;
-    let part := resolve e (synth b e node use_shared);
-    match true with
-      | _ when elaborate_failed e -> false
-      | _ when type_kind e part = type_mut ->
-        0 < unsupported e missing_expression (node_start b node)
-      | _                                  -> lend_part b e node part target base
-  )
-
-// A field that stores a loan of the field's own type has it for a ref. No rule here
-// tells what a ref of a stored text or slice, or of a slot that holds a loan, is.
-let shared_part : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e node target -> (
-    let at     := node_start b node;
-    let base   := loan_count e;
-    let part   := resolve e (synth b e node use_shared);
-    let wanted := resolve e (type_first e target);
-    let kind   := type_kind e part;
-    let slot   := match kind = type_ref with
-      | false -> false
-      | true  -> match type_kind e wanted = type_ref with
-        | true  -> opposite (type_kind e (resolve e (type_first e part)) = type_ref)
-        | false -> false;
-    match true with
-      | _ when elaborate_failed e            -> false
-      | _ when kind = type_meta              -> 0 < unsupported e missing_expression at
-      | _ when kind = type_mut               -> 0 < unsupported e missing_expression at
-      | _ when opposite (shared_loan e part) -> lend_part b e node part target base
-      | _ when opposite (kind = type_ref)    -> 0 < unsupported e missing_expression at
-      | _ when slot -> 0 < unsupported e missing_expression at
-      | _ -> (
-        let _ := turn_owners e base (drops_to place_unused);
-        let _ := end_value e base held_by_value true;
-        unify e target part
+    match type_kind e target with
+      | 8  -> (
+        let part   := resolve e (synth b e node use_shared);
+        let wanted := resolve e (type_first e target);
+        let kind   := type_kind e part;
+        let slot   := match true with
+          | _ when opposite (kind = type_ref)               -> false
+          | _ when opposite (type_kind e wanted = type_ref) -> false
+          | _ -> opposite (type_kind e (resolve e (type_first e part)) = type_ref);
+        match true with
+          | _ when elaborate_failed e -> false
+          | _ when kind = type_meta   -> 0 < unsupported e missing_expression at
+          | _ when kind = type_mut    -> 0 < unsupported e missing_expression at
+          | _ when opposite (shared_loan e part) -> lend_part b e node part target base
+          | _ when opposite (kind = type_ref) -> 0 < unsupported e missing_expression at
+          | _ when slot -> 0 < unsupported e missing_expression at
+          | _ -> (
+            let _ := turn_owners e base (drops_to place_unused);
+            let _ := end_value e base held_by_value true;
+            unify e target part
+          )
       )
+      | 9  -> (
+        let own := names_own_part b e node;
+        let use := match own with
+          | true  -> use_exclusive
+          | false -> how;
+        let part := resolve e (synth b e node use);
+        match true with
+          | _ when elaborate_failed e           -> false
+          | _ when type_kind e part = type_mut  -> unify e target part
+          | _ when type_kind e part = type_meta -> unify e target part
+          | _ when shown_before b e node ->
+            0 < reject_because e reason_read_only 0 rule_type (step_start b node)
+          | _ when opposite own -> 0 < unsupported e missing_expression at
+          | _ -> (
+            // Only what a loan reaches is lent on; the exclusive loan takes
+            // effect here and ends every other loan of the part.
+            let behind := loan_before b e node;
+            let region := loan_region e behind;
+            let kept   := match is_region region with
+              | true  -> region
+              | false -> 0;
+            let made   := new_type e type_mut part kept 0 at;
+            let owner  := place_owner b e node - 1;
+            let _      := use_elements e owner (span_of b e node) claiming at;
+            let _      := borrow_elements e owner (span_of b e node) loan_exclusive;
+            let _      := hold_part e base whole_value;
+            let _      := turn_owners e base (drops_to place_dropped);
+            let passes := match true with
+              | _ when is_region region -> true
+              | _ when type_kind e behind = type_mut ->
+                opposite (region_bound e (type_second e target))
+              | _                                    -> false;
+            match passes with
+              | false -> 0 < unsupported e missing_region at
+              | true  -> (
+                let _ := lend_place b e node;
+                let _ := defer b e (lends_part node) part;
+                unify e target made
+              )
+          )
+      )
+      | 11 -> (
+        let part := resolve e (synth b e node use_shared);
+        match true with
+          | _ when elaborate_failed e -> false
+          | _ when type_kind e part = type_mut ->
+            0 < unsupported e missing_expression at
+          | _                                  -> lend_part b e node part target base
+      )
+      | _  -> refuse_taken b e node target
   )
 
 // Chapter 26 asks this of a field, and by chapter 30 an element is a place that is lent
@@ -133,9 +162,20 @@ let lend_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     let _ := hold_part e base whole_value;
     let _ := turn_owners e base (drops_to place_dropped);
     match true with
-      | _ when vec            -> 0 < unsupported e missing_expression at
-      | _ when within         -> 0 < unsupported e missing_expression at
-      | _ when opposite named -> 0 < unnamed_part b e node owner behind at
+      | _ when vec    -> 0 < unsupported e missing_expression at
+      | _ when within -> 0 < unsupported e missing_expression at
+      | _ when opposite named -> (
+        // An owned local cannot lend its own field for a region named by another
+        // input; a borrowed or captured place may have a source not yet followed.
+        let local := match true with
+          | _ when opposite (node_kind b node = tree_select) -> false
+          | _ when owner < capture_floor e + 1               -> false
+          | _ when opposite (type_kind e (resolve e behind) = type_nominal) -> false
+          | _ -> loan_free e (binding_type e (owner - 1));
+        match local with
+          | true  -> 0 < reject_because e reason_local_field 0 rule_region at
+          | false -> 0 < unclear_region e reason_loan_source at
+      )
       | _ -> (
         let _    := lend_place b e node;
         let kept := match is_region region with
@@ -145,21 +185,6 @@ let lend_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         let _    := mark_type e node made;
         unify e target made
       )
-  )
-
-// An owned local, including a by-value parameter, cannot lend its own
-// field for a region named by another input. A borrowed or captured place
-// may have a source that the checker cannot yet follow.
-let unnamed_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e node owner behind at -> (
-    let local := match true with
-      | _ when opposite (node_kind b node = tree_select) -> false
-      | _ when owner < capture_floor e + 1               -> false
-      | _ when opposite (type_kind e (resolve e behind) = type_nominal) -> false
-      | _ -> loan_free e (binding_type e (owner - 1));
-    match local with
-      | true  -> reject_because e reason_local_field 0 rule_region at
-      | false -> unclear_region e reason_loan_source at
   )
 
 // The type of the last loan on the way to a part, or that of the first receiver.
@@ -186,60 +211,6 @@ let stored_before : bytes -> bytes -> u32 -> bool :=
       | _ when opposite (projects b receiver) -> false
       | _ when elaborate_step e 0             -> stored_before b e receiver
       | _                                     -> false
-  )
-
-// A mut is demanded. One that the field stores passes as any value does. Otherwise the
-// part is lent alone, out of what a mut input lends, so the other parts stay free. Shared
-// access never becomes exclusive, so behind a ref the types do not fit.
-let exclusive_part : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e node target how -> (
-    let base := loan_count e;
-    let own  := names_own_part b e node;
-    let use  := match own with
-      | true  -> use_exclusive
-      | false -> how;
-    let part := resolve e (synth b e node use);
-    let at   := node_start b node;
-    match true with
-      | _ when elaborate_failed e           -> false
-      | _ when type_kind e part = type_mut  -> unify e target part
-      | _ when type_kind e part = type_meta -> unify e target part
-      | _ when shown_before b e node ->
-        0 < reject_because e reason_read_only 0 rule_type (step_start b node)
-      | _ when own -> lend_exclusive_part b e node part target base
-      | _          -> 0 < unsupported e missing_expression at
-  )
-
-// The part of a local that is no loan ends with the body, so only what a loan reaches is
-// lent on. One without a region fits no named region, as for a shared loan. No call has
-// to start first, so the loan takes effect here and ends every other loan of the part.
-// The evaluator learns from the answers that the place itself is meant.
-let lend_exclusive_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b e node part target base -> (
-    let at     := node_start b node;
-    let behind := loan_before b e node;
-    let region := loan_region e behind;
-    let kept   := match is_region region with
-      | true  -> region
-      | false -> 0;
-    let made   := new_type e type_mut part kept 0 at;
-    let owner  := place_owner b e node - 1;
-    let _      := use_elements e owner (span_of b e node) claiming at;
-    let _      := borrow_elements e owner (span_of b e node) loan_exclusive;
-    let _      := hold_part e base whole_value;
-    let _      := turn_owners e base (drops_to place_dropped);
-    let passes := match is_region region with
-      | true  -> true
-      | false -> match type_kind e behind with
-        | 9 -> opposite (region_bound e (type_second e target))
-        | _ -> false;
-    match passes with
-      | false -> 0 < unsupported e missing_region at
-      | true  -> (
-        let _ := lend_place b e node;
-        let _ := defer b e (lends_part node) part;
-        unify e target made
-      )
   )
 
 // Whether a shared loan leads to a part.

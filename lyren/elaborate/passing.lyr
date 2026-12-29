@@ -92,7 +92,21 @@ let pass_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
     let fixed := match told with
       | 0 -> mark_region - 1
       | _ -> 0;
-    let partial := partial_call b e head found argument;
+    // Whether a call gives a declared function fewer arguments than it takes,
+    // so it only retains them.
+    let declared := match found with
+      | 0 -> find_declaration b e head
+      | _ -> 0;
+    let clauses := match declared with
+      | 0 -> 0
+      | _ -> declaration_value e (declared - 1);
+    let partial := match true with
+      | _ when declared = 0 -> false
+      | _ when opposite (node_kind b clauses = tree_clauses) -> false
+      | _ -> (
+        let patterns := first_child b (first_child b clauses);
+        inputs_remain b (first_child b patterns) argument
+      );
     let (gives, kept) := match type_kind e left with
       | 10 when partial -> (final_result e left, loan_retained)
       | 10              -> (final_result e left, loan_retained + loan_doubtful)
@@ -121,25 +135,6 @@ let pass_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
     match room_escapes e stop last with
       | true  -> add_loan e place_dropped held_by_value loan_doubtful
       | false -> 0
-  )
-
-// Whether a call gives a declared function fewer arguments than it takes,
-// so it only retains them. found is the local that the head names, or zero.
-let partial_call : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e head found argument -> (
-    let declared := match found with
-      | 0 -> find_declaration b e head
-      | _ -> 0;
-    let clauses := match declared with
-      | 0 -> 0
-      | _ -> declaration_value e (declared - 1);
-    match true with
-      | _ when declared = 0 -> false
-      | _ when opposite (node_kind b clauses = tree_clauses) -> false
-      | _ -> (
-        let patterns := first_child b (first_child b clauses);
-        inputs_remain b (first_child b patterns) argument
-      )
   )
 
 // Whether a head makes a value of its arguments, which holds them: a nominal
@@ -277,47 +272,40 @@ let room_escapes : bytes -> u32 -> u32 -> bool :=
 
 // Settle the loans that went into a call, from row i up to stop, where the rows
 // of the rooms start, which end at last. What the callee gives knows its part
-// of the result already.
+// of the result already; a loan of an argument goes into each room for it, and
+// its row stays only with a function or future that retains it.
 let pass_loans : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | e i stop last declared fixed kept hides -> match i < stop with
       | false -> 0
       | true  -> (
         let flags := loan_flags e i;
-        let given := match flags % loan_part / loan_argument with
-          | 0 -> true
-          | _ -> false;
-        let _ := match true with
+        let arg   := flags % loan_part / loan_argument;
+        let _     := match true with
           | _ when 0 < loan_holder e i -> 0
-          | _ when opposite given ->
-            pass_loan e i stop last declared fixed kept hides
-          | _                     -> store_word e (loan_row i + 4) (plain_loan flags);
+          | _ when arg = 0 -> store_word e (loan_row i + 4) (plain_loan flags)
+          | _ -> (
+            let plain := flags % loan_argument;
+            let input := numbered_input e declared arg;
+            let (given, rest) := given_marks e input flags;
+            let more := match shares_mark given marks_region 1 with
+              | true  -> fixed
+              | false -> 0;
+            let goes := match true with
+              | _ when kept = loan_retained + loan_doubtful ->
+                with_flag plain loan_doubtful
+              | _ when holds_kind e input type_future -> without_flag plain loan_owing
+              | _                                     -> plain;
+            let _ := fill_rooms e i stop last given more rest goes;
+            match kept with
+              | 0 when given = 0 -> (
+                let _ := store_word e (loan_row i + 4) plain;
+                release_loan e i hides
+              )
+              | 0 -> store_half e (loan_row i) place_unused
+              | _ -> store_word e (loan_row i + 4) (unite plain kept 1)
+          );
         pass_loans e (i + 1) stop last declared fixed kept hides
       )
-
-// A loan of an argument goes into each room for it. The row itself stays only
-// with a function or a future that retains it, or may.
-let pass_loan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | e i stop last declared fixed kept hides -> (
-    let flags := loan_flags e i;
-    let plain := flags % loan_argument;
-    let input := numbered_input e declared (flags % loan_part / loan_argument);
-    let (given, rest) := given_marks e input flags;
-    let more := match shares_mark given marks_region 1 with
-      | true  -> fixed
-      | false -> 0;
-    let goes := match true with
-      | _ when kept = loan_retained + loan_doubtful -> with_flag plain loan_doubtful
-      | _ when holds_kind e input type_future       -> without_flag plain loan_owing
-      | _                                           -> plain;
-    let _ := fill_rooms e i stop last given more rest goes;
-    match kept with
-      | 0 when given = 0 -> (
-        let _ := store_word e (loan_row i + 4) plain;
-        release_loan e i hides
-      )
-      | 0 -> store_half e (loan_row i) place_unused
-      | _ -> store_word e (loan_row i + 4) (unite plain kept 1)
-  )
 
 // A loan whose marks the room has all may be there, by the types. If only some
 // fit, or the room hides what it holds, nobody knows. A value of a type
@@ -381,17 +369,14 @@ let escape_temporary : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
     | _ when flow_ended e -> 0
     | _ when doubtful     -> loan_conflict e true at
     | _ when place = place_dropped -> match mask_has flags loan_slot with
-      | true  -> replace_live_loan e at
       | false -> loan_conflict e false at
+      | true  -> (
+        let _ := match live_loan_unclear e with
+          | true  -> forget_verdict e
+          | false -> 0;
+        reject_because e reason_lent 0 rule_ownership at
+      )
     | _                            -> loan_conflict e false at
-
-let replace_live_loan : bytes -> u32 -> u32 :=
-  | e at -> (
-    let _ := match live_loan_unclear e with
-      | true  -> forget_verdict e
-      | false -> 0;
-    reject_because e reason_lent 0 rule_ownership at
-  )
 
 let live_loan_unclear : bytes -> bool :=
   | e -> match true with
@@ -402,24 +387,21 @@ let live_loan_unclear : bytes -> bool :=
 // Whether the final local name of a sequence just produced the current
 // live-loan uncertainty by reading a sure loan of a dropped temporary.
 let returned_dropped_local : bytes -> bytes -> u32 -> bool -> bool :=
-  | b e element clean -> match true with
-    | _ when opposite clean -> false
-    | _ when flow_ended e   -> false
-    | _ when opposite (live_loan_unclear e) -> false
-    | _ -> dropped_local_verdict b e (unwrapped b element)
-
-let dropped_local_verdict : bytes -> bytes -> u32 -> bool :=
-  | b e inner -> match true with
-    | _ when inner = 0 -> false
-    | _ when opposite (node_kind b inner = tree_name) -> false
-    | _ -> match find_local b e inner with
-      | 0     -> false
-      | found -> dropped_verdict_matches e found
-
-let dropped_verdict_matches : bytes -> u32 -> bool :=
-  | e found -> match holds_sure_dropped e 0 found with
-    | false -> false
-    | true  -> load_word e verdict_place = load_word e (stale_row (found - 1))
+  | b e element clean -> (
+    let inner := match true with
+      | _ when opposite clean -> 0
+      | _ when flow_ended e   -> 0
+      | _ when opposite (live_loan_unclear e) -> 0
+      | _                                     -> unwrapped b element;
+    let found := match true with
+      | _ when inner = 0 -> 0
+      | _ when opposite (node_kind b inner = tree_name) -> 0
+      | _                                               -> find_local b e inner;
+    match true with
+      | _ when found = 0 -> false
+      | _ when opposite (holds_sure_dropped e 0 found) -> false
+      | _ -> load_word e verdict_place = load_word e (stale_row (found - 1))
+  )
 
 let holds_sure_dropped : bytes -> u32 -> u32 -> bool :=
   | e i holder -> match i < loan_count e with

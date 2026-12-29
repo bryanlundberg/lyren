@@ -360,10 +360,9 @@ that comes in with it.
   further check: nothing in this fragment takes one out. The exception is a cell that
   a local of the computation names whose contents' loans can all be texts: that cell
   takes on what `cell.set` and `cell.replace c x` put in, and what `cell.get` copies
-  out or the replace gives back keeps it (`text_holder` in [cells.lyr](cells.lyr),
+  out or the replace gives back keeps it (`cell_call` in [cells.lyr](cells.lyr),
   [MEM.BORROW.610–628](../.x/tests/ownership/borrows/cell_texts.lyr)). `x` may itself
-  store a view in `c`, so the replace gives back what `c` keeps once `x` ran
-  (`trade_loans`).
+  store a view in `c`, so the replace gives back what `c` keeps once `x` ran.
   Behind a type parameter `a` of a `cell a` that is up to whoever uses the function: `a`
   gets the [note](loanless.lyr) that it holds no loan, and
   [a use that puts one there](../../tests/soundness/ownership/cell_of_letter_keeps_loan.lyr)

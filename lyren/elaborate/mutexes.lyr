@@ -121,7 +121,9 @@ let unlocks : bytes -> u32 -> u32 -> bool :=
     )
 
 // A guard lives longer than the call that gives it. So the mutex has to be in a place,
-// and not in a value made for the call alone.
+// and not in a value made for the call alone. Exclusive access has one type for both
+// families; read access alone uses the rw_lock loan in a read_guard, including under
+// a ref input.
 let mutex_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e node argument expected -> (
     let head     := first_child b node;
@@ -135,189 +137,6 @@ let mutex_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let target := match type_kind e place - type_ref < 2 with
       | true  -> first_type e place
       | false -> place;
-    let callee := mutex_type e member family contents target at;
-    let (inputs, blocking_call) := match member with
-      | repairs_mutex          -> (2, false)
-      | writes_guarded         -> (2, false)
-      | makes_mutex            -> (1, false)
-      | acquires_mutex request -> (1, request % 2 = 1)
-      | copies_guarded         -> (1, false)
-      | no_mutex               -> (0, false);
-    let _ := match inputs with
-      | 0 -> unsupported e missing_expression at
-      | _ when count_arguments b argument 0 = inputs -> 0
-      | _ -> unsupported e missing_expression at;
-    let _ := match member with
-      | repairs_mutex    -> check_repair_name b e argument
-      | makes_mutex      -> 0
-      | acquires_mutex _ -> admit_lock b e family argument at
-      | copies_guarded   -> 0
-      | writes_guarded   -> 0
-      | no_mutex         -> 0;
-    let early := match member with
-      | repairs_mutex    -> 0
-      | makes_mutex      -> expected
-      | acquires_mutex _ -> expected
-      | copies_guarded   -> 0
-      | writes_guarded   -> 0
-      | no_mutex         -> 0;
-    let _ := match early with
-      | 0 -> false
-      | _ when elaborate_failed e -> false
-      | _                         -> meet_result b e callee argument early 64;
-    let result := match elaborate_failed e with
-      | true  -> 0
-      | false -> (
-        let input := earlier_input b e node;
-        match blocking_call with
-          | false -> apply_call b e head callee argument input
-          | true  -> (
-            // Every earlier wait precedes the guard that leave_call will record.
-            let before := own_lock e;
-            let got    := apply_call b e head callee argument input;
-            let _      := restore_lock e (before % lock_waits);
-            got
-          )
-      );
-    let _ := check_protected e member family contents target at;
-    let _ := match member with
-      | repairs_mutex    -> 0
-      | makes_mutex      -> 0
-      | acquires_mutex _ -> remember_lock b e family argument place
-      | copies_guarded   -> ask_step b e head contents at
-      | writes_guarded   -> ask_step b e head contents at
-      | no_mutex         -> 0;
-    result
-  )
-
-// Whether the lock that a call asks for is free and stays where its guard needs it.
-let admit_lock : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e family argument at -> (
-    let holder := reenters b e family argument;
-    match true with
-      | _ when 0 < holder -> refuse_relock b e argument (holder - 1) at
-      | _ when names_place b (unwrapped b argument)   -> 0
-      | _ when views_owner b e (unwrapped b argument) -> 0
-      | _ -> unclear_region e reason_lock_place (node_start b argument)
-  )
-
-// holder is that of the loan: a binding counted from one, or a held_by code, see
-// loans.lyr. drop ends only what a name owns.
-let refuse_relock : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e argument holder at -> (
-    let named := match holder with
-      | 0 -> false
-      | _ -> holder - 1 < binding_count e;
-    let reason := match true with
-      | _ when opposite named -> match true with
-        | _ when holder = held_by_rest  -> reason_relock_rest
-        | _ when holder = held_by_guard -> reason_relock_argument
-        | _                             -> reason_relock_held
-      | _ when type_kind e (resolve e (binding_type e (holder - 1))) - type_ref < 2 ->
-        reason_relock_held
-      | _ -> reason_relock_drop;
-    let name := match named with
-      | true  -> noted_binding e (holder - 1)
-      | false -> 0;
-    let _ := note_reason e reason (unwrapped b argument) name;
-    reject_rule e rule_ownership at
-  )
-
-// The evaluator and native code both call a declared function on a copy.
-// Its arrow below requires a total, pure check even in an effectful caller.
-let check_repair_name : bytes -> bytes -> u32 -> u32 :=
-  | b e test -> (
-    let named := match true with
-      | _ when opposite (node_kind b test = tree_name) -> 0
-      | _ when 0 < find_local b e test                 -> 0
-      | _                                              -> find_declaration b e test;
-    match named with
-      | 0 -> unsupported e missing_expression (node_start b test)
-      | _ when node_kind b (declaration_value e (named - 1)) = tree_clauses -> 0
-      | _ -> unsupported e missing_expression (node_start b test)
-  )
-
-// A local ref forwards its loans. Adding its own place as well would
-// hide the lifetimes of the owners from locks_within. Only remember
-// the name when the caller has supplied no rows to follow.
-let remember_lock : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e family argument place -> match true with
-    | _ when elaborate_failed e               -> 0
-    | _ when opposite (family = type_rw_lock) -> 0
-    | _ when opposite (type_kind e place = type_ref) -> 0
-    | _ -> (
-      let name := find_local b e (unwrapped b argument);
-      match name with
-        | 0 -> 0
-        | _ when keeps_any e name 0 -> 0
-        | _ -> add_loan e (place_read + name) held_by_value loan_taken
-    )
-
-// A guard keeps its lock until cleanup, including while later arguments
-// are checked. At call entry start_loans gives its rows back to the value.
-let argument_holder : bytes -> u32 -> u32 -> u32 :=
-  | e input flags -> match unlocks e input (loan_path flags) with
-    | true  -> held_by_guard
-    | false -> held_by_value
-
-// Aliases through a different handle meet at run time. What holds the lock already, as
-// loan_holder tells it, plus one, or zero.
-let reenters : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e family argument -> match family = type_rw_lock with
-    | false -> 0
-    | true  -> (
-      let name := find_local b e (unwrapped b argument);
-      match name with
-        | 0 -> 0
-        | _ -> (
-          let own := held_lock e name (loan_count e);
-          match true with
-            | _ when 0 < own -> own
-            | _ when type_kind e (local_type b e argument) = type_ref ->
-              held_through_ref e name (loan_count e)
-            | _                                                       -> 0
-        )
-    )
-
-let held_through_ref : bytes -> u32 -> u32 -> u32 :=
-  | e name i -> match i with
-    | 0 -> 0
-    | _ when loan_holder e (i - 1) = name -> (
-      let owner := lent_name (loan_place e (i - 1));
-      let found := match owner with
-        | 0 -> 0
-        | _ -> held_lock e owner (loan_count e);
-      match found with
-        | 0 -> held_through_ref e name (i - 1)
-        | _ -> found
-    )
-    | _                                   -> held_through_ref e name (i - 1)
-
-let held_lock : bytes -> u32 -> u32 -> u32 :=
-  | e name i -> match i with
-    | 0 -> 0
-    | _ when opposite (elaborate_step e 0) -> 0
-    | _ -> (
-      let holder := loan_holder e (i - 1);
-      let flags  := loan_flags  e (i - 1);
-      // Only futures and guards keep loans for a wildcard's cleanup; a pending
-      // future owes a loan, not an unlock.
-      let live := match true with
-        | _ when opposite (lent_name (loan_place e (i - 1)) = name) -> false
-        | _ when holder = held_by_guard -> true
-        | _ when holder = held_by_rest  -> opposite (mask_has flags loan_owing)
-        | _ when opposite (holder - 1 < binding_count e)     -> false
-        | _ when name_state e (holder - 1) % 4 = state_moved -> false
-        | _ -> unlocks e (binding_type e (holder - 1)) (loan_path flags);
-      match live with
-        | true  -> holder + 1
-        | false -> held_lock e name (i - 1)
-    )
-
-// Exclusive access has one type for both families. Read access alone
-// uses the rw_lock loan in a read_guard, including under a ref input.
-let mutex_type : bytes -> mutex_member -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e member family contents target at -> (
     let region    := fresh_region e;
     let state     := state_of region;
     let owner     := new_type e family contents 0 0 at;
@@ -327,7 +146,7 @@ let mutex_type : bytes -> mutex_member -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let recovery := match type_kind e target with
       | 69 -> type_second e target
       | _  -> 0;
-    match member with
+    let callee := match member with
       | makes_mutex -> new_type e type_arrow contents owner 0 at
       | acquires_mutex request -> (
         let lent   := new_type e type_ref owner region 0 at;
@@ -368,8 +187,163 @@ let mutex_type : bytes -> mutex_member -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let gives  := new_type e type_arrow contents contents state at;
         new_type e type_arrow lent gives 0 at
       )
-      | no_mutex -> 0
+      | no_mutex -> 0;
+    let (inputs, blocking_call, is_acquire) := match member with
+      | repairs_mutex          -> (2, false, false)
+      | writes_guarded         -> (2, false, false)
+      | makes_mutex            -> (1, false, false)
+      | acquires_mutex request -> (1, request % 2 = 1, true)
+      | copies_guarded         -> (1, false, false)
+      | no_mutex               -> (0, false, false);
+    let _ := match inputs with
+      | 0 -> unsupported e missing_expression at
+      | _ when count_arguments b argument 0 = inputs -> 0
+      | _ -> unsupported e missing_expression at;
+    let relock_holder := match true with
+      | _ when opposite is_acquire              -> 0
+      | _ when opposite (family = type_rw_lock) -> 0
+      | _ -> (
+        let name := find_local b e (unwrapped b argument);
+        match name with
+          | 0 -> 0
+          | _ -> (
+            let own := held_lock e name (loan_count e);
+            match true with
+              | _ when 0 < own -> own
+              | _ when type_kind e place = type_ref ->
+                held_through_ref e name (loan_count e)
+              | _                                   -> 0
+          )
+      );
+    let _ := match true with
+      | _ when opposite is_acquire -> match member with
+        | repairs_mutex -> (
+          // The evaluator and native code both call a declared function on a copy.
+          // Its arrow requires a total, pure check even in an effectful caller.
+          let named := match true with
+            | _ when opposite (node_kind b argument = tree_name) -> 0
+            | _ when 0 < find_local b e argument                 -> 0
+            | _ -> find_declaration b e argument;
+          match named with
+            | 0 -> unsupported e missing_expression (node_start b argument)
+            | _ when node_kind b (declaration_value e (named - 1)) = tree_clauses -> 0
+            | _ -> unsupported e missing_expression (node_start b argument)
+        )
+        | _             -> 0
+      | _ when 0 < relock_holder   -> (
+        let holder := relock_holder - 1;
+        let named  := match holder with
+          | 0 -> false
+          | _ -> holder - 1 < binding_count e;
+        let reason := match true with
+          | _ when opposite named -> match holder with
+            | _ when holder = held_by_rest  -> reason_relock_rest
+            | _ when holder = held_by_guard -> reason_relock_argument
+            | _                             -> reason_relock_held
+          | _ -> (
+            let held_ty := resolve e (binding_type e (holder - 1));
+            match type_kind e held_ty - type_ref < 2 with
+              | true  -> reason_relock_held
+              | false -> reason_relock_drop
+          );
+        let name := match named with
+          | true  -> noted_binding e (holder - 1)
+          | false -> 0;
+        let _ := note_reason e reason (unwrapped b argument) name;
+        reject_rule e rule_ownership at
+      )
+      | _ when names_place b (unwrapped b argument)   -> 0
+      | _ when views_owner b e (unwrapped b argument) -> 0
+      | _ -> unclear_region e reason_lock_place (node_start b argument);
+    let early := match member with
+      | repairs_mutex    -> 0
+      | makes_mutex      -> expected
+      | acquires_mutex _ -> expected
+      | copies_guarded   -> 0
+      | writes_guarded   -> 0
+      | no_mutex         -> 0;
+    let _ := match early with
+      | 0 -> false
+      | _ when elaborate_failed e -> false
+      | _                         -> meet_result b e callee argument early 64;
+    let result := match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let input := earlier_input b e node;
+        match blocking_call with
+          | false -> apply_call b e head callee argument input
+          | true  -> (
+            // Every earlier wait precedes the guard that leave_call will record.
+            let before := own_lock e;
+            let got    := apply_call b e head callee argument input;
+            let _      := restore_lock e (before % lock_waits);
+            got
+          )
+      );
+    let _ := check_protected e member family contents target at;
+    let _ := match member with
+      | repairs_mutex -> 0
+      | makes_mutex   -> 0
+      | acquires_mutex _ -> match true with
+        // A local ref forwards its loans; only remember the name when the caller
+        // has supplied no rows to follow.
+        | _ when elaborate_failed e               -> 0
+        | _ when opposite (family = type_rw_lock) -> 0
+        | _ when opposite (type_kind e place = type_ref) -> 0
+        | _ -> (
+          let name := find_local b e (unwrapped b argument);
+          match name with
+            | 0 -> 0
+            | _ when keeps_any e name 0 -> 0
+            | _ -> add_loan e (place_read + name) held_by_value loan_taken
+        )
+      | copies_guarded   -> ask_step b e head contents at
+      | writes_guarded   -> ask_step b e head contents at
+      | no_mutex -> 0;
+    result
   )
+
+// A guard keeps its lock until cleanup, including while later arguments
+// are checked. At call entry start_loans gives its rows back to the value.
+let argument_holder : bytes -> u32 -> u32 -> u32 :=
+  | e input flags -> match unlocks e input (loan_path flags) with
+    | true  -> held_by_guard
+    | false -> held_by_value
+
+let held_through_ref : bytes -> u32 -> u32 -> u32 :=
+  | e name i -> match i with
+    | 0 -> 0
+    | _ when loan_holder e (i - 1) = name -> (
+      let owner := lent_name (loan_place e (i - 1));
+      let found := match owner with
+        | 0 -> 0
+        | _ -> held_lock e owner (loan_count e);
+      match found with
+        | 0 -> held_through_ref e name (i - 1)
+        | _ -> found
+    )
+    | _                                   -> held_through_ref e name (i - 1)
+
+let held_lock : bytes -> u32 -> u32 -> u32 :=
+  | e name i -> match i with
+    | 0 -> 0
+    | _ when opposite (elaborate_step e 0) -> 0
+    | _ -> (
+      let holder := loan_holder e (i - 1);
+      let flags  := loan_flags  e (i - 1);
+      // Only futures and guards keep loans for a wildcard's cleanup; a pending
+      // future owes a loan, not an unlock.
+      let live := match true with
+        | _ when opposite (lent_name (loan_place e (i - 1)) = name) -> false
+        | _ when holder = held_by_guard -> true
+        | _ when holder = held_by_rest  -> opposite (mask_has flags loan_owing)
+        | _ when opposite (holder - 1 < binding_count e)     -> false
+        | _ when name_state e (holder - 1) % 4 = state_moved -> false
+        | _ -> unlocks e (binding_type e (holder - 1)) (loan_path flags);
+      match live with
+        | true  -> holder + 1
+        | false -> held_lock e name (i - 1)
+    )
 
 // Construction and replacement move the whole payload. Both get and repair
 // copy it. The transfer check at spawn still walks through the mutex.
@@ -414,30 +388,30 @@ let locks_within : bytes -> u32 -> u32 -> bool :=
       | false -> locked_within e holder end 0 false
 
 let locked_within : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
-  | e holder end i met -> match i < loan_count e with
-    | false -> met
-    | true  -> match loan_holder e i = holder with
-      | false -> locked_within e holder end (i + 1) met
-      | true  -> match lender_within e i end with
+  | e holder end i met -> match true with
+    | _ when opposite (i < loan_count e) -> met
+    | _ when opposite (loan_holder e i = holder) ->
+      locked_within e holder end (i + 1) met
+    | _ -> (
+      let fits := match sort_of (loan_place e i) with
+        | name_place n     -> (
+          let ty := match n with
+            | 0 -> 0
+            | _ -> binding_type e (n - 1);
+          match true with
+            | _ when n = 0 -> false
+            | _ when mask_has (loan_flags e i) loan_doubtful -> false
+            | _ when owner_end n < end -> false
+            | _ when shares_place e ty -> false
+            | _                        -> opposite (ending_now e (arena_of e ty) < end)
+        )
+        | read_place _     -> false
+        | computed_place _ -> false
+        | no_place -> false;
+      match fits with
         | true  -> locked_within e holder end (i + 1) true
         | false -> false
-
-let lender_within : bytes -> u32 -> u32 -> bool :=
-  | e i end -> match sort_of (loan_place e i) with
-    | name_place n     -> (
-      let ty := match n with
-        | 0 -> 0
-        | _ -> binding_type e (n - 1);
-      match true with
-        | _ when n = 0 -> false
-        | _ when mask_has (loan_flags e i) loan_doubtful -> false
-        | _ when owner_end n < end -> false
-        | _ when shares_place e ty -> false
-        | _                        -> opposite (ending_now e (arena_of e ty) < end)
     )
-    | read_place _     -> false
-    | computed_place _ -> false
-    | no_place -> false
 
 // Whether one of the first bindings holds a loan that no row of the table tells: an
 // input, moved on or not, or a local that got it from somewhere else. A local that moved
@@ -487,48 +461,54 @@ let hold_lock : bytes -> u32 -> u32 -> u32 :=
       | _ -> note_lock e lock_held lock_waits at
   )
 
-let wait_lock : bytes -> u32 -> u32 :=
-  | e word -> match may_have e word effect_async with
-    | false -> 0
-    | true  -> (
-      let floor := newer (scope_floor e) (capture_floor e);
-      match true with
-        | _ when elaborate_failed e -> 0
-        | _ when flow_ended e       -> 0
-        | _ when 0 < load_word e duties_pending / pending_guard ->
-          reject_because e reason_waits_argument 0 rule_ownership nowhere
-        | _ -> match named_guard e floor with
-          | 0    -> note_lock e lock_waits lock_held nowhere
-          | held -> refuse_wait e (held - 1)
-    )
-
 // What helps differs with the guard that is found. One that this body took stands in the
 // way until a helper takes it, and one that it was given until drop ends it. Neither
 // helps where the declaration took a lock and the guard is not of its taking, since such
 // a declaration may not wait at all.
-let refuse_wait : bytes -> u32 -> u32 :=
-  | e index -> (
-    let ty     := resolve e (binding_type e index);
-    let given  := is_input e index true;
-    let taken  := 0 < load_word e lock_state / lock_held % 2;
-    let reason := match true with
-      | _ when taken -> match given with
-        | true  -> reason_waits_kept
-        | false -> reason_waits_here
-      | _ when type_kind e ty = type_guard -> reason_waits_given
-      | _                                  -> reason_waits_kept;
-    let _ := note_reason e reason (noted_binding e index) 0;
-    let _ := reject_rule e rule_ownership nowhere;
+let wait_lock : bytes -> u32 -> u32 :=
+  | e word -> (
+    let floor  := newer (scope_floor e) (capture_floor e);
+    let failed := elaborate_failed e;
+    let ready  := match true with
+      | _ when opposite (may_have e word effect_async) -> false
+      | _ when failed       -> false
+      | _ when flow_ended e -> false
+      | _ when 0 < load_word e duties_pending / pending_guard -> false
+      | _                                                     -> true;
+    let held := match ready with
+      | true  -> named_guard e floor
+      | false -> 0;
     match true with
-      | _ when opposite (verdict e = verdict_rejected)                -> 0
-      | _ when opposite (load_word e told_reason = reason_waits_here) -> 0
+      | _ when opposite (may_have e word effect_async) -> 0
+      | _ when failed       -> 0
+      | _ when flow_ended e -> 0
+      | _ when 0 < load_word e duties_pending / pending_guard ->
+        reject_because e reason_waits_argument 0 rule_ownership nowhere
+      | _ when held = 0 -> note_lock e lock_waits lock_held nowhere
       | _ -> (
-        let saved := open_verdict e;
-        let has   := given_below e (newer (scope_floor e) (capture_floor e));
-        let _     := close_verdict e saved;
-        match has with
-          | true  -> store_word e told_reason reason_waits_kept
-          | false -> 0
+        let index  := held - 1;
+        let ty     := resolve e (binding_type e index);
+        let given  := is_input e index true;
+        let taken  := 0 < load_word e lock_state / lock_held % 2;
+        let reason := match true with
+          | _ when taken -> match given with
+            | true  -> reason_waits_kept
+            | false -> reason_waits_here
+          | _ when type_kind e ty = type_guard -> reason_waits_given
+          | _                                  -> reason_waits_kept;
+        let _ := note_reason e reason (noted_binding e index) 0;
+        let _ := reject_rule e rule_ownership nowhere;
+        match true with
+          | _ when opposite (verdict e = verdict_rejected)                -> 0
+          | _ when opposite (load_word e told_reason = reason_waits_here) -> 0
+          | _ -> (
+            let saved := open_verdict e;
+            let has   := given_below e (newer (scope_floor e) (capture_floor e));
+            let _     := close_verdict e saved;
+            match has with
+              | true  -> store_word e told_reason reason_waits_kept
+              | false -> 0
+          )
       )
   )
 

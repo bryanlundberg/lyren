@@ -25,70 +25,55 @@ let polymorphic : bytes -> u32 -> bool :=
     | t -> type_kind e t = type_polymorphic
 
 // The type of an input, which alone may take type parameters of its own.
-let domain_type : bytes -> bytes -> u32 -> u32 :=
-  | b e written -> (
-    let node  := unwrapped b written;
-    let alias := polymorphic_alias b e node;
-    match true with
-      | _ when writes_binders b node -> polymorphic_type b e node
-      | _ when 0 < alias             -> alias
-      | _                            -> type_of_tree b e written
-  )
-
-// The type that a name such as poly in let poly := {a : type} -> a -> a stands
-// for, or zero for any other type.
-let polymorphic_alias : bytes -> bytes -> u32 -> u32 :=
-  | b e name -> (
-    let found := match node_kind b name = tree_name with
-      | false -> 0
-      | true  -> match find_local b e name with
-        | 0 -> find_declaration b e name
-        | _ -> 0;
-    match found with
-      | 0 -> 0
-      | _ -> (
-        let value := unwrapped b (declaration_value e (found - 1));
-        match writes_binders b value with
-          | true  -> check_declaration b e (found - 1)
-          | false -> 0
-      )
-  )
-
 // The binders hold in the function type behind them alone. A letter that this
 // introduces is one of the signature around it.
-let polymorphic_type : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> (
-    let mark := binding_count e;
-    let (written, newest) := own_binders b e node;
-    let bound := binding_count e;
-    let body  := type_of_tree b e written;
-    let named := bound < binding_count e;
-    let _     := pop_bindings b e mark;
-    let at    := node_start b node;
-    match true with
-      | _ when elaborate_failed e -> 0
-      | _ when named              -> unsupported e missing_region at
-      | _ when opposite (type_kind e body = type_arrow) ->
-        unsupported e missing_generic at
-      | _ when binders_fit b e newest body polymorphic_binders ->
-        new_type e type_polymorphic body newest 0 at
-      | _ -> unsupported e missing_generic at
-  )
-
-// Bind the names in braces apart from the parameters in scope. Return what
-// stands behind them and the newest parameter.
-let own_binders : bytes -> bytes -> u32 -> (u32, u32) :=
-  | b e node -> (
-    let outer   := load_word e 120;
-    let opens   := load_word e 124;
-    let _       := store_word e 120 0;
-    let _       := store_word e 124 1;
-    let written := signature_binders b e node;
-    let newest  := load_word e 120;
-    let _       := hide_notes e newest 0;
-    let _       := store_word e 120 outer;
-    let _       := store_word e 124 opens;
-    (written, newest)
+let domain_type : bytes -> bytes -> u32 -> u32 :=
+  | b e written -> (
+    let node := unwrapped b written;
+    match writes_binders b node with
+      | true  -> (
+        let mark   := binding_count e;
+        let outer  := load_word e 120;
+        let opens  := load_word e 124;
+        let _      := store_word e 120 0;
+        let _      := store_word e 124 1;
+        let after  := signature_binders b e node;
+        let newest := load_word e 120;
+        let _      := hide_notes e newest 0;
+        let _      := store_word e 120 outer;
+        let _      := store_word e 124 opens;
+        let bound  := binding_count e;
+        let body   := type_of_tree b e after;
+        let named  := bound < binding_count e;
+        let _      := pop_bindings b e mark;
+        let at     := node_start b node;
+        match true with
+          | _ when elaborate_failed e -> 0
+          | _ when named              -> unsupported e missing_region at
+          | _ when opposite (type_kind e body = type_arrow) ->
+            unsupported e missing_generic at
+          | _ when binders_fit b e newest body polymorphic_binders ->
+            new_type e type_polymorphic body newest 0 at
+          | _ -> unsupported e missing_generic at
+      )
+      | false -> (
+        let found := match node_kind b node = tree_name with
+          | false -> 0
+          | true  -> match find_local b e node with
+            | 0 -> find_declaration b e node
+            | _ -> 0;
+        let alias := match found with
+          | 0 -> 0
+          | _ -> (
+            let decl_val := unwrapped b (declaration_value e (found - 1));
+            match writes_binders b decl_val with
+              | true  -> check_declaration b e (found - 1)
+              | false -> 0
+          );
+        match 0 < alias with
+          | true  -> alias
+          | false -> type_of_tree b e written
+      )
   )
 
 // A use finds out what a parameter stands for from the function type, so that has to
@@ -106,20 +91,15 @@ let binders_fit : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | _ -> binders_fit b e (type_second e parameter) body (left - 1)
   )
 
-// A use carries the polymorphic type that tells which unknowns may stand for loans.
-// An argument instead gets rigid parameters, as chapter 10 asks. No signature
-// has them and their third word holds any_type.
-let opening := (
-  | opened_by_use u32
-  | opened_for_any
-)
-
+// A use passes its non-zero polymorphic type address (telling which unknowns may
+// stand for loans); zero opens rigid parameters for an argument, as chapter 10
+// asks. No signature has rigid parameters and their third word holds any_type.
 let any_type := 1
 
 // The function type of a polymorphic type, opened. The parameters keep in their
 // third word what they stand for, as those of a declaration do, see used_type.
 // A base that is no address says that all others stay, see opens_one.
-let opened_function : bytes -> u32 -> opening -> u32 -> u32 :=
+let opened_function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e t way at -> (
     let end := load_word e 12;
     let _   := next_walk e;
@@ -130,7 +110,7 @@ let opened_function : bytes -> u32 -> opening -> u32 -> u32 :=
 let opens_one : u32 -> bool :=
   | base -> 0 < base % 4
 
-let open_parameters : bytes -> u32 -> opening -> u32 -> u32 :=
+let open_parameters : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e parameter way at -> match parameter with
       | 0 -> 0
       | _ when type_kind e parameter = type_effect_parameter -> (
@@ -142,8 +122,8 @@ let open_parameters : bytes -> u32 -> opening -> u32 -> u32 :=
       )
       | _ -> (
         let made := match way with
-          | opened_for_any  -> any_parameter e parameter at
-          | opened_by_use t -> (
+          | 0 -> any_parameter e parameter at
+          | t -> (
             let unknown := match true with
               | _ when type_effects e t = parameter -> fresh_meta e at
               | _ when option_inputs e (type_first e t) parameter false ->
@@ -196,7 +176,7 @@ let opened_use : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e ty at -> match polymorphic e ty with
     | true  -> (
       let t    := resolve e ty;
-      let used := opened_function e t (opened_by_use t) at;
+      let used := opened_function e t t at;
       let _    := note_uses e (type_second e t) at;
       let _    := ask_retained b e (type_second e t) at at;
       ask_crossing e (type_first e t) used at
@@ -246,14 +226,24 @@ let stays_owned : bytes -> u32 -> u32 -> bool :=
 // of in the place of each parameter. None of them may get out, as into the type
 // of a local around the argument.
 let check_polymorphic : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e node target how ->
-    pass_polymorphic b e node target how (handed_on b e node target)
-
-let pass_polymorphic : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b e node target how found -> match found with
-      | 0 -> check_opened b e node target how
+  | b e node target how -> (
+    let at    := node_start b node;
+    let found := handed_on b e node target;
+    match found with
+      | 0 -> (
+        let since := load_word e 12;
+        let body  := opened_function e target 0 at;
+        match descend_by e 2 at with
+          | false -> false
+          | true  -> (
+            let fits := check_against b e node body how;
+            let _    := ascend_by e 2 0;
+            match fits with
+              | true  -> keeps_letters e since at
+              | false -> false
+          )
+      )
       | _ -> (
-        let at    := node_start b node;
         let _     := mark_local e (unwrapped b node) (found - 1);
         let whole := use_local b e (found - 1) whole_place how at;
         match unify_polymorphic e target (resolve e whole) with
@@ -268,21 +258,6 @@ let pass_polymorphic : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
               | true  -> false
               | false -> 0 < unsupported e missing_generic at
           )
-      )
-
-let check_opened : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e node target how -> (
-    let at    := node_start b node;
-    let since := load_word e 12;
-    let body  := opened_function e target opened_for_any at;
-    match descend_by e 2 at with
-      | false -> false
-      | true  -> (
-        let fits := check_against b e node body how;
-        let _    := ascend_by e 2 0;
-        match fits with
-          | true  -> keeps_letters e since at
-          | false -> false
       )
   )
 
@@ -342,19 +317,6 @@ let pair_parameters : bytes -> u32 -> u32 -> bool :=
         | _                               -> 0 < unsupported e missing_generic nowhere
     )
 
-// Whether a call gives a declared function a clause value for a polymorphic input that
-// names a constructor and then further arguments, as both (| x -> x) (y, z) does for
-// both : ({a : type} -> f a -> g a) -> (f a, f b) -> (g a, g b). Such a clause does not
-// tell what f is, so the type of the last argument comes first.
-let asks_constructor : bytes -> bytes -> u32 -> bool :=
-  | b e call -> (
-    let argument := first_argument b (first_child b call);
-    let declared := declared_clauses b e call;
-    match declared with
-      | 0 -> false
-      | _ -> asks_from b e (check_declaration b e (declared - 1)) argument
-  )
-
 let asks_from : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e ty argument -> (
     let t    := resolve e ty;
@@ -366,16 +328,16 @@ let asks_from : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ when opposite (type_kind e t = type_arrow) -> false
       | _ when opposite (node_kind b (unwrapped b argument) = tree_clauses) ->
         asks_from b e (type_second e t) next
-      | _ when takes_applied e (type_first e t) -> takes_all b e (type_second e t) next
-      | _                                       -> asks_from b e (type_second e t) next
+      | _ when polymorphic e (type_first e t) -> (
+        // Whether an input is polymorphic and a constructor stands in one of its
+        // own inputs. Where only its result has one, the clause value tells that.
+        let domain := resolve e (type_first e t);
+        match applies_input e (type_first e domain) with
+          | true  -> takes_all b e (type_second e t) next
+          | false -> asks_from b e (type_second e t) next
+      )
+      | _                                     -> asks_from b e (type_second e t) next
   )
-
-// Whether an input is polymorphic and a constructor stands in one of its own inputs.
-// Where only its result has one, the clause value tells that by itself.
-let takes_applied : bytes -> u32 -> bool :=
-  | e domain -> match polymorphic e domain with
-    | true  -> applies_input e (type_first e (resolve e domain))
-    | false -> false
 
 let applies_input : bytes -> u32 -> bool :=
   | e ty -> (
@@ -397,12 +359,21 @@ let takes_all : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ -> takes_all b e (type_second e t) (next_sibling b argument)
   )
 
-// A call whose last argument is checked first. The type of that argument proposes the
-// constructor before the clause value had a say, which may tell another one: with
-// result u32 string only the clause knows whether u32 is a or a part of f. So where
-// the rest of the call does not fit the proposal, the call is unsupported.
+// A call whose last argument is checked first: a declared function given a clause
+// value for a polymorphic input that names a constructor and then further arguments,
+// as both (| x -> x) (y, z) does for both : ({a : type} -> f a -> g a) ->
+// (f a, f b) -> (g a, g b). The type of that argument proposes the constructor
+// before the clause value had a say, which may tell another one: with result u32
+// string only the clause knows whether u32 is a or a part of f. So where the rest
+// of the call does not fit the proposal, the call is unsupported.
 let synth_ahead : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e node input expected later -> match asks_constructor b e node with
+  | b e node input expected later -> (
+    let argument := first_argument b (first_child b node);
+    let declared := declared_clauses b e node;
+    let asks     := match declared with
+      | 0 -> false
+      | _ -> asks_from b e (check_declaration b e (declared - 1)) argument;
+    match asks with
       | false -> synth_piped b e node input expected later
       | true  -> (
         let (callee, result) := synth_piped b e node input expected later;
@@ -416,6 +387,7 @@ let synth_ahead : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
           );
         (callee, result)
       )
+  )
 
 let stands_in : bytes -> u32 -> u32 -> bool :=
   | b node at -> match at < node_start b node with

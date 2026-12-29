@@ -18,13 +18,6 @@ let makes_refinement : bytes -> bytes -> u32 -> bool :=
         | true  -> find_local b e head + find_declaration b e head = 0
   )
 
-// Whether a refinement may select values of this type: an integer, a sum of states, or a
-// product without labels whose components are such values.
-let refinable : bytes -> u32 -> bool :=
-  | e ty -> match type_kind e ty = type_product with
-    | true  -> refines_components e ty
-    | false -> refines_part e ty
-
 let refines_part : bytes -> u32 -> bool :=
   | e ty -> match integer_type e ty with
     | true  -> true
@@ -38,41 +31,46 @@ let refines_components : bytes -> u32 -> bool :=
       | true  -> refines_components e (type_second e component)
       | false -> false
 
-// Whether something follows the two conditions.
-let step_behind : bytes -> u32 -> u32 :=
-  | b predicate -> match next_sibling b predicate with
-    | 0 -> 0
-    | _ -> next_sibling b (next_sibling b predicate)
-
-// The type of a declaration that refines an integer type or a product of them.
+// The type of a declaration that refines an integer type, a sum of states, or a
+// product without labels of such values.
 let refined_type : bytes -> bytes -> u32 -> u32 :=
   | b e node -> (
     let carrier   := next_sibling b (first_child b node);
     let predicate := match carrier with
       | 0 -> 0
       | _ -> next_sibling b carrier;
+    let second := match predicate with
+      | 0 -> 0
+      | _ -> next_sibling b predicate;
+    let behind := match second with
+      | 0 -> 0
+      | _ -> next_sibling b second;
     let at := node_start b node;
-    match predicate with
-      | 0 -> unsupported e missing_type_form at
-      | _ when 0 < step_behind b predicate -> unsupported e missing_type_form at
+    match true with
+      | _ when predicate = 0 -> unsupported e missing_type_form at
+      | _ when 0 < behind    -> unsupported e missing_type_form at
       | _ -> (
         let ty := resolve e (type_of_tree b e carrier);
+        let ok := match true with
+          | _ when elaborate_failed e            -> false
+          | _ when type_kind e ty = type_product -> refines_components e ty
+          | _                                    -> refines_part e ty;
         match true with
           | _ when elaborate_failed e -> 0
-          | _ when refinable e ty     -> (
+          | _ when ok -> (
             let clauses := unwrapped b predicate;
             let _       := check_predicate b e clauses ty 1;
-            let step    := match next_sibling b predicate with
+            let step    := match second with
               | 0 -> 0
               | _ -> (
-                let written := unwrapped b (next_sibling b predicate);
+                let written := unwrapped b second;
                 let _       := store_word e stepped_made 1;
                 let _       := check_predicate b e written ty 2;
                 written
               );
             new_type e type_refined ty clauses step at
           )
-          | _ -> unsupported e missing_type_form (node_start b carrier)
+          | _         -> unsupported e missing_type_form (node_start b carrier)
       )
   )
 
@@ -101,9 +99,20 @@ let check_predicate : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let mark := binding_count e;
         let made := node_kind b body = 17;
         let _    := bind_values b e pattern carrier made;
-        let _    := match made with
-          | true  -> check_cases b e body
-          | false -> check_claim b e body;
+        let _    := match true with
+          | _ when opposite made -> check_claim b e body
+          | _ when node_detail b body = 0 ->
+            unsupported e missing_expression (node_start b body)
+          | _ -> (
+            // The match that arms.lyr made of clauses: each takes the values
+            // apart, and the clauses must cover the carrier.
+            let written := first_child b body;
+            let held    := loan_count e;
+            let subject := synth b e written use_consume;
+            let _       :=
+              check_case b e (first_child b (next_sibling b written)) subject held;
+            defer b e (covers_subject body) subject
+          );
         pop_bindings b e mark
       )
   )
@@ -121,20 +130,6 @@ let bind_values : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
         | true  -> 0
         | false -> reject_rule e rule_type (node_start b pattern);
       bind_values b e (next_sibling b pattern) carrier made
-    )
-
-// The match that arms.lyr made of clauses: each one takes the values apart, and what it
-// says of the parts is a condition. The clauses have to cover the carrier.
-let check_cases : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> match node_detail b node with
-    | 0 -> unsupported e missing_expression (node_start b node)
-    | _ -> (
-      let written := first_child b node;
-      let held    := loan_count e;
-      let subject := synth b e written use_consume;
-      let _       :=
-        check_case b e (first_child b (next_sibling b written)) subject held;
-      defer b e (covers_subject node) subject
     )
 
 let check_case : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -198,10 +193,22 @@ let unread_term : bytes -> bytes -> u32 -> u32 :=
       | _ when opposite (has_room e (node_start b node)) -> 0
       | 1  -> 0
       | 2  -> 0
-      | 6  -> unread_within b e (first_child  b node)
-      | 27 -> unread_within b e (first_child  b node)
-      | 7 when divides_known b e node -> unread_within b e (second_child b node)
-      | _                             -> node
+      | 6  -> unread_within b e (first_child b node)
+      | 27 -> unread_within b e (first_child b node)
+      | 7  -> (
+        // A division by a numeral or a constant other than zero needs no check
+        // of its own.
+        let left  := second_child b node;
+        let right := match left with
+          | 0 -> 0
+          | _ -> next_sibling b left;
+        match true with
+          | _ when opposite (division_head b e (first_child b node)) -> node
+          | _ when right = 0 -> node
+          | _ when 0 < written_number b e right 0 -> unread_within b e left
+          | _                                     -> node
+      )
+      | _  -> node
   )
 
 let unread_within : bytes -> bytes -> u32 -> u32 :=
@@ -215,20 +222,6 @@ let unread_within : bytes -> bytes -> u32 -> u32 :=
           | 0 -> unread_within b e (next_sibling b part)
           | _ -> found
       )
-
-// A division by a numeral or a constant other than zero needs no check of its own.
-let divides_known : bytes -> bytes -> u32 -> bool :=
-  | b e node -> (
-    let left  := second_child b node;
-    let right := match left with
-      | 0 -> 0
-      | _ -> next_sibling b left;
-    match division_head b e (first_child b node) with
-      | false -> false
-      | true  -> match right with
-        | 0 -> false
-        | _ -> 0 < written_number b e right 0
-  )
 
 // What a use by value of an expression gives. One of a refinement gives a value of
 // the carrier, and the mark of the expression keeps the refinement, from which the
@@ -263,17 +256,27 @@ let marked_refinement : bytes -> u32 -> u32 :=
 
 // An expression where a refinement is expected. One of the carrier needs a proof of
 // the predicate, which only the prover finds, and one that has this type already
-// needs none.
+// needs none. A call meets the refinement itself before its arguments are checked,
+// so a in a -> a -> a becomes positive and each argument needs its proof.
 let check_refined : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e node target how -> (
-    let inner := unwrapped b node;
-    let at    := node_start b inner;
-    let fits  := match descend_by e 2 at with
+    let inner   := unwrapped b node;
+    let at      := node_start b inner;
+    let carrier := type_first e target;
+    let fits    := match descend_by e 2 at with
       | false -> false
       | true  -> (
         let found := match node_kind b inner = tree_apply with
-          | true  -> check_refined_call b e inner target how
-          | false -> check_against b e node (type_first e target) how;
+          | false -> check_against b e node carrier how
+          | true  -> (
+            let _ := mark_type e inner carrier;
+            match true with
+              | _ when opposite (has_room e at) -> false
+              | _ when descend_by e 6 at ->
+                ascend_by e 6 (synth_apply b e inner target how)
+                |> left_refinement e inner how |> unify e carrier
+              | _                        -> false
+          );
         let _ := ascend_by e 2 0;
         found
       );
@@ -289,20 +292,6 @@ let check_refined : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
         let _ := defer b e (proves_refinement inner) target;
         true
       )
-  )
-
-// A call meets the refinement itself before its arguments are checked, so a in
-// a -> a -> a becomes positive and each argument needs its proof.
-let check_refined_call : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e call target how -> (
-    let carrier := type_first e target;
-    let _       := mark_type e call carrier;
-    match has_room e (node_start b call) with
-      | false -> false
-      | true  -> match descend_by e 6 (node_start b call) with
-        | false -> false
-        | true  -> ascend_by e 6 (synth_apply b e call target how)
-          |> left_refinement e call how |> unify e carrier
   )
 
 // A shared input that takes a loan of a refinement keeps the type of the place that

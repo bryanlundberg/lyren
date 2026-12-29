@@ -96,10 +96,17 @@ let product_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let at := node_start b element;
       let (name, written) := labeled_type b element;
-      let next     := next_sibling b element;
-      let bare_dep := match last = 0 with
-        | true  -> positional_pair b name next
-        | false -> false;
+      let next := next_sibling b element;
+      // Whether the first component name : t starts a positional dependent pair
+      // (n : nat, fin n), where the next component has no label.
+      let bare_dep := match true with
+        | _ when 0 < last -> false
+        | _ when name = 0 -> false
+        | _ when next = 0 -> false
+        | _ -> (
+          let (later, _) := labeled_type b next;
+          later = 0
+        );
       match bare_dep with
         | true  -> (
           let raw := type_of_tree b e written;
@@ -128,17 +135,6 @@ let product_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
               product_type b e next start on
             )
         )
-    )
-
-// Whether the first component name : t starts a positional dependent pair
-// (n : nat, fin n), where the next component has no label.
-let positional_pair : bytes -> u32 -> u32 -> bool :=
-  | b name next -> match true with
-    | _ when name = 0 -> false
-    | _ when next = 0 -> false
-    | _ -> (
-      let (later, _) := labeled_type b next;
-      later = 0
     )
 
 // Bind a component's name in scope for the remaining components of the product.
@@ -291,9 +287,20 @@ let check_components : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       let base  := loan_count e;
       let head  := resolve e (type_first e product);
       let param := dependent_nat_param e head;
-      let _     := match has_label b name (component_label e product) with
-        | true  -> check_component b e value head
-        | false -> reject_rule e rule_type (node_start b element);
+      let fits  := match has_label b name (component_label e product) with
+        | false -> (
+          let _ := reject_rule e rule_type (node_start b element);
+          true
+        )
+        | true  -> check_against b e value head use_consume;
+      // A component that has to be a loan does not borrow a place by itself,
+      // except a field of a place via demands.lyr.
+      let _ := match fits with
+        | true  -> 0
+        | false -> match type_kind e head with
+          | 8 -> unsupported e missing_expression (node_start b value)
+          | 9 -> unsupported e missing_expression (node_start b value)
+          | _ -> reject_rule e rule_type (node_start b value);
       let _    := hold_part e base (into_part (part_digit n));
       let _    := wait_owned e head;
       let rest := match param with
@@ -309,17 +316,6 @@ let has_label : bytes -> u32 -> u32 -> bool :=
     | _ when label = 0 -> false
     | _                -> same_name b name label
 
-// No chapter says whether a component that has to be a loan borrows a place
-// by itself, as an argument does, so one that is no loan yet is unsupported. A field of
-// a place is lent, see demands.lyr.
-let check_component : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e element ty -> match check_against b e element ty use_consume with
-      | true  -> ty
-      | false -> match type_kind e ty with
-        | 8 -> unsupported e missing_expression (node_start b element)
-        | 9 -> unsupported e missing_expression (node_start b element)
-        | _ -> reject_rule e rule_type (node_start b element)
-
 // Whether a type holds truth values, numbers, characters, lanes, texts, bytes and
 // unit alone, by itself or in products, options, records and types of their own. A
 // value of one keeps no loan and owns no storage.
@@ -333,15 +329,15 @@ let plain_parts : bytes -> u32 -> bool :=
       | 44 when branch e 0 -> match ascended e (plain_parts e (type_first e t)) with
         | true  -> plain_parts e (type_second e t)
         | false -> false
-      | 6 when branch e 0  -> ascended e (plain_declared e t (fields_of e t))
+      | 6 when branch e 0  -> (
+        // A type of its own holds the fields of a record or, without any, one type.
+        let field := fields_of e t;
+        ascended e (match field with
+          | 0 -> plain_parts e (type_second e t)
+          | _ -> plain_fields e field)
+      )
       | _                  -> false
   )
-
-// A type of its own holds the fields of a record or, without any, one other type.
-let plain_declared : bytes -> u32 -> u32 -> bool :=
-  | e t field -> match field with
-    | 0 -> plain_parts e (type_second e t)
-    | _ -> plain_fields e field
 
 let plain_fields : bytes -> u32 -> bool :=
   | e field -> match field with
@@ -364,13 +360,24 @@ let tuple_pattern : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> s;
     let held := opened_pair e whole at;
     let kind := type_kind e held;
+    // Splitting a mut loan of a dependent product would let the body mutate a
+    // bound natural component independently of the components typed by it.
+    let mut_dep := match type_kind e s = type_mut with
+      | true  -> opposite (held = whole)
+      | false -> false;
     match kind with
       | _ when elaborate_failed e -> 0
-      | 44 when one_labeled e held labeled   ->
+      | 44 when one_labeled e held labeled ->
         reject_rule e rule_type (node_start b element)
-      | 44 when mut_dependent e s whole held -> unsupported e missing_pattern at
-      | 44 when descend e at ->
-        ascend e (component_patterns b e tuple s held at)
+      | 44 when mut_dep -> unsupported e missing_pattern at
+      | 44 when descend e at -> (
+        let mark := binding_count e;
+        let _    := match match_components b e element s held 1 with
+          | true  -> 0
+          | false -> reject_rule e rule_type at;
+        ascend e (distinct_bindings b e mark (binding_count e)
+          (node_fact b tuple = selection_names))
+      )
       | 44             -> 0
       | _ when labeled -> check_fields b e tuple subject at
       | _ when 0 < fields_of e held -> check_fields b e tuple subject at
@@ -391,23 +398,6 @@ let one_labeled : bytes -> u32 -> bool -> bool :=
   | e product labeled -> match labeled with
     | true  -> component_label e product = 0
     | false -> 0 < component_label e product
-
-// Splitting a mut loan of a dependent product would let the body mutate a bound
-// natural component independently of the components typed by it.
-let mut_dependent : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e s whole held -> match type_kind e s = type_mut with
-    | true  -> opposite (held = whole)
-    | false -> false
-
-let component_patterns : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e tuple subject product at -> (
-    let element := first_child b tuple;
-    let mark    := binding_count e;
-    let _       := match match_components b e element subject product 1 with
-      | true  -> 0
-      | false -> reject_rule e rule_type at;
-    distinct_bindings b e mark (binding_count e) (node_fact b tuple = selection_names)
-  )
 
 // Whether the patterns from element on are as many as the components of a
 // product from the one numbered n on. A part behind a loan may hold each loan of

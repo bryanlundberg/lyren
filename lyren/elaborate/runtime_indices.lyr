@@ -306,7 +306,20 @@ let used_path : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let check_other : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b e node expected target how -> match true with
-      | _ when type_kind e target = type_path -> check_path_value b e node target
+      | _ when type_kind e target = type_path -> (
+        let at    := node_start b node;
+        let inner := unwrapped b node;
+        let refl  := match true with
+          | _ when opposite (node_kind b inner = tree_name) -> false
+          | _ when opposite (spells_refl b inner)           -> false
+          | _ -> find_local b e inner + find_declaration b e inner = 0;
+        match refl with
+          | true  -> (
+            let wanted := computed_path b e target at;
+            ends_agree e (type_first e wanted) (type_second e wanted)
+          )
+          | false -> meets_computed b e target at (synth b e node use_consume)
+      )
       | _ when integer_type e target ->
         check_number_use b e node expected target how
       | _ -> (
@@ -317,23 +330,6 @@ let check_other : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
           | false -> 0;
         fits
       )
-
-let check_path_value : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e node target -> (
-    let at    := node_start b node;
-    let inner := unwrapped b node;
-    let refl  := match node_kind b inner = tree_name with
-      | false -> false
-      | true  -> match spells_refl b inner with
-        | false -> false
-        | true  -> find_local b e inner + find_declaration b e inner = 0;
-    match refl with
-      | true  -> (
-        let wanted := computed_path b e target at;
-        ends_agree e (type_first e wanted) (type_second e wanted)
-      )
-      | false -> meets_computed b e target at (synth b e node use_consume)
-  )
 
 // Borrow a local array place when checked against ref (array t n), as in
 // let view : ref (array u8 8) := buf;.
@@ -403,28 +399,26 @@ let unify_product_side : bytes -> u32 -> u32 -> bool :=
     let b      := factor_right e prod;
     let square := same_index e a b;
     match true with
-      | _ when square -> unify_square e prod a other
-      | _ when terms_of e prod type_meta + terms_of e other type_meta = 0 ->
-        same_factor e prod other
+      | _ when opposite square   -> (
+        let metas := terms_of e prod type_meta + terms_of e other type_meta;
+        match metas with
+          | 0 -> same_factor e prod other
+          | _ -> waits_for e prod other
+      )
+      | _ when is_unknown e a    -> solve_square e prod a other
+      | _ when is_factor e other -> (
+        let c := factor_left  e other;
+        let d := factor_right e other;
+        match true with
+          | _ when same_index e c d -> match is_unknown e c with
+            | true  -> solve_square e other c prod
+            | false -> same_index e a c
+          | _ when terms_of e prod type_meta + terms_of e other type_meta = 0 -> false
+          | _ -> waits_for e prod other
+      )
+      | _ when terms_of e prod type_meta + terms_of e other type_meta = 0 -> false
       | _ -> waits_for e prod other
   )
-
-// Solve a * a = other for exact integer roots or symbolic squares.
-let unify_square : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e prod root other -> match true with
-    | _ when is_unknown e root -> solve_square e prod root other
-    | _ when is_factor e other -> (
-      let c := factor_left  e other;
-      let d := factor_right e other;
-      match true with
-        | _ when same_index e c d -> match is_unknown e c with
-          | true  -> solve_square e other c prod
-          | false -> same_index e root c
-        | _ when terms_of e prod type_meta + terms_of e other type_meta = 0 -> false
-        | _ -> waits_for e prod other
-    )
-    | _ when terms_of e prod type_meta + terms_of e other type_meta = 0 -> false
-    | _ -> waits_for e prod other
 
 let solve_square : bytes -> u32 -> u32 -> u32 -> bool :=
   | e prod unknown target -> match true with
@@ -462,20 +456,16 @@ let ask_retained : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := match asked with
         | true  -> (
           let name     := type_first e parameter;
-          let retained := index_retained b sort name;
-          let about    := new_type e retained (type_effects e parameter) name sort at;
+          let retained := match true with
+            | _ when opposite (sort = sort_index) -> 0
+            | _ when quantity_of b (next_sibling b name) = used_never -> 0
+            | _                                                       -> 256;
+          let about := new_type e retained (type_effects e parameter) name sort at;
           defer b e (settles_use place) about
         )
         | false -> 0;
       ask_retained b e (type_second e parameter) place at
     )
-
-let index_retained : bytes -> u32 -> u32 -> u32 :=
-  | b sort name -> match sort = sort_index with
-    | false -> 0
-    | true  -> match quantity_of b (next_sibling b name) = used_never with
-      | true  -> 0
-      | false -> 256
 
 // Check all deferred index parameter uses at the end of elaboration:
 // - an unsolved unknown still in a nonlinear waiting equation is blocked_index;
@@ -487,20 +477,33 @@ let check_indices : bytes -> bytes -> u32 -> u32 :=
     | _ when elaborate_failed e               -> 0
     | _ when i = load_word e elaborate_checks -> 0
     | _ -> (
-      let row := unsettled_row i;
-      let _   := match row_code b row = 14 with
-        | true  -> check_index_use e (load_word b (row + 4)) (load_word b (row + 8))
+      let row    := unsettled_row i;
+      let start  := load_word b (row + 4);
+      let about  := load_word b (row + 8);
+      let active := match row_code b row = 14 with
+        | true  -> type_effects e about = sort_index
+        | false -> false;
+      let unknown := match active with
+        | true  -> type_first e about
         | false -> 0;
-      check_indices b e (i + 1)
-    )
-
-let check_index_use : bytes -> u32 -> u32 -> u32 :=
-  | e start about -> match type_effects e about = sort_index with
-    | false -> 0
-    | true  -> (
-      let unknown := type_first e about;
-      let val     := settled_index e (index_at e unknown);
-      match true with
+      let val := match active with
+        | true  -> settled_index e (index_at e unknown)
+        | false -> 0;
+      let available := match true with
+        | _ when opposite active  -> true
+        | _ when closed_index val -> true
+        | _ when is_factor e val  -> false
+        | _ -> (
+          // A retained index needs no runtime arithmetic when it is a
+          // constant or a single existing runtime nat variable.
+          let (record, count, rest) := index_term e val;
+          match true with
+            | _ when opposite (count = 1) -> false
+            | _ when 0 < rest             -> false
+            | _                           -> type_kind e record = type_parameter
+        );
+      let _ := match true with
+        | _ when opposite active -> 0
         | _ when 0 < terms_of e val type_meta -> (
           let reason := blocking_reason e (load_half e index_waiting) val;
           match reason with
@@ -509,8 +512,9 @@ let check_index_use : bytes -> u32 -> u32 -> u32 :=
         )
         | _ when get (e, about + 1) = 0        -> 0
         | _ when has_note e unknown note_given -> 0
-        | _ when index_available e val         -> 0
-        | _                                    -> reject_rule e rule_usage start
+        | _ when available -> 0
+        | _                -> reject_rule e rule_usage start;
+      check_indices b e (i + 1)
     )
 
 // Find a pending product involving this unknown. A repeated factor
@@ -553,19 +557,4 @@ let shares_index_meta : bytes -> u32 -> u32 -> u32 -> bool :=
         | _ when record = 0 -> false
         | _ when hit        -> true
         | _                 -> shares_index_meta e rest left right
-    )
-
-// A retained index argument needs no runtime arithmetic when it is a constant
-// or a single existing runtime nat variable.
-let index_available : bytes -> u32 -> bool :=
-  | e index -> match true with
-    | _ when closed_index index -> true
-    | _ when is_factor e index  -> false
-    | _ -> (
-      let (record, count, rest) := index_term e index;
-      match true with
-        | _ when count = 1 -> match rest = 0 with
-          | true  -> type_kind e record = type_parameter
-          | false -> false
-        | _                -> false
     )

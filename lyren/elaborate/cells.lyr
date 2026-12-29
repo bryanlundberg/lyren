@@ -37,9 +37,18 @@ let cell_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let at       := node_start b head;
     let swaps    := swaps_cell b head;
     let contents := fresh_meta e at;
-    let callee   := reading_type e contents swaps at;
-    let base     := loan_count e;
-    let inputs   := match swaps with
+    let region   := fresh_region e;
+    let held     := new_type e type_cell contents 0 0 at;
+    let lent     := new_type e type_ref held region 0 at;
+    let state    := state_of region;
+    let callee   := match swaps with
+      | false -> new_type e type_arrow lent contents state at
+      | true  -> (
+        let gives := new_type e type_arrow contents contents state at;
+        new_type e type_arrow lent gives 0 at
+      );
+    let base   := loan_count e;
+    let inputs := match swaps with
       | true  -> 2
       | false -> 1;
     let _ := match count_arguments b argument 0 = inputs with
@@ -52,62 +61,26 @@ let cell_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let result := match elaborate_failed e with
       | true  -> 0
       | false -> apply_call b e head callee argument (earlier_input b e node);
-    let holder := text_holder b e argument contents swaps;
-    let _      := match holder with
-      | 0            -> check_contents e contents swaps at
-      | _ when swaps -> trade_loans e holder base at
-      | _            -> 0;
-    let _ := forbid_step e contents at;
-    result
-  )
-
-let reading_type : bytes -> u32 -> bool -> u32 -> u32 :=
-  | e contents swaps at -> (
-    let region := fresh_region e;
-    let held   := new_type e type_cell contents 0 0 at;
-    let lent   := new_type e type_ref held region 0 at;
-    let state  := state_of region;
-    match swaps with
-      | false -> new_type e type_arrow lent contents state at
-      | true  -> (
-        let gives := new_type e type_arrow contents contents state at;
-        new_type e type_arrow lent gives 0 at
-      )
-  )
-
-// The binding, counted from one, of a cell that a local of the computation names and
-// whose contents' loans can all be texts, or zero. That cell took on the loans that
-// cell.set put into it, see store_one_row, and what cell.get copies out holds them by
-// the type of the read, as an element that vec.pop gives does. What cell.replace gives
-// back holds them the same way, and the cell takes on the loans of the new value, the
-// second argument, as a vec takes on what push puts in, see vec_loans.lyr.
-let text_holder : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
-  | b e argument contents swaps -> match true with
-    | _ when elaborate_failed e -> 0
-    | _ when opposite (free_of e contents a_place) -> 0
-    | _ when swaps -> own_vec b e argument contents
-    | _ when opposite (copyable e contents) -> 0
-    | _                                     -> own_vec b e argument contents
-
-// The second argument of cell.replace runs once the cell is lent, so it may store a view
-// in that cell or end one that this keeps. What comes back out is what the cell holds
-// only then, so it has the loans of that time, too.
-let trade_loans : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e holder base at -> (
-    let _ := use_held e (holder - 1);
-    let _ := copy_loans e (holder - 1) held_by_value;
-    take_rows e base (loan_count e) (holder, 2) at
-  )
-
-// A copy of an owner would leave two. No name takes on the loan of a value that went
-// into the cell after the name was bound, and a function may hold one, so contents that
-// may hold a loan are unsupported.
-let check_contents : bytes -> u32 -> bool -> u32 -> u32 :=
-  | e contents swaps at -> (
-    let copied := match swaps with
-      | true  -> true
-      | false -> copyable e contents;
-    match true with
+    // The binding (from one) of a local cell whose contents' loans can all be
+    // texts, or zero. Such a cell transfers text loans as vec.push/pop do.
+    let holder := match true with
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (free_of e contents a_place) -> 0
+      | _ when swaps -> own_vec b e argument contents
+      | _ when opposite (copyable e contents) -> 0
+      | _                                     -> own_vec b e argument contents;
+    let copied := match true with
+      | _ when 0 < holder -> true
+      | _ when swaps      -> true
+      | _                 -> copyable e contents;
+    let _ := match true with
+      | _ when 0 < holder -> match swaps with
+        | false -> 0
+        | true  -> (
+          let _ := use_held e (holder - 1);
+          let _ := copy_loans e (holder - 1) held_by_value;
+          take_rows e base (loan_count e) (holder, 2) at
+        )
       | _ when elaborate_failed e -> 0
       | _ when opposite copied    -> (
         let _ := note_reason e reason_cell_copy contents (of_a_letter e contents);
@@ -115,7 +88,9 @@ let check_contents : bytes -> u32 -> bool -> u32 -> u32 :=
       )
       | _ when opposite (asks_free e contents) ->
         unclear_region e reason_mutable_loan at
-      | _                                      -> 0
+      | _                                      -> 0;
+    let _ := forbid_step e contents at;
+    result
   )
 
 // cell.replace moves its value into the cell, as cell.set does, see writes.lyr. The old
@@ -127,27 +102,21 @@ let place_contents : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let target := next_sibling b head;
       let given  := load_word e region_given;
       let _      := check_move b e target (next_sibling b target);
-      let old    := match still_there b e target with
+      // Whether a cell still holds what its type told when the call began.
+      let place := projected_place b e (unwrapped b target);
+      let found := find_local b e place;
+      let stays := match true with
+        | _ when found = 0 -> true
+        | _ when opposite (loan_free e (binding_type e (found - 1))) -> false
+        | _ -> (
+          let name := binding_name e (found - 1);
+          opposite (used_between b e (next_sibling b target) place name)
+        );
+      let old := match stays with
         | true  -> given_back e ty at
         | false -> known_as b e doubts_arena ty at;
       marked b e old (loosened given) at
     )
-
-// Whether a cell has what its type told when the call began. A loan may lead to a cell
-// that somebody else wrote, and the new contents may write to it before the call takes
-// the old ones.
-let still_there : bytes -> bytes -> u32 -> bool :=
-  | b e target -> (
-    let place := projected_place b e (unwrapped b target);
-    let found := find_local b e place;
-    match true with
-      | _ when found = 0 -> true
-      | _ when opposite (loan_free e (binding_type e (found - 1))) -> false
-      | _ -> (
-        let name := binding_name e (found - 1);
-        opposite (used_between b e (next_sibling b target) place name)
-      )
-  )
 
 let used_between : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e node place name -> match true with

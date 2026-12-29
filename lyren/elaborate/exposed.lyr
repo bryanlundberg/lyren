@@ -52,24 +52,22 @@ let check_exposed : bytes -> bytes -> u32 -> u32 :=
       let ty := declaration_type e index;
       let at := node_start b (declaration_name e index);
       let _  := store_word e audience_shown (audience_mark e index);
-      let _  := match true with
-        | _ when audience_mark e index = 0      -> 0
-        | _ when opposite (shows_value e index) -> 0
-        | _ when declares_dictionary b e index  -> show_type e ty at reason_exposed
-        | _ when writes_types b e index         -> show_rows e ty at
-        | _                                     -> show_type e ty at reason_exposed;
+      // The group filter has read all of a declared type; a row is the effects
+      // of a function that no program has.
+      let shows := match declaration_kind e index with
+        | 2  -> true
+        | 3  -> true
+        | 5  -> true
+        | 10 -> true
+        | _  -> false;
+      let _ := match true with
+        | _ when audience_mark e index = 0     -> 0
+        | _ when opposite shows                -> 0
+        | _ when declares_dictionary b e index -> show_type e ty at reason_exposed
+        | _ when writes_types b e index        -> show_rows e ty at
+        | _                                    -> show_type e ty at reason_exposed;
       check_exposed b e (index + 1)
     )
-
-// The group filter has read all of a declared type. A row is the effects of a function
-// that no program has.
-let shows_value : bytes -> u32 -> bool :=
-  | e index -> match declaration_kind e index with
-    | 2  -> true
-    | 3  -> true
-    | 5  -> true
-    | 10 -> true
-    | _  -> false
 
 // Whether the source writes the type of a binding but for its effects.
 let writes_types : bytes -> bytes -> u32 -> bool :=
@@ -118,6 +116,18 @@ let show_parts : bytes -> u32 -> u32 -> u32 -> u32 :=
     let kind   := type_kind   e t;
     let first  := type_first  e t;
     let second := type_second e t;
+    // A scalar, a word of the language or a parameter names nothing of the unit.
+    let closed := match kind with
+      | _ when kind < type_nominal -> true
+      | _ when kind - type_fin < 7 -> true
+      | _ when kind - type_str < 9 -> true
+      | 45 -> true
+      | _ when kind - type_atomic < 3 -> true
+      | 56 -> true
+      | 65 -> true
+      | 67 -> true
+      | _ when kind - type_feature < 4 -> true
+      | _                              -> false;
     match kind with
       | 6  -> show_declared e t first at reason
       | 43 -> (
@@ -134,7 +144,7 @@ let show_parts : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 46 -> show_type    e first at reason
       | 86 -> show_type    e first at reason
       | 66 -> show_refined e t     0  at
-      | _ when closed_kind kind           -> 0
+      | _ when closed -> 0
       | _ when opposite (holds_part kind) -> unsupported e missing_visibility at
       | _ -> (
         let _ := show_type e first at reason;
@@ -143,20 +153,6 @@ let show_parts : bytes -> u32 -> u32 -> u32 -> u32 :=
           | false -> 0
       )
   )
-
-// A scalar, a word of the language or a parameter, which name nothing of the unit.
-let closed_kind : u32 -> bool :=
-  | kind -> match kind with
-    | _ when kind < type_nominal -> true
-    | _ when kind - type_fin < 7 -> true
-    | _ when kind - type_str < 9 -> true
-    | 45 -> true
-    | _ when kind - type_atomic < 3 -> true
-    | 56 -> true
-    | 65 -> true
-    | 67 -> true
-    | _ when kind - type_feature < 4 -> true
-    | _                              -> false
 
 // A function and a future hold their effects alike.
 let show_function : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -176,22 +172,23 @@ let show_declared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // A refinement is the one of its declaration, see same_refinement. A private one may
 // stand for its carrier and its predicate, which no chapter decides.
 let show_refined : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e t index at -> match true with
-    | _ when index = declaration_count e    -> unsupported e missing_visibility at
-    | _ when opposite (elaborate_step e at) -> 0
-    | _ when opposite (declares_refined e t index) -> show_refined e t (index + 1) at
-    | _                                            -> 0
-
-let declares_refined : bytes -> u32 -> u32 -> bool :=
-  | e t index -> match true with
-    | _ when opposite (sees_too e index) -> false
-    | _ when opposite (declaration_kind e index = kind_type) -> false
-    | _ -> (
-      let own := declaration_type e index;
-      match type_kind e own = type_refined with
-        | true  -> same_refinement e own t
-        | false -> false
-    )
+  | e t index at -> (
+    let matches := match true with
+      | _ when index = declaration_count e -> false
+      | _ when opposite (sees_too e index) -> false
+      | _ when opposite (declaration_kind e index = kind_type) -> false
+      | _ -> (
+        let own := declaration_type e index;
+        match type_kind e own = type_refined with
+          | true  -> same_refinement e own t
+          | false -> false
+      );
+    match true with
+      | _ when index = declaration_count e    -> unsupported e missing_visibility at
+      | _ when opposite (elaborate_step e at) -> 0
+      | _ when matches -> 0
+      | _              -> show_refined e t (index + 1) at
+  )
 
 // The names of a row: the types of failures, and the operations of the unit with their
 // parameters. Any other name is a letter, a region or a request to the host.
@@ -203,16 +200,13 @@ let show_row : bytes -> u32 -> u32 -> u32 :=
       let name := first_name e names;
       let _    := match true with
         | _ when is_payload name   -> show_type e (named_payload name) at reason_leaked
-        | _ when is_operation name -> show_operation e name at
+        | _ when is_operation name -> (
+          let index := (plain_entry e name - first_operation) % operation_span - 1;
+          match sees_too e index with
+            | true  -> show_type e (type_of_name e name) at reason_exposed
+            | false ->
+              reject_because e reason_asked (declaration_name e index) rule_scope at
+        )
         | _                        -> 0;
       show_row e (later_names e names) at
     )
-
-let show_operation : bytes -> u32 -> u32 -> u32 :=
-  | e name at -> (
-    let index := (plain_entry e name - first_operation) % operation_span - 1;
-    match sees_too e index with
-      | true  -> show_type e (type_of_name e name) at reason_exposed
-      | false ->
-        reject_because e reason_asked (declaration_name e index) rule_scope at
-  )
