@@ -240,7 +240,53 @@ let lint_cache : u32 -> u32 -> u32 :=
     let _        := save path (replace_text (file path) "\n\nlet" " \nlet");
     let _        := lint_failure driver dir stamp before;
     let _        := lint_failure driver dir stamp before;
+    let _        := lint_arguments driver dir;
+    let _        := lint_boundary  driver dir;
     lint_twins driver dir path stamp
+  )
+
+// Keep both spellings and both reports, even with a clean file between them.
+let lint_arguments : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let first  := assert_cli driver dir "lint\tshared/constant.lyr" 1 "";
+    let _      := trace_is first "#lint\n";
+    let _      := expect_text first "shared/constant.lyr:2:1  warning[L4]";
+    let report := replace_text first "#lint\n" "";
+    let second := replace_text report "shared/constant.lyr" "./shared/constant.lyr";
+    let args   := "lint\tshared/constant.lyr\tshared/facade.lyr\t./shared/constant.lyr";
+    let err    := assert_cli driver dir args 1 "";
+    let _      := trace_is err "#lint\n";
+    let _      := ensure (same err (append first second)) "Wrong lint reports.\n";
+    let stop   := "lint\tshared/constant.lyr\tabsent.lyr\t./shared/constant.lyr";
+    let failed := assert_cli driver dir stop 1 "";
+    let absent := literal "lyr: Missing source file absent.lyr\n";
+    let _      := ensure (same failed (append first absent)) "Wrong lint order.\n";
+    lint_pipe driver dir first
+  )
+
+// An empty pipe passes the open and read probe, but has no extent.
+let lint_pipe : u32 -> u32 -> u32 -> u32 :=
+  | driver dir first -> (
+    let args := cli_args driver "lint\tshared/constant.lyr\t/dev/stdin";
+    let (input, feed) := host_pipe 0;
+    let _      := io_result (host_close feed);
+    let status := capture_fd args input dir;
+    let _      := ensure (status = 1) "Expected a failed seek.\n";
+    let _      := ensure (is (stream 1) "") "Unexpected lint stdout.\n";
+    let failed := append first (literal "Report driver I/O failed.\n");
+    ensure (same (stream 2) failed) "Lost lint reports before a failed seek.\n"
+  )
+
+// Four sources at the file limit leave four bytes of the 256 KiB group.
+let lint_boundary : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let line := literal "//x\n";
+    let _    := save (under dir ".work/a") (slice (doubled line 14) 0 65535);
+    let _    := save (under dir ".work/b") line;
+    let fits := "lint\t.work/a\t.work/a\t.work/a\t.work/a\t.work/b";
+    let _    := trace_is (assert_cli driver dir fits 0 "") "#lint\n";
+    let _    := save (under dir ".work/b") (literal "//xy\n");
+    trace_is (assert_cli driver dir fits 0 "") "#lint\n#lint\n"
   )
 
 // Two sources of one length can have one digest, see tests/next/twins. Only the second

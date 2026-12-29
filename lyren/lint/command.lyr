@@ -1,14 +1,79 @@
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, size)
 
-// Lint every file argument from position i on, then exit 1 if any of
-// them reported a finding.
-let lint_args : u32 -> u32 -> u32 :=
-  | i errors -> (
-    let path := option i;
-    match path with
-      | 0 -> lint_status errors
-      | _ -> lint_args (i + 1) (errors + lint_one path)
+// Keep a path and a text per row, with a final zero for write_texts. Share
+// one window for reading the next file while earlier reports are pending.
+let lint_args : u32 -> u32 :=
+  | first -> (
+    let errors := match option 3 with
+      | 0    -> lint_one first
+      | path -> (
+        let program := own_linter 0;
+        let data    := source_file first;
+        let rows    := alloc (argc 0 * 8 + 1);
+        let _       := store_word rows 0 first;
+        let _       := store_word rows 4 data;
+        lint_files (program, rows, alloc input_bytes) path 4 (8, length_only data, 0)
+      );
+    lint_status errors
   )
+
+let lint_files : (linter, bytes, bytes) -> u32 -> u32 -> (u32, u32, u32) -> u32 :=
+  | work path next (end, used, errors) -> match path with
+    | 0 -> errors + lint_pending work end
+    | _ -> match found_at (buffer path) with
+      | unopened why -> (
+        let _ := lint_pending work end;
+        refuse_source why path
+      )
+      | readable fd  -> (
+        let (_, rows, _) := work;
+        let n := host_seek (fd, 0, 2);
+        let (at, before, found) := match lint_full used n with
+          | true  -> (0, 0, errors + lint_pending work end)
+          | false -> (end, used, errors);
+        let data  := lint_read work at fd (io_result n);
+        let total := before + length_only data;
+        let _     := store_word rows at path;
+        let _     := store_word rows (at + 4) data;
+        lint_files work (option next) (next + 1) (at + 8, total, found)
+      )
+
+// A file larger than the limit runs alone. A failed seek also exceeds the
+// space left, so earlier reports appear before io_result ends the command.
+let lint_full : u32 -> u32 -> bool :=
+  | used n -> match used with
+    | _ when input_bytes < used -> true
+    | _                         -> input_bytes - used < n
+
+// A file can shrink after the seek. Fill the last n bytes of the window so
+// read_window stops at the original length even if the file grows instead.
+let lint_read : (linter, bytes, bytes) -> u32 -> u32 -> u32 -> u32 :=
+  | work end fd n -> match end with
+    | 0 -> read_fd fd
+    | _ -> (
+      let (_, _, window) := work;
+      let start := size window - n;
+      let got   := match host_seek (fd, 0, 0) with
+        | 0     -> read_window fd window start
+        | error -> error;
+      let closed := host_close fd;
+      let _      := match closed with
+        | 0 when got = size window -> 0
+        | _ -> (
+          let _ := lint_pending work end;
+          let _ := io_result got;
+          let _ := io_ensure (got = size window) "Short report input.\n";
+          io_result closed
+        );
+      record_bytes window start got
+    )
+
+let lint_pending : (linter, bytes, bytes) -> u32 -> u32 :=
+  | (program, rows, _) end -> match end with
+    | 8 -> lint_texts program rows 0 end 0
+    | _ -> check_texts program rows 0 end
 
 let lint_status : u32 -> u32 :=
   | 0 -> 0

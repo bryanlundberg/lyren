@@ -127,7 +127,9 @@ other text that starts with a zero byte is empty.
 A lint task and `lyr lint` without a file hand out the sources in groups of up
 to 256 KiB, side by side like the groups of a rule. The fuel of a run would do for
 four times as much of the sources here, but the costliest text, which is nothing but
-parentheses, takes most of it.
+parentheses, takes most of it. With explicit files, `lyr lint FILE...` uses the
+same limit in argument order, without a cache. A larger file runs alone. If a
+file cannot be opened or read in full, the reports for earlier files come first.
 
 | Rule | Meaning |
 | --- | --- |
