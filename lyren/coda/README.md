@@ -54,10 +54,11 @@ cells, arrays, slices, `mut` places and closures all lie in frames runs directly
 vecs come from a heap behind the frames and go back to it when their owner ends, see
 [requests.lyr](requests.lyr). A literal without holes is start data and takes nothing from
 a heap, so a program can read, compare, log and give it.
-Behind the `P` the input may have an `M` for a program that runs on
-[macOS](host.md#what-a-failed-write-reports), or an `I` or a `J` for a [command of
+Behind the `P` the input may have an `E` for a program that runs on Linux x86-64, an `M` for
+one on [macOS](host.md#what-a-failed-write-reports), or an `I` or a `J` for a [command of
 WASI](command.md), and then one byte from 1 to 64, the pages of the memory; without it a
-program with such a heap has 4096, and one for WASI 1,023.
+program with such a heap has 4096, and one for WASI 1,023. With an `E` or an `M` a program can
+[read files and its input](files.md#a-program-for-a-processor).
 Recursive drop can use unbounded stack. Programs refuse recursive boxes and vecs.
 Libraries never free them. See [owner cycles](owner_cycles.lyr). Programs refuse
 both the bump heap (recursive sums, atomics, escaping closures) and non-tail

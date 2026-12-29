@@ -6,7 +6,8 @@
 // 'M' in the request asks for calls of the library of C there, as in coda/lift. An 'I' asks
 // for a command of WASI, which has `send` too but only little memory, and whose host ends
 // it when `main` returns. A 'J' asks for one in a component, whose files, time and random
-// bytes come from other functions, see component_files.lyr.
+// bytes come from other functions, see component_files.lyr. An 'E' asks for a program that
+// reads on Linux too, see native_files.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
@@ -16,6 +17,8 @@ let target_mac       := 1
 let target_wasi      := 2
 
 let target_component := 3
+
+let target_linux     := 4
 
 let host_rt_exit     := 19
 
@@ -88,6 +91,7 @@ let host_is_symbol_from : bytes -> bytes -> u32 -> u32 -> bool :=
       let same := match host_origin_for o id with
         | host_own                 -> false
         | host_start _             -> false
+        | host_system _            -> false
         | host_symbol symbol       -> host_spells b name symbol
         | host_wasi   symbol       -> host_spells b name symbol
         | host_folders (_, symbol) -> host_spells b name symbol
@@ -129,14 +133,15 @@ let host_c_stack := 32768
 // many as the input with that number says, which is 2 for p.
 let host_types_of : bytes -> u32 -> (bytes, bytes) :=
   | o id -> match id with
-    | _ when host_on_preview1 o  -> match id with
+    | _ when native_open - 1 < id -> native_import_types o id
+    | _ when host_on_preview1 o   -> match id with
       | 19 -> ("i", "")
       | 35 -> ("ii",   "i")
       | 36 -> ("ii",   "i")
       | 54 -> ("iiii", "i")
       | 55 -> ("iiii", "i")
       | _  -> (file_import_types id, "i")
-    | _ when more_first - 1 < id -> more_import_types id
+    | _ when more_first - 1 < id  -> more_import_types id
     | 19 -> ("i", "")
     | 35 -> ("",  "i")
     | 36 -> ("i", "i")
@@ -172,6 +177,7 @@ let host_is_needed : bytes -> u32 -> bool :=
 let host_later_import : bytes -> u32 -> u32 :=
   | o id -> match id with
     | 19 -> host_first
+    | 40 when host_on_native o -> native_open
     | 40 -> host_fd_read
     | 54 -> match host_on_component o with
       | true  -> file_time
@@ -186,11 +192,12 @@ let host_later_import : bytes -> u32 -> u32 :=
       | _        -> id + 1
 
 // Where the code of a part is: in this module, in the start of the process, by its number
-// in Wire v2, behind a symbol of C, or in the WebAssembly host. There the name of a module
+// in Wire v2, in Linux, by the number of the call, behind a symbol of C, or in the WebAssembly host. There the name of a module
 // comes with the first import from it, which is host_folders for the files of a component.
 let host_origin := (
   | host_own
   | host_start   (u32, bytes)
+  | host_system  u32
   | host_symbol  bytes
   | host_wasi    bytes
   | host_folders (bytes, bytes)
@@ -199,6 +206,7 @@ let host_origin := (
 
 let host_origin_for : bytes -> u32 -> host_origin :=
   | o id -> match true with
+    | _ when host_on_native o    -> native_origin o id
     | _ when host_on_preview1 o  -> match id with
       | 35 -> host_wasi "args_sizes_get"
       | 36 -> host_wasi "args_get"
@@ -260,7 +268,9 @@ let lower_operation : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32)
     )
     | _ -> match is_command f with
       | true  -> lower_command_operation b e f code arg at
-      | false -> (unsupported e missing_expression at, 0)
+      | false -> match is_native f with
+        | true  -> lower_native_operation b e f code arg at
+        | false -> (unsupported e missing_expression at, 0)
 
 // Both take the number of a stream first. A text has its length in front of its bytes.
 let lower_give : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=

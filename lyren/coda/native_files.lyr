@@ -1,0 +1,253 @@
+// How a program for a processor reads: files and the standard input. An 'E' behind the 'P'
+// of the request asks for system calls of Linux with the numbers of x86-64, as those of
+// coda/lift/origins.lyr, and an 'M' for functions of the library of C on macOS. Without
+// either letter a module names no system, so it reads nothing.
+//
+// Three imports are enough. The parts of files_rt.lyr that load a text and fill a vec call
+// the functions here, as they call those of files_rt.lyr in a command. Each gives 0 minus
+// the number that the system has for an error.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The numbers go on behind those of component_files.lyr. The imports come first.
+let native_open  := 118
+
+let native_close := 119
+
+let native_read  := 120
+
+let native_why   := 121
+
+// The path goes to the buffer of err_rt.lyr, in which nothing waits while an operation runs.
+// It has 4,096 bytes, as many as a path of Linux has with the zero behind it.
+let native_path_at   := 4
+
+let native_path_most := 4095
+
+// 1 if the module may ask the system of a processor for files. fr_bflag_pos of frames.lyr
+// leaves the word free.
+let fr_native_off := fr_meta_base + 120
+
+// Tell the lowering that the system is known.
+let native_begin : bytes -> bytes -> u32 :=
+  | o f -> match host_on_native o with
+    | true  -> store_word f fr_native_off 1
+    | false -> 0
+
+let host_on_native : bytes -> bool :=
+  | o -> match load_word o out_target_off = target_linux with
+    | true  -> true
+    | false -> host_on_mac o
+
+// Whether the operations that read files have a lowering.
+let reads_files : bytes -> bool :=
+  | f -> match is_command f with
+    | true  -> true
+    | false -> is_native f
+
+let is_native : bytes -> bool :=
+  | f -> 0 < load_word f fr_native_off
+
+let native_origin : bytes -> u32 -> host_origin :=
+  | o id -> match host_on_mac o with
+    | false -> match id with
+      | 118 -> host_system 2
+      | 119 -> host_system 3
+      | 120 -> host_system 0
+      | _   -> host_origin_of id
+    | true  -> match id with
+      | 118 -> host_symbol "open"
+      | 119 -> host_symbol "close"
+      | 120 -> host_symbol "read"
+      | _   -> host_origin_of id
+
+// In the letters of host_types_of. The path has as many bytes as the last input says, which
+// the system does not get.
+let native_import_types : bytes -> u32 -> (bytes, bytes) :=
+  | o id -> match host_on_mac o with
+    | false -> match id with
+      | 118 -> ("3iih", "l")
+      | 119 -> ("i",    "l")
+      | _   -> ("ipi",  "l")
+    | true  -> match id with
+      | 118 -> ("3iih", "i")
+      | 119 -> ("i",    "i")
+      | _   -> ("ipl", "l")
+
+let lower_native_operation :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f code arg at -> match asked_operation code with
+    | op_pour_input -> lower_filled b e f fill_input arg     at
+    | op_pour_open  -> lower_filled b e f fill_file  arg     at
+    | op_open_file  -> lower_file   b e f arg        rt_open at
+    | op_close_file -> lower_closed b e f arg at
+    | op_pour_file  -> lower_file b e f arg rt_pour at
+    | op_take_text  -> lower_file b e f arg rt_load at
+    | _             -> (unsupported e missing_expression at, 0)
+
+// The standard input is the file 0 here, and its errors have their own numbers.
+let native_input : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match is_native f with
+    | true  -> emit_const32 e f 0 at
+    | false -> 0
+
+let native_source : bytes -> file_source :=
+  | f -> match is_native f with
+    | true  -> fill_file
+    | false -> fill_input
+
+// A block has 128 MiB at most, so a vec with more than half of that cannot double. It gets
+// all that a block has then, since a file may need no more.
+let native_vec_grow :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f lost vec len cap need at -> match is_native f with
+    | false -> lower_vec_append_grow e f lost vec len cap need 1 1 at
+    | true  -> (
+      let most  := emit_const32 e f req_max_bytes at;
+      let twice := emit_binary e f op_add cap cap at;
+      let fits  := host_either e f (emit_binary e f op_lt_u most twice at) most twice;
+      let new   := host_either e f (emit_binary e f op_lt_u fits need  at) need fits;
+      coda_vec_regrow e f lost vec len cap new 1 1 at
+    )
+
+// Behind all that call them.
+let native_emit_last : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := match host_is_needed o file_close with
+      | true  -> native_emit_close b e o f
+      | false -> 0;
+    match host_is_needed o native_why with
+      | true  -> native_emit_why b e o f
+      | false -> 0
+  )
+
+// rt_open(path) -> i32: the number of a file that is open to be read. A path with a zero in
+// it would name another file.
+let native_emit_open : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let text  := ir_begin_words e f 1 1;
+    let count := emit_load32 e f text 0;
+    let from  := file_plus e f text 4;
+    let stop  := emit_binary e f op_add from count 0;
+    let scan  := ir_new_i32_block e f 1;
+    let look  := ir_new_block e f 0 0 0;
+    let zero  := ir_new_block e f 0 0 0;
+    let whole := ir_new_block e f 0 0 0;
+    let long  := ir_new_block e f 0 0 0;
+    let fits  := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f scan (ir_vlist_push e f from 0) 1;
+    let _     := ir_enter_block     f scan;
+    let at    := ir_blk_args_vstart f scan;
+    let _     := host_when e f (emit_binary e f op_eq at stop 0) whole look;
+    let _     := ir_enter_block f look;
+    let next  := ir_vlist_push e f (file_plus e f at 1) 0;
+    let _     := ir_end_test e f (emit_load8 e f at 0) scan next 1 zero 0 0;
+    let _     := ir_enter_block f zero;
+    let _     := native_return_error e f file_no_name;
+    let _     := ir_enter_block f whole;
+    let most  := emit_const32 e f native_path_most 0;
+    let _     := host_when e f (emit_binary e f op_lt_u most count 0) long fits;
+    let _     := ir_enter_block f long;
+    let _     := match host_on_mac o with
+      | false -> native_return_error e f 36
+      | true  -> native_return_error e f 63;
+    let _    := ir_enter_block f fits;
+    let path := emit_const32 e f native_path_at 0;
+    let none := emit_const32 e f 0 0;
+    let _    := emit_copy e f path from count 0;
+    let _    := emit_store8 e f (emit_binary e f op_add path count 0) none 0;
+    let vl   := ir_vlist_push e f path 0;
+    let _    := ir_vlist_push e f none 0;
+    let _    := ir_vlist_push e f none 0;
+    let _    := ir_vlist_push e f (file_plus e f count 1) 0;
+    let file := emit_rt_call_n e f native_open vl 4 1 0;
+    let _    := match host_on_mac o with
+      | false -> host_return e f (emit_unary e f op_wrap file 0)
+      | true  -> (
+        let _ := native_tell_lost e f file;
+        host_return e f file
+      );
+    file_print b e o f rt_open
+  )
+
+let native_return_error : bytes -> bytes -> u32 -> u32 :=
+  | e f number -> host_return e f (file_minus e f (emit_const32 e f number 0))
+
+// End the function with the reason if C gave -1.
+let native_tell_lost : bytes -> bytes -> u32 -> u32 :=
+  | e f answer -> (
+    let lost := ir_new_block e f 0 0 0;
+    let good := ir_new_block e f 0 0 0;
+    let _    := host_when e f (file_below_zero e f answer) lost good;
+    let _    := ir_enter_block f lost;
+    let _    := host_return e f (emit_rt_call_n e f native_why 0 0 1 0);
+    ir_enter_block f good
+  )
+
+// file_close(file) -> i32: 0 if the system has closed it.
+let native_emit_close : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let file  := ir_begin_words e f 1 1;
+    let error := emit_rt_call_n e f native_close (ir_vlist_push e f file 0) 1 1 0;
+    let _     := match host_on_mac o with
+      | false -> host_return e f (emit_unary e f op_wrap error 0)
+      | true  -> host_return e f error;
+    file_print b e o f file_close
+  )
+
+// rt_next(file, to, count) -> i32: the next bytes of a file, and how many they are. Nobody
+// asks the system for none, so that is no error whatever the file is. On macOS a signal can
+// come first, as in rt_send.
+let native_emit_next : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let file  := ir_begin_words e f 3 1;
+    let count := file + 2;
+    let some  := ir_new_block e f 0 0 0;
+    let none  := ir_new_block e f 0 0 0;
+    let _     := host_when e f count some none;
+    let _     := ir_enter_block f none;
+    let _     := host_return e f count;
+    let _     := ir_enter_block f some;
+    let vl    := ir_vlist_push e f file 0;
+    let _     := ir_vlist_push e f (file + 1) 0;
+    let _     := match host_on_mac o with
+      | false -> (
+        let _ := ir_vlist_push e f count 0;
+        native_read_now e f vl
+      )
+      | true  -> (
+        let _     := ir_vlist_push e f (emit_unary e f op_extend_u count 0) 0;
+        let lost  := ir_new_block e f 0 0 0;
+        let good  := ir_new_block e f 0 0 0;
+        let told  := ir_new_block e f 0 0 0;
+        let again := ir_new_block e f 0 0 0;
+        let _     := ir_end_jump f again 0 0;
+        let _     := ir_enter_block f again;
+        let came  := emit_unary e f op_wrap (emit_rt_call_n e f native_read vl 3 1 0) 0;
+        let _     := host_when e f (file_below_zero e f came) lost good;
+        let _     := ir_enter_block f good;
+        let _     := host_return e f came;
+        let _     := ir_enter_block f lost;
+        let why   := emit_rt_call_n e f native_why 0 0 1 0;
+        let early := emit_const32 e f (0 - host_interrupted) 0;
+        let _     := host_when e f (emit_binary e f op_eq why early 0) again told;
+        let _     := ir_enter_block f told;
+        host_return e f why
+      );
+    file_print b e o f rt_next
+  )
+
+let native_read_now : bytes -> bytes -> u32 -> u32 :=
+  | e f vl -> (
+    let came := emit_rt_call_n e f native_read vl 3 1 0;
+    host_return e f (emit_unary e f op_wrap came 0)
+  )
+
+// rt_sys_why() -> i32: 0 minus the reason of the last failure of C.
+let native_emit_why : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := ir_begin_words e f 0 1;
+    let _ := host_return e f (file_minus e f (host_c_reason e f));
+    file_print b e o f native_why
+  )

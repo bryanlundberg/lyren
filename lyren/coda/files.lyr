@@ -119,22 +119,22 @@ let file_import_name : u32 -> bytes :=
 
 let file_part_name : u32 -> bytes :=
   | id -> match id with
-    | 67 -> "file_close"
-    | 68 -> "file_folder"
-    | 69 -> "file_folder_name"
-    | 70 -> "file_open"
-    | 71 -> "file_write"
-    | 72 -> "file_make_folder"
-    | 73 -> "file_drop_folder"
-    | 74 -> "file_drop"
-    | 75 -> "file_move"
-    | 76 -> "file_link"
-    | 77 -> "file_point"
-    | 78 -> "file_facts"
-    | 79 -> "file_read_link"
-    | 80 -> "file_entries"
-    | 81 -> "file_time"
-    | 82 -> "file_random"
+    | 67 -> "rt_file_close"
+    | 68 -> "rt_file_folder"
+    | 69 -> "rt_file_folder_name"
+    | 70 -> "rt_file_open"
+    | 71 -> "rt_file_write"
+    | 72 -> "rt_file_make_folder"
+    | 73 -> "rt_file_drop_folder"
+    | 74 -> "rt_file_drop"
+    | 75 -> "rt_file_move"
+    | 76 -> "rt_file_link"
+    | 77 -> "rt_file_point"
+    | 78 -> "rt_file_facts"
+    | 79 -> "rt_file_read_link"
+    | 80 -> "rt_file_entries"
+    | 81 -> "rt_file_time"
+    | 82 -> "rt_file_random"
     | 83 -> "rt_root"
     | 84 -> "rt_place"
     | 85 -> "rt_reason"
@@ -280,7 +280,11 @@ let file_signed : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // What the pages of the module are counted by has to know of the heap in time.
 let file_take_room : bytes -> u32 -> u32 -> u32 :=
   | f part at -> match part with
-    | 86  -> 0
+    | 86 -> 0
+    | 90 when is_native f -> (
+      let _ := text_need f req_bit_alloc;
+      text_need f req_bit_free
+    )
     | 100 -> (
       let _ := text_need f req_bit_alloc;
       text_need f req_bit_free
@@ -289,13 +293,19 @@ let file_take_room : bytes -> u32 -> u32 -> u32 :=
 
 // How a file opens: 1 to go along a link, what may be made and lost, the rights that some
 // hosts hold it to, and 1 to write behind the end. A component asks for reading with 1 and
-// for writing with 2 in place of the rights, and has the address of a record at the end.
+// for writing with 2 in place of the rights, and has the address of a record at the end. A
+// program for a processor only opens a file to read it, so it needs none of this.
 let file_way := (
   | way_to_read
   | way_to_fill
 )
 
 let file_push_way : bytes -> bytes -> file_way -> u32 -> u32 :=
+  | e f way at -> match is_native f with
+    | true  -> 0
+    | false -> file_push_rights e f way at
+
+let file_push_rights : bytes -> bytes -> file_way -> u32 -> u32 :=
   | e f way at -> (
     let (made, rights, access, record) := match way with
       | way_to_read -> (0, 16386, 1, file_read_record)
@@ -536,14 +546,15 @@ let file_source := (
 
 // Put the next bytes behind those of a vec, at most so many. A read takes 65,536 at once at
 // most. The vec gets room for all of them first. The answers are `ok` and how many came, or
-// `err` with 12 if there is no room and with the number of the error of the host. That is 5
-// for each one of the standard input.
+// `err` with 12 if there is no room and with the number of the error of the host. In a
+// command that is 5 for each one of the standard input. Elsewhere that is the file 0.
 let lower_filled :
   bytes -> bytes -> bytes -> file_source -> u32 -> u32 -> (u32, u32) :=
   | b e f source arg at -> (
     let (file, wanted) := match source with
-      | fill_file -> (lower_scalar b e f arg at, next_sibling b arg)
-      | _         -> (0, arg);
+      | fill_file   -> (lower_scalar b e f arg at, next_sibling b arg)
+      | fill_input  -> (native_input e f at, arg)
+      | fill_random -> (0, arg);
     let most := lower_scalar b e f wanted at;
     let vptr := lower_scalar b e f (next_sibling b wanted) at;
     match ir_goes_on e f with
@@ -568,7 +579,7 @@ let lower_filled :
         let _     := host_when e f (emit_binary e f op_lt_u free count at) grow read;
         let _     := ir_enter_block f grow;
         let need  := emit_binary e f op_add len count at;
-        let _     := lower_vec_append_grow e f lost vptr len cap need 1 1 at;
+        let _     := native_vec_grow e f lost vptr len cap need at;
         let _     := ir_end_jump f read 0 0;
         let _     := ir_enter_block f lost;
         let _     := ir_end_jump f last full 2;
@@ -595,7 +606,11 @@ let file_fill :
   bytes -> bytes -> file_source -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f source file next count good last at -> (
     let zero := emit_const32 e f 0 at;
-    match source with
+    let from := match source with
+      | fill_input  -> native_source f
+      | fill_file   -> fill_file
+      | fill_random -> fill_random;
+    match from with
       | fill_input  -> (
         let cause := file_read_range e f zero next count at;
         let fault := command_pair e f (emit_const32 e f host_no_progress at) zero;

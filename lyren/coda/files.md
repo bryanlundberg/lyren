@@ -17,11 +17,43 @@ reads it again 3,070. As [components](#a-component) of WASI 0.3 they take 1,239 
 | [file_paths.lyr](file_paths.lyr) | Which folder of the host a path stands in |
 | [kept_files.lyr](kept_files.lyr) | A file that is open while a function runs |
 | [component_files.lyr](component_files.lyr) | What the four above ask of the host in a component |
+| [native_files.lyr](native_files.lyr) | What reading asks of Linux or macOS |
 
 What a program sees is that of the [generator](../generate/program.md), and
 [wasm.md](../build/wasm.md#files) has the rules. The [WASI checks](../../.x/command_tests.lyr)
 run one list of [110 requests](../../tests/next/commands/files.txt) on the host, in a module
 of Preview 1 and in components of WASI 0.2 and 0.3.
+
+## A program for a processor
+
+Behind an `E` or an `M` in the [request](README.md), a program reads files and the standard
+input. The module imports three functions of the system, each only if something calls it:
+
+| | `E`, Linux on x86-64 | `M`, macOS |
+| --- | --- | --- |
+| Open a file | `linux 2` | `c "open"` |
+| Close it | `linux 3` | `c "close"` |
+| Read | `linux 0` | `c "read"` |
+
+Coda has had both [kinds of import](../../coda/graph/imports.md) before, and the
+[lifted](../../coda/lift/README.md) programs of the generator use the same numbers. Other
+processors have other numbers in Linux, so a bare `P` still refuses with `unsupported effects`
+or `unsupported expression`. Listing a folder, looking at a file, writing one, the time and
+random bytes are refused with each letter, and `lyr build` takes such a program through the
+[generator](../generate/program.md).
+
+[native_files.lyr](native_files.lyr) has these calls, and the rest is that of a command. So
+no call of the system reads single bytes:
+
+- `read_into` and `read_from` read behind the bytes of the vec, up to all the room that it has.
+  With less than 4,096 bytes of room the next ones come to a buffer first. A vec doubles, and
+  one with more than half of the largest [block](requests.lyr), 128 MiB, gets exactly that.
+- `gather_input` and `read_input_into` ask for 65,536 bytes at most, as
+  [`env.std.host`](../std/next/host.md) says.
+- `read_to_string` reads to the unused part of the heap.
+
+A path with a zero byte gives the error 22 before the system sees it. One with more than 4,095
+bytes gives that for a long name. On macOS a read that a signal broke off starts again.
 
 ## Errors
 

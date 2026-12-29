@@ -21,9 +21,10 @@ a `write` or a `send`.
 
 The host stands behind `main` alone. In Library and World mode a row with `io` stays
 `unsupported effects`, as does one with `process`, `net` or an operation of the program in
-every mode. `fs.read`, `fs.write`, `clock` and `random` need a [command](files.md). Any
-other operation with `io` is an `unsupported expression` at its declaration, and so is
-`pour_input` unless the program is a [command](command.md#input). An operation that a
+every mode. `fs.write`, `clock` and `random` need a [command](files.md). `fs.read` and
+`pour_input` need one too, or a request that [names the
+system](files.md#a-program-for-a-processor). Any other operation with `io` is an
+`unsupported expression` at its declaration. An operation that a
 handler of the program answers is one too.
 
 ## Who writes what waits
