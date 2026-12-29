@@ -3,11 +3,11 @@
 let env.core.(
   array.(vec),
   bool.(false, true),
-  effect.(attempt, fail, log),
+  effect.(attempt, diverge, fail, log),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(u32),
-  option.(none, some),
+  option.(none, option, some),
   result.(err, ok),
   text.(str, string),
 )
@@ -56,7 +56,7 @@ let unfold : str -> string :=
     text.replace "\r\n\t" " " (string.view spaces)
   )
 
-let parts : str -> str -> () / alloc, fail oom, log :=
+let parts : str -> str -> () / alloc, fail oom, log, diverge :=
   | "" _ -> println "missing boundary"
   | boundary body -> (
     // Give the first and last lines the same edges as lines in the middle.
@@ -87,7 +87,7 @@ let row := (
   size : string
 )
 
-let read : list row -> str -> list row / alloc, fail oom :=
+let read : list row -> str -> list row / alloc, fail oom, diverge :=
   | rows part -> match text.cut "\r\n\r\n" part with
     | none -> cons (row (name := "", kind := "?", size := "damaged"), rows)
     | some (fields, body) -> (
@@ -124,7 +124,7 @@ let value : str -> str -> string -> str -> string :=
     | some (name, data) when ascii.same key (text.trim name) -> "${text.trim data}"
     | _                                                      -> found
 
-let length : str -> str -> string / alloc :=
+let length : str -> str -> string / alloc, diverge :=
   | coding body when ascii.same "base64" coding -> (
     let room  := arena 4294967295;
     let data  := mut (vec.empty_in room ());
@@ -136,9 +136,9 @@ let length : str -> str -> string / alloc :=
       | err _ -> "damaged"
   )
   | coding body when ascii.same "quoted-printable" coding -> (
-    match with (attempt hex.problem) (quoted body) with
-      | ok n  -> "${n}"
-      | err _ -> "damaged"
+    match quoted body 0 0 0 with
+      | some n -> "${n}"
+      | none   -> "damaged"
   )
   | "" body -> "${str.len body}"
   | coding body
@@ -150,20 +150,48 @@ let length : str -> str -> string / alloc :=
 let join : string -> str -> string :=
   | before part -> "${before}${part}"
 
-// The first run is literal. Each later run starts with a soft line break
-// (no bytes) or two hex digits (one byte).
-let quoted : str -> u32 / fail hex.problem :=
-  | body -> match text.cut "=" body with
-    | none               -> str.len body
-    | some (first, rest) -> text.split "=" after_sign (str.len first) rest
+// Count bytes without keeping the decoded mail. A literal space or tab
+// counts only if more data follows on the line. An encoded one always counts.
+let quoted : str -> u32 -> u32 -> u32 -> option u32 / diverge :=
+  | body at size kept when at < str.len body -> (
+    match str.get at body with
+      | some 32  -> quoted body (at + 1) (size + 1) kept
+      | some 9   -> quoted body (at + 1) (size + 1) kept
+      | some 10  -> quoted body (at + 1) (kept + 1) (kept + 1)
+      | some 13  -> (
+        match str.get (at + 1) body with
+          | some 10 -> quoted body (at + 2) (kept + 2) (kept + 2)
+          | _       -> none
+      )
+      | some 61  -> (
+        let after := at + 1;
+        match with (attempt hex.problem) (hex.byte_at after body) with
+          | ok _  -> quoted body (at + 3) (size + 1) (size + 1)
+          | err _ -> match soft_break body after with
+            | some next when at < next -> quoted body next size size
+            | _                        -> none
+      )
+      | some 127 -> none
+      | some byte when byte < 32 -> none
+      | _                        -> quoted body (at + 1) (size + 1) (size + 1)
+  )
+  | _ _ _ kept -> some kept
 
-let after_sign : u32 -> str -> u32 / fail hex.problem :=
-  | n part -> match text.drop_start "\r\n" part with
-    | some rest -> n + str.len rest
-    | none -> (
-      let _ := hex.byte_at 0 part;
-      n + str.len part - 1
-    )
+// A soft break is an equals sign, optional padding and LF or CRLF.
+let soft_break : str -> u32 -> option u32 :=
+  | body at when at < str.len body -> (
+    match str.get at body with
+      | some 32 -> soft_break body (at + 1)
+      | some 9  -> soft_break body (at + 1)
+      | some 10 -> some (at + 1)
+      | some 13 -> (
+        match str.get (at + 1) body with
+          | some 10 -> some (at + 2)
+          | _       -> none
+      )
+      | _       -> none
+  )
+  | _ _ -> none
 
 let widen : (u32, u32, u32) -> ref row -> (u32, u32, u32) :=
   | (a, b, c) it -> (width a it.name, width b it.kind, width c it.size)

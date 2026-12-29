@@ -77,6 +77,11 @@ the letter. The name stays `menu.csv` because a tab can continue a header.
 In the body, replacing `is =\r\nopen` with `is\r\n\topen` changes 14 bytes to
 16. The line break and tab belong to the text.
 
+For quoted-printable, try `a \t` and then `a=20` as the whole text part.
+The first has one byte after decoding. The second has two because the
+space was encoded. In `a= \t\r\nb` the padded soft break contributes no
+bytes, leaving two. A broken escape such as `=Z0` prints `damaged`.
+
 [ignored](ignored.lyr) keeps each path in its own array slot, as the
 [S0 program](s0/ignored.lyr) does with a list. It also tries
 `out/old copy.txt`. The rule `out/**` excludes the whole path. Splitting it
