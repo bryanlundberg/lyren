@@ -628,6 +628,10 @@ unsupported `region`, also in some correct programs:
 - An arena, or a value that keeps one, goes into an older cell or vec.
 - A match binds a new arena and its arms request storage and give it on. No
   chapter says when such an arena ends. The evaluator ends it with the match.
+- A value of a type parameter or an applied unknown constructor may keep a local
+  arena that its type has no place to record (`unplaced` in
+  [owners.lyr](owners.lyr)), when a call, an unpacking, a caught failure or an
+  `await` could give it storage from a local arena.
 - A task that nobody awaits may use an arena that ends in the body of its scope,
   as in this program. The scope may run it after the body. So may a task that is
   spawned in an `attempt` inside the scope, since a failure may drop it.

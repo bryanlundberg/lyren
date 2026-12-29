@@ -11,6 +11,7 @@ let env.s0.mem.(bytes, get, put)
 // replaced what needed them, or they outlast the program.
 let arena_change := (
   | joins_arena u32
+  | gives_arena u32
   | doubts_arena
   | names_arena u32
   | frees_arena u32
@@ -20,6 +21,7 @@ let arena_change := (
 let changed : arena_change -> u32 -> u32 :=
   | change word -> match change with
     | joins_arena other -> join_arenas word other
+    | gives_arena other -> join_arenas word other
     | doubts_arena      -> loosened word
     | names_arena end -> match mask_has word arena_new with
       | true  -> end + arena_kept + flag_of word arena_loose
@@ -37,6 +39,9 @@ let changed_apart : arena_change -> u32 -> u32 :=
     | joins_arena other -> match mask_has other arena_loose with
       | true  -> loosened (join_arenas word other)
       | false -> join_arenas word other
+    | gives_arena other -> match mask_has other arena_loose with
+      | true  -> loosened (join_arenas word other)
+      | false -> join_arenas word other
     | doubts_arena  -> changed change word
     | names_arena _ -> changed change word
     | frees_arena _ -> changed change word
@@ -45,9 +50,13 @@ let changed_apart : arena_change -> u32 -> u32 :=
 let change_within : bytes -> u32 -> arena_change -> arena_change :=
   | e t change -> match change with
     | joins_arena other -> match true with
-      | _ when runs_apart (type_kind e t) -> joins_arena 0
-      | _ when holds_two e t              -> joins_arena (loosened other)
-      | _                                 -> change
+      | _ when notes_arena (type_kind e t) -> joins_arena 0
+      | _ when holds_two e t               -> joins_arena (loosened other)
+      | _                                  -> change
+    | gives_arena other -> match true with
+      | _ when notes_arena (type_kind e t) -> joins_arena 0
+      | _ when holds_two e t               -> gives_arena (loosened other)
+      | _                                  -> change
     | doubts_arena  -> change
     | names_arena _ -> change
     | frees_arena _ -> change
@@ -79,6 +88,7 @@ let placed : bytes -> bytes -> u32 -> u32 -> u32 -> arena_change -> u32 -> u32 :
     let made := match true with
       | _ when opposite (can_keep e t) -> t
       | _ when waits e t               -> unplaced e t change at
+      | _ when kind = type_parameter   -> unplaced e t change at
       | _ when branch e at -> (
         let within := change_within e t change;
         ascend e (placed_parts b e callee argument t noted within at)
@@ -89,12 +99,17 @@ let placed : bytes -> bytes -> u32 -> u32 -> u32 -> arena_change -> u32 -> u32 :
       | false -> made
   )
 
-// The type of a value whose constructor no use has told yet. It has no place that
-// says what the value keeps.
+// A type parameter or a type whose constructor no use has told yet has no place
+// that says what the value keeps. A type parameter refuses only when an opaque
+// call, unpacking, failure or await can give it a local arena.
 let unplaced : bytes -> u32 -> arena_change -> u32 -> u32 :=
   | e t change at -> (
     let _ := match change with
-      | joins_arena other -> match other with
+      | joins_arena other -> match true with
+        | _ when other = 0 -> 0
+        | _ when waits e t -> unclear_region e reason_hidden_arena at
+        | _                -> 0
+      | gives_arena other -> match other with
         | 0 -> 0
         | _ -> unclear_region e reason_hidden_arena at
       | doubts_arena  -> 0
@@ -170,6 +185,7 @@ let placed_region : bytes -> bytes -> u32 -> u32 -> u32 -> arena_change -> u32 -
 let changed_region : bytes -> u32 -> arena_change -> u32 -> u32 :=
   | e region change at -> match change with
       | joins_arena other -> joined_region e region other at
+      | gives_arena other -> joined_region e region other at
       | doubts_arena    -> match region_end e region with
         | 0 -> region
         | _ -> (
@@ -430,8 +446,9 @@ let opened : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let word := noted_arena e t % arena_kept;
     match word with
       | 0 -> part
-      | _ when keeping_parts e (labeled_parts e t) 0 < 2 -> marked b e part word at
-      | _ -> marked b e part (loosened word) at
+      | _ when keeping_parts e (labeled_parts e t) 0 < 2 ->
+        placed b e 0 0 part (gives_arena word) at
+      | _ -> placed b e 0 0 part (gives_arena (loosened word)) at
   )
 
 let keeping_parts : bytes -> u32 -> u32 -> u32 :=
