@@ -257,6 +257,7 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    [place_programs.txt](place_programs.txt),
    [partial_programs.txt](partial_programs.txt),
    [long_programs.txt](long_programs.txt),
+   [grown_programs.txt](grown_programs.txt),
    [clause_programs.txt](clause_programs.txt) and
    [exchange_programs.txt](exchange_programs.txt) runs through
    `next_coda` Program mode (`P`), `//coda/graph:verify`, `//coda/graph:optimize` (`all`),
@@ -275,10 +276,15 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    `s := "${s}!"` reads either a literal or a joined text. Each turn compares
    the result to an independently constructed string, adding 1 for equal bytes
    and 1,000 for a mismatch.
+   [run_grown_turns](frames.lyr) does the same for texts that
+   [take the block](../../../../lyren/coda/data.md#texts-that-a-program-joins) of the one they
+   start with. It also adds a million digits to a text, one at a time, which would copy
+   half a terabyte if each text got a new block.
    [The order check](pairs.lyr) compares `joined_order` with `boxed_order`.
    In a test build, lengths 1 through 4 give the allocation letters A through D
    and the corresponding lowercase letters on release. The trace `ABaCDdcb`
-   puts the replacement B before the release of A. The two locals D and C end
+   puts the replacement B before the release of A. D starts with a literal, so it
+   does not take the block of C. The two locals D and C end
    on failure in reverse order, then B after its last read in the caller. This
    leaves three live blocks at the peak and zero at exit. Each release clears
    the payload. The evaluator destroys the corresponding boxes in order
@@ -612,6 +618,8 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    then fail with `oom` and status 1. The same copy of the filter also runs
    `joined_replaced` in one page for 100,000 turns. It must report a full
    text space with status 3 instead of returning 100000.
+   The `wrong_growth` control lets a text grow in spite of other uses of its name. In
+   `grown_kept` a view then reads a block that a later text has taken.
 8. [deep_programs.txt](deep_programs.txt) has recursions
    [beside frames](../../../../lyren/coda/recursion.md), lowered with the request `PR`. Native
    programs and the evaluator have to agree, and the evaluator nests about 20 of these calls.

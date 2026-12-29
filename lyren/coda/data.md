@@ -71,5 +71,13 @@ joins no text keeps no such drops.
   more parts of that size keep the sum below 2^32. The final allocation checks
   the last group. [Suite 75](../../tests/compiler/coda/next/entry_refusals.lyr)
   checks both a 4 MiB result and a request that would wrap to zero.
+- A text that starts with the last use of another one, as `"${made}, ${n}"`, takes the
+  block of `made` if the lengths of both ask for a block of the same size. Otherwise the
+  bytes move to a block of at least twice the size, and that of `made` goes back. So a loop
+  that adds to a text copies each byte a constant number of times.
+  [text_growth.lyr](text_growth.lyr) asks for this only if the frame owns `made` and no
+  other use of the name can run before or behind this one, except `str.len` of its view
+  and a hole that copies its bytes before. A text in a `mut` place, one that a function
+  value has captured and a literal with bytes in front of the first hole get a new block.
 
 A library and World mode keep joined texts in the bump heap.
