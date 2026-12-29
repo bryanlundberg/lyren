@@ -45,6 +45,7 @@ let launcher : u32 -> u32 -> u32 :=
     let _ := without_path work "./build display/x";
     // With no slash in the script name the current directory is the workspace.
     let _ := without_path dir "/bin/sh\tx";
+    let _ := launcher_paths dir;
     live_build dir
   )
 
@@ -61,7 +62,28 @@ let build_driver : u32 -> u32 :=
     let start := literal "#!/bin/sh\nif [ \"$1\" = plan ]; then\n";
     let rows  := literal "echo 'binary\ta\nx\tbinary\nbinary\tb\nother\tc'\nexit\nfi\n";
     let end   := literal "printf '[%s]\\n' \"$@\"\necho error >&2\nexit 37\n";
-    cat start rows end
+    let test  := literal "if [ \"${2-}\" = linker ]; then\n";
+    let show  := literal "printf '%s\\n' \"${LYREN_LD-unset}\"\nexit\nfi\n";
+    cat start rows (cat test show end)
+  )
+
+let launcher_paths : u32 -> u32 :=
+  | dir -> (
+    let mold  := under dir "ld64.mold";
+    let _     := save_mode mold (literal "#!/bin/sh\nexit 1\n") 448;
+    let path  := cat (literal "env\t-i\tPATH=") dir (literal "\tLYREN=lyr\t");
+    let args  := literal "./x\tbuild\tlinker";
+    let found := must_run (append path args) 0 dir;
+    let _     := ensure (same found (append mold (lf 0))) "Lost linker path.\n";
+    let empty := must_run (cat path (literal "LYREN_LD=\t") args) 0 dir;
+    let _     := ensure (is empty "unset\n") "Ignored empty linker override.\n";
+    let other := must_run (cat path (literal "LYREN_LD=other\t") args) 0 dir;
+    let _     := ensure (is other "other\n") "Lost linker override.\n";
+    let bad   := cat (literal "env\tLYREN=") dir (literal "/absent\t./x\tbuild");
+    let _     := ensure (capture_in bad 0 dir = 127) "Accepted missing driver.\n";
+    let msg   := "Run ./x boot first or set LYREN to an existing lyr.\n";
+    let _     := ensure (is (stream 1) "") "Unexpected driver output.\n";
+    ensure (is (stream 2) msg) "Changed missing driver message.\n"
   )
 
 // Linux script gives the display a terminal and returns the command's status.

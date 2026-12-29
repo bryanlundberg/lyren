@@ -13,7 +13,9 @@ if [ "${1-}" = dev ]; then
 fi
 
 # Link this workspace with mold where it supports Mach-O, from 3.1 on.
-if [ -z "${LYREN_LD+set}" ] && LYREN_LD=$(command -v ld64.mold); then
+# Probe in this shell so an absent linker costs no subshell.
+if [ -z "${LYREN_LD+set}" ] && command -v ld64.mold >/dev/null &&
+    LYREN_LD=$(command -v ld64.mold); then
     export LYREN_LD
 else
     [ -n "${LYREN_LD-}" ] || unset LYREN_LD
@@ -101,10 +103,14 @@ if [ -z "${LYREN:-}" ] && [ -f .work/boot-path ]; then
     # A boot from before the command was called lyr recorded another name.
     [ "${lyr##*/}" = lyr ] || lyr=lyr
 fi
-if ! lyr=$(command -v "$lyr"); then
+# An absolute boot path needs validation only. Resolve names for the tools below.
+case $lyr in
+    /*) command -v "$lyr" >/dev/null ;;
+    *) lyr=$(command -v "$lyr") ;;
+esac || {
     echo 'Run ./x boot first or set LYREN to an existing lyr.' >&2
     exit 127
-fi
+}
 
 # The collector and terminal reader use the same native process imports.
 if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
