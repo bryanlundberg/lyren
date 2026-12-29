@@ -63,8 +63,22 @@ rejects repeated serials even if a probe wraps around the table.
 The [offline tests](spec.lyr) cover collisions, both orders of a retry,
 the largest possible serial and failures after a match.
 
-The [state machine](flow/steps.lyr) has [executable cases](steps_spec.lyr)
-and a [dependent model](flow/laws.lyr). The proof covers transitions in
+The [state machine](flow/steps.lyr) has an [executable matrix](flow/matrix.lyr)
+and a [dependent model](flow/laws.lyr). The [offline adapter](steps_spec.lyr)
+traps on the first difference across eight stages, four observations and
+three retry budgets. Check the matrix with the same module name that
+[the join script](../join.sh) gives it in the offline suite.
+
+```sh
+{
+  cat .x/nightly/flow/steps.lyr
+  printf '\nlet env.module := env.x.nightly.flow.steps\n\n'
+  cat .x/nightly/flow/matrix.lyr
+} > .work/nightly-matrix.lyr
+lyr check --dialect full .work/nightly-matrix.lyr
+```
+
+The proof covers transitions in
 the model. It does not model GitHub, process execution or network failure.
 [The native tests](spec.lyr) cover calendar boundaries, malformed refs,
 parallel allocation and reruns. The fixture substitutes the GitHub command
