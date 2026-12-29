@@ -228,7 +228,9 @@ itself satisfies this condition and `coinduction.fixed` gives the equation.
 For [two streams](../../../tests/dependent/library/streams.lyr), one step
 compares their current bits and advances the position. A proof of agreement
 at every position gives membership at zero. Conversely, unfolding from zero
-gives agreement at every position and hence equality of streams. A
+gives agreement at every position and hence equality of streams. Since
+streams form a set, their equality is a proposition. `characterize` uses
+propositional extensionality to identify it with membership at zero. A
 [candidate containing only zero](../../../tests/dependent/library/not_invariant.lyr)
 fails the successor condition.
 
