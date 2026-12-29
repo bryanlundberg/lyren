@@ -101,6 +101,13 @@ AWFY version commands use the same first-line boundary. The
 [shared harness selector](core/programs.lyr) visits the same columns for
 versions and timing, keeping Node in column 6 even without the ports.
 The version list ends with the original checkout and its optional ports.
+For each configured tool the [report](awfy/report.lyr) saves two
+[record handles](core/samples.lyr) during the version pass. One runs
+the availability check and the other starts the benchmark command.
+Every row repeats the check before appending its own harness arguments.
+A tool can disappear or return without moving the other columns.
+Run `"$lyr" exec --dialect full .x/bench/core/check_paths.lyr` to check
+the first and last pairs, missing handles and clipped storage.
 A specialization verifier row must end at its first delimiter, before the host buffer's
 extra NUL.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_answers.lyr`
