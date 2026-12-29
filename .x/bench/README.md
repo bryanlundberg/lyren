@@ -21,6 +21,13 @@ What changed for [containers in place](containers.md) and for programs with
 
 ## Timing the library and Are We Fast Yet
 
+The [heading writer](core/headings.lyr) supplies both timing tables, the
+native Markdown introduction and all three native and specialization CSV
+headers. The host copies each complete heading from byte 16 of its transfer
+window into one record. Run
+`"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_headings.lyr`
+to check tool order, units, newlines, exact fits and clipped output.
+
 Both reports use [the same clock conversion](core/timing.lyr) in full Lyren.
 The [imports](report_imports.lyr) come first after `--` in each build so
 the joined host and report can call the lowered modules. The host still
