@@ -17,6 +17,7 @@ say of them.
 | place_owner | A box that lives across the match goes after the last call, so its turns keep their frames. | `heap+3 heap+2 heap+1 heap+0 heap-0 heap-1 heap-2 heap-3`, then `value 12` |
 | place_partial | An empty record acquires y then x. They end newest first. | `heap+2 heap+1 heap-1 heap-2`, then `value 7` |
 | place_complete | Writing z publishes the same record. Its fields end in reverse declaration order. | `heap+2 heap+1 heap-2 heap-1`, then `value 7` |
+| place_exchanged | Writing `h.tag` leaves g newest. Replacing h with `mem.replace` or `mem.swap` makes h newest. | `heap-1 heap-2`, then `heap-2 heap-3 heap-1` and `heap-2 heap-4 heap-1`, then `value 123` in parts |
 | place_arms | Each arm fills the same two fields in its own order. | `heap+2 heap+1 heap-1 heap-2 heap+3 heap+4 heap-4 heap-3`, then `value 12` |
 | place_failed | The last write fails before publication. | `heap+2 heap+1 heap-1 heap-2`, then `value 9` |
 | place_cancel | Cancellation drops the unfinished replacement before the live fields and before the parent returns. | `heap+2 heap+1 heap+4 log ready log winner heap-4 heap-1 heap-2 log returned`, then `value 4` |
