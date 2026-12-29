@@ -1,0 +1,63 @@
+// attack: twin of task_matched_raced_middle_scope where both arms use the outer arena
+// source: own
+// expect: value 1
+let env.core.(
+  bool.(false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, arena, box, ref),
+  num.(u32),
+  task.(async, future, race, scope, spawn),
+)
+
+let give_turn : () -> () / async
+
+let r := arena 8
+
+let read : ref (box u32) -> u32 :=
+  | box n -> n
+
+let scratch : () -> u32 / alloc, fail oom :=
+  | () -> (
+    let b := box (u32 9);
+    read b
+  )
+
+let main :=
+  | () -> (
+    let b0 := with alloc r
+      box (u32 0);
+    let b1 := with alloc r
+      box (u32 1);
+    let b2 := with alloc r
+      box (u32 2);
+    let b3 := with alloc r
+      box (u32 3);
+    let kept := with alloc r
+      with scope
+        let t1 := spawn (
+          future (
+            let _ := give_turn ();
+            b0
+          )
+        )
+        let p := arena 4
+        with alloc p
+          with scope
+            let _ := spawn (future (scratch ()))
+            let a := spawn (future b2)
+            let b := spawn (future b1)
+            let t := match false with
+              | true  -> a
+              | false -> b
+            with alloc r
+              with scope
+                let t3 := spawn (
+                  future (
+                    let _ := give_turn ();
+                    b3
+                  )
+                )
+                (race (t1, t, t3)).await;
+    read kept
+  )

@@ -1,0 +1,49 @@
+// attack: racing tasks across three scopes drops a later child's local arena
+// source: own
+// expect: unsupported region
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, arena, box, ref),
+  num.(u32),
+  task.(async, future, race, scope, spawn),
+)
+
+let give_turn : () -> () / async
+
+let r := arena 8
+
+let read : ref (box u32) -> u32 :=
+  | box n -> n
+
+let make : () -> box u32 / alloc, fail oom :=
+  | () -> box (u32 7)
+
+let main :=
+  | () -> (
+    let b1 := with alloc r
+      box (u32 1);
+    let b3 := with alloc r
+      box (u32 3);
+    let f1 := future (
+      let _ := give_turn ();
+      b1
+    );
+    let f2 := future (make ());
+    let f3 := future (
+      let _ := give_turn ();
+      b3
+    );
+    let kept := with alloc r
+      with scope
+        let t1 := spawn f1
+        let p  := arena 4
+        with alloc p
+          with scope
+            let t2 := spawn f2
+            with alloc r
+              with scope
+                let t3 := spawn f3
+                (race (t1, t2, t3)).await;
+    read kept
+  )

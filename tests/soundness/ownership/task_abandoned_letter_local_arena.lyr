@@ -1,0 +1,46 @@
+// attack: awaiting a joined generic task from a middle local scope hides its arena
+// source: own
+// expect: unsupported region
+let env.core.(
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc, arena, box, ref),
+  num.(u32),
+  result.(err, ok),
+  task.(async, future, join, scope, spawn),
+)
+
+let r := arena 8
+
+let read : ref (box u32) -> u32 :=
+  | box n -> n
+
+let run : (() -> a / alloc) -> a / alloc, async :=
+  | g -> (
+    let f := future (g ());
+    let (_, kept, _) := with alloc r
+      with scope
+        let t1 := spawn (future (u32 1))
+        let p  := arena 4
+        with alloc p
+          with scope
+            let t2 := spawn f
+            with alloc r
+              with scope
+                let t3 := spawn (future (u32 3))
+                (join (t1, t2, t3)).await;
+    kept
+  )
+
+let main :=
+  | () -> (
+    let old := with alloc r
+      box (u32 1);
+    let kept := with alloc r
+      run (
+        | () -> match with attempt (box (u32 7)) with
+          | ok v  -> v
+          | err _ -> old
+      );
+    read kept
+  )

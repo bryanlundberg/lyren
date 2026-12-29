@@ -610,8 +610,8 @@ unsupported `region`, also in some correct programs:
   box, a vec or a function, or its result leads to a cell. A declared function
   captured nothing, and a clause value captured what it names. What a name or a future
   captured is not known.
-- The provider around a [scope of tasks](rules.md) serves the tasks, so what
-  one stores and what an `await` of one gives count as storage of that arena.
+- The provider around a [scope of tasks](rules.md) serves its tasks, so what
+  one stores, gives on `await` or raises counts as storage of that arena.
 - A call may fail while an arena serves it that the failure would end. If the
   type of the failure is known, it counts only if that type may hold storage,
   which a number, a text and a record or a sum of these cannot. The effects of

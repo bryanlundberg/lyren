@@ -1,0 +1,57 @@
+// attack: racing a matched middle-scope task drops the allocating arm's local arena
+// source: own
+// expect: unsupported region
+let env.core.(
+  bool.(false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, arena, box, ref),
+  num.(u32),
+  task.(async, future, race, scope, spawn),
+)
+
+let give_turn : () -> () / async
+
+let r := arena 8
+
+let read : ref (box u32) -> u32 :=
+  | box n -> n
+
+let make : () -> box u32 / alloc, fail oom :=
+  | () -> box (u32 7)
+
+let main :=
+  | () -> (
+    let b0 := with alloc r
+      box (u32 0);
+    let b1 := with alloc r
+      box (u32 1);
+    let b3 := with alloc r
+      box (u32 3);
+    let f0 := future (
+      let _ := give_turn ();
+      b0
+    );
+    let f1 := future b1;
+    let f2 := future (make ());
+    let f3 := future (
+      let _ := give_turn ();
+      b3
+    );
+    let kept := with alloc r
+      with scope
+        let t1 := spawn f0
+        let p  := arena 4
+        with alloc p
+          with scope
+            let a := spawn f1
+            let b := spawn f2
+            let t := match false with
+              | true  -> a
+              | false -> b
+            with alloc r
+              with scope
+                let t3 := spawn f3
+                (race (t1, t, t3)).await;
+    read kept
+  )

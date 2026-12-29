@@ -15,7 +15,7 @@
 // arena.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 
 // A scope of tasks in register 88, counted from one, stands above the floor.
 let open_scope := 65536
@@ -47,6 +47,20 @@ let tasks_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _  := check_awaited e (type_effects e scope) at;
     let _  := refuse_served_parts e (current_region e) (type_effects e scope)
       (prim type_unit) at;
+    let raised := get (e, scope + 3);
+    let served := match raised with
+      | 0 -> 0
+      | _ -> region_word e (current_region e);
+    let end    := ending_now e served;
+    let origin := match serves_until e (current_region e) end with
+      | true  -> type_second e (current_region e)
+      | false -> at;
+    let _ := match true with
+      | _ when end = 0 -> 0
+      | _ when leaves_arena e end origin -> match raised with
+        | 2 -> unclear_region e reason_failure_arena at
+        | _ -> note_risk e region_risk at
+      | _                                -> join_into e region_raised (loosened served);
     let _ := end_tasks e 0 (scope_holder scope);
     match true with
       | _ when elaborate_failed e      -> 0
@@ -360,10 +374,43 @@ let spawn_task : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let _ := match retains b e argument with
             | true  -> note_leaving b e head argument given
             | false -> 0;
-          let all := merge_words e (type_effects e scope) (type_effects e given);
-          let _   := store_word e (scope + 12) all;
-          let _   := add_effect_word e effect_async;
-          new_type e type_task (type_first e given) scope 0 at
+          let effects   := type_effects e given;
+          let around    := type_second e scope / scope_names * 16;
+          let all       := merge_words e (type_effects e scope) effects;
+          let _         := store_word e (scope + 12) all;
+          let _         := add_effect_word e effect_async;
+          let allocates := may_have e effects effect_alloc;
+          let served    := match allocates with
+            | true  -> region_word e around
+            | false -> 0;
+          let carries := match carried_by e effects false with
+            | carries_none    -> 0
+            | carries_any     -> 1
+            | carries_storage -> 2;
+          let noted := match allocates with
+            | true  -> carries
+            | false -> 0;
+          let _    := put (e, scope + 3, newer (get (e, scope + 3)) noted);
+          let made := new_type e type_task (type_first e given) scope 0 at;
+          let _    := match true with
+            | _ when made = 0   -> 0
+            | _ when served = 0 -> 0
+            | _ -> (
+              let saved_task := load_word e deferred_task;
+              let _          := store_word e deferred_task made;
+              let result     := placed b e 0 0 (type_first e given)
+                (gives_arena (loosened served)) at;
+              let _ := store_word e deferred_task saved_task;
+              store_word e (made + 4) result
+            );
+          let _ := match true with
+            | _ when made = 0           -> 0
+            | _ when around = 0         -> 0
+            | _ when opposite allocates -> 0
+            | _ when hides_unplaced e (type_first e given) ->
+              put (e, made + 3, unite (get (e, made + 3)) 2 1)
+            | _                                            -> 0;
+          made
         )
       | 14 -> unsupported e missing_expression (node_start b head)
       | 11 -> unsupported e missing_expression at
@@ -433,7 +480,12 @@ let bound_to : bytes -> u32 -> u32 -> u32 -> u32 :=
         let scope := match inner = outer with
           | true  -> inner
           | false -> new_type e type_task 0 inner outer at;
-        new_type e type_task (type_first e future) scope latent at
+        let made := new_type e type_task (type_first e future) scope latent at;
+        let _    := match true with
+          | _ when made = 0                -> 0
+          | _ when get (e, future + 3) = 0 -> 0
+          | _                              -> put (e, made + 3, get (e, future + 3));
+        made
       )
   )
 

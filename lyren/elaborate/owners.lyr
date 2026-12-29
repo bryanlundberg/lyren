@@ -39,28 +39,20 @@ let changed_apart : arena_change -> u32 -> u32 :=
     | joins_arena other -> match mask_has other arena_loose with
       | true  -> loosened (join_arenas word other)
       | false -> join_arenas word other
-    | gives_arena other -> match mask_has other arena_loose with
-      | true  -> loosened (join_arenas word other)
-      | false -> join_arenas word other
-    | doubts_arena  -> changed change word
-    | names_arena _ -> changed change word
-    | frees_arena _ -> changed change word
-    | outlasts_all  -> 0
+    | gives_arena other -> changed_apart (joins_arena other) word
+    | _                 -> changed change word
 
 let change_within : bytes -> u32 -> arena_change -> arena_change :=
-  | e t change -> match change with
-    | joins_arena other -> match true with
-      | _ when notes_arena (type_kind e t) -> joins_arena 0
-      | _ when holds_two e t               -> joins_arena (loosened other)
-      | _                                  -> change
-    | gives_arena other -> match true with
-      | _ when notes_arena (type_kind e t) -> joins_arena 0
-      | _ when holds_two e t               -> gives_arena (loosened other)
-      | _                                  -> change
-    | doubts_arena  -> change
-    | names_arena _ -> change
-    | frees_arena _ -> change
-    | outlasts_all  -> change
+  | e t change -> match true with
+    | _ when notes_arena (type_kind e t) -> match change with
+      | joins_arena _ -> joins_arena 0
+      | gives_arena _ -> joins_arena 0
+      | _             -> change
+    | _ when holds_two e t -> match change with
+      | joins_arena other -> joins_arena (loosened other)
+      | gives_arena other -> gives_arena (loosened other)
+      | _                 -> change
+    | _                    -> change
 
 // Whether two parts of a type may keep an arena, so that which one does is open.
 let holds_two : bytes -> u32 -> bool :=
@@ -109,13 +101,14 @@ let unplaced : bytes -> u32 -> arena_change -> u32 -> u32 :=
         | _ when other = 0 -> 0
         | _ when waits e t -> unclear_region e reason_hidden_arena at
         | _                -> 0
-      | gives_arena other -> match other with
-        | 0 -> 0
+      | gives_arena other -> match true with
+        | _ when other = 0 -> 0
+        | _ when 0 < load_word e deferred_task -> (
+          let task := load_word e deferred_task;
+          put (e, task + 3, unite (get (e, task + 3)) 4 1)
+        )
         | _ -> unclear_region e reason_hidden_arena at
-      | doubts_arena  -> 0
-      | names_arena _ -> 0
-      | frees_arena _ -> 0
-      | outlasts_all  -> 0;
+      | _                 -> 0;
     t
   )
 
@@ -644,15 +637,23 @@ let hides_arena : bytes -> u32 -> u32 -> bool :=
   | e left right -> (
     let place := match type_kind e left with
       | 14 -> 4
+      | 51 -> 4
       | _  -> 8;
     let wanted := resolve e (load_word e (left  + place));
     let found  := resolve e (load_word e (right + place));
-    let hidden := match true with
+    let _      := match type_kind e left with
+      | 51 -> (
+        let extra := match 0 < arena_of e found with
+          | true  -> 1
+          | false -> 0;
+        let marks := unite (get (e, right + 3)) extra 1;
+        put (e, left + 3, unite (get (e, left + 3)) marks 1)
+      )
+      | _  -> 0;
+    match true with
       | _ when load_word e region_seen = 0    -> false
       | _ when type_kind e wanted = type_meta -> false
       | _ when opposite (mask_has (arena_of e found) arena_new) -> false
-      | _ -> opposite (mask_has (arena_of e wanted) arena_new);
-    match hidden with
-      | true  -> opposite (0 < unclear_region e reason_hidden_arena nowhere)
-      | false -> false
+      | _ when mask_has (arena_of e wanted) arena_new           -> false
+      | _ -> opposite (0 < unclear_region e reason_hidden_arena nowhere)
   )
