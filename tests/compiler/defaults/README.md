@@ -194,64 +194,8 @@ expected answers.
 
 ## Pinned cases
 
-The `config` pins exercise the
-[expected record type](../../../lyren/.x/spec/07-defaults.md#expected-record-type)
-at a call or a binding. The typed and anonymous bindings have the same
-initializer. Only the typed binding supplies a target for construction.
-Returning the record makes both fields visible in each successful run.
-
-The `fill` pins check [initializer order and effects](../../../lyren/.x/spec/07-defaults.md#products).
-The height initializer logs once and uses the supplied width. The
-`bound` log marks the point after construction and before forwarding.
-An explicit height suppresses the initializer, including its effect
-on the enclosing function's signature.
-
-The `make` pins count record initializers through explicit constructor
-calls and a transparent alias. The field sums are identical for a
-shared binding and two calls, so compare the logs too. These pins do
-not exercise generic `default ()` resolution.
-
-The `import` and `reexport` pins use [closed modules](../../../lyren/elaborate/modules.md#scopes).
-Renaming a public type preserves its unit entry and gives no raw entry.
-The public re-export must still log once and return the original nominal
-type. A hidden declaration fails at the import, and a local import fails
-at the next module's use of the alias. These check access to the type
-itself. They leave the private unit dictionary scenario pending.
-
-The `stop` pins distinguish the two
-[construction phases](../../../lyren/.x/spec/07-defaults.md#products).
-Failure of the explicit middle argument leaves only its own log.
-When omitted, that field fails after the first initializer and the last
-one never runs. Passing 9 instead keeps the function within `/ log`,
-and both neighboring initializers run after the argument.
-
-The `release` pins keep the fourth field omitted in every call.
-An explicit failure leaves zero, one or two temporaries for `main`
-to release. A failing third initializer instead leaves two fields for
-`batch`. In both cases `end` accounts for the failure value. The
-trace identifies the frame and the number of drops. It cannot
-distinguish the order of two drops in the same frame.
-
-The `choose` pins cover `application_overload` in the
-[product scenarios](../../../lyren/.x/tests/defaults/products.jsonl).
-Two nominal inputs have the same labels. A fresh literal has no single
-[expected record type](../../../lyren/.x/spec/07-defaults.md#expected-record-type).
-Binding it without an annotation leaves it anonymous. Explicit
-construction chooses the initializer (3 or 7) and the clause (only the
-remote clause adds 10).
-
-The `custom` pins exercise `application_custom` from the same scenarios.
-An expected `server` cannot turn a literal into the wrapped record.
-Even an explicit `settings` value cannot pass through a unit-only
-constructor. The unit clause and a plain wrapper over the same payload
-return identical records with one drop each.
-
-The `scope` pins compare value labels and field declarations at
-[module scope](../../../lyren/.x/spec/07-defaults.md#values-at-module-scope).
-The value of `y` comes from the outer `x` at module scope, in a block and
-with an expected record type. A typed field makes the earlier `x` visible
-to the next initializer. Without an outer binding the value must fail at
-the reference to `x`.
+See the [pinned construction cases](pins.md) for the behavior of each
+program and its neighboring scenario.
 
 cases.jsonl takes no new rows, since new test data stays out of JSONL.
 A pinned program in [pins/](pins/) has no expect field. Its line in
@@ -261,67 +205,6 @@ evaluator's run, as a scenario row shows it.
 [Suite 70](../soundness/corpora.lyr) also compares the native log and
 result with the evaluator for programs in this directory. Check both
 suites when adding a pin.
-
-| Pin | Next to | Shows |
-| --- | --- | --- |
-| [concealed](pins/concealed.lyr) | effects | A signature without `log` cannot hide the log of a constructor clause that the body runs, an effect error at the signature. |
-| [admitted](pins/admitted.lyr) | effects | The same body under `/ log` is accepted, and the run logs `made` once. |
-| [widened](pins/widened.lyr) | effects | A signature may name `log` over a pure body, and nothing logs. |
-| [self_looped](pins/self_looped.lyr) | self | A function that comes before the type takes the default of an entry that calls it, a circular derivation: unsupported, never accepted. |
-| [diverged](pins/diverged.lyr) | self | An entry that runs a recursion whose check has ended still gives a default, which runs. |
-| [self_other](pins/self_other.lyr) | self | The same program with the alias of another type. |
-| [self_direct](pins/self_direct.lyr) | self | The entry takes its own default without an alias or a function between. |
-| [self_optional](pins/self_optional.lyr) | self | Only an `option` around the call fixes its target. |
-| [self_guard](pins/self_guard.lyr) | self | The guard of the entry takes it. |
-| [self_named](pins/self_named.lyr) | self | A function that the entry uses can name the type. |
-| [self_clause](pins/self_clause.lyr) | self | Another clause takes the default: unsupported, never rejected. |
-| [self_built](pins/self_built.lyr) | self | The entry constructs its own type: unsupported. |
-| [self_mutual](pins/self_mutual.lyr) | self | Two entries take each other's default: unsupported. |
-| [self_mention](pins/self_mention.lyr) | self | The entry only names a type whose own entry takes the default: unsupported, never rejected. |
-| [self_field](pins/self_field.lyr) | self | The default stands in an initializer that the entry leaves out: unsupported, never rejected. |
-| [config_literal](pins/config_literal.lyr) | order | The parameter fixes the fresh literal's type. |
-| [config_typed](pins/config_typed.lyr) | order | The binding fixes the target before the call. |
-| [config_anonymous](pins/config_anonymous.lyr) | order | A bound product stays anonymous. |
-| [config_defaults](pins/config_defaults.lyr) | order | Explicit construction fills both fields. |
-| [config_unit](pins/config_unit.lyr) | order | Bare unit cannot stand for a record. |
-| [fill_call](pins/fill_call.lyr) | depend | The supplied width runs before height. |
-| [fill_binding](pins/fill_binding.lyr) | depend | Height is filled once before forwarding. |
-| [fill_override](pins/fill_override.lyr) | override | Only the explicit width logs. |
-| [fill_effect](pins/fill_effect.lyr) | effects | Omitting height requires `log`. |
-| [fill_pure](pins/fill_pure.lyr) | override | Giving both fields keeps the call pure. |
-| [make_unused](pins/make_unused.lyr) | shared | Declaring a record runs no initializer. |
-| [make_shared](pins/make_shared.lyr) | shared | Two reads share one construction. |
-| [make_alias](pins/make_alias.lyr) | alias | Calling the alias twice logs twice. |
-| [make_direct](pins/make_direct.lyr) | alias | Two direct calls give the same trace. |
-| [alias_unit](pins/alias_unit.lyr) | alias | The alias runs the original unit entry. |
-| [wrap_unit](pins/wrap_unit.lyr) | alias | A new wrapper does not inherit that entry. |
-| [wrap_value](pins/wrap_value.lyr) | alias | Wrapping the inner value adds a second drop. |
-| [import_unit](pins/import_unit.lyr) | alias | The renamed type runs its unit entry. |
-| [import_raw](pins/import_raw.lyr) | bypass | Renaming gives no raw entry. |
-| [import_hidden](pins/import_hidden.lyr) | private | A private type cannot be renamed by a client. |
-| [reexport_unit](pins/reexport_unit.lyr) | alias | The public import keeps the original constructor. |
-| [reexport_hidden](pins/reexport_hidden.lyr) | private | A local rename is hidden from the client. |
-| [stop_given](pins/stop_given.lyr) | failure | The explicit argument fails before any defaults. |
-| [stop_fill](pins/stop_fill.lyr) | failure | The middle initializer fails after the first. |
-| [stop_bound](pins/stop_bound.lyr) | effects | The log-only signature excludes failure. |
-| [stop_skip](pins/stop_skip.lyr) | override | An override removes the failure effect. |
-| [release_none](pins/release_none.lyr) | failure | No temporary exists yet. |
-| [release_one](pins/release_one.lyr) | failure | One argument needs cleanup. |
-| [release_two](pins/release_two.lyr) | failure | Two arguments need cleanup. |
-| [release_fields](pins/release_fields.lyr) | failure | The record owns both fields at failure. |
-| [choose_literal](pins/choose_literal.lyr) | order | A label cannot pick a nominal overload. |
-| [choose_saved](pins/choose_saved.lyr) | order | An anonymous binding still has no target. |
-| [choose_local](pins/choose_local.lyr) | order | The local clause reads 3. |
-| [choose_remote](pins/choose_remote.lyr) | order | The remote clause adds 10 to 7. |
-| [custom_literal](pins/custom_literal.lyr) | bypass | A literal cannot skip a unit-only entry. |
-| [custom_value](pins/custom_value.lyr) | bypass | An explicit payload is also refused. |
-| [custom_unit](pins/custom_unit.lyr) | direct | The unit entry constructs the payload. |
-| [custom_plain](pins/custom_plain.lyr) | plain | A plain wrapper takes the same record. |
-| [scope_file](pins/scope_file.lyr) | depend | Module labels leave x at 9. |
-| [scope_local](pins/scope_local.lyr) | depend | Block labels also leave x at 9. |
-| [scope_target](pins/scope_target.lyr) | depend | The record target preserves lookup. |
-| [scope_field](pins/scope_field.lyr) | depend | A declared field makes y read 1. |
-| [scope_missing](pins/scope_missing.lyr) | depend | A label cannot define x. |
 
 ## Controls
 
