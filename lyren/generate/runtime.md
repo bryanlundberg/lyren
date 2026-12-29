@@ -136,6 +136,13 @@ runs as long as it likes, while at most 15 providers, declared and
 local, are open at once. A reserved slot is filled once or returned,
 and one left reserved at the end is a fault too.
 
+## Resuming tasks
+
+After [resumes.lyr](resumes.lyr) visits the [pause points](turns.md), `emit_runtime_points` reads
+the pause registers once for the reserved arms and the runtime functions they
+need. A program can use all six together, as in
+[mixed_scopes.lyr](../../tests/compiler/program/mixed_scopes.lyr).
+
 ## Room of texts
 
 [runtime_texts.lyr](runtime_texts.lyr) says where the bytes of a built text lie.
