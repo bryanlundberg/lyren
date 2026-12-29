@@ -36,23 +36,30 @@ let lower_time : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let whole := match in_component f with
-          | true  -> emit_rt_call_n e f file_time 0 0 1 at
-          | false -> (
-            let zero := emit_const32 e f 0 at;
-            let vl   := ir_vlist_push e f (emit_const32 e f 1 at) at;
-            let _    := ir_vlist_push e f (emit_const64 e f 0 0 at) at;
-            let _    := ir_vlist_push e f zero at;
-            let _    := emit_rt_call_n e f file_time vl 3 1 at;
-            emit_load64 e f zero at
-          );
+        let whole := figure_now e f false at;
         let (seconds, rest) := file_seconds e f whole at;
         coda_two_i32 e f (emit_unary e f op_wrap seconds at) rest at
       )
   )
 
+// A timer must have a valid reading to decide whether to poll again.
+let figure_now : bytes -> bytes -> bool -> u32 -> u32 :=
+  | e f timer at -> match in_component f with
+    | true  -> emit_rt_call_n e f file_time 0 0 1 at
+    | false -> (
+      let zero := emit_const32 e f 0 at;
+      let vl   := ir_vlist_push e f (emit_const32 e f 1 at) at;
+      let _    := ir_vlist_push e f (emit_const64 e f 0 0 at) at;
+      let _    := ir_vlist_push e f zero at;
+      let err  := emit_rt_call_n e f file_time vl 3 1 at;
+      let _    := match timer with
+        | true  -> emit_check e f (emit_binary e f op_eq err zero at) at
+        | false -> 0;
+      emit_load64 e f zero at
+    )
+
 // The standard library has already bounded the seconds and the remaining
-// nanoseconds. No other task can make progress during this wait.
+// nanoseconds. In a pair, record the delay before deciding which child runs.
 let lower_wait : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f arg next at -> (
     let seconds := lower_scalar b e f arg  at;
@@ -65,16 +72,23 @@ let lower_wait : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let nanos  := emit_unary   e f op_extend_u rest    at;
         let whole  := emit_binary e f op_mul long  second at;
         let span   := emit_binary e f op_add whole nanos  at;
-        let _      := match in_component f with
-          | false -> figure_poll e f span at
-          | true  -> (
-            let now  := emit_rt_call_n e f file_time 0 0 1 at;
-            let stop := emit_binary e f op_add now span at;
-            emit_rt_call_n e f host_wait (ir_vlist_push e f stop at) 1 0 at
-          );
+        let _      := match load_word f fr_timer_off with
+          | 0 -> figure_sleep e f span at
+          | _ -> emit_store64 e f (emit_const32 e f file_record at) span at;
         (0, 0)
       )
   )
+
+let figure_sleep : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f span at -> match in_component f with
+    | false -> figure_poll e f span at
+    | true  -> (
+      let now := figure_now e f true at;
+      figure_until e f (emit_binary e f op_add now span at) at
+    )
+
+let figure_until : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f stop at -> emit_rt_call_n e f host_wait (ir_vlist_push e f stop at) 1 0 at
 
 // Preview 1 takes a relative timeout. Borrow the empty output buffer for
 // a clock subscription (48 bytes) and its event. Zero the tag, precision

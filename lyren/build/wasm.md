@@ -172,6 +172,10 @@ won
 - With no other task to run, [`next_coda`](../coda/command.md#timers) waits in the host
   directly. A [single sleep](../../tests/next/commands/rest.lyr) takes 280 bytes for
   `wasip1`, 1,229 for `wasip2` and 1,145 for `wasip3`.
+- [paired.lyr](../../tests/next/commands/paired.lyr) joins two timers and races two
+  more. In the same profile order, it takes 1,023, 1,679 and 1,595 bytes through
+  `next_coda`. The generator took 11,037, 11,582 and 11,521 bytes. The example
+  with `spread` above still uses the generator.
 
 #### Connections
 

@@ -92,8 +92,19 @@ the monotonic clock and waits until the resulting deadline.
 
 [providers.lyr](providers.lyr) runs `(future work).await` directly. It can also run
 [`with scope (spawn (future work)).await`](../../tests/next/commands/rest.lyr) when
-the immediate wait is the whole scope. A stored task or a [group of
-timers](../../tests/next/commands/timers.lyr) still goes through the generator.
+the immediate wait is the whole scope.
+
+For an immediate `join` or `race` of [two timers](../../tests/next/commands/paired.lyr),
+[timers.lyr](timers.lyr) computes both deadlines before waiting. Each child starts
+with a single delay. It can then print literal text and return an integer or unit.
+The delay can come from a helper. Lowering follows the checked calls to `pass_time`,
+so the library still decides how to handle negative and very large durations.
+
+After each wake the command reads the clock again. If neither timer is ready it
+waits for the time left. If both are ready the first argument runs first. A `race`
+runs only the winner's remaining steps. A `join` runs both and returns their results
+in argument order. A stored task, a second suspension in a child or a
+[`spread` of timers](../../tests/next/commands/timers.lyr) uses the generator.
 
 ## Functions that can fail
 

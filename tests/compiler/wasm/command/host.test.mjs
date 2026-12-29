@@ -9,7 +9,7 @@ import { after, test } from 'node:test'
 const lyr = resolve(process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim())
 const dir = mkdtempSync('.work/test-command-')
 after(() => rmSync(dir, { recursive: true, force: true }))
-const names = ['given', 'moment', 'drawn']
+const names = ['given', 'moment', 'drawn', 'paired']
 mkdirSync(dir + '/app')
 writeFileSync(dir + '/.config.lyr', `let env.std.build.(full, member, profile, wasip1, workspace)
 
@@ -26,7 +26,8 @@ ${names.map(name => `  binary (name := "${name}", source := "${name}.lyr"),\n`).
 `)
 
 const built = Object.fromEntries(names.map(name => {
-  copyFileSync(`tests/compiler/wasm/command/${name}.lyr`, `${dir}/app/${name}.lyr`)
+  const from = name === 'paired' ? 'tests/next/commands' : 'tests/compiler/wasm/command'
+  copyFileSync(`${from}/${name}.lyr`, `${dir}/app/${name}.lyr`)
   const { status, stdout, stderr } = spawnSync(
     lyr, ['build', '//app:' + name, '--profile', 'one'], { cwd: dir, encoding: 'utf8' })
   assert.equal(status, 0, stdout + stderr)
@@ -168,6 +169,58 @@ test('the time comes from a clock that never goes back', () => {
   }
   // The program needs neither a heap nor the code of any other part.
   assert.ok(built.moment.size < 512, String(built.moment.size))
+})
+
+// A late wake puts both children in the same ready batch. The first
+// argument then wins even if its deadline was the later one.
+function timers(wake) {
+  let now = 2n ** 53n + 7n
+  const waits = []
+  const answer = run('paired', {
+    clock_time_get(view, clock, precision, place) {
+      assert.equal(clock, 1)
+      view.setBigUint64(place, now, true)
+      return 0
+    },
+    poll_oneoff(view, sub, event, count, written) {
+      assert.equal(count, 1)
+      assert.equal(view.getUint8(sub + 8), 0)
+      assert.equal(view.getUint32(sub + 16, true), 1)
+      const timeout = view.getBigUint64(sub + 24, true)
+      const absolute = view.getUint16(sub + 40, true) & 1
+      const delay = absolute ? timeout - now : timeout
+      assert.ok(delay > 0n && waits.length < 5)
+      now += wake(delay, waits.length)
+      waits.push(delay)
+      view.setUint16(event + 8, 0, true)
+      view.setUint32(written, 1, true)
+      return 0
+    },
+  })
+  assert.equal(answer.trapped, false)
+  assert.equal(answer.status, 0)
+  return { out: answer.out, waits }
+}
+
+test('a join waits only for the time left and a race drops the later timer', () => {
+  const { out, waits } = timers((delay, i) => i === 0 ? delay / 2n : delay)
+  assert.equal(out, 'first\nlater\nwon\n1 2 4\n')
+  assert.deepEqual(waits, [1_000_000n, 500_000n, 299_000_000n, 1_000_000n])
+})
+
+test('timers ready in one batch run in argument order', () => {
+  const { out, waits } = timers(() => 700_000_000_000n)
+  assert.equal(out, 'later\nfirst\nlost\n1 2 3\n')
+  assert.deepEqual(waits, [1_000_000n, 1_000_000n])
+})
+
+test('a failed clock read traps before a timer can poll', () => {
+  const answer = run('paired', {
+    clock_time_get() { return 5 },
+    poll_oneoff() { assert.fail('polled with no clock') },
+  })
+  assert.equal(answer.trapped, true)
+  assert.equal(answer.out, '')
 })
 
 test('random bytes go behind those of the program, or the host says why not', () => {
