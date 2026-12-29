@@ -201,24 +201,6 @@ let emit_scope_runtime : bytes -> u32 :=
     let _ := match pause_register g task_race_register with
       | 0 -> 0
       | _ -> emit_task_race g;
-    emit_task_await_runtime g
-  )
-
-// A race polls its first task in place. A worker may still need
-// turns to deliver the report. Never append a second queue link.
-let emit_task_race : bytes -> u32 :=
-  | g -> (
-    let _ := emit_text g "let task_race :=\n";
-    let _ := emit_text g "  | (m : bytes) (task : u32) : (u32, u32, u32) -> match ";
-    let _ := emit_text g "block_word m task 1 with\n";
-    let _ := emit_text g "    | 2 -> task_pair m task\n";
-    let _ := emit_text g "    | _ -> match task_poll m (block_word m task 4) ";
-    let _ := emit_text g "task 1 with\n      | 1 -> (1, 0, 0)\n";
-    emit_text g "      | _ -> task_pair m task\n\n"
-  )
-
-let emit_task_await_runtime : bytes -> u32 :=
-  | g -> (
     let _ := emit_text g "let task_cancel :=\n";
     let _ := emit_text g "  | (m : bytes) (task : u32) : u32 -> match ";
     let _ := emit_text g "block_word m task 1 with\n";
@@ -227,17 +209,46 @@ let emit_task_await_runtime : bytes -> u32 :=
     let _ := emit_text g "      let _ := block_put m task 1 2;\n";
     let _ := emit_text g "      let (_, _, _) := task_run m (block_word m task 4) ";
     let _ := emit_text g "task 1;\n      0\n    )\n\n";
-    let _ := emit_text g "let task_await :=\n";
-    let _ := emit_text g "  | (m : bytes) (task : u32) : (u32, u32, u32) -> (\n";
-    let _ := emit_text g "    let scope := block_word m task 4;\n";
-    let _ := emit_text g "    let head  := block_word m scope 0;\n";
-    let _ := emit_text g "    let ends  := match block_word m task 1 with\n";
-    let _ := emit_text g "      | 2 -> match head with\n        | 0 -> 1\n";
-    let _ := emit_text g "        | _ -> block_word m head 1 % 2\n";
-    let _ := emit_text g "      | _ -> 0;\n";
-    let _ := emit_text g "    match ends with\n";
-    let _ := emit_text g "      | 0 -> match task_turn m scope with\n";
-    let _ := emit_text g "        | 1 -> (1, 0, 0)\n        | _ -> task_await m task\n";
+    emit_task_await_runtime g
+  )
+
+// An already completed handle gives its result without a queue turn.
+let emit_ready_task : bytes -> bytes -> u32 :=
+  | g name -> (
+    let _ := emit_text g "let ";
+    let _ := emit_text g name;
+    let _ := emit_text g " :=\n  | (m : bytes) (task : u32) : (u32, u32, u32) -> ";
+    let _ := emit_text g "match block_word m task 1 with\n";
+    emit_text g "    | 2 -> task_pair m task\n"
+  )
+
+// A race polls its first task in place. A worker may still need
+// turns to deliver the report. Never append a second queue link.
+let emit_task_race : bytes -> u32 :=
+  | g -> (
+    let _ := emit_ready_task g "task_race";
+    let _ := emit_text       g "    | _ -> match task_poll m (block_word m task 4) ";
+    let _ := emit_text       g "task 1 with\n      | 1 -> (1, 0, 0)\n";
+    emit_text g "      | _ -> task_pair m task\n\n"
+  )
+
+let emit_task_await_runtime : bytes -> u32 :=
+  | g -> (
+    // A ready handle takes no turn. Once a wait starts, task_wait
+    // must still start fresh siblings before returning the result.
+    let _ := emit_ready_task g "task_await";
+    let _ := emit_text       g "    | _ -> task_wait m task\n\n";
+    let _ := emit_text       g "let task_wait :=\n";
+    let _ := emit_text       g "  | (m : bytes) (task : u32) : (u32, u32, u32) -> (\n";
+    let _ := emit_text       g "    let scope := block_word m task 4;\n";
+    let _ := emit_text       g "    let head  := block_word m scope 0;\n";
+    let _ := emit_text       g "    let ends  := match block_word m task 1 with\n";
+    let _ := emit_text       g "      | 2 -> match head with\n        | 0 -> 1\n";
+    let _ := emit_text       g "        | _ -> block_word m head 1 % 2\n";
+    let _ := emit_text       g "      | _ -> 0;\n";
+    let _ := emit_text       g "    match ends with\n";
+    let _ := emit_text       g "      | 0 -> match task_turn m scope with\n";
+    let _ := emit_text g "        | 1 -> (1, 0, 0)\n        | _ -> task_wait m task\n";
     let _ := emit_text g "      | _ -> task_pair m task\n  )\n\n";
     let _ := emit_text g "let tasks_finish :=\n";
     let _ := emit_text g "  | (m : bytes) (scope : u32) : (u32, u32, u32) -> match ";
@@ -437,11 +448,7 @@ let wait_for_task :
         let _ := set_pause_register g task_race_register 1;
         emit_text g "task_race m "
       )
-      | 0 when nested_queue g -> (
-        let _ := emit_text     g "queue_wait m (block_word m ";
-        let _ := emit_variable g task;
-        emit_text g " 4) "
-      )
+      | 0 when nested_queue g -> emit_text g "queue_await m "
       | 0 -> emit_text g "task_await m "
       | _ -> emit_text g "task_pair m ";
     let _ := emit_variable g task;

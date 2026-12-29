@@ -57,8 +57,9 @@ let tasks_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> (
         let _ := mark_node v scope;
         let _ := match load_word v run_turns with
-          | 0 -> 0
-          | _ -> hand_open v open body;
+          | 0 when 0 < around -> hand_open v in_open body
+          | 0                 -> 0
+          | _                 -> hand_open v open body;
         poll_scope b v scope body 0 at
       )
   )
@@ -68,13 +69,14 @@ let tasks_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // cases, but restore the enclosing queue before returning to the caller.
 let poll_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v scope body held at -> (
-    let turns := load_word v run_turns;
-    let _     := store_word v run_open_tasks scope;
-    let _     := match turns with
-      | 0               -> 0
-      | 2               -> 0
-      | 4               -> 0
-      | _ when body = 0 -> store_word v run_turns turns_nested
+    let parent := value_third v scope;
+    let turns  := load_word v run_turns;
+    let _      := store_word v run_open_tasks scope;
+    let _      := match turns with
+      | 0 when parent = 0 -> 0
+      | 2                 -> 0
+      | 4                 -> 0
+      | _ when body = 0   -> store_word v run_turns turns_nested
       | _ when body = open_node v body -> store_word v run_turns turns_nested
       | _                              -> store_word v run_turns turns_kept;
     let value := match true with
@@ -87,13 +89,25 @@ let poll_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when load_word v run_turns = turns_nested ->
         wait_for_tasks b v scope until_round at
       | _ -> wait_for_tasks b v scope until_empty at;
-    let _ := store_word v run_turns turns;
-    let _ := store_word v run_open_tasks (value_third v scope);
+    let _       := store_word v run_turns turns;
+    let _       := store_word v run_open_tasks parent;
+    let pending := match paused v value with
+      | true  -> true
+      | false -> 0 < value_first v scope;
+    // A task already yields to its scheduler. A call from a scope body
+    // owes the immediate parent a round before yielding any farther.
+    let _ := match true with
+      | _ when run_halted v         -> 0
+      | _ when opposite pending     -> 0
+      | _ when parent = 0           -> 0
+      | _ when turns = turns_body   -> wait_for_tasks b v parent until_round at
+      | _ when turns = turns_nested -> wait_for_tasks b v parent until_round at
+      | _                           -> 0;
     match true with
-      | _ when run_halted v            -> drop_tasks b v scope value at
-      | _ when paused v value          -> pause_step v step_tasks scope value at
-      | _ when 0 < value_first v scope -> pause_step v step_tasks scope value at
-      | _                              -> value
+      | _ when run_halted v       -> drop_tasks b v scope value at
+      | _ when opposite pending   -> value
+      | _ when turns = turns_body -> poll_scope b v scope 0 value at
+      | _                         -> pause_step v step_tasks scope value at
   )
 
 let drop_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=

@@ -242,7 +242,8 @@ A task that calls [`give_turn`](../elaborate/host.md) pauses. It waits behind th
 that wait already and goes on where it was, so two tasks can alternate, as
 [RUN.UNIT.169](../.x/tests/evaluation/units/turns.lyr) shows:
 
-- An await in the body of the scope runs the waiting tasks in turn until the awaited
+- Awaiting an already completed task takes its result immediately.
+  Otherwise the body runs the waiting tasks in turn until the awaited
   one is done. Tasks that come next and have not begun still begin, and the first one
   that paused ends the run of the queue.
 - When the body itself calls `give_turn`, each task that waits then has one turn. The end
@@ -256,6 +257,12 @@ round yields to the enclosing queue. A suspended body keeps its bindings.
 After the body finishes, the scope holds its result until its remaining
 tasks finish. An outer failure cancels both kinds of wait. See
 [RUN.UNIT.462–472](../.x/tests/evaluation/units/task_turns.lyr).
+
+When a scope body calls a function that opens another scope, each pending
+round also gives the caller's queue a turn. The nearest queue goes first.
+The outermost body resumes the call itself. A body inside a task passes
+a pause to its own scheduler. See the [ordering and cancellation
+checks](../.x/tests/evaluation/units/scope_calls.lyr).
 
 A native program has the same order, see [turns](../generate/turns.md). The
 evaluator walks the tree, so a pause has to leave the native frames of the walk and

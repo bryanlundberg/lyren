@@ -1,0 +1,376 @@
+// RUN.UNIT - Chapter 29. Calls between scope bodies and ready handles.
+
+// A suspended child gives a task in the caller a turn.
+let scope_call := (
+  id := "RUN.UNIT.617",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let peer := spawn (future (log "peer"))
+        let n    := inner ()
+        peer.await
+        n
+
+    let inner :=
+      | () -> with scope
+        let child := spawn (
+          future (
+            give_turn ();
+            log "child";
+            u32 1
+          )
+        )
+        child.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("peer", "child"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A helper called inside a task's scope sees the intervening queue.
+let between_queues := (
+  id := "RUN.UNIT.618",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (work ()))
+        t.await
+
+    let work :=
+      | () -> with scope
+        let a := spawn (future (log "outer"))
+        inner ()
+        a.await
+
+    let inner :=
+      | () -> with scope
+        let c := spawn (
+          future (
+            give_turn ();
+            log "inner"
+          )
+        )
+        c.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("outer", "inner"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Taking a ready result leaves a new sibling waiting.
+let ready_handle := (
+  id := "RUN.UNIT.619",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let a := spawn (future (u32 1))
+        give_turn ()
+        let b := spawn (future (log "b"))
+        let n := a.await
+        log "body"
+        n
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("body", "b"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Taking a ready result works inside a spawned task too.
+let nested_ready := (
+  id := "RUN.UNIT.620",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let task := spawn (future (work ()))
+        task.await
+
+    let work :=
+      | () -> with scope
+        let a := spawn (future (u32 1))
+        give_turn ()
+        let b := spawn (future (log "b"))
+        let n := a.await
+        log "body"
+        n
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("body", "b"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Waiting for a fresh result still starts fresh siblings.
+let fresh_handle := (
+  id := "RUN.UNIT.621",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let a := spawn (future (u32 1))
+        let b := spawn (future (log "b"))
+        let n := a.await
+        log "body"
+        n
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("b", "body"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A child that finishes immediately owes no turn.
+let immediate_child := (
+  id := "RUN.UNIT.622",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let peer := spawn (future (log "peer"))
+        let n    := inner ()
+        peer.await
+        n
+
+    let inner :=
+      | () -> with scope
+        let child := spawn (
+          future (
+            log "child";
+            u32 1
+          )
+        )
+        child.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("child", "peer"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Two waits reach the caller through an ordinary helper.
+let two_rounds := (
+  id := "RUN.UNIT.623",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let peer := spawn (
+          future (
+            log "first";
+            give_turn ();
+            log "second"
+          )
+        )
+        let n := helper ()
+        peer.await
+        n
+
+    let helper :=
+      | () -> inner ()
+
+    let inner :=
+      | () -> with scope
+        let child := spawn (
+          future (
+            give_turn ();
+            log "middle";
+            give_turn ();
+            log "child";
+            u32 1
+          )
+        )
+        child.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("first", "middle", "second", "child"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Scope exit keeps the body result until the child finishes.
+let pending_exit := (
+  id := "RUN.UNIT.624",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let peer := spawn (future (log "peer"))
+        let n    := inner ()
+        peer.await
+        n
+
+    let inner :=
+      | () -> with scope
+        let child := spawn (
+          future (
+            give_turn ();
+            log "child";
+            u32 1
+          )
+        )
+        u32 9
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("peer", "child"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The inner body itself can give a turn.
+let body_turn := (
+  id := "RUN.UNIT.625",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let peer := spawn (future (log "peer"))
+        let n    := inner ()
+        peer.await
+        n
+
+    let inner :=
+      | () -> with scope
+        let child := spawn (
+          future (
+            give_turn ();
+            log "child";
+            u32 1
+          )
+        )
+        give_turn ()
+        child.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("peer", "child"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Poll the nearest queue before yielding to the outermost one.
+let parent_chain := (
+  id := "RUN.UNIT.626",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let t     := spawn (future (work ()))
+        let other := spawn (future (log "peer"))
+        t.await
+
+    let work :=
+      | () -> with scope
+        let a := spawn (future (log "outer"))
+        inner ()
+        a.await
+
+    let inner :=
+      | () -> with scope
+        let c := spawn (
+          future (
+            give_turn ();
+            log "inner"
+          )
+        )
+        c.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("outer", "peer", "inner"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failing parent cancels the suspended call and its live owner.
+let cancel_call := (
+  id := "RUN.UNIT.627",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let fail_at : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let inner :=
+      | () -> with scope
+        let x := arc.new (token 1)
+        let a := spawn (
+          future (
+            log "start";
+            give_turn ();
+            log "never";
+            x;
+            u32 1
+          )
+        )
+        a.await
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let b := spawn (
+            future (
+              log "fail";
+              fail_at 7
+            )
+          )
+          inner () + b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "fail", "closed 1"),
+    drops := ("drop", "inner"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)

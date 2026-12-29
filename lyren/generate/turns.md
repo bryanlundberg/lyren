@@ -77,13 +77,18 @@ If a task fails, each frame that is left goes on with a failure that no `attempt
 catches, in spawn order. So it drops what it holds as after any other
 failure.
 
-[queues.lyr](queues.lyr) marks functions reachable from a spawn or a local
-child of `join` or `race`. A scope in such a function can suspend its own
+[queues.lyr](queues.lyr) marks functions called inside a scope body and
+those reachable from a spawn or a local child of `join` or `race`.
+A scope in such a function can suspend its own
 queue. Its wait stops at the old tail so a task that just paused cannot take
 another turn ahead of an outer peer. The frame holds the scope and a suspended body,
 an awaited task or a request to finish the queue. The caller keeps the scope on
 its unwind stack until the wait ends. See the
 [nested scopes](../.x/tests/evaluation/units/task_turns.lyr).
+
+Both kinds of queue take a ready result without polling a new sibling.
+Once an actual wait starts, fresh siblings still get their first turn.
+See the [scope calls](../.x/tests/evaluation/units/scope_calls.lyr).
 
 ## Selected handles
 
