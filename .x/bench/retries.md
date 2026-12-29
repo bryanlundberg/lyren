@@ -133,7 +133,8 @@ for n in 0 1 8 21 32; do
   } > "$u/turn$n.lyr"
 done
 
-for name in 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41 turn{0,1,8,21,32}; do
+cp tests/compiler/placement/values/turn_peer.lyr "$u/turn_peer.lyr"
+for name in 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41 turn{0,1,8,21,32,_peer}; do
   (printf I; cat "$u/$name.lyr") | "$t/lsp_parse" > "$u/image"
   (printf C; cat "$u/image") | "$t/lsp_check" > "$u/check"
   (printf Z; cat "$u/check" "$u/image") | "$t/lsp_settle" | grep -qx accepted
@@ -165,6 +166,7 @@ for name in 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41 turn{0,1,8,21,32}; do
         echo "$name $mode bytes=$(wc -c < "$u/plain") peak_words=$peak"
         case "$name" in
           turn0) test "$peak" = 0 ;;
+          turn_peer) test "$peak" = 2 && test "$visits" = 15 || exit 1 ;;
           *) test "$peak" = 1 && test "$visits" = 7 || exit 1 ;;
         esac ;;
     esac
@@ -191,7 +193,7 @@ test "$(grep -c '^retry visit=' "$u/16x4.plain")" = 827
 
 ## Pauses
 
-The `turn` inputs keep one argument across repeated calls to `give_turn`.
+The numbered `turn` inputs keep one argument across repeated calls to `give_turn`.
 Count the largest payload in a generated `frame_new`, excluding its header
 and child. Bytes count the generator output before adding the runtime.
 Each input takes one pass. The two modes emit the same text.
@@ -211,6 +213,11 @@ variables, cancellation flag and encoded status to one continuation.
 A missing binding, an open match or attempt, or a loop part keeps its
 own replay. [turn_shared](../../tests/compiler/placement/values/turn_shared.lyr)
 checks immediate success, cancellation and repeated suspension with a live array.
+
+In [turn_peer](../../tests/compiler/placement/values/turn_peer.lyr) a peer
+logs between two calls that each pause twice. The caller keeps one word
+across both calls, then two across its own pause. The peer keeps none.
+Both modes take 15 visits and write 15,665 bytes.
 
 At 050ceb5af4 the first pause saved one word and each later pause saved
 two more. With 21 calls the largest frame saved 41 words and the output

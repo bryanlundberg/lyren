@@ -38,6 +38,7 @@ and the evaluator say of them.
 | turn_chain | A caller keeps one input across 32 unit calls, each of which pauses twice. | 32 times `log done`, then `value 6` |
 | turn_scopes | A scope in the body of another one, both of which pause. | `log in`, `log b1`, `log b2`, `log six`, `log end`, then `value 10` |
 | turn_owners | A failure that ends two tasks at a pause within two attempts, and a run whose attempts catch failures after a pause. | `value (9, 11)`, and no live array |
+| turn_peer | A peer runs between two pausing calls. Their caller keeps a new binding across one more pause. | `log first`, `log peer`, `log second`, then `value (7, 9)` |
 | turn_provider | Each task keeps the provider that it installed over a pause. | `low+1 heap+5 log a low-1 heap+6 heap-6 heap-5`, then `value 3` |
 | turn_refused | A request that fails after a pause ends the other task at its own. | `low+1 heap+5 log a low!7 low-1 heap-5`, then `fail oom` |
 | turn_operand | A pause while an operand waits. | `log a`, `log b`, `log c`, then `value (5, 2)` |
@@ -74,7 +75,7 @@ task_outlives, task_wrapped and task_component at the same offsets and leaves
 task_alone unsupported.
 
 It accepts every turn program. It gives the same values and logs for turn_arms,
-turn_operand, turn_words, turn_chain, turn_shared, turn_scopes, turn_table,
+turn_operand, turn_words, turn_chain, turn_shared, turn_peer, turn_scopes, turn_table,
 turn_times, turn_race, turn_join, turn_joins_failed, turn_join_nested,
 turn_race_tasks, turn_nested and turn_loop. A provider around a pause is
 unsupported there, and so is turn_arena.
