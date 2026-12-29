@@ -116,11 +116,13 @@ Expect `worker.accepted` then `action.built` on the first run. The second
 has `action.exact` and no worker event. The option applies to `build`, `test`,
 `task` and `ci`. Add [`--lease-ms N`](leases.md) immediately after the worker
 path to reject replies at or after the client's monotonic deadline.
+Follow it with [`--lease-store DIR`](leases.md#recover-a-local-decision)
+to serialize identical requests and recover committed results on one host.
 Only a binary or suite that still needs C0 after the enabled
 reuse checks can start a worker. Linking, specialization, suite expansion,
 diagnostics, publication and execution of tests stay with the client.
 
-The client invokes `FILE --b0-stdio` once per request. Both sides use the
+The client invokes `FILE --b0-stdio` once per dispatched attempt. Both sides use the
 same packed C0 compiler. The worker needs no checkout. It inherits the
 current directory and process permissions, with an empty environment.
 The protocol discloses the complete prepared S0 unit. There is no sandbox,
@@ -440,9 +442,11 @@ when none is reported. Avoid summing nested events as network transfers.
 | `step.start`, `step.passed`, `step.failed` | A task or CI step began or ended. A serial abort may have only a start. |
 | `lane.passed`, `lane.failed` | A supervisor observed a build or test lane exit. |
 | `action.exact`, `action.consumer` | The S0 product matched locally by full inputs or after comparing the reachable program. |
-| `action.built`, `action.restored` | The driver compiled the product locally or through a worker, or installed a checkpoint or shared image. |
+| `action.built`, `action.restored` | The driver used the local or worker build path (including replay), or installed a checkpoint or shared image. |
 | `worker.accepted`, `worker.fallback` | The driver accepted a B0 reply or chose local C0. The duration ends before any retry or installation. |
 | `worker.expired` | A verified reply missed its lease or the coordinator clock regressed. Local fallback follows. |
+| `lease.revoked`, `lease.claimed` | A new owner revoked an unfinished attempt or recorded a new claim before dispatch. |
+| `lease.committed`, `lease.replayed` | The coordinator published an image or reused a verified winner without dispatch. Durations include lock wait. |
 | `cache.hit`, `cache.miss` | A shared B0 lookup returned a checked image or no usable image. A batch can serve several lookups. |
 | `checkpoint.saved`, `checkpoint.sealed` | One object was written or the manifest was published. |
 | `checkpoint.opened`, `checkpoint.invalid` | The reader accepted the inventory or ignored it. Inventory events count row bytes. |
@@ -598,9 +602,9 @@ nor a speedup.
 2. The [local B0 checkpoint](#save-and-resume-b0) works across workspaces.
    Test interrupted publication and compare with clean successes and failures.
 3. The [trusted process](#delegate-a-b0-compilation) handles a single request.
-   Replay the [lease machine](leases.md) against a coordinator before adding
-   an isolated network worker. Expire leases, duplicate results, lose acknowledgments,
-   restart the coordinator and change policy during upload. Require at most
+   The [local coordinator](leases.md#recover-a-local-decision) exercises
+   expiry, lost acknowledgments and restart. Before adding a network worker,
+   test duplicate remote replies and policy changes during upload. Require at most
    one commit per node and no installation after revocation. Deny unapproved
    reads, writes and platform mismatches. Keep remote execution opt-in.
 4. Add parallel workers, then complete Coda checkpoints, then eligible suite

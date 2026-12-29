@@ -9,17 +9,14 @@ let worker_version := "lyren-b0-worker-v1\n"
 
 let worker_command : u32 -> u32 -> u32 :=
   | path next -> (
-    let _   := ensure (0 < path) "Expected an absolute worker path.";
-    let _   := ensure (record_byte path 0 = 47) "Expected an absolute worker path.";
-    let b   := scratch 0;
+    let _   := ensure (starts path "/") "Expected an absolute worker path.";
     let cmd := match matches next "--lease-ms" with
       | false -> next
       | true  -> (
         let ms := read_count (option 4) 0 0;
         let _  := ensure (0 < ms) "Expected --lease-ms N from 1 to 999999999.";
-        let _  := store_word b lease_cell ms;
-        let _  := store_word b command_cell (load_word b command_cell + 2);
-        option 3
+        let _  := worker_setting lease_cell ms;
+        lease_store_option (option 3)
       );
     let _ := match cmd with
       | _ when build_request cmd                 -> 0
@@ -27,9 +24,26 @@ let worker_command : u32 -> u32 -> u32 :=
       | _ when matches cmd "--save-checkpoint"   -> 0
       | _ when matches cmd "--resume-checkpoint" -> 0
       | _ -> fail "Expected a build command after --b0-worker FILE.";
-    let _ := store_word b worker_cell path;
-    let _ := store_word b command_cell (load_word b command_cell + 2);
+    let _ := worker_setting worker_cell path;
     cli_main 0
+  )
+
+let lease_store_option : u32 -> u32 :=
+  | next -> match matches next "--lease-store" with
+    | false -> next
+    | true  -> (
+      let dir := option 4;
+      let _   := ensure (starts dir "/") "Expected an absolute lease store.";
+      let _   := ensure (standing_kind dir = 4) "Expected an existing lease store.";
+      let _   := worker_setting store_cell dir;
+      option 3
+    )
+
+let worker_setting : u32 -> u32 -> u32 :=
+  | cell value -> (
+    let b := scratch 0;
+    let _ := store_word b cell value;
+    store_word b command_cell (load_word b command_cell + 2)
   )
 
 // Dispatch only an unresolved B0 compilation. A failed worker never
@@ -39,50 +53,68 @@ let worker_unit : u32 -> u32 -> u32 :=
     | 0    -> c0_unit target unit
     | path -> (
       let start := trace_time 0;
-      match leased_unit path unit start (load_word (scratch 0) lease_cell) with
+      match dispatch_unit path unit start with
         | 0     -> (
           let _ := trace_event "worker.fallback" start 0;
           c0_unit target unit
         )
-        | image -> (
-          let _ := trace_event "worker.accepted" start (length image);
-          image
-        )
+        | image -> image
     )
 
-// The private child and its descriptors identify this one attempt. Only
-// the coordinator samples time. Admission follows verification, even when
-// no timer event ran during compilation. A local retry has its own authority.
-let leased_unit : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | path unit start ms -> match ms with
-    | 0 -> dispatch_unit path unit
-    | _ -> (
-      let issued := host_monotonic 0;
-      match dispatch_unit path unit with
-        | 0 -> 0
-        | image when lease_live issued (host_monotonic 0) ms -> image
-        | _ -> (
-          let _ := trace_event "worker.expired" start 0;
-          0
-        )
-    )
-
-let dispatch_unit : u32 -> u32 -> u32 :=
-  | path unit -> match length unit - 1 < image_limit with
+let dispatch_unit : u32 -> u32 -> u32 -> u32 :=
+  | path unit start -> match length unit - 1 < image_limit with
     | false -> 0
     | true  -> (
       let request := cat (literal worker_version) (tool "c0_wide") unit;
-      let key     := shared_digest request;
-      match key with
-        | 0 -> 0
-        | _ -> (
-          let reply := worker_reply path request;
-          let image := verified_image key reply;
-          match framed_b0 image with
-            | true  -> image
-            | false -> 0
-        )
+      match shared_digest request with
+        | 0   -> 0
+        | key -> match load_word (scratch 0) store_cell with
+          | 0   -> leased_unit path request key start (0, 0)
+          | dir -> coordinate dir path request key start
     )
+
+// The private child and its descriptors identify this one attempt. Only
+// the coordinator samples time. Check after verification and staging,
+// still holding the lock. A local retry never commits a worker result.
+let leased_unit : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | path request key start (state, n) -> (
+    let ms     := load_word (scratch 0) lease_cell;
+    let issued := match ms with
+      | 0 -> (0, 0)
+      | _ -> host_monotonic 0;
+    let image := verified_image key (worker_reply path request);
+    match framed_b0 image with
+      | false -> 0
+      | true  -> (
+        let temp := match state with
+          | 0 -> 0
+          | _ -> stage_lease state key n image;
+        match ms with
+          | 0 -> accepted_worker image start
+          | _ when lease_live issued (host_monotonic 0) ms -> (
+            let _ := match temp with
+              | 0 -> 0
+              | _ -> (
+                let _ := publish_lease state temp;
+                trace_event "lease.committed" start (length image)
+              );
+            accepted_worker image start
+          )
+          | _ -> (
+            let _ := match temp with
+              | 0 -> 0
+              | _ -> io_result (remove_file temp);
+            let _ := trace_event "worker.expired" start 0;
+            0
+          )
+      )
+  )
+
+let accepted_worker : u32 -> u32 -> u32 :=
+  | image start -> (
+    let _ := trace_event "worker.accepted" start (length image);
+    image
+  )
 
 // Private descriptors tie the reply to one child. Require success before
 // reading even a complete response. No shell or inherited environment.

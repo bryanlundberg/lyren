@@ -1,0 +1,95 @@
+// One private local store per run and generation. A key names the entire
+// prepared B0 request. The directory lock survives replacement of state.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc)
+
+// Each caller gets a fresh file description. No child keeps this lock
+// across exec. On takeover the old attempt can no longer write or reply
+// to the new owner. Never recover a clock reading from another process.
+let coordinate : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | root path request key start -> (
+    let dir   := join root key;
+    let _     := host_make_folder (448, buffer dir);
+    let lock  := io_result (host_open (133120, 0, buffer dir));
+    let _     := io_result (host_lock (lock, 2));
+    let image := under_lease dir path request key start;
+    let _     := io_result (host_close lock);
+    image
+  )
+
+let under_lease : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | dir path request key start -> (
+    let state  := append dir (literal "/state");
+    let marker := append dir (literal "/issued");
+    let (last, result) := lease_record state marker (lease_prefix key);
+    match result with
+      | 0     -> (
+        let _ := ensure (last < 4294967295) "Lease attempt limit reached.";
+        let n := last + 1;
+        let _ := publish_lease state (stage_lease state key n 0);
+        let _ := match path_status marker with
+          | absent_path  -> checkpoint_file marker (literal "1")
+          | present_path -> 0
+          | blocked_path -> fail "Invalid lease marker.";
+        let _ := match last with
+          | 0 -> 0
+          | _ -> trace_event "lease.revoked" start 0;
+        let _ := trace_event "lease.claimed" start 0;
+        leased_unit path request key start (state, n)
+      )
+      | image -> (
+        let _ := trace_event "lease.replayed" start (length image);
+        image
+      )
+  )
+
+// Missing state after issuance is a storage failure. Never reset the
+// attempt number or replace a damaged winner with an unchecked retry.
+let lease_record : u32 -> u32 -> u32 -> (u32, u32) :=
+  | state marker prefix -> match path_status state with
+    | absent_path -> (
+      let _ := match path_status marker with
+        | absent_path -> 0
+        | _           -> fail "Missing lease state.";
+      (0, 0)
+    )
+    | _ -> (
+      let data := read_slot (buffer state) (image_limit + 68);
+      let body := verified_image prefix data;
+      let len  := length body;
+      let _    := ensure (3 < len) "Invalid lease state.";
+      let n    := load_word (buffer (slice body 0 4)) 0;
+      let _    := ensure (0 < n) "Invalid lease attempt.";
+      match len with
+        | 4 -> (n, 0)
+        | _ -> (
+          let image := slice body 4 len;
+          let _     := ensure (framed_b0 image) "Invalid committed B0.";
+          (n, image)
+        )
+    )
+
+// A held attempt has just its number. A committed attempt also has the
+// whole image. Publish the two together before releasing the lock.
+let lease_prefix : u32 -> u32 :=
+  | key -> append (literal "lyren-b0-lease-v1\n") key
+
+// Only the lock holder can stage a record. A crash before rename leaves
+// a private file that the next owner can discard, never a new decision.
+let stage_lease : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | state key n image -> (
+    let word  := alloc 4;
+    let _     := store_word word 0 n;
+    let body  := append (literal word) image;
+    let stamp := checkpoint_digest (lease_prefix key) body;
+    let temp  := append state (literal ".next");
+    let _     := match path_status temp with
+      | absent_path -> 0
+      | _           -> io_result (remove_file temp);
+    let _ := checkpoint_file temp (append stamp body);
+    temp
+  )
+
+let publish_lease : u32 -> u32 -> u32 :=
+  | state temp -> ensure (replace_file temp state = 0) "Could not publish lease state."

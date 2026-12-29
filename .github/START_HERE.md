@@ -627,7 +627,7 @@ the row names. Nothing waits for an answer.
 | There is one text type, `str`, whose loan is `ref str`. The array that grows is `vec`, and `vector` stays a word of mathematics | [#4502](https://github.com/ubugeeei-prod/lyren/issues/4502) |
 | A page of `env.std.html` is a program: an element handles the messages of its block, and attributes are lines of the block. Trees as values were not taken. A view can also be HTML in `"""`: `show` takes a [template](../lyren/elaborate/templates.md), and what a hole can hold depends on its place on the page. `env.std.sql` takes its statements in the same way. No library can refuse a fixed text at compile time yet, so a hole without a safe meaning shows the word `misplaced` | [html.md](../lyren/std/next/html.md) |
 
-[Check B0 leases](../lyren/build/leases.md). Next, replay the transitions against a durable coordinator.
+[Recover B0 leases](../lyren/build/leases.md#recover-a-local-decision). Next, fence late remote replies.
 Keep pull requests open and free of conflicts when their author asks to wait.
 [#3569](https://github.com/ubugeeei-prod/lyren/pull/3569) follows the steps of its design.
 

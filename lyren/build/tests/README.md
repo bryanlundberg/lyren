@@ -22,8 +22,9 @@ source sees its own version.
   frozen builds and reuse.
 * [cache.lyr](cache.lyr) checks ordered tool calls, damaged artifacts,
   changed sources and names, lint cache and library inspection.
-* [handoff.lyr](handoff.lyr) interrupts checkpoint publication, runs the trusted
-  worker and checks [lease proofs and timer boundaries](../leases.md).
+* [handoff.lyr](handoff.lyr) interrupts checkpoint and lease publication,
+  races clients and checks [lease proofs and timer boundaries](../leases.md)
+  against native decisions and recovered attempt numbers.
 * [contracts.lyr](contracts.lyr) checks entry ownership, private names,
   version pins and package graph isolation. It checks the closing header
   when another file imports the root and the suite suffix when it stays

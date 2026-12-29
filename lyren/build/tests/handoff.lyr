@@ -17,6 +17,8 @@ let main : u32 -> u32 :=
     let cut      := cut_driver tools work copy (is (arg 3) "darwin");
     let producer := copy_fixture work "packages" "handoff producer";
     let _        := try_cuts cut producer work 1;
+    let _        := check_store driver cut copy work;
+    let _        := competing_clients driver copy work;
     let _        := check_worker driver copy work;
     out (literal "Build handoff passed.\n")
   )
@@ -43,6 +45,10 @@ let cut_driver : u32 -> u32 -> u32 -> bool -> u32 :=
       "cut 4; let _ := ensure (replace_file pending";
     let _ := edit work leaf "trace_event \"checkpoint.sealed\""
       "let _ := cut 5; trace_event \"checkpoint.sealed\"";
+    let _ := edit work leaf "stage_lease state key n image"
+      "(let t := stage_lease state key n image; let _ := cut 6; t)";
+    let _ := edit work leaf "trace_event \"lease.committed\""
+      "let _ := cut 7; trace_event \"lease.committed\"";
     let name := "cut-driver";
     let exe  := under copy name;
     match darwin with
@@ -88,6 +94,101 @@ let compare_output : u32 -> u32 -> u32 :=
     ensure (same (file (under a image)) (file (under b image))) "B0 mismatch.\n"
   )
 
+// Lose the process with a complete staging file, then with a committed
+// decision but no acknowledgment. Restart in a different workspace.
+let check_store : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver cut copy work -> (
+    let dir   := under work "lease store";
+    let _     := system_call "mkdir\t" dir;
+    let six   := under copy "worker6";
+    let seven := under copy "worker7";
+    let run   := literal "#!/bin/sh\nexec \"${0%/*}/lyr\" \"$@\"\n";
+    let _     := save_mode six   run 448;
+    let _     := save_mode seven run 448;
+    let first := copy_fixture work "packages" "store writer";
+    let next  := copy_fixture work "packages" "store reader";
+    let args  := "\tbuild\t//app:run";
+    let (_, _) := answered (store_command cut six dir) first args 86;
+    let state := state_file dir;
+    let held  := file state;
+    let _     := ensure (length held = 68) "Staged bytes became a winner.\n";
+    let temp  := append state (literal ".next");
+    let _     := ensure (68 < length (file temp)) "Missing staged result.\n";
+    let cmd   := store_command cut seven dir;
+    let (_, _) := answered (trace_to cmd work "store.jsonl") first args 87;
+    let _    := reports (file (under work "store.jsonl")) "lease.revoked";
+    let won  := file state;
+    let read := store_command driver (under work "missing-worker") dir;
+    let _    := prints (trace_to read work "recovered.jsonl") next args "";
+    let log  := file (under work "recovered.jsonl");
+    let _    := reports log "lease.replayed";
+    let _    := ensure (length log < text_at (buffer log) "worker." 0)
+      "A committed action contacted a worker.\n";
+    let _ := match file_exists (under first ".work/dev/app/run.b0") with
+      | false -> 0
+      | true  -> fail "Installed an unacknowledged result.\n";
+    let _     := prints driver first args "";
+    let _     := compare_output first next;
+    let image := file (under next ".work/dev/app/run.b0");
+    let _     := ensure (same image (slice won 68 (length won))) "Wrong winner.\n";
+    let after := file state;
+    let _     := ensure (same won after) "Replay changed the winner.\n";
+    let _     := replay_store driver work held won after;
+    let _     := corrupt_store driver work dir state;
+    let _     := edit next "app/main.lyr" "write 65" "write 66";
+    let live  := store_command driver driver dir;
+    let _     := prints (trace_to live work "changed.jsonl") next args "";
+    reports (file (under work "changed.jsonl")) "lease.committed"
+  )
+
+let state_file : u32 -> u32 :=
+  | dir -> join dir (must_run (literal "/bin/sh\t-c\tprintf %s */state") 0 dir)
+
+let corrupt_store : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver work dir state -> (
+    let peer := copy_fixture work "packages" "store damage";
+    let args := "\tbuild\t//app:run";
+    let cmd  := store_command driver driver dir;
+    let _    := save state (slice (file state) 0 68);
+    let _    := refuses cmd peer args "Invalid lease state.";
+    let _    := io_result (remove_file state);
+    let _    := refuses cmd peer args "Missing lease state.";
+    let _    := refuses (store_command driver driver (literal "relative")) peer args
+      "Expected an absolute lease store.";
+    refuses (store_command driver driver (under work "absent")) peer args
+      "Expected an existing lease store."
+  )
+
+let competing_clients : u32 -> u32 -> u32 -> u32 :=
+  | driver copy work -> (
+    let dir   := under work "shared lease";
+    let _     := system_call "mkdir\t" dir;
+    let a     := copy_fixture work "packages" "lease left";
+    let b     := copy_fixture work "packages" "lease right";
+    let exe   := under copy "slow";
+    let wait  := literal "#!/bin/sh\n/bin/sleep 0.1\n";
+    let run   := literal "exec \"${0%/*}/lyr\" \"$@\"\n";
+    let _     := save_mode exe (append wait run) 448;
+    let cmd   := store_command driver exe dir;
+    let args  := "\tbuild\t//app:run";
+    let lhs   := append (trace_to cmd work "left.jsonl") (literal args);
+    let src   := io_result (host_open (0, 0, "/dev/null\x00"));
+    let child := begin_child (arguments lhs a) src;
+    let _     := prints (trace_to cmd work "right.jsonl") b args "";
+    let _     := ensure (end_child child = 0) "Competing client failed.\n";
+    let left  := file (under work "left.jsonl");
+    let logs  := append left (file (under work "right.jsonl"));
+    let _     := reports logs "lease.committed";
+    let _     := reports logs "lease.replayed";
+    compare_output a b
+  )
+
+let store_command : u32 -> u32 -> u32 -> u32 :=
+  | driver worker dir -> (
+    let cmd := cat driver (literal "\t--b0-worker\t") worker;
+    cat cmd (literal "\t--lease-ms\t60000\t--lease-store\t") dir
+  )
+
 let check_worker : u32 -> u32 -> u32 -> u32 :=
   | driver copy work -> (
     let peer   := copy_fixture work "packages" "worker consumer";
@@ -127,18 +228,49 @@ let check_worker : u32 -> u32 -> u32 -> u32 :=
     compare_output clean peer
   )
 
+// Project the native records onto the machine. Symbol 8 stands for the
+// locally checked image. Each claim starts its own clock at tick zero.
+let replay_store : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver work held won replayed -> (
+    let first := digits (load_word (buffer held)     64);
+    let next  := digits (load_word (buffer won)      64);
+    let again := digits (load_word (buffer replayed) 64);
+    let ty    := literal " : ledger state receipt := (pending (0, held (";
+    let end   := literal ", 2)), 0)\n";
+    let a     := cat (literal "\nlet saved")  ty (append first end);
+    let b     := cat (literal "\nlet issued") ty (append next  end);
+    let c     := literal "\nlet claimed : at (pending initial, 0) 0 (claim 2) = saved";
+    let d     := literal "\nlet retried : at (step saved restart) 0 (claim 2) = issued";
+    let ok    := literal " := refl\n";
+    let heads := cat (cat (lease_model 0) a b) (append c ok) (append d ok);
+    let e     := literal "\nlet done : ledger state receipt := (committed (";
+    let f     := literal "\nlet finished : at issued 1 (finish (";
+    let g     := literal "\nlet read : step done restart = (committed (";
+    let win   := cat e next  (literal ", 8), 1)\n");
+    let put   := cat f next  (literal ", 8)) = done := refl\n");
+    let get   := cat g again (literal ", 8), 1) := refl\n");
+    let proof := append heads (cat win put get);
+    let _     := check_model driver work proof;
+    reject_model driver work proof "finish (2, 8)" "finish (1, 8)" "error[E38]"
+  )
+
+let lease_model : u32 -> u32 :=
+  | _ -> (
+    let machine := file (literal "tests/dependent/commit_machine.lyr");
+    let spec    := file (literal "tests/dependent/cache_lease.lyr");
+    append machine spec
+  )
+
 // Each mutant starts from the checked model. A capacity error cannot
 // count as a rejected proof.
 let check_leases : u32 -> u32 -> u32 :=
   | driver work -> (
-    let machine := file (literal "tests/dependent/commit_machine.lyr");
-    let spec    := file (literal "tests/dependent/cache_lease.lyr");
-    let core    := append machine spec;
-    let model   := append core (file (literal "tests/dependent/lease_commit.lyr"));
-    let renew   := append core (file (literal "tests/dependent/lease_renew.lyr"));
-    let _       := check_model driver work model;
-    let _       := check_model driver work renew;
-    let _       := reject_model driver work model
+    let core  := lease_model 0;
+    let model := append core (file (literal "tests/dependent/lease_commit.lyr"));
+    let renew := append core (file (literal "tests/dependent/lease_renew.lyr"));
+    let _     := check_model driver work model;
+    let _     := check_model driver work renew;
+    let _     := reject_model driver work model
       "committed y, old.1" "committed y, old.1 + 1" "error[E37]";
     let _ := reject_model driver work model
       "(local n, cmd)" "((remote, (refl, n)), cmd)" "error[E37]";
@@ -150,6 +282,8 @@ let check_leases : u32 -> u32 -> u32 :=
       "(forward, (live, id))" "(forward, (refl, id))" "error[E37]";
     let _ := reject_model driver work renew
       "pending (0, revoke x.1)" "pending (0, x.1)" "error[E38]";
+    let _ := reject_model driver work renew
+      "held (n + 1, 0 + ttl)" "held (n, 0 + ttl)" "error[E38]";
     let _ := reject_model driver work renew
       "extend a.1 p.1" "ticks p.1" "error[E38]";
     let _ := reject_model driver work renew
@@ -224,7 +358,9 @@ let check_deadline : u32 -> u32 -> u32 -> u32 -> u32 :=
     let late   := copy_fixture work "packages" "worker after lease";
     let args   := "\tbuild\t//app:run";
     let long   := append cmd (literal "\t--lease-ms\t60000");
-    let short  := append cmd (literal "\t--lease-ms\t1");
+    let dir    := under work "expired store";
+    let _      := system_call "mkdir\t" dir;
+    let short  := cat cmd (literal "\t--lease-ms\t1\t--lease-store\t") dir;
     let _      := prints (trace_to long work "within.jsonl") fast args "";
     let _      := reports (file (under work "within.jsonl")) "worker.accepted";
     let _      := compare_output clean fast;
@@ -238,6 +374,8 @@ let check_deadline : u32 -> u32 -> u32 -> u32 -> u32 :=
     let _   := ensure (length log < text_at (buffer log) "worker.accepted" 0)
       "Accepted an expired reply.\n";
     let _ := compare_output clean late;
+    let _ := ensure (length (file (state_file dir)) = 68)
+      "An expired reply or local fallback became a winner.\n";
     let _ := refuses cmd late "\t--lease-ms\t0\tbuild" "Expected --lease-ms";
     let _ := refuses cmd late "\t--lease-ms\t1000000000\tbuild" "Expected --lease-ms";
     save_mode exe script 448
