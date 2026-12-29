@@ -83,3 +83,59 @@ let before_colon : ref (slice u8) -> u32 -> u32 -> bool :=
     let (mark, _, _) := token data at end;
     decide_bool (mark = 58)
   )
+
+// A signature arrow or a leading bar introduces a helper. A bang after
+// the name denotes a macro template. Each recursive step consumes a token.
+let {pub} is_helper : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
+  | data at end result -> signature (end - at) data at end result
+
+let signature : u32 -> ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
+  | 0 _ _ _ _ -> false
+  | left data at end result -> (
+    let (mark, _, stop) := token data at end;
+    match mark with
+      | 0  -> false
+      | 33 -> false
+      | 45 when stop < slice.len data ∧ decide_bool (data[stop] = 62) -> true
+      | 58 when stop < slice.len data ∧ decide_bool (data[stop] = 61) -> (
+        let (first, _, behind) := token data (stop + 1) end;
+        match first with
+          | 124 -> ¬gives_type (end - behind) data behind end 0 result
+          | _   -> false
+      )
+      | _ -> signature (left - 1) data stop end result
+  )
+
+// Type builders may precede their callers. Only a result annotation
+// outside the binders and before the arrow counts.
+let gives_type : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> ref (slice u8) -> bool :=
+  | 0 _ _ _ _ _ -> false
+  | left data at end depth result -> (
+    let (mark, _, stop) := token data at end;
+    match mark with
+      | 0                -> false
+      | 40               -> gives_type (left - 1) data stop end (depth + 1) result
+      | 123              -> gives_type (left - 1) data stop end (depth + 1) result
+      | 41               -> gives_type (left - 1) data stop end (depth - 1) result
+      | 125              -> gives_type (left - 1) data stop end (depth - 1) result
+      | _ when 0 < depth -> gives_type (left - 1) data stop end depth result
+      | 45               -> false
+      | 58 -> (
+        let (_, from, to) := token data stop end;
+        spells data from to result
+      )
+      | _  -> gives_type (left - 1) data stop end 0 result
+  )
+
+let {pub} spells : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
+  | data start stop name when stop - start = slice.len name -> same data start name 0
+  | _ _ _ _ -> false
+
+let same : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> bool :=
+  | _ _ part i when i = slice.len part -> true
+  | data at part i when at < slice.len data ∧ i < slice.len part -> (
+    match decide_bool (data[at] = part[i]) with
+      | true  -> same data (at + 1) part (i + 1)
+      | false -> false
+  )
+  | _ _ _ _ -> false
