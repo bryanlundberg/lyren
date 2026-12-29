@@ -120,7 +120,7 @@ error arm. In 298–299 a loop ends the sequence under `let _ := with (attempt u
 rounds and [431–442](../lyren/.x/tests/evaluation/units/nested_turns.lyr) cleanup.
 [453–461](../lyren/.x/tests/evaluation/units/task_races.lyr) cover races and [512–521](../lyren/.x/tests/evaluation/units/task_results.lyr) nested races, conditional awaits and owned results.
 [462–472](../lyren/.x/tests/evaluation/units/task_turns.lyr) cover nested scopes and [522–534](../lyren/.x/tests/evaluation/units/task_paths.lyr) spawns and awaits inside arms, attempts and allocation providers.
-[539–557](../lyren/.x/tests/evaluation/units/task_handles.lyr) check selected handles, [593–616](../lyren/.x/tests/evaluation/units/group_values.lyr) returned joins and races, loans and cleanup, and [MEM.SHARE.614–620 and 625–633](../lyren/generate/turns.md#returned-groups) owned captures across match arms with padding per child, including nested groups.
+[539–557](../lyren/.x/tests/evaluation/units/task_handles.lyr) check selected handles, [593–616](../lyren/.x/tests/evaluation/units/group_values.lyr) returned joins and races, loans and cleanup, [643–644](../lyren/.x/tests/evaluation/units/task_results.lyr) wide captures and eleven empty children, and [MEM.SHARE.614–620 and 625–633](../lyren/generate/turns.md#returned-groups) owned captures across match arms with padding per child, including nested groups.
 [RUN.UNIT.473–479](../lyren/.x/tests/evaluation/units/operand_turns.lyr) check operand order, widths and cleanup across turns. RUN.UNIT.176 now gives 5.
 Mixed groups in 480–506 check [turns](../lyren/.x/tests/evaluation/units/turns.lyr),
 [cleanup](../lyren/.x/tests/evaluation/units/scopes.lyr) and [scopes inside local futures](../lyren/.x/tests/evaluation/units/futures.lyr).

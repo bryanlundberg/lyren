@@ -120,6 +120,12 @@ those tags. A submitted child carries its [queue link](#selected-handles)
 and stays in its original scope. The arms must agree on the operation,
 field labels, child results and the scope of each submitted task.
 
+Copyable children first use [ordinary places](stored.md). If a capture
+does not fit or the places together exceed 40 words, the match retries
+with a width per child. [RUN.UNIT.643–644](../.x/tests/evaluation/units/task_results.lyr)
+carry four words across a pause and fit eleven empty children in eleven
+words. A group that already fits spends no retry record on its layout.
+
 When a child owns a handle, the match first tries the concrete group.
 If the code differs, [the next pass](one_of.lyr) tags the children.
 [MEM.SHARE.613–616](../.x/tests/ownership/sharing/joins.lyr) check both
