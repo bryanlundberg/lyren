@@ -1,6 +1,6 @@
 // A vec whose elements nothing told yet, as the one of vec.empty_in r (), takes
 // its type from the first call or element that tells it. So does a cell of one.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
@@ -69,16 +69,67 @@ let meet_row_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       meet_row_inputs g b row (next_sibling b pattern) (next_sibling b argument)
     )
 
+// Only a held place whose vec is still open needs its argument again.
+// The last held inputs follow any locals captured by a clause.
+let holds_open_row : bytes -> u32 -> u32 -> bool :=
+  | g ty held -> match held with
+    | 0 -> false
+    | _ -> (
+      let input := part_type g ty (part_count g ty - held);
+      let row   := match is_storage input with
+        | true  -> owned_in input
+        | false -> 0;
+      match takes_vec g row row with
+        | true  -> true
+        | false -> holds_open_row g ty (held - 1)
+    )
+
+// Match the exact binder. Inputs and names taken out of a pattern have
+// no single initializer here.
+let saved_row_value : bytes -> u32 -> u32 -> u32 :=
+  | b name node -> match true with
+    | _ when node = 0 -> 0
+    | _ when opposite (node_kind b node = tree_binding) ->
+      saved_row_value b name (node_before b node)
+    | _ when child_of b (first_child b node) = name     ->
+      final_child b (first_child b node)
+    | _ -> saved_row_value b name (node_before b node)
+
+// A saved application can already hold rows[i]. Look at the argument
+// syntax with just the locals visible before the let, so a later rows
+// cannot receive the element type. Each lookup sees fewer locals.
+let meet_saved_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b row first code index held -> (
+    let name  := local_name g index;
+    let value := saved_row_value b name (nodes_at b (node_start b name));
+    match value with
+      | 0 -> 0
+      | _ -> (
+        let top := local_count g;
+        let _   := store_word g 20 index;
+        let _   := meet_held_rows g b row first code value held;
+        store_word g 20 top
+      )
+  )
+
 // With f := put (), the first argument of f belongs to the second input
 // of put. Only skip inputs that the same function already holds.
-let row_input_start : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b first code name held -> (
-    let ty := path_type g b name;
+let row_input_start : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b row first code name held -> (
+    let local := find_local_from g b name (name_sum g b name) (local_floor g)
+      (local_count g);
+    let ty := match local with
+      | 0 -> 0
+      | _ -> local_type g (local - 1);
     match true with
       | _ when is_function ty -> match true with
-        | _ when opposite (shape_code g ty = code) -> 0
-        | _ when supplied_count g ty = held        -> input_after b first held
-        | _                                        -> 0
+        | _ when opposite (shape_code g ty = code)     -> 0
+        | _ when opposite (supplied_count g ty = held) -> 0
+        | _ when opposite (holds_open_row g ty held)   -> input_after b first held
+        | _ -> (
+          let _ := meet_saved_rows g b row first code (local - 1) held;
+          input_after b first held
+        )
       | _ when 0 < held -> 0
       | _ when declared_head g b name = code -> first
       | _                                    -> 0
@@ -90,7 +141,8 @@ let meet_held_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b row first code node held -> (
     let call := unwrapped b node;
     match true with
-      | _ when node_kind b call = tree_name -> row_input_start g b first code call held
+      | _ when node_kind b call = tree_name ->
+        row_input_start g b row first code call held
       | _ when held = 0 -> 0
       | _ when opposite (node_kind b call = tree_apply) -> 0
       | _ -> (

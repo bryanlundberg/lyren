@@ -86,6 +86,12 @@ value (2, 2, 7, 11)
   With `let f := put ()`, [open_vecs.lyr](open_vecs.lyr) checks that
   `f` calls the same function and already holds one input. It can then
   match `rows[i]` in `(f rows[i]) empty` to the second input of `put`.
+  A [saved application](../../tests/compiler/placement/values/vec_saved_rows.lyr)
+  can hold the row itself. For `let save := (put ()) rows[i]` followed
+  by `save empty`, the generator finds the initializer of `save` and
+  resolves its names in the scope of that initializer. A later binding
+  of `rows` cannot change which vec receives the type. The index runs
+  only when the function is saved.
 - **Growing.** A push takes the element, then lends the vec. A full vec of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena

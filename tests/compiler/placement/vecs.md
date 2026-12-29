@@ -123,6 +123,7 @@ say of them. The expected events and values come from the rules of
 | vec_later_row | The first row is empty. A push of a second row tells the type of the element read after replacement. | `s-[1]` before `r-[2]`, `heap 0`, `value (13, 0)` |
 | vec_empty_rows | All rows are empty. A typed replacement supplies the element type in a direct call and in both argument orders of a partial application. Each index runs once. | `t-[1]` before `s-[1]` before `r-[1]`, `heap 0`, `value (3, 0, 0, 0, 0, 0, 0)` |
 | vec_partial_rows | The third input tells what the second holds, both with an explicit type in `((put {b := u32} 2) rows[i]) empty` and when a local names `put ()`. Each index runs once. Both new rows pop empty and the first old row grows in its own arena. | `t-[1]` before `s-[1]` before `r-[1]`, `heap 0`, `value (2, none, some 7, 0, none)` |
+| vec_saved_rows | A saved function holds a row before its final argument tells the element type. That argument shadows the outer vec. The index runs once at the binding. | `s-[1]` before `r-[1]`, `heap 0`, `value (1, 1, none, some 7)` |
 | vec_inner_failure | A push without room gives the inner vec back, whose match drops it. A call fails after it changed one element and before it makes another one. | `q![4] r-[1]`, `r+[4] r-[2] r+[1] r-[1]` before `log ends`, `value (1, false, true, 2, 3, 9)` |
 | box_wide | Boxes of a `u64`, a bool, a `u8` and an `option u32`, which a slot holds in its two words. Each event shows the first one. | `r+2`, `r+1`, `r+7`, `r+2`, `r-2`, `r-7`, `r-1`, `r-2` |
 
