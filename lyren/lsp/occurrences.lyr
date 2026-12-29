@@ -189,15 +189,14 @@ let length_at : bytes -> u32 -> u32 :=
 let stands_at : bytes -> u32 -> bool :=
   | g at -> 0 < load_word g (occurrence_row at) % occurrence_label
 
-// Read what each name of a complete tree stands for. What the group filter refuses ends
-// one declaration, and the names of the others still count.
+// If the group filter refuses a declaration, keep the names of the others.
 let read_names : bytes -> bytes -> bytes -> u32 -> bool :=
   | b e g root -> match syntax_complete b with
     | false -> false
     | true  -> (
       let _ := elaborate_reset e;
       let _ := group_reset g;
-      let _ := declare_names b e g (first_child b root);
+      let _ := declare_names b e (first_child b root) 0 false;
       let _ := classify_declarations b e g;
       let _ := forget_verdict e;
       let _ := list_names b g syntax_node_base;
@@ -215,37 +214,38 @@ let read_names : bytes -> bytes -> bytes -> u32 -> bool :=
       true
     )
 
-let declare_names : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e g node -> match node with
+// Reuse even module zero until the tree_name that ends the search in section_of.
+let declare_names : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | b e node section known -> match node with
     | 0 -> 0
     | _ -> (
-      let head := first_child b node;
-      let name := match braced b head with
-        | true  -> next_sibling b head
-        | false -> head;
-      let _ := match selects b name with
-        | true  -> declare_imported b e name (section_of b (next_sibling b node))
+      let name := binding_head b node;
+      let next := next_sibling b node;
+      let path := selects b name;
+      let (home, keep) := match true with
+        | _ when known -> (section, opposite (node_kind b name = tree_name))
+        | _ when path  -> (section_of b next, true)
+        | _            -> (0, false);
+      let _ := match path with
+        | true  -> declare_imported b e name home
         | false -> declare_name b e name (declaration_body b name);
       let _ := forget_verdict e;
-      declare_names b e g (next_sibling b node)
+      declare_names b e next home keep
     )
 
-// The module that the declarations from node on belong to, see link.lyr.
+let binding_head : bytes -> u32 -> u32 :=
+  | b node -> match first_child b node with
+    | head when braced b head -> next_sibling b head
+    | head -> head
+
 let section_of : bytes -> u32 -> u32 :=
   | b node -> match node with
     | 0 -> 0
-    | _ -> (
-      let head := first_child b node;
-      let name := match braced b head with
-        | true  -> next_sibling b head
-        | false -> head;
-      match node_kind b name = tree_name with
-        | true  -> name_module b name
-        | false -> section_of b (next_sibling b node)
-    )
+    | _ -> match binding_head b node with
+      | name when node_kind b name = tree_name -> name_module b name
+      | _                                      -> section_of b (next_sibling b node)
 
-// let env.path.(a, b := c) gives a and b, and let env.path the last name of the path.
-// This name gets the module that the uses below the import have.
+// let env.path.(a, b := c) gives a and b, and let env.path gives path.
 let declare_imported : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e select section -> (
     let last  := next_sibling b (first_child b select);
