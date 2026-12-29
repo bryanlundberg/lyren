@@ -9,13 +9,16 @@ let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
+let env.x.lint.core.paths.(
+  prefix, every, dotted, letter_c, letter_s, path_group, remaining
+)
 let env.x.lint.core.coordinates.(first_place, next_digit)
 let env.x.lint.core.tokens.(caller_label, label_byte, line_of)
 let env.x.lint.core.tokens.(
   clear_names, register_name, next_finding, open_row
 )
 let env.x.lint.core.tokens.(row_kind, row_plan)
-let env.x.lint.core.tokens.(path_suffix, source_row, spells)
+let env.x.lint.core.tokens.(path_suffix, source_row)
 let env.x.lint.core.tokens.(
   link_calls, outcome, linked, read_slot, write_word, read_rows
 )
@@ -189,15 +192,37 @@ let places := [
 // batch so the number of rows and diagnostics cannot exhaust the arena.
 let message := new (bytes, bytes, bytes, bytes)
 
-let rule    := new ([(bytes, order)], bytes, (bytes, bytes, bytes, bytes), message)
+let groups  := new (
+  [(bytes, order)], [(bytes, order)], [(bytes, order)], [(bytes, order)]
+)
+
+let rule := new (groups, bytes, (bytes, bytes, bytes, bytes), message)
 
 let main : u32 -> u32 :=
   | _ -> (
     let title := ":1 Function above its first caller\tMove it below ";
     let text  := message ("L9@", title, "...", ", which calls it first.\n");
-    let fixed := rule (places, ".lyr", ("env", "let", "pub", "type"), text);
+    let rows  := index_paths places [] [] [] [];
+    let fixed := rule (rows, ".lyr", ("env", "let", "pub", "type"), text);
     files (alloc arena_size) (alloc 4096) fixed (next 0)
   )
+
+// Prepend each entry to its group once. The first match in this
+// reversed list is the last applicable override in places.
+let index_paths :
+  [(bytes, order)] -> [(bytes, order)] -> [(bytes, order)] ->
+    [(bytes, order)] -> [(bytes, order)] -> groups :=
+  | rows cs ss dots rest -> match rows with
+    | [] -> groups (cs, ss, dots, rest)
+    | [row, ..more] -> (
+      let (place, _) := row;
+      match path_group place (size place) with
+        | letter_c  -> index_paths more [row, ..cs] ss dots rest
+        | letter_s  -> index_paths more cs [row, ..ss] dots rest
+        | dotted    -> index_paths more cs ss [row, ..dots] rest
+        | remaining -> index_paths more cs ss dots [row, ..rest]
+        | every -> index_paths more [row, ..cs] [row, ..ss] [row, ..dots] [row, ..rest]
+    )
 
 // Each file comes as its path, NUL, its bytes and NUL. Answer it with its
 // findings and NUL.
@@ -236,30 +261,32 @@ let bound : bytes -> u32 -> rule -> bool :=
     let rule (rows, suffix, _, _) := fixed;
     match path_suffix name n suffix with
       | false -> false
-      | true  -> match order_of name n rows top_down with
+      | true  -> match policy name n rows with
         | top_down -> true
         | its_own  -> false
         | waiting  -> false
   )
 
-// Many places share their first bytes. Check the last byte of a candidate
-// before comparing its whole prefix. The last matching place still wins.
-let order_of : bytes -> u32 -> [(bytes, order)] -> order -> order :=
-  | name n rows so_far -> match rows with
-      | [] -> so_far
-      | [row, ..rest] -> (
-        let (place, says) := row;
-        let end := size place;
-        match end with
-          | 0              -> order_of name n rest says
-          | _ when n < end -> order_of name n rest so_far
-          | _ when get (name, end - 1) = get (place, end - 1) -> (
-            match spells name 0 end place with
-              | true  -> order_of name n rest says
-              | false -> order_of name n rest so_far
-          )
-          | _ -> order_of name n rest so_far
-      )
+// A short name can only match short prefixes. Every group includes them.
+let policy : bytes -> u32 -> groups -> order :=
+  | name n rows -> (
+    let groups (cs, ss, dots, rest) := rows;
+    match path_group name n with
+      | letter_c -> order_of name n cs
+      | letter_s -> order_of name n ss
+      | dotted   -> order_of name n dots
+      | _        -> order_of name n rest
+  )
+
+let order_of : bytes -> u32 -> [(bytes, order)] -> order :=
+  | name n rows -> match rows with
+    | [] -> top_down
+    | [row, ..rest] -> (
+      let (place, says) := row;
+      match prefix name n place with
+        | true  -> says
+        | false -> order_of name n rest
+    )
 
 let file : bytes -> u32 -> rule -> u32 :=
   | b end fixed -> (

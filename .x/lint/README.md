@@ -115,6 +115,7 @@ so both fit the default checker budget.
 ```bash
 "$lyr" exec --dialect full .x/lint/core/check_tokens.lyr
 "$lyr" exec --dialect full .x/lint/core/check_rows.lyr
+"$lyr" exec --dialect full .x/lint/core/check_paths.lyr
 ```
 
 ## Replay long caller labels
@@ -210,6 +211,28 @@ for scope in '' '{package} ' '{pub} '; do
     printf 'Move it below bar, which calls it first.\n\0'
   )
 done
+```
+
+## Replay grouped path overrides
+
+L9 groups policy entries once per process. Later entries still override
+earlier ones. Alternate short names and nested exceptions across groups. Check
+the complete output for 12,000 files.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+for i in {1..2000}; do
+  for name in coda/a.lyr lyren/.x/tests/build/a.lyr tests/compiler/program/a.lyr \
+    x.lyr lyren/.x/tests/build/cases/a.lyr tests/compiler/program/replay.lyr; do
+    printf '%s\0let f := | x -> x\nlet m := | x -> f x\n\0' "$name"
+  done
+done | "$lyr" exec .x/lint/order.lyr | cmp - <(
+  for i in {1..6000}; do
+    printf '\0L9@1:1 Function above its first caller\t'
+    printf 'Move it below m, which calls it first.\n\0'
+  done
+)
 ```
 
 ## Replay short paths before a source
