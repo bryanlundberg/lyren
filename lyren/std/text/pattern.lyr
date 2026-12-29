@@ -15,10 +15,10 @@ let env.package.text.characters
 let env.package.text.list.(reversed)
 
 let env.package.text.rules.glob_signs.(
-  character_next, class_open, class_start, ending, escaped_size, character, stands,
-  missing, item_at, items_end, literal, read_range, dangling_escape, reversed_range,
-  bounds, name_next, nothing, question, recursive_name, retry_character, retry_name,
-  sign_at, star, write_literal,
+  character_next, class_open, class_start, ending, escaped_size, literal_fields,
+  item_at, items_end, literal, range_fields, incomplete_escape, descending, ordered,
+  name_next, nothing, question, recursive_name, retry_character, retry_name, sign_at,
+  star, write_literal,
 )
 let env.package.text.scan
 
@@ -112,10 +112,11 @@ let read_items : bytes -> u32 -> u32 -> [item] -> list :=
         | flawed problem -> stops problem
         | closed (ranges := ranges, after := after) ->
           read_items text stop after [one (set_of ranges at start), ..done]
-    | literal    -> match character text stop at with
-      | missing -> stops (at := at, flaw := lone_escape)
-      | stands (code, after) ->
-        read_items text stop after [one (characters.only code), ..done]
+    | literal    ->
+      let (found, (code, after)) := literal_fields text stop at
+      match found with
+        | false -> stops (at := at, flaw := lone_escape)
+        | true  -> read_items text stop after [one (characters.only code), ..done]
 
 let items_ahead : [item] -> [item] -> [item] :=
   | items later -> match items with
@@ -140,11 +141,13 @@ let read_class : bytes -> u32 -> u32 -> u32 -> [characters.range] -> class :=
         | characters.unknown -> flawed (at := at, flaw := unknown_class)
         | characters.known (ranges := ranges, after := after) ->
           joined ranges done |> read_class text stop open after
-      | character_next -> match read_range text stop at with
-        | dangling_escape where -> flawed (at := where, flaw := lone_escape)
-        | reversed_range where  -> flawed (at := where, flaw := backwards)
-        | bounds (low, high, after) ->
-          read_class text stop open after [characters.range (low, high), ..done]
+      | character_next ->
+        let (kind, low, high, after) := range_fields text stop at
+        match kind with
+          | incomplete_escape -> flawed (at := after, flaw := lone_escape)
+          | descending        -> flawed (at := after, flaw := backwards)
+          | ordered ->
+            read_class text stop open after [characters.range (low, high), ..done]
 
 let is_first : [characters.range] -> bool :=
   | done -> match done with

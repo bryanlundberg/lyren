@@ -133,13 +133,20 @@ let {pub} place := (
 )
 
 let {pub} character : ref (slice u8) -> u32 -> u32 -> place :=
+  | text stop at -> match literal_fields text stop at with
+    | some (code, after) -> stands (code, after)
+    | none               -> missing
+
+// The parser needs these fields only until it builds the item. Keep
+// them inline so the arena retains no separate endpoint record.
+let {pub} literal_fields : ref (slice u8) -> u32 -> u32 -> option (u32, u32) :=
   | text stop at -> match literal_at text stop at with
     | start when start < stop -> (
       match read_character text start with
-        | some (code, after) when after ≤ stop -> stands (code, after)
-        | _                                    -> missing
+        | some (code, after) when after ≤ stop -> some (code, after)
+        | _                                    -> none
     )
-    | _                       -> missing
+    | _                       -> none
 
 let {pub} interval := (
   | bounds          (u32, u32, u32)
@@ -150,14 +157,31 @@ let {pub} interval := (
 // Keep the position of the first byte, even when the endpoint is
 // escaped or spans several bytes.
 let {pub} read_range : ref (slice u8) -> u32 -> u32 -> interval :=
-  | text stop at -> match character text stop at with
-    | missing -> dangling_escape at
-    | stands (low, after) -> match has_end text stop after with
-      | false -> bounds (low, low, after)
-      | true  -> match character text stop (after + 1) with
-        | missing -> dangling_escape (after + 1)
-        | stands (high, _) when high < low -> reversed_range at
-        | stands (high, end)               -> bounds (low, high, end)
+  | text stop at -> (
+    let (kind, low, high, next) := range_fields text stop at;
+    match kind with
+      | ordered           -> bounds (low, high, next)
+      | descending        -> reversed_range next
+      | incomplete_escape -> dangling_escape next
+  )
+
+let {pub} range_kind := (
+  | ordered
+  | descending
+  | incomplete_escape
+)
+
+// On failure, the last field points to the offending byte instead of
+// the next member. Endpoints are meaningful only for an ordered range.
+let {pub} range_fields : ref (slice u8) -> u32 -> u32 -> (range_kind, u32, u32, u32) :=
+  | text stop at -> match literal_fields text stop at with
+    | none -> (incomplete_escape, 0, 0, at)
+    | some (low, after) -> match has_end text stop after with
+      | false -> (ordered, low, low, after)
+      | true  -> match literal_fields text stop (after + 1) with
+        | none -> (incomplete_escape, 0, 0, after + 1)
+        | some (high, _) when high < low -> (descending, 0, 0, at)
+        | some (high, end)               -> (ordered, low, high, end)
 
 // Only the four signs with a meaning outside a class need a backslash.
 // Count them before allocating the destination, including for arbitrary bytes.
