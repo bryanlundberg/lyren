@@ -88,9 +88,9 @@ first initializer constructs left. When the final initializer fails,
 each order. The failure value is always dropped last.
 
 The group program visits every index in its destruction table before
-checking the staged requests. Each entry holds the pin name, frames,
-destructor names with optional logs and result tag, and the result
-itself. The loop compares the complete line including the final LF.
+checking the staged requests. Each entry gives the pin name, guard count
+and selected bodies, frames, destructor names, optional logs, result tag
+and result. The loop compares both lines including their final LFs.
 When adding a trace, extend the loop bound with the table. A missing
 index or a repeated pin name fails the suite. The controls try both
 prefix directions and a repeat of the first name after two other pins.

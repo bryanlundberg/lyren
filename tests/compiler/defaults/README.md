@@ -121,13 +121,18 @@ the last byte and ran the fixture. The controls check this reply, an
 extended acceptance with LF and a reply containing two lines. The
 driver appends the whole line only after success. For separate checks, `observe --check DIR/`
 prints the verdict and `observe --run DIR/` runs the last checked image.
-After the pin listing matches, the controls also check the
-[`unwind`, `target`, `stack` and `catch` pins](pins.md) one at a time.
-Each must return exactly
-`accepted` and LF before `observe --destroy DIR/` solves the image and
-runs [request D](../../../lyren/interpret/README.md). This includes
-declaration names in destruction order. The ordinary listing still uses
-request L.
+After the pin listing matches, the controls use `observe --trace DIR/`
+for each [destruction check](pins.md). One process checks the source
+and prints the full verdict. Only after printing exactly `accepted` and
+LF does it solve the image and run
+[request D](../../../lyren/interpret/README.md). The group checks both
+lines, including declaration names in destruction order. The ordinary
+listing still uses request L. For a separate run, `observe --destroy DIR/`
+takes the last checked image.
+
+The [rejected trace](pins/pure_owned.lyr) must exit 1 and print just the
+ownership rejection. The group checks that the complete C request
+remains staged. Even an unsuccessful solve would have replaced it with E.
 
 With one argument, `rows`, `cases` or `pins`, the comparator writes that
 group's fixture ids in replay order. With no argument the comparator

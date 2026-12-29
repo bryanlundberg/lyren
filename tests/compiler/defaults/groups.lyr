@@ -328,6 +328,16 @@ let check_staging : str -> () / async, fail str, process :=
         |> with_argument "${dir}"
         |> with_input_from "tests/compiler/defaults/cases/other_path.lyr";
     expect_output check "early settler exit" 0 "unsupported import@77\n";
+    staged_request dir "C";
+    refused_trace dir
+  )
+
+// The rejected trace leaves the checker's request in place. A solve
+// would replace it with an E request even if evaluation then failed.
+let refused_trace : str -> () / async, fail str, process :=
+  | dir -> (
+    let child := trace dir "pure_owned";
+    expect_output child "rejected trace" 1 "rejected ownership@429\n";
     staged_request dir "C"
   )
 
@@ -347,19 +357,15 @@ let traces : str -> u32 -> () / async, diverge, fail str, process :=
   | dir i -> (
     let (id, guards, frames, detail, outcome) := observation i;
     distinct_trace id i;
-    check_trace dir id;
-    let run :=
-      program "${dir}defaults-run"
-        |> with_argument "--destroy"
-        |> with_argument "${dir}";
-    expect_output run id 0 (expected_trace guards frames detail outcome);
+    let child := trace dir id;
+    expect_output child id 0 (expected_trace guards frames detail outcome);
     traces dir (i + 1)
   )
 
 let expected_trace : str -> str -> str -> str -> string :=
   | guards frames detail outcome -> (
     let drops := "${frames} destroys ${detail}";
-    "entries ${guards} drops ${drops} ${outcome}\n"
+    "accepted\nentries ${guards} drops ${drops} ${outcome}\n"
   )
 
 // The first three names start with unwind. Only a complete match
@@ -600,12 +606,9 @@ let unguarded : u32 -> (str, str, str, str) / fail str :=
   )
   | _  -> fail "missing destruction trace"
 
-let check_trace : str -> str -> () / async, fail str, process :=
-  | dir id -> (
-    let check :=
-      program "${dir}defaults-run"
-        |> with_argument "--check"
-        |> with_argument "${dir}"
-        |> with_input_from "tests/compiler/defaults/pins/${id}.lyr";
-    expect_output check id 0 "accepted\n"
-  )
+let trace : str -> str -> command :=
+  | dir id ->
+    program "${dir}defaults-run"
+      |> with_argument "--trace"
+      |> with_argument "${dir}"
+      |> with_input_from "tests/compiler/defaults/pins/${id}.lyr"
