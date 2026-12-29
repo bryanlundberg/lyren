@@ -101,6 +101,10 @@ value (2, 2, 7, 11)
   With [an explicit loan](../.x/tests/ownership/allocation/vec_inner.lyr),
   `mut rows[i]` identifies the same slot as `rows[i]` when the checker
   marks the element as lent. This also holds for a saved partial application.
+  In `put (let i := step n; rows[i]) empty`, the block forwards the
+  [exclusive loan](../.x/spec/21-resources.md#exclusive-arguments-and-explicit-mut)
+  to its final expression. Follow the marked row back to the outer vec
+  only if the block did not rebind its name. The index runs once.
 - **Growing.** A push takes the element, then lends the vec. A full vec of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena

@@ -292,3 +292,118 @@ let hold_explicit_row := (
   ),
   execute := (status := pass, value := "(1, 1, 0, none)", native := pass),
 )
+
+// The block lends its last expression. The index runs once when put
+// takes the row, before the saved call receives its replacement.
+let hold_block_row := (
+  id := "MEM.ALLOC.831",
+  source := raw """
+    let r := arena 9
+
+    let add : a -> mut (vec a) -> () / alloc, state :=
+      | x xs -> (
+        vec.push x xs;
+      )
+
+    let put : mut a -> a -> a / state :=
+      | slot x -> mem.replace slot x
+
+    let main :=
+      | () -> (
+        let rows := mut (vec.empty_in r ());
+        add (vec.empty_in r ()) rows;
+        let n    := mut (u32 0);
+        let save := put (
+          let i := n;
+          n := n + 1;
+          rows[i]
+        );
+        let before := n;
+        let empty : vec u32 := vec.empty_in r ();
+        let old := save empty;
+        (before, n, vec.len old, vec.pop rows[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(1, 1, 0, none)", native := pass),
+)
+
+// A name inside an earlier step does not hide the outer vec in the result.
+let replace_block_row := (
+  id := "MEM.ALLOC.832",
+  source := raw """
+    let r := arena 9
+
+    let add : a -> mut (vec a) -> () / alloc, state :=
+      | x xs -> (
+        vec.push x xs;
+      )
+
+    let main :=
+      | () -> (
+        let rows := mut (vec.empty_in r ());
+        add (vec.empty_in r ()) rows;
+        let empty : vec u32 := vec.empty_in r ();
+        let old := mem.replace (
+          let i := (
+            let rows := u32 0;
+            rows
+          );
+          (
+            let j := i;
+            mut rows[j]
+          )
+        ) empty;
+        (vec.len old, vec.pop rows[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(0, none)", native := pass),
+)
+
+// The first replacement tells the element type of the inner rows only.
+// Giving u64 to the outer rows would rule out the second replacement.
+let shadow_block_row := (
+  id := "MEM.ALLOC.833",
+  source := raw """
+    let r := arena 9
+
+    let add : a -> mut (vec a) -> () / alloc, state :=
+      | x xs -> (
+        vec.push x xs;
+      )
+
+    let put : mut a -> a -> a / state :=
+      | slot x -> mem.replace slot x
+
+    let main : () -> (u32, u32, option u64, option u32) / alloc, fail bounds, state :=
+      | () -> (
+        let rows := mut (vec.empty_in r ());
+        add (vec.empty_in r ()) rows;
+        let more : vec (vec u64) := mut (vec.empty_in r ());
+        add (vec.empty_in r ()) more;
+        let first : vec u64 := vec.empty_in r ();
+        let one := put (
+          let rows := mut more;
+          rows[0]
+        ) first;
+        let second : vec u32 := vec.empty_in r ();
+        let two := mem.replace rows[0] second;
+        (vec.len one, vec.len two, vec.pop more[0], vec.pop rows[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(0, 0, none, none)", native := pass),
+)
