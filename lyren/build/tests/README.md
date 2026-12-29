@@ -337,7 +337,7 @@ a disposable checkout with a packed `lyr` and an empty build directory.
 2. In [evict.lyr](../evict.lyr) change the literal `"linked"` to `"linkex"`.
    Build again and compare with `cmp`. The image must differ. Undo the edit
    and rebuild. The image must match the saved copy byte for byte.
-3. Repeat with the slash code 47 changed to 46 in `place_in` in
+3. Repeat with the slash code 47 changed to 46 in `place_bounds` in
    [entries.lyr](../capacity/entries.lyr). Also change the initial minimum
    in [weights.lyr](../capacity/weights.lyr) from `4294967295` to `4294967294`.
    Repeat all three edits and restorations once more. Leave the product

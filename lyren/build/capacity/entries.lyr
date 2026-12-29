@@ -14,22 +14,19 @@ let env.core.(
 let {pub} owner_span : ref (slice u8) -> bool -> (u32, bool) :=
   | name linked -> owner_in name 0 (slice.len name) linked
 
-// Find the owner before copying its name. The offsets exclude the
-// cache root and the line break, even in the last row without LF.
+// The owner span excludes the cache root and any final line break.
 let {pub} owner_in : ref (slice u8) -> u32 -> u32 -> bool -> (u32, bool) :=
   | input start end linked -> (
     let (stop, key) := suffix_in input start end;
     match linked with
       | true              -> (stop, key)
       | _ when stop = end -> (stop, key)
-      | _ -> match place_in input start end with
-        | deep _ -> (stop, key)
-        | _      -> (end,  key)
+      | _ -> match place_bounds input start end with
+        | some (_, some _) -> (stop, key)
+        | _                -> (end,  key)
   )
 
-// A cache file can be the product, its key, its object or a temporary
-// file left by an interrupted move. Return the length before the suffix
-// and whether this is the key, which must go last.
+// Return the end before a key, object or numbered suffix and the key flag.
 let {pub} entry_suffix : ref (slice u8) -> (u32, bool) :=
   | name -> suffix_in name 0 (slice.len name)
 
@@ -72,22 +69,20 @@ let {pub} note := (
 let {pub} note_parts : ref (slice u8) -> note :=
   | text -> note_in text 0 (slice.len text)
 
-// Keep every field inside this note. A later colon or tab can
-// belong to a different product or even to the file listing.
 let {pub} note_in : ref (slice u8) -> u32 -> u32 -> note :=
-  | input at stop -> (
-    let (first, second, third) := fields_in input at stop;
-    match first with
-      | _ when first = stop -> path_note
-      | _ -> (
-        let colon := delimiter_before 58 input at first;
-        product_note (colon := colon, first := first, second := second, third := third)
-      )
-  )
+  | input at stop -> match note_bounds input at stop with
+    | none -> path_note
+    | some (colon, a, b, c) ->
+      product_note (colon := colon, first := a, second := b, third := c)
 
-// Each slash in a package becomes a plus in its cache folder.
-// Change only a fresh copy of the field. The use log needs the label
-// with its original slashes.
+// Keep the product bounds flat on the native path. A public sum
+// retains four words per note. Search for a colon only before the first tab.
+let {pub} note_bounds : ref (slice u8) -> u32 -> u32 -> option (u32, u32, u32, u32) :=
+  | input at stop -> match fields_in input at stop with
+    | (a, b, c) when a < stop -> some (delimiter_before 58 input at a, a, b, c)
+    | _                       -> none
+
+// Change slashes to plus signs on a copy. Keep the original use log intact.
 let {pub} flatten_package : mut (slice u8) -> u32 -> u32 / state :=
   | name at when at < slice.len name -> (
     match name[at] with
@@ -99,8 +94,7 @@ let {pub} flatten_package : mut (slice u8) -> u32 -> u32 / state :=
   )
   | _ at -> at
 
-// A product note has a label, a profile and a suffix. The graph reader
-// needs at most the first three fields of each row as well.
+// A note has label, profile and suffix. Graph rows use up to three fields.
 let {pub} field_ends : ref (slice u8) -> (u32, u32, u32) :=
   | row -> fields_in row 0 (slice.len row)
 
@@ -119,8 +113,7 @@ let delimiter_before : u8 -> ref (slice u8) -> u32 -> u32 -> u32 :=
   )
   | _ _ _ stop -> stop
 
-// A shallow path needs its slash. A deeper one needs just the bounds of
-// its package name. Both refer to the original bytes of the entry.
+// The first slash or package bounds refer to the original name.
 let {pub} place := (
   | top
   | below u32
@@ -136,16 +129,23 @@ let {pub} prefix_in : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> bool :=
     matches_name (slice.len prefix) input at prefix 0
   | _ _ _ _ -> false
 
-// The name is a span in the file listing. A slash in the next path
-// cannot change this entry's depth.
 let {pub} place_in : ref (slice u8) -> u32 -> u32 -> place :=
+  | input start stop -> match place_bounds input start stop with
+    | none               -> top
+    | some (slash, none) -> below slash
+    | some (_, some (a, b)) -> deep (start := a, stop := b)
+
+// Keep the first slash and optional package span in the current path.
+// A deep path needs no retained sum payload in either file pass.
+let {pub} place_bounds :
+  ref (slice u8) -> u32 -> u32 -> option (u32, option (u32, u32)) :=
   | input start stop -> (
     let first  := delimiter_before 47 input start stop;
     let second := delimiter_before 47 input (first + 1) stop;
     match first with
-      | _ when first = stop  -> top
-      | _ when second < stop -> deep (start := first + 1, stop := second)
-      | _                    -> below first
+      | _ when first = stop  -> none
+      | _ when second < stop -> some (first, some (first + 1, second))
+      | _                    -> some (first, none)
   )
 
 // The first slash separates a profile or folder. A second one puts

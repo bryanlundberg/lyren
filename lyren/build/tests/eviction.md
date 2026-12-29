@@ -80,3 +80,23 @@ line counts are `13000`. Keep the notes from `linked/13000` through
 `/w/linked/00000`. Expect 377,019 bytes. These cases finish in
 opposite halves of the table. If the filter stops before the first
 line, check for a list allocation in each merge pass.
+
+## Deep keys and repeated notes
+
+The [path and note readers](../capacity/entries.lyr) return flat bounds
+to the native filter. Repeated public sum payloads used to fill the
+arena before the filter could print these replies. End each line with LF.
+
+For deep keys, write `0`, a tab and `/w/`, then two empty lines. List
+`1 /w/p/.suites/000000.key` through `1 /w/p/.suites/103999.key` in
+ascending order. Expect exit zero and 2,496,017 bytes. The first line
+contains `104000` twice with a tab between them. After `0` and an empty
+line, expect the paths in reverse order, each followed by a zero byte.
+
+For product notes, write `1`, a tab and `/w/`, then one empty line.
+Write 84,000 copies of the line `//a:run`, `p`, `.b0` with tabs between
+the fields. Write one empty line, then `1 /w/p/a/run.b0` and
+`1 /w/p/a/run.b0.key` on separate lines. The incomplete graph protects
+the product even over budget. Expect exit zero and exactly 21 bytes.
+The first line contains two zeros separated by a tab. Next come `-`,
+one copy of the note and an empty line.
