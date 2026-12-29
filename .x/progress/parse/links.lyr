@@ -1,6 +1,6 @@
 let env.core.(
   array.(slice),
-  bool.(false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(diverge),
   num.(u32),
   text.(bytes),
@@ -47,10 +47,65 @@ let {pub} link_end : bytes -> u32 -> u32 -> (u32, u32) / diverge :=
   | _ i n -> (i, n)
 
 let after_link : bytes -> u32 -> u32 / diverge :=
+  | input i -> (
+    let end := link_stop input i (slice.len input);
+    after_row input end
+  )
+
+let after_row : bytes -> u32 -> u32 :=
   | input i when i < slice.len input -> (
     match input[i] with
-      | 0  -> i
       | 10 -> i + 1
-      | _  -> after_link input (i + 1)
+      | _  -> i
   )
   | _ i -> i
+
+let link_stop : bytes -> u32 -> u32 -> u32 / diverge :=
+  | input i stop when i < stop ∧ i < slice.len input -> (
+    match input[i] with
+      | 0  -> i
+      | 10 -> i
+      | _  -> link_stop input (i + 1) stop
+  )
+  | _ i _ -> i
+
+let {pub} explicit_row := (
+  | batch_end
+  | missing_target
+  | missing_marker
+  | association (u32, u32, u32, bool)
+)
+
+// Return the target start, separator and end of one nonempty row.
+// A four-byte target starting with R takes the rule path. The collector
+// still validates the issue number before checking either kind of target.
+let {pub} next_link : bytes -> u32 -> u32 -> explicit_row / diverge :=
+  | input i stop when i < stop ∧ i < slice.len input -> (
+    match input[i] with
+      | 10 -> next_link input (i + 1) stop
+      | 32 -> missing_target
+      | c  -> (
+        let gap := target_end input (i + 1) stop;
+        let end := link_stop input gap stop;
+        match hash_mark input (gap + 1) end with
+          | true  -> (
+            let rule := decide_bool (c = 82) ∧ decide_bool (gap - i = 4);
+            association (i, gap, end, rule)
+          )
+          | false -> missing_marker
+      )
+  )
+  | _ _ _ -> batch_end
+
+let target_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | input i stop when i < stop ∧ i < slice.len input -> (
+    match input[i] with
+      | 10 -> i
+      | 32 -> i
+      | _  -> target_end input (i + 1) stop
+  )
+  | _ i _ -> i
+
+let hash_mark : bytes -> u32 -> u32 -> bool :=
+  | input i end when i < end ∧ i < slice.len input -> decide_bool (input[i] = 35)
+  | _ _ _ -> false

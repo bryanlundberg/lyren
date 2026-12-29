@@ -108,8 +108,10 @@ puts it at byte offset 8 after mixing.
 
 The [full-dialect reader](parse/links.lyr) splits the issue list into batches
 of 128 nonempty rows and reads the decimal numbers in each source of links.
-The collector supplies the final zero byte and reports the reason for an
-invalid number.
+The [row check](parse/check_rows.lyr) exercises blank lines, a missing
+target, a doubled space and an unterminated final row. The collector supplies
+the final zero byte. It validates each issue number before looking up the
+target, so a bad number cannot be masked by an unknown case or rule.
 
 The [span searches](parse/spans.lyr) stop at the end of the current field
 or line. A handoff column needs a space on each side of the pipe. An escaped
