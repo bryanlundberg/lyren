@@ -124,39 +124,47 @@ let settle_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := next_walk e;
       let _ := settle_effects e ty 0 at;
       let _ := next_walk e;
-      let _ := settle_bindings e (scope_floor e) first at;
+      let _ := walk_bindings e (scope_floor e) first 0 at;
       let _ := answer_letters e first;
       store_word e 60 first
     )
 
-let settle_bindings : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e i first at -> match i < binding_count e with
-    | false -> 0
+// A call settles the bindings that remain in scope using the solution
+// rows starting at first. Before the body of a clause there are no rows
+// to settle (first = 0). Walk just the new inputs and hold their letters
+// for the surrounding call instead, see input_rows.lyr.
+let walk_bindings : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e i first held at -> match i < binding_count e with
+    | false -> held
     | true  -> (
-      let _ := settle_binding_effects e (binding_type e i) first at;
-      settle_bindings e (i + 1) first at
+      let more := walk_binding e (binding_type e i) first held at;
+      walk_bindings e (i + 1) first more at
     )
 
-let settle_binding_effects : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e ty first at -> (
+let walk_binding : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e ty first held at -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     match kind with
-      | 11 when waits e t -> settle_binding_effects e (type_second e t) first at
-      | _ when opposite (holds_part kind) -> 0
-      | _ when walked e ty                -> 0
-      | _ when opposite (walk_into e at)  -> 0
+      | 11 when waits e t -> walk_binding e (type_second e t) first held at
+      | _ when opposite (holds_part kind) -> held
+      | _ when walked e ty                -> held
+      | _ when opposite (walk_into e at)  -> held
       | _ -> (
         let _    := keep_walked e ty 0;
-        let _    := ascend_by e 2 (settle_binding_effects e (type_first e t) first at);
+        let left := ascend_by e 2 (walk_binding e (type_first e t) first held at);
         let word := latent_effects e t;
-        let _    := match has_solved_name e (names_of word) first with
-          | false -> 0
-          | true  -> solved_names e (names_of word) first (untold_effects e word)
-            |> store_word e (t + 12);
+        let more := match first with
+          | 0 -> input_letters_of e (names_of word) left at
+          | _ when has_solved_name e (names_of word) first -> (
+            let updated := solved_names e (names_of word) first (untold_effects e word);
+            let _       := store_word e (t + 12) updated;
+            left
+          )
+          | _                                              -> left;
         match holds_second kind with
-          | true  -> settle_binding_effects e (type_second e t) first at
-          | false -> 0
+          | true  -> walk_binding e (type_second e t) first more at
+          | false -> more
       )
   )
 

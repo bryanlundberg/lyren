@@ -5,49 +5,14 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let check_with_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e after result ty inner -> (
-    let held := input_rows e ty inner (node_start b after);
+let check_with_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e after result mark -> (
+    let held := match next_walk e with
+      | 0 -> 0
+      | _ -> walk_bindings e mark 0 0 (node_start b after);
     let body := check_guarded b e after result next_clause;
     let _    := release_inputs e held (node_start b body);
     body
-  )
-
-let input_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e ty inner at -> match true with
-    | _ when inner = 0       -> 0
-    | _ when next_walk e = 0 -> 0
-    | _                      -> input_domains e ty inner 0 at
-
-let input_domains : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e ty inner held at -> match true with
-    | _ when elaborate_failed e       -> held
-    | _ when opposite (is_arrow e ty) -> held
-    | _ -> (
-      let more := input_parts e (type_first e ty) held at;
-      match ty = inner with
-        | true  -> more
-        | false -> input_domains e (type_second e ty) inner more at
-    )
-
-let input_parts : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e ty held at -> (
-    let t    := resolve e ty;
-    let kind := type_kind e t;
-    match kind with
-      | 11 when waits e t                 -> input_parts e (type_second e t) held at
-      | _ when opposite (holds_part kind) -> held
-      | _ when walked e ty                -> held
-      | _ when opposite (walk_into e at)  -> held
-      | _ -> (
-        let _     := keep_walked e ty 0;
-        let names := names_of (latent_effects e t);
-        let more  := input_letters_of e names held at;
-        let left  := ascend_by e 2 (input_parts e (type_first e t) more at);
-        match holds_second kind with
-          | true  -> input_parts e (type_second e t) left at
-          | false -> left
-      )
   )
 
 // The second word of a letter is a walk number, always below the type
@@ -77,24 +42,9 @@ let input_letter : bytes -> u32 -> bool :=
     | false -> false
     | true  -> elaborate_type_base < type_second e (name * 16) + 1
 
-let called_letter : bytes -> u32 -> u32 :=
-  | e name -> match input_letter e name with
-    | true  -> letter_effects name
-    | false -> name_effects (type_first e (name * 16))
-
 // Passing h to a polymorphic function carries the letter into that
 // call's result. A closed input such as use : (u32 -> u32) -> u32
 // instead bounds h. Save that bound until the enclosing call can see it.
-let compare_input_rows : bytes -> u32 -> u32 -> bool :=
-  | e wanted found -> match true with
-    | _ when wanted = found     -> true
-    | _ when names_of found = 0 -> unify_effects e wanted found
-    | _ when 0 < next_open e (names_of wanted) -> unify_effects e wanted found
-    | _ -> (
-      let names := bound_inputs e (names_of found) wanted;
-      unify_effects e wanted (with_names found names)
-    )
-
 let bound_inputs : bytes -> u32 -> u32 -> u32 :=
   | e names wanted -> match names with
     | 0 -> 0
@@ -102,25 +52,19 @@ let bound_inputs : bytes -> u32 -> u32 -> u32 :=
       let name := first_name e names;
       let tail := later_names e names;
       let rest := bound_inputs e tail wanted;
-      match input_letter e name with
-        | false -> match tail = rest with
+      match true with
+        | _ when opposite (input_letter e name)    -> match tail = rest with
           | true  -> names
           | false -> put_name e name rest
-        | true  -> (
-          let _ := save_input_bound e name wanted;
+        | _ when has_name e (names_of wanted) name -> rest
+        | _ -> (
+          let slot := name * 16 + 8;
+          let link := new_type e type_names wanted (load_word e slot) 0 nowhere;
+          let _    := match link with
+            | 0 -> 0
+            | _ -> store_word e slot link;
           rest
         )
-    )
-
-let save_input_bound : bytes -> u32 -> u32 -> u32 :=
-  | e name wanted -> match has_name e (names_of wanted) name with
-    | true  -> 0
-    | false -> (
-      let slot := name * 16 + 8;
-      let link := new_type e type_names wanted (load_word e slot) 0 nowhere;
-      match link with
-        | 0 -> 0
-        | _ -> store_word e slot link
     )
 
 // Restore the walk number before comparing. Ordinary unification now

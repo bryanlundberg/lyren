@@ -8,19 +8,19 @@ let env.s0.mem.(bytes)
 
 // Whether two names are one letter or region, or one type of a payload.
 let same_named : bytes -> u32 -> u32 -> bool :=
-  | e left right -> match left = right with
-    | true  -> true
-    | false -> match true with
-      | _ when type_of_name e left = 0           -> false
-      | _ when type_of_name e right = 0          -> false
-      | _ when opposite (same_kind e left right) -> false
-      | _ -> same_type e (type_of_name e left) (type_of_name e right)
-
-// Whether two names that hold types are both payloads or entries of one operation.
-let same_kind : bytes -> u32 -> u32 -> bool :=
-  | e left right -> match is_payload left with
-    | true  -> is_payload right
-    | false -> plain_entry e left = plain_entry e right
+  | e left right -> match true with
+    | _ when left = right             -> true
+    | _ when type_of_name e left = 0  -> false
+    | _ when type_of_name e right = 0 -> false
+    | _ -> (
+      // Both must be payloads, or entries of the same operation.
+      let alike := match is_payload left with
+        | true  -> is_payload right
+        | false -> plain_entry e left = plain_entry e right;
+      match alike with
+        | true  -> same_type e (type_of_name e left) (type_of_name e right)
+        | false -> false
+    )
 
 let has_name : bytes -> u32 -> u32 -> bool :=
   | e names name -> match names with
@@ -213,7 +213,12 @@ let unify_effects : bytes -> u32 -> u32 -> bool :=
       let known := match given with
         | 0 -> found
         | _ -> with_names found (closed_names e (names_of found) 0);
-      let fits := takes_rest e expected known;
+      let given_names := names_of known;
+      let active      := match true with
+        | _ when given_names = 0 -> known
+        | _ when 0 < next_open e (names_of expected) -> known
+        | _ -> with_names known (bound_inputs e given_names expected);
+      let fits := takes_rest e expected active;
       let _    := allow e given expected;
       match fits with
         | true  -> admits e (load_word e 64)
@@ -235,11 +240,6 @@ let takes_rest : bytes -> u32 -> u32 -> bool :=
         true
       )
   )
-
-let covers_word : bytes -> u32 -> u32 -> bool :=
-  | e found bound -> match word_fits e found bound with
-    | true  -> instances_fit e found bound effect_fail
-    | false -> false
 
 let shares_rest : bytes -> u32 -> bool -> bool :=
   | e open covered -> match covered with
@@ -282,7 +282,12 @@ let admits : bytes -> u32 -> bool :=
 
 // Whether a row admits these effects together with what its variables stand for.
 let covers_solved : bytes -> u32 -> u32 -> bool :=
-  | e found bound -> covers_word e found (merge_words e bound (call_effects e bound))
+  | e found bound -> (
+    let solved := merge_words e bound (call_effects e bound);
+    match word_fits e found solved with
+      | true  -> instances_fit e found solved effect_fail
+      | false -> false
+  )
 
 // What a bound says of effects within it: it admits them all, its variable now
 // stands for more, it leaves some out, or nothing tells which of several variables
@@ -299,7 +304,9 @@ let admitted : bytes -> u32 -> u32 -> u32 -> admission :=
     | _ when opposite (meet_entries e (names_of bound) (names_of found)) -> admits_some
     | 0 -> match word_fits e found bound with
       | false -> admits_none
-      | true  -> payloads_admitted e found bound
+      | true  -> match instances_fit e found bound effect_fail with
+        | true  -> admits_all
+        | false -> admits_some
     | _ when 0 < next_open e (later_names e open) ->
       match covers_solved e found bound with
         | true  -> admits_all
@@ -315,12 +322,6 @@ let admitted : bytes -> u32 -> u32 -> u32 -> admission :=
           admits_more
         )
     )
-
-// Both payloads are compared as they stand.
-let payloads_admitted : bytes -> u32 -> u32 -> admission :=
-  | e found bound -> match instances_fit e found bound effect_fail with
-      | true  -> admits_all
-      | false -> admits_some
 
 // Whether the failures within the expected ones have payloads that these name. A
 // letter that the call solves has taken the others. A literal or a loan might have
@@ -392,17 +393,13 @@ let elaborate_signed := 151896
 // inferred, as the arms of a match do, and full Lyren may join the two there.
 let payload_misses : bytes -> u32 -> u32 -> u32 -> bool :=
   | e payload wanted at -> match wanted with
-    | 0 -> match at = nowhere with
-      | true  -> 0 < misses_inferred e
-      | false -> false
+    | 0 when at = nowhere -> match load_word e elaborate_signed with
+      | 0 -> 0 < unsupported e missing_effect_set nowhere
+      | _ -> false
+    | 0 -> false
     | _ when may_become e payload (payload_at e wanted) ->
       0 < unsupported e missing_effect_set at
     | _ -> payload_misses e payload (more_payloads e wanted) at
-
-let misses_inferred : bytes -> u32 :=
-  | e -> match load_word e elaborate_signed with
-    | 0 -> unsupported e missing_effect_set nowhere
-    | _ -> 0
 
 // Whether another order of checking could have given the payload the wanted type:
 // a numeral, a text and a loan take one from where they stand.
@@ -535,9 +532,10 @@ let call_name : bytes -> u32 -> u32 :=
     match true with
       | _ when is_payload name ->
         named_payload name |> resolve e |> failure_of
-      | _ when 0 < found   -> load_word e (found + 4)
-      | _ when is_row name -> called_letter e name
-      | _                  -> name_effects name
+      | _ when 0 < found           -> load_word e (found + 4)
+      | _ when input_letter e name -> letter_effects name
+      | _ when is_row name         -> name_effects (type_first e (name * 16))
+      | _                          -> name_effects name
   )
 
 // The effects of a type that a use copies. A payload is a part of the type,
@@ -547,12 +545,9 @@ let call_name : bytes -> u32 -> u32 :=
 // and in its third the variable of its latest use. A use of a
 // declaration, with a base, replaces every variable of its type, and a
 // recursive one also those that are rigid in the body around it.
-let used_effects : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e word base at -> used_names e word (names_of word) base at 0 0
-
 // What the names of a word become, in made, and how many of them altered. A word
 // whose names all stay is the same one, so the types around it stay too.
-let used_names : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let used_effects : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e word names base at made altered -> match names with
     | 0 -> match altered with
       | 0 -> word
@@ -564,16 +559,8 @@ let used_names : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | true  -> altered
         | false -> altered + 1;
       let rest := later_names e names;
-      used_names e word rest base at (put_name e own made) other
+      used_effects e word rest base at (put_name e own made) other
     )
-
-// Whether this walk opened the effect parameter of a local, see open_effects.
-let opened_by_walk : bytes -> u32 -> u32 -> bool :=
-  | e name walk -> match is_row name with
-    | false -> false
-    | true  -> match type_effects e (name * 16) with
-      | 0 -> false
-      | _ -> type_second e (type_effects e (name * 16)) = walk
 
 let used_name : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e name base at -> (
@@ -581,7 +568,11 @@ let used_name : bytes -> u32 -> u32 -> u32 -> u32 :=
     let walk := load_word e 56;
     let own  := match base with
       | 0 -> solvable e name
-      | _ when opens_one base -> opened_by_walk e name walk
+      // A local keeps all but the parameter this walk opened.
+      | _ when opens_one base -> match true with
+        | _ when opposite (is_row name) -> false
+        | _ when type_effects e old = 0 -> false
+        | _                             -> type_second e (type_effects e old) = walk
       | _                     -> is_row name;
     match true with
       | _ when 0 < type_of_name e name ->
