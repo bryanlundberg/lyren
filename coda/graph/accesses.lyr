@@ -17,6 +17,8 @@ let env.package.graph.stand
 
 let env.package.graph.affine
 
+let env.package.graph.regroup
+
 let env.package.graph.affine_gaps
 
 let env.package.graph.number.(power)
@@ -82,14 +84,78 @@ let consider : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> 0
       | false -> (
         let (base, scale, offset) := affine.field b address;
-        let proven := match unused with
-          | true  -> covered b n table size base scale offset
-          | false -> false;
-        match proven with
+        let gone := match unused with
+          | false -> false
+          | true  -> match true with
+            | _ when covered b n table size base scale offset -> true
+            | _ when kind = 3 -> joined_pair b readers at v address
+            | _               -> false;
+        match gone with
           | true  -> drop_load b at
           | false -> note b place n size base address
       )
   )
+
+// A read of the low word followed by one of the high word can still
+// trap on either. Read both ranges at once and keep the low word.
+// A page short of 4 GiB, the second address cannot wrap if the first
+// load succeeded. Require consecutive instructions, with just the
+// address calculation between them. No charge or effect can intervene.
+let joined_pair : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b readers at v address -> match true with
+    | _ when v < 2 -> false
+    | _ when cells.load4 b places.memory = 65536 -> false
+    | _ when address + 1 = v -> match stand.definition b address with
+      | sum when sum + 6 = at -> match cells.load b sum with
+        | 1 when get (b, readers + address) = 1 ->
+          join_low b readers sum address
+        | _                                     -> false
+      | _                     -> false
+    | _                      -> false
+
+let join_low : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b readers sum address -> match before_sum b readers sum (address - 1) with
+    | 0  -> false
+    | at -> (
+      let x        := stand.operand b (at  + 2);
+      let y        := stand.operand b (sum + 2);
+      let z        := stand.operand b (sum + 4);
+      let adjacent := match true with
+        | _ when x = y -> is_four b z
+        | _ when x = z -> is_four b y
+        | _            -> false;
+      match adjacent with
+        | false -> false
+        | true  -> (
+          let _ := regroup.move_to b at regroup.with_word;
+          let _ := stand.mark_dead b address;
+          true
+        )
+    )
+
+let is_four : bytes -> u32 -> bool :=
+  | b v -> match stand.is_constant b v with
+    | false -> false
+    | true  -> stand.constant_low b v = 4
+
+// The literal 4 may stand just before the sum. Check instruction
+// boundaries with their defining values, even for a single literal.
+let before_sum : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b readers sum v -> match stand.definition b v with
+    | 0 -> 0
+    | at when at + 6 = sum -> match cells.load b at with
+      | 0 when 0 < v -> low_word b readers at (v - 1)
+      | _            -> 0
+    | _                    -> low_word b readers sum v
+
+let low_word : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b readers stop v -> match stand.definition b v with
+    | at when at + 4 = stop -> match true with
+      | _ when get (b, readers + v) = 0 -> 0
+      | _ when stand.is_settled b at    -> 0
+      | _ when cells.load b at = 28     -> at
+      | _                               -> 0
+    | _                     -> 0
 
 // Record the exact address first. The per-base slot is only a link
 // to that fact, so it never holds a width from a different block.

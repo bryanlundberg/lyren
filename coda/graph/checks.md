@@ -314,25 +314,22 @@ a = lt_u p 65521; check a
 r = add p 12; y = load32 r
 ```
 
-The lowerers leave such a load out by themselves, but they had computed its address by
-then.
+The lowerers can omit the load but may already have computed its address.
+[accesses.lyr](accesses.lyr) also drops a load after a dominating access
+of at least the same width at the same address. Memory never shrinks,
+so this holds even across calls and stores. In a loop copying records,
+this saved 43 % of x86-64 instructions for [Are We Fast Yet](../../.x/bench/awfy/README.md)
+`nbody` and 18 % for `bounce`.
 
-[accesses.lyr](accesses.lyr) lets more of them go. If every way to the load passes an earlier
-load or store at the same address, with as many bytes or more, then that one did not trap. The
-memory never gets smaller, so this one cannot trap either, whatever a call or a store in
-between did:
-
-```text
-x = load32 p;  store32 p y;  z = load32 p      nobody reads z
-```
-
-A copy of a record in a loop does this for each field that it does not use. So `nbody` of
-[Are We Fast Yet](../../.x/bench/awfy/README.md) took 43 % fewer instructions on x86-64, and
-`bounce` 18 %. A four-byte load at `p + 4` can still trap after
-a four-byte load at p. So can a wider load at p without any alignment
-information. An earlier access on just one path gives no guarantee.
-In a module with [threads](threads.md) all of them stay, since the interpreter tells of a race at
-such a load.
+A load at p leaves open whether the next word fits. For two consecutive
+`load32`s at p and p + 4 with only the private address calculation between
+them, [read_pair](../../tests/compiler/coda/graph/modules/read_pair.coda)
+shows how to keep both traps. If only the first value is read, use
+`wrap (load64 p)`. The low bytes come first. Below 65,536 pages, p + 4
+cannot wrap after a successful first load. At 65,536 pages, p = −4
+can read both ends separately, so keep both loads. A charge between them
+can exhaust the budget before the second fault. In modules with
+[threads](threads.md) keep every access for race detection.
 
 ### Bounds from accesses
 
