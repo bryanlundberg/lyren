@@ -212,6 +212,13 @@ type. A hidden declaration fails at the import, and a local import fails
 at the next module's use of the alias. These check access to the type
 itself. They leave the private unit dictionary scenario pending.
 
+The `stop` pins distinguish the two
+[construction phases](../../../lyren/.x/spec/07-defaults.md#products).
+Failure of the explicit middle argument leaves only its own log.
+When omitted, that field fails after the first initializer and the last
+one never runs. Passing 9 instead keeps the function within `/ log`,
+and both neighboring initializers run after the argument.
+
 cases.jsonl takes no new rows, since new test data stays out of JSONL.
 A pinned program in [pins/](pins/) has no expect field. Its line in
 pins.txt states the whole observation instead: the checker's verdict
@@ -260,6 +267,10 @@ suites when adding a pin.
 | [import_hidden](pins/import_hidden.lyr) | private | A private type cannot be renamed by a client. |
 | [reexport_unit](pins/reexport_unit.lyr) | alias | The public import keeps the original constructor. |
 | [reexport_hidden](pins/reexport_hidden.lyr) | private | A local rename is hidden from the client. |
+| [stop_given](pins/stop_given.lyr) | failure | The explicit argument fails before any defaults. |
+| [stop_fill](pins/stop_fill.lyr) | failure | The middle initializer fails after the first. |
+| [stop_bound](pins/stop_bound.lyr) | effects | The log-only signature excludes failure. |
+| [stop_skip](pins/stop_skip.lyr) | override | An override removes the failure effect. |
 
 ## Controls
 
