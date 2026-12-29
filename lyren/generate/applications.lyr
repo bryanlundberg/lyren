@@ -465,13 +465,16 @@ let ran_early : bytes -> u32 -> u32 -> bool :=
 let pass_value :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b row pattern argument expected count at early -> (
-    let (place, first)   := argument_value g b argument expected early;
-    let (given, value)   := read_shown g b pattern argument place first;
-    let (found, operand) :=
+    let shared := written_ref b (input_written b pattern);
+    let (place, first, temp) := argument_value_for g b argument expected early shared;
+    let (given, value)       := read_shown g b pattern argument expected place first;
+    let (found, operand)     :=
       as_octets g b given value expected (node_start b argument);
     let ty     := passed_type found expected;
-    let action := waiting_action g found expected count (node_start b argument)
-      |> inner_action g b argument;
+    let action := match temp with
+      | true  -> temp_place_action ty
+      | false -> waiting_action g found expected count (node_start b argument)
+        |> inner_action g b argument;
     let taken := fit_argument g b row pattern argument ty expected;
     match taken with
       | 0 -> 0
@@ -479,13 +482,19 @@ let pass_value :
         (array_loan_passed g b found taken operand at) action 0 at
   )
 
+let temp_place_action : u32 -> u32 :=
+  | ty -> match is_spread ty with
+    | true  -> ty
+    | false -> unwind_lent
+
 // What ref a takes of a call that gives a place is the value there.
-let read_shown : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b pattern argument ty operand -> (
+let read_shown : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b pattern argument expected ty operand -> (
     let written := unwrapped b (input_written b pattern);
-    let shown   := match is_storage ty with
-      | true  -> prelude_code b (first_child b written) = word_ref
-      | false -> false;
+    let shown   := match true with
+      | _ when is_storage expected -> false
+      | _ when is_storage ty       -> prelude_code b (first_child b written) = word_ref
+      | _                          -> false;
     match shown with
       | true  -> read_place g ty operand (node_start b argument)
       | false -> (ty, operand)
@@ -532,25 +541,43 @@ let run_early : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b input pattern types at -> match input with
     | 0 -> 0
     | _ when numeral_node b (unwrapped b input) -> 0
-    | _ when 0 < pattern -> keep_early g b input (argument_input g b types pattern) at
+    | _ when 0 < pattern -> keep_early_for g b input (argument_input g b types pattern)
+      (written_ref b (input_written b pattern)) at
     | _ when named_owner g b input = 0 -> keep_early g b input 0 at
     | _ -> lacking g lacking_expression (node_start b input)
 
 let keep_early : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b input expected at -> (
+  | g b input expected at -> keep_early_for g b input expected false at
+
+let keep_early_for : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | g b input expected shared at -> (
     let _ := expect g b input expected;
-    let (ty, operand) := lower_argument g b input expected;
-    let entry := push_unwind g (held_action g ty) operand at;
+    let (ty, operand, temp) := lower_argument_for g b input expected shared;
+    let action := match temp with
+      | true  -> drop_action g ty
+      | false -> held_action g ty;
+    let entry := push_unwind g action operand at;
     let _     := push_unwind g 0 ty at;
     entry
   )
 
 let argument_value : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b argument expected early -> match ran_early b argument early with
-    | false -> lower_argument g b argument expected
+  | g b argument expected early -> (
+    let (ty, operand, _) := argument_value_for g b argument expected early false;
+    (ty, operand)
+  )
+
+let argument_value_for :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> (u32, u32, bool) :=
+  | g b argument expected early shared -> match ran_early b argument early with
+    | false -> lower_argument_for g b argument expected shared
     | true  -> (
+      let ty   := unwind_operand g (early + 1);
+      let temp := match 0 < unwind_action g early with
+        | true  -> is_storage ty
+        | false -> false;
       let _ := forget_entry g early;
-      (unwind_operand g (early + 1), unwind_operand g early)
+      (ty, unwind_operand g early, temp)
     )
 
 // A call of the function value of type ty, whose words start at operand, that

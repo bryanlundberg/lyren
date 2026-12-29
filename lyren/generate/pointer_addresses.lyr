@@ -19,6 +19,22 @@ let pointer_value_meta := 64
 
 let local_owned        := 524288
 
+let local_shared       := 1048576
+
+let is_shared_place : bytes -> u32 -> bool :=
+  | g index -> load_word g (local_record index + 12) / local_shared % 2 = 1
+
+// Whether a storage local holds an immutable scalar place (a shared `ref` loan or an
+// owned non-`mut` local promoted solely for `ptr.from_ref`). Escaping closures must
+// copy such locals by value unless the closure itself takes `ptr.from_ref` or calls a
+// sharer.
+let is_immutable_place : bytes -> u32 -> bool :=
+  | g index -> match is_shared_place g index with
+    | true  -> true
+    | false -> match local_mutable g index with
+      | true  -> false
+      | false -> load_word g (local_record index + 12) / local_owned % 2 = 1
+
 // Byte stride of a scalar pointee supported for pointer addresses, or 0.
 let scalar_stride : u32 -> u32 :=
   | ty -> match ty with
@@ -275,25 +291,7 @@ let map_inline_clause :
       )
   )
 
-// Whether the unit names any pointer address/derivation operation.
-let scans_addresses : bytes -> u32 -> bool :=
-  | b node -> match node < load_word b 20 with
-    | false -> false
-    | true  -> (
-      let hit := match node_kind b node = tree_select with
-        | false -> false
-        | true  -> match pointer_call_of b (first_child b node) with
-          | tells_address  -> true
-          | moves_address  -> true
-          | moves_elements -> true
-          | maps_address   -> true
-          | _              -> false;
-      match hit with
-        | true  -> true
-        | false -> scans_addresses b (node + 20)
-    )
-
-// Whether `ptr.from_ref name` (or `name |> ptr.from_ref`) stands between
+// Whether `ptr.from_ref name` (or `ptr.from_ref name.field`) stands between
 // `start` and `stop` in the enclosing declaration.
 let referred_in : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b name start stop node -> match node with
@@ -310,7 +308,7 @@ let referred_in : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         | _ when opposite (node_kind b head = tree_select) -> false
         | _ when 0 < next_sibling b arg -> false
         | _ -> match pointer_call_of b (first_child b head) with
-          | points_shared -> refers_to_name b name (unwrapped b arg)
+          | points_shared -> refers_to_name b name (rooted b arg)
           | _             -> false;
       match hit with
         | true  -> true
@@ -397,3 +395,56 @@ let is_owned_scalar_expr : bytes -> bytes -> u32 -> bool :=
         | 37 -> true
         | _  -> false
     )
+
+// Whether `name` is passed between `start` and `stop` to a sharer declaration or `ref`
+// inside a sharer (so `name` needs a cell-backed place to preserve its address).
+let handed_to_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | g b name start stop node -> match has_sharers g b with
+    | false -> false
+    | true  -> hands_to_sharer g b name start stop node
+
+let hands_to_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | g b name start stop node -> match true with
+    | _ when node = 0 -> false
+    | _ when opposite (node_kind b node = tree_apply) ->
+      hands_to_sharer g b name start stop (node_before b node)
+    | _ when opposite (lies_within b node start stop) ->
+      hands_to_sharer g b name start stop (node_before b node)
+    | _ -> (
+      let head := first_child b node;
+      let hit  := match named_among b name (next_sibling b head) with
+        | false -> false
+        | true  -> calls_sharer g b head;
+      match hit with
+        | true  -> true
+        | false -> hands_to_sharer g b name start stop (node_before b node)
+    )
+
+let calls_sharer : bytes -> bytes -> u32 -> bool :=
+  | g b head -> (
+    let callee := called_row g b head;
+    match true with
+      | _ when prelude_code b head = word_ref -> refers_input g b (node_start b head)
+      | _ when 0 < callee -> is_sharer g callee
+      | _ when 0 < prelude_code b (called_name b head) -> false
+      | _ when node_kind b head = tree_select          -> false
+      | _ -> refers_input g b (node_start b head)
+  )
+
+// Whether a closure body `[start, stop]` derives a pointer via `ptr.from_ref` or hands
+// `name` to a sharer, so it needs the cell handle rather than a copied value.
+let shares_address_in : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b name start stop -> (
+    let last := nodes_at b start;
+    match contains_from_ref b start stop last with
+      | true  -> true
+      | false -> handed_to_sharer g b name start stop last
+  )
+
+let contains_from_ref : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b start stop node -> match true with
+    | _ when node = 0 -> false
+    | _ when opposite (lies_within b node start stop) ->
+      contains_from_ref b start stop (node_before b node)
+    | _ when is_from_ref_call b node -> true
+    | _ -> contains_from_ref b start stop (node_before b node)

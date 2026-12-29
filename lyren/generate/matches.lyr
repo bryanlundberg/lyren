@@ -40,13 +40,42 @@ let match_value : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
     let subject := first_child b node;
     let first   := child_of b (sibling_of b subject);
-    let (given, operand) := match node_detail b node = 1 with
+    let (raw, raw_op) := match node_detail b node = 1 with
       | true  -> match_subject g b subject
       | false -> lower g b subject;
+    let (given, operand) := match true with
+      | _ when generation_failed g -> (raw, raw_op)
+      | _ when opposite (reads_matched_place g b raw first) -> (raw, raw_op)
+      | _ -> read_place g raw raw_op (node_start b subject);
     match infallible_transfer g b node given with
       | true  -> lower g b (arm_body b first)
       | false -> choose_value g b node subject first given operand
   )
+
+// Dereference a bool or multi-word scalar place when a match arm inspects its value
+// rather than merely binding a name or wildcard (1-word integers use number_place).
+let reads_matched_place : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b ty first -> match true with
+    | _ when opposite (is_storage ty) -> false
+    | _ when number_place ty          -> false
+    | _ when opposite (pointed (owned_in ty)) -> false
+    | _ when arms_bind_only g b first         -> false
+    | _                                       -> true
+
+let arms_bind_only : bytes -> bytes -> u32 -> bool :=
+  | g b clause -> match clause with
+    | 0 -> true
+    | _ -> (
+      let pattern := child_of b clause;
+      let (name, payload) := pattern_parts b pattern;
+      let plain := match true with
+        | _ when 0 < payload -> false
+        | _ when opposite (node_kind b name = tree_name) -> false
+        | _ -> opposite (names_value g b pattern);
+      match plain with
+        | false -> false
+        | true  -> arms_bind_only g b (sibling_of b clause)
+    )
 
 // The prefix has already run. When it cannot fail, only the receiving
 // call remains. No code can bind or re-raise a payload of type never.

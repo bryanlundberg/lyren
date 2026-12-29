@@ -646,15 +646,15 @@ its value. Status 1 means it failed and already dropped what it held.
   these numbers, and its caller writes there or reads what the place holds. An element
   `xs[i]` that such a call takes or gives is the [place of its words](lent_parts.lyr) in
   the block of `xs`, or that of [its bytes](small_places.lyr) for a `u8` and the like.
-  A `ptr t` or `ptr_mut t` carries the records of its scalar place and its byte offset
-  (see [pointer_addresses.lyr](pointer_addresses.lyr)); `ptr.address`, `ptr.offset`,
-  `ptr.with_address`, `ptr.map_address` (inline transform) and `ptr.as_const` check
-  origin bounds and raise `fail bounds` outside `[0, stride]`. An access that the
-  [evaluator](../interpret/pointers.md) ends as invalid is not found here. A tuple, a
-  record and an option may hold a pointer, and `ptr a` tells a generic function what `a`
-  is. An unaligned access is one like any other. Unsupported are a pointer to anything
-  but a named number or bool, one in an array or in what `main` gives or fails with, a
-  write to a tuple with labels, and `ptr.from_ref` of a `ref` input with addresses.
+  A `ptr t` or `ptr_mut t` carries its scalar place records and byte offset
+  ([pointer_addresses.lyr](pointer_addresses.lyr)); `ptr.address`, `ptr.offset`,
+  `ptr.with_address`, `ptr.map_address` and `ptr.as_const` check `[0, stride]` and raise
+  `fail bounds`. With address observation, declarations deriving or forwarding pointers
+  from a concrete scalar `ref t` carry its place records ([fillers.lyr](fillers.lyr)),
+  while other `ref` inputs stay by value. Invalid accesses ([evaluator](../interpret/pointers.md))
+  are unchecked; tuples, records and options hold pointers, `ptr a` tells `a`, and
+  unaligned accesses match aligned ones. Unsupported: non-scalar/unnamed pointees,
+  pointers in arrays or `main`, labeled-tuple writes, and generic `ref a` with addresses.
 - **Direct initialization.** `box e` is an ordinary strict call: it
   evaluates `e`, then requests the box's slot, like a constructor with
   one field. `box.init e` reserves the box's slot first and runs `e` only when the

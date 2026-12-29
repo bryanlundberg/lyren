@@ -260,7 +260,8 @@ let bind_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let bind_told : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b pattern written told rest -> (
     let (value, base) := initial_value g b written;
-    let marks := base + owned_scalar_mark g b 0 value;
+    let at    := node_start b pattern;
+    let marks := base + owned_scalar_mark g b 0 value + shared_binding g b value at;
     let _     := expect g b value told;
     let _     := match told with
       | 0 -> note_guess g b value
@@ -292,9 +293,11 @@ let bind_typed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> (
         let (source, base) := initial_value g b value;
         let (ty, operand, flags) := lower_against g b signature source base;
-        let marks := flags + owned_scalar_mark g b (first_child b signature) source;
-        let _     := bind_lowered g b pattern ty operand marks rest;
-        let _     := match true with
+        let at    := node_start b pattern;
+        let marks := flags + owned_scalar_mark g b (first_child b signature) source
+          + shared_binding g b source at;
+        let _ := bind_lowered g b pattern ty operand marks rest;
+        let _ := match true with
           | _ when generation_failed g       -> 0
           | _ when opposite (holds_owner ty) -> 0
           | _ when reserves_empty g b source -> begin_fields g b pattern ty
@@ -353,9 +356,15 @@ let lower_against : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | true  -> (0, 0, 0)
       | false -> (
         let _ := expect g b value written;
-        let (found, first) := match reserves_empty g b value with
+        let (raw, raw_op) := match reserves_empty g b value with
           | true  -> empty_words_of g b written at
           | false -> lower_initial g b value marks;
+        let (found, first) := match true with
+          | _ when generation_failed g -> (raw, raw_op)
+          | _ when is_storage raw -> match written = held_in raw with
+            | true  -> read_place g raw raw_op at
+            | false -> (raw, raw_op)
+          | _                     -> (raw, raw_op);
         let (ty, operand) := as_octets g b found first written at;
         let bound := match true with
           | _ when generation_failed g -> 0
@@ -414,13 +423,34 @@ let keep_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let entry := match holds with
       | true  -> push_unwind g (drop_action g ty) operand at
       | false -> 0;
-    let owned_flag := marks / local_owned % 2 * local_owned;
-    let flags      := match true with
+    let owned_flag  := marks / local_owned % 2 * local_owned;
+    let shared_flag := match true with
+      | _ when opposite (is_storage found) -> 0
+      | _ when places_owner found          -> 0
+      | _                                  -> marks / local_shared % 2 * local_shared;
+    let flags := match true with
       | _ when places_owner found     -> local_changes
       | _ when changes_in_place found -> marks % local_owned
       | _ when is_product found -> match holds_owner found with
         | true  -> marks % local_owned
         | false -> 0
       | _                       -> 0;
-    push_local g b pattern ty operand (entry + flags + owned_flag) at
+    push_local g b pattern ty operand (entry + flags + owned_flag + shared_flag) at
+  )
+
+// Mark a binding as a shared scalar loan only inside a sharer declaration when its RHS
+// is not an exclusive `mut` loan or a non-shared local.
+let shared_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b value at -> (
+    let inner := unwrapped b value;
+    let local := match node_kind b inner = tree_name with
+      | true  -> find_local g b inner
+      | false -> 0;
+    match true with
+      | _ when opposite (refers_input g b at)           -> 0
+      | _ when lends_exclusively g b value              -> 0
+      | _ when opposite (node_kind b inner = tree_name) -> local_shared
+      | _ when local = 0 -> 0
+      | _ when is_shared_place g (local - 1) -> local_shared
+      | _                                    -> 0
   )

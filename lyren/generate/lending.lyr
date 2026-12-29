@@ -19,9 +19,11 @@ let call_use := (
 // copy of what they hold. The checker has seen that nobody else uses the place
 // meanwhile.
 let writes_place : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | g b clause name local -> match is_storage (local_type g local) with
-      | false -> false
-      | true  -> (
+  | g b clause name local -> match true with
+      | _ when opposite (is_storage (local_type g local)) -> false
+      | _ when is_immutable_place g local ->
+        shares_address_in g b name (node_start b clause + 1) (node_end b clause)
+      | _ -> (
         let start := node_start b clause + 1;
         let stop  := node_end b clause;
         match true with
@@ -53,7 +55,9 @@ let hands_place : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b index name -> (
     let ty := local_type g index;
     match true with
-      | _ when is_storage ty -> passes_loan g b name
+      | _ when is_storage ty -> match is_shared_place g index with
+        | true  -> true
+        | false -> passes_loan g b name
       | _ when opposite (local_borrowed g index)  -> false
       | _ when opposite (is_exclusive ty)         -> false
       | _ when opposite (names_block (unlent ty)) -> false
@@ -319,10 +323,12 @@ let input_use : bytes -> bytes -> u32 -> u32 -> call_use :=
     match true with
       | _ when place = 0       -> unclear_use
       | _ when place = pattern -> reads_place
-      | _ when node_kind b place = tree_apply ->
-        match written_mut b place with
-          | true  -> shares_place
-          | false -> reads_place
+      | _ when node_kind b place = tree_apply -> match true with
+        | _ when written_mut b place                -> shares_place
+        | _ when opposite (written_ref b place)     -> reads_place
+        | _ when opposite (code < syntax_node_base) -> reads_place
+        | _ when is_sharer g code -> shares_place
+        | _                       -> reads_place
       | _ when opposite (node_kind b place = tree_name) -> reads_place
       | _ -> match find_declared g b place with
         | 0 -> reads_place
