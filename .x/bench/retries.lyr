@@ -9,6 +9,7 @@ let env.s0.mem.(bytes, get)
 
 let retry_pass : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | g b kept count owner name plain again -> (
+    let _      := retry_check_arms g (load_word g generate_stored_base);
     let after  := load_word g generate_taken_base;
     let peak   := larger_of (load_word kept 32) (larger_of count after);
     let pass   := load_word kept 28 + 1;
@@ -82,6 +83,27 @@ let retry_clear : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _ := store_word kept 44 (load_word kept 44 + (stop - start));
     clear_registers g start stop
   )
+
+// In these inputs, a dispatcher reads and calls each arm. A missing read can
+// leave the same output here but prevent a later change from reaching it.
+let retry_check_arms : bytes -> u32 -> u32 :=
+  | g count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let record := arm_record (count - 1);
+      let caller := load_word g record;
+      let callee := shape_code g (load_word g (record + 4)) - 1;
+      let marks  := get (g, call_mark caller callee);
+      let both   := match mask_has marks called_read with
+        | true  -> mask_has marks called_outside
+        | false -> false;
+      match both with
+        | true  -> retry_check_arms g (count - 1)
+        | false -> (
+          let _ := retry_field "missing dispatcher marks for arm " (count - 1);
+          write 10
+        )
+    )
 
 // Check even the rows skipped by the reset. A stale mark must fail
 // the comparison with the ordinary generator after trace lines go away.

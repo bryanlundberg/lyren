@@ -46,8 +46,11 @@ Run both blocks in the same Bash session from the repository root. The
 first adds six words to the saved header in a copy of the boot unit.
 It saves the request before `note_taken` consumes it and calls
 [retries.lyr](retries.lyr) after the retry decision. It counts the bytes
-passed to `clear_registers` in `run_again` and checks that every call mark
-is zero before restoring the tables, including in rows the reset skipped.
+passed to `clear_registers` in `run_again`. At the end of each pass it checks
+for both a read and a call from the dispatcher to each recorded arm.
+After each reset it checks that every call mark is zero before restoring
+the tables, including in rows the reset skipped. A missing or stale mark
+leaves a line in the output that fails the comparison below.
 The installed tools and the programs they normally emit keep their original
 formats.
 
