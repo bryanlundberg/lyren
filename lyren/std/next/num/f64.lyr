@@ -147,27 +147,35 @@ let {pub} of_i64 : i64 -> f64 :=
 // infinite one and a NaN. Round x first to get the i64 beside it, as in
 // x |> math.floor |> f64.to_i64.
 let {pub} to_i64 : f64 -> option i64 :=
-  | x -> match x with
-    | _ when x < -0x1p63 -> none
-    | _ when x < 0x1p63  -> joined (whole (x * 0x1p-32)) x
-    | _                  -> none
-
-let joined : f64 -> f64 -> option i64 :=
-  | high x -> (
-    let rest := x - high * 0x1p32;
-    match rest with
-      | _ when ieee.equal rest (whole rest) ->
-        some (small high * 0x100000000 + small rest)
-      | _                                   -> none
+  | x -> (
+    let w := bits.u64 x;
+    let n := w & 0x7fffffffffffffff;
+    // With sign zero or minus one, (v ^ sign) - sign gives v or -v.
+    let sign := 0 - i64 (w >> 63);
+    match n with
+      | _ when n < 0x4330000000000000 -> small sign (bits.f64 n)
+      | _ when n < 0x43e0000000000000 -> (
+        // At and above 2^52 every number is whole. The exponent gives
+        // the number of trailing zeros after the 53 significant bits.
+        let k := u32 ((n >> 52) - 1075 & 15) & 15;
+        let v := ((n & 0xfffffffffffff) + 0x10000000000000) << k;
+        some ((i64 (v & 0x7fffffffffffffff) ^ sign) - sign)
+      )
+      | _ when w = 0xc3e0000000000000 -> some (-9223372036854775808)
+      | _                             -> none
   )
 
-// The whole number beside a number below 2^51, and the same as an i64. The digits
-// of a sum with 1.5 * 2^52 end at the ones.
-let whole : f64 -> f64 :=
-  | x -> x + 0x1.8p52 - 0x1.8p52
-
-let small : f64 -> i64 :=
-  | x -> i64 (bits.u64 (x + 0x1.8p52) & 0xfffffffffffff) - 0x8000000000000
+// Below 2^52 the sum puts the ones at the low bit. Subtracting the
+// bias recovers the magnitude exactly just when it had no fractional part.
+// This check also rejects 2^52 - 0.5, whose sum rounds up to 2^53.
+let small : i64 -> f64 -> option i64 :=
+  | sign x -> (
+    let y := x + 0x1p52;
+    match x with
+      | _ when ieee.equal (y - 0x1p52) x ->
+        some ((i64 (bits.u64 y & 0xfffffffffffff) ^ sign) - sign)
+      | _                                -> none
+  )
 
 // Every f32 is an f64 too.
 let {pub} of_f32 : f32 -> f64 :=
