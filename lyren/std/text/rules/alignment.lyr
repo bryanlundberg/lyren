@@ -4,7 +4,7 @@ let env.core.(
   array.(slice),
   bool.(bool, false, true),
   effect.(state),
-  mem.(mut),
+  mem.(mut, ref),
   num.(u8, u32),
 )
 
@@ -35,3 +35,60 @@ let {pub} mark : mut (slice u8) -> side -> bool / state :=
     true
   )
   | _ _ -> false
+
+// A final LF or CRLF terminates the last line without starting another.
+// Return how many bytes to copy and how many the escaped cell needs.
+let {pub} cell_size : ref (slice u8) -> (u32, u32) :=
+  | text -> (
+    let stop := cell_end text (slice.len text);
+    (stop, expanded_size text stop 0)
+  )
+
+let cell_end : ref (slice u8) -> u32 -> u32 :=
+  | text end when 0 < end ∧ end ≤ slice.len text ∧ (text[end - 1] = 10) ->
+    before_lf text (end - 1)
+  | _ end -> end
+
+let before_lf : ref (slice u8) -> u32 -> u32 :=
+  | text at when 0 < at ∧ at ≤ slice.len text ∧ (text[at - 1] = 13) -> at - 1
+  | _ at -> at
+
+let expanded_size : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | text remaining width when 0 < remaining ∧ remaining ≤ slice.len text -> (
+    match text[remaining - 1] with
+      | 10 when 1 < remaining ∧ (text[remaining - 2] = 13) ->
+        expanded_size text (remaining - 2) (width + 4)
+      | 10  -> expanded_size text (remaining - 1) (width + 4)
+      | 124 -> expanded_size text (remaining - 1) (width + 2)
+      | _   -> expanded_size text (remaining - 1) (width + 1)
+  )
+  | _ _ width -> width
+
+// The caller copies the prefix into its final buffer. Work backwards
+// so writing a backslash or <br> never touches an unread byte.
+let {pub} escape_cell : mut (slice u8) -> u32 -> () / state :=
+  | text stop -> expand text stop (slice.len text)
+
+let expand : mut (slice u8) -> u32 -> u32 -> () / state :=
+  | text remaining end when 0 < remaining ∧ remaining < end ∧ end ≤ slice.len text -> (
+    match text[remaining - 1] with
+      | 10 when 3 < end -> (
+        let before := before_lf text (remaining - 1);
+        text[end - 4] := 60;
+        text[end - 3] := 98;
+        text[end - 2] := 114;
+        text[end - 1] := 62;
+        expand text before (end - 4)
+      )
+      | 124 when 1 < end ∧ end ≤ slice.len text  -> (
+        text[end - 2] := 92;
+        text[end - 1] := 124;
+        expand text (remaining - 1) (end - 2)
+      )
+      | byte when 0 < end ∧ end ≤ slice.len text -> (
+        text[end - 1] := byte;
+        expand text (remaining - 1) (end - 1)
+      )
+      | _                                        -> ()
+  )
+  | _ _ _ -> ()
