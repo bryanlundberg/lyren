@@ -225,7 +225,9 @@ other failure rows, patterns on texts and `new t with`. S0 has the
 [limits](../bootstrap/c0/core/README.md) of C0: 62 words in the frame of a function and
 48 levels of expressions. Inputs of more words end the writer with `limit bindings` and
 46 locals in a row are the most before `limit nesting`, each at the name of the
-declaration. A match returning a product known to exceed 62 words gives
+declaration. The depth check skips the contents of an S0 byte literal. For example,
+a semicolon there cannot introduce a local and a right parenthesis cannot close
+the surrounding expression. A match returning a product known to exceed 62 words gives
 `limit bindings` at the match. The locals of a function and the arguments
 of its calls count too, and where only these pass a limit C0 refuses the
 written text.
