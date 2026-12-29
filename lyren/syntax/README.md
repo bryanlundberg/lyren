@@ -109,17 +109,14 @@ value       = scope | ["with"] expression    -- rule 13 picks the reading
 sum         = ("|" atom* [":" result])+      -- the first ends at | or )
 ```
 
-Tokenize `||` and `|>` before a bare bar. Keywords are `let`, `match`,
-`with` and `when`. A name starts with a letter or an underscore and
-continues with letters, Unicode decimal digits, underscores and combining marks from
-U+0300 to U+036F, except the default ignorable U+034F, and the combining
-kana voicing marks U+3099 and U+309A. Besides ASCII, letters are the
-Latin-1, Latin Extended and Latin Extended Additional, Greek with its
-accented capitals, Cyrillic with its supplement, kana, Han, Hangul and
-Deseret ranges with the kana and Han marks that XID_Start admits. Han includes
-all unified ideograph extensions through J in Unicode 17, with unassigned gaps
-and the compatibility supplement excluded. So `α`, `naïve`,
-`Ґа`, `ết`, `Άλ`, `ユーザー`, `人々` and `値２` are names. A string ends
+Tokenize `||` and `|>` before `|`. Keywords are `let`, `match`, `with` and `when`.
+A name starts with a letter or underscore. It can continue with either, Unicode
+decimal digits, U+0300 to U+036F except U+034F, or U+3099 and U+309A. Letters
+include ASCII, Latin-1, Latin Extended and Latin Extended Additional, Greek with
+accented capitals, Cyrillic with its supplement, kana, Han, Hangul and Deseret.
+Kana and Han admit XID_Start marks. Han covers unified extensions through J,
+excluding gaps and compatibility ideographs. So `α`, `naïve`, `Ґа`, `ết`, `Άλ`,
+`ユーザー`, `人々` and `値２` are names. A string ends
 at the next unescaped quote on its line outside its holes. A byte
 outside valid UTF-8 in a string, raw or multiline, or in a hole ends an
 error token right after it, since a `str` holds only valid UTF-8, and
