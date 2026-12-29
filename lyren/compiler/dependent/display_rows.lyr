@@ -1,4 +1,4 @@
-// Render binders, their usages and rows, and differences between pair types.
+// Render binders, their usages and rows, and differences in pairs and paths.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
@@ -148,7 +148,7 @@ let {super} show_label : bytes -> bytes -> u32 -> u32 :=
 let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
   | b expected actual budget -> match tag_of b expected with
     | 46 when tag_of b actual = 46 -> (
-      let (i, p, x, q, y) := pair_difference b expected actual 1;
+      let (i, p, x, q, y) := pair_difference b expected actual 1 0 0;
       match budget / 2 < i with
         | true  -> (i, p, x, q, y)
         | false -> (0, 0, expected, 0, actual)
@@ -156,22 +156,28 @@ let {super} mismatch_fields : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32,
     | _                            -> (0, 0, expected, 0, actual)
 
 // Inspect saved normal forms only. Conversion after a rejection can fail
-// or allocate. A variable is the same allocation, regardless of spelling.
-let pair_difference : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
-  | b x y i -> match tag_of b x with
+// or allocate. Carry the two keys of a leading type field. Its uses can
+// agree across separately elaborated pairs, even with different keys.
+let pair_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  (u32, u32, u32, u32, u32) :=
+  | b x y i left right -> match tag_of b x with
     | 46 when tag_of b y = 46 -> (
       let p    := first b x;
       let q    := first b y;
       let a    := second b x;
       let c    := second b y;
       let same := match tag_of b a with
-        | 1 -> a = c
+        | 1 when a = left  -> c = right
+        | 1 when c = right -> false
+        | 1                -> a = c
         | kind when kind = tag_of b c -> primitive_type kind
         | _                           -> false;
       match true with
-        | _ when same_labels b p q -> match same with
-          | true  -> pair_difference b (third b x) (third b y) (i + 1)
-          | false -> different_types b a c i
+        | _ when same_labels b p q -> match true with
+          | _ when same -> pair_difference b (third b x) (third b y) (i + 1) left right
+          | _ when leading_type b i a c ->
+            pair_difference b (third b x) (third b y) 2 p q
+          | _                           -> different_types b a c i
         // Only the last label differs. Check the first field before it.
         | _ when same_name b (third b p) (third b q) -> match same with
           | true  -> (i + 1, second b p, third b x, second b q, third b y)
@@ -180,8 +186,25 @@ let pair_difference : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
     )
     | _                       -> different_types b x y i
 
+// Only closed levels with the same offset. Leave maxima and variables
+// to conversion, which already ran before the failure.
+let leading_type : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b i x y -> match tag_of b x with
+    | _ when 1 < i -> false
+    | 3 when tag_of b y = 3 -> (
+      let u := first b x;
+      let v := first b y;
+      match tag_of b u with
+        | 15 when tag_of b v = 15 -> match first b u + first b v with
+          | 0 -> second b u = second b v
+          | _ -> false
+        | _                       -> false
+    )
+    | _                     -> false
+
 let different_types : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
   | b x y i -> match true with
+    | _ when distinct_names b x y    -> (i, 0, x, 0, y)
     | _ when tag_of b x = tag_of b y -> (0, 0, 0, 0, 0)
     | _ when formed (tag_of b x)     -> match formed (tag_of b y) with
       | true  -> (i, 0, x, 0, y)
@@ -196,6 +219,82 @@ let formed : u32 -> bool :=
   | 36   -> true
   | 46   -> true
   | kind -> primitive_type kind
+
+// A shadowed name or an ellipsis would give the same preview twice.
+let distinct_names : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match named b x with
+    | false -> false
+    | true  -> match named b y with
+      | false -> false
+      | true  -> match same_name b (third b x) (third b y) with
+        | true  -> false
+        | false -> true
+
+let named : bytes -> u32 -> bool :=
+  | b x -> match tag_of b x with
+    | 1 when 0 < third b x -> first b (third b x) - 1 < 96
+    | _                    -> false
+
+// The witness repeats the left path. Only inspect the two saved bodies
+// when neither has a restricted face. No conversion runs after rejection.
+let {super} explain_paths : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pool goal actual budget -> (
+    let x := second b goal;
+    let y := third b goal;
+    match tag_of b actual with
+      | 36 when first b goal = first b actual -> match true with
+        | _ when x = y -> 0
+        | _ when 0 < second b actual - x     -> 0
+        | _ when 0 < third b actual - x      -> 0
+        | _ when 0 < second b x + second b y -> 0
+        | _ -> match tag_of b x with
+          | 64 when tag_of b y = 64 ->
+            points b pool (first b x) (first b y) (third b x) (third b y) budget
+          | _                       -> 0
+      | _                                     -> 0
+  )
+
+// Follow only one branch at each application. Skip the function when
+// it is physically shared. Stop at the first unknown shape or name.
+let points : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b pool i j x y fuel -> match tag_of b x with
+      | _ when fuel = 0 -> 0
+      | 10 when tag_of b y = 10 -> match first b x = first b y with
+        | true  -> points b pool i j (second b x) (second b y) (fuel - 1)
+        | false -> points b pool i j (first  b x) (first  b y) (fuel - 1)
+      | 65 when tag_of b y = 65 -> (
+        let a := direction b i (third b x);
+        let c := direction b j (third b y);
+        match true with
+          | _ when a = 0 -> 0
+          | _ when c = 0 -> 0
+          | _ when distinct_names b (first b x) (first b y) -> show_points b pool x y
+          | _ when a = c -> 0
+          | _ when first b x = first b y -> match named b (first b x) with
+            | true  -> show_points b pool x y
+            | false -> 0
+          | _                            -> 0
+      )
+      | _                       -> 0
+
+// A single atom of the bound dimension. Zero means unknown.
+let direction : bytes -> u32 -> u32 -> u32 :=
+  | b key cells -> (
+    let atom := first b cells;
+    match second b cells + third b atom with
+      | 0 when first b atom = key -> match named b key with
+        | true  -> 1 + second b atom
+        | false -> 0
+      | _                         -> 0
+  )
+
+let show_points : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b pool x y -> (
+    let _ := print_text ". The left path uses ";
+    let _ := display_type b pool x;
+    let _ := print_text " and the right uses ";
+    display_type b pool y
+  )
 
 // Search failures are rendered only for the reported E36. A path is
 // newest first. Report the outer goal first and stop at the failed premise.

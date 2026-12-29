@@ -71,13 +71,25 @@ and factors have moved. The renderer finds the same product x*y on
 both sides and reports the counts 2 and 3. For `s + 2*x = s + 3*y`
 it says that only the left side has the term 2*x.
 
-Only inspect the saved terms when the goal fills its preview budget and
-the witness has a reflexive natural equality as its result type. After a
+For a reflexive natural equality, inspect the saved terms only when
+the goal fills its preview budget. After a
 common prefix, look up the first remaining product on each side in the
 opposite sum. These two searches can miss a later difference. Each
 query takes at most four fresh variables, counting repeats. A search
 stops at an unknown factor such as `f x` and makes no claim of absence.
 This calls no solver and builds no second normal form.
+
+An equality between paths can hide the point where they differ too.
+When the witness repeats the left path and the preview runs out, the
+[printer](display_rows.lyr) can add “The left path uses p i and the right
+uses q i.” It can also show a change from `p i` to `p (¬i)`. See the
+[examples](../../../tests/compiler/evidence/rows.lyr).
+
+The printer checks only paths without a face restriction. It follows at
+most 32 applications, taking the argument if the function is shared and
+the function otherwise. It stops at a point on the bound dimension or
+its reversal. If names or shapes do not establish a difference, it leaves
+the previews alone. It never retries conversion after a rejection.
 
 ## Points of a path
 

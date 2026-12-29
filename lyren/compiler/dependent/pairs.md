@@ -80,8 +80,17 @@ of the pair. It compares the saved labels, the primitive types (`nat`,
 conversion again. It also skips a field whose label agrees and whose type
 on both sides is the same bound variable. This takes one preview node
 per variable, just like a primitive type. The checker compares the two
-references to the binder, so different variables stop this scan even
-when their names look alike.
+references to the binder. Different variables with the same spelling
+stop this scan.
+
+If both pairs begin with the same label and the same closed universe
+level, the printer remembers their two keys. For example, in two copies
+of `(a : type 0, x : a, z : a)`, both x fields refer to their own a.
+Extend x to x0 through x127 as in the
+[nested pair check](../../../tests/compiler/evidence/usages.md#nested-pair-types).
+If the parameter ends in `z : t` for an outer t, the checker says
+`At component 130, expected t, found a.` The scan only pairs the leading
+field. It leaves open levels and maxima to the original type previews.
 
 After sixteen matching fields, a parameter ending in
 `m : nat, usage` and an argument ending in `n : nat, nat` give
