@@ -314,9 +314,15 @@ done
 
 ## Replay grouped path overrides
 
-L9 groups policy entries once per process. Later entries still override
-earlier ones. Alternate short names and nested exceptions across groups. Check
-the complete output for 12,000 files.
+L9 indexes prefixes once per process. The [full path reader](core/paths.lyr)
+selects candidates by bytes shared with the file name. It compares each
+candidate in full and picks the matching record with the greatest offset.
+A later entry still wins when it is shorter. Run
+`lyr exec --dialect full .x/lint/core/check_policy.lyr` for collisions,
+duplicate entries, empty prefixes and short buffers.
+
+Alternate short names and nested exceptions across buckets. Check the
+complete output for 12,000 files.
 
 ```bash
 set -eo pipefail
@@ -349,6 +355,23 @@ lyr=$(cat .work/boot-path)
   printf 'x.lyr\0let f := | x -> x\nlet m := | x -> f x\n\0'
 } | "$lyr" exec .x/lint/order.lyr | cmp - <(
   printf '\0%.0s' {1..100000}
+  printf 'L9@1:1 Function above its first caller\t'
+  printf 'Move it below m, which calls it first.\n\0'
+)
+```
+
+The old grouped lists exhausted the default fuel after 25,486 empty files
+under this standard library path. Check 50,000 files and a final finding.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+{
+  printf 'lyren/std/text/copy.lyr\0\0%.0s' {1..50000}
+  printf 'tests/compiler/program/replay.lyr\0'
+  printf 'let f := | x -> x\nlet m := | x -> f x\n\0'
+} | "$lyr" exec .x/lint/order.lyr | cmp - <(
+  printf '\0%.0s' {1..50000}
   printf 'L9@1:1 Function above its first caller\t'
   printf 'Move it below m, which calls it first.\n\0'
 )

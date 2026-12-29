@@ -1,7 +1,9 @@
 let env.core.(
+  arith.(div, rem),
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  mem.(ref),
+  effect.(state),
+  mem.(mut, ref),
   num.(u8, u32),
   option.(option, none, some),
 )
@@ -75,3 +77,116 @@ let backwards : ref (slice u8) -> ref (slice u8) -> u32 -> bool :=
       | false -> false
   )
   | _ _ _ -> false
+
+// Three tables of 256 zeroed two-byte heads and one empty prefix. Each record
+// holds the previous offset, length and decision, then the prefix bytes.
+// A larger offset is a later declaration and takes precedence.
+let {pub} policy_start : () -> u32 :=
+  | () -> 1538
+
+let {pub} policy_end : u32 -> u32 -> u32 :=
+  | at n -> at + 5 + n
+
+// The adapter copies the prefix to the end of its record first. Check
+// both fields fit in two bytes and the whole record fits before linking it.
+let {pub} record_policy : mut (slice u8) -> u32 -> u32 -> order -> bool / state :=
+  | data at n mode
+    when policy_start () ≤ at
+      ∧ at < 65536
+      ∧ n < 65536
+      ∧ policy_end at n ≤ slice.len data -> (
+        let head     := bucket data (at + 5) n;
+        let previous := link data head;
+        let _        := set_link data at previous;
+        let _        := set_link data (at + 2) n;
+        match at with
+          | _ when 5 ≤ slice.len data ∧ at ≤ slice.len data - 5 -> (
+            data[at + 4] := match checks_order mode with
+              | true  -> 1
+              | false -> 0;
+            set_link data head at
+          )
+          | _                                                   -> false
+      )
+  | _ _ _ _ -> false
+
+// tests/ and lyren/ share a length. Byte 6 separates their immediate
+// subdirectories. For longer prefixes, also mix in two bytes after
+// tests/compiler/ or lyren/.x/tests/. Collisions still compare every byte.
+let bucket : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | data at n when 18 ≤ n ∧ 18 ≤ slice.len data ∧ at ≤ slice.len data - 18 ->
+    1024
+      + 2 * rem (u32 data[at + 6] + 17 * u32 data[at + 15] + 31 * u32 data[at + 17]) 256
+  | data at n when 7 ≤ n ∧ 7 ≤ slice.len data ∧ at ≤ slice.len data - 7    ->
+    512 + 2 * u32 data[at + 6]
+  | data at n when 0 < n ∧ at < slice.len data -> 2 * u32 data[at]
+  | _ _ _ -> 1536
+
+// Search long prefixes first. Once a match is known, every bucket
+// can stop at its first older record, even when the table is unsorted.
+let {pub} check_path : ref (slice u8) -> u32 -> ref (slice u8) -> bool :=
+  | name n data -> match source_group name n with
+    | none   -> false
+    | some _ -> (
+      let initial := link data 1536;
+      let long    := match n with
+        | _ when 18 ≤ n -> select data name n 18 initial
+        | _             -> initial;
+      let medium := match n with
+        | _ when 7 ≤ n -> select data name n 7 long
+        | _            -> long;
+      let last := select data name n 1 medium;
+      match last with
+        | 0 -> true
+        | _ when 5 ≤ slice.len data ∧ last ≤ slice.len data - 5 ->
+          decide_bool (data[last + 4] = 1)
+        | _                                                     -> true
+    )
+
+let select : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | data name n span prior -> (
+    let first := link data (bucket name 0 span);
+    find first data name n first prior
+  )
+
+let find : u32 -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | left data name n at prior when 0 < left ∧ prior < at -> (
+    let count := link data (at + 2);
+    match count with
+      | _ when count ≤ n ∧ same data (at + 5) name count -> at
+      | _ -> find (left - 1) data name n (link data at) prior
+  )
+  | _ _ _ _ _ prior -> prior
+
+// Compare backwards in pairs. Most nonmatching prefixes disagree at
+// the end. A lone byte still needs an exact comparison.
+let same : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> bool :=
+  | _ _ _ 0 -> true
+  | data at name 1 when 0 < slice.len name ∧ at < slice.len data ->
+    decide_bool (data[at] = name[0])
+  | data at name i when 2 ≤ i ∧ i ≤ slice.len name -> (
+    let end := at + i;
+    match end with
+      | _ when 2 ≤ end ∧ end ≤ slice.len data -> (
+        match decide_bool (
+          (data[end - 1] = name[i - 1]) ∧ (data[end - 2] = name[i - 2])
+        ) with
+          | true  -> same data at name (i - 2)
+          | false -> false
+      )
+      | _                                     -> false
+  )
+  | _ _ _ _ -> false
+
+let set_link : mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | data at value when 2 ≤ slice.len data ∧ at ≤ slice.len data - 2 -> (
+    data[at] := u8 (rem value 256);
+    data[at + 1] := u8 (rem (div value 256) 256);
+    true
+  )
+  | _ _ _ -> false
+
+let link : ref (slice u8) -> u32 -> u32 :=
+  | data at when 2 ≤ slice.len data ∧ at ≤ slice.len data - 2 ->
+    u32 data[at] + 256 * u32 data[at + 1]
+  | _ _ -> 0

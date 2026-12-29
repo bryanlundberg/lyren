@@ -1,0 +1,97 @@
+// Run with lyr exec --dialect full .x/lint/core/check_policy.lyr.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  text.(str),
+)
+let env.paths.(
+  check_path, its_own, order, policy_end, policy_start, record_policy, top_down, waiting
+)
+let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
+
+let storage := arena 8192
+
+let main : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in storage ());
+    zeros 448 b;
+    match vec.len b with
+      | 1792 -> overrides (mut b[0..1792])
+      | _    -> failure 1
+  )
+
+let zeros : u32 -> mut (vec u8) -> () / alloc, fail problem, state :=
+  | 0 _ -> ()
+  | n b -> (
+    put_u32 little 0 b;
+    zeros (n - 1) b
+  )
+
+// The two long prefixes agree at every sampled byte, but differ
+// before the end. Both must outrank the broad directory entry.
+let overrides : mut (slice u8) -> exit / state :=
+  | data -> (
+    let first := policy_start ();
+    let a     := add data first "tests/" its_own;
+    let b     := add data a "tests/compiler/"     top_down;
+    let c     := add data b "tests/compiler/aba/" waiting;
+    let d     := add data c "tests/compiler/aca/" top_down;
+    let x     := check data "tests/compiler/aba/x.lyr";
+    let y     := check data "tests/compiler/aca/x.lyr";
+    let z     := check data "tests/compiler/ada/x.lyr";
+    let w     := check data "tests/else.lyr";
+    match (x, y, z, w) with
+      | (false, true, true, false) -> replace data d
+      | _                          -> failure 2
+  )
+
+let replace : mut (slice u8) -> u32 -> exit / state :=
+  | data at -> (
+    let a := add data at "tests/compiler/" waiting;
+    let x := check data "tests/compiler/aca/x.lyr";
+    let b := add data a "tests/" top_down;
+    let y := check data "tests/compiler/aba/x.lyr";
+    let c := add data b "" waiting;
+    let z := check data "tests/compiler/aca/x.lyr";
+    let d := add data c "x.lyr" top_down;
+    let w := check_path (str.bytes "x.lyr.md") 5 data;
+    match (x, y, z, w) with
+      | (false, true, false, true) -> bounds data d
+      | _                          -> failure 3
+  )
+
+let bounds : mut (slice u8) -> u32 -> exit / state :=
+  | data at -> (
+    let short  := record_policy data 1787 1 waiting;
+    let header := record_policy data 0    1 waiting;
+    let large  := record_policy data at 4294967295 waiting;
+    let over   := check_path (str.bytes "x.lyr")    6 data;
+    let stale  := check_path (str.bytes "x.lyr.md") 8 data;
+    match (short, header, large, over, stale) with
+      | (false, false, false, false, false) when 0 < at -> success
+      | _                                               -> failure 4
+  )
+
+let check : ref (slice u8) -> str -> bool :=
+  | data name -> check_path (str.bytes name) (slice.len (str.bytes name)) data
+
+let add : mut (slice u8) -> u32 -> str -> order -> u32 / state :=
+  | data at text mode -> (
+    let source := str.bytes text;
+    let n      := slice.len source;
+    let end    := policy_end at n;
+    copy data (end - n) source n;
+    match record_policy data at n mode with
+      | true  -> end
+      | false -> 0
+  )
+
+let copy : mut (slice u8) -> u32 -> ref (slice u8) -> u32 -> () / state :=
+  | data at src n when 0 < n ∧ n ≤ slice.len src ∧ at + n - 1 < slice.len data -> (
+    data[at + n - 1] := src[n - 1];
+    copy data at src (n - 1)
+  )
+  | _ _ _ _ -> ()

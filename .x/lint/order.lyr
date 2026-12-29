@@ -10,8 +10,7 @@ let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 let env.x.lint.core.paths.(
-  order, top_down, its_own, waiting, checks_order,
-  group, prefix, every, dotted, letter_c, letter_s, path_group, remaining, source_group
+  order, top_down, its_own, waiting, policy_start, policy_end, record_policy, check_path
 )
 let env.x.lint.core.coordinates.(first_place, next_digit)
 let env.x.lint.core.tokens.(caller_label, label_byte, line_of)
@@ -180,39 +179,47 @@ let places := [
 // batch so the number of rows and diagnostics cannot exhaust the arena.
 let message := new (bytes, bytes, bytes, bytes)
 
-let groups  := new (
-  [(bytes, bool)], [(bytes, bool)], [(bytes, bool)], [(bytes, bool)], [(bytes, bool)]
-)
-
-let rule := new (groups, (bytes, bytes, bytes, bytes), message)
+let rule    := new (bytes, (bytes, bytes, bytes, bytes), message)
 
 let main : u32 -> u32 :=
   | _ -> (
-    let title := ":1 Function above its first caller\tMove it below ";
-    let text  := message ("L9@", title, "...", ", which calls it first.\n");
-    let rows  := index_paths places [] [] [] [] [];
-    let fixed := rule (rows, ("env", "let", "pub", "type"), text);
+    let title   := ":1 Function above its first caller\tMove it below ";
+    let text    := message ("L9@", title, "...", ", which calls it first.\n");
+    let entries := places;
+    let rows    := alloc (lengths entries (policy_start ()));
+    let _       := index_paths rows entries (policy_start ());
+    let fixed   := rule (rows, ("env", "let", "pub", "type"), text);
     files (alloc arena_size) (alloc 4096) fixed (next 0)
   )
 
-// Resolve each order once. Prepending makes the last applicable
-// override the first match. Keep short prefixes on their own as
-// well, so short names need not visit any longer candidates.
-let index_paths :
-  [(bytes, order)] -> [(bytes, bool)] -> [(bytes, bool)] ->
-    [(bytes, bool)] -> [(bytes, bool)] -> [(bytes, bool)] -> groups :=
-  | rows cs ss dots rest short -> match rows with
-    | [] -> groups (cs, ss, dots, rest, short)
-    | [entry, ..more] -> (
+// Allocate the index once, then stream each prefix into its record.
+// Trap on an unrepresentable offset instead of losing an override.
+let lengths : [(bytes, order)] -> u32 -> u32 :=
+  | rows n -> match rows with
+    | [] -> n
+    | [entry, ..rest] -> (
+      let (place, _) := entry;
+      lengths rest (policy_end n (size place))
+    )
+
+let index_paths : bytes -> [(bytes, order)] -> u32 -> u32 :=
+  | data rows next -> match rows with
+    | [] -> next
+    | [entry, ..rest] -> (
       let (place, mode) := entry;
-      let row := (place, checks_order mode);
-      match path_group place (size place) with
-        | letter_c  -> index_paths more [row, ..cs] ss dots rest short
-        | letter_s  -> index_paths more cs [row, ..ss] dots rest short
-        | dotted    -> index_paths more cs ss [row, ..dots] rest short
-        | remaining -> index_paths more cs ss dots [row, ..rest] short
-        | every     -> index_paths more [row, ..cs] [row, ..ss] [row, ..dots]
-          [row, ..rest] [row, ..short]
+      let free := policy_end next (size place);
+      let _    := copy_prefix data place (free - size place) 0;
+      match record_policy data next (size place) mode with
+        | true  -> index_paths data rest free
+        | false -> put (data, size data, 0)
+    )
+
+let copy_prefix : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | data place at i -> match i with
+    | _ when i = size place -> 0
+    | _ -> (
+      let _ := put (data, at + i, get (place, i));
+      copy_prefix data place at (i + 1)
     )
 
 // Each file comes as its path, NUL, its bytes and NUL. Answer it with its
@@ -250,32 +257,8 @@ let next : u32 -> u32 :=
 let bound : bytes -> u32 -> rule -> bool :=
   | name n fixed -> (
     let rule (rows, _, _) := fixed;
-    let (source, selected) := source_group name n;
-    match source with
-      | false -> false
-      | true  -> policy name n rows selected
+    check_path name n rows
   )
-
-let policy : bytes -> u32 -> groups -> group -> bool :=
-  | name n rows selected -> (
-    let groups (cs, ss, dots, rest, short) := rows;
-    match selected with
-      | remaining -> order_of name n rest
-      | letter_c  -> order_of name n cs
-      | letter_s  -> order_of name n ss
-      | dotted    -> order_of name n dots
-      | every     -> order_of name n short
-  )
-
-let order_of : bytes -> u32 -> [(bytes, bool)] -> bool :=
-  | name n rows -> match rows with
-    | [] -> true
-    | [row, ..rest] -> (
-      let (place, says) := row;
-      match prefix name n place with
-        | true  -> says
-        | false -> order_of name n rest
-    )
 
 let file : bytes -> u32 -> rule -> u32 :=
   | b end fixed -> (
