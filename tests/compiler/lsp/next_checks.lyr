@@ -346,6 +346,7 @@ let next_inputs : u32 -> u32 -> u32 :=
 // and a recovered tree keeps its syntax items without the verdict.
 let verdict_lines : u32 -> u32 :=
   | dir -> (
+    let _        := malformed_rows dir;
     let text     := "let n := missing 1";
     let stopped  := "The checker stopped without a verdict";
     let none     := next_verdict 0 0 0 "2" "33" stopped;
@@ -370,6 +371,29 @@ let verdict_lines : u32 -> u32 :=
     let _        := exact (next_judged dir text "rejected ambiguousx@9\n") longer;
     let operand  := next_item 0 20 20 "4" "Expected an operand";
     exact (next_judged dir "let n := missing 1 +" "rejected scope@9\n") operand
+  )
+
+// Each bad byte has a row. The rest of the literal has none, and the next
+// declaration still has its own error. U+D7FF and U+10FFFF read whole.
+let malformed_rows : u32 -> u32 :=
+  | dir -> (
+    let high := "let s := \"a\xf4\x90\x80\x80b\"\n\nlet g :=";
+    let a := literal "N15@11 Invalid UTF-8 byte 0xF4\nN15@12 Invalid UTF-8 byte 0x90\n";
+    let b := literal "N15@13 Invalid UTF-8 byte 0x80\nN15@14 Invalid UTF-8 byte 0x80\n";
+    let last := literal "N10@27 Expected a value after :=\n";
+    let _    := exact (literal_rows dir high) (cat a b last);
+    let gap  := "let s := \"a\xed\xa0\x80b\"";
+    let c := literal "N15@11 Invalid UTF-8 byte 0xED\nN15@12 Invalid UTF-8 byte 0xA0\n";
+    let end := literal "N15@13 Invalid UTF-8 byte 0x80\n";
+    let _   := exact (literal_rows dir gap) (append c end);
+    exact (literal_rows dir "let s := \"a\xed\x9f\xbf\xf4\x8f\xbf\xbfb\"") 0
+  )
+
+// Feed bytes to the filters directly, since JSON cannot carry malformed UTF-8.
+let literal_rows : u32 -> bytes -> u32 :=
+  | dir text -> (
+    let image := next_image dir (literal text);
+    next_filter (tool (dir, "lsp_syntax")) (append (literal "i") image)
   )
 
 // Behind its place a verdict line may give the reason, a word and up to two texts after
@@ -535,37 +559,12 @@ let next_judged : u32 -> bytes -> bytes -> u32 :=
     next_filter (tool (dir, "lsp_syntax")) (append head image)
   )
 
-let next_image : u32 -> u32 -> u32 :=
-  | dir text -> next_filter (tool (dir, "lsp_parse")) (append (literal "I") text)
-
 // The request, the length of a verdict line and that line.
 let next_verdict_line : bytes -> bytes -> u32 :=
   | kind verdict -> (
     let count := alloc 1;
     let _     := put (count, 0, size verdict);
     cat (literal kind) (literal count) (literal verdict)
-  )
-
-// Run a filter on input and return its whole output from a memfd.
-let next_filter : bytes -> u32 -> u32 :=
-  | path input -> (
-    let src := io_result (host_memfd "next\x00");
-    let _   := emit_data src input;
-    let _   := position_fd src 0;
-    let dst := io_result (host_memfd "next\x00");
-    let pid := io_result (host_fork  0);
-    let _   := match pid with
-      | 0 -> (
-        let _ := io_result (host_dup (src, 0));
-        let _ := io_result (host_dup (dst, 1));
-        let _ := host_exec path;
-        process_exit 127
-      )
-      | _ -> 0;
-    let _      := io_result (host_close src);
-    let status := io_result (host_wait  pid);
-    let _      := io_ensure (status = 0) "A next-dialect filter failed.\n";
-    read_fd dst
   )
 
 // An update alone in an arm needs parentheses and a semicolon. A second

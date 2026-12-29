@@ -327,3 +327,28 @@ let outline_result : bytes -> u32 -> u32 :=
     let head := cat rpc (literal id) (literal ",\"result\":");
     cat head items (literal "}")
   )
+
+let next_image : u32 -> u32 -> u32 :=
+  | dir text -> next_filter (tool (dir, "lsp_parse")) (append (literal "I") text)
+
+// Run a filter on input and return its whole output from a memfd.
+let next_filter : bytes -> u32 -> u32 :=
+  | path input -> (
+    let src := io_result (host_memfd "next\x00");
+    let _   := emit_data src input;
+    let _   := position_fd src 0;
+    let dst := io_result (host_memfd "next\x00");
+    let pid := io_result (host_fork  0);
+    let _   := match pid with
+      | 0 -> (
+        let _ := io_result (host_dup (src, 0));
+        let _ := io_result (host_dup (dst, 1));
+        let _ := host_exec path;
+        process_exit 127
+      )
+      | _ -> 0;
+    let _      := io_result (host_close src);
+    let status := io_result (host_wait  pid);
+    let _      := io_ensure (status = 0) "A next-dialect filter failed.\n";
+    read_fd dst
+  )
