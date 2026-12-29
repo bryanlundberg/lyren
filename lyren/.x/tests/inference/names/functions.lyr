@@ -194,7 +194,7 @@ let free_prefix := (
   ),
 )
 
-// f is a function without effects, as in (a -> b) -> a -> b, and noisy logs.
+// The call of f logs, but main allows no effects.
 let free_effects_written := (
   id := "INF.NAME.080",
   source := raw """
@@ -215,8 +215,8 @@ let free_effects_written := (
     checker := next,
     verdict := reject,
     rule := effect,
-    at := (line := 11, text := "noisy"),
-    message := "apply takes a function without effects, and noisy logs.",
+    at := (line := 10, text := ": () -> u32"),
+    message := "Calling noisy through apply logs, which main does not allow.",
   ),
 )
 
@@ -236,8 +236,8 @@ let free_effects_kept := (
     let main : () -> u32 / log :=
       | () -> apply noisy 3
     """,
-  check := (status := pending, verdict := accept),
-  execute := (status := pending, value := "3"),
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "3", native := pass),
 )
 
 // twice calls its function twice, and once runs once, since it gives the token away.
@@ -486,5 +486,96 @@ let free_kept_lent := (
     drops := ("main",),
     destroys := ("token",),
     native := pass,
+  ),
+)
+
+let piped_effect := (
+  id := "INF.NAME.229",
+  source := raw """
+    let apply :=
+      | f x -> x |> (f)
+
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "noisy";
+        n
+      )
+
+    let main : () -> u32 / log :=
+      | () -> apply noisy 3
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, trace := ("noisy",), native := pass),
+)
+
+let independent_effects := (
+  id := "INF.NAME.230",
+  source := raw """
+    let apply :=
+      | f x -> f x
+
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "noisy";
+        n
+      )
+
+    let inc : u32 -> u32 :=
+      | n -> n + 1
+
+    let quiet : () -> u32 :=
+      | () -> apply inc 4
+
+    let main : () -> u32 / log :=
+      | () -> apply noisy 3 + quiet ()
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "8", native := pass),
+)
+
+let unhandled_forwarded_failure := (
+  id := "INF.NAME.231",
+  source := raw """
+    let apply :=
+      | f x -> f x
+
+    let stop : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main : () -> u32 :=
+      | () -> apply stop 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 7, text := ": () -> u32"),
+    message := "The failure of stop reaches main through apply.",
+  ),
+)
+
+let written_pure_callback := (
+  id := "INF.NAME.232",
+  source := raw """
+    let apply : (a -> b) -> a -> b :=
+      | f x -> f x
+
+    let noisy : u32 -> u32 / log :=
+      | n -> (
+        log "noisy";
+        n
+      )
+
+    let main : () -> u32 / log :=
+      | () -> apply noisy 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 11, text := "noisy"),
+    message := "The written callback type requires a pure function.",
   ),
 )

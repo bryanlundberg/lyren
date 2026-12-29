@@ -118,9 +118,17 @@ function that runs once, as `(a -> b) -> a -> b` does. Where it calls the input 
 as `twice := | f x -> f (f x)` does, a function that runs once is an ownership error
 at the call, as for the written form: once the letters are given, each input has the
 type found, as a written one has, see state_inputs in [sorts.lyr](sorts.lyr), and
-[limits.lyr](limits.lyr) rejects the call. An input that is a
-function has no effects, as in `(a -> b) -> a -> b`, so `apply` takes no function that
-logs. Write `(a -> b / e) -> a -> b / e` for one that does. A local function takes
+[limits.lyr](limits.lyr) rejects the call.
+
+For the single clause of a declaration `let apply := | f x -> f x`, the call
+contributes the effects of `f`. The checker gives it the same row parameter as
+in `(a -> b / e) -> a -> b / e` before checking the call. A bare pipeline stage
+`x |> f` works the same way. Each use opens its own row and the caller must
+allow its effects, see
+[INF.NAME.080–081 and 229–232](../.x/tests/inference/names/functions.lyr).
+Other inferred callbacks still need a written row to admit effects.
+
+A local function takes
 parameters of its own the same way, see [local_types.lyr](local_types.lyr), and each use
 takes over what its value asks of them, as for a declaration, so a local
 `twice := | x -> (x, x)` takes no owner, see INF.NAME.069 in
