@@ -304,6 +304,12 @@ If the value fails, the place still holds its old contents. On cancellation
 the pending value drops before the old fields, which keep their order.
 See [MEM.PLACE.314–316](../.x/tests/ownership/places/empty_cancel.lyr).
 
+A prelude call such as `some`, `u8`, `log` or `fail` can wait for its single
+payload. [calls.lyr](calls.lyr) keeps the word, argument and call site.
+It consumes the payload once on success. If the payload fails or loses a
+race, the outer call has no effect. See
+[RUN.UNIT.659–663](../.x/tests/evaluation/units/payload_turns.lyr).
+
 A suspended tuple or array literal keeps its cursor and the hidden owners of
 the finished elements. Resumption continues at that cursor. Cancellation
 releases the owners in reverse order, as in
@@ -318,8 +324,9 @@ bindings without running a handler arm. See
 
 A turn is `unsupported` elsewhere:
 
-- in an argument other than the value of `mem.replace`, a guard,
-  an indexed or traced write and under a user-defined handler,
+- in arguments other than prelude payloads and the value
+  of `mem.replace`, in a guard, in an indexed or traced write and under a
+  user-defined handler,
 - where a value that is still being made holds an arena. One that a binding of the task or
   the child holds waits with it.
 

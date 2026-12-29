@@ -1,0 +1,149 @@
+// RUN.UNIT - 02, Argument order and 29, Tasks. A prelude call waits
+// for its payload before it constructs, prints or raises anything.
+
+// A peer gets a turn before the outer log receives its text.
+let output_order := (
+  id := "RUN.UNIT.659",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let _ := spawn (
+          future (
+            log (
+              log "start";
+              give_turn ();
+              "end"
+            )
+          )
+        )
+        let _ := spawn (future (log "peer"))
+        ()
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "peer", "end"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Both the conversion and the option must wait through two turns.
+let nested_payload := (
+  id := "RUN.UNIT.660",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let t := spawn (
+          future (
+            some (
+              u8 (
+                give_turn ();
+                give_turn ();
+                u32 9
+              )
+            )
+          )
+        )
+        t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "some 9",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Only the successful result reaches the option constructor.
+let failed_payload := (
+  id := "RUN.UNIT.661",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let wait :=
+      | (x : result u8 u8) -> with attempt
+        with scope
+          let t := spawn (
+            future (
+              some (
+                give_turn ();
+                x?
+              )
+            )
+          )
+          t.await
+
+    let main :=
+      | () -> (wait (ok 5), wait (err 3))
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(ok (some 5), err 3)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The error code is the value that arrives after the pause.
+let delayed_failure := (
+  id := "RUN.UNIT.662",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let refuse : () -> u8 / async, fail u8 :=
+      | () -> fail (
+        give_turn ();
+        u8 8
+      )
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let a := spawn (future (refuse ()))
+          a.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err 8",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A losing call drops its suspended payload and prints nothing more.
+let cancel_output := (
+  id := "RUN.UNIT.663",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u8
+
+    let pending :=
+      | () -> log (
+        let held := token 5;
+        log "start";
+        give_turn ();
+        "late"
+      )
+
+    let main :=
+      | () -> (race (future (pending ()), future (log "peer"),)).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "peer"),
+    drops := ("pending",),
+    destroys := ("token",),
+    native := pass,
+    heap := "0",
+  ),
+)
