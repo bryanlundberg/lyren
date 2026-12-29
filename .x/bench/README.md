@@ -95,8 +95,11 @@ low and high halves separately with carry. Each of its eight answers must
 match the fixed little-endian bytes before measuring the native programs.
 
 One warmup (42) precedes seven seeds (0, 1, 17, 98, 128, 203, 255).
-The starting slot rotates each round. The [selector](core/samples.lyr)
-skips unavailable tools and stops at each seed boundary. The driver checks
+The [selector](core/samples.lyr) uses the same schedule for seed files
+and launches. Check the order and end with
+`"$lyr" exec --dialect full .x/bench/core/check_launches.lyr`.
+The starting slot rotates each round. The selector skips unavailable
+tools and stops at each seed boundary. The driver checks
 the next seed against all three reference programs before another launch.
 Each timed run uses Hyperfine
 without a shell, with a file for stdin and a fresh empty output file.
