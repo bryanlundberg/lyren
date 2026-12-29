@@ -219,6 +219,12 @@ of 19. The runner compares the final files byte for byte. Each call
 still checks a whole file, including the prefix. The experiment
 measures calls, without caching kernel state or measuring elapsed time.
 
+The seed checks the definition of `once` in `rotation.lyr`. Both searches use
+the generated one-turn candidate (`1P`) only as a wrong answer for two
+turns. The identity function would also fail that goal. After both
+searches the runner checks `1P` against the one-turn goal separately.
+This extra check is outside both budgets.
+
 [turns.lyr](turns.lyr) runs in the full dialect and emits the same composition
 for the proof (`P`) and executable (`E`). The search selects the dialect
 explicitly because the generator sits beside an S0 program. Counts outside
