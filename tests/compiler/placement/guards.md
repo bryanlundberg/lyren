@@ -15,6 +15,7 @@ the list of all value programs.
 | guard_predicate_failure | Opposite strict guards both give true. Only equal inputs reach the log and fail with a box live. | `heap+7`, `log equal`, `heap-7`, `heap 1`, `fail 7` |
 | guard_loops | Guards and a decision that call functions which call themselves. | `value ((2, 1), (1, 4, 7, 9, 8), (true, false))` |
 | guard_groups | Guards that call functions which call each other, from outside and from within. | `value ((10, 11, 12, 11), (true, false, true, false), (3, 5))` |
+| guard_pairs | An anonymous group over a tuple takes the first, second and fallback arms on successive calls. | `value (3, 11, 5)` |
 | guard_group_logs | A guard reaches a log through such functions. | unsupported expression at the guard |
 | guard_own_logs | A guard calls the function that it stands in, which logs. | unsupported expression at the guard |
 | arena_guarded | Guards tell the arms apart where the first two inputs are providers, and each arm takes a box from another one. | `r+4`, `q+6`, `value (4, 6)` |

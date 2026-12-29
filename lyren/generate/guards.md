@@ -4,6 +4,11 @@ A guard is a proposition that can be decided or a bool, see
 [lowering](lowering.md). A guarded arm covers nothing, so a match of only guarded arms
 lacks one. A text in a pattern, as in `name "lyr"`, is a guard here too.
 
+- **Function arguments.** [Clause groups](clause_groups.lyr) with one common
+  written input type or one tuple of typed parts use this same match when
+  passed as values. Join the clauses at their origin before collecting the
+  environment. The [fare example](../../tests/programs/zone_fares.lyr) calls
+  one group with two different pairs of captured limits.
 - **In turn.** Where an arm has a guard, one flat match of S0 tries the arms in their
   order and gives the number of the first one that matches. The match itself then
   selects by the number, so the names of an arm bind and an owner moves only after its
