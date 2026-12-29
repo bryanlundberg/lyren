@@ -1,0 +1,81 @@
+// Source expectations are independent of the session evaluator and prover.
+let env.core.(
+  arith.(div, mod),
+  bool.(bool, decide_bool, false, true),
+  num.(u32),
+)
+
+let {pub} pack_check := (
+  | divisor
+  | shift_count
+  | wrong_divisor
+  | swapped_count
+  | loose_count
+)
+
+// One obligation per confirmed frame, in source order.
+let {pub} obligation := (
+  | exact_sum
+  | exact_index
+  | wrapped_index
+  | nonnegative
+  | signed_index
+  | fits_wide
+  | wide_sum
+  | fits_byte
+  | loose_index
+  | stale_index
+  | pair pack_check
+)
+
+// Each frame has one or two inputs. Consume them in declaration order.
+let {pub} bindings := (
+  | exhausted
+  | single u32
+  | both   (u32, u32)
+)
+
+// For input bits i, give the variables in session declaration order, whether
+// control reaches the check, and the comparison before assuming the guard.
+// The exact index uses mathematical addition after the no-wrap check.
+// In the second arm only i = 255 reaches the read. Its variable denotes j.
+// The prover may forget that j came from an addition. For i8 the variable
+// is the signed value plus 128, so the two halves of the byte trade places.
+let {pub} source : obligation -> u32 -> (bindings, bool, bool) :=
+  | exact_sum   i   -> (single i, below i 3, below i 255)
+  | exact_index i   -> (single i, below i 3, below i 3)
+  | wrapped_index i -> (
+    let j := mod (i + 1) 256;
+    (single j, last_byte i, below j 4)
+  )
+  | nonnegative i   -> (single (mod (i + 128) 256), below i 4, below i 128)
+  | signed_index i  -> (
+    let ok := below 127 i ∨ below i 4;
+    (single (mod (i + 128) 256), below i 4, ok)
+  )
+  | fits_wide i     -> (single i, below i 255, below i 65536)
+  | wide_sum i    -> (single i, below i 255, below (i + 1) 65536)
+  | fits_byte i   -> (single i, below i 255, below (i + 1) 256)
+  | loose_index i -> (single i, below i 4, below i 3)
+  | stale_index i -> (single i, last_byte i, below (mod (i + 1) 256) 4)
+  | (pair rule) i -> pack_source rule (mod i 256) (div i 256)
+
+// The divisor frame declares d first. The shift frame declares s first.
+// Compute the two preconditions without performing either partial operation.
+let pack_source : pack_check -> u32 -> u32 -> (bindings, bool, bool) :=
+  | rule d s -> (
+    let reaches := below s d ∧ below d 9;
+    match rule with
+      | divisor       -> (both (d, s), reaches, below 0 d)
+      | shift_count   -> (both (s, d), reaches, below s 8)
+      | wrong_divisor -> (both (d, s), reaches, below 0 s)
+      | swapped_count -> (both (d, s), reaches, below s 8)
+      | loose_count   -> (both (s, d), reaches, below s 9)
+  )
+
+let below : u32 -> u32 -> bool :=
+  | i bound when i < bound -> true
+  | _ _ -> false
+
+let last_byte : u32 -> bool :=
+  | i -> decide_bool (i = 255)

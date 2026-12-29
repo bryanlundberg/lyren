@@ -94,8 +94,9 @@ Reusing the first arm's proof in the second loses input 255.
 
 In `pack`, the guard `s < d && d < 9` admits 36 pairs for `(div 255 d) >> s`.
 The division frame declares `d` then `s`. The shift frame declares `s` then `d`.
-The test binds the inputs in each frame's order and rejects missing or extra
-variables. Three more controls use these same proofs. At `d = 1, s = 0`,
+The [source calculation](framing/inputs.lyr) supplies one or two inputs in
+each frame's order. The evaluator consumes one per variable and rejects
+missing or extra variables. Three more controls use these same proofs. At `d = 1, s = 0`,
 using `s` as the divisor changes the goal and swapping the shift bindings
 excludes a reachable input. Allowing a shift by eight changes the goal at
 `d = 0, s = 8`, outside the guard. The test checks the preconditions without

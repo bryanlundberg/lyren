@@ -6,6 +6,11 @@ let env.s0.mem.(alloc, bytes, get4, put4)
 let env.deps.compiler.backends.native.host_process.(host_fork)
 let env.deps.compiler.backends.native.process.(process_exit)
 let env.package.compiler.audit.changes.(concat, lines_of)
+let env.package.compiler.audit.framing.inputs.(
+  bindings, both, divisor, exact_index, exact_sum, exhausted, fits_byte, fits_wide,
+  loose_count, loose_index, nonnegative, obligation, pair, shift_count, signed_index,
+  single, source, stale_index, swapped_count, wide_sum, wrapped_index, wrong_divisor
+)
 let env.package.compiler.audit.kernel.(checked_frames, frame_offset)
 let env.package.compiler.native.checks.(checked, digits, expect_exit)
 let env.package.compiler.native.checks.(fail, require, show)
@@ -51,29 +56,6 @@ let pack : [bytes] := [
   "\n",
   "let main : () -> u8 := | () -> pack 8 7\n",
 ]
-
-let pack_check := (
-  | divisor
-  | shift_count
-  | wrong_divisor
-  | swapped_count
-  | loose_count
-)
-
-// One obligation per confirmed frame, in source order.
-let obligation := (
-  | exact_sum
-  | exact_index
-  | wrapped_index
-  | nonnegative
-  | signed_index
-  | fits_wide
-  | wide_sum
-  | fits_byte
-  | loose_index
-  | stale_index
-  | pair pack_check
-)
 
 let {super} check : bytes -> u32 :=
   | dir -> (
@@ -188,52 +170,12 @@ let sweep : bytes -> u32 -> u32 -> bytes -> obligation -> u32 -> u32 -> comparis
           | false -> different i
     )
 
-// For input bits i, give the variables in session declaration order, whether
-// control reaches the check, and the comparison before assuming the guard.
-// The exact index uses mathematical addition after the no-wrap check.
-// In the second arm only i = 255 reaches the read. Its variable denotes j.
-// The prover may forget that j came from an addition. For i8 the variable
-// is the signed value plus 128, so the two halves of the byte trade places.
-let source : obligation -> u32 -> ([u32], bool, bool) :=
-  | what i -> match what with
-    | exact_sum     -> ([i], i < 3, i < 255)
-    | exact_index   -> ([i], i < 3, i < 3)
-    | wrapped_index -> ([(i + 1) % 256], i = 255, (i + 1) % 256 < 4)
-    | nonnegative   -> ([(i + 128) % 256], i < 4, i < 128)
-    | signed_index  -> ([(i + 128) % 256], i < 4, signed_below_four i)
-    | fits_wide     -> ([i], i < 255, i < 65536)
-    | wide_sum      -> ([i], i < 255, i + 1 < 65536)
-    | fits_byte     -> ([i], i < 255, i + 1 < 256)
-    | loose_index   -> ([i], i < 4, i < 3)
-    | stale_index   -> ([i], i = 255, (i + 1) % 256 < 4)
-    | pair rule     -> pack_source rule (i % 256) (i / 256)
-
-// The divisor frame declares d first. The shift frame declares s first.
-// Compute the two preconditions without performing either partial operation.
-let pack_source : pack_check -> u32 -> u32 -> ([u32], bool, bool) :=
-  | rule d s -> (
-    let reaches := match s < d with
-      | true  -> d < 9
-      | false -> false;
-    match rule with
-      | divisor       -> ([d, s], reaches, 0 < d)
-      | shift_count   -> ([s, d], reaches, s < 8)
-      | wrong_divisor -> ([d, s], reaches, 0 < s)
-      | swapped_count -> ([d, s], reaches, s < 8)
-      | loose_count   -> ([s, d], reaches, s < 9)
-  )
-
-let signed_below_four : u32 -> bool :=
-  | i -> match 127 < i with
-    | true  -> true
-    | false -> i < 4
-
 // The kernel already checked term sorts, references and the certificate.
 // Evaluate the natural fragment in declaration order, with 0 and 1 for
 // propositions. Allocate diagnostics only on failure since every pair
 // evaluates every command. No lookup calls the prover.
 let evaluate :
-  bytes -> u32 -> u32 -> bytes -> u32 -> [u32] -> bool -> (bool, bool) :=
+  bytes -> u32 -> u32 -> bytes -> u32 -> bindings -> bool -> (bool, bool) :=
   | b at end terms n values facts -> (
     let _ := match at + 11 < end with
       | true  -> 0
@@ -243,21 +185,23 @@ let evaluate :
     let y  := get4 (b, at + 8);
     match op with
       | 12 -> match values with
-        | []       -> (facts, get4 (terms, x * 4) = 1)
-        | [_, .._] -> (let _ := fail "missing translation variable"; (false, false))
+        | exhausted -> (facts, get4 (terms, x * 4) = 1)
+        | _         -> (let _ := fail "missing translation variable"; (false, false))
       | 8  -> (
         let holds := match facts with
           | false -> false
           | true  -> get4 (terms, y * 4) = 1;
         evaluate b (at + 12) end terms n values holds
       )
-      | 2  -> match values with
-        | [] -> (let _ := fail "extra translation variable"; (false, false))
-        | [value, ..rest] -> (
-          let _ := natural_sort x;
-          let _ := put4 (terms, n * 4, value);
-          evaluate b (at + 8) end terms (n + 1) rest facts
-        )
+      | 2  -> (
+        let (value, rest) := match values with
+          | exhausted            -> (fail "extra translation variable", exhausted)
+          | single a             -> (a, exhausted)
+          | both (first, second) -> (first, single second);
+        let _ := natural_sort x;
+        let _ := put4 (terms, n * 4, value);
+        evaluate b (at + 8) end terms (n + 1) rest facts
+      )
       | _  -> (
         let result := match op with
           | 3 -> (let _ := natural_sort x; y)
