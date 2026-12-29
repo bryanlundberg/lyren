@@ -75,7 +75,7 @@ let explicit_links : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
       let id := issue_number b (gap + 2) end;
       let k  := match rule with
         | true  -> (
-          let _ := rule_number b first count;
+          let _ := checked_rules b first first gap count;
           issue_link n id "rule" b first gap
         )
         | false -> (
@@ -165,7 +165,10 @@ let linked_number : bytes -> bytes -> u32 -> u32 -> u32 :=
     | target_span (start, stop) -> issue_number b start stop
 
 let issue_number : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match read_issue b i end with
+  | b i end -> issue_value (read_issue b i end)
+
+let issue_value : issue_id -> u32 :=
+  | result -> match result with
     | positive value -> value
     | not_positive   -> fail "Expected a positive issue number\n"
     | too_large      -> fail "Issue number too large\n"
@@ -178,23 +181,22 @@ let scope_links : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match at = end with
       | true  -> n
       | false -> (
-        let first := rule_number b at count;
-        let _     := ensure (last + 3 < end) "Incomplete rule range\n";
-        let m     := rule_links id first (rule_number b last count) n;
+        let (first, final) := checked_rules b at last end count;
+        let m := rule_links id first final n;
         scope_links b (last + 4) end id count m
       )
   )
 
-let rule_number : bytes -> u32 -> u32 -> u32 :=
-  | b i count -> (
-    let value := issue_number b (i + 1) (i + 4);
-    let _     := ensure (value < count + 1) "Unknown rule in issue links\n";
-    value
-  )
+let checked_rules : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at last end count -> match read_rules b at last end count with
+    | rule_ids (first, final) -> (first, final)
+    | invalid_rule issue      -> (issue_value issue, 0)
+    | unknown_rule            -> (fail "Unknown rule in issue links\n", 0)
+    | short_range             -> (fail "Incomplete rule range\n",       0)
+    | reversed_range          -> (fail "Reversed rule range\n",         0)
 
 let rule_links : u32 -> u32 -> u32 -> u32 -> u32 :=
   | id first last n -> (
-    let _ := ensure (first < last + 1) "Reversed rule range\n";
     let b := alloc 4;
     let _ := put (b, 0, 82);
     let _ := put (b, 1, 48 + first / 100);

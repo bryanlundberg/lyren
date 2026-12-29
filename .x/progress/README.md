@@ -162,7 +162,9 @@ heading, a `Scope ` line and an issue table row. A heading starts a new
 scope even when it has no issue link. A deeper heading leaves it unchanged.
 
 In a decision queue scope, both `R001-R003` and `R001–R003` include
-all three rules. Validate the first rule before checking that the second
+all three rules. The [range check](parse/check_rules.lyr) uses the same
+upper bound for explicit targets and both endpoints of a range.
+Validate the first rule before checking that the second
 has all three digits. For example, `R000–R02` fails on zero first, while
 `R001–R02` reports an incomplete range.
 
