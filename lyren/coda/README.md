@@ -203,7 +203,7 @@ A constant of another type, as a record with an array, is made again at each loa
 | `<<`, `>>` | Explicit `lt_u count width` -> `switch` -> `trap` guard on every dynamic count (`rule.md` & `semantics_shift`); literal counts `< width` skip the guard. `>>` fills with the sign bit for a signed type, `shr_s`, and with zeros for others, `shr_u` |
 | `<`, `>`, `<=`, `>=`, `=`, `decide_bool`, `!` | Signed/unsigned integer comparisons and unsigned byte-wise string comparisons (`rt_str_cmp`) in Coda (`i32` `0`/`1`) |
 | `&&`, `\|\|` | Short-circuiting `switch` and join block |
-| `match` | Sorted `switch` for unguarded `bool`/`i32` literals and `option`/`result`/sum tags with plain payloads; sequential tests for guards, `i64`/`u64` literals, tuples/records, and nested patterns |
+| `match` | Sorted `switch` for unguarded `bool`/`i32` literals and `option`/`result`/sum tags with plain payloads; sequential tests for guards, `i64`/`u64` literals, tuples/records, products with labels (`(x := a, y := b)`, also as the payload of a constructor), and nested patterns |
 | `log e` | Plain string literals (single-line, multiline, raw) emit direct `write` actions without flat memory; interpolated and dynamic `string` values call `rt_str_log`, matching `next_observe` (`print_spelled`) + `\n` |
 | `print e`, `println e` | As `log e`, with the bytes as they are: direct `write` actions or `rt_str_raw`, then `\n` for `println`. `debug e` writes to the [error output](host.md#the-error-output) in Program mode and refuses with `unsupported expression@<offset>` elsewhere |
 | Direct calls, pipelines (`\|>`), tail calls | `call` and `tail` (preserving constant stack for self and mutual recursion, including fallible functions sharing the same failure row in the same order) |

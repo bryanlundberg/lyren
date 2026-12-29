@@ -344,6 +344,10 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    recursion if they are none. `clause_swapped` gave 176 for 173 while a name meant the
    copy in the subject. `clause_owners` replaces boxes behind a loan, also in 20,000
    turns in one page, and `clause_copies` writes to copies beside what is lent.
+   `labels_payload` and `labels_product` have patterns that assign to the labels of a
+   product, `(wide := w, high := h)`: in the payload of a constructor and for a product
+   of its own, in a match, a clause and a `let`, and with a literal or a constructor at a
+   label. Both were `unsupported pattern`.
    [exchange_programs.txt](exchange_programs.txt) holds `mem.replace` and `mem.swap`: each
    kind of place in `exchange_places`, the old array beside a write to its place in
    `exchange_arrays`, the order of the inputs and one that fails in `exchange_order`, and

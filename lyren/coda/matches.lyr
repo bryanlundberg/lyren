@@ -432,9 +432,16 @@ let coda_test_tuple_or_rec :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f elem t vstart at -> match elem with
     | 0 -> (emit_const32 e f 1 at, 0)
-    | _ when node_kind b elem = tree_assignment ->
+    | _ when coda_names_fields b e elem t ->
       coda_test_record b e f elem (coda_fields_of e t) vstart at
-    | _ -> coda_test_tuple b e f elem t vstart at
+    | _                                   -> coda_test_tuple b e f elem t vstart at
+
+// Whether the elements of a pattern assign to the fields of a record. Those of a
+// product with labels assign to its components, which the walk of a tuple reads.
+let coda_names_fields : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e elem t -> match node_kind b elem = tree_assignment with
+    | false -> false
+    | true  -> opposite (type_kind e t = type_product)
 
 let coda_test_record :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -469,8 +476,13 @@ let coda_test_tuple :
       let _ := unsupported e missing_pattern (node_start b elem);
       (0, 0)
     )
+    | _ when opposite (coda_part_fits b e elem t)    -> (
+      let _ := unsupported e missing_pattern (node_start b elem);
+      (0, 0)
+    )
     | _ -> (
-      let (v1, n1) := coda_test_pattern b e f elem (type_first e t) vstart at;
+      let sub := coda_part_pattern b elem;
+      let (v1, n1) := coda_test_pattern b e f sub (type_first e t) vstart at;
       let next := next_sibling b elem;
       match next with
         | 0 -> (v1, n1)
@@ -480,6 +492,23 @@ let coda_test_tuple :
           (emit_binary e f op_and v1 v2 at, n1 + n2)
         )
     )
+
+// The pattern that an element gives a component: the right side of `label := pattern`,
+// or the element itself.
+let coda_part_pattern : bytes -> u32 -> u32 :=
+  | b elem -> match node_kind b elem = tree_assignment with
+    | false -> elem
+    | true  -> next_sibling b (first_child b elem)
+
+// Whether the label of an element, if it has one, is the label of the component it
+// stands at. Chapter 2 has labels in the order of the type, and the checker rejects any
+// other, so the walk never looks a label up.
+let coda_part_fits : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e elem comp -> match node_kind b elem = tree_assignment with
+    | false -> true
+    | true  -> match component_label e comp with
+      | 0     -> false
+      | label -> same_name b (first_child b elem) label
 
 // Bind the names in pat to the words from vstart on in f's vlist. Returns the count.
 let coda_bind_pattern : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -583,9 +612,9 @@ let coda_bind_tuple_or_rec :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e f elem t vstart at -> match elem with
     | 0 -> 0
-    | _ when node_kind b elem = tree_assignment ->
+    | _ when coda_names_fields b e elem t ->
       coda_bind_record b e f elem (coda_fields_of e t) vstart at
-    | _ -> coda_bind_tuple b e f elem t vstart at
+    | _                                   -> coda_bind_tuple b e f elem t vstart at
 
 let coda_bind_record : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e f elem field vstart at -> match elem with
@@ -606,8 +635,11 @@ let coda_bind_tuple : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32
     | 0 -> 0
     | _ when opposite (type_kind e t = type_product) ->
       unsupported e missing_pattern (node_start b elem)
+    | _ when opposite (coda_part_fits b e elem t)    ->
+      unsupported e missing_pattern (node_start b elem)
     | _ -> (
-      let used := coda_bind_pattern b e f elem (type_first e t) vstart at;
+      let sub  := coda_part_pattern b elem;
+      let used := coda_bind_pattern b e f sub (type_first e t) vstart at;
       let rest := coda_bind_tuple b e f (next_sibling b elem) (type_second e t)
         (vstart + used) at;
       used + rest
