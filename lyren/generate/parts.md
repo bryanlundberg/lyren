@@ -53,6 +53,13 @@ The first number is the one of the function among the declarations.
   Nothing may run between the two, so `f b (g b)` needs the names if `g` may write `b`.
   Each argument that waits for a read makes the frame larger, by up to 16 bytes. See
   [late.lyr](late.lyr).
+- **Owned results.** The next call can also read the kept words of an
+  [owned input](../../tests/compiler/placement/values/library_pull.lyr).
+  Each word keeps its region, including when the next part gives it a
+  [name](../../tests/compiler/placement/values/rows_escape.lyr).
+  Typing a callee preserves the pending reads. Running
+  [another argument](../../tests/compiler/placement/values/rows_intervening.lyr)
+  can overwrite the words, so that case still needs names.
 - **More than eight drops** in one place are one sum of calls, which takes one name.
 
 A match that ends a function can also split on a retry, including the

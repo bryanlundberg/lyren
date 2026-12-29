@@ -167,11 +167,11 @@ item [drops before the next pull](../../../tests/compiler/placement/values/libra
 The sink must admit [callback effects](../../../tests/next/iter/pick_effect.lyr)
 and consumes the source [even on early exit](../../../tests/next/iter/nth_twice.lyr).
 
-For a wide source, bind the result of `step_by` before passing it to
-`inspect`. In the [boxed example](../../../tests/compiler/placement/values/library_pull.lyr)
-writing the whole pipeline from `from read` through `min_by` and `zero`
-as one expression reaches the native frame limit N39. Naming
-`alternating` lets the generator split the work without pulling ahead.
+The [boxed example](../../../tests/compiler/placement/values/library_pull.lyr)
+chains `skip_n 1 |> step_by 2 |> inspect see |> min_by rank` in one
+expression. The visitor sees 4 and 1. The native
+[generator](../../generate/parts.md) lets `min_by` read the wide result
+of `inspect` directly without pulling ahead.
 
 ## Combining two sources
 
