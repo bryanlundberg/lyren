@@ -9,7 +9,7 @@ lyr run lyren/std/examples/photos.lyr
 
 | Program | What it does | Modules |
 | --- | --- | --- |
-| [feed](s0/feed.lyr) | Turns an RSS feed into a page, with whole links and without the ones that run a script | [xml](../encoding/README.md#xml), [html](../encoding/README.md#texts-inside-of-other-texts), [url](../net/README.md#urls), [template](../text/README.md#templates) |
+| [feed](feed.lyr) | Turns an RSS feed into HTML, resolving relative links and keeping HTTP and HTTPS links | [html](../next/encoding.md#texts-inside-of-html), [url](../next/url.md), [text](../next/text.md) |
 | [guest_book](guest_book.lyr) | Answers an HTTP form using a cookie and escapes both inputs for HTML | [http](../next/http.md), [percent](../next/encoding.md#texts-inside-of-a-url), [html](../next/encoding.md#texts-inside-of-html) |
 | [login](login.lyr) | Follows a relative redirect after login and sends the cookies for the new path | [url](../next/url.md), [text](../next/text.md) |
 | [letter](letter.lyr) | Lists the parts of a mail with their names, types and decoded sizes | [base64](../next/encoding.md#base64), [hex](../next/encoding.md), [fmt](../next/fmt.md) |
@@ -19,6 +19,13 @@ lyr run lyren/std/examples/photos.lyr
 | [photos](photos.lyr) | Gives files a name that starts with their date, and tells of dates that do not exist | [regex](../regex/README.md), [calendar](../time/README.md#the-calendar), [path](../fs/path.md) |
 | [ignored](ignored.lyr) | Applies the last matching ignore rule, as in the [S0 example](s0/ignored.lyr) | [pattern](../next/text.md#globs), [text](../next/text.md) |
 | [setting](setting.lyr) | Changes the first matching setting or adds it, then shows a unified diff with one line of context | [diff](../next/diff.md), [text](../next/text.md) |
+
+[feed](feed.lyr) reads the simple channel and item elements of the
+[original feed](s0/feed.lyr). A field contains text with the five predefined
+XML entities or a single CDATA section. The example escapes titles for text
+and links for quoted attributes. A malformed link or a scheme other than
+HTTP or HTTPS gives `#`. The S0 example uses the general
+[XML reader](../encoding/README.md#xml).
 
 [guest_book](guest_book.lyr) passes the same request bytes as the
 [S0 guest book](s0/guest_book.lyr) to `http.talk`. The example reads a simple

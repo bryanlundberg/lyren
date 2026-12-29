@@ -1,0 +1,98 @@
+// Read the channel and items of a small RSS feed. Resolve links against the
+// channel URL and escape the titles and addresses for HTML.
+let env.core.(
+  effect.(attempt, fail, log),
+  failure.(oom),
+  mem.(alloc),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host.(success), encoding.html, io.(println), net.url, text, text.ascii)
+
+let feed := """
+  <?xml version="1.0"?>
+  <rss version="2.0"><channel>
+  <title>Tea &amp; Co</title><link>https://tea.example/news/</link>
+  <item><title>New: &lt;Sencha&gt;</title><link>sencha.html</link></item>
+  <item><title><![CDATA[Ice & lemon]]></title><link>/ice</link></item>
+  <item><title>Gift</title><link>javascript:alert(1)</link></item>
+  </channel></rss>
+
+  """
+
+let main :=
+  | () -> (
+    match inside "<channel>" "</channel>" feed with
+      | "" -> println "no channel"
+      | channel -> (
+        let (head, items) := match text.cut "<item>" channel with
+          | some parts -> parts
+          | none       -> (channel, "");
+        let link := value "<link>" "</link>" head;
+        match with (attempt url.problem) (url.parse (string.view link)) with
+          | err why -> println (url.message why)
+          | ok home -> page home head items
+      );
+    success
+  )
+
+let page : url.url -> str -> str -> () / log, alloc, fail oom :=
+  | home head items -> (
+    let title := value "<title>" "</title>" head;
+    println "<h1>${html.encode (string.view title)}</h1>\n<ul>";
+    text.split "<item>" (row home) () items;
+    println "</ul>"
+  )
+
+let row : url.url -> () -> str -> () / log, alloc, fail oom :=
+  | home () part -> match text.cut "</item>" part with
+    | none -> ()
+    | some (item, _) -> (
+      let title  := value "<title>" "</title>" item;
+      let link   := value "<link>"  "</link>"  item;
+      let target := address home (string.view link);
+      let place  := html.encode_value (string.view target);
+      let words  := html.encode (string.view title);
+      println "  <li><a href=\"${place}\">${words}</a></li>"
+    )
+
+let address : url.url -> str -> string / alloc, fail oom :=
+  | home link -> match with (attempt url.problem) (url.parse link) with
+    | err _ -> "#"
+    | ok it -> (
+      let resolved := url.resolve home it;
+      match with (attempt url.problem) (url.parse (string.view resolved)) with
+        | err _    -> "#"
+        | ok place -> match place.scheme with
+          | some name when ascii.same "https" name ∨ ascii.same "http" name -> resolved
+          | _                                                               -> "#"
+    )
+
+// The fields of this feed are plain elements without attributes or nested tags.
+let inside : str -> str -> str -> str :=
+  | start stop source -> match text.cut start source with
+    | none -> ""
+    | some (_, rest) -> match text.cut stop rest with
+      | none           -> ""
+      | some (body, _) -> body
+
+// CDATA is already literal. Decode ampersands last so &amp;lt; stays &lt;.
+let value : str -> str -> str -> string :=
+  | start stop source -> (
+    let body := inside start stop source;
+    match text.drop_start "<![CDATA[" body with
+      | none -> decoded body
+      | some text -> match text.drop_end "]]>" text with
+        | some literal -> "${literal}"
+        | none         -> ""
+  )
+
+let decoded : str -> string :=
+  | source -> (
+    let lt         := text.replace "&lt;" "<" source;
+    let gt         := text.replace "&gt;"   ">"  (string.view lt);
+    let quote      := text.replace "&quot;" "\"" (string.view gt);
+    let apostrophe := text.replace "&apos;" "'"  (string.view quote);
+    text.replace "&amp;" "&" (string.view apostrophe)
+  )
