@@ -57,7 +57,10 @@ is the highest, and so does any operation on a NaN. Division by zero is no
 failure: `f64 1 / 0` is `inf`, `f64 1 / (-0.0)` is `-inf` and `f64 0 / 0` is
 `nan`.
 
-`<`, `>`, `≤` and `≥` compare the numbers: the two zeros are equal, and a NaN
+[Word comparisons](words/order.lyr) order magnitudes before accounting for
+signs. At 128 bits the high word and a sticky bit suffice to classify a number,
+but [the order](quadruple.lyr) needs all four words. For `<`, `>`, `≤` and `≥`
+the two zeros are equal, and a NaN
 stands in no order, not even with itself. So `x < y` and `x ≥ y` may both be
 false. An operation counts as a step more than one on integers, a quotient as four
 more, and at `float 128` each as 16 or 32 on top of that.
