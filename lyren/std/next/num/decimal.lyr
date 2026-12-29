@@ -133,6 +133,44 @@ let together : u32 -> u32 -> u32 :=
     | (true, true) -> p + q
     | _            -> 99
 
+// x * y rounded once to p places. The units of the unrounded
+// product need up to 127 bits and its scale can reach 36 places.
+let {pub} times_rounded :
+  rounding -> u32 -> ref decimal -> ref decimal -> result decimal cause :=
+  | how p y x -> match together x.places y.places with
+    | k when 36 < k ∨ 18 < p -> err out_of_range
+    | k when k ≤ p -> (
+      match times y x with
+        | err why -> err why
+        | ok z    -> rounded how p z
+    )
+    | k -> (
+      let s := joined (side x.units) (side y.units);
+      let m := u128 (size x.units) * u128 (size y.units);
+      reduced (of_size how s) s p (k - p) m
+    )
+
+let reduced : rounding -> sign -> u32 -> u32 -> u128 -> result decimal cause :=
+  | how s p k m when k ≤ 18 ∧ m < 0x10000000000000000 -> cut how s p (ten_to k) (low m)
+  | how s p k m when k ≤ 18 -> (
+    let d := ten_to k;
+    ended how s p d (divided d m)
+  )
+  | how s p k m -> (
+    let (a, b) := divided 1000000000000000000 m;
+    let d := ten_to (k - 18);
+    let (q, r) := divided d a;
+    finished how s p q (including b (compared r d))
+  )
+
+// The second divisor is even. Nonzero low digits can turn a whole
+// result into a fraction or break a tie, never cross a half step.
+let including : u64 -> position -> position :=
+  | 0 pos    -> pos
+  | _ exact  -> first_half
+  | _ middle -> second_half
+  | _ pos    -> pos
+
 // x with p places, as in x |> rounded half_to_even 2.
 let {pub} rounded : rounding -> u32 -> ref decimal -> result decimal cause :=
   | how p x -> match (p < 19, x.places < 19) with

@@ -1,0 +1,96 @@
+// A charge of 2.50 at the given rate comes to just over 2.505.
+// Cutting the rate to three places first would charge a cent less.
+let env.core.(
+  effect.(attempt, fail),
+  num.(i64, u32),
+  result.(err, ok),
+)
+let env.std.(num.decimal, num.decimal.(cause, decimal, half_to_even, rounding))
+
+let main :=
+  | () -> (
+    let divided := with attempt
+      charge ();
+    (divided, halves (), limits (), invalid ())
+  )
+
+let charge : () -> (i64, i64, i64) / fail cause :=
+  | () -> (
+    let price  := dec 250 2;
+    let rate   := dec 1002000000000000001 18;
+    let total  := (price |> decimal.times_rounded half_to_even 2 rate)?;
+    let shares := (total |> decimal.share 4)?;
+    (total.units, shares.larger.units, shares.smaller.units)
+  )
+
+let dec : i64 -> u32 -> decimal :=
+  | n p -> decimal (units := n, places := p)
+
+// Discard 36 places. One low digit turns a tie into a value above
+// it, or a whole number into a fraction, even after a second division.
+let halves : () -> u32 :=
+  | () -> (
+    let x := dec 500000000000000000  18;
+    let y := dec 5000000000000000000 18;
+    let z := dec (-500000000000000000) 18;
+    check half_to_even 0 x y 2
+      + check decimal.half_to_zero 0 z y (-2)
+      + check decimal.half_from_zero 0 z y (-3)
+      + check half_to_even 0 x (dec (y.units + 1) 18) 3
+      + check half_to_even 0 z (dec (y.units - 1) 18) (-2)
+      + directed x y z
+  )
+
+let directed : decimal -> decimal -> decimal -> u32 :=
+  | x y z -> (
+    check decimal.down 0 z (dec 4000000000000000001 18) (-3)
+      + check decimal.up 0 z y (-2)
+      + check decimal.from_zero 0 (dec 1 18) (dec 1 18) 1
+      + check decimal.to_zero 0 x y 2
+  )
+
+let check : rounding -> u32 -> decimal -> decimal -> i64 -> u32 :=
+  | how p x y expected -> match x |> decimal.times_rounded how p y with
+    | ok z when (z.units = expected) ∧ (z.places = p) -> 0
+    | _                                               -> 1
+
+let limits : () -> u32 :=
+  | () -> (
+    let least := -9223372036854775808;
+    let most  := 9223372036854775807;
+    let one   := dec 10 1;
+    check half_to_even 2 (dec least 2) one least
+      + check half_to_even 2 (dec most 2) one most
+      + check half_to_even 0 (dec least 18) (dec least 18) 85
+      + check half_to_even 4 (dec 23 1) (dec 45 1) 103500
+      + check half_to_even 18 (dec 0 18) (dec least 18) 0
+      + overflow least most
+      + boundary least most
+  )
+
+let overflow : i64 -> i64 -> u32 :=
+  | least most -> (
+    refused 2 (dec least 2) (dec (-10) 1) + refused 1 (dec most 0) (dec 1 0)
+  )
+
+// 2.5 times 3689348814741910323 is 2^63 - 0.5.
+// The tie rounds to 2^63, which fits only with a negative sign.
+let boundary : i64 -> i64 -> u32 :=
+  | least most -> (
+    let a := dec 25 1;
+    let b := dec 3689348814741910323 0;
+    refused 0 a b
+      + check decimal.half_to_zero 0 a b most
+      + check half_to_even 0 (dec (-25) 1) b least
+  )
+
+let refused : u32 -> decimal -> decimal -> u32 :=
+  | p x y -> match x |> decimal.times_rounded half_to_even p y with
+    | err decimal.out_of_range -> 0
+    | _                        -> 1
+
+let invalid : () -> u32 :=
+  | () ->
+    refused 19 (dec 0 1) (dec 0 1)
+      + refused 0 (dec 0 19) (dec 0 0)
+      + refused 0 (dec 0 1) (dec 0 4294967295)

@@ -176,6 +176,7 @@ value ("41.83", "3 pay 10.46, others 10.45")
 | `of p n` | The decimal of `n` units with `p` places |
 | `plus y x`, `less y x` | `x + y` and `x - y`, exactly, with the places of the longer one |
 | `times y x` | `x * y`, exactly, with the places of both together |
+| `times_rounded rounding p y x` | `x * y` rounded once to `p` places |
 | `over rounding p y x` | `x / y` with `p` places |
 | `rounded rounding p x` | `x` with `p` places |
 | `share n x` | `x` in `n` shares that lose no unit |
@@ -187,6 +188,18 @@ value ("41.83", "3 pay 10.46, others 10.45")
 | `half_to_even`, `half_from_zero`, `half_to_zero` | The nearest one. In the middle the one with an even last digit, the one farther from zero or the one nearer to it |
 | `from_zero`, `to_zero` | The one farther from zero or nearer to it |
 | `up`, `down` | The greater or the lower one |
+
+For a product at a chosen scale, use
+`price |> decimal.times_rounded half_to_even 2 rate`. The
+[charge](../../../tests/next/decimal/product.lyr) for 2.50 at a rate of
+1.002000000000000001 is just above 2.505 and rounds to 2.51. Rounding the
+rate to three places first would give 2.50. Here `times` alone returns
+`out_of_range` because the exact product needs 20 places.
+
+`times_rounded` accepts inputs and an output scale of up to 18 places each.
+The intermediate product can use all 36 places. Check the units against the
+`i64` limits after rounding, as in the [decimal rule](../../.x/spec/15-numeric.md#decimal-and-storage).
+When `times` fits, rounding its result gives the same answer.
 
 - The cause is `by_zero` or `out_of_range`. The units are an `i64`, so money with two
   places goes up to 92 quadrillion.

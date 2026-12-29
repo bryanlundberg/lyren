@@ -352,10 +352,9 @@ the [module](../../std/next/README.md#results) run in the reference evaluator.
 
 ## Integers
 
-T is one of u8, u16, u32, u64, i8, i16, i32 and i64, and each has a module of its
-name under env.std.num, with the [bits and texts](15-numeric.md#one-module-for-each-type)
-as well. U is the type of the same width without a sign. An
-operation gives the exact number or a cause. None wraps, fails or allocates.
+Each T in u8, u16, u32, u64, i8, i16, i32 and i64 has an env.std.num.T module with
+[bits and texts](15-numeric.md#one-module-for-each-type). U has the same width without a sign.
+Operations give exact numbers or causes. None wraps, fails or allocates.
 
 | Path | Inputs | Result | Types |
 | --- | --- | --- | --- |
@@ -431,6 +430,7 @@ See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/n
 | simd.load | ref slice[A,N] | lanes[A,N] at [element alignment](35-abi.md#portable-lane-access) |
 | simd.store | lanes[A,N], mut slice[A,N] | unit at [element alignment](35-abi.md#portable-lane-access), beside [others on lanes](35-abi.md#lane-operations) |
 | math.sum | additive identity and operation, iter[A,E] | A / E and operation effects, folding left from the given identity. Reordering needs a checked law and effect independence |
+| [num.decimal.times_rounded](../../std/next/exact.md#decimals) | rounding, u32 p, ref decimal y, ref decimal x | result decimal cause, round the exact product once to p places. Return out_of_range for input or output scales above 18 or rounded units outside i64 |
 | [num.interval.over](../../std/next/exact.md#intervals) | ref interval y, ref interval x | result interval cause, the tight bounds of x / y, by_zero for an invalid ratio or zero in y, out_of_range for an unrepresentable bound |
 | [num.dual.wide_times, wide_over](../../std/next/math.md#slopes) | ref dual y, ref dual x | dual with the f64 product or quotient and a slope from scaled products with their low parts |
 | [stats.combine](../../std/next/stats.md#combining-batches) | ref sample, ref sample | option sample, pooling both batches with empty as identity and none on count overflow |
