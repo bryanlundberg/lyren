@@ -188,23 +188,22 @@ let scale_payload : u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let scale_depths : (u32, u32, u32, u32) -> u32 -> u32 :=
-  | tools i -> (
-    let (present, digit) := depth_digit i;
-    match present with
-      | false -> ensure (i = 3) "Incomplete specialization schedule.\n"
-      | true  -> (
-        let pid := io_result (host_fork 0);
-        match pid with
-          | 0 -> (
-            let _ := scale_modes tools digit 0 0 (alloc 2);
-            process_exit 0
-          )
-          | _ -> (
-            let _ := finish_part pid "Specialization cases failed.\n";
-            scale_depths tools (i + 1)
-          )
-      )
-  )
+  | tools i -> match next_depth i with
+    | schedule_end     -> 0
+    | invalid_position -> fail "Incomplete specialization schedule.\n"
+    | scheduled plan   -> (
+      let (next, digit) := plan;
+      let pid := io_result (host_fork 0);
+      match pid with
+        | 0 -> (
+          let _ := scale_modes tools digit 0 0 (alloc 2);
+          process_exit 0
+        )
+        | _ -> (
+          let _ := finish_part pid "Specialization cases failed.\n";
+          scale_depths tools next
+        )
+    )
 
 // Each case copies its label into a record before the next column reuses it.
 let scale_modes : (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> bytes -> u32 :=
@@ -285,13 +284,13 @@ let scale_measure : u32 -> u32 -> u32 -> bytes -> (u32, u32, u32, u32) :=
 // One table row has a spare word, peak KiB and five sorted times. Use a
 // distinct Hyperfine export index for every case and repetition.
 let scale_samples : bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 :=
-  | t pass input body id i -> match i with
-    | 5 -> 0
-    | _ -> (
-      let (valid, index) := export_index id i;
-      let _      := ensure valid "Invalid specialization sample.\n";
+  | t pass input body id i -> match next_export id i with
+    | schedule_end     -> 0
+    | invalid_position -> fail "Invalid specialization sample.\n"
+    | scheduled plan   -> (
+      let (next, index) := plan;
       let sample := timed_run pass input body index;
       let stored := keep_scale_sample t i sample;
       let _      := ensure stored "Missing specialization sample.\n";
-      scale_samples t pass input body id (i + 1)
+      scale_samples t pass input body id next
     )
