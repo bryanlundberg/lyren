@@ -11,7 +11,7 @@ let env.core.(
 )
 let env.statistics.(
   check_output, compare_line, empty_output, wrong_output, rejection_into,
-  rejection_matches, silent_rejection, stats_into, unused_error
+  rejection_matches, rejection_window, silent_rejection, stats_into, unused_error
 )
 let env.std.host.(exit, failure, success)
 
@@ -21,7 +21,8 @@ let main : () -> exit / alloc, fail oom, state, diverge :=
   | () -> (
     let row : vec u8 := mut (vec.empty_in storage ());
     fill row;
-    match example row ∧ widest row ∧ controls () ∧ captures () ∧ widths () with
+    let written := example row ∧ widest row ∧ controls ();
+    match written ∧ captures () ∧ widths () ∧ windows () with
       | true  -> success
       | false -> failure 1
   )
@@ -133,4 +134,49 @@ let widths : () -> bool :=
         wrong_output
       ) -> true
       | _ -> false
+  )
+
+// The host lends just the occupied span. Bytes before and after it
+// can be leftovers from earlier records, including a plausible LF.
+let windows : () -> bool :=
+  | () -> (
+    let first := unused_error 0;
+    let limit := unused_error 4294967295;
+    let line  := str.bytes "9E38@0\n7";
+    let wide  := str.bytes "!E38@4294967295\n?";
+    let good  := rejection_window first line 1 6;
+    let last  := rejection_window limit wide 1 15;
+    let empty := rejection_window silent_rejection line 8 0;
+    let noisy := rejection_window silent_rejection line 1 6;
+    let exact := rejection_window (unused_error 10) (str.bytes "E38@10\n") 0 7;
+    let wrong := rejection_window (unused_error 1) line 1 6;
+    let short := rejection_window first line 1 5;
+    let long  := rejection_window first line 1 7;
+    let past  := rejection_window first line 3 6;
+    let wrap  := rejection_window first line 4294967295 6;
+    let count := rejection_window first line 1 4294967295;
+    good
+      ∧ last
+      ∧ empty
+      ∧ ¬noisy
+      ∧ exact
+      ∧ ¬wrong
+      ∧ ¬short
+      ∧ ¬long
+      ∧ ¬past
+      ∧ ¬wrap
+      ∧ ¬count
+      ∧ malformed ()
+  )
+
+let malformed : () -> bool :=
+  | () -> (
+    let zero := unused_error 0;
+    let wide := unused_error 4294967295;
+    ¬rejection_window zero (str.bytes "E38@00\n") 0 7
+      ∧ ¬rejection_window zero (str.bytes "E38@0\u{0}\n") 0 6
+      ∧ ¬rejection_window zero (str.bytes "E38@00\n") 0 6
+      ∧ ¬rejection_window zero (str.bytes "E39@0\n") 0 6
+      ∧ ¬rejection_window wide (str.bytes "E38@4294967296\n") 0 15
+      ∧ ¬rejection_window (unused_error 10) (str.bytes "E38@1x\n") 0 7
   )

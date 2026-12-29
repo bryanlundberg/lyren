@@ -82,9 +82,11 @@ covers the exact O8 row and the 66-byte limit with six maximum-width values.
 It also checks the expected output of the rejection cases. Invalid requests
 and the wrong leaf key produce no output. An unused ill-typed declaration
 prints `E38@`, the byte offset of its value and LF. All four probes must
-exit with status 1 and leave stderr empty. Before copying stdout into a
-comparison buffer, the report checks its length against the expected
-decimal offset and framing. Silent rejections need no comparison buffer.
+exit with status 1 and leave stderr empty. The report checks the length before
+requesting a record window. The full Lyren reader checks the prefix and
+final LF before reading the offset in place. Only the expected number of
+decimal digits fits. Silent rejections need no window. The window begins
+at the returned position, which can differ between inline and file records.
 Run `"$lyr" exec --dialect full .x/bench/specialization/core/check_statistics.lyr`.
 
 The [report reader](core/rows.lyr) checks all six counters against the

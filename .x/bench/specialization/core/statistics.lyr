@@ -9,7 +9,7 @@ let env.core.(
   option.(none, option, some),
 )
 
-let env.std.num.words.(places, write_digits)
+let env.std.num.words.(places, read_decimal, spells, write_digits)
 
 let {pub} stats_into :
   (u32, u32, u32, u32, u32, u32) -> mut (slice u8) -> u32 / state :=
@@ -42,8 +42,7 @@ let {pub} rejection := (
   | unused_error u32
 )
 
-// Decide from the reported length before allocating either comparison
-// buffer. Only a diagnostic of the exact width can require a byte read.
+// Request a record window only for a diagnostic of the exact width.
 let {pub} output_check := (
   | wrong_output
   | empty_output
@@ -52,8 +51,33 @@ let {pub} output_check := (
 
 let {pub} check_output : rejection -> u32 -> output_check :=
   | silent_rejection 0 -> empty_output
-  | (unused_error offset) used when used = 5 + places 1 10 offset -> compare_line used
+  | (unused_error offset) used when used = diagnostic_size offset -> compare_line used
   | _ _ -> wrong_output
+
+let diagnostic_size : u32 -> u32 :=
+  | offset -> 5 + places 1 10 offset
+
+// The record may start anywhere in scratch. Check LF before reading
+// decimal digits so a truncated line cannot borrow the next byte.
+// The exact width excludes leading zeros, even for the offset zero.
+let {pub} rejection_window : rejection -> ref (slice u8) -> u32 -> u32 -> bool :=
+  | silent_rejection data start 0 -> start ≤ slice.len data
+  | (unused_error offset) data start used
+    when 6 ≤ slice.len data
+      ∧ start ≤ slice.len data - 6
+      ∧ used ≤ slice.len data - start
+      ∧ (used = diagnostic_size offset) -> (
+        let end := start + used - 1;
+        let tag := (data[start], data[start + 1], data[start + 2], data[start + 3]);
+        match tag with
+          | (69, 51, 56, 64) when end < slice.len data ∧ (data[end] = 10) -> (
+            match read_decimal data (start + 4) with
+              | spells (word := n, stop := at) when (n = offset) ∧ (at = end) -> true
+              | _                                                             -> false
+          )
+          | _                                                             -> false
+      )
+  | _ _ _ _ -> false
 
 // A silent rejection has a valid zero length. Reserve up to fifteen bytes
 // for "E38@", ten decimal digits and LF.
