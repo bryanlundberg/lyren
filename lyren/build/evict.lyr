@@ -36,11 +36,12 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, size)
 let env.package.capacity.entries.(
-  below, by_name, compare_use, count_start, deep, delimiter, entry_suffix, file_lines,
-  flatten_package, foreign, graph_end, graph_row, kept, left_first, mark_note, may_go,
-  named, names_in_order, note_marked, note_parts, notes_end, path_note, place_of,
-  previous_note, product_note, raw_span, right_first, root_rows, settled, standing,
-  stays, top, view, whole_graph,
+  b0_files, below, by_name, compare_use, count_start, deep, delimiter, entry_suffix,
+  file_lines, flatten_package, foreign, graph_end, graph_row, kept, left_first,
+  mark_note, may_go, named, names_in_order, native_files, note_marked, note_parts,
+  notes_end, path_note, place_of, previous_note, product_note, products, products_of,
+  raw_span, right_first, root_rows, settled, standing, stays, top, view, wasm_files,
+  whole_graph,
 )
 let env.std.checksum.fnv
 let env.std.cmp.(same, same_run)
@@ -250,8 +251,8 @@ let noted_name : bytes -> bytes :=
       concat [profile, "/", package, "/", target, suffix]
     )
 
-// The ending that a profile gives to its programs.
-let output := new (profile : bytes, ending : bytes)
+// The files that a profile can produce.
+let output := new (profile : bytes, kind : products)
 
 // The graph names the products of each target in each profile, and the rows of
 // each module. Its profiles come before its packages.
@@ -264,8 +265,8 @@ let add_graph : table -> u32 -> u32 -> [output] -> bytes -> view -> view :=
       let name := slice (first + 1) second input;
       match first with
         | _ when is_slice "profile" input at first -> (
-          let backend := slice (second + 1) third input;
-          let made    := output (profile := name, ending := ending_of backend);
+          let kind := products_of input (second + 1) third;
+          let made := output (profile := name, kind := kind);
           add_graph entries next end [made, ..outputs] package seen
         )
         | _ when is_slice "package" input at first -> (
@@ -292,34 +293,30 @@ let add_graph : table -> u32 -> u32 -> [output] -> bytes -> view -> view :=
         | _ -> add_graph entries next end outputs package seen
     )
 
-// A native program has no ending.
-let ending_of : bytes -> bytes :=
-  | backend -> match size backend with
-    | _ when same backend "b0"       -> ".b0"
-    | _ when is_at "wasm" backend 0  -> ".wasm"
-    | _ when is_at "wasip" backend 0 -> ".wasm"
-    | _                              -> ""
-
 // Only a B0 profile builds a library by itself.
 let add_libraries : table -> [output] -> bytes -> bytes -> u32 :=
   | entries outputs package target -> match outputs with
-      | [] -> 0
-      | [output (profile := profile, ending := ending), ..rest] -> (
-        let name := concat [profile, "/", package, "/", target, ".b0lib"];
-        let _    := match size ending with
-          | _ when same ending ".b0" -> mark entries in_graph 1 name
-          | _                        -> 0;
-        add_libraries entries rest package target
-      )
+    | [] -> 0
+    | [output (profile := profile, kind := kind), ..rest] -> (
+      let _ := match kind with
+        | b0_files -> concat [profile, "/", package, "/", target, ".b0lib"]
+          |> mark entries in_graph 1
+        | _        -> 0;
+      add_libraries entries rest package target
+    )
 
 let add_programs : table -> [output] -> bytes -> bytes -> u32 :=
   | entries outputs package target -> match outputs with
-      | [] -> 0
-      | [output (profile := profile, ending := ending), ..rest] -> (
-        let name := concat [profile, "/", package, "/", target, ending];
-        let _    := mark entries in_graph 1 name;
-        add_programs entries rest package target
-      )
+    | [] -> 0
+    | [output (profile := profile, kind := kind), ..rest] -> (
+      let ending := match kind with
+        | b0_files     -> ".b0"
+        | wasm_files   -> ".wasm"
+        | native_files -> "";
+      let name := concat [profile, "/", package, "/", target, ending];
+      let _    := mark entries in_graph 1 name;
+      add_programs entries rest package target
+    )
 
 // The entries that may go, and what all of them take.
 let weighed : table -> u32 -> view -> u32 -> [u32] -> u32 -> ([u32], u32) :=
