@@ -1,0 +1,118 @@
+// A one-shot trusted compiler process. The client has already captured,
+// linked and specialized the unit. Keep paths, cache access, publication
+// and diagnostics in the client. A worker can only return an image.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+let worker_version := "lyren-b0-worker-v1\n"
+
+let worker_command : u32 -> u32 -> u32 :=
+  | path cmd -> (
+    let _ := ensure (0 < path) "Expected an absolute worker path.";
+    let _ := ensure (record_byte path 0 = 47) "Expected an absolute worker path.";
+    let _ := match cmd with
+      | _ when build_request cmd                 -> 0
+      | _ when matches cmd "--build-trace"       -> 0
+      | _ when matches cmd "--save-checkpoint"   -> 0
+      | _ when matches cmd "--resume-checkpoint" -> 0
+      | _ -> fail "Expected a build command after --b0-worker FILE.";
+    let b := scratch 0;
+    let _ := store_word b worker_cell path;
+    let _ := store_word b command_cell (load_word b command_cell + 2);
+    cli_main 0
+  )
+
+// Dispatch only an unresolved B0 compilation. A failed worker never
+// decides whether a program is valid. Run C0 again on the same record.
+let worker_unit : u32 -> u32 -> u32 :=
+  | target unit -> match load_word (scratch 0) worker_cell with
+    | 0    -> c0_unit target unit
+    | path -> (
+      let start := trace_time 0;
+      match dispatch_unit path unit with
+        | 0     -> (
+          let _ := trace_event "worker.fallback" start 0;
+          c0_unit target unit
+        )
+        | image -> (
+          let _ := trace_event "worker.accepted" start (length image);
+          image
+        )
+    )
+
+let dispatch_unit : u32 -> u32 -> u32 :=
+  | path unit -> match length unit - 1 < image_limit with
+    | false -> 0
+    | true  -> (
+      let request := cat (literal worker_version) (tool "c0_wide") unit;
+      let key     := shared_digest request;
+      match key with
+        | 0 -> 0
+        | _ -> (
+          let reply := worker_reply path request;
+          let image := verified_image key reply;
+          match framed_b0 image with
+            | true  -> image
+            | false -> 0
+        )
+    )
+
+// Private descriptors tie the reply to one child. Require success before
+// reading even a complete response. No shell or inherited environment.
+let worker_reply : u32 -> u32 -> u32 :=
+  | path request -> (
+    let args := separate path (literal "--b0-stdio");
+    let src  := input_fd request;
+    let err  := scratch_file 0;
+    let tool_run (pid, dst) := start_streams (buffer args) src err;
+    let _     := host_close src;
+    let _     := host_close err;
+    let reply := match host_wait pid with
+      | 0 -> (
+        let _ := position_fd dst 0;
+        read_entry dst (image_limit + 64) (reserve_in_file (scratch 0) 0) 0
+      )
+      | _ -> 0;
+    let _ := host_close dst;
+    reply
+  )
+
+// Framing rules in lyren/bootstrap/b0/README.md. Trust in the worker
+// establishes that the image implements the named compiler on this unit.
+let framed_b0 : u32 -> bool :=
+  | image -> match length image with
+    | n when n < 9              -> false
+    | n when 4 + 5 * 557056 < n -> false
+    | n when (n - 4) % 5 = 0 -> match starts image "LB0" with
+      | false -> false
+      | true  -> match record_byte image 3 with
+        | n when n - 1 < 15 -> true
+        | n                 -> n - 24 < 7
+    | _                      -> false
+
+// One request per invocation. The client and the worker independently
+// hash the exact header, compiler identity and input they saw.
+let serve_b0 : u32 -> u32 :=
+  | _ -> (
+    let _        := nothing_at 2;
+    let offset   := size worker_version + 64;
+    let slot     := reserve_in_file (scratch 0) 0;
+    let request  := read_entry 0 (offset + image_limit) slot 0;
+    let n        := length request;
+    let _        := ensure (offset < n) "Incomplete B0 request.";
+    let _        := ensure (starts request worker_version) "Unknown B0 request.";
+    let compiler := tool "c0_wide";
+    let pinned   := slice request (size worker_version) offset;
+    let _        := ensure (same compiler pinned) "B0 compiler does not match.";
+    let key      := shared_digest request;
+    let _        := ensure (0 < key) "Could not identify the B0 request.";
+    match end_of (run_image compiler (slice request offset n)) with
+      | stopped _ -> process_exit 1
+      | finished image -> (
+        let _     := ensure (framed_b0 image) "Invalid B0 result.";
+        let stamp := shared_digest (append key image);
+        let _     := ensure (0 < stamp) "Could not identify the B0 result.";
+        out (append stamp image)
+      )
+  )

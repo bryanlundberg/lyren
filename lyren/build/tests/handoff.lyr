@@ -1,0 +1,143 @@
+// Stop a private driver at each publication boundary, then restart from
+// another workspace. Only this fixture contains the injected exits.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _        := initialize_driver 0;
+    let tools    := arg 1;
+    let work     := arg 2;
+    let copy     := under work "handoff-tools";
+    let _        := system_call "/bin/cp\t-R\t" (cat tools (literal "\t") copy);
+    let driver   := under copy "lyr";
+    let cut      := cut_driver tools work copy (is (arg 3) "darwin");
+    let producer := copy_fixture work "packages" "handoff producer";
+    let _        := try_cuts cut producer work 1;
+    let _        := check_worker driver copy work;
+    out (literal "Build handoff passed.\n")
+  )
+
+let cut_driver : u32 -> u32 -> u32 -> bool -> u32 :=
+  | tools work copy darwin -> (
+    let inputs := match darwin with
+      | true  -> driver_inputs muted "native/darwin.lyr\t"
+      | false -> driver_sources muted;
+    let unit := unit_text_with tools inputs;
+    let leaf := "cut-driver.lyr";
+    let path := under work leaf;
+    let head := literal "\nlet cut : u32 -> u32 := | i -> match record_byte (arg 2) ";
+    let last := literal "(length (arg 2) - 1) = 48 + i with\n";
+    let exit := literal "  | true -> process_exit (80 + i)\n  | false -> 0\n";
+    let _    := save path (append unit (cat head last exit));
+    let _    := edit work leaf "checkpoint_file (cat dir"
+      "cut 1; let _ := checkpoint_file (cat dir";
+    let _ := edit work leaf "buffer (append action stamp)"
+      "(let _ := cut 2; buffer (append action stamp))";
+    let _ := edit work leaf "trace_event \"checkpoint.saved\""
+      "let _ := cut 3; trace_event \"checkpoint.saved\"";
+    let _ := edit work leaf "ensure (replace_file pending"
+      "cut 4; let _ := ensure (replace_file pending";
+    let _ := edit work leaf "trace_event \"checkpoint.sealed\""
+      "let _ := cut 5; trace_event \"checkpoint.sealed\"";
+    let name := "cut-driver";
+    let exe  := under copy name;
+    match darwin with
+      | false -> link_process work copy name (file path)
+      | true  -> (
+        let code   := bind_unit tools name (file path);
+        let object := run_filter (under tools "link") code;
+        let _      := save (append exe (literal ".o")) object;
+        let cmd    := append (under tools "lyr-tools\t45\t") exe;
+        let _      := system_call "/bin/sh\t-c\texec \"$@\" 3>&2\tsh\t" cmd;
+        exe
+      )
+  )
+
+let try_cuts : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | cut producer work i -> match i with
+    | 6 -> 0
+    | _ -> (
+      let root   := append (under work "stop-") (digits i);
+      let writer := cat cut (literal "\t--save-checkpoint\t")   root;
+      let reader := cat cut (literal "\t--resume-checkpoint\t") root;
+      let args   := "\tbuild\t//app:run";
+      let (_, _) := answered writer producer args (80 + i);
+      let manifest := file_exists (under root "manifest");
+      let expected := match i with
+        | 5 -> (
+          let _ := ensure manifest "Missing committed manifest.\n";
+          "Restored  "
+        )
+        | _ -> match manifest with
+          | true  -> (let _ := fail "Published too early.\n"; "unexpected")
+          | false -> "Built  ";
+      let peer := copy_fixture root "packages" "consumer";
+      let (_, log) := answered reader peer args 0;
+      let _ := reports log expected;
+      let _ := compare_output producer peer;
+      try_cuts cut producer work (i + 1)
+    )
+
+let compare_output : u32 -> u32 -> u32 :=
+  | a b -> (
+    let image := ".work/dev/app/run.b0";
+    ensure (same (file (under a image)) (file (under b image))) "B0 mismatch.\n"
+  )
+
+let check_worker : u32 -> u32 -> u32 -> u32 :=
+  | driver copy work -> (
+    let peer   := copy_fixture work "packages" "worker consumer";
+    let clean  := copy_fixture work "packages" "worker reference";
+    let args   := "\tbuild\t//app:run";
+    let _      := prints driver clean args "";
+    let exe    := under copy "worker";
+    let prefix := literal "#!/bin/sh\nset -e\n/bin/cat > request\n";
+    let run    := literal "\"${0%/*}/lyr\" \"$@\" < request > reply\n/bin/cat reply\n";
+    let _      := save_mode exe (append prefix run) 448;
+    let cmd    := cat driver (literal "\t--b0-worker\t") exe;
+    let _      := prints (trace_to cmd work "worker.jsonl") peer args "";
+    let _      := reports (file (under work "worker.jsonl")) "worker.accepted";
+    let _      := compare_output clean peer;
+    let _      := reject_requests driver peer;
+    let failed := copy_fixture work "packages" "worker failed";
+    let _      := save (under failed "reply") (file (under peer "reply"));
+    let _      := save_mode exe (literal "#!/bin/sh\n/bin/cat reply\nexit 1\n") 448;
+    let _      := prints (trace_to cmd work "failed.jsonl") failed args "";
+    let _      := reports (file (under work "failed.jsonl")) "worker.fallback";
+    let _      := compare_output clean failed;
+    let _      := save_mode exe (literal "#!/bin/sh\n/bin/cat reply\n") 448;
+    let _      := prints (trace_to cmd work "warm.jsonl") peer args "";
+    let warm   := file (under work "warm.jsonl");
+    let _      := ensure (length warm < text_at (buffer warm) "worker." 0)
+      "A warm product contacted a worker.\n";
+    let _ := edit clean "app/main.lyr" "write 65" "write 66";
+    let _ := edit peer  "app/main.lyr" "write 65" "write 66";
+    let _ := prints driver clean args "";
+    let _ := prints (trace_to cmd work "stale.jsonl") peer args "";
+    let _ := reports (file (under work "stale.jsonl")) "worker.fallback";
+    let _ := compare_output clean peer;
+    let _ := save_mode exe (literal "#!/bin/sh\n/bin/cat reply\nexit 1\n") 448;
+    let _ := edit peer "app/main.lyr" "match answer" "match missing";
+    let _ := refuses cmd peer args "E19";
+    compare_output clean peer
+  )
+
+let reject_requests : u32 -> u32 -> u32 :=
+  | driver peer -> (
+    let cmd    := append driver (literal "\t--b0-stdio");
+    let path   := under peer "request";
+    let data   := file path;
+    let _      := edit peer "request" "lyren-b0-worker-v1" "lyren-b0-worker-v2";
+    let _      := ensure (capture_in cmd path peer = 1) "Accepted a new version.\n";
+    let _      := reports (stream 2) "Unknown B0 request";
+    let _      := ensure (length (stream 1) = 0) "Unexpected B0 reply.\n";
+    let header := literal "lyren-b0-worker-v1\n";
+    let _      := save path (cat header (literal "!") (slice data (length header + 1)
+      (length data)));
+    let _ := ensure (capture_in cmd path peer = 1) "Accepted a different compiler.\n";
+    let _ := reports (stream 2) "B0 compiler does not match";
+    let _ := ensure (length (stream 1) = 0) "Unexpected B0 reply.\n";
+    save path data
+  )

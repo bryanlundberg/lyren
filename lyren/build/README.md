@@ -279,8 +279,8 @@ build leaves nothing that counts, and two builds of one target cannot mix a
 product with the key of the other.
 
 The [shared B0 cache](shared_cache.md) supports `--shared-cache`, `--write-shared-cache`
-and `--batch-shared-cache`. [Save and resume B0](distributed.md#save-and-resume-b0)
-or [trace decisions](distributed.md#trace-a-local-build). See [Blacksmith CI](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith).
+and `--batch-shared-cache`. [Save and resume B0](distributed.md#save-and-resume-b0),
+[delegate compilation](distributed.md#delegate-a-b0-compilation) or [trace decisions](distributed.md#trace-a-local-build). See [Blacksmith CI](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith).
 
 After an S0 library edit a [linked program or suite](body_keys.lyr) can reuse
 its product if only unused bodies changed. Its source, plan, tools and

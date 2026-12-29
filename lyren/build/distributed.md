@@ -6,10 +6,10 @@ can finish a build from any set of complete, independently checked outputs.
 A worker can produce one missing output. A trace can explain why it ran.
 All three operations refer to the same action graph.
 
-The driver runs actions locally. Try the [B0 handoff](#save-and-resume-b0),
+Try the [B0 handoff](#save-and-resume-b0), [local worker](#delegate-a-b0-compilation),
 [local trace](#trace-a-local-build) and [Lyren model](#check-the-model).
-The coordinator, worker protocol, distributed checkpoints and trace exporter
-are proposals. The directory handoff preserves existing cache protocols.
+The coordinator, network transport, distributed checkpoints and trace
+exporter are proposals. The directory handoff preserves existing cache protocols.
 
 ## Save and resume B0
 
@@ -43,7 +43,7 @@ directory through a trusted channel after the producer exits successfully.
 Each job keeps its own checkout and `.work`.
 
 The [driver](checkpoint.lyr) accepts ordinary cache options first, then
-`--build-trace FILE` if desired, then one checkpoint option.
+optional `--b0-worker FILE` and `--build-trace FILE`, then one checkpoint option.
 
 - `--save-checkpoint DIR build` can select a label or build the workspace
   in parallel. It exports only complete S0 binary and suite images (B and T).
@@ -90,6 +90,54 @@ This version assumes a stable local filesystem with atomic rename. It
 does not promise persistence across power loss or implement remote leases,
 retention, task completion records or a full graph checkpoint. Replan in
 the consumer and satisfy all ordering dependencies again.
+
+The [native test](tests/handoff.lyr) stops a private driver before the object
+write, after the close, after the row, before the rename and after the rename.
+Only the last case restores the image. The other four consumers rebuild it.
+
+## Delegate a B0 compilation
+
+Use `--b0-worker FILE` with the absolute path to a **trusted executable**.
+The [driver](worker.lyr) can call another copy of itself. After boot, run
+this example in Bash from the repository root.
+
+```bash
+lyr=$(cat .work/boot-path)
+trial=$(mktemp -d "$PWD/.work/worker.XXXXXXXX")
+cp -R lyren/build/tests/packages "$trial/client"
+for run in cold warm; do
+  (cd "$trial/client" && "$lyr" --b0-worker "$lyr" \
+    --build-trace "$trial/$run.jsonl" build //app:run)
+  cat "$trial/$run.jsonl"
+done
+```
+
+Expect `worker.accepted` then `action.built` on the first run. The second
+has `action.exact` and no worker event. The option applies to `build`, `test`,
+`task` and `ci`. Only a binary or suite that still needs C0 after the enabled
+reuse checks can start a worker. Linking, specialization, suite expansion,
+diagnostics, publication and execution of tests stay with the client.
+
+The client invokes `FILE --b0-stdio` once per request. Both sides use the
+same packed C0 compiler. The worker needs no checkout. It inherits the
+current directory and process permissions, with an empty environment.
+The protocol discloses the complete prepared S0 unit. There is no sandbox,
+authentication, timeout or network transport. A stalled child can block a
+lane. A dishonest child can supply arbitrary code. Use only tools you would
+trust to build the program directly.
+
+1. Standard input contains ASCII `lyren-b0-worker-v1`, LF, the 64-byte
+   `c0_wide` identity and the exact nonempty C0 input through EOF (at most
+   16 MiB of source). The worker checks the version and compiler identity.
+2. On success standard output contains SHA-256 of the request digest
+   followed by the image, then the raw [B0 image](../bootstrap/b0/README.md).
+   Both digests are 64 lowercase hex bytes. The inner digest covers all
+   input bytes, including the header. There are no separators in the reply.
+3. The client requires a zero exit status, recomputes the binding and checks
+   B0 framing. A missing executable, failed child, stale or malformed reply
+   or oversized input sends the same captured unit to local C0. Only the
+   local diagnostic reaches the user on failure. The worker path and trace
+   never enter an action key.
 
 ## One build across two jobs
 
@@ -347,7 +395,7 @@ and never interpret a manifest string as a command or destination path.
 
 ## Trace a local build
 
-Place `--build-trace FILE` after the cache options and before any checkpoint
+Place `--build-trace FILE` after the cache and worker options and before any checkpoint
 option and `build`, `test`, `task` or `ci`. Pick a fresh absolute path in a private
 local directory outside the inputs and outputs of the build. For example,
 after boot, from the repository root in Bash, run
@@ -388,7 +436,8 @@ when none is reported. Avoid summing nested events as network transfers.
 | `step.start`, `step.passed`, `step.failed` | A task or CI step began or ended. A serial abort may have only a start. |
 | `lane.passed`, `lane.failed` | A supervisor observed a build or test lane exit. |
 | `action.exact`, `action.consumer` | The S0 product matched locally by full inputs or after comparing the reachable program. |
-| `action.built`, `action.restored` | The driver compiled the product or installed a shared B0 image. |
+| `action.built`, `action.restored` | The driver compiled the product locally or through a worker, or installed a checkpoint or shared image. |
+| `worker.accepted`, `worker.fallback` | The driver accepted a B0 reply or chose local C0. The duration ends before any retry or installation. |
 | `cache.hit`, `cache.miss` | A shared B0 lookup returned a checked image or no usable image. A batch can serve several lookups. |
 | `checkpoint.saved`, `checkpoint.sealed` | One object was written or the manifest was published. |
 | `checkpoint.opened`, `checkpoint.invalid` | The reader accepted the inventory or ignored it. Inventory events count row bytes. |
@@ -493,6 +542,10 @@ require E37 if the generation and attempt are compared to themselves.
   Given checked evidence for this action, either a local or checkpoint
   hit suppresses the request. Two misses request exactly that key. The
   native test also requires E38 when a damaged object is said to skip it.
+  `failed_process` rules out a hit after any nonzero exit. `process_exact`
+  shows that choosing between a checked reply and local compilation keeps
+  the generation and outcome. Request identities are abstract naturals.
+  The proof assumes the check on the payload is sound.
 
 These are conditional laws for a sequential cut and a single admission.
 They assume sound stage checks and a current lease supplied by the caller.
@@ -538,10 +591,10 @@ nor a speedup.
    and committed bytes independently as coverage grows. Use those observations
    as the oracle when tracing is sampled or unavailable.
 2. The [local B0 checkpoint](#save-and-resume-b0) works across workspaces.
-   Extend the fault tests to stop a process at every publication boundary.
-   Compare with isolated clean successes and failures.
-3. Use a deterministic coordinator simulation, then one isolated worker
-   with no checkout. Expire leases, duplicate results, lose acknowledgments,
+   Test interrupted publication and compare with clean successes and failures.
+3. The [trusted process](#delegate-a-b0-compilation) handles a single request.
+   Simulate the coordinator before adding an isolated network worker.
+   Expire leases, duplicate results, lose acknowledgments,
    restart the coordinator and change policy during upload. Require at most
    one commit per node and no installation after revocation. Deny unapproved
    reads, writes and platform mismatches. Keep remote execution opt-in.
