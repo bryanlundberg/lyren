@@ -1,0 +1,94 @@
+// Wire values from the UTF-16 surrogate formula. Compare independently
+// supplied bytes in each direction, including the noncharacters.
+let env.core.(
+  array.(vec),
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  encoding.binary,
+  encoding.binary.(big, little),
+  encoding.hex, encoding.utf16,
+  testing.(expect, it, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "reads one signature and leaves every later mark in the text"
+      expect (file (bytes "\xfe\xff")) "BE "
+      expect (file (bytes "\xff\xfe")) "LE "
+      expect (file (bytes "\xfe\xff\xfe\xff\xff\xfe")) "BE \u{feff}\u{fffe}"
+      expect (file (bytes "\xff\xfe\xff\xfe\xfe\xff")) "LE \u{feff}\u{fffe}"
+      expect (file (bytes "\xff\xfeA\x00\x00\x00\x3d\xd8\x00\xde")) "LE A\0😀"
+      expect (file (bytes "\xfe\xff\x00A\x00\x00\xd8\x3d\xde\x00")) "BE A\0😀"
+    with it "keeps the first unit when the caller gives the order"
+      expect (utf16.decode little (bytes "\xff\xfe")) "\u{feff}"
+      expect (utf16.decode big    (bytes "\xff\xfe")) "\u{fffe}"
+      expect (utf16.decode big    (bytes ""))         ""
+      let edge := bytes "\xd7\xff\xd8\x00\xdc\x00\xdb\xff\xdf\xff\xe0\x00\xff\xff"
+      expect (utf16.decode big edge) "\u{d7ff}\u{10000}\u{10ffff}\u{e000}\u{ffff}"
+    with it "emits both orders with a mark only on request"
+      let src := "A\0😀\u{feff}"
+      let a   := utf16.encode      big    src
+      let b   := utf16.encode      little src
+      let c   := utf16.encode_file big    src
+      let d   := utf16.encode_file little src
+      expect (hex.encode hex.lower (vec.view a)) "00410000d83dde00feff"
+      expect (hex.encode hex.lower (vec.view b)) "410000003dd800defffe"
+      expect (hex.encode hex.lower (vec.view c)) "feff00410000d83dde00feff"
+      expect (hex.encode hex.lower (vec.view d)) "fffe410000003dd800defffe"
+      let empty := utf16.encode_file little ""
+      expect (hex.encode hex.lower (vec.view empty)) "fffe"
+    with it "reads unaligned packet fields and appends to a prefix"
+      let room := arena 256
+      let out  := mut (vec.empty_in room ())
+      let _    := vec.push 17 out
+      utf16.write big    "茶" out
+      utf16.write little "🍵"  out
+      expect (hex.encode hex.lower (vec.view out)) "1183363cd875df"
+      let (tea, after) := utf16.read big 1 (vec.view out)
+      let (cup, end) := utf16.read little after (vec.view out)
+      expect "${tea}" "33590"
+      expect "${cup}" "127861"
+      expect "${end}" "7"
+      expect (bad 4294967295 (vec.view out)) (at 4294967295 utf16.short_unit)
+    with it "leaves the previous packet intact on a refused append"
+      let short  := arena 3
+      let packet := mut (vec.empty_in short ())
+      let _      := vec.push 42 packet
+      match with (attempt oom) (utf16.write little "🍵" packet) with
+        | ok _  -> expect "accepted" "out of room"
+        | err _ -> expect (hex.encode hex.lower (vec.view packet)) "2a"
+    with it "refuses a missing mark and counts odd tails from the first byte"
+      expect (file (bytes ""))     (at 0 utf16.no_mark)
+      expect (file (bytes "\xff")) (at 0 utf16.no_mark)
+      expect (file (bytes "AB"))   (at 0 utf16.no_mark)
+      expect (file (bytes "\xfe\xff\x00")) (at 2 utf16.short_unit)
+      expect (file (bytes "\xff\xfe\x00\x01a")) (at 4 utf16.short_unit)
+      expect (bad 0 (bytes "x")) (at 0 utf16.short_unit)
+    with it "names the earliest unmatched unit even before a partial second unit"
+      expect (file (bytes "\xff\xfe\x00\xd8"))         (at 2 utf16.high_alone)
+      expect (file (bytes "\xff\xfe\x00\xd8\x00"))     (at 2 utf16.high_alone)
+      expect (file (bytes "\xfe\xff\xd8\x00\xd8\x00")) (at 2 utf16.high_alone)
+      expect (file (bytes "\xff\xfeA\x00\xff\xdbB\x00")) (at 4 utf16.high_alone)
+      expect (file (bytes "\xff\xfe\x00\xdc")) (at 2 utf16.low_alone)
+      expect (file (bytes "\xfe\xff\xd8\x00\xdc\x00\xdf\xff")) (at 6 utf16.low_alone)
+      expect (bad 1 (bytes "x\xdb\xff\x00A")) (at 1 utf16.high_alone)
+
+let file : bytes -> string / alloc, fail oom :=
+  | data -> match with (attempt utf16.problem) (utf16.decode_file data) with
+    | ok (big,    text) -> "BE ${text}"
+    | ok (little, text) -> "LE ${text}"
+    | err why           -> at why.at why.what
+
+let bad : u32 -> bytes -> string :=
+  | start data -> match with (attempt utf16.problem) (utf16.read big start data) with
+    | ok _    -> "accepted"
+    | err why -> at why.at why.what
+
+let at : u32 -> utf16.flaw -> string :=
+  | pos problem -> "${pos} ${utf16.explain problem}"

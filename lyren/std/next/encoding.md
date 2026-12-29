@@ -66,6 +66,9 @@ bytes and next to the largest offset, and refuse each byte of a writer in turn. 
 evaluator and as a native program, and ends with the error for a text in the place of
 the bytes.
 
+For whole [UTF-16 files and packets](utf16.md), the same byte orders
+apply to every code unit, including both halves of a surrogate pair.
+
 ## Hexadecimal digits
 
 `env.std.encoding.hex` spells each byte as two digits, as

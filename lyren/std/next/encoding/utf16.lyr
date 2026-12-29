@@ -1,0 +1,135 @@
+// Strict UTF-16 byte streams. A caller with an explicit byte order
+// keeps every code unit. File input requires and consumes one signature.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u16, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(encoding.binary, text.normal, text.utf16, text.utf8)
+
+let {pub} flaw := (
+  | no_mark
+  | short_unit
+  | high_alone
+  | low_alone
+)
+
+let {pub} problem := (
+  at   : u32,
+  what : flaw
+)
+
+let {pub} explain : flaw -> str :=
+  | no_mark    -> "a UTF-16 file must start with a byte order mark"
+  | short_unit -> "a UTF-16 unit needs two bytes"
+  | high_alone -> "a high surrogate needs a low surrogate after it"
+  | low_alone  -> "a low surrogate needs a high surrogate before it"
+
+// The byte index in an error includes the mark.
+let {pub} decode_file :
+  bytes -> (binary.order, string) / alloc, fail oom, fail problem :=
+  | data -> match binary.u16_at binary.big 0 data with
+    | some 65279 -> (binary.big,    read_from binary.big    2 data)
+    | some 65534 -> (binary.little, read_from binary.little 2 data)
+    | _          -> wrong 0 no_mark
+
+let {pub} decode : binary.order -> bytes -> string / alloc, fail oom, fail problem :=
+  | order data -> read_from order 0 data
+
+let read_from :
+  binary.order -> u32 -> bytes -> string / alloc, fail oom, fail problem :=
+  | order start data -> (
+    let room := arena 4294967295;
+    let out  := mut (vec.empty_in room ());
+    collect (slice.len data) start order data out;
+    normal.text_of out
+  )
+
+let collect :
+  u32 -> u32 -> binary.order -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | left at order data out when 0 < left ∧ at < slice.len data -> (
+    let (scalar, next) := read order at data;
+    normal.put_char scalar out;
+    collect (left - 1) next order data out
+  )
+  | _ _ _ _ _ -> ()
+
+// Read a scalar inside a larger packet. A complete unit proves that
+// adding two to its offset stays within the input, even at the u32 limit.
+let {pub} read : binary.order -> u32 -> bytes -> (u32, u32) / fail problem :=
+  | order at data -> match binary.u16_at order at data with
+    | none -> wrong at short_unit
+    | some first when u32 first - 55296 < 1024 -> (
+      match binary.u16_at order (at + 2) data with
+        | none -> wrong at high_alone
+        | some second -> match utf16.decode first second with
+          | none        -> wrong at high_alone
+          | some scalar -> (scalar, at + 4)
+    )
+    | some first when u32 first - 56320 < 1024 -> wrong at low_alone
+    | some first -> (u32 first, at + 2)
+
+let wrong : u32 -> flaw -> a / fail problem :=
+  | at what -> fail (problem (at := at, what := what))
+
+let page := arena 4294967295
+
+let {pub} encode_file : binary.order -> str -> vec u8 / alloc, fail oom :=
+  | order text -> (
+    let out := mut (vec.empty_in page ());
+    put order 65279 out;
+    write order text out;
+    out
+  )
+
+let {pub} encode : binary.order -> str -> vec u8 / alloc, fail oom :=
+  | order text -> (
+    let out := mut (vec.empty_in page ());
+    write order text out;
+    out
+  )
+
+// The primitive writer can stop in the middle of a unit. Restore
+// the packet length on failure so no fragment becomes visible.
+let {pub} write :
+  binary.order -> str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | order text out -> (
+    let before := vec.len out;
+    match with (attempt oom) (append (str.len text) 0 order (str.bytes text) out) with
+      | ok _    -> ()
+      | err why -> (
+        vec.truncate before out;
+        fail why
+      )
+  )
+
+let append :
+  u32 -> u32 -> binary.order -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | left at order data out when 0 < left ∧ at < slice.len data -> (
+    let first := data[at];
+    match utf16.encode (utf8.code first at data) with
+      | utf16.unit word -> put order word out
+      | utf16.pair (high, low) -> (
+        put order high out;
+        put order low  out
+      )
+      // The input is a str and we advance by whole scalars.
+      | utf16.no_scalar -> ();
+    append (left - 1) (at + utf8.width first) order data out
+  )
+  | _ _ _ _ _ -> ()
+
+let put : binary.order -> u16 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | order word out ->
+    match with (attempt binary.problem) (binary.put_u16 order word out) with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+
+let env.module := env.std.encoding.utf16
