@@ -19,9 +19,8 @@ let env.package.text.rules.glob_signs.(
   character_next, class_open, class_start, ending, escaped_size, escape_tail,
   item_at, items_end, literal, literal_fields, range_fields, incomplete_escape,
   descending, ordered, name_next, nothing, question, recursive_name, retry_character,
-  retry_name, sign_at, star,
+  component_end, retry_name, sign_at, star,
 )
-let env.package.text.scan
 
 // The sign * or one character of a set.
 let {pub} item := (
@@ -79,7 +78,7 @@ let {pub} for_path : bytes -> reading :=
 
 let read_names : bytes -> u32 -> [name] -> reading :=
   | text at done ->
-    let stop := scan.until 47 text at
+    let stop := component_end text at
     match recursive_name text at stop with
       | true  -> next_name text stop [several, ..done]
       | false -> match read_items text stop at [] with
@@ -187,7 +186,10 @@ let covers : bytes -> u32 -> [item] -> u32 -> [item] -> u32 -> bool :=
       | true  -> true
       | false -> try_character text stop back from
     | [first, ..rest] -> match first with
-      | run     -> covers text stop rest at rest at
+      // The last star can take every remaining byte up to stop.
+      | run     -> match rest with
+        | []       -> true
+        | [_, .._] -> covers text stop rest at rest at
       | one set -> cover_one text stop set rest at back from
 
 let cover_one :
@@ -218,12 +220,19 @@ let leads : bytes -> [name] -> u32 -> [name] -> u32 -> bool :=
     | [first, ..rest] -> match size text < at with
       | true  -> false
       | false -> match first with
-        | several      -> leads text rest at rest at
+        | several      -> several_from text rest at
         | single items -> enter_name text items rest at back from
+
+// The caller guarantees at least one name, possibly empty. A final
+// double star takes all of them without advancing one name at a time.
+let several_from : bytes -> [name] -> u32 -> bool :=
+  | text rest at -> match rest with
+    | []       -> true
+    | [_, .._] -> leads text rest at rest at
 
 let enter_name : bytes -> [item] -> [name] -> u32 -> [name] -> u32 -> bool :=
   | text items rest at back from ->
-    let stop := scan.until 47 text at
+    let stop := component_end text at
     match covers text stop items at [] stop with
       | true  -> leads text rest (stop + 1) back from
       | false -> try_name text back from
