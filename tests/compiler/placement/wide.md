@@ -42,3 +42,19 @@ callee never reads the input that the box of `a` fills, see
 [inputs that a callee never reads](../../../lyren/elaborate/regions.md#inputs-that-a-callee-never-reads).
 The evaluator gives the same values for the ones that the checker accepts, 19 for
 owners_past, 1004 for row_held and (103229, 2085, 2190) for rows_changed.
+
+After [building the toolchain](../../../README.md#get-started), run this from
+the repository root to exercise the [pipeline split](../../../lyren/generate/parts.md)
+in rows_intervening. An explicit [`--memory`](../../../lyren/build/next.md#native-programs)
+selects the generator.
+
+```sh
+lyr=$(cat .work/boot-path)
+"$lyr" exec --native --memory 64 tests/compiler/placement/values/rows_intervening.lyr
+```
+
+The command prints `pass` and `later` twice, then `value (123, err 42)`.
+The first call adds the ends of both rows and the boxed value,
+`(42 + 51) + (7 + 16) + 7 = 123`. In the second, `later` fails before
+`take` runs. The [placement trace](values/rows_intervening.out) shows one
+`heap-7` for each call.
