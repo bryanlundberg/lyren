@@ -1,6 +1,7 @@
 // The order rule reads a source terminated by NUL at end. For a word
 // return 97, for a mark its byte and for the end zero.
 let env.core.(
+  arith.(rem),
   array.(slice),
   bool.(bool, decide_bool, false, true),
   mem.(ref),
@@ -170,6 +171,53 @@ let same : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> u32 -> bool :=
       | false -> false
   )
   | _ _ _ _ _ -> false
+
+// Each two-byte slot holds a one-based row number. The first two
+// words of a row bound its spelling. A missing name takes the first
+// empty slot. Never let a short or exhausted table alias an empty slot:
+// the adapter reads the returned offset, so the end fails its bounds check.
+let {pub} name_slot : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | data start stop rows stride names count when 0 < count ->
+    probe count data start stop rows stride names count (
+      rem (name_hash data start stop) count
+    )
+  | data _ _ _ _ _ _ -> slice.len data
+
+let probe :
+  u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | left data start stop rows stride names count key when 0 < left ∧ 0 < count -> (
+    let place := names + 2 * key;
+    match place with
+      | _ when 2 ≤ slice.len data ∧ place ≤ slice.len data - 2 -> (
+        let row := u32 data[place] + 256 * u32 data[place + 1];
+        match row with
+          | 0 -> place
+          | _ -> (
+            let at := rows + stride * (row - 1);
+            match at with
+              | _ when slice.len data < 8      -> slice.len data
+              | _ when slice.len data - 8 < at -> slice.len data
+              | _
+                when same_name data (offset data at) (
+                  offset data (at + 4)
+                ) start stop -> place
+              | _ -> (
+                let next := rem (key + 1) count;
+                probe (left - 1) data start stop rows stride names count next
+              )
+          )
+      )
+      | _                                                      -> slice.len data
+  )
+  | _ data _ _ _ _ _ _ _ -> slice.len data
+
+let offset : ref (slice u8) -> u32 -> u32 :=
+  | data at when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let low  := u32 data[at] + 256 * u32 data[at + 1];
+    let high := u32 data[at + 2] + 256 * u32 data[at + 3];
+    low + 65536 * high
+  )
+  | _ _ -> 0
 
 // The order rule probes by hash but resolves collisions by spelling.
 // Both spans refer to the same source, even for repeated declarations.
