@@ -1,12 +1,13 @@
 let env.memory := 4
 
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, size)
+let env.std.text.copy.(repeat)
 let env.deps.compiler.backends.native.process.(select_output)
 let env.deps.driver.native.host.(append_bytes)
 let env.package.compiler.book.content.(find_text, reject_change)
 let env.package.compiler.book.items.(rule_pages)
-let env.package.compiler.native.checks.(identical, path_arg)
+let env.package.compiler.native.checks.(identical, path_arg, require)
 let env.package.compiler.native.run.(compile, observe, observe_file, run)
 let env.package.compiler.native.units.(join)
 
@@ -68,8 +69,7 @@ let check_markup : bytes -> bytes -> u32 :=
     let input    := append_bytes anchor button;
     let expected := append_bytes anchor disabled;
     let _        := observe dir tool input 0 expected;
-    let excess   := repeated_inputs 65 "<section>";
-    let _        := observe dir tool excess 1 "";
+    let _        := check_edit_limit dir tool;
     let _        := reject_change dir tool input (find_text input "button" 0) 66;
     let _        := reject_change dir tool input (find_text input "#p1"    0) 120;
     let _        := reject_change dir tool input (find_text input "p1"     0) 255;
@@ -88,10 +88,31 @@ let check_markup : bytes -> bytes -> u32 :=
     observe dir tool marker 1 ""
   )
 
-let repeated_inputs : u32 -> bytes -> bytes :=
-  | n s -> match n with
-    | 0 -> append_bytes s "</section>"
-    | _ -> repeated_inputs (n - 1) (append_bytes s "<input>")
+// The limit counts edits. Revealing a query leaves room for 63 controls.
+let check_edit_limit : bytes -> bytes -> u32 :=
+  | dir tool -> (
+    let start    := "<section>";
+    let limit    := inputs start 64 "<input>";
+    let expected := inputs start 64 "<input disabled>";
+    let _        := require (size expected = 1043) "Disabled control bytes";
+    let _        := observe dir tool limit 0 expected;
+    let excess   := inputs start 65 "<input>";
+    let _        := require (size excess = 474) "Excess control bytes";
+    let _        := observe dir tool excess 1 "";
+
+    let first := "<section><span class=\"query\" title=\"";
+    let title := "\xe5\x9e\x8b\xe3\x81\xae\xe8\xa1\xa8\xe7\xa4\xba\xe3\x82\x92";
+    let rest  := "\xe5\x88\x87\xe3\x82\x8a\xe6\x9b\xbf\xe3\x81\x88\xe3\x82\x8b";
+    let text  := append_bytes title rest;
+    let query := append_bytes first (append_bytes text "\">?</span>");
+    let shown := "<section><span class=\"query\">?</span>";
+    let mixed := inputs query 63 "<input>";
+    let _     := observe dir tool mixed 0 (inputs shown 63 "<input disabled>");
+    observe dir tool (inputs query 64 "<input>") 1 ""
+  )
+
+let inputs : bytes -> u32 -> bytes -> bytes :=
+  | start count tag -> append_bytes start (append_bytes (repeat count tag) "</section>")
 
 let check_bibliography : bytes -> bytes -> bytes -> u32 :=
   | dir buf base -> (
