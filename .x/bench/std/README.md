@@ -91,5 +91,9 @@ The reports tell what changed it for
 [items that move](../containers.md#items-that-move--2026-12-27) and for
 [regular expressions](../performance.md#searches-with-an-expression--2026-12-27).
 
-To add a program write it here and put its name into `program_name` in
-[report.lyr](report.lyr).
+The default report reads [programs.txt](programs.txt) in order. Explicit
+names bypass the list and keep their order, including repeats. To add a
+program, write it here, append its lowercase source stem followed by LF
+to the list and update `program_count` in [report.lyr](report.lyr).
+Check the [reader](../core/programs.lyr) from the root after boot with
+`"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_programs.lyr`.
