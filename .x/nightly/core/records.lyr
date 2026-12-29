@@ -3,6 +3,7 @@ let env.core.(
   bool.(bool, decide_bool, false, true),
   mem.(ref),
   num.(u8, u32),
+  text.(str),
 )
 let env.std.text.rules.substrings.(is_at, is_slice)
 
@@ -28,10 +29,10 @@ let {pub} read_endpoint :
 // The offline CLI reads the trace before recording its current invocation.
 // Only the exact retry point changes the reservation reply. The second tag
 // remains in effect through subsequent bundling and upload.
-let {pub} read_trace :
-  ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> (bool, bool, bool) :=
-  | trace first retry -> (
-    let initial := exact trace first;
+let {pub} read_trace : ref (slice u8) -> (bool, bool, bool) :=
+  | trace -> (
+    let retry   := str.bytes "run refs reserve refs";
+    let initial := exact trace (str.bytes "run");
     let second  := is_at retry trace 0;
     let reserve := second ∧ decide_bool (slice.len trace = slice.len retry);
     (initial, reserve, second)
@@ -41,8 +42,8 @@ let {pub} read_trace :
 // result only selects a failed reply after argv verification.
 let {pub} read_upload :
   ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
-    ref (slice u8) -> (bool, bool) :=
-  | data tag sha test failure -> (bundle_matches data tag sha, exact test failure)
+    (bool, bool) :=
+  | data tag sha test -> (bundle_matches data tag sha, exact test (str.bytes "upload"))
 
 // The bundle fixture writes the tag, one LF and the commit with no final LF.
 let {pub} bundle_matches : ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> bool :=
@@ -68,17 +69,15 @@ let {pub} run_reply := (
 
 // A failed lookup exits before the caller reads a timestamp. A short
 // response still comes from a successful command.
-let {pub} read_workflow :
-  ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
-    ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> run_reply :=
-  | test commit branch event zone short missing -> match exact test commit with
+let {pub} read_workflow : ref (slice u8) -> run_reply :=
+  | test -> match exact test (str.bytes "commit") with
     | true -> different_commit
-    | _ when exact test branch  -> different_branch
-    | _ when exact test event   -> different_event
-    | _ when exact test zone    -> different_zone
-    | _ when exact test short   -> short_run
-    | _ when exact test missing -> missing_run
-    | _                         -> push
+    | _ when exact test (str.bytes "branch") -> different_branch
+    | _ when exact test (str.bytes "event")  -> different_event
+    | _ when exact test (str.bytes "zone")   -> different_zone
+    | _ when exact test (str.bytes "short")  -> short_run
+    | _ when exact test (str.bytes "run404") -> missing_run
+    | _                                      -> push
 
 // An existing tag appears in the first listing even when the release
 // lookup will fail. A case outside this group gets the ordinary reply
@@ -95,22 +94,19 @@ let {pub} release_reply := (
   | stable_release
 )
 
-let {pub} read_release :
-  ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
-    ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
-    ref (slice u8) -> ref (slice u8) -> (bool, release_reply) :=
-  | test existing missing success short busy denied trailing draft stable -> (
-    match exact test existing with
+let {pub} release_case : ref (slice u8) -> (bool, release_reply) :=
+  | test -> (
+    match exact test (str.bytes "existing") with
       | true -> (true, ordinary)
-      | _ when exact test missing  -> (true, missing_release)
-      | _ when exact test success  -> (true, successful_404)
-      | _ when exact test short    -> (true, short_status)
-      | _ when exact test busy     -> (true, conflict)
-      | _ when exact test denied   -> (true, forbidden)
-      | _ when exact test trailing -> (true, trailing_lf)
-      | _ when exact test draft    -> (true, draft_release)
-      | _ when exact test stable   -> (true, stable_release)
-      | _                          -> (false, ordinary)
+      | _ when exact test (str.bytes "missing")    -> (true, missing_release)
+      | _ when exact test (str.bytes "success404") -> (true, successful_404)
+      | _ when exact test (str.bytes "truncated")  -> (true, short_status)
+      | _ when exact test (str.bytes "lookup409")  -> (true, conflict)
+      | _ when exact test (str.bytes "lookup403")  -> (true, forbidden)
+      | _ when exact test (str.bytes "trailing")   -> (true, trailing_lf)
+      | _ when exact test (str.bytes "draft")      -> (true, draft_release)
+      | _ when exact test (str.bytes "stable")     -> (true, stable_release)
+      | _                                          -> (false, ordinary)
   )
 
 let {pub} reservation_reply := (
@@ -125,18 +121,16 @@ let {pub} reservation_reply := (
 
 // The trace reaches the second reservation only after a fresh lookup.
 // That attempt succeeds even for a case that failed on the first try.
-let {pub} read_reservation :
-  ref (slice u8) -> bool -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
-    ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> reservation_reply :=
-  | test retry race own unchanged missing blocked unavailable -> match retry with
+let {pub} reservation_case : ref (slice u8) -> bool -> reservation_reply :=
+  | test retry -> match retry with
     | true -> created
-    | _ when exact test race        -> collision
-    | _ when exact test own         -> same_commit
-    | _ when exact test unchanged   -> stale
-    | _ when exact test missing     -> absent
-    | _ when exact test blocked     -> reserve_denied
-    | _ when exact test unavailable -> offline
-    | _                             -> created
+    | _ when exact test (str.bytes "collision")   -> collision
+    | _ when exact test (str.bytes "same commit") -> same_commit
+    | _ when exact test (str.bytes "stale")       -> stale
+    | _ when exact test (str.bytes "reserve404")  -> absent
+    | _ when exact test (str.bytes "reserve403")  -> reserve_denied
+    | _ when exact test (str.bytes "offline")     -> offline
+    | _                                           -> created
 
 let {pub} listing_reply := (
   | lookup_denied
@@ -153,27 +147,26 @@ let {pub} listing_step := (
 
 // A release fixture has its tag from the start. Only a repeated
 // listing without such a tag needs the first reservation reply.
-let {pub} begin_listing :
-  ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> bool -> bool -> listing_step :=
-  | test blocked broken listed first -> match exact test blocked with
+let {pub} begin_listing : ref (slice u8) -> bool -> bool -> listing_step :=
+  | test listed first -> match exact test (str.bytes "refs403") with
     | true -> ready lookup_denied
-    | _ when exact test broken -> ready malformed
-    | _ when listed            -> ready own_tag
-    | _ when first             -> ready no_tags
-    | _                        -> check_attempt
+    | _ when exact test (str.bytes "malformed") -> ready malformed
+    | _ when listed -> ready own_tag
+    | _ when first  -> ready no_tags
+    | _             -> check_attempt
 
 let {pub} after_conflict : reservation_reply -> listing_reply :=
   | stale       -> no_tags
   | same_commit -> own_tag
   | _           -> other_tag
 
-let {pub} read_listing :
-  ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> bool -> bool ->
-    reservation_reply -> listing_reply :=
-  | test blocked broken listed first attempt ->
-    match begin_listing test blocked broken listed first with
+let {pub} listing_case : ref (slice u8) -> bool -> listing_reply :=
+  | test first -> (
+    let (listed, _) := release_case test;
+    match begin_listing test listed first with
       | ready reply   -> reply
-      | check_attempt -> after_conflict attempt
+      | check_attempt -> after_conflict (reservation_case test false)
+  )
 
 let exact : ref (slice u8) -> ref (slice u8) -> bool :=
   | data word -> is_slice word data 0 (slice.len data)

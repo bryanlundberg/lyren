@@ -1,0 +1,90 @@
+// Run separately from the native fixture to keep its binder input small.
+let env.core.(bool.(false, true), text.(str))
+let env.records.(
+  read_workflow, different_branch, missing_run, push, short_run, release_case, ordinary,
+  forbidden, missing_release, successful_404, reservation_case, created, reserve_denied,
+  same_commit, listing_case, no_tags, own_tag, other_tag, lookup_denied, malformed,
+  read_upload, read_trace,
+)
+let env.std.host.(exit, failure, success)
+
+let main : () -> exit :=
+  | () -> (
+    let branch := read_workflow (str.bytes "branch");
+    let short  := read_workflow (str.bytes "short");
+    let absent := read_workflow (str.bytes "run404");
+    let near   := read_workflow (str.bytes "run404 ");
+    match (branch, short, absent, near) with
+      | (different_branch, short_run, missing_run, push) -> releases ()
+      | _                                                -> failure 1
+  )
+
+// Both 404 cases start with a tag, even though their command statuses differ.
+let releases : () -> exit :=
+  | () -> (
+    let missing      := release_case (str.bytes "missing");
+    let success_case := release_case (str.bytes "success404");
+    let denied       := release_case (str.bytes "lookup403");
+    let extra        := release_case (str.bytes "missing\n");
+    match (missing, success_case, denied, extra) with
+      | (
+        (true, missing_release),
+        (true, successful_404),
+        (true, forbidden),
+        (false, ordinary)
+      ) -> reservations ()
+      | _ -> failure 2
+  )
+
+let reservations : () -> exit :=
+  | () -> (
+    let same   := reservation_case (str.bytes "same commit") false;
+    let denied := str.bytes "reserve403";
+    let first  := reservation_case denied false;
+    let retry  := reservation_case denied true;
+    let other  := reservation_case (str.bytes "lookup403") false;
+    match (same, first, retry, other) with
+      | (same_commit, reserve_denied, created, created) -> listings ()
+      | _                                               -> failure 3
+  )
+
+let listings : () -> exit :=
+  | () -> (
+    let own     := listing_case (str.bytes "missing")   true;
+    let empty   := listing_case (str.bytes "stale")     false;
+    let other   := listing_case (str.bytes "stale ")    false;
+    let blocked := listing_case (str.bytes "refs403")   false;
+    let broken  := listing_case (str.bytes "malformed") true;
+    match (own, empty, other, blocked, broken) with
+      | (own_tag, no_tags, other_tag, lookup_denied, malformed) -> traces ()
+      | _                                                       -> failure 4
+  )
+
+let traces : () -> exit :=
+  | () -> (
+    let first := read_trace (str.bytes "run");
+    let early := read_trace (str.bytes "run refs reserve");
+    let retry := read_trace (str.bytes "run refs reserve refs");
+    let after := read_trace (str.bytes "run refs reserve refs reserve");
+    match (first, early, retry, after) with
+      | (
+        (true,  false, false),
+        (false, false, false),
+        (false, true,  true),
+        (false, false, true)
+      ) -> uploads ()
+      | _ -> failure 5
+  )
+
+let uploads : () -> exit :=
+  | () -> (
+    let data   := str.bytes "tag\nid";
+    let tag    := str.bytes "tag";
+    let sha    := str.bytes "id";
+    let refuse := read_upload data tag sha (str.bytes "upload");
+    let other  := read_upload data tag sha (str.bytes "upload ");
+    let bad    := read_upload data tag (str.bytes "other") (str.bytes "upload");
+    match (refuse, other, bad) with
+      | ((true, true), (true, false), (false, true)) -> success
+      | _                                            -> failure 6
+  )
