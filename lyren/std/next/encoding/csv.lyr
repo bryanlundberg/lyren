@@ -244,11 +244,23 @@ let cells :
   | 0 at _ column made _ _ _ -> (made, column, at)
   | left at row column made between step source -> (
     let data := str.bytes source;
-    let (from, to, stop, doubled) := bounds at between data;
-    let more := match doubled with
-      | false -> step made row column (between_of from to source)
+    // A step can have effects, so reject a damaged cell before passing it on.
+    let (part, stop, doubled) := match is_byte 34 at data with
+      | false -> (
+        let end := bare at between data;
+        (between_of at end source, end, false)
+      )
       | true  -> (
-        let meant := unquoted (between_of from to source);
+        let (end, doubled) := closing (slice.len data - at) (at + 1) false data;
+        match end < slice.len data with
+          | false -> wrong open_quote at
+          | true  -> ended (end + 1) between data;
+        (between_of (at + 1) end source, end + 1, doubled)
+      );
+    let more := match doubled with
+      | false -> step made row column part
+      | true  -> (
+        let meant := unquoted part;
         step made row column (string.view meant)
       );
     match is_byte between stop data with
@@ -256,42 +268,21 @@ let cells :
       | false -> (more, column + 1, past_break stop data)
   )
 
-// Where the text of a cell starts and stops, the place behind its last byte, and
-// whether it has doubled quotes.
-let bounds : u32 -> u8 -> bytes -> (u32, u32, u32, bool) / fail problem :=
-  | at between data -> match is_byte 34 at data with
-    | false -> bare at (bare_end at between data) data
-    | true  -> match closing (slice.len data - at) (at + 1) false data with
-      | (end, doubled) when end < slice.len data -> (
-        ended (end + 1) between data;
-        (at + 1, end, end + 1, doubled)
-      )
-      | _                                        -> wrong open_quote at
-
-// A return in front of a line feed belongs to the end of the line.
-let bare : u32 -> u32 -> bytes -> (u32, u32, u32, bool) / fail problem :=
-  | at stop data when stop < slice.len data -> (
-    match data[stop] with
-      | 34 -> wrong lone_quote stop
-      | 10 when at < stop ∧ is_byte 13 (stop - 1) data -> (
-        at,
-        stop - 1,
-        stop - 1,
-        false
-      )
-      | _                                              -> (at, stop, stop, false)
-  )
-  | at stop _ -> (at, stop, stop, false)
-
-let bare_end : u32 -> u8 -> bytes -> u32 :=
+let bare : u32 -> u8 -> bytes -> u32 / fail problem :=
   | at between data when at < slice.len data -> (
     match data[at] with
-      | 10                 -> at
-      | 34                 -> at
+      | 10                 -> before_break at data
+      | 34                 -> wrong lone_quote at
       | c when c = between -> at
-      | _                  -> bare_end (at + 1) between data
+      | _                  -> bare (at + 1) between data
   )
   | at _ _ -> at
+
+// A cell never starts just after a return, so a return before this line feed
+// must belong to the line ending.
+let before_break : u32 -> bytes -> u32 :=
+  | at data when 0 < at ∧ is_byte 13 (at - 1) data -> at - 1
+  | at _ -> at
 
 // The quote that closes a cell, or the end of the text, and whether two quotes in a row
 // stand before it.
