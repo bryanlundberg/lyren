@@ -120,6 +120,12 @@ buffer offset. Its address in the record store stays fixed. A zero address
 means the ID was already indexed, so scanning resumes in the claims until
 the next LF.
 
+The [insertion check](parse/check_slots.lyr) places `ABI.EDGE.094` and
+`ABI.EDGE.095` in a five-slot index. Both start at byte 16, so the second
+address wraps to byte zero. Addresses use four little-endian bytes and
+zero marks an empty slot. A lookup compares the space after the ID too,
+so `ABI.EDGE.09` cannot select either row.
+
 The [full-dialect reader](parse/links.lyr) splits the issue list into batches
 of 128 nonempty rows and reads the decimal numbers in each source of links.
 The [row check](parse/check_rows.lyr) exercises blank lines, a missing
