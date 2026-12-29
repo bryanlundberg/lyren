@@ -7,6 +7,8 @@ let env.core.(
   option.(none, some),
 )
 
+let env.std.num.words.(no_digit, read_decimal, spells, too_large)
+
 // The maximum matters only until a row matches the requested commit. Keep
 // checking the remaining rows, since another match invalidates a retry.
 let {pub} search := (
@@ -75,8 +77,29 @@ let {pub} valid_sha : ref (slice u8) -> bool :=
   | sha when width (slice.len sha) -> decide_bool (hex_end sha 0 = slice.len sha)
   | _                              -> false
 
-// The caller supplies the digits read by std.num.words and the offset after
-// them. A serial starts with a nonzero digit. A single space, a complete
+// Each row must start with the requested day's prefix, even after a hit.
+let {pub} row :
+  ref (slice u8) -> ref (slice u8) -> u32 -> ref (slice u8) -> search -> step :=
+  | refs prefix at sha state when has_prefix refs at prefix 0 -> (
+    let start := at + slice.len prefix;
+    match read_decimal refs start with
+      | spells (word := n, stop := end) -> read_row refs start end n sha state
+      | no_digit _  -> invalid
+      | too_large _ -> invalid
+  )
+  | _ _ _ _ _ -> invalid
+
+// The tag prefix is case sensitive, unlike the object ID.
+let has_prefix : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> bool :=
+  | _ _ prefix i when i = slice.len prefix -> true
+  | refs at prefix i when at < slice.len refs ∧ i < slice.len prefix -> (
+    match decide_bool (refs[at] = prefix[i]) with
+      | true  -> has_prefix refs (at + 1) prefix (i + 1)
+      | false -> false
+  )
+  | _ _ _ _ -> false
+
+// A serial starts with a nonzero digit. A single space, a complete
 // object ID and LF must follow it.
 let {pub} read_row :
   ref (slice u8) -> u32 -> u32 -> u32 -> ref (slice u8) -> search -> step :=
