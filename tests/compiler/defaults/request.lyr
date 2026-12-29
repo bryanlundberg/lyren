@@ -23,13 +23,24 @@ let env.std.(
   ),
 )
 
-let room := arena 131072
+let room   := arena 131072
+
+let suffix := (
+  | done
+  | one string
+  | batch
+)
 
 let main : () -> exit / alloc, fail oom, fs.read, io, state, diverge :=
   | () -> match (argument 0, argument 1) with
-    | (none, none) -> request "I" none
-    | (some mode, some _) when string.view mode = "P"    -> program_input ()
-    | (some mode, none) when string.view mode = "--copy" -> request "" none
+    | (none, none) -> request "I" done
+    | (some mode, some _) when string.view mode = "P"    -> (
+      // Check both file arguments before writing the memory exponent.
+      match (argument 2, argument 3) with
+        | (some _, none) -> request "P\u{18}" batch
+        | _              -> failure 1
+    )
+    | (some mode, none) when string.view mode = "--copy" -> request "" done
     | (some mode, some _) when string.view mode = "--copy" -> (
       let data := mut (vec.empty_in room ());
       files data 1
@@ -46,10 +57,11 @@ let single :
   | "--verify" (some path)  -> verify path
   | "--unit" (some name)    -> unit (string.view name)
   | "--runtime" (some path) -> with_runtime path
-  | "C" tail                -> request "C" tail
-  | "E" (some path)         -> request "E" (some path)
-  | "L" (some path)         -> request "L" (some path)
-  | "D" (some path)         -> request "D" (some path)
+  | "C" none                -> request "C" done
+  | "C" (some path)         -> request "C" (one path)
+  | "E" (some path)         -> request "E" (one path)
+  | "L" (some path)         -> request "L" (one path)
+  | "D" (some path)         -> request "D" (one path)
   | _ _ -> failure 1
 
 // Fill both chunks independently. A short pipe read need not be EOF.
@@ -112,52 +124,41 @@ let same : bytes -> bytes -> u32 -> bool / diverge :=
   )
   | a b _ -> decide_bool (slice.len a = slice.len b)
 
-// As in the seed driver's append_files, separate the runtime from
-// the generated program by one LF, even if the runtime ends in LF.
+// Always separate the runtime and stdin with one extra LF.
 let with_runtime : string -> exit / alloc, fail oom, fs.read, io, state, diverge :=
   | path -> (
     let data := mut (vec.empty_in room ());
     match with attempt (source data path) with
-      | err why -> (
-        let _ := print_error "cannot copy ${why}\n";
-        failure 1
-      )
-      | ok ()   -> match print "\n" with
-        | err _ -> failure 1
-        | ok () -> match copy none data with
-          | err _ -> failure 1
-          | ok () -> success
+      | err why -> refused why
+      | ok ()   -> input data "\n"
   )
 
-// P is followed by the memory exponent (24 for 16 MiB). Check both
-// file arguments before writing anything and reuse one buffer throughout.
-let program_input : () -> exit / alloc, fail oom, fs.read, io, state, diverge :=
-  | () -> match (argument 2, argument 3) with
-    | (some _, none) -> (
-      let data := mut (vec.empty_in room ());
-      match print "P\u{18}" with
-        | err _ -> failure 1
-        | ok () -> match copy none data with
-          | err _ -> failure 1
-          | ok () -> files data 1
-    )
-    | _              -> failure 1
+let refused : string -> exit / io :=
+  | path -> (
+    let _ := print_error "cannot copy ${path}\n";
+    failure 1
+  )
 
-let request :
-  string -> option string -> exit / alloc, fail oom, fs.read, io, state, diverge :=
-  | code tail -> match print code with
+let input :
+  mut (vec u8) -> string -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | data code -> match print code with
     | err _ -> failure 1
-    | ok () -> (
-      let data := mut (vec.empty_in room ());
-      match copy none data with
-        | err _ -> failure 1
-        | ok () -> match tail with
-          | none -> success
-          | some path ->
-            match fs.open path (| (file : ref fs.handle) -> copy (some file) data) with
-              | ok () -> success
-              | err _ -> failure 1
-    )
+    | ok () -> match copy none data with
+      | err _ -> failure 1
+      | ok () -> success
+
+let request : string -> suffix -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | code tail -> (
+    let data := mut (vec.empty_in room ());
+    match input data code with
+      | failure n -> failure n
+      | success   -> match tail with
+        | done     -> success
+        | batch    -> files data 1
+        | one path -> match with attempt (source data path) with
+          | ok () -> success
+          | err _ -> failure 1
+  )
 
 let copy :
   option (ref fs.handle) -> mut (vec u8) ->
@@ -181,13 +182,9 @@ let files :
   mut (vec u8) -> u32 -> exit / alloc, fail oom, fs.read, io, state, diverge :=
   | data i -> match argument i with
     | none -> success
-    | some path ->
-      match fs.open path (| (file : ref fs.handle) -> copy (some file) data) with
-        | err _ -> (
-          let _ := print_error "cannot copy ${path}\n";
-          failure 1
-        )
-        | ok () -> files data (i + 1)
+    | some path -> match with attempt (source data path) with
+      | err why -> refused why
+      | ok ()   -> files data (i + 1)
 
 // The native driver builds this filter first. It can then use the same
 // binary copier to assemble the parser input for each remaining program.

@@ -220,3 +220,12 @@ A surplus argument fails before the filter writes a header, compares
 bytes or starts assembling a source. The [group controls](probes/probes.lyr)
 supply an extra file after a valid operand. In particular, empty stdin
 matches `/dev/null`, so a verifier ignoring that extra file would succeed.
+
+Binary requests copy stdin before any file arguments. A single
+file for `C`, `E`, `L` or `D` fails quietly on a read error. A batch
+for `P` or `--copy` names the failed path on stderr, as does the runtime
+file before its separator. The same reader copies each file and clears
+the buffer after every write. The [generator controls](probes/probes.lyr)
+use a 65538-byte tree, a three-byte table and 65538 bytes of solutions.
+Both long parts end with NUL and LF. Including the header, the complete
+request must contain exactly 131081 bytes in order.
