@@ -38,6 +38,8 @@ let token_symbol : bytes -> u32 -> u32 :=
   | b i -> (
     let kind := token_kind b i;
     match true with
+      | _ when kind < 11             -> 0
+      | _ when 33 < kind             -> 0
       | _ when kind = token_at_most  -> 8804
       | _ when kind = token_at_least -> 8805
       | _ when kind = token_and      -> 8743
@@ -49,12 +51,83 @@ let token_symbol : bytes -> u32 -> u32 :=
   )
 
 let emit_span : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | out b i end -> match i with
-    | _ when i < end -> (
-      let _ := emit out (source_byte b i);
-      emit_span out b (i + 1) end
+  | out b i end -> match i < end with
+    | false -> 0
+    | true  -> match i + 1 = end with
+      | true  -> emit out (source_byte b i)
+      | false -> emit_long_span out b i end
+
+let emit_long_span : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | out b i end -> (
+    let at   := load_word out 0;
+    let len  := end - i;
+    let cap  := size out;
+    let src  := syntax_source_base + i;
+    let stop := syntax_source_base + end;
+    match true with
+      | _ when cap < at -> store_word out 4 1
+      | _ when cap - at < len -> (
+        let _ := output_copy_span out b src (src + (cap - at)) at;
+        let _ := store_word out 0 cap;
+        store_word out 4 1
+      )
+      | _ -> (
+        let _ := output_copy_span out b src stop at;
+        store_word out 0 (at + len)
+      )
+  )
+
+let output_copy_span : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out b i stop at -> match i + 3 < stop with
+    | true  -> (
+      let _ := store_word out at (load_word b i);
+      output_copy_span out b (i + 4) stop (at + 4)
     )
-    | _              -> 0
+    | false -> output_copy_bytes out b i stop at
+
+let output_copy_bytes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out b i stop at -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let _ := put (out, at, get (b, i));
+      output_copy_bytes out b (i + 1) stop (at + 1)
+    )
+
+let emit_spaces : bytes -> u32 -> u32 :=
+  | out count -> match count with
+    | 0 -> 0
+    | 1 -> emit out 32
+    | _ -> (
+      let at  := load_word out 0;
+      let cap := size out;
+      match true with
+        | _ when cap < at -> store_word out 4 1
+        | _ when cap - at < count -> (
+          let _ := output_fill_spaces out at cap;
+          let _ := store_word out 0 cap;
+          store_word out 4 1
+        )
+        | _ -> (
+          let _ := output_fill_spaces out at (at + count);
+          store_word out 0 (at + count)
+        )
+    )
+
+let output_fill_spaces : bytes -> u32 -> u32 -> u32 :=
+  | out at stop -> match at + 3 < stop with
+    | true  -> (
+      let _ := store_word out at 538976288;
+      output_fill_spaces out (at + 4) stop
+    )
+    | false -> output_fill_space_bytes out at stop
+
+let output_fill_space_bytes : bytes -> u32 -> u32 -> u32 :=
+  | out at stop -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let _ := put (out, at, 32);
+      output_fill_space_bytes out (at + 1) stop
+    )
 
 let emit : bytes -> u32 -> u32 :=
   | out c -> (
