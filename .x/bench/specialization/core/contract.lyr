@@ -1,7 +1,7 @@
 // Independent predictions for the emitted program. Only its S0 adapter
 // sees the result of specialization.
 let env.core.(
-  arith.(div),
+  arith.(div, rem),
   array.(slice),
   bool.(bool, decide_bool, false, true),
   effect.(state),
@@ -165,3 +165,40 @@ let {pub} comparison_body : bool -> u32 -> option u32 :=
 let {pub} retained_body : u32 -> u32 -> u32 :=
   | 0 body      -> body
   | reference _ -> reference
+
+let {pub} case_header := (
+  | need_mode
+  | need_depth    (shape, version)
+  | need_lf       (shape, version, u32, u32)
+  | need_sample   (shape, version, u32, u32)
+  | verified_case (shape, version, u32, u32)
+  | bad_header
+)
+
+// Stop on the first invalid word, including EOF. The first source
+// byte follows the sample and must not be read as part of the header.
+let {pub} header_step : case_header -> u32 -> case_header :=
+  | state byte -> match state with
+    | need_mode -> (
+      match scenario byte with
+        | some pair -> need_depth pair
+        | none      -> bad_header
+    )
+    | need_depth pair  -> (
+      let (kind, form) := pair;
+      match tree_size byte with
+        | some (depth, n) -> need_lf (kind, form, depth, n)
+        | none            -> bad_header
+    )
+    | need_lf info     -> (
+      match byte with
+        | 10 -> need_sample info
+        | _  -> bad_header
+    )
+    | need_sample info -> (
+      let (kind, _, _, n) := info;
+      match decide_bool (byte = rem (expected kind n 0) 251) with
+        | true  -> verified_case info
+        | false -> bad_header
+    )
+    | _                -> bad_header

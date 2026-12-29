@@ -19,7 +19,12 @@ concrete operation directly. The control `u` has no idle declarations.
 All cases must emit one function. Compare the complete S0 with its twin.
 Use distinct filename prefixes such as `mono-r3` and `R3` on macOS.
 
-The [verifier](verify.lyr) counts fixed fragments of the input and output
+The [verifier](verify.lyr) reads the three request bytes and the
+program's output byte for input zero. The [contract](core/contract.lyr)
+checks each word before the next read. It expects the answer modulo 251
+and leaves the first source byte for the fragment reader.
+
+The verifier counts fixed fragments of the input and output
 printers. Update those checks when deliberately changing printer syntax.
 It also runs the emitted function on all byte values, 2^31 and 2^32 − 1.
 The [full Lyren contract](core/contract.lyr) predicts the counts and values
