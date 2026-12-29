@@ -48,8 +48,10 @@ Both publishers use it, but the offline test driver only needs the
 [planner](core/refs.lyr). The reader compares the final commit or tag
 in place and checks the fields immediately before it. A workflow reply
 must start those fields after exactly 20 timestamp bytes. Release headers
-can vary in length. Only a failed lookup needs an HTTP status. Check both
-paths with `lyr exec --dialect full .x/nightly/core/check_replies.lyr`.
+can vary in length. Only a failed lookup needs an HTTP status. The reader
+accepts an initial `HTTP/2 `, `HTTP/2.0 ` or `HTTP/1.1 ` followed by three
+digits. Later headers cannot override the first status. Check lookup and
+reservation decisions with `lyr exec --dialect full .x/nightly/core/check_replies.lyr`.
 
 The [mock CLI](mock.lyr) handles `release` first. For API calls the
 [endpoint reader](core/records.lyr) matches the entire second argument.

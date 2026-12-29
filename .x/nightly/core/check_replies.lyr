@@ -1,8 +1,13 @@
 // The command result separates a successful lookup from an HTTP failure.
-let env.core.(num.(u32), text.(str))
+let env.core.(
+  bool.(false, true),
+  num.(u32),
+  text.(str),
+)
 let env.replies.(
-  inspection, read_inspection, published, different_metadata, missing_release,
-  lookup_failed, http_status, inspect_tag, read_push, matching_run, not_utc, wrong_run
+  inspect_release, retry_creation, github_status, inspection, read_inspection,
+  published, different_metadata, missing_release, lookup_failed, http_status,
+  inspect_tag, read_push, matching_run, not_utc, wrong_run
 )
 let env.std.host.(exit, failure, success)
 
@@ -88,7 +93,7 @@ let statuses : () -> exit :=
     let full   := status "HTTP/1.1 409";
     let extra  := status "HTTP/2.0 4220";
     match (short, first, middle, last, full, extra) with
-      | (0, 0, 0, 0, 409, 422) -> success
+      | (0, 0, 0, 0, 409, 422) -> releases ()
       | _                      -> failure 2
   )
 
@@ -97,4 +102,55 @@ let status : str -> u32 :=
     let version := str.bytes "HTTP/2.0 ";
     let older   := str.bytes "HTTP/1.1 ";
     http_status (str.bytes text) version older (str.bytes "HTTP/2 ")
+  )
+
+// Only the initial status line matters. A failed lookup ignores a
+// plausible tag at the end, while a success ignores a misleading status.
+let releases : () -> exit :=
+  | () -> (
+    let kept   := release 0 "HTTP/2.0 404\nfalse true t";
+    let denied := release 1 "HTTP/2 403\nfalse true t";
+    let gone   := release 1 "HTTP/1.1 4040";
+    let late   := release 1 "HTTP/2 301\nHTTP/2 404";
+    let gap    := release 0 "false true  t";
+    let bare   := release 0 "false true t";
+    match (kept, denied, gone, late, gap, bare) with
+      | (
+        published,
+        lookup_failed,
+        missing_release,
+        lookup_failed,
+        different_metadata,
+        published
+      ) -> reservations ()
+      | _ -> failure 5
+  )
+
+let release : u32 -> str -> inspection :=
+  | result text ->
+    inspect_release result (str.bytes text) (str.bytes "false true ") (str.bytes "t")
+
+let reservations : () -> exit :=
+  | () -> (
+    let old   := retry_creation (str.bytes "HTTP/1.1 409");
+    let short := retry_creation (str.bytes "HTTP/2 422");
+    let long  := retry_creation (str.bytes "HTTP/2.0 4220");
+    let other := retry_creation (str.bytes "HTTP/1.0 409");
+    let bad   := retry_creation (str.bytes "HTTP/2 42x");
+    match (old, short, long, other, bad) with
+      | (true, true, true, false, false) -> headers ()
+      | _                                -> failure 6
+  )
+
+let headers : () -> exit :=
+  | () -> (
+    let a := github_status (str.bytes "HTTP/2 40");
+    let b := github_status (str.bytes "HTTP/1.1 40");
+    let c := github_status (str.bytes "HTTP/2.0 4");
+    let d := github_status (str.bytes "HTTP/2.1 404");
+    let e := github_status (str.bytes "HTTP/2 404");
+    let f := github_status (str.bytes "http/2 404");
+    match (a, b, c, d, e, f) with
+      | (0, 0, 0, 0, 404, 0) -> success
+      | _                    -> failure 7
   )

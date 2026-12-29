@@ -50,17 +50,27 @@ let {pub} inspection := (
   | lookup_failed
 )
 
+// The adapter only reads a response when creation failed.
+let {pub} retry_creation : ref (slice u8) -> bool :=
+  | data -> retry_reservation (github_status data)
+
+let {pub} inspect_release :
+  u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> inspection :=
+  | 0 data flags tag -> metadata data flags tag
+  | _ data _ _       -> failed_lookup (github_status data)
+
 // The command result decides which part of the response matters.
 // A successful lookup needs no HTTP status, even for truncated headers.
 let {pub} inspect_tag :
   u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
     ref (slice u8) -> ref (slice u8) -> inspection :=
-  | 0 data flags tag _ _ _ -> (
-    match fields_at data flags tag with
-      | some _ -> published
-      | none   -> different_metadata
-  )
+  | 0 data flags tag _ _ _ -> metadata data flags tag
   | _ data _ _ v20 v11 v2  -> failed_lookup (http_status data v20 v11 v2)
+
+let metadata : ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> inspection :=
+  | data flags tag -> match fields_at data flags tag with
+    | some _ -> published
+    | none   -> different_metadata
 
 // Match adjacent fields from the end without copying the expected
 // commit or tag. Only a workflow reply has a fixed start offset.
@@ -102,6 +112,23 @@ let {pub} release_matches : ref (slice u8) -> ref (slice u8) -> bool :=
   | data suffix when slice.len suffix ≤ slice.len data ->
     is_at suffix data (slice.len data - slice.len suffix)
   | _ _ -> false
+
+// Compare the common HTTP/ prefix once, then distinguish 2, 2.0 and 1.1.
+// The shortest complete status is ten bytes. The longer forms still
+// need the three-digit check in status_at.
+let {pub} github_status : ref (slice u8) -> u32 :=
+  | data when 10 ≤ slice.len data -> (
+    match (data[0], data[1], data[2], data[3], data[4]) with
+      | (72, 84, 84, 80, 47) -> (
+        match (data[5], data[6], data[7], data[8]) with
+          | (50, 32, _,  _)  -> status_at data 7
+          | (50, 46, 48, 32) -> status_at data 9
+          | (49, 46, 49, 32) -> status_at data 9
+          | _                -> 0
+      )
+      | _                    -> 0
+  )
+  | _                             -> 0
 
 // Read just the three status bytes after a supported HTTP prefix. As in
 // the CLI adapter, neither a reason phrase nor a line break is required.
