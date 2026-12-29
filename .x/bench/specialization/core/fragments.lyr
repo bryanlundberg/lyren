@@ -59,22 +59,6 @@ let {pub} tally :
     (first, second, third, fourth)
   )
 
-// The source ends at NUL, the emitted body at the S0 end-of-input
-// word. A terminator still fits when the last byte filled the buffer.
-let {pub} input_step := (
-  | part_end
-  | byte_stored
-  | bad_input
-)
-
-let {pub} take_byte : mut (slice u8) -> u32 -> u32 -> u32 -> input_step / state :=
-  | data stop i c when i ≤ slice.len data ∧ (c = stop) -> part_end
-  | data _ i c when i < slice.len data ∧ c < 256 -> (
-    data[i] := u8 c;
-    byte_stored
-  )
-  | _ _ _ _ -> bad_input
-
 // Reuse the larger buffer after validating the source. The two
 // sections retain their own byte limits and terminators.
 let {pub} verifier_parts : u32 -> (u32, (u32, u32), (u32, u32)) :=
@@ -85,12 +69,6 @@ let {pub} verifier_parts : u32 -> (u32, (u32, u32), (u32, u32)) :=
       | _                -> limit;
     (room, (limit, 0), (ceiling, 4294967295))
   )
-
-let {pub} take_part :
-  mut (slice u8) -> (u32, u32) -> u32 -> u32 -> input_step / state :=
-  | data (limit, stop) i c when i < limit ∨ ((i = limit) ∧ (c = stop)) ->
-    take_byte data stop i c
-  | _ _ _ _ -> bad_input
 
 // The source can span many windows. Its byte limit is independent of
 // the storage needed to check the emitted program in one piece.
@@ -107,13 +85,37 @@ let {pub} read_step := (
 // Only the NUL-delimited source can continue into another window.
 // Even when the body fills its buffer it needs one more read for EOF.
 let {pub} next_byte : mut (slice u8) -> (u32, u32) -> u32 -> u32 -> read_step / state :=
-  | data (limit, stop) i c -> (
-    match take_part data (limit, stop) i c with
-      | bad_input -> rejected_byte
-      | part_end  -> window_end (true, i)
-      | byte_stored when (stop = 0) ∧ (i + 1 = slice.len data) ->
-        window_end (false, i + 1)
-      | byte_stored -> reading (i + 1)
+  | data (limit, stop) i c when (c = stop) ∧ i ≤ limit ∧ i ≤ slice.len data ->
+    window_end (true, i)
+  | data (limit, stop) i c when c < 256 ∧ i < limit ∧ i < slice.len data    -> (
+    data[i] := u8 c;
+    match stop with
+      | 0 when i + 1 = slice.len data -> window_end (false, i + 1)
+      | _                             -> reading (i + 1)
+  )
+  | _ _ _ _ -> rejected_byte
+
+// Single-part readers only need to distinguish the terminator from
+// a stored byte. Filling a window still stores its final byte.
+let {pub} input_step := (
+  | part_end
+  | byte_stored
+  | bad_input
+)
+
+let {pub} take_part :
+  mut (slice u8) -> (u32, u32) -> u32 -> u32 -> input_step / state :=
+  | data part i c -> (
+    match next_byte data part i c with
+      | rejected_byte        -> bad_input
+      | window_end (true, _) -> part_end
+      | _                    -> byte_stored
+  )
+
+let {pub} take_byte : mut (slice u8) -> u32 -> u32 -> u32 -> input_step / state :=
+  | data stop i c -> (
+    let size := slice.len data;
+    take_part data (size, stop) i c
   )
 
 // Keep the longest possible unfinished marker. Copy forward because

@@ -40,6 +40,11 @@ single root beyond the named locals and the exact byte ceiling.
 The [fragment reader](core/fragments.lyr) ends the source at NUL and
 the emitted body at EOF. The terminator takes no buffer space. EOF
 before the separator fails even when the source buffer has room.
+The verifier calls `next_byte` once per read. It checks both the byte
+limit and the slice length before writing. A full source window needs
+another window to find the separator. A full body still needs EOF.
+The single-part readers use the same checks and report the last byte
+of a window as stored.
 The verifier reads the source in windows, then reuses the buffer for
 the whole body. The buffer holds 1024 bytes or the case's S0 byte
 ceiling, whichever is larger. The source limit stays at 65535 bytes.
