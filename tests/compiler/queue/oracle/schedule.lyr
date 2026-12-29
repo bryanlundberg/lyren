@@ -1,0 +1,45 @@
+// Derive each observation from elapsed rounds, without a ring buffer.
+let env.core.(
+  arith.(mod),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+let smaller : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+let after_delay : u32 -> u32 -> u32 :=
+  | tick delay when delay < tick -> tick - delay
+  | _ _ -> 0
+
+// Receiving stops making progress once the buffer fills or the receiver
+// discovers the end of input. That discovery itself takes one round.
+let progress : u32 -> u32 :=
+  | n -> smaller 8 (n + 1)
+
+// The last round has no trace row. Empty input stops immediately.
+let {pub} expected_totals : u32 -> u32 -> (u32, u32) :=
+  | 0 _     -> (1, 0)
+  | n delay -> (n + delay + 1, after_delay delay (progress n))
+
+// Received, sent, and whether both tasks waited. A send frees a slot
+// for the following round, never for the receive in this one.
+let {pub} expected_round : u32 -> u32 -> u32 -> (u32, u32, bool) :=
+  | n delay tick -> (
+    let space    := 8 + after_delay (tick - 1) delay;
+    let accepted := smaller space (smaller     n    tick);
+    let emitted  := smaller n     (after_delay tick delay);
+    (accepted, emitted, tick ≤ delay ∧ progress n < tick)
+  )
+
+let {pub} uppercase_output : bytes -> u32 -> bool / diverge :=
+  | output i when i < slice.len output -> (
+    match u32 output[i] with
+      | code when code = 65 + mod i 26 -> uppercase_output output (i + 1)
+      | _                              -> false
+  )
+  | _ _ -> true

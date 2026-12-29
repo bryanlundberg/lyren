@@ -1,7 +1,6 @@
-// Derive the expected trace from the round number, without a ring buffer.
-// Receive is bounded by elapsed rounds, available input and the free
-// capacity at the start of the round. Sends begin after the delay.
-let env.core.bool.(true)
+// The S0 entry drives the example and walks its history. The full-dialect
+// oracle supplies the expected counts and checks the repeating alphabet.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
@@ -63,55 +62,30 @@ let check_schedule : bytes -> u32 -> u32 :=
   | input delay -> match simulate input delay with
     | invalid_input -> write 256
     | completed (output, idle, end, rows) -> (
-      let n      := size input;
-      let finish := match n with
-        | 0 -> 1
-        | _ -> n + delay + 1;
-      let pauses := match n with
-        | 0 -> 0
-        | _ -> after_delay delay (smaller 8 (n + 1));
-      let _ := check_output output 0;
+      let n := size input;
+      let (finish, pauses) := expected_totals n delay;
+      let _ := match uppercase_output output 0 with
+        | true  -> 0
+        | false -> write 256;
       let _ := check_trace rows n delay 1 finish;
       let _ := expect_count (size output) n;
       let _ := expect_count idle pauses;
       expect_count end finish
     )
 
-let after_delay : u32 -> u32 -> u32 :=
-  | tick delay -> match tick with
-    | _ when delay < tick -> tick - delay
-    | _                   -> 0
-
-let smaller : u32 -> u32 -> u32 :=
-  | a b -> match a with
-    | _ when a < b -> a
-    | _            -> b
-
-let check_output : bytes -> u32 -> u32 :=
-  | buf i -> match true with
-    | _ when i = size buf               -> 0
-    | _ when get (buf, i) = 65 + i % 26 -> check_output buf (i + 1)
-    | _                                 -> write 256
-
 let check_trace : history -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | rows n delay tick end -> match rows with
     | stopped -> expect_count tick end
     | round (received, sent, step, rest) -> (
-      let space    := 8 + after_delay (tick - 1) delay;
-      let accepted := smaller space (smaller     n    tick);
-      let emitted  := smaller n     (after_delay tick delay);
-      let expected := expected_step n delay tick;
-      let _        := expect_count received accepted;
-      let _        := expect_count sent     emitted;
-      let _        := expect_count (step_number step) (step_number expected);
+      let (accepted, emitted, idle) := expected_round n delay tick;
+      let expected := match idle with
+        | true  -> waited
+        | false -> moved;
+      let _ := expect_count received accepted;
+      let _ := expect_count sent     emitted;
+      let _ := expect_count (step_number step) (step_number expected);
       check_trace rest n delay (tick + 1) end
     )
-
-let expected_step : u32 -> u32 -> u32 -> round_step :=
-  | n delay tick -> match tick with
-    | _ when delay < tick             -> moved
-    | _ when smaller 8 (n + 1) < tick -> waited
-    | _                               -> moved
 
 let step_number : round_step -> u32 :=
   | moved  -> 0
