@@ -68,27 +68,36 @@ let check_prefixes : bytes -> bytes -> u32 -> u32 -> u32 :=
     let head   := first_child b node;
     let prefix := unwrapped b head;
     let more   := next_sibling b head;
-    match true with
+    let first  := first_child b prefix;
+    let last   := match true with
       | _ when opposite (node_with b prefix tree_apply 0) -> 0
       | _ when 0 < node_fact b prefix -> 0
       | _ when more = 0               -> 0
       | _ when braced b more          -> 0
       | _ when opposite (branch e (node_start b prefix)) -> 0
-      | _ -> ascend e (join_prefix b e node prefix expected)
-  )
-
-let join_prefix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e node prefix expected -> (
-    let head  := first_child b node;
-    let first := first_child b prefix;
-    match prefix_end b e first with
-      | 0    -> 0
-      | last -> (
-        let _      := store_word b (last + 16) (next_sibling b head);
+      | _ -> match prefix_end b e first with
+        | 0   -> ascend e 0
+        | end -> end;
+    match last with
+      | 0 -> 0
+      | _ -> (
+        let _      := store_word b (last + 16) more;
         let _      := store_word b (node + 12) first;
         let result := match node_kind b first with
           | 8 -> check_prefixes b e node expected
-          | 1 when asks_last b e node -> check_spine    b e node expected
+          | 1 when asks_last b e node -> (
+            // asks_last found the declaration. A saturated call may return
+            // a function of its own, whose arguments do not belong to that
+            // declaration.
+            let declared := find_declaration b e first;
+            let value    := unwrapped b (declaration_value e (declared - 1));
+            let patterns := first_child b (first_child b value);
+            let inputs   := explicit_from b (first_child b patterns);
+            let given    := first_argument b first;
+            match count_arguments b inputs 0 < count_arguments b given 0 with
+              | true  -> 0
+              | false -> apply_toward b e node expected 0
+          )
           | _                         -> 0;
         let _ := store_word b (node + 12) head;
         let _ := store_word b (last + 16) 0;
@@ -96,7 +105,7 @@ let join_prefix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           | 0 -> 0
           | _ -> after_arguments b e (noted_type e first) (first_argument b first)
             |> mark_type e prefix |> mark_type e head;
-        result
+        ascend e result
       )
   )
 
@@ -106,21 +115,6 @@ let prefix_end : bytes -> bytes -> u32 -> u32 :=
     | 0               -> node
     | _ when opposite (elaborate_step e (node_start b node)) -> 0
     | next -> prefix_end b e next
-
-// asks_last found the declaration. A saturated call may return a function
-// of its own, whose arguments do not belong to that declaration.
-let check_spine : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node expected -> (
-    let head     := first_child b node;
-    let declared := find_declaration b e head;
-    let value    := unwrapped b (declaration_value e (declared - 1));
-    let patterns := first_child b (first_child b value);
-    let inputs   := explicit_from b (first_child b patterns);
-    let given    := first_argument b head;
-    match count_arguments b inputs 0 < count_arguments b given 0 with
-      | true  -> 0
-      | false -> apply_toward b e node expected 0
-  )
 
 // The last argument of a call that is no pipeline, if its type comes first, or zero.
 // Only locals on both sides would tell in which order the two are checked, as for a
@@ -267,31 +261,32 @@ let letter_asked : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
       | _ when node_is b given tree_apply -> (
         let arg   := first_argument b (first_child b given);
         let inner := unwrapped b arg;
-        match node_kind b inner with
-          | 12 -> input_type b (first_pattern b inner) = 0
-          | 1 when overload_asks b e (resolve e domain) inner letter ->
-            nested_asks b e given arg
-          | _                                                        -> false
+        let d     := match true with
+          | _ when opposite (node_kind b inner = 1) -> 0
+          | _ when next_sibling b arg = 0           -> 0
+          | _ when overload_asks b e (resolve e domain) inner letter ->
+            declared_clauses b e given
+          | _                                                        -> 0;
+        match true with
+          | _ when node_kind b inner = 12 -> input_type b (first_pattern b inner) = 0
+          | _ when opposite (node_kind b inner = 1) -> false
+          | _ when next_sibling b arg = 0 ->
+            overload_asks b e (resolve e domain) inner letter
+          | _ when d = 0 -> false
+          | _ -> (
+            // In run (two pick ()) x the remaining input of two must share the
+            // input of pick. Never compare candidate results.
+            let f    := check_declaration b e (d - 1);
+            let rest := after_arguments b e f arg;
+            let cb   := first_type e f;
+            match true with
+              | _ when opposite (is_arrow e rest) -> false
+              | _ when opposite (is_arrow e cb)   -> false
+              | _                                 -> first_type e cb = first_type e rest
+          )
       )
       | _                                 -> false
   )
-
-// In run (two pick ()) x the remaining input of two must share the
-// input of pick. Never compare candidate results.
-let nested_asks : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e call arg -> match next_sibling b arg with
-    | 0 -> true
-    | _ -> match declared_clauses b e call with
-      | 0 -> false
-      | d -> (
-        let f    := check_declaration b e (d - 1);
-        let rest := after_arguments b e f arg;
-        let cb   := first_type e f;
-        match true with
-          | _ when opposite (is_arrow e rest) -> false
-          | _ when opposite (is_arrow e cb)   -> false
-          | _                                 -> first_type e cb = first_type e rest
-      )
 
 // In apply pick x only the first input of pick can ask for the head
 // of x. A parameter in the result cannot choose a clause.
@@ -335,22 +330,50 @@ let blocks_choice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     let open   := match type_kind e wanted = type_arrow with
       | true  -> first_type e wanted
       | false -> 0;
+    // In a partial application an unknown callback domain can still occur in
+    // the remaining inputs. Only a supplied argument or an expected arrow can
+    // settle it here. A later use of a binding cannot make that choice.
+    let partial := match true with
+      | _ when open = 0 -> false
+      | _ when opposite (type_kind e open = type_meta) -> false
+      | _ when 0 < next_sibling b argument             -> false
+      | _ when load_word e bound_root = 0              -> false
+      | _ when node_is_not b (load_word e bound_root) tree_apply        -> false
+      | _ when opposite (first_child b (load_word e bound_root) = head) -> false
+      | _ when node_is_not b name tree_name              -> false
+      | _ when opposite (is_arrow e (type_second e f))   -> false
+      | _ when opposite (holds e (type_second e f) open) -> false
+      | _ when named_set b e name = 0 -> false
+      | _ -> reject_rule e rule_ambiguous (node_start b name) = 0;
     match true with
-      | _ when partial_choice b e head f argument name open -> true
+      | _ when partial  -> true
       | _ when open = 0 -> false
       | _ when opposite (is_open e open)     -> false
       | _ when open_asks e open asks_sharing -> false
-      | _ when opposite (written_before b e open head argument stop) -> false
-      | _ when meet_number b e f argument stop open -> false
-      | _ when node_is_not b name tree_name         -> false
-      | _ when is_arrow e (type_second e wanted)    -> false
-      | _ when told_later b e (type_second e f) (next_sibling b argument) stop open ->
-        false
       | _ -> (
-        let (_, count) := numeric_candidates e (named_set b e name) 0 0;
-        match 1 < count with
-          | true  -> reject_rule e rule_ambiguous (node_start b name) = 0
-          | false -> false
+        // Whether the numeral of an open type stands in an argument of this
+        // call that has been checked, so nothing outside shares the type.
+        let at    := node_start b (type_effects e open);
+        let start := node_start b head;
+        let ahead := match stop with
+          | 0 -> false
+          | _ -> at - node_start b stop < node_end b stop - node_start b stop;
+        let before := match ahead with
+          | true  -> true
+          | false -> at - start < node_start b argument - start;
+        match true with
+          | _ when opposite before -> false
+          | _ when meet_number b e f argument stop open -> false
+          | _ when node_is_not b name tree_name         -> false
+          | _ when is_arrow e (type_second e wanted)    -> false
+          | _ when told_later b e (type_second e f)
+            (next_sibling b argument) stop open          -> false
+          | _ -> (
+            let (_, count) := numeric_candidates e (named_set b e name) 0 0;
+            match 1 < count with
+              | true  -> reject_rule e rule_ambiguous (node_start b name) = 0
+              | false -> false
+          )
       )
   )
 
@@ -370,27 +393,24 @@ let meet_number : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         | _ when domain = open                -> number_given b e 0 given
         | _ when opposite (is_arrow e domain) -> 0
         | _ when opposite (first_type e domain = open) -> 0
-        | _ when node_is b given tree_clauses          -> number_in_clause b e given
-        | _                                            -> 0;
+        | _ when node_is b given tree_clauses -> (
+          // Only a bare input is in scope in addition to the surrounding bindings.
+          let clause := first_child b given;
+          let name   := first_child b (first_child b clause);
+          match true with
+            | _ when 0 < next_sibling b clause    -> 0
+            | _ when 0 < next_sibling b name      -> 0
+            | _ when node_is_not b name tree_name -> 0
+            | _ when 0 < input_type b name        -> 0
+            | _ when wildcard b name              -> 0
+            | _ -> operand_demand b e name (clause_body b clause)
+        )
+        | _                                   -> 0;
       match told with
         | 0 -> meet_number b e (resolve e (type_second e f))
           (next_sibling b argument) stop open
         | _ -> meet_quietly e open told
     )
-
-// Only a bare input is in scope in addition to the surrounding bindings.
-let number_in_clause : bytes -> bytes -> u32 -> u32 :=
-  | b e clauses -> (
-    let clause := first_child b clauses;
-    let name   := first_child b (first_child b clause);
-    match true with
-      | _ when 0 < next_sibling b clause    -> 0
-      | _ when 0 < next_sibling b name      -> 0
-      | _ when node_is_not b name tree_name -> 0
-      | _ when 0 < input_type b name        -> 0
-      | _ when wildcard b name              -> 0
-      | _ -> operand_demand b e name (clause_body b clause)
-  )
 
 // An arithmetic operation equates the types of its two operands. Look on
 // either side, through expressions that introduce no bindings.
@@ -453,20 +473,6 @@ let hidden_input : bytes -> u32 -> u32 -> bool :=
     | 0 -> false
     | _ -> names_input b name node
 
-// Whether the numeral of an open type stands in an argument of this call that has been
-// checked, so that nothing outside of the call shares the type.
-let written_before : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b e open head argument stop -> (
-    let at    := node_start b (type_effects e open);
-    let start := node_start b head;
-    let ahead := match stop with
-      | 0 -> false
-      | _ -> at - node_start b stop < node_end b stop - node_start b stop;
-    match ahead with
-      | true  -> true
-      | false -> at - start < node_start b argument - start
-  )
-
 // Whether an argument from this one on or the result has a type that the open one is a
 // part of. Another bare numeral tells no more than the first one.
 let told_later : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -482,23 +488,6 @@ let told_later : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | _ -> told_later b e (type_second e t) (next_sibling b argument) stop open
   )
 
-// In a partial application an unknown callback domain can still occur in
-// the remaining inputs. Only a supplied argument or an expected arrow can
-// settle it here. A later use of a binding cannot make that choice.
-let partial_choice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b e head f argument name domain -> match true with
-    | _ when domain = 0 -> false
-    | _ when opposite (type_kind e domain = type_meta) -> false
-    | _ when 0 < next_sibling b argument               -> false
-    | _ when load_word e bound_root = 0                -> false
-    | _ when node_is_not b (load_word e bound_root) tree_apply        -> false
-    | _ when opposite (first_child b (load_word e bound_root) = head) -> false
-    | _ when node_is_not b name tree_name                -> false
-    | _ when opposite (is_arrow e (type_second e f))     -> false
-    | _ when opposite (holds e (type_second e f) domain) -> false
-    | _ when named_set b e name = 0 -> false
-    | _ -> reject_rule e rule_ambiguous (node_start b name) = 0
-
 // Whether an input of a clause has the letter as its type and does not write one. The
 // parts of a product that takes it apart write theirs or not. A loan of the letter asks
 // for it too, as ref a does in count : (ref a -> u32) -> list a -> u32.
@@ -511,17 +500,16 @@ let input_asks : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | _ when opposite (elaborate_step e 0)         -> false
       | _ when 0 < input_type b pattern ->
         input_asks b e (type_second e t) (next_sibling b pattern) letter
-      | _ when letter_input e (type_first e t) letter -> true
-      | _ -> input_asks b e (type_second e t) (next_sibling b pattern) letter
-  )
-
-let letter_input : bytes -> u32 -> u32 -> bool :=
-  | e ty letter -> (
-    let domain := resolve e ty;
-    match true with
-      | _ when type_kind e domain = type_product -> holds e domain letter
-      | _ when type_kind e domain - type_ref < 2 -> holds e domain letter
-      | _                                        -> domain = letter
+      | _ -> (
+        let domain := resolve e (type_first e t);
+        let asks   := match true with
+          | _ when type_kind e domain = type_product -> holds e domain letter
+          | _ when type_kind e domain - type_ref < 2 -> holds e domain letter
+          | _                                        -> domain = letter;
+        match asks with
+          | true  -> true
+          | false -> input_asks b e (type_second e t) (next_sibling b pattern) letter
+      )
   )
 
 // How many constructors and calls deep told_argument reads an argument. The first
@@ -633,22 +621,20 @@ let meet_argument_type : bytes -> u32 -> u32 -> u32 -> bool :=
       let domain := first_type e f;
       let held   := lent_type e domain;
       let found  := shown_type e ty;
+      // The callback may still determine the payload, but it cannot change the
+      // head of a sum. An unknown has no head yet, even when same_head is false.
+      let wrong := match type_kind e held with
+        | _ when type_kind e found = type_meta -> false
+        | _ when same_head e held found        -> false
+        | 7  -> true
+        | 33 -> true
+        | 43 -> true
+        | _  -> false;
       match true with
-        | _ when wrong_sum_head e held found -> 0 < refuse_type e held found at
-        | _ when held = domain               -> meet_quietly e ty domain
-        | _                                  -> meet_quietly e (lent_type e ty) held
+        | _ when wrong         -> 0 < refuse_type e held found at
+        | _ when held = domain -> meet_quietly e ty domain
+        | _                    -> meet_quietly e (lent_type e ty) held
     )
-
-// The callback may still determine the payload, but it cannot change the
-// head of a sum. An unknown has no head yet, even when same_head says false.
-let wrong_sum_head : bytes -> u32 -> u32 -> bool :=
-  | e held found -> match type_kind e held with
-    | _ when type_kind e found = type_meta -> false
-    | _ when same_head e held found        -> false
-    | 7  -> true
-    | 33 -> true
-    | 43 -> true
-    | _  -> false
 
 // The argument is checked again where it stands, so a meeting that fails leaves the
 // note of the next verdict as it was.

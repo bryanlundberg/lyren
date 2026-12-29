@@ -25,41 +25,24 @@ let kind_type := 9
 // that of a function with those effects, which no value has.
 let kind_row := 10
 
-// A body fits its bound when its mask does and its variable, if any, is
-// the bound's own.
-let within_bound : bytes -> u32 -> u32 -> bool :=
-  | e bound at -> match true with
-    | _ when opposite (meet_entries e (names_of bound) (names_of (body_effects e))) ->
-      0 < unsupported e missing_effect_set at
-    | _ when word_fits e (body_effects e) bound ->
-      payload_fits e (body_effects e) bound at
-    | _                                         -> false
-
-// A result annotation fixes the type before the body is checked, so the
-// body's literals check against it: : u8 -> 255 gives an octet and
-// : str -> "hi" a borrowed str. Return the effect bound, the sibling of
-// the written type in a : t / e slot. Alone in its slot, the type has
-// none, so the result is zero.
-let fix_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e slot result body -> (
-    let annotation := first_child b slot;
-    let written    := match effects_slot b annotation with
-      | true  -> first_child b annotation
-      | false -> annotation;
-    let _ := match unify e result (open_value e (type_of_tree b e written)) with
-      | true  -> 0
-      | false -> reject_rule e rule_type (node_start b body);
-    next_sibling b written
-  )
-
 // An effect bound limits the effects of the body. Without one they are
-// inferred.
+// inferred. A body fits its bound when its mask does and its variable, if any,
+// is the bound's own.
 let check_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e bound word body -> match bound with
     | 0 -> inferred_effects e (record_raised e (body_effects e))
-    | _ -> match within_bound e word (node_start b body) with
-      | true  -> record_raised e word
-      | false -> effect_error e (body_effects e) word (node_start b body)
+    | _ -> (
+      let at     := node_start b body;
+      let body_e := body_effects e;
+      let fits   := match true with
+        | _ when opposite (meet_entries e (names_of word) (names_of body_e)) ->
+          0 < unsupported e missing_effect_set at
+        | _ when word_fits e body_e word -> payload_fits e body_e word at
+        | _                              -> false;
+      match fits with
+        | true  -> record_raised e word
+        | false -> effect_error e body_e word at
+    )
 
 // Word 80 holds the nominal type whose constructor clause is being
 // checked, in the bytes above its low byte, which is one in the unit
@@ -111,8 +94,19 @@ let check_one_clause : bytes -> bytes -> u32 -> clause_goal -> (u32, u32) :=
     let _     := leave_input e side;
     let _     := enter_clause e expected ty;
     let bound := match annotated with
-      | true  -> fix_result b e slot result after
-      | false -> take_result e result stated;
+      | false -> take_result e result stated
+      | true  -> (
+        // A result annotation fixes the type before the body is checked, so the
+        // body's literals check against it. Return the effect bound, if any.
+        let annotation := first_child b slot;
+        let written    := match effects_slot b annotation with
+          | true  -> first_child b annotation
+          | false -> annotation;
+        let _ := match unify e result (open_value e (type_of_tree b e written)) with
+          | true  -> 0
+          | false -> reject_rule e rule_type (node_start b after);
+        next_sibling b written
+      );
     let _   := check_letters b e result stated;
     let _   := link_arrow_numbers e mark (binding_count e) + store_word e 124 0;
     let row := match bound with
@@ -165,21 +159,13 @@ let check_function : bytes -> bytes -> u32 -> clause_goal -> u32 :=
   | b e clauses goal -> (
     let around := load_word e asked_row;
     let since  := load_word e 12;
-    let ty     := check_clauses b e clauses goal;
-    let _      := store_word e asked_row around;
-    let _      := keep_numbers e ty since (node_start b clauses);
-    told_clause_value b e clauses ty
-  )
-
-let check_clauses : bytes -> bytes -> u32 -> clause_goal -> u32 :=
-  | b e clauses goal -> (
     let clause := first_child b clauses;
-    match next_sibling b clause with
+    let ty     := match next_sibling b clause with
       | _ when delays_operand b clauses ->
         unsupported e missing_expression (node_start b clauses)
       | 0 -> (
-        let (ty, guard) := check_clause b e clause goal;
-        clause_coverage b e guard ty
+        let (made, guard) := check_clause b e clause goal;
+        clause_coverage b e guard made
       )
       | _ -> (
         let list := candidates b e clause (goal_among goal) 0 0;
@@ -187,7 +173,10 @@ let check_clauses : bytes -> bytes -> u32 -> clause_goal -> u32 :=
           | _ when list = 0               -> 0
           | _ when type_second e list = 0 -> type_first e list
           | _                             -> list
-      )
+      );
+    let _ := store_word e asked_row around;
+    let _ := keep_numbers e ty since (node_start b clauses);
+    told_clause_value b e clauses ty
   )
 
 // A written type reaches literals, arms and calls even inside parentheses.
@@ -247,45 +236,6 @@ let nominal_value : bytes -> u32 -> bool :=
     | false -> false
     | true  -> word_code b (first_child b value) = word_new
 
-// Clauses after with, or the same clauses grouped as one argument.
-let constructor_clauses : bytes -> u32 -> u32 :=
-  | b node -> match node_kind b node with
-    | 12 -> node
-    | 8  -> match node_kind b (first_child b node) = tree_clauses with
-      | true  -> first_child b node
-      | false -> 0
-    | _  -> 0
-
-// A nominal type has exactly one representation. Constructor clauses
-// replace its representation constructor. Each checks against the
-// representation, and no two take an input of the same head: a second
-// unit entry overlaps the first. A clause can use functions whose types
-// name the type itself, so its record stands before the clauses are
-// checked, and gets its constructors after.
-let nominal_type : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e index value -> (
-    let representation := next_sibling b (first_child b value);
-    let matrix         := next_sibling b representation;
-    let at             := node_start b value;
-    let repr           := type_of_tree b e representation;
-    let listed         := constructor_clauses b matrix;
-    match true with
-      | _ when matrix = 0                -> new_type e type_nominal index repr 0 at
-      | _ when listed = 0                -> unsupported e missing_type_form at
-      | _ when 0 < next_sibling b matrix -> unsupported e missing_type_form at
-      | _ -> (
-        let ty           := new_type e type_nominal index repr constructors_open at;
-        let _            := set_declaration e index 2 kind_nominal ty;
-        let _            := store_word e 80 (ty * 256);
-        let made         := goal_result repr;
-        let constructors := candidates b e (first_child b listed) made 0 0;
-        let _            := match ty with
-          | 0 -> 0
-          | _ -> store_word e (ty + 12) constructors;
-        ty
-      )
-  )
-
 // A name declared as a nominal type gives that type, and a prelude word
 // that the unit does not declare its scalar type, or zero. So does layout m t,
 // unless the unit declares layout: then it is a call.
@@ -306,17 +256,6 @@ let nominal_named : bytes -> bytes -> u32 -> u32 :=
       )
   )
 
-// Whether a declaration is a labeled product and no binding of chapter 35, whose
-// metadata has the same form without a signature.
-let module_constant : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e index value -> match labeled_constant b value with
-    | false -> false
-    | true  -> match declaration_signature b (declaration_name e index) with
-      | 0 when reserve_reading e 22 (node_start b value) ->
-        binding_direction b value = 0
-      | 0 -> false
-      | _ -> true
-
 // An alias of a nominal type keeps its identity and its constructors, and
 // a transparent alias of a scalar type, as `let word := u32`, is that type.
 let elaborate_declaration : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
@@ -331,13 +270,50 @@ let elaborate_declaration : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let row  := effect_row b e value;
         (kind_row, new_type e type_arrow unit unit row (node_start b value))
       )
-      | _ when nominal_value b value   -> (kind_nominal, nominal_type b e index value)
+      | _ when nominal_value b value   -> (
+        // A nominal type has exactly one representation. Constructor clauses
+        // replace its representation constructor.
+        let representation := next_sibling b (first_child b value);
+        let matrix         := next_sibling b representation;
+        let at             := node_start b value;
+        let repr           := type_of_tree b e representation;
+        let listed         := match node_kind b matrix with
+          | 12 -> matrix
+          | 8  -> match node_kind b (first_child b matrix) = tree_clauses with
+            | true  -> first_child b matrix
+            | false -> 0
+          | _  -> 0;
+        let made := match true with
+          | _ when matrix = 0                -> new_type e type_nominal index repr 0 at
+          | _ when listed = 0                -> unsupported e missing_type_form at
+          | _ when 0 < next_sibling b matrix -> unsupported e missing_type_form at
+          | _ -> (
+            let ty           := new_type e type_nominal index repr constructors_open at;
+            let _            := set_declaration e index 2 kind_nominal ty;
+            let _            := store_word e 80 (ty * 256);
+            let constructors :=
+              candidates b e (first_child b listed) (goal_result repr) 0 0;
+            let _ := match ty with
+              | 0 -> 0
+              | _ -> store_word e (ty + 12) constructors;
+            ty
+          );
+        (kind_nominal, made)
+      )
       | _ when foreign_body b e value  -> foreign_function b e index written
       | _ when foreign_match b e value -> foreign_function b e index written
-      | _ when 0 < aliased             -> (kind_nominal, aliased)
+      | _ when 0 < aliased -> (kind_nominal, aliased)
       | _ when aliases_constructor b e value -> (kind_alias, alias_function b e value)
-      | _ when node_with b (unwrapped b value) tree_infix 10 ->
-        (kind_type, arrow_alias b e value)
+      | _ when node_with b (unwrapped b value) tree_infix 10 -> (
+        // The type that an alias of a function type stands for. A region that it
+        // names would be one for all uses of the alias.
+        let mark := binding_count e;
+        let ty   := domain_type b e value;
+        let made := match binding_count e = mark with
+          | true  -> ty
+          | false -> unsupported e missing_region (node_start b value);
+        (kind_type, made)
+      )
       | _ when makes_refinement b e (unwrapped b value) ->
         (kind_type, refined_type b e (unwrapped b value))
       | _ when writes_width b e (unwrapped b value)     ->
@@ -345,9 +321,51 @@ let elaborate_declaration : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when 0 < declared_sum b value     -> (kind_sum, sum_type    b e index value)
       | _ when 0 < family_elements b value  -> (kind_sum, family_type b e index value)
       | _ when states_lemma b value written -> (kind_lemma, lemma_type b e index)
-      | _ when node_kind b value = tree_clauses -> checked_function b e index written
-      | _ when imported b e index               -> (kind_library, 0)
-      | _ when module_constant b e index value  -> checked_value b e index written
+      | _ when node_kind b value = tree_clauses -> (
+        // A function's kind and type; a lone clause under a signature keeps its own.
+        let saved := load_word e 120;
+        let _     := match next_sibling b (first_child b value) with
+          | 0 when written = 0 -> store_word e 124 1
+          | 0 -> store_word e 124 2
+          | _ -> 0;
+        let goal := match written with
+          | 0 -> goal_open
+          | _ -> goal_function written;
+        let around := open_proofs b e index written;
+        let ty     := check_top_clauses b e index value goal;
+        let _      := close_proofs e around;
+        let _      := match written with
+          | 0 -> generalize_subject b e (only_clause b value) ty
+          | _ -> store_word e 120 saved;
+        let used := parameters_of e index;
+        let kind := function_kind e index;
+        let _    := match written with
+          | 0 when 0 < used ->
+            owe_nothing e (parameters_of e index) (node_start b value)
+          | _               -> 0;
+        (kind, ty)
+      )
+      | _ when imported b e index -> (kind_library, 0)
+      | _ when labeled_constant b value    -> (
+        // Whether a declaration is a labeled product and no binding of chapter 35,
+        // whose metadata has the same form without a signature.
+        let is_const := match declaration_signature b (declaration_name e index) with
+          | 0 when reserve_reading e 22 (node_start b value) ->
+            binding_direction b value = 0
+          | 0 -> false
+          | _ -> true;
+        match true with
+          | _ when is_const -> checked_value b e index written
+          | _ when 0 < record_elements b value ->
+            match type_kind e (resolve e written) = type_product with
+              | true  ->
+                (kind_value, unsupported e missing_expression (node_start b value))
+              | false -> (kind_nominal, record_type b e index value)
+          | _ -> (
+            let (kind, ty) := checked_value b e index written;
+            (kind, tell_unit_value b e index written ty)
+          )
+      )
       // In a value of a product type a component may state a type of its own, as
       // x : u8 := 1, which is a field of a record. No chapter says what it means there.
       | _ when 0 < record_elements b value -> (
@@ -360,43 +378,6 @@ let elaborate_declaration : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let (kind, ty) := checked_value b e index written;
         (kind, tell_unit_value b e index written ty)
       )
-  )
-
-// The type that an alias of a function type, perhaps in parentheses, stands for. A
-// region that it names would be one for all uses of the alias.
-let arrow_alias : bytes -> bytes -> u32 -> u32 :=
-  | b e value -> (
-    let mark := binding_count e;
-    let ty   := domain_type b e value;
-    match binding_count e = mark with
-      | true  -> ty
-      | false -> unsupported e missing_region (node_start b value)
-  )
-
-// A function's kind and type; a lone clause under a signature keeps its own.
-let checked_function : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | b e index written -> (
-    let clauses := declaration_value e index;
-    let saved   := load_word e 120;
-    let _       := match next_sibling b (first_child b clauses) with
-      | 0 when written = 0 -> store_word e 124 1
-      | 0 -> store_word e 124 2
-      | _ -> 0;
-    let goal := match written with
-      | 0 -> goal_open
-      | _ -> goal_function written;
-    let around := open_proofs b e index written;
-    let ty     := check_top_clauses b e index clauses goal;
-    let _      := close_proofs e around;
-    let _      := match written with
-      | 0 -> generalize_subject b e (only_clause b clauses) ty
-      | _ -> store_word e 120 saved;
-    let used := parameters_of e index;
-    let kind := function_kind e index;
-    let _    := match written with
-      | 0 when 0 < used -> owe_nothing e (parameters_of e index) (node_start b clauses)
-      | _               -> 0;
-    (kind, ty)
   )
 
 // The arrow that a call with one argument per explicit input saturates,
@@ -531,23 +512,6 @@ let check_fresh : bytes -> bytes -> u32 -> u32 :=
     ty
   )
 
-// A use of a declaration whose check is still running is recursive, and
-// its written signature stands for it, or the types that its clause writes. Without
-// them the group would need monomorphic inference, which this checker lacks.
-let recursive_use : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e index at -> (
-    let written := match declaration_type e index with
-      | 0 -> awaited_use b e index at
-      | _ -> declaration_type e index;
-    match written with
-      | 0 -> 0
-      | _ -> (
-        let _ := set_declaration e index 3 (declaration_kind e index) written;
-        let _ := store_word e 76 (load_word e 76 + 1);
-        use_interface b e index
-      )
-  )
-
 // Looking for a result loan or the type of an argument may be the first
 // use of a function. Visit its clauses once, in their own scope. Leave an
 // active check alone so recursive uses keep the signature in progress.
@@ -567,7 +531,21 @@ let check_declaration : bytes -> bytes -> u32 -> u32 :=
       | 2 -> declaration_type e index
       | _ when declaration_kind e index = kind_constructor ->
         check_constructor b e index
-      | 1 -> recursive_use b e index at
+      | 1 -> (
+        // A use of a declaration whose check is still running is recursive, and
+        // its written signature stands for it, or the types that its clause
+        // writes. Without them the group would need monomorphic inference.
+        let written := match declaration_type e index with
+          | 0 -> awaited_use b e index at
+          | _ -> declaration_type e index;
+        match written with
+          | 0 -> 0
+          | _ -> (
+            let _ := set_declaration e index 3 (declaration_kind e index) written;
+            let _ := store_word e 76 (load_word e 76 + 1);
+            use_interface b e index
+          )
+      )
       | 3 -> use_interface b e index
       | _ when nested = elaborate_nesting_limit -> exhausted e limit_nesting at
       | _ when opposite (has_room e at)         -> 0

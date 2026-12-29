@@ -24,13 +24,14 @@ let storage := (
   | other_storage
 )
 
-// Whether what goes into a storage lends a place of this computation. A loan
-// from a caller has no row, so the type tells whether there may be one.
-let bringing := (
-  | brings_none
-  | brings_perhaps
-  | brings_loan
-)
+// Whether what goes into a storage lends a place of this computation (0 none,
+// 1 perhaps, 2 loan). A loan from a caller has no row, so the type tells whether
+// there may be one.
+let brings_none    := 0
+
+let brings_perhaps := 1
+
+let brings_loan    := 2
 
 // Whether the type of a function shows storage that a call may change: a loan of a
 // cell, or an exclusive one.
@@ -80,7 +81,18 @@ let check_stores : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let hidden := match true with
       | _ when hands_function e callee -> true
       | _ when opposite writes         -> false
-      | _                              -> reaches_clauses b e head argument;
+      | _ -> (
+        // Whether a call may run an opaque clause value that writes: an opaque
+        // callee, or one that a declared function takes. Cell, vec and
+        // known-target writers do not.
+        let declared := held_to b e head;
+        match node_kind b head with
+          | _ when 0 < declared -> takes_opaque_writer b e declared argument
+          | 26 -> match prelude_head b e (first_child b head) word_cell with
+            | true  -> false
+            | false -> opposite (prelude_head b e (first_child b head) word_vec)
+          | _  -> opposite (known_writer b e head)
+      );
     let _ := match true with
       | _ when opposite hidden          -> 0
       | _ when opposite writes          -> 0
@@ -96,7 +108,23 @@ let check_stores : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match true with
       | _ when opposite writes -> 0
       | _ when opposite (lends_storage e callee) -> 0
-      | _ -> store_inputs b e (head, argument, base) callee (store_held b e head) 1
+      | _ -> (
+        // The declared type that governs which loans a callee may store into its
+        // storage inputs: a top-level declaration or an input parameter with a
+        // function type.
+        let declared := match held_to b e head with
+          | 0    -> (
+            let found := find_local b e (unwrapped b head);
+            let idx   := found - 1;
+            match true with
+              | _ when found = 0            -> 0
+              | _ when input_word e idx = 0 -> 0
+              | _ when opposite (type_kind e (resolve e (binding_type e idx)) = 10) -> 0
+              | _ -> resolve e (binding_type e idx)
+          )
+          | held -> held;
+        store_inputs b e (head, argument, base) callee declared 1
+      )
   )
 
 // Whether what a function gives after its last input holds a function or a future. That
@@ -107,19 +135,6 @@ let hands_function : bytes -> u32 -> bool :=
     match type_kind e t = type_arrow with
       | true  -> hands_function e (type_second e t)
       | false -> keeps_functions e t
-  )
-
-// Whether a call may run an opaque clause value that writes: an opaque callee, or
-// one that a declared function takes. Cell, vec and known-target writers do not.
-let reaches_clauses : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e head argument -> (
-    let declared := held_to b e head;
-    match node_kind b head with
-      | _ when 0 < declared -> takes_opaque_writer b e declared argument
-      | 26 -> match prelude_head b e (first_child b head) word_cell with
-        | true  -> false
-        | false -> opposite (prelude_head b e (first_child b head) word_vec)
-      | _  -> opposite (known_writer b e head)
   )
 
 let takes_opaque_writer : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -148,27 +163,24 @@ let known_writer : bytes -> bytes -> u32 -> bool :=
     let found := find_local b e inner;
     match true with
       | _ when node_kind b inner = tree_clauses -> opposite (is_opaque_closure e inner)
-      | _ when 0 < found -> known_local_writer e (found - 1)
+      | _ when 0 < found -> (
+        let row  := function_row (found - 1);
+        let held := match load_word e row = load_word e (binding_row (found - 1)) with
+          | true  -> load_word e (row + 4)
+          | false -> 0;
+        match held with
+          | 0 -> false
+          | 1 -> true
+          | 2 -> false
+          | 3 -> true
+          | _ -> opposite (takes_writer e (held / 64))
+      )
       | _ -> (
         let declared := held_to b e inner;
         match declared with
           | 0 -> cell_setter b e inner
           | _ -> opposite (takes_writer e declared)
       )
-  )
-
-let known_local_writer : bytes -> u32 -> bool :=
-  | e index -> (
-    let row  := function_row index;
-    let held := match load_word e row = load_word e (binding_row index) with
-      | true  -> load_word e (row + 4)
-      | false -> 0;
-    match held with
-      | 0 -> false
-      | 1 -> true
-      | 2 -> false
-      | 3 -> true
-      | _ -> opposite (takes_writer e (held / 64))
   )
 
 // Whether a head is the prelude's cell.set.
@@ -202,9 +214,8 @@ let brings_some : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e argument base n -> match argument with
     | 0 -> false
     | _ -> match brought e base (argument_number n) 0 0 brings_none with
-      | brings_perhaps -> true
-      | brings_loan    -> true
-      | brings_none    -> brings_some b e (next_sibling b argument) base (n + 1)
+      | 0 -> brings_some b e (next_sibling b argument) base (n + 1)
+      | _ -> true
 
 // The type that a declared callee is held to by the check of its clauses, or
 // zero for any other callee, as an overload set.
@@ -225,24 +236,6 @@ let held_to : bytes -> bytes -> u32 -> u32 :=
             | false -> 0
         )
     )
-
-// The declared type that governs which loans a callee may store into its storage
-// inputs: a top-level declaration or an input parameter with a function type.
-let store_held : bytes -> bytes -> u32 -> u32 :=
-  | b e head -> match held_to b e head with
-    | 0 -> (
-      let found := find_local b e (unwrapped b head);
-      match true with
-        | _ when found = 0 -> 0
-        | _ when input_word e (found - 1) = 0 -> 0
-        | _ -> (
-          let ty := resolve e (binding_type e (found - 1));
-          match type_kind e ty = type_arrow with
-            | true  -> ty
-            | false -> 0
-        )
-    )
-    | declared -> declared
 
 // The input with a number, or zero after the last one.
 let nth_input : bytes -> u32 -> u32 -> u32 :=
@@ -268,30 +261,23 @@ let store_inputs : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32
     let _ := match room with
       | 0 -> 0
       | _ -> (
-        let _ := store_callee b e call callee n room;
+        // Loans retained by the callee itself (argument number 0) that may be
+        // stored into the storage of input n.
+        let (head, argument, base) := call;
+        let target := nth_argument b argument n;
+        let ty     := storage_in e (nth_input e callee n);
+        let lent   := brought e base 0 0 room brings_none;
+        let _      := match target with
+          | 0 -> 0
+          | _ -> match lent with
+            | 0 -> 0
+            | _ -> store_callee_into b e target ty base room head (lent = 1);
         store_sources b e call callee held n room 1
       );
     match true with
       | _ when elaborate_failed e             -> 0
       | _ when nth_input e callee (n + 1) = 0 -> 0
       | _ -> store_inputs b e call callee declared (n + 1)
-  )
-
-// Loans retained by the callee itself (argument number 0) that may be stored
-// into the storage of input n.
-let store_callee : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
-  | b e call callee n room -> (
-    let (head, argument, base) := call;
-    let into := nth_argument b argument n;
-    let ty   := storage_in e (nth_input e callee n);
-    let lent := brought e base 0 0 room brings_none;
-    let at   := node_start b head;
-    match into with
-      | 0 -> 0
-      | _ -> match lent with
-        | brings_none    -> 0
-        | brings_perhaps -> store_callee_into b e into ty base room head true
-        | brings_loan    -> store_callee_into b e into ty base room head false
   )
 
 let store_callee_into :
@@ -375,23 +361,38 @@ let store_between :
         let at := node_start b from;
         match storage_of b e into ty with
           | own_storage   -> match lent with
-            | brings_none -> 0
+            | 0 -> 0
             | _ -> store_rows e base (loan_count e)
               (argument_number m, input, room) (target_local b e into, at)
           | given_storage -> match lent with
-            | brings_none    -> store_hidden b e into from named true at
-            | brings_perhaps -> unclear_region e reason_stored_loan at
-            | brings_loan    -> loan_conflict e false at
+            | 0 -> store_hidden b e into from named true at
+            | 1 -> unclear_region e reason_stored_loan at
+            | _ -> loan_conflict e false at
           | other_storage -> match lent with
-            | brings_none    -> store_hidden b e into from named false at
-            | brings_perhaps -> unclear_region e reason_stored_loan at
-            | brings_loan    -> unclear_region e reason_stored_loan at
+            | 0 -> store_hidden b e into from named false at
+            | _ -> unclear_region e reason_stored_loan at
       )
   )
 
 let store_hidden : bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
   | b e into from named is_given at -> (
-    let _ := match hides_input b e into with
+    // The inputs that matter are those of each clause value around the store
+    // that captured the storage. If the store runs in a clause value or a
+    // future, the function around may give that away, and then its inputs
+    // matter, too. Behind a loan the storage may be older than any of them, and
+    // in a place of this computation those bound before that outlive it. The
+    // name of the storage is no such input.
+    let whole := lent_node b e into;
+    let found := find_local b e (projected_place b e whole);
+    let any   := may_capture e;
+    let hides := match true with
+      | _ when found = 0              -> hides_given e 0 0     any
+      | _ when selects_loan b e whole -> hides_given e 0 found any
+      | _ -> match type_kind e (resolve e (binding_type e (found - 1))) with
+        | 8 -> hides_given e 0     found any
+        | 9 -> hides_given e 0     found any
+        | _ -> hides_given e found found any;
+    let _ := match hides with
       | false -> 0
       | true  -> (
         let _     := meet_stores e 1;
@@ -400,7 +401,25 @@ let store_hidden : bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
           | 0 -> store_word e store_body_state 1
           | _ -> mark_capture_target e 0 (loan_count e) local
       );
-    store_given b e from named is_given at
+    // A loan from a caller may go into the storage of another caller if a region
+    // or a type parameter of the storage names it. The unifier has compared them.
+    match named with
+      | true  -> 0
+      | false -> (
+        let inner := unwrapped b from;
+        let lit   := node_kind b inner = tree_text;
+        match true with
+          | _ when lit      -> 0
+          | _ when is_given -> loan_conflict e false at
+          | _ when opposite (may_capture e) -> unsupported e missing_region at
+          | _ -> (
+            let local := find_local b e inner;
+            match local with
+              | 0 -> loan_conflict e false at
+              | _ when local - 1 < capture_floor e -> unsupported e missing_region at
+              | _                                  -> loan_conflict e false at
+          )
+      )
   )
 
 // The caller of a clause value does not see the storage that this captured, its own or
@@ -422,25 +441,6 @@ let meet_stores : bytes -> u32 -> u32 :=
       | _                -> 0
   )
 
-// The inputs that matter are those of each clause value around the store that captured
-// the storage. If the store runs in a clause value or a future, the function around may
-// give that away, and then its inputs matter, too. Behind a loan the storage may be
-// older than any of them, and in a place of this computation those bound before that
-// outlive it. The name of the storage is no such input.
-let hides_input : bytes -> bytes -> u32 -> bool :=
-  | b e into -> (
-    let whole := lent_node b e into;
-    let found := find_local b e (projected_place b e whole);
-    let any   := may_capture e;
-    match true with
-      | _ when found = 0              -> hides_given e 0 0     any
-      | _ when selects_loan b e whole -> hides_given e 0 found any
-      | _ -> match type_kind e (resolve e (binding_type e (found - 1))) with
-        | 8 -> hides_given e 0     found any
-        | 9 -> hides_given e 0     found any
-        | _ -> hides_given e found found any
-  )
-
 let hides_given : bytes -> u32 -> u32 -> bool -> bool :=
   | e index place any -> match true with
     | _ when opposite (index < binding_count e) -> false
@@ -454,27 +454,6 @@ let is_input : bytes -> u32 -> bool -> bool :=
   | e index any -> match any with
     | true  -> 0 < input_word e index
     | false -> input_word e index / clause_input % 2 = 1
-
-// A loan from a caller may go into the storage of another caller if a region or
-// a type parameter of the storage names it. The unifier has compared them.
-let store_given : bytes -> bytes -> u32 -> bool -> bool -> u32 -> u32 :=
-  | b e from named is_given at -> match named with
-      | true  -> 0
-      | false -> (
-        let inner := unwrapped b from;
-        let lit   := node_kind b inner = tree_text;
-        match true with
-          | _ when lit      -> 0
-          | _ when is_given -> loan_conflict e false at
-          | _ when opposite (may_capture e) -> unsupported e missing_region at
-          | _ -> (
-            let found := find_local b e inner;
-            match found with
-              | 0 -> loan_conflict e false at
-              | _ when found - 1 < capture_floor e -> unsupported e missing_region at
-              | _                                  -> loan_conflict e false at
-          )
-      )
 
 let nth_argument : bytes -> u32 -> u32 -> u32 :=
   | b argument n -> match argument with
@@ -503,7 +482,7 @@ let fits_store : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   )
 
 // The rows from i on that came in with an input and that the room fits.
-let brought : bytes -> u32 -> u32 -> u32 -> u32 -> bringing -> bringing :=
+let brought : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e i number input room found -> match i < loan_count e with
       | false -> found
       | true  -> (
@@ -513,10 +492,8 @@ let brought : bytes -> u32 -> u32 -> u32 -> u32 -> bringing -> bringing :=
         let next     := match true with
           | _ when opposite fits     -> found
           | _ when opposite doubtful -> brings_loan
-          | _ -> match found with
-            | brings_none    -> brings_perhaps
-            | brings_perhaps -> brings_perhaps
-            | brings_loan    -> brings_loan;
+          | _ when found = 0         -> brings_perhaps
+          | _                        -> found;
         brought e (i + 1) number input room next
       )
 

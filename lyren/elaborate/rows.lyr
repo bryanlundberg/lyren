@@ -218,28 +218,23 @@ let unify_effects : bytes -> u32 -> u32 -> bool :=
         | _ when given_names = 0 -> known
         | _ when 0 < next_open e (names_of expected) -> known
         | _ -> with_names known (bound_inputs e given_names expected);
-      let fits := takes_rest e expected active;
-      let _    := allow e given expected;
+      // Several variables of one row may share what the row leaves out in more
+      // than one way, so there the row has to admit it with what earlier
+      // arguments said of the variables.
+      let open := next_open e (names_of expected);
+      let fits := match true with
+        | _ when open = 0 -> word_fits e active expected
+        | _ when 0 < next_open e (later_names e open) ->
+          shares_rest e open (covers_solved e active expected)
+        | _ -> (
+          let _ := solve e (first_name e open) (left_out e active expected);
+          true
+        );
+      let _ := allow e given expected;
       match fits with
         | true  -> admits e (load_word e 64)
         | false -> false
     )
-
-// Several variables of one row may share what the row leaves out in more than one
-// way, and no way is best. So there the row has to admit it with what the arguments
-// before this one have said of the variables.
-let takes_rest : bytes -> u32 -> u32 -> bool :=
-  | e expected known -> (
-    let open := next_open e (names_of expected);
-    match true with
-      | _ when open = 0 -> word_fits e known expected
-      | _ when 0 < next_open e (later_names e open) ->
-        shares_rest e open (covers_solved e known expected)
-      | _ -> (
-        let _ := solve e (first_name e open) (left_out e known expected);
-        true
-      )
-  )
 
 let shares_rest : bytes -> u32 -> bool -> bool :=
   | e open covered -> match covered with
@@ -342,21 +337,19 @@ let payload_fits : bytes -> u32 -> u32 -> u32 -> bool :=
 let payloads_fit : bytes -> u32 -> u32 -> u32 -> bool :=
   | e given wanted at -> match given with
     | 0 -> true
-    | _ -> match payload_joins e given wanted at with
-      | true  -> payloads_fit e (more_payloads e given) wanted at
-      | false -> false
-
-let payload_joins : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e given wanted at -> (
-    let payload := payload_at e given;
-    let more    := more_payloads e wanted;
-    match true with
-      | _ when has_name e wanted (first_name e given) -> true
-      | _ when 0 < more -> joins_only e payload wanted 0 at
-      | _ when unify e (payload_at e wanted) payload -> true
-      | _ when elaborate_failed e -> false
-      | _                         -> payload_misses e payload wanted at
-  )
+    | _ -> (
+      let payload := payload_at e given;
+      let more    := more_payloads e wanted;
+      let fits    := match true with
+        | _ when has_name e wanted (first_name e given) -> true
+        | _ when 0 < more -> joins_only e payload wanted 0 at
+        | _ when unify e (payload_at e wanted) payload -> true
+        | _ when elaborate_failed e -> false
+        | _                         -> payload_misses e payload wanted at;
+      match fits with
+        | true  -> payloads_fit e (more_payloads e given) wanted at
+        | false -> false
+    )
 
 // Of several types, a payload that is still open takes the only one that it may
 // become, as the 7 of fail 7 the u8 of fail u8, fail bool.
@@ -444,17 +437,16 @@ let may_meet : bytes -> unsolved -> u32 -> u32 -> bool :=
       | 43 when opposite (type_second e left = type_second e right)         -> false
       | 44 when opposite (component_label e left = component_label e right) -> false
       | _ when opposite (holds_part kind) -> same_type e left right
-      | _ when branch e 0                 -> ascended e (parts_meet e which left right)
-      | _                                 -> true
+      | _ when branch e 0 -> (
+        let met := match may_meet e which (type_first e left) (type_first e right) with
+          | false -> false
+          | true  -> match holds_second kind with
+            | true  -> may_meet e which (type_second e left) (type_second e right)
+            | false -> true;
+        ascended e met
+      )
+      | _                 -> true
   )
-
-let parts_meet : bytes -> unsolved -> u32 -> u32 -> bool :=
-  | e which left right ->
-    match may_meet e which (type_first e left) (type_first e right) with
-      | false -> false
-      | true  -> match holds_second (type_kind e left) with
-        | true  -> may_meet e which (type_second e left) (type_second e right)
-        | false -> true
 
 let takes_any : bytes -> unsolved -> u32 -> bool :=
   | e which ty -> match type_kind e ty with
@@ -558,38 +550,33 @@ let used_effects : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> word
       | _ -> with_names word made
     | _ -> (
-      let name  := first_name e names;
-      let own   := used_name e name base at;
-      let other := match own = name with
+      let name := first_name e names;
+      let old  := name * 16;
+      let walk := load_word e 56;
+      let own  := match base with
+        | 0 -> solvable e name
+        // A local keeps all but the parameter this walk opened.
+        | _ when opens_one base -> match true with
+          | _ when opposite (is_row name) -> false
+          | _ when type_effects e old = 0 -> false
+          | _                             -> type_second e (type_effects e old) = walk
+        | _                     -> is_row name;
+      let next_name := match true with
+        | _ when 0 < type_of_name e name ->
+          retyped e name (instantiate e (type_of_name e name) base at) at
+        | _ when opposite own -> name
+        | _ when type_second e (type_effects e old) = walk -> type_effects e old / 16
+        | _ -> (
+          let fresh := new_type e type_effect_variable (type_first e old) walk 0 at;
+          let _     := store_word e (old + 12) fresh;
+          fresh / 16
+        );
+      let other := match next_name = name with
         | true  -> altered
         | false -> altered + 1;
       let rest := later_names e names;
-      used_effects e word rest base at (put_name e own made) other
+      used_effects e word rest base at (put_name e next_name made) other
     )
-
-let used_name : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e name base at -> (
-    let old  := name * 16;
-    let walk := load_word e 56;
-    let own  := match base with
-      | 0 -> solvable e name
-      // A local keeps all but the parameter this walk opened.
-      | _ when opens_one base -> match true with
-        | _ when opposite (is_row name) -> false
-        | _ when type_effects e old = 0 -> false
-        | _                             -> type_second e (type_effects e old) = walk
-      | _                     -> is_row name;
-    match true with
-      | _ when 0 < type_of_name e name ->
-        retyped e name (instantiate e (type_of_name e name) base at) at
-      | _ when opposite own -> name
-      | _ when type_second e (type_effects e old) = walk -> type_effects e old / 16
-      | _ -> (
-        let made := new_type e type_effect_variable (type_first e old) walk 0 at;
-        let _    := store_word e (old + 12) made;
-        made / 16
-      )
-  )
 
 // The type of what attempt catches from a computation with these effects: never when it
 // does not fail, the one payload when it is known, the sum of several, see

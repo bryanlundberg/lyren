@@ -20,9 +20,34 @@ let synth_infix : bytes -> bytes -> u32 -> u32 :=
       | dividing   -> synth_quotient b e node
       | ordering   -> truth_after (related_operands b e left ordered)
       | equality   -> unsupported e missing_expression at
-      | connective -> synth_logical b e left
-      | bitwise    -> synth_joined  b e node
-      | shifting   -> synth_shift   b e node
+      | connective -> (
+        // && and || take two truth values. The right operand may not run, so the
+        // two paths meet after it as those of a match do. For the same reason
+        // the effects of the right operand count whether or not it runs, and a
+        // guard cannot hide one behind &&.
+        let ok       := 0 < truth_operand b e left;
+        let right    := next_sibling b left;
+        let end      := binding_count e;
+        let flow     := load_word e elaborate_flow;
+        let snapshot := match ok with
+          | false -> 0
+          | true  -> open_snapshot b e (node_start b right);
+        match snapshot with
+          | 0 -> 0
+          | _ -> (
+            let truth := prim type_bool;
+            let floor := close_below e end;
+            let paths := end_path e snapshot end 0;
+            let fits  := check_against b e right truth use_consume;
+            let _     := store_word e elaborate_floor floor;
+            let _     := join_paths e snapshot end flow (end_path e snapshot end paths);
+            match fits with
+              | true  -> truth
+              | false -> reject_rule e rule_type (inner_start b right)
+          )
+      )
+      | bitwise    -> synth_joined b e node
+      | shifting   -> synth_shift  b e node
       | foreign    -> match node_detail b node with
         | 13 -> reject_rule e rule_operator (operator_start b node)
         | 14 -> reject_rule e rule_operator (operator_start b node)
@@ -124,38 +149,50 @@ let typed_operands : bytes -> bytes -> u32 -> u32 -> operand_use -> u32 :=
     let at    := inner_start b earlier;
     let given := lent_operand b e earlier (operand_mode use);
     let first := resolve e given;
+    // A text literal before the other operand of an order or an equality.
+    let beside := match use with
+      | ordered -> plain_text b earlier
+      | equated -> plain_text b earlier
+      | _       -> false;
     match true with
-      | _ when waits_open e first -> awaited_operands b e given later use
+      | _ when waits_open e first -> (
+        // The operand after one whose type nothing tells yet gives the type.
+        let lat  := inner_start b later;
+        let next := lent_operand b e later (operand_mode use);
+        let _    := suggest_number b e later next;
+        let _    := suggest_fraction e next use;
+        let _    := match is_open e (resolve e next) with
+          | true  -> (
+            let _ := unify e given next;
+            suggest_fraction e given use
+          )
+          | false -> 0;
+        let second := resolve e next;
+        let ty     := match is_open e second with
+          | true  -> open_operands e use second lat
+          | false -> operand_type e use second lat;
+        match true with
+          | _ when ty = 0           -> 0
+          | _ when unify e given ty -> given
+          | _                       -> reject_rule e rule_type lat
+      )
       | _ when is_open e first    -> met_operands b e first later use at
       | _ when first = default_word () ->
         met_operands b e first later use (inner_start b later)
-      | _ when literal_beside b earlier use -> beside_text b e given later use
+      | _ when beside -> (
+        // The operand after a text literal gives the type of both.
+        let base := loan_count e;
+        let next := synth b e later (operand_mode use) |> used_operand b e base later;
+        let ty   := resolve e next;
+        match true with
+          | _ when elaborate_failed e -> 0
+          | _ when is_text e ty       -> operand_type e use ty (inner_start b later)
+          | _ when unify e given ty   -> next
+          | _                         -> reject_rule e rule_type (inner_start b later)
+      )
       | _ -> match operand_type e use first at with
         | 0 -> 0
         | _ -> later_operand b e (unwrapped b later) given
-  )
-
-// The operand after one whose type nothing tells yet gives the type of both.
-let awaited_operands : bytes -> bytes -> u32 -> u32 -> operand_use -> u32 :=
-  | b e first later use -> (
-    let at    := inner_start b later;
-    let given := lent_operand b e later (operand_mode use);
-    let _     := suggest_number b e later given;
-    let _     := suggest_fraction e given use;
-    let _     := match is_open e (resolve e given) with
-      | true  -> (
-        let _ := unify e first given;
-        suggest_fraction e first use
-      )
-      | false -> 0;
-    let second := resolve e given;
-    let ty     := match is_open e second with
-      | true  -> open_operands e use second at
-      | false -> operand_type e use second at;
-    match true with
-      | _ when ty = 0           -> 0
-      | _ when unify e first ty -> first
-      | _                       -> reject_rule e rule_type at
   )
 
 // Of the types that an input which waits may have, / and ieee.equal take floating ones.
@@ -177,31 +214,6 @@ let plain_text : bytes -> u32 -> bool :=
     match node_kind b inner = tree_text with
       | true  -> first_child b inner = 0
       | false -> false
-  )
-
-// A text literal before the other operand of an order or an equality.
-let literal_beside : bytes -> u32 -> operand_use -> bool :=
-  | b earlier use -> match use with
-    | computed _ -> false
-    | counted    -> false
-    | divided _  -> false
-    | ordered    -> plain_text b earlier
-    | compared   -> false
-    | combined   -> false
-    | equated    -> plain_text b earlier
-
-// The operand after a text literal gives the type of both, as one after a numeral
-// does.
-let beside_text : bytes -> bytes -> u32 -> u32 -> operand_use -> u32 :=
-  | b e literal later use -> (
-    let base  := loan_count e;
-    let given := synth b e later (operand_mode use) |> used_operand b e base later;
-    let ty    := resolve e given;
-    match true with
-      | _ when elaborate_failed e -> 0
-      | _ when is_text e ty       -> operand_type e use ty (inner_start b later)
-      | _ when unify e literal ty -> given
-      | _                         -> reject_rule e rule_type (inner_start b later)
   )
 
 let operand_mode : operand_use -> u32 :=
@@ -339,23 +351,19 @@ let open_operand : bytes -> bytes -> u32 -> operand_use -> u32 :=
       | false -> operand_type e use given at |> divided_alone e use at;
     match ty with
       | 0 -> 0
-      | _ -> new_type e type_arrow ty (operator_result use ty) (partial_row e use ty) at
-  )
-
-// What a function that waits for the second operand requests. It takes any number.
-let partial_row : bytes -> operand_use -> u32 -> u32 :=
-  | e use ty -> (
-    let sums := match use with
-      | computed _ -> true
-      | _          -> false;
-    match true with
-      | _ when opposite sums   -> 0
-      | _ when is_open e ty    -> (
-        let _ := ask_width e ty fixed_width;
-        0
+      | _ -> (
+        // What a function that waits for the second operand requests.
+        let row := match use with
+          | computed _ -> match true with
+            | _ when is_open e ty    -> (
+              let _ := ask_width e ty fixed_width;
+              0
+            )
+            | _ when exact_type e ty -> unplaced_row e
+            | _                      -> 0
+          | _          -> 0;
+        new_type e type_arrow ty (operator_result use ty) row at
       )
-      | _ when exact_type e ty -> unplaced_row e
-      | _                      -> 0
   )
 
 let operator_result : operand_use -> u32 -> u32 :=
@@ -381,8 +389,17 @@ let truth_after : u32 -> u32 :=
 let operand_type : bytes -> operand_use -> u32 -> u32 -> u32 :=
   | e use ty at -> match true with
     | _ when elaborate_failed e -> 0
-    | _ when integer_type e ty  -> whole_operand e use ty at
-    | _ when is_lanes e ty      -> lanes_operand e use ty at
+    | _ when integer_type e ty  -> match use with
+      // By chapter 16 neither / nor % is for integers. nat and int take fewer
+      // operators, see exact.lyr.
+      | computed operator -> sized_operand e (computed_width operator) ty at
+      | counted           -> sized_operand e fixed_width ty at
+      | divided slash     -> reject_rule e rule_operator slash
+      | ordered           -> ty
+      | compared          -> reject_rule e rule_type at
+      | combined          -> sized_operand e fixed_width ty at
+      | equated           -> ty
+    | _ when is_lanes e ty -> lanes_operand e use ty at
     | _ -> match use with
       | computed _ -> real_operand e ty at
       | divided _  -> real_operand e ty at
@@ -395,37 +412,25 @@ let operand_type : bytes -> operand_use -> u32 -> u32 -> u32 :=
         | _                                 -> fraction_operand e ty at
       | compared   -> floating_operand e ty at
       | combined   -> unsupported e missing_expression at
-      | equated    -> match type_kind e ty with
-        | 1  -> ty
-        | 82 -> ty
-        | 83 -> ty
-        | _ when is_text e ty          -> ty
-        | 43 when compares_states e ty -> ty
-        | 10 -> reject_rule e rule_decision at
-        | 42 -> reject_rule e rule_decision at
-        | _  -> unsupported e missing_expression at
+      | equated    -> (
+        let is_state := match true with
+          | _ when opposite (type_kind e ty = 43) -> false
+          | _ when load_word e claim_open = 0     -> false
+          | _                                     -> 0 < state_count e ty;
+        match type_kind e ty with
+          | 1  -> ty
+          | 82 -> ty
+          | 83 -> ty
+          | _ when is_text e ty -> ty
+          | 43 when is_state    -> ty
+          | 10 -> reject_rule e rule_decision at
+          | 42 -> reject_rule e rule_decision at
+          | _  -> unsupported e missing_expression at
+      )
 
 // Nothing runs the condition of a refinement, so there two states can be equal without
 // a decision.
 let claim_open := 83588
-
-let compares_states : bytes -> u32 -> bool :=
-  | e ty -> match load_word e claim_open with
-    | 0 -> false
-    | _ -> 0 < state_count e ty
-
-// An integer type as that of an operand. By chapter 16 neither / nor % is for
-// integers: an operator error at it. Floating comparisons need a floating
-// operand instead. nat and int take fewer operators, see exact.lyr.
-let whole_operand : bytes -> operand_use -> u32 -> u32 -> u32 :=
-  | e use ty at -> match use with
-    | computed operator -> sized_operand e (computed_width operator) ty at
-    | counted           -> sized_operand e fixed_width ty at
-    | divided slash     -> reject_rule e rule_operator slash
-    | ordered           -> ty
-    | compared          -> reject_rule e rule_type at
-    | combined          -> sized_operand e fixed_width ty at
-    | equated           -> ty
 
 let real_operand : bytes -> u32 -> u32 -> u32 :=
   | e ty at -> match never_computed e ty with
@@ -507,34 +512,6 @@ let synth_bits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when fits            -> coded_scalar e target at
       | _                      -> reject_rule e rule_type (inner_start b argument)
   )
-
-// && and || take two truth values. The right operand may not run, and it
-// is checked from the places that the left one leaves, so the two paths, one
-// without it and one with it, meet after it as those of a match do. For the
-// same reason the effects of the right operand count whether or not it runs,
-// and a guard cannot hide one behind &&.
-let synth_logical : bytes -> bytes -> u32 -> u32 :=
-  | b e left -> match truth_operand b e left with
-    | 0 -> 0
-    | _ -> (
-      let right    := next_sibling b left;
-      let end      := binding_count e;
-      let flow     := load_word e elaborate_flow;
-      let snapshot := open_snapshot b e (node_start b right);
-      match snapshot with
-        | 0 -> 0
-        | _ -> (
-          let truth := prim type_bool;
-          let floor := close_below e end;
-          let paths := end_path e snapshot end 0;
-          let fits  := check_against b e right truth use_consume;
-          let _     := store_word e elaborate_floor floor;
-          let _     := join_paths e snapshot end flow (end_path e snapshot end paths);
-          match fits with
-            | true  -> truth
-            | false -> reject_rule e rule_type (inner_start b right)
-        )
-    )
 
 // The type bool of the operand that selects the Boolean reading of &&, ||
 // or !. On propositions the same operators form propositions, which this

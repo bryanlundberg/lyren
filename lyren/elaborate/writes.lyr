@@ -63,21 +63,17 @@ let hold_head : bytes -> bytes -> u32 -> u32 -> u32 :=
 let hold_toward : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head argument expected later -> (
     let around := open_given e;
-    let callee := match calls_writer b e head with
+    let code   := word_code b head;
+    let writer := match writes_text code with
+      | true  -> prelude_head b e head code
+      | false -> false;
+    let callee := match writer with
       | true  -> new_type e type_arrow (read_text e) (prim type_unit) effect_log 0
       | false -> lending_head b e head argument expected later;
     let _ := check_head b e head callee;
     let _ := store_word e region_held (load_word e region_given);
     let _ := close_given e around;
     callee
-  )
-
-let calls_writer : bytes -> bytes -> u32 -> bool :=
-  | b e head -> (
-    let code := word_code b head;
-    match writes_text code with
-      | true  -> prelude_head b e head code
-      | false -> false
   )
 
 // debug : a -> a / log takes a value and gives it back, so it may stand in a pipe. An
@@ -122,17 +118,18 @@ let run_arrow : bytes -> u32 -> u32 :=
 let call_requests : bytes -> u32 -> bool :=
   | e effect -> may_have e (load_word e region_ran) effect
 
-// What a call applies: a word of the prelude or a constructor, which run no code of
-// the unit, a function of the top level, which captured nothing, or any other
-// value.
-let callee_form := (
-  | applies_word
-  | applies_constructor
-  | applies_function
-  | applies_value
-)
+// What a call applies: a word of the prelude (0) or a constructor (1), which run no
+// code of the unit, a function of the top level (2), which captured nothing, or any
+// other value (3).
+let applies_word        := 0
 
-let called_form : bytes -> bytes -> u32 -> callee_form :=
+let applies_constructor := 1
+
+let applies_function    := 2
+
+let applies_value       := 3
+
+let called_form : bytes -> bytes -> u32 -> u32 :=
   | b e head -> (
     let place    := projected_place b e (unwrapped b head);
     let declared := find_declaration b e place;
@@ -201,28 +198,27 @@ let captures_older : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
     | _  -> true
 
 // Whether a node, a later sibling or a node below them names such a place, or a
-// function that may have captured one.
+// function that may have captured one. A mut local of a type counts as its type does,
+// so digits and texts do, too.
 let names_older : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
   | b e node end unplaced -> match true with
     | _ when node = 0 -> false
-    | _ when opposite (elaborate_step e (node_start b node))   -> true
-    | _ when keeps_older b e node end unplaced                 -> true
-    | _ when names_older b e (first_child b node) end unplaced -> true
-    | _ -> names_older b e (next_sibling b node) end unplaced
-
-// A mut local of a type counts as its type does, so digits and texts do, too.
-let keeps_older : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
-  | b e node end unplaced -> (
-    let ty := local_type b e node;
-    match true with
-      | _ when ty = 0       -> false
-      | _ when can_run e ty -> true
-      | _ when unplaced -> match contains e ty content_unplaced with
-        | true  -> true
-        | false -> lends_unplaced e ty
-      | _ when opposite (can_store e ty) -> false
-      | _ -> opposite (lasting b e node end = lasts_shorter)
-  )
+    | _ when opposite (elaborate_step e (node_start b node)) -> true
+    | _ -> (
+      let ty    := local_type b e node;
+      let keeps := match true with
+        | _ when ty = 0       -> false
+        | _ when can_run e ty -> true
+        | _ when unplaced -> match contains e ty content_unplaced with
+          | true  -> true
+          | false -> lends_unplaced e ty
+        | _ when opposite (can_store e ty) -> false
+        | _ -> opposite (lasting b e node end = lasts_shorter);
+      match true with
+        | _ when keeps -> true
+        | _ when names_older b e (first_child b node) end unplaced -> true
+        | _ -> names_older b e (next_sibling b node) end unplaced
+    )
 
 // Whether a place of this type, or one that a loan of it leads to, has room for a box
 // or a vec.
@@ -392,13 +388,26 @@ let check_stored : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let argument := first_argument b head;
     let word     := join_arenas now borrowed;
     let at       := stored_at e (node_start b head) word;
-    let captures := match called_form b e head with
-      | applies_value -> true
-      | _             -> false;
-    let captured := match true with
-      | _ when opposite captures -> 0
-      | _ when waits_plainly b e (unwrapped b head) callee -> 0
-      | _                                                  -> now;
+    let captures := called_form b e head = applies_value;
+    let captured := match captures with
+      | false -> 0
+      | true  -> (
+        // Whether a node is a function of the top level that waits for more
+        // inputs, as the handler in with (run 1) (e), and none that it has so far
+        // leads to a place of somebody else. The note at an argument is the type
+        // of its value, so only the input tells that put x in (put x) (box 7)
+        // lends the cell x.
+        let inner := unwrapped b head;
+        let first := first_child b inner;
+        let waits := match true with
+          | _ when opposite (node_kind b inner = tree_apply) -> false
+          | _ when opposite (top_level_head b e first)       -> false
+          | _ when opposite (applies_part b e first callee)  -> false
+          | _ -> all_plain b e (noted_type e first) (first_argument b first);
+        match waits with
+          | true  -> 0
+          | false -> now
+      );
     let _ := match true with
       | _ when current_region e = 0 -> 0
       | _ when opposite (call_requests e effect_alloc) -> 0
@@ -408,34 +417,17 @@ let check_stored : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _                                            -> 0;
     match true with
       | _ when opposite (call_requests e effect_state) -> 0
-      | _ when word = 0     -> match called_form b e head with
-        | applies_word        -> 0
-        | applies_constructor -> 0
-        | _                   -> forget_cells b e callee argument
+      | _ when word = 0     -> match called_form b e head < applies_function with
+        | true  -> 0
+        | false -> forget_cells b e callee argument
       | _ when 0 < captured -> unclear_region e reason_call_store at
       | _ when lends_cell b e callee argument (ending_now e word) false ->
         check_vec_fill b e head argument (ending_now e word) at
       | _ -> mark_cells b e callee argument word
   )
 
-// Whether a node is a function of the top level that waits for more inputs, as the
-// handler in with (run 1) (e), and none that it has so far leads to a place of somebody
-// else. The type is that of the node. The note at an argument is the type of its value,
-// so only the input tells that put x in (put x) (box 7) lends the cell x.
-let waits_plainly : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e node ty -> (
-    let head := first_child b node;
-    match true with
-      | _ when opposite (node_kind b node = tree_apply) -> false
-      | _ when opposite (top_level_head b e head)       -> false
-      | _ when opposite (applies_part b e head ty)      -> false
-      | _ -> all_plain b e (noted_type e head) (first_argument b head)
-  )
-
 let top_level_head : bytes -> bytes -> u32 -> bool :=
-  | b e head -> match called_form b e head with
-    | applies_function -> true
-    | _                -> false
+  | b e head -> called_form b e head = applies_function
 
 let all_plain : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e callee argument -> (
@@ -481,26 +473,6 @@ let applies_part : bytes -> bytes -> u32 -> u32 -> bool :=
       )
   )
 
-// A call takes over an arena that no name holds. No chapter says whether it ends
-// with that call when the result may keep it. A box that the callee requests from
-// the input that takes arena n escapes, and so does a vec, which the callee
-// makes without a request.
-let check_given : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e head ty word -> (
-    let kept := match true with
-      | _ when opposite (mask_has word arena_new) -> false
-      | _ when applies_part b e head ty           -> false
-      | _ when call_requests e effect_alloc       -> can_keep e ty
-      | _ when opposite (free_of e ty a_vec)      -> true
-      | _                                         -> can_hold e ty;
-    let region := held_region e ty;
-    let known  := mask_has (region_word e region) arena_new;
-    match true with
-      | _ when opposite kept -> 0
-      | _ when known         -> escape_at e region (node_start b head)
-      | _                    -> unclear_region e reason_local_arena (node_start b head)
-  )
-
 // The result of a call may keep what its arguments, its head and the scope around
 // brought, unless its type tells which input serves it. What a clause value
 // captured shows in its type already.
@@ -536,7 +508,23 @@ let call_result : bytes -> bytes -> u32 -> u32 -> u32 :=
     let made := match returned_product b e head argument ty with
       | 0       -> placed b e callee argument ty all at
       | product -> product;
-    let _ := check_given b e head made (join_arenas given held);
+    // A call takes over an arena that no name holds. No chapter says whether it
+    // ends with that call when the result may keep it. A box that the callee
+    // requests from the input that takes arena n escapes, and so does a vec,
+    // which the callee makes without a request.
+    let word := join_arenas given held;
+    let kept := match true with
+      | _ when opposite (mask_has word arena_new) -> false
+      | _ when applies_part b e head made         -> false
+      | _ when call_requests e effect_alloc       -> can_keep e made
+      | _ when opposite (free_of e made a_vec)    -> true
+      | _                                         -> can_hold e made;
+    let region := held_region e made;
+    let known  := mask_has (region_word e region) arena_new;
+    let _      := match true with
+      | _ when opposite kept -> 0
+      | _ when known         -> escape_at e region at
+      | _                    -> unclear_region e reason_local_arena at;
     made
   )
 
@@ -556,23 +544,24 @@ let takes_type : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     match true with
       | _ when argument = 0 -> false
       | _ when opposite (type_kind e f = type_arrow) -> false
-      | _ when same_unknown e (type_first e f) ty    -> true
-      | _ -> takes_type b e (type_second e f) (next_sibling b argument) ty
-  )
-
-// Whether an input and a result have one type whatever the call makes of the type
-// parameters: one unknown, or one unknown constructor of one argument.
-let same_unknown : bytes -> u32 -> u32 -> bool :=
-  | e input result -> (
-    let left  := application_of e input;
-    let right := application_of e result;
-    match true with
-      | _ when input = result -> true
-      | _ when left = 0       -> false
-      | _ when right = 0      -> false
-      | _ when type_second e left = type_second e right ->
-        type_first e left = type_first e right
-      | _                                               -> false
+      | _ -> (
+        // Whether an input and a result have one type whatever the call makes of
+        // the type parameters: one unknown, or one unknown constructor of one
+        // argument.
+        let input := type_first e f;
+        let left  := application_of e input;
+        let right := application_of e ty;
+        let same  := match true with
+          | _ when input = ty -> true
+          | _ when left = 0   -> false
+          | _ when right = 0  -> false
+          | _ when type_second e left = type_second e right ->
+            type_first e left = type_first e right
+          | _                                               -> false;
+        match same with
+          | true  -> true
+          | false -> takes_type b e (type_second e f) (next_sibling b argument) ty
+      )
   )
 
 // What an unknown applies while it waits for its constructor and after that, or
@@ -614,10 +603,9 @@ let place_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when making = word_spawn  -> check_spawned b e ty given at
       | _ when 0 < making -> placed b e 0 0 ty (gives_arena (loosened given)) at
       | _ when prelude_head b e head word_box -> slot_result b e ty at
-      | _ -> match called_form b e head with
-        | applies_word        -> build_result b e ty at
-        | applies_constructor -> build_result b e ty at
-        | _                   -> call_result b e head ty
+      | _ -> match called_form b e head < applies_function with
+        | true  -> build_result b e ty at
+        | false -> call_result b e head ty
   )
 
 // A constructor keeps what it is given, and a box or a payload lies where the scope

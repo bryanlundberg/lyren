@@ -202,7 +202,7 @@ left in the row of `main` is an error there.
 
 **Leaving.** A request that never comes back leaves the way of a failure, so
 [duties.lyr](duties.lyr) lets no value wait there that must be consumed. No `attempt`
-catches it, see `leave_attempts` in [effects.lyr](effects.lyr). The evaluator raises a
+catches it, see `gather_effect_word` in [effects.lyr](effects.lyr). The evaluator raises a
 value of its own kind, `value_left`, which names the handler that takes it.
 
 **Letters.** For `give`, the row `(ask, e)` of an input says that `e` holds no `ask`.

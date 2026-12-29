@@ -30,37 +30,32 @@ let check_levels : bytes -> bytes -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let name := declaration_name e index;
-      let _    := match states_level b name (declaration_kind e index) with
-        | true  -> check_level b e name (declaration_type e index)
-        | false -> 0;
+      // Whether a declaration writes type 0 for a type that it makes itself. A
+      // constructor has no signature, and the words of the prelude live in type 0.
+      let states := match declaration_kind e index with
+        | 1 -> writes_zero b name
+        | 6 -> writes_zero b name
+        | 9 -> writes_zero b name
+        | _ -> false;
+      let _ := match states with
+        | false -> 0
+        | true  -> (
+          let at := node_start b (first_child b (declaration_signature b name));
+          match universe_from e (declaration_type e index) (number_walk e) with
+            | lives_low     -> 0
+            | lives_above   -> reject_rule e rule_type at
+            | lives_unknown -> unsupported e missing_type_form at
+        );
       match elaborate_failed e with
         | true  -> 0
         | false -> check_levels b e (index + 1)
     )
-
-// Whether a declaration writes type 0 for a type that it makes itself. A constructor has
-// no signature, and the words of the prelude live in type 0.
-let states_level : bytes -> u32 -> u32 -> bool :=
-  | b name kind -> match kind with
-    | 1 -> writes_zero b name
-    | 6 -> writes_zero b name
-    | 9 -> writes_zero b name
-    | _ -> false
 
 let writes_zero : bytes -> u32 -> bool :=
   | b name -> match declaration_signature b name with
     | 0 -> false
     | _ when declares_primitive b name -> false
     | signature -> zero_universe b (unwrapped b (first_child b signature))
-
-let check_level : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e name ty -> (
-    let at := node_start b (first_child b (declaration_signature b name));
-    match universe_from e ty (number_walk e) with
-      | lives_low     -> 0
-      | lives_above   -> reject_rule e rule_type at
-      | lives_unknown -> unsupported e missing_type_form at
-  )
 
 // Types may lead back to each other, so each record counts once in a walk.
 let universe_from : bytes -> u32 -> u32 -> home_level :=
@@ -69,9 +64,25 @@ let universe_from : bytes -> u32 -> u32 -> home_level :=
     let kind   := type_kind   e t;
     let first  := type_first  e t;
     let second := type_second e t;
+    // Scalars, texts and vecs of the processor.
+    let low := match kind with
+      | _ when kind < type_nominal   -> true
+      | _ when kind < type_str       -> false
+      | _ when kind < type_layout_of -> true
+      | _ when kind < type_fin       -> kind = type_alloc
+      | _ when kind < type_parameter -> true
+      | 45 -> true
+      | 50 -> true
+      | 53 -> true
+      | 54 -> true
+      | 56 -> true
+      | _  -> false;
     match kind with
-      | _ when low_leaf kind -> lives_low
-      | _ when is_letter e t -> letter_level e t walk
+      | _ when low -> lives_low
+      | _ when is_letter e t -> match true with
+        | _ when asks_letters < walk -> brought_low e t
+        | _ when kind = 42           -> lives_low
+        | _                          -> lives_unknown
       | _ when seen e t (walk % asks_letters) -> lives_low
       | _ when opposite (elaborate_step e 0)  -> lives_unknown
       | 6  -> last_universe e second walk
@@ -98,21 +109,6 @@ let universe_from : bytes -> u32 -> u32 -> home_level :=
         higher (row_universe e t walk) (last_universe e first walk)
       | _                        -> lives_unknown
   )
-
-// Scalars, texts and vecs of the processor.
-let low_leaf : u32 -> bool :=
-  | kind -> match kind with
-    | _ when kind < type_nominal   -> true
-    | _ when kind < type_str       -> false
-    | _ when kind < type_layout_of -> true
-    | _ when kind < type_fin       -> kind = type_alloc
-    | _ when kind < type_parameter -> true
-    | 45 -> true
-    | 50 -> true
-    | 53 -> true
-    | 54 -> true
-    | 56 -> true
-    | _  -> false
 
 let higher : home_level -> home_level -> home_level :=
   | left right -> match left with
@@ -229,38 +225,30 @@ let keeps_low : bytes -> u32 -> u32 -> home_level :=
     | false -> lives_low
     | true  -> universe_from e ty (number_walk e + asks_letters)
 
-// A signature that states a level writes type 0 for its parameters itself.
-let letter_level : bytes -> u32 -> u32 -> home_level :=
-  | e t walk -> match type_kind e t with
-    | _ when asks_letters < walk -> brought_low e t
-    | 42 -> lives_low
-    | _  -> lives_unknown
-
 // Ask a parameter or an unknown to live in level zero from now on. Nobody would see the
 // mark of a parameter that no declaration keeps.
 let brought_low : bytes -> u32 -> home_level :=
-  | e t -> match true with
-    | _ when owes_low e t -> lives_low
-    | _ when type_kind e t = type_meta -> (
-      let _ := add_note e t note_low;
-      lives_low
-    )
-    | _ when is_no_type e t -> lives_low
-    | _ when mask_has (get (e, t + 1)) mark_named -> lives_above
-    | _ when opened_for_all e t            -> lives_unknown
-    | _ when has_note e t note_hidden      -> lives_unknown
-    | _ when opposite (elaborate_step e 0) -> lives_unknown
-    | _ -> (
-      let _ := put (e, t + 1, get (e, t + 1) + mark_low);
-      match follow_links e (load_word e copy_links) t with
-        | true  -> lives_low
-        | false -> lives_unknown
-    )
-
-// Whether a parameter is a level, an index or a usage, which are no types.
-let is_no_type : bytes -> u32 -> bool :=
-  | e parameter -> match parameter_sort e parameter with
-    | 2 -> true
-    | 4 -> true
-    | 5 -> true
-    | _ -> false
+  | e t -> (
+    let no_type := match parameter_sort e t with
+      | 2 -> true
+      | 4 -> true
+      | 5 -> true
+      | _ -> false;
+    match true with
+      | _ when owes_low e t -> lives_low
+      | _ when type_kind e t = type_meta -> (
+        let _ := add_note e t note_low;
+        lives_low
+      )
+      | _ when no_type -> lives_low
+      | _ when mask_has (get (e, t + 1)) mark_named -> lives_above
+      | _ when opened_for_all e t            -> lives_unknown
+      | _ when has_note e t note_hidden      -> lives_unknown
+      | _ when opposite (elaborate_step e 0) -> lives_unknown
+      | _ -> (
+        let _ := put (e, t + 1, get (e, t + 1) + mark_low);
+        match follow_links e (load_word e copy_links) t with
+          | true  -> lives_low
+          | false -> lives_unknown
+      )
+  )

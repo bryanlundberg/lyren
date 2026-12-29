@@ -212,7 +212,7 @@ In `let via := | f x -> twice f x` the type of `f` can come from this use of
 `twice`. When its effect row is still open, [call_name](rows.lyr) keeps the
 same letter for the effects of the call. Each use of `via` then opens that
 letter once, so a pure call and a logging call can occur in either order.
-If a local holds the partial application `twice f`, [inferred_row](effects.lyr)
+If a local holds the partial application `twice f`, [bound_here](effects.lyr)
 keeps the row of the input rigid while the local is in use. See
 [INF.NAME.265–286](../.x/tests/inference/names/forwarded.lyr), the
 [local cases](../.x/tests/inference/names/callbacks.lyr), the

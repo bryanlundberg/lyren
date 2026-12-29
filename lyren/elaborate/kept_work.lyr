@@ -49,35 +49,27 @@ let mark_cleanup_head : bytes -> bytes -> u32 -> u32 -> u32 :=
 let required_fields : u32 -> u32 :=
   | index -> parted_marks + elaborate_binding_limit * 2 + index * 4
 
-let protect_fields : bytes -> bytes -> u32 -> u32 :=
-  | b e work -> (
-    let scope := next_sibling b (first_child b work);
-    let group := next_sibling b (first_child b scope);
-    let call  := first_child b (first_child b group);
-    match true with
-      | _ when opposite (node_kind b call = tree_apply)    -> 0
-      | _ when opposite (node_fact b call = cleanup_field) -> 0
-      | _ -> (
-        let path := next_sibling b (first_child b call);
-        let slot := find_local b e (first_child b path);
-        match slot with
-          | 0 -> unsupported e missing_destructor (node_start b path)
-          | _ -> (
-            let row := required_fields (slot - 1);
-            let _   := store_word e row path;
-            row
-          )
-      )
-  )
-
 // A fixed descriptor needs no synthetic result. The rest can leave by
 // any effect of the caller, including a failure hidden in a row variable.
 let run_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e binding expected -> (
     let group := deferred_group b binding;
     let call  := unwrapped b (first_child b (first_child b group));
-    match fixed_release b e (closing_head b call) with
-      | false -> check_kept_result b e binding expected
+    let head  := closing_head b call;
+    let fixed := match true with
+      | _ when head = 0                -> false
+      | _ when 0 < find_local b e head -> false
+      | _ -> match find_declaration b e head with
+        | 0 -> false
+        | found when closes_descriptor b (request_head b e (found - 1)) ->
+          match find_local b e (next_sibling b head) with
+            | 0 -> false
+            | slot when is_mutable e slot -> false
+            | slot when stays_usable e (slot - 1) ->
+              resolve e (binding_type e (slot - 1)) = prim type_u32
+            | _                                   -> false
+        | _                                                             -> false;
+    match fixed with
       | true  -> (
         let handler := first_child b (protected_rest b binding);
         let _       := check_work b e group;
@@ -87,79 +79,88 @@ let run_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
             scope_body b e (one_body (next_sibling b handler)) use_consume expected
           | _ -> unsupported e missing_expression (node_start b handler)
       )
-  )
-
-let fixed_release : bytes -> bytes -> u32 -> bool :=
-  | b e head -> match true with
-    | _ when head = 0                -> false
-    | _ when 0 < find_local b e head -> false
-    | _ -> match find_declaration b e head with
-      | 0 -> false
-      | found when closes_descriptor b (request_head b e (found - 1)) ->
-        match find_local b e (next_sibling b head) with
-          | 0 -> false
-          | slot when is_mutable e slot -> false
-          | slot when stays_usable e (slot - 1) ->
-            resolve e (binding_type e (slot - 1)) = prim type_u32
-          | _                                   -> false
-      | _                                                             -> false
-
-// The elements of the sequence. Return the type of the last one.
-let check_kept_result : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e binding expected -> (
-    let work   := next_sibling b binding;
-    let outer  := load_word e cancel_pending;
-    let prior  := load_word e cancel_reading;
-    let frame  := open_cancel e (node_start b binding);
-    let _      := store_word e cancel_pending frame;
-    let field  := protect_fields b e work;
-    let rest   := bind_kept b e binding expected;
-    let _      := store_word e cancel_pending outer;
-    let paused := row_has rest effect_async;
-    let _      := match paused with
-      | true  -> store_word e cancel_reading frame
-      | false -> 0;
-    let after := match elaborate_failed e with
-      | true  -> 0
-      | false -> bind_kept b e work (prim type_unit);
-    let _ := match field with
-      | 0 -> 0
-      | _ -> store_word e field 0;
-    let _ := store_word e cancel_reading prior;
-    let _ := match true with
-      | _ when elaborate_failed e -> 0
-      | _ when outer = 0          -> 0
-      | _ when paused             -> remember_pause e outer frame (scope_floor e)
-      | _                         -> 0;
-    match true with
-      | _ when elaborate_failed e -> 0
-      | _ when unsafe_on_cancel b e work rest after ->
-        unsupported e missing_effect_set (node_start b work)
-      | _ -> synth_sequence b e (next_sibling b work) 0 expected
-  )
-
-// The attempt around the rest saves one state byte per name in scope.
-// Each such byte has a half word of fields missing at any suspension.
-// The work uses the row until its own attempt ends. Neither attempt can
-// contain another such pair at the same offset unless this row is empty.
-// A frame packs the address for index zero and the end of its bindings.
-let cancel_stride := 1024
-
-let open_cancel : bytes -> u32 -> u32 :=
-  | e at -> (
-    let from := scope_floor e;
-    let end  := binding_count e;
-    let used := load_word e 44;
-    let row  := marked_arena_size + used * 2 - from * 2;
-    match true with
-      | _ when from = end -> 0
-      | _ when elaborate_snapshot_limit < used + end - from ->
-        exhausted e limit_snapshots at
-      | _ -> (
-        let _ := clear_bytes e (row + from * 2) (row + end * 2);
-        row * cancel_stride + end
+      | false -> (
+        // The elements of the sequence. Return the type of the last one.
+        let work  := next_sibling b binding;
+        let outer := load_word e cancel_pending;
+        let prior := load_word e cancel_reading;
+        // The attempt around the rest saves one state byte per name in scope.
+        // Each such byte has a half word of fields missing at any suspension.
+        // The work uses the row until its own attempt ends. A frame packs the
+        // address for index zero and the end of its bindings.
+        let from  := scope_floor e;
+        let end   := binding_count e;
+        let used  := load_word e 44;
+        let base  := marked_arena_size + used * 2 - from * 2;
+        let frame := match true with
+          | _ when from = end -> 0
+          | _ when elaborate_snapshot_limit < used + end - from ->
+            exhausted e limit_snapshots (node_start b binding)
+          | _ -> (
+            let _ := clear_bytes e (base + from * 2) (base + end * 2);
+            base * cancel_stride + end
+          );
+        let _     := store_word e cancel_pending frame;
+        let scope := next_sibling b (first_child b work);
+        let wgrp  := next_sibling b (first_child b scope);
+        let wcall := first_child b (first_child b wgrp);
+        let field := match true with
+          | _ when opposite (node_kind b wcall = tree_apply)    -> 0
+          | _ when opposite (node_fact b wcall = cleanup_field) -> 0
+          | _ -> (
+            let path := next_sibling b (first_child b wcall);
+            let slot := find_local b e (first_child b path);
+            match slot with
+              | 0 -> unsupported e missing_destructor (node_start b path)
+              | _ -> (
+                let row := required_fields (slot - 1);
+                let _   := store_word e row path;
+                row
+              )
+          );
+        let rest   := bind_kept b e binding expected;
+        let _      := store_word e cancel_pending outer;
+        let paused := row_has rest effect_async;
+        let _      := match paused with
+          | true  -> store_word e cancel_reading frame
+          | false -> 0;
+        let after := match elaborate_failed e with
+          | true  -> 0
+          | false -> bind_kept b e work (prim type_unit);
+        let _ := match field with
+          | 0 -> 0
+          | _ -> store_word e field 0;
+        let _ := store_word e cancel_reading prior;
+        let _ := match true with
+          | _ when elaborate_failed e -> 0
+          | _ when outer = 0          -> 0
+          | _ when paused             -> remember_pause e outer frame (scope_floor e)
+          | _                         -> 0;
+        // A cancelled frame has no continuation and may already be propagating
+        // a sibling's failure. Its cleanup may log, but cannot ask a handler
+        // for anything else. The implicit attempt hides its fail effect, so
+        // check the error type of that attempt as well.
+        let unsafe_cancel := match paused with
+          | false -> false
+          | true  -> (
+            let sty := noted_type e scope;
+            match true with
+              | _ when sty = 0 -> true
+              | _ when opposite (
+                type_kind e (resolve e (type_second e sty)) = type_never
+              ) -> true
+              | _ when after = 0 -> false
+              | _                -> opposite (after = effect_log)
+          );
+        match true with
+          | _ when elaborate_failed e -> 0
+          | _ when unsafe_cancel ->
+            unsupported e missing_effect_set (node_start b work)
+          | _                    -> synth_sequence b e (next_sibling b work) 0 expected
       )
   )
+
+let cancel_stride := 1024
 
 // A suspension reaches the innermost cleanup. On its way to the next one
 // it has also seen the moves and writes of that cleanup, in reverse order
@@ -228,25 +229,6 @@ let refill_cancel : bytes -> u32 -> elements -> bool -> u32 :=
     | slot when whole                -> store_half e slot 0
     | slot -> store_half e slot (rows_outside e index part (load_half e slot) 0 1)
 
-// A cancelled frame has no continuation and may already be propagating
-// a sibling's failure. Its cleanup may log, but cannot ask a handler
-// for anything else. The implicit attempt hides its fail effect, so
-// check the error type of that attempt as well.
-let unsafe_on_cancel : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e work rest after -> match row_has rest effect_async with
-      | false -> false
-      | true  -> (
-        let scope := next_sibling b (first_child b work);
-        let ty    := noted_type e scope;
-        match true with
-          | _ when ty = 0 -> true
-          | _ when type_kind e (resolve e (type_second e ty)) = type_never ->
-            match after with
-              | 0 -> false
-              | _ -> opposite (after = effect_log)
-          | _                                                              -> true
-      )
-
 // Measure each binding separately. A suspension before this pair
 // does not make an otherwise synchronous defer cancellable.
 let bind_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -311,13 +293,6 @@ let attempt_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                                       -> ty
   )
 
-// Whether a computation that handles its failures may still end without a result: an
-// operation that never comes back leaves it, and one that suspends may be cancelled.
-let may_abandon : bytes -> u32 -> bool :=
-  | e word -> match may_have e word effect_async with
-    | true  -> true
-    | false -> holds_lost e (names_of word)
-
 let transfer_steps : bytes -> u32 -> bool :=
   | b steps -> match node_fact b steps = cleanup_prefix with
     | true  -> true
@@ -334,12 +309,18 @@ let check_handoff : bytes -> bytes -> u32 -> u32 -> u32 :=
     let word   := body_effects e - marker;
     let _      := restore_effects e saved;
     let at     := node_start b steps;
+    // Whether a computation that handles its failures may still end without a
+    // result: an operation that never comes back leaves it, and one that
+    // suspends may be cancelled.
+    let abandons := match may_have e word effect_async with
+      | true  -> true
+      | false -> holds_lost e (names_of word);
     let skips_registration := match node_fact b steps = before_registration with
       | true  -> may_have e word effect_fail
       | false -> false;
     match true with
       | _ when elaborate_failed e -> 0
-      | _ when may_abandon e word -> unsupported e missing_destructor at
+      | _ when abandons           -> unsupported e missing_destructor at
       | _ when skips_registration -> unsupported e missing_destructor at
       | _ -> (
         let _ := add_effect_word e word;
@@ -408,22 +389,23 @@ let check_work : bytes -> bytes -> u32 -> u32 :=
     let _    := close_given e around;
     let _    := drop_value e dropped base at;
     let row  := load_word e allowed_row;
-    match true with
-      | _ when elaborate_failed e    -> 0
-      | _ when misses_row e word row -> (
-        let _ := note_reason e reason_row 0 0;
-        reject_rule e rule_effect at
-      )
-      | _ -> (
-        let _ := add_effect_word e word;
-        mark_type e group (prim type_unit)
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        // Whether the row that the signature writes leaves out an effect of e.
+        let misses := match tells_all e row with
+          | false -> false
+          | true  -> match next_open e (names_of word) with
+            | 0 -> opposite (word_fits e word row)
+            | _ -> false;
+        match misses with
+          | true  -> (
+            let _ := note_reason e reason_row 0 0;
+            reject_rule e rule_effect at
+          )
+          | false -> (
+            let _ := add_effect_word e word;
+            mark_type e group (prim type_unit)
+          )
       )
   )
-
-// Whether the row that the signature writes leaves out an effect of e.
-let misses_row : bytes -> u32 -> u32 -> bool :=
-  | e word row -> match tells_all e row with
-    | false -> false
-    | true  -> match next_open e (names_of word) with
-      | 0 -> opposite (word_fits e word row)
-      | _ -> false

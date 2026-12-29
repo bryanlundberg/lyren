@@ -65,20 +65,17 @@ let gather_effect_word : bytes -> u32 -> u32 :=
       | true  -> leave_early e
       | false -> 0;
     let _ := match holds_lost e (names_of word) with
-      | true  -> leave_attempts e
-      | false -> 0;
+      | false -> 0
+      | true  -> (
+        // An attempt handles no request, so an operation that never comes back
+        // leaves those around it too.
+        let floor := attempt_floor e;
+        let _     := store_word e 92 0;
+        let _     := leave_duties e;
+        let _     := leave_early  e;
+        store_word e 92 floor
+      );
     store_word e 28 (merge_words e (body_effects e) word)
-  )
-
-// An attempt handles no request, so an operation that never comes back leaves those
-// around it too.
-let leave_attempts : bytes -> u32 :=
-  | e -> (
-    let floor := attempt_floor e;
-    let _     := store_word e 92 0;
-    let _     := leave_duties e;
-    let _     := leave_early  e;
-    store_word e 92 floor
   )
 
 let body_effects : bytes -> u32 :=
@@ -96,24 +93,24 @@ let region_bound : bytes -> u32 -> bool :=
 let bound_here : bytes -> u32 -> u32 -> bool :=
   | e variable i -> match i = binding_count e with
     | true  -> introduced e variable (load_word e 120)
-    | false -> match type_kind e (binding_type e i) with
-      | 13 when type_first e (binding_type e i) = variable -> true
-      | _ when inferred_row e variable i -> true
-      | _                                -> bound_here e variable (i + 1)
-
-// A clause input can become a callback after check_with_inputs, when a
-// use first tells its type. The letter then belongs to the input, too.
-// In let g := twice f, renewing g must preserve the letter of f.
-let inferred_row : bytes -> u32 -> u32 -> bool :=
-  | e variable i -> match true with
-    | _ when load_word e untold_at = 0  -> false
-    | _ when input_word e i = 0         -> false
-    | _ when opposite (is_row variable) -> false
-    | _ -> (
-      let t := resolve e (binding_type e i);
-      match is_arrow e t with
-        | true  -> has_name e (names_of (type_effects e t)) variable
-        | false -> false
+    | false -> (
+      let bty := binding_type e i;
+      match type_kind e bty with
+        | 13 when type_first e bty = variable -> true
+        | _ -> (
+          // A clause input can become a callback after check_with_inputs, when a
+          // use first tells its type. The letter then belongs to the input, too.
+          // In let g := twice f, renewing g must preserve the letter of f.
+          let inferred := match true with
+            | _ when load_word e untold_at = 0  -> false
+            | _ when input_word e i = 0         -> false
+            | _ when opposite (is_row variable) -> false
+            | _ when opposite (is_arrow e (resolve e bty)) -> false
+            | _ -> has_name e (names_of (type_effects e (resolve e bty))) variable;
+          match inferred with
+            | true  -> true
+            | false -> bound_here e variable (i + 1)
+        )
     )
 
 // Whether a parameter from this one on, kind 47, is the variable.
@@ -229,54 +226,50 @@ let settle_effects : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := ascend_by e 2 (settle_effects e (type_first e t) within at);
         let _ := match next_open e (names_of (latent_effects e t)) with
           | 0 -> 0
-          | _ -> settle_word e t inputs at;
+          | _ -> (
+            // A variable that an input names stays open, since a later argument
+            // may add to what was found, unless an allowance admits no more than
+            // that. Effects between what was found and a wider allowance have no
+            // one best choice, so they are unsupported.
+            let word := type_effects e t;
+            let open := match inputs with
+              | 0 -> 0
+              | _ -> next_open e (names_of word);
+            match settle_letters e open with
+              | true  -> store_word e (t + 12) (call_effects e word)
+              | false -> unsupported e missing_effect_set at
+          );
         match holds_second kind with
           | true  -> settle_effects e (type_second e t) inputs at
           | false -> 0
       )
   )
 
-// A variable that an input names stays open, since a later argument may add
-// to what was found, unless an allowance admits no more than that. Effects
-// between what was found and a wider allowance have no one best choice, so
-// they are unsupported.
-let settle_word : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e t inputs at -> (
-    let word := type_effects e t;
-    let open := match inputs with
-      | 0 -> 0
-      | _ -> next_open e (names_of word);
-    match settle_letters e open with
-      | true  -> store_word e (t + 12) (call_effects e word)
-      | false -> unsupported e missing_effect_set at
-  )
-
-let settle_letters : bytes -> u32 -> bool :=
-  | e open -> match open with
-    | 0 -> true
-    | _ when settle_letter e (first_name e open) ->
-      settle_letters e (next_open e (later_names e open))
-    | _                                          -> false
-
 // A row of the stack holds what was found for its variable. A row whose
 // variable has allowance added holds effects that must admit all of that.
 let allowance := 4194304
 
-let settle_letter : bytes -> u32 -> bool :=
-  | e letter -> (
-    let own    := letter_effects letter;
-    let base   := load_word e 64;
-    let bound  := find_solution e (allowance + letter) base;
-    let closed := match bound with
-      | 0 -> false
-      | _ -> same_word e (call_effects e own) (load_word e (bound + 4));
-    match closed with
-      | true  -> true
-      | false -> (
-        let _ := solve e letter own;
-        admits e base
-      )
-  )
+let settle_letters : bytes -> u32 -> bool :=
+  | e open -> match open with
+    | 0 -> true
+    | _ -> (
+      let letter := first_name e open;
+      let own    := letter_effects letter;
+      let base   := load_word e 64;
+      let bound  := find_solution e (allowance + letter) base;
+      let closed := match bound with
+        | 0 -> false
+        | _ -> same_word e (call_effects e own) (load_word e (bound + 4));
+      let ok := match closed with
+        | true  -> true
+        | false -> (
+          let _ := solve e letter own;
+          admits e base
+        );
+      match ok with
+        | true  -> settle_letters e (next_open e (later_names e open))
+        | false -> false
+    )
 
 let solve : bytes -> u32 -> u32 -> u32 :=
   | e variable word -> (
@@ -545,22 +538,10 @@ let unsafe_within : bytes -> bytes -> protected -> u32 -> u32 -> u32 -> u32 :=
 let scope_within :
   bytes -> bytes -> protected -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e body how expected at effect keep_at -> (
-    let marker := arena_mark e;
-    let saved  := body_effects e;
-    let _      := restore_effects e marker;
-    let ty     := scope_body b e body how expected;
-    handled_scope b e body marker saved ty at effect keep_at
-  )
-
-// The mark of the computation being checked, or zero, see arena_body.
-let arena_mark : bytes -> u32 :=
-  | e -> body_effects e / arena_body % 2 * arena_body
-
-// The type that a scope gives, whose body has the type ty and left its effects
-// in the word of the computation after marker, once those of saved are back.
-let handled_scope :
-  bytes -> bytes -> protected -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e body marker saved ty at effect keep_at -> (
+    let marker  := arena_mark e;
+    let saved   := body_effects e;
+    let _       := restore_effects e marker;
+    let ty      := scope_body b e body how expected;
     let latent  := body_effects e - marker;
     let _       := restore_effects e saved;
     let handled := handled_effects e latent effect at;
@@ -580,6 +561,10 @@ let handled_scope :
           )
       )
   )
+
+// The mark of the computation being checked, or zero, see arena_body.
+let arena_mark : bytes -> u32 :=
+  | e -> body_effects e / arena_body % 2 * arena_body
 
 // The body checks against the type expected of its value, or gives its own
 // for zero. The rest of a sequence is a sequence of its own, whose names end with it.

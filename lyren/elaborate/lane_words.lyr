@@ -66,8 +66,64 @@ let lane_span := 128
 let lanes_call_of : bytes -> u32 -> lanes_call :=
   | b head -> match node_kind b head with
     | 1 when word_code b head = word_select_lanes -> selects_lanes
-    | 26 when word_code b (first_child b head) = word_simd ->
-      lanes_member b (next_sibling b (first_child b head))
+    | 26 when word_code b (first_child b head) = word_simd -> (
+      let member := next_sibling b (first_child b head);
+      let word   := spelled_word b member 0;
+      let second := spelled_word b member 4;
+      let low2   := word % 65536;
+      let low3   := word % 16777216;
+      match node_end b member - node_start b member with
+        // eq, lt, le and or.
+        | 2 when low2 = packed 101 113 0 0     -> compares_lanes lanes_equal
+        | 2 when low2 = packed 108 116 0 0     -> compares_lanes lanes_below
+        | 2 when low2 = packed 108 101 0 0     -> compares_lanes lanes_most
+        | 2 when low2 = packed 111 114 0 0     -> joins_masks masks_either
+        // and, any, all, min and max.
+        | 3 when low3 = packed 97  110 100 0   -> joins_masks masks_both
+        | 3 when low3 = packed 97  110 121 0   -> asks_lanes lanes_any
+        | 3 when low3 = packed 97  108 108 0   -> asks_lanes lanes_all
+        | 3 when low3 = packed 109 105 110 0   -> bounds_lanes lanes_min
+        | 3 when low3 = packed 109 97  120 0   -> bounds_lanes lanes_max
+        // lt_u, load, lane, sqrt and bits.
+        | 4 when word = packed 108 116 95  117 -> compares_lanes lanes_below_u
+        | 4 when word = packed 108 111 97  100 -> loads_lanes
+        | 4 when word = packed 108 97  110 101 -> reads_lane
+        | 4 when word = packed 115 113 114 116 -> roots_lanes
+        | 4 when word = packed 98  105 116 115 -> shows_bits
+        // splat and store.
+        | 5 when second % 256 = 116 -> match word = packed 115 112 108 97 with
+          | true  -> fills_lanes
+          | false -> other_call
+        | 5 when second % 256 = 101 -> match word = packed 115 116 111 114 with
+          | true  -> stores_lanes
+          | false -> other_call
+        | 7 when word = packed 115 104 117 102 ->
+          match second % 16777216 = packed 102 108 101 0 with
+            | true  -> shuffles_lanes
+            | false -> other_call
+        // The letters _bits behind from.
+        | 9 when word = packed 102 114 111 109 -> match true with
+          | _ when opposite (second = packed 95 98 105 116) -> other_call
+          | _ when spelled_word b member 8 % 256 = 115      -> reads_bits
+          | _                                               -> other_call
+        // The letters t_true behind coun.
+        | 10 when word = packed 99 111 117 110 -> match true with
+          | _ when opposite (second = packed 116 95 116 114)            -> other_call
+          | _ when spelled_word b member 8 % 65536 = packed 117 101 0 0 -> counts_lanes
+          | _                                                           -> other_call
+        // The letters _unaligned behind load.
+        | 14 when word = packed 108 111 97 100 -> (
+          let ok := match true with
+            | _ when opposite (second = packed 95 117 110 97) -> false
+            | _ when opposite (spelled_word b member 8 = packed 108 105 103 110) ->
+              false
+            | _ -> spelled_word b member 12 % 65536 = packed 101 100 0 0;
+          match ok with
+            | true  -> loads_lanes
+            | false -> other_call
+        )
+        | _                                    -> other_call
+    )
     | _                                                    -> other_call
 
 // How many arguments such a call takes, or zero for any other call.
@@ -88,85 +144,6 @@ let lanes_arity : lanes_call -> u32 :=
     | reads_bits       -> 1
     | selects_lanes    -> 3
     | other_call       -> 0
-
-let lanes_member : bytes -> u32 -> lanes_call :=
-  | b member -> (
-    let word   := spelled_word b member 0;
-    let second := spelled_word b member 4;
-    match node_end b member - node_start b member with
-      | 2 -> two_letters (word % 65536)
-      | 3 -> three_letters (word % 16777216)
-      | 4 -> four_letters word
-      | 5 -> five_letters word (second % 256)
-      | 7 when word = packed 115 104 117 102 ->
-        match second % 16777216 = packed 102 108 101 0 with
-          | true  -> shuffles_lanes
-          | false -> other_call
-      | 9 when word = packed 102 114 111 109 -> match spells_bits b member with
-        | true  -> reads_bits
-        | false -> other_call
-      | 10 when word = packed 99 111 117 110 -> match spells_count b member with
-        | true  -> counts_lanes
-        | false -> other_call
-      | 14 when word = packed 108 111 97 100 -> match spells_unaligned b member with
-        | true  -> loads_lanes
-        | false -> other_call
-      | _                                    -> other_call
-  )
-
-// eq, lt, le and or.
-let two_letters : u32 -> lanes_call :=
-  | word -> match true with
-    | _ when word = packed 101 113 0 0 -> compares_lanes lanes_equal
-    | _ when word = packed 108 116 0 0 -> compares_lanes lanes_below
-    | _ when word = packed 108 101 0 0 -> compares_lanes lanes_most
-    | _ when word = packed 111 114 0 0 -> joins_masks masks_either
-    | _                                -> other_call
-
-// and, any, all, min and max.
-let three_letters : u32 -> lanes_call :=
-  | word -> match true with
-    | _ when word = packed 97 110 100 0  -> joins_masks masks_both
-    | _ when word = packed 97 110 121 0  -> asks_lanes lanes_any
-    | _ when word = packed 97 108 108 0  -> asks_lanes lanes_all
-    | _ when word = packed 109 105 110 0 -> bounds_lanes lanes_min
-    | _ when word = packed 109 97 120 0  -> bounds_lanes lanes_max
-    | _                                  -> other_call
-
-// lt_u, load, lane, sqrt and bits.
-let four_letters : u32 -> lanes_call :=
-  | word -> match true with
-    | _ when word = packed 108 116 95 117  -> compares_lanes lanes_below_u
-    | _ when word = packed 108 111 97 100  -> loads_lanes
-    | _ when word = packed 108 97 110 101  -> reads_lane
-    | _ when word = packed 115 113 114 116 -> roots_lanes
-    | _ when word = packed 98 105 116 115  -> shows_bits
-    | _                                    -> other_call
-
-// splat and store.
-let five_letters : u32 -> u32 -> lanes_call :=
-  | word last -> match last with
-    | 116 when word = packed 115 112 108 97  -> fills_lanes
-    | 101 when word = packed 115 116 111 114 -> stores_lanes
-    | _                                      -> other_call
-
-// The letters _bits behind from.
-let spells_bits : bytes -> u32 -> bool :=
-  | b member -> match spelled_word b member 4 = packed 95 98 105 116 with
-      | true  -> spelled_word b member 8 % 256 = 115
-      | false -> false
-
-// The letters t_true behind coun, and those of _unaligned behind load.
-let spells_count : bytes -> u32 -> bool :=
-  | b member -> match spelled_word b member 4 = packed 116 95 116 114 with
-      | true  -> spelled_word b member 8 % 65536 = packed 117 101 0 0
-      | false -> false
-
-let spells_unaligned : bytes -> u32 -> bool :=
-  | b member -> match true with
-    | _ when opposite (spelled_word b member 4 = packed 95 117 110 97)   -> false
-    | _ when opposite (spelled_word b member 8 = packed 108 105 103 110) -> false
-    | _ -> spelled_word b member 12 % 65536 = packed 101 100 0 0
 
 // The name that a local or a declaration may take from such a head.
 let lanes_name : bytes -> u32 -> u32 :=

@@ -48,7 +48,14 @@ let synth_handler : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let top    := load_word e 60;
     let rows   := loan_count e;
     let _      := mark_head b e head;
-    let callee := hold_handler b e head body;
+    let saved  := load_word e made_handler;
+    let call   := unwrapped b head;
+    let made   := match node_is b call tree_apply with
+      | false -> 0
+      | true  -> first_child b call + 2;
+    let _      := store_word e made_handler made;
+    let callee := hold_head b e head body;
+    let _      := store_word e made_handler saved;
     let _      := use_value e rows callee (node_start b head);
     let _      := store_word e 64 top;
     let result := match type_kind e (resolve e callee) with
@@ -87,8 +94,10 @@ let answer_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let handler := load_word e elaborate_answered_handler;
     let first   := load_word e elaborate_answered_count;
     let inner   := match runs_within b e head with
-      | true  -> computation_body b body
-      | false -> 0;
+      | false -> 0
+      | true  -> match node_kind b body with
+        | 12 -> last_sibling b (first_child b (first_child b body))
+        | _  -> 0;
     let _    := store_word e elaborate_answered_body    inner;
     let _    := store_word e elaborate_answered_handler callee;
     let made := apply_call b e head callee body 0;
@@ -137,12 +146,6 @@ let only_answer_keeps : bytes -> u32 -> u32 -> bool :=
     | _ when opposite (loan_free e (type_first e f)) -> false
     | _ -> only_answer_keeps e (resolve e (type_second e f)) (given - 1)
 
-// The body of the clause | () -> body that the parse filter made, or zero.
-let computation_body : bytes -> u32 -> u32 :=
-  | b clauses -> match node_kind b clauses with
-    | 12 -> last_sibling b (first_child b (first_child b clauses))
-    | _  -> 0
-
 // The answer holds each loan of the rows from i on in any part, since no type tells
 // which, as the error of an attempt holds the loans of its failures, see push_caught.
 let hold_answered : bytes -> u32 -> u32 :=
@@ -160,19 +163,6 @@ let hold_answered : bytes -> u32 -> u32 :=
 // The head of the call that makes the handler of the scope and two more. It is one as the
 // arguments of that call start, see start_calls, and zero elsewhere.
 let made_handler := 107192
-
-let hold_handler : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e head body -> (
-    let around := load_word e made_handler;
-    let call   := unwrapped b head;
-    let made   := match node_is b call tree_apply with
-      | false -> 0
-      | true  -> first_child b call + 2;
-    let _      := store_word e made_handler made;
-    let callee := hold_head b e head body;
-    let _      := store_word e made_handler around;
-    callee
-  )
 
 // What synth_apply does with the type expected of a call before its arguments.
 let meet_expected : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -346,13 +336,38 @@ let answering : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         unsupported e missing_expression at
       | _                                           -> last_effects e found;
     // The message names the operation where one of several clauses is at fault.
-    let told := match several_clauses b set with
+    let first_c := first_child b set;
+    let c_body  := last_sibling b (first_child b first_c);
+    let several := match true with
+      | _ when 0 < next_sibling b first_c -> true
+      | _ when node_is_not b c_body 17    -> false
+      | _ when opposite (node_detail b c_body = match_of_clauses) -> false
+      | _ -> (
+        let arms := next_sibling b (first_child b c_body);
+        0 < next_sibling b (first_child b arms)
+      );
+    let told := match several with
       | true  -> name
       | false -> 0;
     match true with
       | _ when elaborate_failed e -> 0
-      | _ when runs = runs_once   -> refuse_spent b e spent set told at
-      | _ when 0 < runs           -> unsupported e missing_expression at
+      | _ when runs = runs_once   -> match spent with
+        // Each request runs the function of an operation again, so it cannot use
+        // up the binding that it gets from outside, counted from one. The advice
+        // to lend it instead stands on the type, which goes if a use is not an
+        // argument of a call.
+        | 0 -> reject_rule e rule_ownership at
+        | _ -> (
+          let spent_name := binding_name e (spent - 1);
+          let _ := store_word e told_call ((spent_name - syntax_node_base) / 20 + 1);
+          let _ := note_reason e reason_spends (binding_type e (spent - 1)) told;
+          let _ := reject_rule e rule_ownership at;
+          // This walk stands behind the verdict, which it cannot change.
+          match passed_only b e first_c first_c spent_name false with
+            | true  -> 0
+            | false -> store_word e told_first 0
+        )
+      | _ when 0 < runs -> unsupported e missing_expression at
       | _ when may_leave e word -> (
         let _ := note_reason e reason_leaves word told;
         reject_rule e rule_effect body
@@ -361,38 +376,6 @@ let answering : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _                                -> word
   )
 
-// Whether a set has more than one clause, which may be joined into one match by now.
-let several_clauses : bytes -> u32 -> bool :=
-  | b set -> (
-    let clause := first_child b set;
-    let body   := last_sibling b (first_child b clause);
-    match true with
-      | _ when 0 < next_sibling b clause -> true
-      | _ when node_is_not b body 17     -> false
-      | _ when opposite (node_detail b body = match_of_clauses) -> false
-      | _ -> (
-        let arms := next_sibling b (first_child b body);
-        0 < next_sibling b (first_child b arms)
-      )
-  )
-
-// Each request runs the function of an operation again, so it cannot use up the
-// binding that it gets from outside, counted from one. The advice to lend it instead
-// stands on the type, which goes if a use is not an argument of a call.
-let refuse_spent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e spent set told at -> match spent with
-    | 0 -> reject_rule e rule_ownership at
-    | _ -> (
-      let name := binding_name e (spent - 1);
-      let _    := store_word e told_call ((name - syntax_node_base) / 20 + 1);
-      let _    := note_reason e reason_spends (binding_type e (spent - 1)) told;
-      let _    := reject_rule e rule_ownership at;
-      // This walk stands behind the verdict, which it cannot change.
-      match passed_only b e (first_child b set) (first_child b set) name false with
-        | true  -> 0
-        | false -> store_word e told_first 0
-    )
-
 // Whether each use of the name in a node, its later siblings and below them is an
 // argument of a call of a declared function. args tells that these are arguments.
 let passed_only : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
@@ -400,75 +383,59 @@ let passed_only : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
     | 0 -> true
     | _ -> (
       let inner := unwrapped b node;
-      let own   := match true with
-        | _ when node_is b inner tree_name -> may_name b inner name args
-        | _ when calls_declared b e clauses inner ->
+      let calls := match node_is b inner tree_apply with
+        | false -> false
+        | true  -> (
+          let head  := first_child b inner;
+          let found := find_declaration b e head;
+          match true with
+            | _ when node_is_not b head tree_name -> false
+            | _ when found = 0               -> false
+            | _ when 0 < find_local b e head -> false
+            | _ when pattern_binds b clauses head -> false
+            | _ when declaration_kind e (found - 1) = kind_function -> true
+            | _ -> declaration_kind e (found - 1) = kind_generic
+        );
+      let own := match true with
+        | _ when node_is b inner tree_name -> match args with
+          | true  -> true
+          | false -> opposite (same_name b inner name)
+        | _ when calls ->
           passed_only b e clauses (next_sibling b (first_child b inner)) name true
-        | _ -> passed_only b e clauses (first_child b inner) name false;
+        | _            -> passed_only b e clauses (first_child b inner) name false;
       match own with
         | true  -> passed_only b e clauses (next_sibling b node) name args
         | false -> false
     )
 
-// A name may stand where it is not the captured one, or as an argument.
-let may_name : bytes -> u32 -> u32 -> bool -> bool :=
-  | b node name args -> match args with
-    | true  -> true
-    | false -> opposite (same_name b node name)
-
-// A local or an input of the same name hides the function. find_local knows those
-// around the clauses, and pattern_binds those inside them, which have left the scope.
-let calls_declared : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e clauses node -> match node_is b node tree_apply with
-    | false -> false
-    | true  -> (
-      let head  := first_child b node;
-      let found := find_declaration b e head;
-      match true with
-        | _ when node_is_not b head tree_name -> false
-        | _ when found = 0               -> false
-        | _ when 0 < find_local b e head -> false
-        | _ when pattern_binds b clauses head -> false
-        | _ when declaration_kind e (found - 1) = kind_function -> true
-        | _ -> declaration_kind e (found - 1) = kind_generic
-    )
-
 // Whether a pattern in a node, its later siblings or below them has the name.
+// 14 are patterns.
 let pattern_binds : bytes -> u32 -> u32 -> bool :=
   | b node name -> match node with
     | 0 -> false
-    | _ when names_below b node name 14 -> true
-    | _ when bound_below b node name    -> true
-    | _                                 -> pattern_binds b (next_sibling b node) name
-
-// Whether the node is of this kind and the name stands below it. 14 are patterns.
-let names_below : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b node name kind -> match node_is b node kind with
-    | true  -> holds_named b (first_child b node) name
-    | false -> false
-
-let bound_below : bytes -> u32 -> u32 -> bool :=
-  | b node name -> match node_is b node tree_name with
-    | true  -> false
-    | false -> pattern_binds b (first_child b node) name
+    | _ when node_is b node 14 -> match holds_named b (first_child b node) name with
+      | true  -> true
+      | false -> match pattern_binds b (first_child b node) name with
+        | true  -> true
+        | false -> pattern_binds b (next_sibling b node) name
+    | _ when node_is b node tree_name -> pattern_binds b (next_sibling b node) name
+    | _ when pattern_binds b (first_child b node) name -> true
+    | _ -> pattern_binds b (next_sibling b node) name
 
 // The same for the name itself, in any place.
 let holds_named : bytes -> u32 -> u32 -> bool :=
   | b node name -> match node with
     | 0 -> false
-    | _ when is_named b node name   -> true
-    | _ when held_below b node name -> true
-    | _                             -> holds_named b (next_sibling b node) name
+    | _ when is_named b node name     -> true
+    | _ when node_is b node tree_name ->
+      holds_named b (next_sibling b node) name
+    | _ when holds_named b (first_child b node) name -> true
+    | _ -> holds_named b (next_sibling b node) name
 
 let is_named : bytes -> u32 -> u32 -> bool :=
   | b node name -> match node_is b node tree_name with
     | true  -> same_name b node name
     | false -> false
-
-let held_below : bytes -> u32 -> u32 -> bool :=
-  | b node name -> match node_is b node tree_name with
-    | true  -> false
-    | false -> holds_named b (first_child b node) name
 
 // A direct answer can return the request's input even when it shadows an outer
 // loan. Its mark names the actual binder. Other expressions keep the conservative
@@ -486,36 +453,33 @@ let check_answers : bytes -> bytes -> u32 -> u32 -> u32 :=
         | false -> slot;
       let _ := match lent with
         | 0 -> 0
-        | _ -> check_lent_answer b e (unwrapped b body) result (node_start b lent);
+        | _ -> (
+          // A caller can supply a short-lived str or bytes. Returning that input
+          // through the operation hides its lifetime when the computation can
+          // give any type a.
+          let answer := unwrapped b body;
+          let at     := node_start b lent;
+          let mark   := meaning_mark e answer;
+          let found  := find_local b e answer;
+          match true with
+            | _ when node_is_not b answer tree_name ->
+              unclear_region e reason_answer_loan at
+            | _ when mark = 0             -> unclear_region e reason_answer_loan at
+            | _ when declared_mark < mark -> unclear_region e reason_answer_loan at
+            | _ when found = 0            -> 0
+            | _ when opposite (
+              syntax_node_base + (mark - 1) * 20 = binding_name e (found - 1)
+            ) -> 0
+            | _ when input_word e (found - 1) = 0 ->
+              unclear_region e reason_answer_loan at
+            | _ when opposite (type_kind e result = type_parameter) ->
+              unclear_region e reason_answer_loan at
+            | _ when borrows_literal e (resolve e (binding_type e (found - 1))) ->
+              reject_because e reason_answer_input 0 rule_region (node_start b answer)
+            | _ -> unclear_region e reason_answer_loan at
+        );
       check_answers b e (next_sibling b clause) result
     )
-
-// A caller can supply a short-lived str or bytes. Returning that input through
-// the operation hides its lifetime when the computation can give any type a.
-let check_lent_answer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e answer result at -> (
-    let mark  := meaning_mark e answer;
-    let found := find_local b e answer;
-    match true with
-      | _ when node_is_not b answer tree_name ->
-        unclear_region e reason_answer_loan at
-      | _ when mark = 0             -> unclear_region e reason_answer_loan at
-      | _ when declared_mark < mark -> unclear_region e reason_answer_loan at
-      | _ when found = 0            -> 0
-      | _ -> (
-        let index  := found - 1;
-        let binder := syntax_node_base + (mark - 1) * 20;
-        let ty     := resolve e (binding_type e index);
-        match true with
-          | _ when opposite (binder = binding_name e index) -> 0
-          | _ when input_word e index = 0 -> unclear_region e reason_answer_loan at
-          | _ when opposite (type_kind e result = type_parameter) ->
-            unclear_region e reason_answer_loan at
-          | _ when borrows_literal e ty ->
-            reject_because e reason_answer_input 0 rule_region (node_start b answer)
-          | _                           -> unclear_region e reason_answer_loan at
-      )
-  )
 
 let last_effects : bytes -> u32 -> u32 :=
   | e ty -> (
