@@ -252,7 +252,7 @@ let a : u32 := 3;
 - Each binding has the type that the source writes for the local, so `none` and `7` need
   no more. A direct call can also give its binding the declared result type
   `str` or `string`, as in [label_width](../../tests/programs/label_width.lyr).
-  The evaluator checks for a [hidden declaration](../../tests/next/rules/evaluation/captured_callee.lyr)
+  The evaluator checks for a [hidden declaration](../../tests/next/refusals/captured_callee.lyr)
   before leaving the maker. Otherwise the value must tell all of its type, as
   in `let t := n * 2;`. An untyped text, a `none` or an empty array there is
   unsupported `value at build time`, as are a slice and a type naming a local.
