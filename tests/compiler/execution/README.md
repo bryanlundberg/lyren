@@ -362,7 +362,7 @@ Each case changes one thing next to a row or another case.
 | [less_order](cases/less_order.lyr) | add_order | Both operands run, left to right, before they are compared. |
 | [less_shown_right](cases/less_shown_right.lyr) | less_order | A left operand that carries no width takes the one that the right operand shows. |
 | [float_literals](cases/float_literals.lyr) | bits_widths | 27 drawn numerals at `float 16`, `f32` and `f64`, ties and subnormal numbers among them, round as Python's rationals do. |
-| [shift_literal](cases/shift_literal.lyr) | bits_widths | A count written `1.0` beside a floating type: `unsupported 1`, never a shift by the low word of its bits, which gave 3. |
+| [shift_literal](cases/shift_literal.lyr) | bits_widths | Even beside a floating type the shift count `1.0` is one. Shifting 3 left by one gives 6. Reading the low word of floating bits gave 3. |
 | [set_float](cases/set_float.lyr) | set_widths | Of an `f32` and a `result u8 u8` candidate only the second takes a result: 2. |
 | [float_operators](cases/float_operators.lyr) | float_literals | 18 drawn sums, differences and products and six comparisons at `float 16`, `f32` and `f64`, among them close neighbors, subnormal numbers and overflow, give what Python's rationals do. |
 | [float_quotients](cases/float_quotients.lyr) | float_operators | 15 drawn quotients at `float 16`, `f32` and `f64`, three of them subnormal, give what Python's rationals do. |
