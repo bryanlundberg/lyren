@@ -219,6 +219,13 @@ When omitted, that field fails after the first initializer and the last
 one never runs. Passing 9 instead keeps the function within `/ log`,
 and both neighboring initializers run after the argument.
 
+The `release` pins keep the fourth field omitted in every call.
+An explicit failure leaves zero, one or two temporaries for `main`
+to release. A failing third initializer instead leaves two fields for
+`batch`. In both cases `end` accounts for the failure value. The
+trace identifies the frame and the number of drops. It cannot
+distinguish the order of two drops in the same frame.
+
 cases.jsonl takes no new rows, since new test data stays out of JSONL.
 A pinned program in [pins/](pins/) has no expect field. Its line in
 pins.txt states the whole observation instead: the checker's verdict
@@ -271,6 +278,10 @@ suites when adding a pin.
 | [stop_fill](pins/stop_fill.lyr) | failure | The middle initializer fails after the first. |
 | [stop_bound](pins/stop_bound.lyr) | effects | The log-only signature excludes failure. |
 | [stop_skip](pins/stop_skip.lyr) | override | An override removes the failure effect. |
+| [release_none](pins/release_none.lyr) | failure | No temporary exists yet. |
+| [release_one](pins/release_one.lyr) | failure | One argument needs cleanup. |
+| [release_two](pins/release_two.lyr) | failure | Two arguments need cleanup. |
+| [release_fields](pins/release_fields.lyr) | failure | The record owns both fields at failure. |
 
 ## Controls
 
