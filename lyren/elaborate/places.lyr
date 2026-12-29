@@ -25,6 +25,19 @@ let is_mutable : bytes -> u32 -> bool :=
 // one. The settling filter checks the operation and any intervening writes.
 let possible_length := 3
 
+// For a vec, the two low bits can record that vec.empty_in made it.
+// This asks for a range check and proves no length after a write.
+let empty_origin := 2
+
+let begin_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e index state value -> (
+    let origin := match true with
+      | _ when opposite (node_kind b value = tree_apply) -> 0
+      | _ when makes_vec b e (first_child b value)       -> empty_origin
+      | _                                                -> 0;
+    put (e, elaborate_open + index + 1, state + origin)
+  )
+
 // A pop or truncate lends its target exclusively. For a mutable local,
 // let the settling filter relate the resulting length to its old one.
 let note_shrunk_vec : bytes -> bytes -> vec_member -> u32 -> u32 :=
@@ -400,14 +413,14 @@ let lending_type : bytes -> u32 -> u32 :=
 // The elements of a vec never do, see vecs.lyr. No type tells the loans of a
 // function, but the name has those of its value here. In h := mut (heap.empty_in r) a
 // later use tells what a heap a is. No write replaces a guard, whose loan stays the same.
-let set_mutable : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e index state at -> (
+let begin_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e index state value at -> (
     let ty   := resolve e (binding_type e index);
     let kind := type_kind e ty;
     match true with
       | _ when elaborate_failed e -> 0
+      | _ when kind = type_vec    -> begin_vec b e index state (unwrapped b value)
       | _ when state = 0          -> 0
-      | _ when kind = type_vec    -> put_mutable e index
       | _ when opposite (may_change e ty) -> unsupported e missing_expression at
       | _ when loan_free e ty             -> put_mutable e index
       | _ when kind = type_guard          -> put_mutable e index

@@ -277,7 +277,8 @@ or a number to convert gets a check if it is an input, a name of an arm or an im
 speaks of its value. For example, `| (i : u32) -> xs[i]` has `fail bounds` in its row, and
 `with attempt (xs[i])` catches it. `| (n : u32) -> u8 n` has `fail out_of_range`.
 For a vec whose length is open, an index or a [range](slices.md) with
-a positive literal end also contributes `fail bounds`. Any other place
+a positive literal end also contributes `fail bounds`. Such a range
+needs the same check on a fresh `vec.empty_in` local. Any other place
 there without a proof is unsupported, and so is one beside a value that has
 to be used.
 

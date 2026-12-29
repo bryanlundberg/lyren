@@ -24,7 +24,9 @@ In `xs[0..2] |> slice.get i` a short vec fails before the lookup. On a
 valid range an index past the end gives `none`. For a positive literal
 end the [inferred row](effects.md#checks) includes `fail bounds` when
 `xs` is an input of unknown length or a local lent exclusively, as
-after an unchecked push. When a guard or a
+after an unchecked push. The same check applies to a local initialized
+by `vec.empty_in`, with or without `mut`. Its initial length allows
+`xs[0..0]`, while `xs[0..2]` fails with `bounds`. When a guard or a
 [resize](vecs.md#proofs-about-a-length) may establish a lower bound,
 the checker still waits for the proof.
 [MEM.ALLOC](../.x/tests/ownership/allocation/vec_ranges.lyr) and
