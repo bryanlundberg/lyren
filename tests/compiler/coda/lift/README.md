@@ -29,6 +29,24 @@ an overlap would leave the flag set and the test would miss it.
 
 ## Tables
 
+```text
+runs.txt       NAME | PROGRAM | REQUEST | END
+reals.txt      NAME | PROGRAM | REQUEST | END
+tools.txt      NAME | TOOL | FILE
+counts.txt     PROGRAM MODULE COUNT INSTRUCTION
+changed.txt    NAME | PROGRAM | EDITS | INPUT | OUTPUT | END
+refused.txt    NAME | PROGRAM | EDITS | ANSWER
+pages.txt      NAME | PROGRAM | REQUEST | ANSWER
+pieces.txt     NAME | PROGRAM | EDITS | INPUT | OUTPUT | END | PLACE
+processes.txt  NAME | PROGRAM | EDITS | REQUEST | END
+```
+
+In runs and reals, a request gives the budget followed by `< INPUT` and
+`> OUTPUT`. Suite 83 omits reals because its engine has too little fuel.
+In counts, `free` selects the module without a budget. Separate edits with
+`, `. The forms are `record PLACE CODE OPERAND`, `byte PLACE VALUE`,
+`size BYTES`, `table COUNT IMPORT RECORD IMPORT RECORD` and `front VALUE`.
+
 A line of [runs.txt](runs.txt) names a program of [programs](programs), its
 budget with the input and the output, and its end:
 
@@ -183,7 +201,7 @@ Ending the image with a return at 504, 505 or 506 leaves 254, 255 or
 [result bytes](../../../../coda/lift/functions.lyr). The third would
 overflow the byte. Each cut keeps the header and the complete return.
 
-A line of [pages.txt](pages.txt) puts a request in front of the image of a program. A
+A line of [pages.txt](pages.txt) puts a request and a line feed before the image. A
 number of pages that the [lifter](../../../../coda/lift/README.md) takes gives the module
 of the request without it, but for its `memory`, and the verifier accepts it. Any other
 request is refused:
@@ -224,8 +242,10 @@ piece_odd | pieces | record 250 1 98 | fa | ABC | return | -
 The replay extends the 370 records of [pieces.lyr](programs/pieces.lyr) to
 225,146. It appends six copies of records 246 through 369, each with 18,659
 extra copies of the push and drop at 257 and 258 just before record 250.
-One last unaltered copy starts at record 225,022. Input `ec` asks for one
-byte too many. The image and both modules must trap without writing a byte.
+One last unaltered copy starts at record 225,022. The entries for
+records 225,020, 225,022 and 225,024 used to overlap the three fields of
+the first allocation. Input `ec` asks for one byte too many. The image and
+both modules must trap without writing a byte.
 With `E` the first allocation still starts at 1048476.
 
 In `saved_word`, [turns](programs/turns.lyr) leaves two copies of 20 on
