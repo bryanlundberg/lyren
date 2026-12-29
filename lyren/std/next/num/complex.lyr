@@ -1,17 +1,16 @@
 // env.std.num.complex: numbers with a real and an imaginary part, both an f64.
 //
-// Products and quotients use env.std.num.wide to preserve the digits of
-// parts that nearly cancel when the inputs are zero or between 2^-400 and
-// 2^400 in magnitude. Beyond that range either operation can answer with
-// an infinite part or a NaN, as can a quotient by zero. Square roots scale
-// the inputs to cover all finite magnitudes. Nothing owns or allocates.
+// Products and quotients scale each term independently for finite inputs.
+// Keep the low parts through cancellation, comparing integers for a
+// close call. A quotient by zero has two NaN parts. Square roots also
+// scale the inputs. Nothing owns or allocates.
 // Powers go through log and exp.
 let env.core.(
-  arith.(ieee),
-  bool.(false, true),
+  arith.(bits, ieee),
+  bool.(bool, false, true),
   mem.(ref),
-  num.(f64, i32),
-  option.(some),
+  num.(f64, i32, i64, u32, u64),
+  option.(none, option, some),
 )
 let env.std.(math, math.angle, num.f64, num.wide)
 
@@ -36,19 +35,63 @@ let {pub} less : ref complex -> ref complex -> complex :=
   | b a -> of (a.re - b.re) (a.im - b.im)
 
 let {pub} times : ref complex -> ref complex -> complex :=
-  | b a -> (
+  | b a when ordinary a b -> (
     let x := halves a.re;
     let y := halves a.im;
     let u := halves b.re;
     let v := halves b.im;
     let (p, e) := product y v;
-    let re := wide.near_sum (product x u) (0 - p, 0 - e);
-    let im := wide.near_sum (product y u) (product x v);
-    of re im
+    let (r, s) := estimate (product x u) (0 - p, 0 - e);
+    let (i, j) := estimate (product y u) (product x v);
+    match ieee.equal r s ∧ ieee.equal i j with
+      | true  -> of r i
+      | false -> scaled_times a b
+  )
+  | b a -> scaled_times a b
+
+// Two rounded additions in the tail cost less than four roundings
+// of the sum of its magnitudes. Allow another four for the bound.
+// Use the tails themselves so exact products need no second pass.
+let estimate : (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | (x, u) (y, v) -> (
+    let (h, r) := wide.sum x y;
+    let l      := r + u + v;
+    let margin := (magnitude r + magnitude u + magnitude v) * 0x1p-50;
+    (h + (l - margin), h + (l + margin))
   )
 
+let magnitude : f64 -> f64 :=
+  | x -> bits.f64 (bits.u64 x & 0x7fffffffffffffff)
+
+let scaled_times : ref complex -> ref complex -> complex :=
+  | a b when finite a ∧ finite b -> (
+    let d  := of 1 0;
+    let re := component (of a.re (0 - a.im)) b d (0, (1, 0));
+    let im := component (of a.im a.re) b d (0, (1, 0));
+    of re im
+  )
+  | _ _ -> undefined ()
+
+// Biased exponents 768 to 1279 keep both the products and the
+// quotient corrections in range. For a nonzero magnitude below
+// that window the unsigned difference wraps to a large number.
+let ordinary : ref complex -> ref complex -> bool :=
+  | a b -> (distance a.re | distance a.im | distance b.re | distance b.im) < 512
+
+let distance : f64 -> u64 :=
+  | x -> match bits.u64 x & 0x7fffffffffffffff with
+    | 0 -> 0
+    | n -> (n >> 52) - 768
+
+let finite : ref complex -> bool :=
+  | z -> (f64.signed f64.plus z.re < 1e999) ∧ (f64.signed f64.plus z.im < 1e999)
+
 let {pub} over : ref complex -> ref complex -> complex :=
-  | b a -> (
+  | b a when ordinary a b -> quotient a b
+  | b a -> scaled_over a b
+
+let quotient : ref complex -> ref complex -> complex :=
+  | a b -> (
     let x      := halves a.re;
     let y      := halves a.im;
     let u      := halves b.re;
@@ -56,19 +99,214 @@ let {pub} over : ref complex -> ref complex -> complex :=
     let square := squares u v;
     let re     := along x y u v;
     let im     := across x y u v;
-    let d      := wide.near square;
-    of (divide square d re) (divide square d im)
+    match (divide square re, divide square im) with
+      | (some p, some q) -> of p q
+      | _                -> scaled_over a b
   )
 
-// Both corrections use the same rounded divisor. Round the corrected pair
-// as in wide.over, including when the first estimate is infinite.
-let divide : (f64, f64) -> f64 -> (f64, f64) -> f64 :=
-  | y d x -> (
-    let q    := wide.near x / d;
-    let rest := x |> wide.less (wide.times (q, 0) y);
-    let r    := wide.near rest / d;
-    let s    := q + r;
-    s + (r - (s - q))
+// The rounded numerator and q times the high denominator agree to
+// within a few units, so their difference is exact. Bound the error
+// of the low parts before committing either component. The scaled
+// path uses the same refinement after normalizing the operands.
+let divide : (f64, f64) -> (f64, f64) -> option f64 :=
+  | (y, _) (x, _) when ieee.equal x 0 ∧ 0 < y -> some 0
+  | (y, v) (x, u) -> (
+    let (h, l) := refined (x, u) (y, v);
+    let error := h * 0x1p-94;
+    match h + (l + error) with
+      | a when 0x1p-900 ≤ f64.signed f64.plus a ∧ ieee.equal a (h + (l - error)) ->
+        some a
+      | _                                                                        -> none
+  )
+
+let scaled_over : ref complex -> ref complex -> complex :=
+  | _ b when ieee.equal b.re 0 ∧ ieee.equal b.im 0 -> undefined ()
+  | a b when finite a ∧ finite b -> (
+    let d  := dot b b;
+    let re := component a b b d;
+    let im := component (of a.im (0 - a.re)) b b d;
+    of re im
+  )
+  | _ _ -> undefined ()
+
+let undefined : () -> complex :=
+  | () -> (
+    let nan := bits.f64 0x7ff8000000000000;
+    of nan nan
+  )
+
+// Each component is a dot product divided by a sum of squares. For
+// multiplication that sum is one. Keep the exponent of each product
+// separately until after cancellation, and divide before restoring it.
+let component : ref complex -> ref complex -> ref complex -> (i32, (f64, f64)) -> f64 :=
+  | a b d (n, y) -> (
+    let (m, x) := dot a b;
+    let (q, r) := refined x y;
+    match f64.split q with
+      | some (h, k) when q < 0 -> (
+        let opposite := of (0 - a.re) (0 - a.im);
+        let tail     := f64.scale (0 - k) (0 - r);
+        f64.signed f64.minus (rounded opposite b d (m - n + k) (0 - h) tail)
+      )
+      | some (h, k) -> rounded a b d (m - n + k) h (f64.scale (0 - k) r)
+      | _           -> q
+  )
+
+let refined : (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | a b -> (
+    let (x, u) := a;
+    let (y, v) := b;
+    let q := x / y;
+    let (p, e) := wide.product q y;
+    wide.sum q ((x - p + (u - e - q * v)) / y)
+  )
+
+let dot : ref complex -> ref complex -> (i32, (f64, f64)) :=
+  | a b -> aligned (term a.re b.re) (term a.im b.im)
+
+let term : f64 -> f64 -> (i32, (f64, f64)) :=
+  | a b -> match (f64.split a, f64.split b) with
+    | (some (x, n), some (y, m)) -> (n + m, wide.product x y)
+    | _                          -> (0, (0, 0))
+
+let aligned : (i32, (f64, f64)) -> (i32, (f64, f64)) -> (i32, (f64, f64)) :=
+  | (_, (x, _)) b when ieee.equal x 0 -> b
+  | a (_, (y, _)) when ieee.equal y 0 -> a
+  | (n, x) (m, y) when m < n          -> (n, joined (m - n) x y)
+  | (n, x) (m, y) -> (m, joined (n - m) y x)
+
+// A term more than 400 places down is inside the rounding error
+// bound. The exact comparison still has both original operands.
+let joined : i32 -> (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | n x _ when n < -400 -> x
+  | n x y               -> wide.plus x (wide.by (f64.scale n 1) y)
+
+let rounded : ref complex -> ref complex -> ref complex -> i32 -> f64 -> f64 -> f64 :=
+  | a b d n h l -> (
+    let low  := wide.rounded n (h, l - 0x1p-94);
+    let high := wide.rounded n (h, l + 0x1p-94);
+    match low with
+      | _ when ieee.equal low high -> low
+      | _                          -> decided a b d low high
+  )
+
+// Compare a.re*b.re + a.im*b.im with midpoint * (d.re^2 + d.im^2).
+// For a negative result the caller has reversed a, so only magnitudes
+// reach this point. A third term far below a pair can still break a tie.
+let decided : ref complex -> ref complex -> ref complex -> f64 -> f64 -> f64 :=
+  | a b d low high -> (
+    let (m, e) := midpoint low;
+    let x := exact a.re b.re 1 0;
+    let y := exact a.im b.im 1 0;
+    let u := exact d.re d.re m e;
+    let v := exact d.im d.im m e;
+    let n := greater (greater x.power y.power) (greater u.power v.power);
+    match compare 128 (n + 108) 0 x y u v with
+      | z when 0 < z -> high
+      | z when z < 0 -> low
+      | _ when (bits.u64 low & 1) = 0 -> low
+      | _                             -> high
+  )
+
+let midpoint : f64 -> (u64, i32) :=
+  | x when x < 0x1p-1022 -> (2 * bits.u64 x + 1, -1075)
+  | x -> (2 * digits x + 1, i32 (bits.u64 x >> 52 & 2047) - 1076)
+
+let digits : f64 -> u64 :=
+  | x -> (bits.u64 x & 0xfffffffffffff) + 0x10000000000000
+
+// Three 54-bit limbs hold a 53 by 53 by 54 bit product. The exponent
+// is that of the last bit. For addition take the limbs in signed blocks.
+let triple := (
+  top    : u64,
+  middle : u64,
+  last   : u64,
+  power  : i32,
+  sign   : i64,
+)
+
+let exact : f64 -> f64 -> u64 -> i32 -> triple :=
+  | x y m e -> match (f64.split x, f64.split y) with
+    | (some (a, n), some (b, k)) ->
+      multiplied (digits a) (digits b) m (n + k + e - 104) (side a b)
+    | _ -> triple (top := 0, middle := 0, last := 0, power := 0, sign := 0)
+
+let side : f64 -> f64 -> i64 :=
+  | a b when a * b < 0 -> -1
+  | _ _                -> 1
+
+// Split the factors into digits of 27 bits. Each column has at most
+// two products and a carry, so one word suffices.
+let multiplied : u64 -> u64 -> u64 -> i32 -> i64 -> triple :=
+  | x y m e s -> (
+    let a := x & mask;
+    let b := x >> 27;
+    let c := y & mask;
+    let d := y >> 27;
+    let p := a * c;
+    let q := a * d + b * c + (p >> 27);
+    let r := b * d + (q >> 27);
+    last_factor (p & mask) (q & mask) (r & mask) (r >> 27) m e s
+  )
+
+let mask : u64 := 0x7ffffff
+
+let last_factor : u64 -> u64 -> u64 -> u64 -> u64 -> i32 -> i64 -> triple :=
+  | a b c d m e s -> (
+    let x := m & mask;
+    let y := m >> 27;
+    let p := a * x;
+    let q := b * x + a * y + (p >> 27);
+    let r := c * x + b * y + (q >> 27);
+    let t := d * x + c * y + (r >> 27);
+    let u := d * y + (t >> 27);
+    triple (
+      top    := u,
+      middle := joined_digits r t,
+      last   := joined_digits p q,
+      power  := e,
+      sign   := s
+    )
+  )
+
+let joined_digits : u64 -> u64 -> u64 :=
+  | a b -> (a & mask) + ((b & mask) << 27)
+
+let greater : i32 -> i32 -> i32 :=
+  | x y when x < y -> y
+  | x _            -> x
+
+// The four tails together have magnitude below four units. Scan
+// 54 places at a time, from at most 3073 down through -3327.
+let compare :
+  u32 -> i32 -> i64 -> ref triple -> ref triple -> ref triple -> ref triple -> i64 :=
+  | 0 _ carry _ _ _ _    -> carry
+  | left n carry a b c d -> (
+    let value := carry * 0x40000000000000 + blocks n a b - blocks n c d;
+    match value with
+      | _ when value ≤ -4 ∨ 4 ≤ value -> value
+      | _ when n ≤ a.power ∧ n ≤ b.power ∧ n ≤ c.power ∧ n ≤ d.power -> value
+      | _ -> compare (left - 1) (n - 54) value a b c d
+  )
+
+let blocks : i32 -> ref triple -> ref triple -> i64 :=
+  | n a b -> block n a + block n b
+
+let block : i32 -> ref triple -> i64 :=
+  | n x -> (
+    let k := n - x.power;
+    x.sign * (chunk k x.last + chunk (k - 54) x.middle + chunk (k - 108) x.top)
+  )
+
+let chunk : i32 -> u64 -> i64 :=
+  | n _ when n ≤ -54 ∨ 54 ≤ n -> 0
+  | n x when n < 0 -> (
+    let k := u32 ((0 - n) & 63);
+    i64 ((x << (k & 63)) & 0x3fffffffffffff)
+  )
+  | n x -> (
+    let k := u32 (n & 63);
+    i64 ((x >> (k & 63)) & 0x3fffffffffffff)
   )
 
 let split := (

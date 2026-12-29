@@ -115,12 +115,22 @@ value (complex (re 2, im 3), complex (re 2, im -3))
 | `sqrt a` | The root to the right of the imaginary axis, or on its upper half |
 | `exp a`, `log a` | `e^a` and the logarithm whose imaginary part is `direction a` |
 
-A product, a quotient and a root round each part once, also where its terms nearly
-cancel. This holds while the parts are zero or between 2^-400 and 2^400. A quotient by
-zero has two NaN parts. The functions take loans, so a number serves for several steps.
+For finite inputs, products and quotients round each part once. Keep each
+product at its own scale until the two terms meet. Even the smallest nonzero
+complex number divided by itself gives one. A quotient by zero has two NaN
+parts. The functions take loans, so a number serves for several steps.
+
+For a [close call](../../../tests/next/complex/range.lyr) compare the numerator
+with the product of the midpoint and the squared magnitude of the divisor.
+For example, put `t = 2^-27`. The real part of `(1 - t³ i)/(1 + t i)` is
+`1 - 2^-54`, exactly halfway between one and the preceding number. One bit
+more in the magnitude of the imaginary numerator breaks the tie. The
+[integer norm](../../../tests/next/complex/norm.lyr) checks multiplication and
+division together with a norm too large for a single word.
 
 For a [square root](../../../tests/next/complex/scaled_roots.lyr), both inputs
-can have any finite magnitude. The larger component uses scaled squares. The
+can have any finite magnitude. For parts zero or between 2^-400 and 2^400
+each output part rounds once. The larger component uses scaled squares. The
 smaller one comes from the original imaginary part, so even when that part
 disappears from the sum of squares it can still affect the answer. For
 example, the root of `2^1000 + 2^-500 i` rounds to `2^500 + 2^-1001 i`.
