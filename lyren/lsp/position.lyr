@@ -7,7 +7,6 @@ let env.package.common.(save, word)
 let env.package.message.(count_of, doc_of, message, no_number, value_at, whole)
 let env.std.encoding.json
 let env.std.text.lines
-let env.std.text.utf16
 
 // Nowhere, since its fields are no line and column, outside the document or
 // inside a surrogate pair, where a query finds nothing, or at an index of the
@@ -179,11 +178,34 @@ let line_end : u32 -> u32 -> reached :=
 let {package} back_on_line : bytes -> u32 -> u32 -> u32 :=
   | text at count -> match count with
     | 0 -> at
+    | _ -> match get (text, at - 1) with
+      | byte when byte < 128 -> match count with
+        | 1 -> at - 1
+        // A continuation before this byte costs no column of its own.
+        | _ when get (text, at - 2) - 128 < 64 ->
+          back_on_line text (at - 2) (count - 1)
+        | _ -> (
+          let next := before_ascii text (at - 1) (count - 1);
+          back_on_line text next (count - (at - next))
+        )
+      | byte when byte < 192 -> back_on_line text (at - 1) count
+      | byte when byte < 240 -> back_on_line text (at - 1) (count - 1)
+      | _ when count = 1     -> write 256
+      | _                    -> back_on_line text (at - 1) (count - 2)
+
+// Each remaining column has at least one byte on this line. In a mixed
+// word take only the ASCII suffix and let back_on_line count the next scalar.
+let before_ascii : bytes -> u32 -> u32 -> u32 :=
+  | text at left -> match left with
+    | _ when left < 4 -> at
     | _ -> (
-      let units := utf16.units_of (get (text, at - 1));
-      match count < units with
-        | true  -> write 256
-        | false -> back_on_line text (at - 1) (count - units)
+      let four := word text (at - 4);
+      match true with
+        | _ when 127 < four / 16777216    -> at
+        | _ when 127 < four / 65536 % 256 -> at - 1
+        | _ when 127 < four / 256 % 256   -> at - 2
+        | _ when 127 < four % 256         -> at - 3
+        | _                               -> before_ascii text (at - 4) (left - 4)
     )
 
 // The index of a position that must point into the text.
