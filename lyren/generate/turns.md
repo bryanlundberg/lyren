@@ -317,9 +317,12 @@ other. [loops.lyr](loops.lyr) writes the loop:
 - Before the body resumes a group, it ends the round after the queue has
   had its turn. When the group runs inside a submitted task, an await
   or a scope drain ends the round only after serving the old queue tail.
+  A race of handles alone polls its list in place. It ends the round
+  after the last poll, or yields to its enclosing scope to do so.
   A later child may have submitted its request first. Starting
   a round at that request could put it ahead of an earlier child due at the
-  same time. See [the timer races](../../tests/compiler/wasm/poll/ties.lyr).
+  same time. See the tests for [local children](../../tests/compiler/wasm/poll/ties.lyr)
+  and [submitted handles](../../tests/compiler/wasm/poll/handle_ties.lyr).
 - A task that never goes on gives its request up.
 
 What depends on the system is a driver. Another one takes its place without a change of

@@ -6,28 +6,38 @@ import { pathToFileURL } from 'node:url'
 
 export function testClock({ build, bytes, file, lyr, readTasks }) {
   test('a timer tie follows input order even when the first child yields', async () => {
-    const source = 'tests/compiler/wasm/poll/ties.lyr'
-    const expected = 'value (1, 1, 2, (1, 1))\n'
+    await checkTies('tie', 'ties.lyr', 'value (1, 1, 2, (1, 1))\n',
+      [[0, 3000000], [0, 3000000], [0, 1000000], [0, 3000000]])
+  })
+
+  test('a race of handles alone keeps input order across scope turns', async () => {
+    await checkTies('handles', 'handle_ties.lyr', 'value (1, 1, 2)\n',
+      [[0, 3000000], [0, 3000000], [0, 1000000]])
+  })
+
+  async function checkTies(label, fixture, expected, deadlines) {
+    const source = 'tests/compiler/wasm/poll/' + fixture
     const answer = spawnSync(lyr, ['exec', '--dialect', 'full', '--interpret', source],
       { encoding: 'utf8' })
     assert.equal(answer.status, 0, answer.stderr)
     assert.equal(answer.stdout, expected)
 
     // A losing host call selects the Promise driver without changing the clock.
-    const hosted = file('hosted-tie.lyr')
+    const hosted = file('hosted-' + label + '.lyr')
     const text = readFileSync(source, 'utf8').replace('4000000; u32 1', '4000000; never 1')
     writeFileSync(hosted, text + '\nlet never : u32 -> u32 / async, io\n')
-    for (const name of ['tie', 'worker-tie', 'hosted-tie']) {
-      build(name === 'hosted-tie' ? hosted : source, name, '--js', null,
-        name === 'worker-tie')
+    for (const prefix of ['', 'worker-', 'hosted-']) {
+      const name = prefix + label
+      build(prefix === 'hosted-' ? hosted : source, name, '--js', null,
+        prefix === 'worker-')
       const { run } = await import(pathToFileURL(file(name + '.js')))
       const waits = []
       const wait = (s, ns) => { waits.push([s, ns]) }
       const imports = { never: assert.fail }
       assert.equal(await run({ wasm: bytes(name), imports, wait }), expected)
-      assert.deepEqual(waits, [[0, 3000000], [0, 3000000], [0, 1000000], [0, 3000000]])
+      assert.deepEqual(waits, deadlines)
     }
-  })
+  }
 
   // An import advances time before its Promise resolves. A wait that survives
   // the next turn fires at its original deadline, even across several replies.
