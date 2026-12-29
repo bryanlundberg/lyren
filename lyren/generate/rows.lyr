@@ -11,7 +11,7 @@
 // takes a function is a template too, and so is a clause that is a value, see
 // closures.lyr: which function an input takes chooses the instance.
 //
-// Which type a name stands for is a row of eight pairs, a key and its type.
+// Which type a name stands for is a row of eleven pairs, a key and its type.
 // The key of a type parameter is the node of its name, see letter_type, and
 // that of an input that takes a function the node of the input plus one. An input
 // whose type is written nowhere has the key of its node plus two. A
@@ -68,22 +68,33 @@ let filling : bytes -> u32 -> bool :=
 // Give a key of a row its type, which takes the place of an earlier one.
 let fill_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | g record key ty at i -> (
-    let place := record + i * 8;
-    let found := match i = generate_row_limit with
-      | true  -> 0
-      | false -> load_word g place;
-    let taken := match found with
-      | 0 -> false
-      | _ -> opposite (found = key);
+    let found := row_key g record i;
     match true with
       | _ when i = generate_row_limit -> 0 < exceeded g exceeded_instances at
-      | _ when taken -> fill_row g record key ty at (i + 1)
-      | _ -> (
-        let _ := store_word g place key;
-        let _ := store_word g (place + 4) ty;
-        true
-      )
+      | _ when found = 0              -> write_row_pair g record i key ty
+      | _ when found = key            -> write_row_pair g record i key ty
+      | _                             -> fill_row g record key ty at (i + 1)
   )
+
+let write_row_pair : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | g record i key ty -> (
+    let place := record + i * 8;
+    let _     := store_word g place key;
+    let _     := store_word g (place + 4) ty;
+    true
+  )
+
+// Zero ends a row, including a row that fills its last pair.
+// Do not read the first key of the next row at that boundary.
+let row_key : bytes -> u32 -> u32 -> u32 :=
+  | g record i -> match i = generate_row_limit with
+    | true  -> 0
+    | false -> load_word g (record + i * 8)
+
+let row_pair : bytes -> u32 -> u32 -> (u32, u32) :=
+  | g record i -> match row_key g record i with
+    | 0   -> (0, 0)
+    | key -> (key, load_word g (record + i * 8 + 4))
 
 // The type that a row gives a key, or zero.
 let kept_type : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -96,30 +107,23 @@ let kept_type : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // fill_row takes the first free pair, so nothing stands behind one.
 let function_input : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g record key i -> match i = generate_row_limit with
-    | true  -> 0
-    | false -> match load_word g (record + i * 8) with
-      | 0 -> 0
-      | _ when load_word g (record + i * 8) = key -> load_word g (record + i * 8 + 4)
-      | _                                         -> function_input g record key (i + 1)
+  | g record key i -> match row_key g record i with
+    | 0 -> 0
+    | found when found = key -> load_word g (record + i * 8 + 4)
+    | _                      -> function_input g record key (i + 1)
 
 // Two rows of one function are the same when both give the same keys the same
 // types. An argument may tell a parameter before another one or after it, so
 // the keys stand in any order.
 let same_row : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | g b first second i -> (
-    let place := match i = generate_row_limit with
-      | true  -> 0
-      | false -> row_record first + i * 8;
-    let key := match place with
-      | 0 -> 0
-      | _ -> load_word g place;
+    let (key, ty) := row_pair g (row_record first) i;
     match true with
-      | _ when place = 0 -> true
-      | _ when key = 0   -> load_word g (row_record second + i * 8) = 0
-      | _ when kept_type g b second key = load_word g (place + 4) ->
+      | _ when i = generate_row_limit -> true
+      | _ when key = 0                -> row_key g (row_record second) i = 0
+      | _ when kept_type g b second key = ty ->
         same_row g b first second (i + 1)
-      | _                                                         -> false
+      | _                                    -> false
   )
 
 let copy_words : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
