@@ -6,7 +6,9 @@ let env.deps.compiler.backends.native.host_process.(host_close)
 let env.deps.compiler.backends.native.process.(select_output)
 let env.deps.driver.native.host.(append_bytes, open_file, read_file)
 let env.package.compiler.book.content.(find_text)
-let env.package.compiler.book.results.(result_list, search_panel)
+let env.package.compiler.book.results.(
+  activation, module_span, result_list, search_panel
+)
 let env.package.compiler.native.checks.(checked, digits, identical, path_arg, require)
 let env.package.compiler.native.run.(compile, observe, run)
 let env.package.compiler.native.units.(join, source_part, write_part)
@@ -78,7 +80,7 @@ let package_input : bytes -> bytes -> bytes :=
 let check_panel : bytes -> u32 :=
   | output -> (
     let html  := alloc 262144;
-    let _     := checked (read_file output html) output;
+    let n     := checked (read_file output html) output;
     let start := "<ul id=\"results\">\n";
     let list  := find_text html start 0;
     let _     := check_field html list;
@@ -87,9 +89,7 @@ let check_panel : bytes -> u32 :=
     let index := find_text html rules first;
     let _     := check_links html first index;
     let _     := find_text html "<h2 id=\"rules-title\">" index;
-    let key   := find_text html "query.addEventListener('keydown'" index;
-    let _     := find_text html "event.isComposing" key;
-    find_text html "first.querySelector('a').focus()" key
+    check_activation html index n
   )
 
 let check_field : bytes -> u32 -> u32 :=
@@ -118,4 +118,26 @@ let check_links : bytes -> u32 -> u32 -> u32 :=
     let close   := "</ul>\n</div>\n";
     let valid   := result_list html row heading close first index;
     require valid "Ordered rule results and headings"
+  )
+
+// The single module wires search before the first invocation. Only an
+// uncomposed Enter with a visible match should move focus.
+let check_activation : bytes -> u32 -> u32 -> u32 :=
+  | html index n -> (
+    let open   := "<script type=\"module\">\n";
+    let finish := "</script>\n</body>\n</html>\n";
+    let tags   := ("<script", open, "</script>", finish);
+    let (valid, bounds) := module_span html tags index n;
+    let _        := require valid "Search module";
+    let input    := "query.addEventListener('input', invoke)\n";
+    let key      := "query.addEventListener('keydown', event => {\n";
+    let handlers := (input, key, "  if (event.key !== 'Enter') return\n");
+    let ime      := "  if (event.isComposing || event.keyCode === 229) return\n";
+    let first    := "  const first = [...rows].find(row => !row.hidden)\n";
+    let guards   := (ime, first, "  if (!first) return\n");
+    let select   := "  first.querySelector('a').focus()\n";
+    let focus    := ("  event.preventDefault()\n", select, "})\ninvoke()\n");
+    let event    := "query.addEventListener(";
+    let ok       := activation html event handlers guards focus bounds;
+    require ok "Search keyboard and startup"
   )
