@@ -6,13 +6,18 @@ One program of the [syntax tests](README.md) checks the token table of
 ## Cases
 
 [tokens.lyr](tokens.lyr) lists the token table, each kind with its byte
-span, for 144 sources written from the
+span, for 150 sources written from the
 [source profile](../../../lyren/.x/spec/03-syntax.md). Malformed UTF-8
 gives one error token per byte: a lone `ff` between two names, as in
 `syntax_invalid` of [the source profile](README.md#scenarios-of-the-source-profile),
 a sequence cut short by the end, an overlong form and a surrogate.
 U+202E between two letters is one error token, so no name contains it,
 and a combining acute stays in its name. `→` and `->` are the same token.
+
+The cases for decimal digits cover two, three and four bytes, a digit at
+the start, a digit after an ASCII numeral and a superscript. The
+[table test](composed.lyr) compares the non-ASCII digits with the category
+and identifier properties of [Unicode](../../../lyren/std/text/unicode/).
 
 The rest read holes in strings. `"a${"b${1}"}"` from `syntax_nested` and
 `"x=${1 + 2}"` are one string each. Braces nest in a hole, `\$` keeps
@@ -234,6 +239,6 @@ other byte fails. The runner compares the summary lines of the halves
 with [tokens.out](tokens.out):
 
 ```text
-tokens: 144 cases, 1 edit, 2000 random
+tokens: 150 cases, 1 edit, 2000 random
 tokens: 8000 holes and 15000 lines in one literal, 10000 unclosed
 ```
