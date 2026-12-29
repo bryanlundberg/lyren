@@ -6,7 +6,7 @@
 // suites in the full dialect see full_suites.lyr, and for how S0 suites run again
 // changed_runs.lyr.
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 // common is the file for the results of all suites and the number of lanes. A suite
 // alone has 0 there and shows its report at once.
@@ -66,13 +66,9 @@ let try_changes : changed_suite -> u32 -> u32 -> u32 :=
     let (results, _) := run_lanes (mutants trial) targets plans shares lanes;
     let _       := all_tried results shares;
     let _       := decide_natively trial targets results shares lanes;
-    let letters := joined_letters results 0 shares (literal "");
-    let _       := match length letters with
-      | _ when length letters = count -> 0
-      | _                             -> fail "A changed suite could not run.";
-    let fd := scratch_file 0;
-    let _  := write_results rows (buffer letters) fd 0 0;
-    read_fd fd
+    let letters := alloc count;
+    let _       := joined_letters results letters each 0;
+    write_results rows letters 0 0 0
   )
 
 let count_changes : bytes -> u32 -> u32 -> u32 :=
@@ -118,32 +114,39 @@ let not_tried : bytes -> u32 -> u32 :=
     fail "A changed suite could not run."
   )
 
-let joined_letters : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | results i count letters -> match count - i with
-    | 0 -> letters
-    | _ -> (
-      let more := load_word results (i * result_size + 4);
-      append letters more |> joined_letters results (i + 1) count
+// A group returns one letter per change, including the last, shorter
+// group. Check its length before filling its part of the report.
+let joined_letters : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | results letters each i -> match size letters - i with
+    | 0    -> i
+    | left -> (
+      let more := load_word results (i / each * result_size + 4);
+      let n    := chunk (left, each);
+      let _    := ensure (length more = n) "A changed suite could not run.";
+      let _    := read_store (more + 4) letters i n;
+      joined_letters results letters each (i + n)
     )
 
-// A row is a result already or gets the letter that the run of its change left.
+// Each substitution shortens an x row to a letter, a space and the
+// fields after the tab. Write forward in the private buffer of offered
+// rows. The destination never reaches the next unread byte.
 let write_results : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | rows letters fd i count -> match get (rows, i) with
-    | 0   -> 0
+  | rows letters i count at -> match get (rows, i) with
+    | 0   -> record_bytes rows 0 at
     | 120 -> (
-      let end    := line_end rows i;
+      let end    := line_end rows i + 1;
       let change := stop rows i + 1;
-      let head   := alloc 2;
-      let _      := put (head, 0, get (letters, count));
-      let _      := put (head, 1, 32);
-      let _      := write_all fd head 0 2;
-      let _      := write_all fd rows change (end + 1 - change);
-      write_results rows letters fd (end + 1) (count + 1)
+      let _      := put (rows, at, get (letters, count));
+      let _      := put (rows, at + 1, 32);
+      let next   := write_part rows rows change end (at + 2);
+      write_results rows letters end (count + 1) next
     )
     | _   -> (
-      let end := line_end rows i;
-      let _   := write_all fd rows i (end + 1 - i);
-      write_results rows letters fd (end + 1) count
+      let end  := line_end rows i + 1;
+      let next := match at = i with
+        | true  -> end
+        | false -> write_part rows rows i end at;
+      write_results rows letters end count next
     )
 
 // What becomes of the changes of one target, each x FROM TO TEXT, a tab and its name.
