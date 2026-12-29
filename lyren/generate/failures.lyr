@@ -413,9 +413,34 @@ let lower_fail : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
-// x? gives what ok carries and raises what err carries. An x that is known to be no
-// result is a type error.
+// A mark consumes a direct ok or err before the result needs a representation.
+// Keep generated cleanup marks, shadowed names and the two sides of a sum out.
+let immediate_result : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> match true with
+    | _ when node_fact b node = cleanup_failure -> (0, 0)
+    | _ when node_fact b node = cleanup_result  -> (0, 0)
+    | _ -> (
+      let inner := unwrapped b (first_child b node);
+      let (tag, argument) := carried_value g b inner;
+      match argument with
+        | 0 -> (0, 0)
+        | _ when prelude_code b (first_child b inner) = word_ok + tag ->
+          (tag, argument)
+        | _                                                           -> (0, 0)
+    )
+
+// x? gives what ok carries and raises what err carries. The payload runs once,
+// including any effects that precede the failure.
 let propagate : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
+    let (tag, argument) := immediate_result g b node;
+    match argument with
+      | 0              -> propagate_value g b node
+      | _ when tag = 0 -> lower g b argument
+      | _              -> lower_fail g b argument (node_start b node)
+  )
+
+let propagate_value : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
     let at   := node_start b node;
     let fact := node_fact  b node;

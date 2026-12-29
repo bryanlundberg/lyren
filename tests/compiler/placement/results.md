@@ -23,6 +23,8 @@ evaluator say of them.
 | result_letters | Instances of one function raise a text and a word. | `value (ok 3, err "x", err 1)` |
 | result_again | An arm of a kept attempt raises another type. | `value (err (some "in"), ok 4)` |
 | result_try | `x?` twice in one expression, and a kept attempt. | `value "16 zero"` |
+| result_immediate | `?` takes a direct `ok` or raises an `err`. Each payload runs once, including a contextual `u8` and a product. | `log 5 7 11`, then `value (ok 5, err 7, 251, 11, (4294967297, 3))` |
+| result_shadowed | A function named `ok` adds one before returning a result. | `value 5` |
 | result_high | An `i64` through `x?` and a kept attempt. | `value -12884901887` |
 | result_kept | Attempts that a call keeps. | `value 115` |
 | result_picked | `attempt e` takes one of three failures that leave an arena. | `value (ok (err 7), err "one", ok (ok 103), err (8589934592, -3))` |
