@@ -479,13 +479,10 @@ same number. When the host names it, the driver clears the word of all of them, 
 tries again at its turn. If a request is given up, the wait of the host ends with the last
 one that has its number. A call that nobody waits for any more closes its connection.
 
-[webassembly.lyr](../cli/webassembly.lyr) puts this text behind the runtime only if the
-program names `driver_net` or `host_open_port`. A text in it can do that, too, and it costs
-such a program a few bytes. Any other command gets [wasi_times.lyr](wasi_times.lyr).
-Both share [wasi_loop.lyr](wasi_loop.lyr). Starting a file request selects
-[program_paths.lyr](program_paths.lyr) for its completion and cancellation.
-A component with only sockets and timers keeps [program_streams.lyr](program_streams.lyr)
-and imports no file operations.
+[webassembly.lyr](../cli/webassembly.lyr) selects this driver for `driver_net` or
+`host_open_port` even in a string, else [wasi_times.lyr](wasi_times.lyr). Both use
+[wasi_loop.lyr](wasi_loop.lyr). Only a file request needs [program_paths.lyr](program_paths.lyr).
+Sockets and timers alone use [program_streams.lyr](program_streams.lyr).
 
 ## Tasks on other workers
 
