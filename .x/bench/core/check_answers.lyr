@@ -1,7 +1,9 @@
 let env.core.(
-  bool.(bool, false, true),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
   effect.(diverge),
-  num.(u8),
+  mem.(ref),
+  num.(u8, u32),
   option.(none, some),
   text.(str),
 )
@@ -192,6 +194,50 @@ let invalid : () -> exit / diverge :=
         invalid_window,
         invalid_window,
         invalid_window
-      ) -> success
+      ) -> partitions ()
       | _ -> failure 5
   )
+
+// Run every window width from one byte to the complete capture. Feed
+// back the returned offset and refill at byte zero in each fresh view.
+let partitions : () -> exit / diverge :=
+  | () -> (
+    let want    := str.bytes "answer\nother";
+    let eof     := widths want (str.bytes "answer")        true  1;
+    let lf      := widths want (str.bytes "answer\n99")    true  1;
+    let nul     := widths want (str.bytes "answer\u{0}99") true  1;
+    let short   := widths want (str.bytes "answe")         false 1;
+    let long    := widths want (str.bytes "answers")       false 1;
+    let cr      := widths want (str.bytes "answer\r\n")    false 1;
+    let changed := widths want (str.bytes "answEr\n99")    false 1;
+    match eof ∧ lf ∧ nul ∧ short ∧ long ∧ cr ∧ changed with
+      | true  -> success
+      | false -> failure 6
+  )
+
+let widths : ref (slice u8) -> ref (slice u8) -> bool -> u32 -> bool / diverge :=
+  | want data expected width when width ≤ slice.len data -> (
+    let ok := chunks want data expected width 0;
+    ok ∧ widths want data expected (width + 1)
+  )
+  | _ _ _ _ -> true
+
+let chunks : ref (slice u8) -> ref (slice u8) -> bool -> u32 -> u32 -> bool / diverge :=
+  | want data expected width offset when offset < slice.len data -> (
+    let total := slice.len data;
+    let count := match total - offset with
+      | left when left < width -> left
+      | _                      -> width;
+    let end := offset + count;
+    match end with
+      | stop when offset < stop ∧ stop ≤ slice.len data -> (
+        let window := data[offset..stop];
+        match answer_window want window (0, count) offset total with
+          | more_answer next when (next = stop) ∧ next < total ->
+            chunks want data expected width next
+          | answer_match ok -> decide_bool (ok = expected)
+          | _               -> false
+      )
+      | _                                               -> false
+  )
+  | _ _ _ _ _ -> false
