@@ -450,7 +450,7 @@ numbers. The first and the last use the longest order of all passes:
 [bounds.lyr](bounds.lyr) checks [bounds](../../../../coda/graph/bounds.lyr) and
 replacements on every pair of intervals from [ten endpoints](samples.lyr).
 Allow loose bounds but require exact replacements at every listed input.
-[distances.lyr](distances.lyr) checks [loops](loops.md#strided-gaps) separately.
+[distances.lyr](distances.lyr) checks [loops](loops.md#strided-gaps) in two runs.
 
 For [bit facts](../../../../coda/graph/bounds.md#bits-of-a-word) it also takes
 every three-bit number with every mask of fixed bits and repeats both in the

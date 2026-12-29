@@ -183,8 +183,23 @@ the loop.
   Count back from the last member in whole strides. The first member
   at or above 1 then lies `(last - 1) % stride` bytes above 1. Test
   that remainder against 15. For the reverse order start at `-last`
-  and finish at `-first` with the same stride. On overflow use every
-  word with stride one. See [strided gaps](../../tests/compiler/coda/graph/loops.md#strided-gaps).
+  and finish at `-first` with the same stride.
+  See [strided gaps](../../tests/compiler/coda/graph/loops.md#strided-gaps).
+
+  When the arc covers all words, keep the original `p + m*i` with
+  i in 0..width. Ask [which offsets occur](affine_gaps.lyr) in each
+  direction. Shift the target to 0..14. If m is even, all terms
+  have the same low bit r. Remove that bit and halve the modulus.
+  The target now ends at `floor((14 - r) / 2)`. At each such step
+  reject the order if r exceeds the current upper bound.
+
+  For an odd step, each target has a unique index modulo the reduced
+  period. Multiply the distance to the first target by the [inverse](bounds.lyr)
+  of the step. Add that inverse for each successive target. A target
+  occurs if its least nonnegative index is at most width. This takes
+  at most 15 probes per order regardless of the number of wraps.
+  Use the full arc for containment and for two independent bases.
+  See [wrapped gaps](../../tests/compiler/coda/graph/loops.md#wrapped-gaps).
 
   Save two words per stream in the 128 bytes that the writer later
   uses for 32 pending stores. All pairs are settled before the first

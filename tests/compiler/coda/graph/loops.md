@@ -176,6 +176,8 @@ and [vector runs](vectors.txt).
   the greatest word in `split`. Keep its vector copy.
 - The gap in `before` runs from -127 to zero. It misses 1..15,
   including at equal starts. For `both` test only the reverse order.
+  In the `cyclic_wide` edit the gap is `(9 - 2^30)*x`. Only multiples
+  of four can come close. The first positive gap is 36 at x = 4.
   In `crossing` one more byte brings both directions into play.
   In `wrapped` the second stream starts in -7..0 and can trap.
 - [distances.lyr](distances.lyr) reverses either or both arcs of
@@ -388,15 +390,19 @@ gaps are 0 and 17. In `fixed`, the first start is always 16.
 
 In `wide` the gap is `(2^30 + 3)*x`. Its width overflows. At x = 4
 the gap is 12, so three copies carry the initial word 36 bytes forward.
-With only the low two bits of x in [this edit](remaining.txt), the
-width fits and the only small gap is zero. Check the [original](remaining_actions.txt)
-and [rewritten](vectors.txt) functions, including the trap at x = 1.
+No gap in −15..−1 occurs, so the [test](modules/spaced_gaps_less.coda)
+only needs the forward direction. With just the low two bits of x
+in [this edit](remaining.txt), the width fits and the only small gap
+is zero. Check the [original](remaining_actions.txt) and [rewritten](vectors.txt)
+functions, including the trap at x = 1.
 
-Run [distances.lyr](distances.lyr) separately from [bounds.lyr](bounds.lyr)
-so each has its own step budget. Both use [the same endpoints](samples.lyr).
-Also check 282,880 progressions starting at −64 through 63 with magnitudes
-0 through 64 in both directions and 1 through 17 steps. Compare the test
-for 1..15 with direct enumeration, including the starting value.
+Suite 52 runs [distances.lyr](distances.lyr) twice to give each group
+its own step budget. Empty input checks pairs of intervals from
+[the same endpoints](samples.lyr) as [bounds.lyr](bounds.lyr).
+The byte `a` checks affine extrema, exit steps and [wrapped gaps](#wrapped-gaps).
+Empty input also checks 282,880 progressions starting at −64 through 63
+with magnitudes 0 through 64 in both directions and 1 through 17 steps.
+Compare the test for 1..15 with direct enumeration, including the start.
 
 ## Trip peaks
 
@@ -533,3 +539,26 @@ the seed has not. At odd inputs in `touch` both words are equal.
 [distances.lyr](distances.lyr) supplies the exact distance at each corner
 where the exit is known to fit. A short arc and the whole circle must
 give the same exact count. An upper distance alone must allow that count.
+
+## Wrapped gaps
+
+In [apart](modules/wrapped_gaps.coda) the starts differ by
+`(9 - 2^31)*x` for x in 0..7. Odd inputs land far apart. Even inputs
+give 0, 18, 36 or 54. Neither order can give a gap of 1..15 bytes.
+The [copy](modules/wrapped_gaps_less.coda) needs no distance test.
+In `near` the coefficient is two less. At x = 2, a gap of 14
+propagates the input word to offset 28. Keep that order. Exchange
+the addresses in `back` and `close`. Use an even scale in `even`,
+a constant start in `fixed` and inputs −8..−1 in `high`.
+
+In `last`, the last input reaches a gap of 3 since
+`7 * 613566757 = 2^32 + 3`. In `miss`, raising the scale by two
+gives 17 instead. [Edits](remaining.txt) shorten the interval,
+put the gap exactly at 16 and allow both orders by shifting one start.
+Compare [scalar](remaining_actions.txt) and [lane](vectors.txt) results,
+including out-of-bounds traps.
+
+For each width 0..17, [distances.lyr](distances.lyr) enumerates the
+two orders with 64 scales near a half, third, quarter or seventh of
+the modulus and offsets −16..15. Check six whole-word inputs separately
+where the period alone determines the reachable offsets.

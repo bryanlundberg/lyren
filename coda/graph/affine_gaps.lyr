@@ -1,6 +1,7 @@
 // Bounds on the positive part of the distance from p + m*i to q + n*i for i in
 // 0..width. Compute both words modulo 2^32 before comparing them.
 // Return the full range if the number of wraps is not bounded.
+// For lane hazards ask about small offsets directly, even across many wraps.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.package.graph.bounds
@@ -79,3 +80,50 @@ let around : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) 
       let b := distance (x + m) (y + n);
       (lesser low (lesser a b), greater high (greater a b))
     )
+
+// Keep the arc for the test of unavoidable overlap. If the product
+// spans a whole word, the stride in the arc has been lost. Ask which
+// of the 15 dangerous offsets can actually occur in each direction.
+let {pub} directions : u32 -> u32 -> u32 -> (u32, u32, bool, bool) :=
+  | width m p -> (
+    let (a, z, stride) := bounds.affine_run 0 width m p;
+    match true with
+      | _ when z - a < bounds.most ->
+        (a, z, bounds.hits a z stride 15, bounds.hits (0 - z) (0 - a) stride 15)
+      | _ when m = 1 -> (a, z, true, true)
+      | _ -> (
+        let forward := enters width m (p - 1) 14 bounds.most;
+        let reverse := enters width (0 - m) (0 - p - 1) 14 bounds.most;
+        (a, z, forward, reverse)
+      )
+  )
+
+// Does start + step*i enter 0..cap modulo mask + 1? An even step
+// fixes the low bit. Remove it from both the progression and the
+// window. Once the step is odd, each target has one index per period.
+let enters : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | width step start cap mask -> match true with
+    | _ when start < cap + 1 -> true
+    | _ when step = 0        -> false
+    | _ when step % 2 = 0 -> match start % 2 with
+      | bit when cap < bit -> false
+      | bit -> enters width (step / 2) (start / 2) ((cap - bit) / 2) (mask / 2)
+    | _ when mask < width -> true
+    | _ -> (
+      let inverse := bounds.landing step 1;
+      indices width (0 - start * inverse) inverse cap (mask + 1)
+    )
+
+// Successive targets advance the index by the inverse. A zero period
+// stands for 2^32, where the word already gives the first index.
+let indices : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | width first step left period -> (
+    let i := match period with
+      | 0 -> first
+      | _ -> first % period;
+    match width < i with
+      | false -> true
+      | true  -> match left with
+        | 0 -> false
+        | _ -> indices width (i + step) step (left - 1) period
+  )
