@@ -37,7 +37,9 @@ let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, size)
 let env.package.capacity.entries.(
   below, count_start, deep, delimiter, entry_suffix, field_ends, file_lines,
-  mark_note, names_in_order, note_marked, place_of, raw_span, row_span, top,
+  foreign, kept, mark_note, may_go, named, names_in_order, note_marked,
+  place_of, raw_span, root_rows, row_span, settled, standing, stays, top,
+  view, whole_graph,
 )
 let env.std.checksum.fnv
 let env.std.cmp.(equal, greater, less, same, same_run, words)
@@ -69,13 +71,14 @@ let answer : bytes -> u32 :=
     let _       := add_files entries root files;
     let limit   := add_notes entries used 1;
     let _       := add_graph entries graph [] "";
-    let (open, sum)  := weighed entries budget (view_of graph) 0 [] 0;
+    let seen    := view_of graph;
+    let (open, sum)  := weighed entries budget seen 0 [] 0;
     let (count, kib) := sorted entries open |> released entries budget sum 0 0;
     let _ := print.decimal count;
     let _ := write 9;
     let _ := print.decimal kib;
     let _ := write 10;
-    let _ := print_state (view_of graph) budget (sum - kib);
+    let _ := print_state seen budget (sum - kib);
     let _ := match budget with
       | 0 -> 0
       | _ -> alloc limit |> marked entries 0 |> print_notes used 1;
@@ -317,19 +320,6 @@ let add_programs : table -> [output] -> bytes -> bytes -> u32 :=
         add_programs entries rest package target
       )
 
-// The rows of a root alone, which a command for file suites has, name no
-// target. Then no product is known to be one that nothing names.
-let view := (
-  | whole_graph
-  | root_rows
-)
-
-let standing := (
-  | foreign // Not from lyr, so it does not count.
-  | stays
-  | may_go
-)
-
 // The entries that may go, and what all of them take.
 let weighed : table -> u32 -> view -> u32 -> [u32] -> u32 -> ([u32], u32) :=
   | entries budget seen row open sum -> (
@@ -362,7 +352,7 @@ let standing_of : table -> u32 -> view -> u32 -> standing :=
       | deep (start := start, stop := stop) -> match cell entries row has_key with
         | _ when is_slice ".suites" name start stop -> may_go
         | 0 -> foreign
-        | _ -> named entries seen row
+        | _ -> named seen (cell entries row in_graph)
   )
 
 let config_entry : bytes -> u32 -> table -> u32 -> view -> u32 -> standing :=
@@ -374,7 +364,7 @@ let config_entry : bytes -> u32 -> table -> u32 -> view -> u32 -> standing :=
     // An earlier lyr had a file for each plan.
     | _ when is_at "plan." name leaf -> may_go
     | _ when budget = 0              -> may_go
-    | _                              -> named entries seen row
+    | _                              -> named seen (cell entries row in_graph)
 
 let name_of : table -> u32 -> bytes :=
   | entries row -> (
@@ -382,20 +372,6 @@ let name_of : table -> u32 -> bytes :=
     let start := cell entries row name_start;
     slice start (start + cell entries row name_size) input
   )
-
-// A budget of 0 leaves only the products of targets, since lyr can make all
-// else again.
-let kept : u32 -> standing :=
-  | budget -> match budget with
-    | 0 -> may_go
-    | _ -> stays
-
-let named : table -> view -> u32 -> standing :=
-  | entries seen row -> match cell entries row in_graph with
-      | 0 -> match seen with
-        | whole_graph -> may_go
-        | root_rows   -> stays
-      | _ -> stays
 
 let view_of : [bytes] -> view :=
   | graph -> match graph with
@@ -470,14 +446,10 @@ let released : table -> u32 -> u32 -> u32 -> u32 -> [u32] -> (u32, u32) :=
         )
         | _                   -> (count, kib)
 
-// The rows of a root do not tell which products can go. So if the rest is too
-// large, that is still open.
 let print_state : view -> u32 -> u32 -> u32 :=
-  | seen budget sum -> match seen with
-    | whole_graph -> print_budget budget
-    | root_rows   -> match sum with
-      | _ when budget < sum -> print.line "-"
-      | _                   -> print_budget budget
+  | seen budget sum -> match settled seen budget sum with
+    | true  -> print_budget budget
+    | false -> print.line "-"
 
 let print_budget : u32 -> u32 :=
   | budget -> (
