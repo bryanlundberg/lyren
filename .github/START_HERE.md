@@ -216,7 +216,7 @@ checks request settlement and notification consumption. Run
 Both generator filters use
 [checked index arithmetic](../lyren/generate/arrays.md#lengths-that-a-call-finds).
 [Suite 41](../tests/compiler/placement/lists/index.txt) exercises array lengths
-and `fin` bounds without a prior check.
+and `fin` bounds without a prior check. It also [checks direct box fills](../tests/compiler/placement/README.md) at the two-word limit.
 [TYP.INDEX.047 and 056–058](../lyren/.x/tests/types/indices/explicit.lyr) check
 explicit lengths, shadowing and bounds in [replay](../lyren/.x/tests/reproduce.md).
 Arrays inside tuples, options, boxes or `ref` still cannot supply that length.
