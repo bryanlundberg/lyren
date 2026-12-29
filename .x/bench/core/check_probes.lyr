@@ -1,0 +1,65 @@
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8),
+  option.(none, some),
+)
+let env.samples.(probe_at, remember_probe)
+let env.std.host.(exit, failure, success)
+
+let storage := arena 1024
+
+let main : () -> exit / alloc, fail oom, state, diverge :=
+  | () -> match commands () with
+    | true  -> success
+    | false -> failure 1
+
+// A skipped middle column leaves a hole. A clipped write must leave
+// the previous plan intact even when the executable handle changes.
+let commands : () -> bool / alloc, fail oom, state, diverge :=
+  | () -> (
+    let data : vec u8 := mut (vec.empty_in storage ());
+    fill data;
+    match vec.len data with
+      | 144 -> (
+        let args    := ((1, 2, 3, 4, 5), (6, 7, 8));
+        let more    := ((1, 2, 9, 6, 5), (6, 16909060, 8));
+        let a       := remember_probe (mut data[0..144]) 1 11 args;
+        let d       := remember_probe (mut data[0..144]) 4 44 more;
+        let cut     := remember_probe (mut data[0..143]) 4 11 args;
+        let zero    := remember_probe (mut data[0..144]) 0 11 args;
+        let past    := remember_probe (mut data[0..144]) 5 11 args;
+        let missing := remember_probe (mut data[0..144]) 2 0  args;
+        let stored  := a ∧ d ∧ ¬cut ∧ ¬zero ∧ ¬past ∧ ¬missing;
+        stored ∧ selected data[0..144]
+      )
+      | _   -> false
+  )
+
+let fill : mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | data when vec.len data < 144 -> (
+    vec.push 0 data;
+    fill data
+  )
+  | _                            -> ()
+
+let selected : ref (slice u8) -> bool :=
+  | rows when 144 ≤ slice.len rows -> (
+    let last  := probe_at rows 108 44;
+    let first := probe_at rows 0   11;
+    let found := match (last, first) with
+      | (some ((1, 2, 9, 6, 5), (6, 16909060, 8)), some ((1, 2, 3, 4, 5), (6, 7, 8))) ->
+        true
+      | _ -> false;
+    let cut     := probe_at rows[0..143] 108 44;
+    let stale   := probe_at rows 108 11;
+    let shifted := probe_at rows 4   1;
+    let empty   := probe_at rows 36  0;
+    match (cut, stale, shifted, empty) with
+      | (none, none, none, none) -> found
+      | _                        -> false
+  )
+  | _                              -> false

@@ -215,6 +215,47 @@ let {pub} next_probe : ref (slice u8) -> u32 -> u32 -> native_step / diverge :=
   )
   | _ _ _ -> broken_schedule
 
+// The warmup visits columns in order, so its next cursor is one past
+// the column even when it skipped a tool. Keep the executable and eight
+// immutable command handles at the same offset as its 36-byte timing row.
+let {pub} remember_probe :
+  mut (slice u8) -> u32 -> u32 -> ((u32, u32, u32, u32, u32), (u32, u32, u32)) ->
+    bool / state :=
+  | table next exe ((output, args, base, last, query), (path, rss, input))
+    when 0 < next ∧ next ≤ 4 ∧ 0 < exe ∧ 36 * next ≤ slice.len table -> (
+      let at := 36 * (next - 1);
+      store table at exe
+        ∧ store table (at + 4) output
+        ∧ store table (at + 8) args
+        ∧ store table (at + 12) base
+        ∧ store table (at + 16) last
+        ∧ store table (at + 20) query
+        ∧ store table (at + 24) path
+        ∧ store table (at + 28) rss
+        ∧ store table (at + 32) input
+    )
+  | _ _ _ _ -> false
+
+// Measured rounds rotate. Read by the selected slot and check the
+// executable so a missing or stale row cannot launch another program.
+let {pub} probe_at :
+  ref (slice u8) -> u32 -> u32 -> option ((u32, u32, u32, u32, u32), (u32, u32, u32)) :=
+  | table at exe
+    when at ≤ 108
+      ∧ (rem at 36 = 0)
+      ∧ at + 36 ≤ slice.len table
+      ∧ 0 < exe
+      ∧ (word table at = exe) -> (
+        let output := word table (at + 4);
+        let args   := word table (at + 8);
+        let base   := word table (at + 12);
+        let last   := word table (at + 16);
+        let query  := word table (at + 20);
+        let peak := (word table (at + 24), word table (at + 28), word table (at + 32));
+        some ((output, args, base, last, query), peak)
+      )
+  | _ _ _ -> none
+
 // Every row needs one word for the executable plus one per measured
 // round. A wrapped stride would silently select fewer rounds.
 let {pub} table_size : u32 -> u32 -> option (u32, u32) :=

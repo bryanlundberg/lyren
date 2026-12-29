@@ -56,7 +56,9 @@ let compare_native : u32 -> u32 -> u32 :=
     let full   := append packed (literal "\tbuild\t--dialect\tfull\t.x/bench/");
     let direct := full_probe dir full "mix_full";
     let parts  := full_probe dir full "reference_full";
-    let _ := measure_samples t (oracle, direct, parts, alloc 4) (0, 0) (native_input 0);
+    let checks := (oracle, direct, parts, alloc 4);
+    let files  := (probe_path "seed", 0);
+    let _      := measure_samples t checks (alloc 144) files (native_input 0);
     let times  := literal "language,bytes,median_wall_ns,min_wall_ns,max_wall_ns,";
     let header := append times (literal "peak_rss_kib,samples\n");
     let _      := extend "compare.log" header;
@@ -117,43 +119,51 @@ let baseline : u32 -> (bytes, bytes, u32, bytes) -> u32 :=
       )
   )
 
+// Only the path survives a seed change. The references and both timed
+// launches read the new contents before moving to the next input.
 let measure_samples :
-  bytes -> (u32, u32, u32, bytes) -> (u32, u32) -> native_step -> u32 :=
-  | t checks files step -> match step with
+  bytes -> (u32, u32, u32, bytes) -> bytes -> (u32, u32) -> native_step -> u32 :=
+  | t checks plans files step -> match step with
     | native_complete  -> 0
     | broken_schedule  -> fail "Incomplete native seed schedule.\n"
     | verify_seed info -> (
       let (round, value) := info;
-      let data := verified_input checks value;
-      measure_samples t checks data (next_probe t round 0)
+      let (input, _) := files;
+      let want := verified_input checks input value;
+      measure_samples t checks plans (input, want) (next_probe t round 0)
     )
     | warm_executable info    -> (
       let (next, exe) := info;
       let (input, want) := files;
-      let _ := ensure (same (run exe input) want) "Incorrect warmup.\n";
-      measure_samples t checks files (next_probe t 0 next)
+      let _      := ensure (same (run exe input) want) "Incorrect warmup.\n";
+      let stored := match timing_commands exe input with
+        | prepared args -> remember_probe plans next exe args;
+      let _ := ensure stored "Missing native command slot.\n";
+      measure_samples t checks plans files (next_probe t 0 next)
     )
     | measure_executable info -> (
       let (round, next, slot, exe) := info;
-      let (input, want) := files;
-      let sample := timed_run (timing_commands exe input) want round;
+      let (_, want) := files;
+      let (found, args) := probe_at plans slot exe;
+      let _      := ensure found "Missing native probe commands.\n";
+      let sample := timed_run (prepared args) want round;
       let stored := keep_native_sample t slot round sample;
       let _      := ensure stored "Missing native sample.\n";
-      measure_samples t checks files (next_probe t round next)
+      measure_samples t checks plans files (next_probe t round next)
     )
 
-let verified_input : (u32, u32, u32, bytes) -> u32 -> (u32, u32) :=
-  | (oracle, direct, halves, expected) value -> (
+let verified_input : (u32, u32, u32, bytes) -> u32 -> u32 -> u32 :=
+  | (oracle, direct, halves, expected) input value -> (
     let seed := match stage_seed value expected with
       | true  -> record_bytes expected 0 1
       | false -> fail "Unknown benchmark input.\n";
-    let input := stage_file (literal "reports") "seed" seed;
-    let want  := run oracle input;
-    let _     := ensure (mix_answer value expected) "Unknown benchmark input.\n";
-    let _     := ensure (is want expected) "Native reference differs.\n";
-    let _     := ensure (is (run direct input) expected) "Full mix differs.\n";
-    let _     := ensure (is (run halves input) expected) "Full reference differs.\n";
-    (input, want)
+    let _    := save input seed;
+    let want := run oracle input;
+    let _    := ensure (mix_answer value expected) "Unknown benchmark input.\n";
+    let _    := ensure (is want expected) "Native reference differs.\n";
+    let _    := ensure (is (run direct input) expected) "Full mix differs.\n";
+    let _    := ensure (is (run halves input) expected) "Full reference differs.\n";
+    want
   )
 
 // All five specialization samples share these arguments. Only the

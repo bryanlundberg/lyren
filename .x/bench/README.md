@@ -157,8 +157,14 @@ The [selector](core/samples.lyr) uses the same schedule for seed files
 and launches. Check the order and end with
 `"$lyr" exec --dialect full .x/bench/core/check_launches.lyr`.
 The starting slot rotates each round. The selector skips unavailable
-tools and stops at each seed boundary. The driver checks
+tools and stops at each seed boundary. During warmup the driver saves
+the command handles for each available executable in a separate 36-byte
+row. Measured rounds select the row by its timing slot and check the
+executable handle before reuse. Only the path of `reports/seed` stays
+fixed. The driver replaces the file contents and checks
 the next seed against all three reference programs before another launch.
+Run `"$lyr" exec --dialect full .x/bench/core/check_probes.lyr` to check
+skipped columns, clipped command rows and stale handles.
 Each timed run uses Hyperfine
 without a shell, with a file for stdin and a fresh empty output file.
 The [filename writer](core/csv.lyr) appends `-<index>.json` to
