@@ -136,9 +136,9 @@ no general way to recover a witness of `r`.
 
 [numbers.lyr](numbers.lyr) holds the laws of natural numbers that need induction. The
 dependent checker [adds up orders](../../compiler/dependent/numbers.md) by itself.
-Import the laws with `let env.std.proof.numbers.(compare, compared, same)`.
-Importing `compared` brings both constructors into scope. Induction steps
-such as `next_quotient` stay private.
+List the constructors you use alongside the sum, as in
+`let env.std.proof.numbers.(compare, compared, high, low)`.
+Induction steps such as `next_quotient` stay private.
 
 The [page example](../../../tests/dependent/library/pages.lyr) uses `cut_twice`
 to split a position into a page number and a byte offset. Dividing by four

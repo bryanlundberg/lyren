@@ -47,17 +47,23 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [quotient.lyr](quotient.lyr) | propositions.lyr | A quotient that is a set, and maps out of it that compute |
 | [trees.lyr](trees.lyr) | none | Two maps of a tree after each other are the map of both functions, where a node has a list of trees |
 
-path.lyr and numbers.lyr are those of the [proof library](../../../lyren/std/proof/). The
-checker reads one unit, so join a file with all that it follows:
+The proofs that follow [path.lyr](../../../lyren/std/proof/path.lyr) import
+their dependencies as [modules](../../../lyren/compiler/dependent/modules.md).
+Check any one directly from the repository root. For example, checking lists
+also checks propositions, categories and adjunctions.
 
 ```sh
-cat lyren/std/proof/path.lyr tests/dependent/theorems/propositions.lyr \
-  tests/dependent/theorems/quotient.lyr > unit.lyr
-lyr check --dependent unit.lyr
+lyr check --dependent tests/dependent/theorems/lists.lyr
+lyr check --dependent tests/dependent/theorems/quotient.lyr
 ```
 
-The [native test](../../compiler/evidence/theorems.lyr) does the same. Behind each unit it
-puts a false claim from [reject](reject/), which must fail in its last line.
+The proofs that follow [numbers.lyr](../../../lyren/std/proof/numbers.lyr)
+still share one scope. Join those files in the order above.
+
+The [native test](../../compiler/evidence/theorems.lyr) closes imported modules
+with the same headers as the driver. It appends a false claim from
+[reject](reject/) to the last file, where the claim can use its private names.
+The checker must reject the claim on its last line.
 
 ## What differs from Lean
 
