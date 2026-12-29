@@ -52,11 +52,19 @@ Only the last space disappears. Try the same lines with 65,533 copies of
 `z` in front. The space now ends the first chunk and must still give the
 same result.
 
-An incomplete input pair can end the stream or fill the chunk.
+An incomplete input word can end the stream or fill the chunk.
 Send 65,533, 65,534, 65,535 and 65,536 copies of `a` to the trimmer.
 Expect the original bytes each time. Append a byte of value 255 to
 each input and repeat. All four must exit one. The first two write
 nothing and the last two write exactly 65,535 copies of `a`.
+
+Repeat the alphabet from `a` through `p` and cut it at every length
+from eight bytes before to nine bytes after both the first and second
+chunk boundaries. The answer must match exactly, including each partial
+word. Append NUL, 128 or 255 and expect only the completed chunks with
+exit one. Also try each byte from 128 through 255 and NUL at each of
+the first eight offsets, both at EOF and followed by enough letters to
+fill that word. No bytes of these short inputs may be emitted.
 
 ## Indentation across a chunk boundary
 
@@ -107,6 +115,11 @@ On `cb376dafd7`, repeat with 160,000 extra bytes. Retaining or dropping
 pairs of leading blanks returns the full 1,585,519 bytes. The single-byte
 indentation scan stopped at 1,531,114. Check both split references even
 when the joined sources grow and the byte counts change.
+
+On `ad96dff8a9`, use extensions of 192,000, 224,000 and 256,000 bytes.
+Expect 1,610,379, 1,634,577 and 1,659,854 bytes. The pair reader passed
+the first case but exhausted its fuel at 1,581,539 bytes on the last
+two. The word reader must complete all three.
 
 ## Space retained between reads
 

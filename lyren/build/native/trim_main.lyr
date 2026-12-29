@@ -4,9 +4,9 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get4, put)
+let env.s0.mem.(alloc, bytes, get4, put4)
 let env.package.trim.(
-  finish_pair, group_end, initial, scanner, tail_byte, trim_output, unpack
+  finish_word, group_end, initial, pack, scanner, tail_byte, trim_output, unpack
 )
 
 let main : u32 -> u32 :=
@@ -26,20 +26,27 @@ let stream_chunks : bytes -> scanner -> u32 :=
       )
   )
 
-// Pairs start at odd offsets from 1. At 65,535 only the first byte
-// fits. Leave the next byte for the following chunk.
+// Start at offset one and advance by four. Only three slots remain at
+// 65533. Never read a byte from the next chunk or past EOF.
 let read_chunk : bytes -> u32 -> (u32, bool) :=
-  | buf at -> match read 0 with
-    | 4294967295 -> (at, true)
-    | first -> match at with
-      | 65535 -> finish_pair buf at first
-      | _     -> match read 0 with
-        | 4294967295 -> finish_pair buf at first
-        | second     -> (
-          let _ := put (buf, at, first);
-          let _ := put (buf, at + 1, second);
-          read_chunk buf (at + 2)
+  | buf at -> (
+    let a := read 0;
+    let b := match a with
+      | 4294967295 -> a
+      | _          -> read 0;
+    let c := match b with
+      | 4294967295 -> b
+      | _          -> read 0;
+    match c with
+      | 4294967295        -> finish_word buf at a b c
+      | _ when at = 65533 -> finish_word buf at a b c
+      | _ -> match read 0 with
+        | 4294967295 -> finish_word buf at a b c
+        | d -> (
+          let _ := put4 (buf, at, pack a b c d);
+          read_chunk buf (at + 4)
         )
+  )
 
 // Load only whole groups. The remaining bytes go through tail_byte.
 let write_slice : bytes -> u32 -> u32 -> u32 -> u32 :=

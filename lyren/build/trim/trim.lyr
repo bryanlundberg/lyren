@@ -58,19 +58,6 @@ let {pub} finish_byte : line_state -> option u8 :=
     | stroke -> some 47
     | _      -> none
 
-// A pair can lack its second byte for two reasons. In the last
-// slot we still need another read. In every earlier slot the stream
-// has ended. Keep offset zero available for a pending output byte.
-// An invalid position returns a stop before the start, rejected by trim_chunk.
-let {pub} finish_pair : mut (array u8 65536) -> u32 -> u8 -> (u32, bool) / state :=
-  | buf at first when 0 < at ∧ at < 65536 -> (
-    buf[at] := first;
-    match at with
-      | 65535 -> (65536, false)
-      | _     -> (at + 1, true)
-  )
-  | _ _ _ -> (0, true)
-
 // The stream leaves byte zero free for a pending byte. At EOF
 // include a final slash in the same output span as the other bytes.
 // A rejected chunk contributes no output, even with a pending slash.
@@ -494,3 +481,39 @@ let {pub} unpack :
     rem (div fourth 65536) 256,
     div fourth 16777216,
   )
+
+// Pack the low byte of each read result in little-endian order.
+// The adapter separates EOF before passing a complete word.
+let {pub} pack : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b c d -> rem a 256 + rem b 256 * 256 + rem c 256 * 65536 + rem d 256 * 16777216
+
+// The last three bytes fill the chunk only at offset 65533. Otherwise
+// a partial word ends the stream. Keep offset zero for pending output.
+let {pub} finish_word :
+  mut (array u8 65536) -> u32 -> u32 -> u32 -> u32 -> (u32, bool) / state :=
+  | _ at _ _ _ when (at < 1) ∨ (65533 < at) -> (0,  true)
+  | _ at 4294967295 _ _                -> (at, true)
+  | buf at a 4294967295 _ when a < 256 -> finish_pair buf at (u8 a)
+  | buf at a b 4294967295 when a < 256 ∧ b < 256 ∧ 0 < at ∧ at < 65534  -> (
+    buf[at] := u8 a;
+    finish_pair buf (at + 1) (u8 b)
+  )
+  | buf at a b c when a < 256 ∧ b < 256 ∧ c < 256 ∧ 0 < at ∧ at < 65534 -> (
+    buf[at] := u8 a;
+    buf[at + 1] := u8 b;
+    finish_pair buf (at + 2) (u8 c)
+  )
+  | _ _ _ _ _ -> (0, true)
+
+// A pair can lack its second byte for two reasons. In the last
+// slot we still need another read. In every earlier slot the stream
+// has ended. Keep offset zero available for a pending output byte.
+// An invalid position returns a stop before the start, rejected by trim_chunk.
+let {pub} finish_pair : mut (array u8 65536) -> u32 -> u8 -> (u32, bool) / state :=
+  | buf at first when 0 < at ∧ at < 65536 -> (
+    buf[at] := first;
+    match at with
+      | 65535 -> (65536, false)
+      | _     -> (at + 1, true)
+  )
+  | _ _ _ -> (0, true)
