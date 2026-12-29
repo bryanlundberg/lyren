@@ -26,7 +26,9 @@ The [full Lyren contract](core/contract.lyr) predicts the counts and values
 independently of the generator. From the root after boot, run its
 [eight-leaf check](core/check.lyr) with
 `"$(cat .work/boot-path)" exec --dialect full .x/bench/specialization/core/check.lyr`.
-It exits with status zero and writes nothing on success.
+It exits with status zero and writes nothing on success. It checks the
+source and body counts separately, including the overload split, the
+single root beyond the named locals and the exact byte ceiling.
 
 The [fragment counter](core/fragments.lyr) checks every possible start
 in the bytes read, including overlapping matches. The prefix check also
