@@ -104,25 +104,27 @@ let {pub} progression : u32 -> u32 -> u32 -> (u32, u32, u32) :=
 
 // The turn count decreases with the seed and increases with the limit.
 // A single seed has one residue. For a range of seeds even two exits
-// that fit can hide a wrap in between. Bound the overshoot by step - 1.
+// that fit can hide a wrap in between. Bound the overshoot using the
+// known low bits of the distance, or by step - 1 if none are known.
 // Zero as the upper count means no proof of a nonempty range of turns.
-let {pub} turns : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | first last step low high -> match step with
-    | 0 -> (0, 0)
-    | _ when first < last -> match most - high < step - 1 with
-      | true  -> (0, 0)
-      | false -> counts first last step low high
-    | _                   -> counts first last step low high
-
-let counts : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | first last step low high -> (
-    let (n, _, _) := progression first step high;
-    match n with
-      | 0 -> (0, 0)
-      | _ -> (
-        let (m, _, _) := progression last step low;
-        (m, n)
+let {pub} turns : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | first last step low high suffix -> (
+    let n := match step with
+      | 0 -> 0
+      | _ when first = last -> (
+        let (count, _, _) := progression first step high;
+        count
       )
+      | _ when first < high -> match most - high < bit_facts.overshoot step suffix with
+        | true  -> 0
+        // The extreme pair need not have this suffix. Use only its
+        // distance to bound the count, not its final addition.
+        | false -> rounds (high - first) step
+      | _                   -> 0;
+    match n with
+      | 0                 -> (0, 0)
+      | _ when last < low -> (rounds (low - last) step, n)
+      | _                 -> (0, n)
   )
 
 // Only tighten an existing proof that the exit addition fits. On a
@@ -131,9 +133,9 @@ let counts : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 // A skipped loop can have a positive modular gap too. If last > low,
 // differences from low - last through -1 also allow zero turns.
 let {pub} turns_in :
-  u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
-  | first last step low high arc peak -> (
-    let (m, n) := turns first last step low high;
+  u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> (u32, u32) -> (u32, u32) :=
+  | first last step low high arc peak suffix -> (
+    let (m, n) := turns first last step low high suffix;
     let (a, z) := arc;
     match n with
       | 0               -> (0, 0)

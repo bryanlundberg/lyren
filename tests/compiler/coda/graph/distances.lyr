@@ -8,6 +8,8 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.deps.coda.graph.affine_gaps
 
+let env.deps.coda.graph.bit_facts
+
 let env.deps.coda.graph.bounds
 
 let env.deps.coda.graph.number.(misses, truth)
@@ -19,9 +21,61 @@ let env.package.compiler.coda.graph.samples.(end, ends)
 // Visit the same pairs as bounds.lyr in a separate run. The reach
 // ranges over 1..17 independently of the number of operations.
 let main : u32 -> u32 :=
-  | _ -> match pairs 0 0 0 0 0 + strides 0 0 1 0 + peaks 0 0 0 with
+  | _ -> match pairs 0 0 0 0 0 + strides 0 0 1 0 + peaks 0 0 0 + exits 1 1 0 0 with
     | 0 -> 0
     | _ -> write 256
+
+// For each suffix r modulo unit, take step consecutive positive
+// distances with that suffix. Their remainders cover a full cycle.
+let exits : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | step unit r faults -> match true with
+    | _ when step = 65  -> faults + large_steps 0
+    | _ when unit = 128 -> exits (step + 1) 1 0 faults
+    | _ when r = unit   -> exits step (unit * 2) 0 faults
+    | _ -> (
+      let pad   := worst step unit (r + unit) step 0;
+      let limit := bounds.most - pad;
+      let exact := permits step unit r limit;
+      let wrong := match true with
+        | _ when misses (bit_facts.overshoot step (r, r - unit) = pad) -> 1
+        | _ when misses exact -> 1
+        | _ when pad = 0      -> 0
+        | _                   -> truth (permits step unit r (limit + 1));
+      let extra := match wrong with
+        | 0 -> 0
+        | _ -> report step unit r pad limit;
+      exits step unit (r + 1) (faults + extra)
+    )
+
+let worst : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | step unit gap left best -> match left with
+    | 0 -> best
+    | _ -> (
+      let extra := step - 1 - (gap - 1) % step;
+      worst step unit (gap + unit) (left - 1) (bounds.greater best extra)
+    )
+
+let permits : u32 -> u32 -> u32 -> u32 -> bool :=
+  | step unit r limit -> (
+    let first := limit - r - step * unit;
+    let last  := limit - r - unit;
+    let (_, n) := bounds.turns first last step limit limit (r, r - unit);
+    0 < n
+  )
+
+let large_steps : u32 -> u32 :=
+  | _ -> (
+    let half := 2147483648;
+    let top  := bounds.most;
+    let a    := bit_facts.overshoot half (1, 1);
+    let b    := bit_facts.overshoot half (0, half);
+    let c    := bit_facts.overshoot (top - 1) (0, top - 1);
+    match true with
+      | _ when misses (a = half - 1) -> report a b c half 1
+      | _ when misses (b = 0)        -> report a b c half 2
+      | _ when misses (c = top - 3)  -> report a b c half 3
+      | _                            -> 0
+  )
 
 // All sampled scales become small at least after doubling. Require
 // the exact largest distance for every pair of scales and offsets.
@@ -108,7 +162,8 @@ let turns : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | xl xh yl yh step seed limit -> (
     let gap := limit - seed;
     let arc := (gap - step / 2, gap + step);
-    let (lo, hi) := bounds.turns_in xl xh step yl yh arc bounds.most;
+    let all := (0, bounds.most);
+    let (lo, hi) := bounds.turns_in xl xh step yl yh arc bounds.most all;
     match hi with
       | 0 -> 0
       | _ when seed < limit -> (
@@ -119,9 +174,8 @@ let turns : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let n := gap / step + truth (0 < rest);
         // Use this corner's positive distance as the cap. Both a
         // short arc and the whole circle must now end at n turns.
-        let all   := (0, bounds.most);
-        let tight := bounds.turns_in xl xh step yl yh arc gap;
-        let full  := bounds.turns_in xl xh step yl yh all gap;
+        let tight := bounds.turns_in xl xh step yl yh arc gap all;
+        let full  := bounds.turns_in xl xh step yl yh all gap all;
         match true with
           | _ when bounds.most - limit < extra -> report seed limit step lo hi
           | _ when n < lo -> report seed limit step lo hi
@@ -131,7 +185,7 @@ let turns : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _                               -> 0
       )
       | _ when lo = 0 -> (
-        let (a, z) := bounds.turns_in xl xh step yl yh arc 0;
+        let (a, z) := bounds.turns_in xl xh step yl yh arc 0 all;
         match a with
           | 0 when z = 1 -> 0
           | _            -> report seed limit step a z

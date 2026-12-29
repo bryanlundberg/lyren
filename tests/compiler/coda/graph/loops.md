@@ -451,3 +451,33 @@ the counter goes from 7 to 5, 3, 1, then wraps. The positive distance
 alone cannot prove the exit step fits. [distances.lyr](distances.lyr)
 checks both a short arc and the whole circle against quotient and
 remainder when the exit is known to fit.
+
+## Exit residues
+
+Run `ranges dead` on [aligned_turns](modules/aligned_turns.coda).
+Compare the [result](modules/aligned_turns_less.coda), [edits](remaining.txt),
+[calls](remaining_actions.txt) and [instruction counts](steps.txt).
+
+In `rise`, take x in 0..15. The gap from x − 24 to 3x − 46 is even
+whenever the body runs. Both endpoints can be odd or even. Pairing the
+least seed with the greatest limit gives an odd distance, but no such
+pair occurs. A step of two lands exactly on the limit even at the
+greatest word. The same reasoning works down to zero in `down`. Adjust
+the inclusive limits in `closed` and `below` before taking the residue.
+
+With step four in `spare`, every positive gap is three modulo four.
+The exit needs one spare unit. With step six in `six`, an even gap
+allows overshoots of zero, two or four. At x = 15 the gap is eight and
+the last step uses all four spare units. The low bits can come from a
+mask in `masked`, from two independent even scales in `separate` or
+from the odd seed and constant limit in `literal`.
+
+At x = 15 in `unsafe`, stepping by two across a gap of seven wraps and
+the fifth visit traps. In `short` a gap of six with step four needs two
+spare units but only one is available. The third visit must trap.
+
+[distances.lyr](distances.lyr) tests steps 1..64 against all residues
+modulo 1, 2, 4, 8, 16, 32 and 64. For each of the 8,128 combinations,
+enumerate a full cycle of remainders and check the greatest overshoot.
+Place the limit where exactly that much space remains, then try one unit
+less when the overshoot is positive. Also check steps 2^31 and 2^32 − 2.

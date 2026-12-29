@@ -156,11 +156,20 @@ let counter : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
       let (low, high, changing) := limit b h k;
       let (first, last) := notes.endpoints b v;
       let top := bounds.most;
+      // Only look for a suffix when a full overshoot could wrap.
+      let tight := match step % 2 with
+        | 1               -> false
+        | _ when step = 0 -> false
+        | _ when down     -> low - closed < 0 - step - 1
+        | _               -> top - high - closed < step - 1;
+      let any := ((0, top, top), (0, top));
       let gap := match true with
-        | _ when changing     -> (0, top, top)
-        | _ when first = last -> (0, top, top)
-        | _ when low = high   -> (0, top, top)
-        | _                   -> entry_gap b h v k down closed;
+        | _ when changing     -> any
+        | _ when first = last -> any
+        | _ when low = high   -> match tight with
+          | false -> any
+          | true  -> entry_gap b h v (0, 0, low) down closed tight
+        | _                   -> entry_gap b h v (affine.form b k) down closed tight;
       match true with
         | _ when changing -> (0, 0)
         | _ when down     ->
@@ -173,15 +182,22 @@ let counter : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
 // At this point the bounds still describe the path into the loop.
 // For an inclusive comparison advance the limit, even on a countdown.
 // trips checks that this adjustment fits before using either bound.
-let entry_gap : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32, u32) :=
-  | b h v k down closed -> match entry b h with
-    | 0    -> (0, bounds.most, bounds.most)
+let entry_gap :
+  bytes -> u32 -> u32 -> (u32, u32, u32) -> bool -> u32 -> bool ->
+  ((u32, u32, u32), (u32, u32)) :=
+  | b h v limit down closed tight -> match entry b h with
+    | 0    -> ((0, bounds.most, bounds.most), (0, bounds.most))
     | edge -> (
       let seed := affine.incoming b edge (v + 1, 1, 0);
-      let (base, m, p) := affine.form b k;
-      match down with
-        | true  -> ordered_gap b (base, m, p - closed) seed
-        | false -> ordered_gap b seed (base, m, p + closed)
+      let (base, m, p) := limit;
+      let (lower, upper) := match down with
+        | true  -> ((base, m, p - closed), seed)
+        | false -> (seed, (base, m, p + closed));
+      // Independent bases can still fix low bits of the difference.
+      let suffix := match tight with
+        | false -> (0, bounds.most)
+        | true  -> affine.residues b upper lower 0;
+      (ordered_gap b lower upper, suffix)
     )
 
 // The modular arc includes skipped loops. Compare the unsigned
@@ -205,14 +221,17 @@ let ordered_gap :
 
 // An inclusive upper bound needs an exclusive successor. At the greatest
 // word the guard cannot fail, so do not infer a finite trip count.
-let trips : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 -> (u32, u32) :=
+let trips :
+  u32 -> u32 -> u32 -> u32 -> u32 -> ((u32, u32, u32), (u32, u32)) -> u32 ->
+  (u32, u32) :=
   | first last step low high gap closed -> match high + closed with
     | end when end < high -> (0, 0)
     | end -> (
-      let (a, z, peak) := gap;
+      let (span, suffix) := gap;
+      let (a, z, peak) := span;
       match a with
         | _ when a = z -> bounds.turns_at_gap last step a end
-        | _            -> bounds.turns_in first last step (low + closed) end (a, z) peak
+        | _ -> bounds.turns_in first last step (low + closed) end (a, z) peak suffix
     )
 
 let path := (

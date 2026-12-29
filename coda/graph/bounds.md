@@ -526,9 +526,8 @@ direction. A limit of `x & 1027` below 1024 gives at most three turns
 from 0 with step 1. Above 3 it gives at most three turns from 1027
 with step -1. Both loops can still take zero turns.
 
-For unsigned order, if false enters the body, swap the operands and
-include the endpoint.
-For example, when `limit <u i` is false, `i` may equal the upper limit.
+When false enters the body, swap the unsigned operands and include the
+endpoint. When `limit <u i` is false, `i` may equal the upper limit.
 After choosing the direction, increase the upper limit and any known gap
 by one for an inclusive test. A limit that could already be the greatest
 word rules out a finite count. The test could stay true across wrap.
@@ -540,9 +539,10 @@ the turn count uses this reflection.
 
 Below a given limit the last body index is `seed + n * step` for
 `n = (limit - 1 - seed) / step` rounded down. For one seed, check the
-exit addition at the greatest limit. For several seeds, allow an overshoot
-of `step - 1` above that limit. Even if the two extreme seeds land exactly
-on the limit, some intermediate seed could wrap before exiting.
+exit addition at the greatest limit. For several seeds, allow `step - 1`
+extra units. If each gap is r modulo a power of two g dividing the step,
+the [overshoot](../../tests/compiler/coda/graph/loops.md#exit-residues)
+is −r modulo g and below the step. Allow `step - g + ((-r) mod g)`.
 
 The largest seed and smallest limit give the fewest turns, possibly zero.
 The smallest seed and largest limit give the most. For counts in `[L, H]`
@@ -557,7 +557,7 @@ limit plus the overshoot fits. A gap of 12 with step 4 needs no overshoot.
 A gap of 11 needs one spare unit or the counter could wrap and run again.
 
 For a [varying gap](../../tests/compiler/coda/graph/loops.md#entry-turns)
-prove the exit addition fits from the independent intervals. Clip the
+prove the exit fits at the greatest limit with this allowance. Clip the
 difference arc to greatest limit minus least seed and to the largest
 [positive gap](../../tests/compiler/coda/graph/loops.md#ordered-trip-bounds)
 at entry. If the latter is zero use [0, 1] since an upper zero means no

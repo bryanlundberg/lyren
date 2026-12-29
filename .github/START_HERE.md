@@ -447,7 +447,7 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 `ranges` uses [affine products](../coda/graph/bounds.md#products-of-affine-forms)
 and [slices](../coda/graph/bounds.md#bit-slices) in [loops](../tests/compiler/coda/graph/loops.md).
 It recovers [scattered fields](../coda/graph/bounds.md#separated-bits) and bounds [differences](../tests/compiler/coda/graph/loops.md#path-differences) on each path.
-[Suite 52](../tests/compiler/coda/graph/README.md#passes) uses maxima at wraps for [trip counts](../tests/compiler/coda/graph/loops.md#ordered-trip-bounds) and [loop copies](../tests/compiler/coda/graph/loops.md#trip-peaks).
+[Suite 52](../tests/compiler/coda/graph/README.md#passes) checks [exit residues](../tests/compiler/coda/graph/loops.md#exit-residues) and maxima at wraps for [trip counts](../tests/compiler/coda/graph/loops.md#ordered-trip-bounds) and [copies](../tests/compiler/coda/graph/loops.md#trip-peaks).
 `share` and `checks` [count readers](../coda/graph/use_counts.lyr). `share` can [recover a base](../coda/graph/shorter.md#recovering-a-base).
 [Loop copies](../coda/graph/vectors.md#loops-in-lanes) bound [relative gaps](../tests/compiler/coda/graph/loops.md#relative-gaps) and keep their [stride](../tests/compiler/coda/graph/loops.md#strided-gaps) even [across zero](../tests/compiler/coda/graph/loops.md#cyclic-gaps).
 `abreast` uses [intervals](../tests/compiler/coda/graph/loops.md#bounded-addresses) and [residues](../tests/compiler/coda/graph/loops.md#masked-addresses) to skip [unusable copies](../tests/compiler/coda/graph/loops.md#unavoidable-dependences) and [share tests](../tests/compiler/coda/graph/loops.md#shared-tests).
