@@ -22,6 +22,45 @@ let leading : u32 -> ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
   )
   | _ _ _ end -> (end, end)
 
+// Resume after a word or at the beginning. Neither leaves a dot, comma
+// or opening parenthesis pending. Return the caller, name slot
+// and end of the word. Zero end means no remaining call.
+let {pub} next_call :
+  ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | data at end row rows stride names count ->
+    following (end - at) data at end row 0 rows stride names count
+
+let following :
+  u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32) :=
+  | left data at end row before rows stride names count when 0 < left -> (
+    let (kind, start, stop) := token data at end;
+    match kind with
+      | 0 -> (row, 0, 0)
+      | _ when opens data kind start ->
+        following (left - 1) data stop end (row + 1) kind rows stride names count
+      | _ when is_word kind -> (
+        let place := name_slot data start stop rows stride names count;
+        match candidate data place row stop end before with
+          | true  -> (row, place, stop)
+          | false -> following (left - 1) data stop end row kind rows stride names count
+      )
+      | _ -> following (left - 1) data stop end row kind rows stride names count
+  )
+  | _ _ _ _ row _ _ _ _ _ -> (row, 0, 0)
+
+// Leave a failed lookup to the adapter's checked slot read.
+let candidate : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | data place row stop end before
+    when 2 ≤ slice.len data ∧ place ≤ slice.len data - 2 -> (
+      match u32 data[place] + 256 * u32 data[place + 1] with
+        | 0 -> false
+        | found when found = row             -> false
+        | _ when no_use data stop end before -> false
+        | _                                  -> true
+    )
+  | _ _ _ _ _ _ -> true
+
 // The order rule reads a source terminated by NUL at end. For a word
 // return 97, for a mark its byte and for the end zero.
 let {pub} token : ref (slice u8) -> u32 -> u32 -> (u32, u32, u32) :=

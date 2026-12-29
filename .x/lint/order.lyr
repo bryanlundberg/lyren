@@ -12,7 +12,7 @@ let env.s0.mem.(alloc, bytes, get, put, size)
 let env.x.lint.core.tokens.(label_byte, label_end, line_of)
 let env.x.lint.core.tokens.(name_slot, outside_cycle, record_caller, row_fields)
 let env.x.lint.core.tokens.(declaration, local_helper, other_name, public_name)
-let env.x.lint.core.tokens.(is_word, no_use, opens, row_head, spells, token)
+let env.x.lint.core.tokens.(next_call, row_head, spells)
 
 // One arena keeps a file as its bytes and a NUL, a row for each declaration of
 // the top level, the rows by their names, and the calls as pairs of rows. Rows
@@ -238,7 +238,7 @@ let same : bytes -> u32 -> bytes -> u32 -> bool :=
 let file : bytes -> u32 -> u32 :=
   | b end -> (
     let rows  := declare b 0 end 0;
-    let calls := link b 0 end 0 0 0;
+    let calls := link b 0 end 0 0;
     let _     := check b 1 rows calls 0 1;
     forget b rows
   )
@@ -338,24 +338,14 @@ let slot : bytes -> u32 -> u32 -> u32 :=
 let half : bytes -> u32 -> u32 :=
   | b at -> get (b, at) + 256 * get (b, at + 1)
 
-// Follow each word to the row that it names. row is the declaration around it
-// and before the mark in front of it. Return the number of calls.
-let link : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b i end row before calls -> (
-    let (kind, start, stop) := token b i end;
-    match kind with
+// The reader skips non-calls and returns the caller and the name slot.
+// Read that slot here so an exhausted table still fails its bounds check.
+let link : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i end row calls -> (
+    let (here, place, stop) := next_call b i end row at_rows row_size at_names 8192;
+    match stop with
       | 0 -> calls
-      | _ when opens b kind start -> link b stop end (row + 1) kind calls
-      | _ when is_word kind -> (
-        let found := half b (slot b start stop);
-        let more  := match found with
-          | 0 -> calls
-          | _ when found = row              -> calls
-          | _ when no_use b stop end before -> calls
-          | _                               -> call b row found calls;
-        link b stop end row kind more
-      )
-      | _                   -> link b stop end row kind calls
+      | _ -> link b stop end here (call b here (half b place) calls)
   )
 
 let call : bytes -> u32 -> u32 -> u32 -> u32 :=
