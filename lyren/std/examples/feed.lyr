@@ -33,10 +33,10 @@ let feed := """
 
 let main :=
   | () -> (
-    let source := protect feed;
+    let source := expand (protect feed);
     match inside "<channel>" "</channel>" (string.view source) with
-      | "" -> println "no channel"
-      | channel -> (
+      | none -> println "no channel"
+      | some channel -> (
         let (first, items) := match text.cut "<item>" channel with
           | some parts -> parts
           | none       -> (channel, "");
@@ -87,13 +87,32 @@ let address : url.url -> str -> string / alloc, fail oom :=
           | _                                                               -> "#"
     )
 
-// The fields of this feed are plain elements without attributes or nested tags.
-let inside : str -> str -> str -> str :=
+// After protecting CDATA, read an empty element like <item /> as a pair.
+// The fields of this feed have no attributes or nested tags.
+let expand : string -> string :=
+  | source when text.has "/>" (string.view source) = false -> source
+  | source -> match text.cut "<" (string.view source) with
+    | none               -> source
+    | some (first, rest) -> text.split "<" element "${first}" rest
+
+let element : string -> str -> string :=
+  | before part -> match text.cut "/>" part with
+    | none -> "${before}<${part}"
+    | some (tag, rest) -> match text.trim_end tag with
+      | name
+        when (name = "channel")
+          ∨ (name = "item")
+          ∨ (name = "title")
+          ∨ (name = "link") -> "${before}<${name}></${name}>${rest}"
+      | _ -> "${before}<${part}"
+
+// A missing channel and an empty one give different pages.
+let inside : str -> str -> str -> option str :=
   | start stop source -> match text.cut start source with
-    | none -> ""
+    | none -> none
     | some (_, rest) -> match text.cut stop rest with
-      | none           -> ""
-      | some (body, _) -> body
+      | none           -> none
+      | some (body, _) -> some body
 
 // Escape literal sections before looking for tags. Even </title> or <item>
 // can be text here. The field reader decodes the resulting entities once.
@@ -112,12 +131,10 @@ let section : string -> str -> string :=
     | none -> "${before}${part}]]>"
 
 let value : str -> str -> str -> string / alloc, fail oom :=
-  | start stop source -> (
-    let body := inside start stop source;
-    match text.has "<![CDATA[" body with
-      | true  -> ""
-      | false -> decoded body
-  )
+  | start stop source -> match inside start stop source with
+    | none -> ""
+    | some body when text.has "<![CDATA[" body -> ""
+    | some body -> decoded body
 
 let decoded : str -> string / alloc, fail oom :=
   | source -> match text.cut "&" source with

@@ -32,6 +32,11 @@ Move the channel's title and link below its last item. The heading and
 resolved links stay the same. An item's title and link belong to that
 item alone, even if they appear first in the feed.
 
+Replace the channel with `<channel/>` or `<channel></channel>`. Both
+print an empty heading and list. Only a missing channel prints `no channel`.
+An empty `<item />` still adds a row. With `<title/><title>Second</title>`
+the first title is empty, so the heading stays empty.
+
 Try `Tea &#38; Caf&#xE9; &#x1F375;` as the channel title. Both programs print
 `<h1>Tea &amp; Café 🍵</h1>`. Each reference is read once, so `&#38;lt;`
 prints as `&amp;lt;`. The full example leaves an unknown or invalid reference
