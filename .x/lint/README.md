@@ -3,6 +3,48 @@
 See the [workspace protocol](../../lyren/lint/README.md) for the input and
 output of the three rules. Use the packed driver from the repository root.
 
+## Replay the standalone line rule
+
+Some workspaces copy only [lines.lyr](lines.lyr). It reads every file in
+one process. Allocating the archive name per path used to stop this stream
+after 28,792 files. The long names exercise the reused path buffer.
+Only the exact archive name is exempt.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+book=lyren/.x/book/language-design.html
+printf -v breaks '\n%.0s' {1..666}
+line_warning() {
+  printf 'L7@667:1 File exceeds 666 physical lines\t'
+  printf 'Split the file by responsibility. Blank lines and comments count.\n\0'
+}
+{
+  printf 'x\0\0%.0s' {1..140000}
+  for path in "${book}5" "$book" "${book%l}" "$book"; do
+    printf '%s\0%sx\0' "$path" "$breaks"
+  done
+} | "$lyr" exec .x/lint/lines.lyr | cmp - <(
+  printf '\0%.0s' {1..140000}
+  line_warning
+  printf '\0'
+  line_warning
+  printf '\0'
+)
+```
+
+Reusing the path alone still leaves the message literals. Check every
+warning and terminator in a second process using the same Bash variables.
+The original rule completed 7,251 reports before stopping.
+
+```bash
+for i in {1..12000}; do
+  printf 'x\0%sx\0' "$breaks"
+done | "$lyr" exec .x/lint/lines.lyr | cmp - <(
+  for i in {1..12000}; do line_warning; done
+)
+```
+
 ## Replay an empty file stream
 
 The standalone rule used to allocate two suffix literals per path.
