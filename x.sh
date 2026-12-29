@@ -144,10 +144,7 @@ if [ "${1-}" = progress ] || [ "${1-}" = tui ]; then
         echo 'Usage: ./x progress [--github]' >&2
         exit 2
     fi
-    bash .x/join.sh --tools "$tools" lyren/build/native/records.lyr .x/native_host.lyr \
-        .x/progress/parse/links.lyr \
-        .x/report.lyr .x/evidence.lyr .x/progress/main.lyr .x/progress/issues.lyr \
-        > "$work/report.lyr"
+    bash .x/join.sh --tools "$tools" .x/progress/report.files > "$work/report.lyr"
     progress_program report "$boot/bind" "$boot/link" "$boot/link"
     "$work/report" --reader > "$work/cases.lyr"
     progress_program cases "$tools/c0_wide" "$tools/darwin_arm64" "$tools/filter"

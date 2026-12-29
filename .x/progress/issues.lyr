@@ -35,21 +35,22 @@ let index_cases : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // A window can end inside an ID. Carry its address and partial hash across
 // the boundary. Zero marks the rest of a row, which is never part of the ID.
 let index_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b slots i end base start h -> match i = end with
-    | true  -> (start, h)
-    | false -> match get (b, i) with
-      | 10               -> index_part b slots (i + 1) end base (base + i + 1) 0
-      | _ when start = 0 -> index_part b slots (i + 1) end base 0 0
-      | 32 -> (
-        let _ := keep_case slots (case_slot slots h) start;
-        index_part b slots (i + 1) end base 0 0
+  | b slots i end base start h -> (
+    let (stop, hash) := match start with
+      | 0 -> (skip_claims b i end, 0)
+      | _ -> scan_case b i end h;
+    match stop = end with
+      | true  -> (start, hash)
+      | false -> (
+        let next := stop + 1;
+        match get (b, stop) with
+          | 10 -> index_part b slots next end base (base + next) 0
+          | _  -> (
+            let _ := keep_case slots (case_slot slots hash) start;
+            index_part b slots next end base 0 0
+          )
       )
-      | c  -> index_part b slots (i + 1) end base start (h * 31 + c)
-
-// The number of slots follows the number of cases. IDs differ in their last digits, so
-// for some sizes the remainder of the sum alone puts thousands of them in one run.
-let case_slot : bytes -> u32 -> u32 :=
-  | slots h -> h * 2654435769 / 32768 % (size slots / 4) * 4
+  )
 
 let keep_case : bytes -> u32 -> u32 -> u32 :=
   | slots at start -> match load_word slots at with
@@ -95,7 +96,8 @@ let explicit_links : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
           issue_link n id "rule" b i gap
         )
         | _ -> (
-          let at    := case_slot slots (case_hash b i gap 0);
+          let (_, hash) := scan_case b i gap 0;
+          let at    := case_slot slots hash;
           let found := known_case slots at bound (links + i) (gap + 1 - i);
           let _     := ensure found "Unknown case in issue links\n";
           issue_link n id "case" b i gap
@@ -104,11 +106,6 @@ let explicit_links : bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
         | 0 -> k
         | _ -> explicit_links b links slots bound count (end + 1) stop k
     )
-
-let case_hash : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end h -> match i = end with
-    | true  -> h
-    | false -> case_hash b (i + 1) end (h * 31 + get (b, i))
 
 // Compare through the separating space so that an ID cannot match a prefix.
 let known_case : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=

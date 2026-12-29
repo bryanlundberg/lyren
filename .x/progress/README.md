@@ -70,6 +70,12 @@ the rows in windows so that the report does not need a second copy of every
 claim in its arena. The watch test links every case in reverse order, then
 adds an unknown ID and checks that the previous snapshot survives.
 
+The [case scanner](parse/cases.lyr) feeds the same hash to insertion and
+lookup. The [collector unit](report.files) joins it with the record store
+and JSON writer. The check below splits both an ID and its claims across
+windows. For `AB` the hash is 65 × 31 + 66, or 2081. The five-slot table
+puts it at byte offset 8 after mixing.
+
 The [full-dialect reader](parse/links.lyr) splits the issue list into batches
 of 128 nonempty rows and reads the decimal numbers in each source of links.
 The collector supplies the final zero byte and reports the reason for an
@@ -80,6 +86,8 @@ number errors with the packed driver, then exercise the joined collector.
 lyr=$(cat .work/boot-path)
 "$lyr" build --dialect full .x/progress/parse/check_links.lyr --out .work/check_links
 .work/check_links
+"$lyr" build --dialect full .x/progress/parse/check_cases.lyr --out .work/check_cases
+.work/check_cases
 ./x progress
 ```
 
