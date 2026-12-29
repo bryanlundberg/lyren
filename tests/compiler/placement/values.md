@@ -350,9 +350,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | generic_turn | A call of `turn` with its inputs' types exchanged, inside `turn`. | `value 7` |
 | generic_growth | A call at `tree u32` inside `grow` at `u32`, which is the last type. | `heap+3 heap+2 heap+1 heap-1 heap-2 heap-3`, then `value 7` |
 | generic_key | A loan of a value with two parameters, where the call around tells the first one before the argument does. | `value (3, 4)` |
-| generic_row_full | All eleven type parameters fit. The last input and result agree. | `value true` |
-| generic_row_over | A twelfth parameter would cross the row boundary. | limit 14 at `true` |
-| generic_many | More than 512 instances of generic functions. | limit 14 |
+| generic_row_full, generic_row_over, generic_many | Eleven parameters, a twelfth parameter and more than 512 instances. | `value true`, limit 14 at `true` and limit 14, respectively |
 | generic_foreign | A field of a letter that is no parameter of its sum. | unsupported instance at `b` |
 | generic_cycle | Generic functions that call each other 100,001 times at a `u64`, and one in a cycle with a plain function. | `log a`, `log 8`, then `value 4294967299` |
 | generic_guessed | `u8 (unwrap (some 3) 4)`, whose `u8` tells the instance. | `value 3` |
@@ -615,7 +613,7 @@ out by hand. Nor does it read the recursion of cell_cycle.
 
 Of the generic cases in this table, the checker leaves tail, turn, growth, cycle, moved, foreign, declared, imported, prelude and all five shadow cases unsupported. It rejects region, unbound, disagree, sort and short_sort and accepts the rest.
 The evaluator agrees on same, signed, unit, option, names, unused, unread, product, named, braces, callback, wrapped, deep, piped, cell, plain, lent, field, guessed, key and none.
-It gives values for result, many, literal and loan, whose verdicts are the generator's own.
+It gives `true` for both row cases. Only the generator limits row width and instance count. It also gives values for result, many, literal and loan.
 It gives 9 for owned and fails with `oom` for failure. Both traces follow [lowering](../../../lyren/generate/lowering.md).
 
 The checker accepts every closure program but six. It leaves closure_tail and
