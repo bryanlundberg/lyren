@@ -152,6 +152,14 @@ of `f` alone does not decide the second. `other_function` replays the
 certificate of `equal_functions` against a goal that differs in one
 function.
 
+The [token reader](lexemes/lexemes.lyr) stops at the end of each formula.
+A law starts with the exact UTF-8 bytes of `∀` and at least one binder
+group. Symbol and binder names need a colon before the sort. Parentheses
+around a sort must close, and a typed proof must end after the path.
+The client reports unsupported syntax before sending a proof request.
+Phase W checks these boundaries through the same declaration and emission
+passes used by the scenarios.
+
 A fact such as `∀ (m n : nat) -> path (add m (suc n)) (suc (add m n))` is a
 law, and the member `constructors` names the symbols that build their
 carrier. `zero_plus`, `suc_plus` and `plus_regroup` need induction over

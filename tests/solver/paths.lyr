@@ -16,9 +16,10 @@ let env.s0.mem.(bytes, get, size)
 let env.package.solver.algebra
 let env.package.solver.formula
 let env.package.solver.formula.(
-  differs, skip_spaces, store_word, supported, token_kind, unsupported,
+  differs, store_word, supported, unsupported,
 )
 let env.package.solver.json.(array_item, string_span)
+let env.package.solver.lexemes.(skip_spaces, token_kind)
 let env.package.solver.logic.(keyword, truth, whole_form)
 
 let {super} declare_symbol_items :
@@ -35,18 +36,19 @@ let {super} declare_symbol_items :
 
 // `f g : sort` declares each name before the colon.
 let declare_symbols : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | text ctx commands p stop colon -> (
+  | text ctx commands p stop first -> (
     let (kind, after) := token_kind text (skip_spaces text p stop) stop;
     match kind with
-      | 1 -> declare_symbols text ctx commands after stop colon
-      | _ -> (
+      | 1 -> declare_symbols text ctx commands after stop first
+      | 12 when first < p -> (
         let (next, sort_id) := parse_sort text ctx commands after stop;
         let row := formula.row_sort ctx;
         let _   := store_word ctx 5 sort_id;
-        let _   := declare_names text ctx commands colon after;
+        let _   := declare_names text ctx commands first after;
         let _   := store_word ctx 5 row;
         whole_form text ctx next stop 0
       )
+      | _                 -> unsupported ctx
   )
 
 // A sort is a name or a sort in parentheses, then an optional arrow.
@@ -57,7 +59,7 @@ let parse_sort : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let (left_end, left) := match kind with
       | 5 -> (
         let (inner, grouped) := parse_sort text ctx commands after stop;
-        let (_, closed, _) := next_word text inner stop;
+        let closed := expect_word text ctx inner stop ")";
         (closed, grouped)
       )
       | 1 when keyword text start after "element" -> (after, 4)
@@ -72,11 +74,15 @@ let parse_sort : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _  -> (left_end, left)
   )
 
-let next_word : bytes -> u32 -> u32 -> (u32, u32, u32) :=
-  | text p stop -> (
+// The position after the next word, which must spell the literal.
+let expect_word : bytes -> bytes -> u32 -> u32 -> bytes -> u32 :=
+  | text ctx p stop literal -> (
     let start := skip_spaces text p stop;
     let (_, after) := token_kind text start stop;
-    (start, after, after)
+    let _ := match after with
+      | _ when keyword text start after literal -> 0
+      | _                                       -> unsupported ctx;
+    after
   )
 
 let sort_number : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -207,36 +213,38 @@ let class_value : bytes -> (bool, u32) -> u32 :=
 
 let {super} parse_abstract : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | text ctx commands p stop -> (
-    let (name, name_end, _) := next_word text p stop;
-    let (_, colon_end) := token_kind text (skip_spaces text name_end stop) stop;
-    let (and_start, and_end, _) := next_word text name_end stop;
-    let colon := match colon_end with
-      | 0 -> false
-      | _ -> (get (text, (colon_end - 1))) = 58;
-    match get (text, p) with
-      | 226 -> parse_law text ctx commands p stop
-      | _ when keyword text name name_end "path" -> (
-        let (next, value) := parse_path text ctx commands p stop;
+    let name := skip_spaces text p stop;
+    let (first, name_end) := token_kind text name stop;
+    let and_start := skip_spaces text name_end stop;
+    let (second, and_end) := token_kind text and_start stop;
+    match first with
+      | 13 -> parse_law text ctx commands name_end stop
+      | 1 when keyword text name name_end "path" -> (
+        let (next, value) := parse_path text ctx commands name stop;
         whole_form text ctx next stop value
       )
-      | _ when colon ->
-        typed_fact text ctx commands name name_end colon_end stop
-      | _ when keyword text and_start and_end "and" ->
+      | 1 when second = 12 ->
+        typed_fact text ctx commands name name_end and_end stop
+      | 1 when keyword text and_start and_end "and" ->
         conversion text ctx commands name name_end and_end stop
       | _                                           -> unsupported ctx
   )
 
-// The sign for all, then `(names : sort) (names : sort) -> path a b`. The
-// sort of a group is a name. The sign has three bytes and starts with 226.
+// A universal law must bind at least one group before the arrow.
 let parse_law : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | text ctx commands p stop -> parse_groups text ctx commands (p + 3) stop
+  | text ctx commands p stop -> (
+    let (kind, _) := token_kind text (skip_spaces text p stop) stop;
+    match kind with
+      | 5 -> parse_groups text ctx commands p stop
+      | _ -> unsupported ctx
+  )
 
 let parse_groups : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | text ctx commands p stop -> (
     let (kind, after) := token_kind text (skip_spaces text p stop) stop;
     match kind with
       | 5  -> (
-        let close := close_of text after stop;
+        let close := close_of text ctx after stop;
         let _     := match formula.mode ctx with
           | 0 -> declare_symbols text ctx commands after close after
           | _ -> 0;
@@ -253,11 +261,14 @@ let parse_groups : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | _  -> unsupported ctx
   )
 
-let close_of : bytes -> u32 -> u32 -> u32 :=
-  | text p stop -> match true with
-    | _ when stop < p + 2       -> p
+let close_of : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | text ctx p stop -> match true with
+    | _ when stop < p + 2 -> (
+      let _ := unsupported ctx;
+      p
+    )
     | _ when get (text, p) = 41 -> p
-    | _                         -> close_of text (p + 1) stop
+    | _                         -> close_of text ctx (p + 1) stop
 
 // The law of the first name holds the law of the names after it.
 let list_names : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -282,16 +293,6 @@ let parse_path : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     (y_end, path_relation ctx commands 14 x y)
   )
 
-// The position after the next word, which must spell the literal.
-let expect_word : bytes -> bytes -> u32 -> u32 -> bytes -> u32 :=
-  | text ctx p stop literal -> (
-    let (start, after, _) := next_word text p stop;
-    let _ := match after with
-      | _ when keyword text start after literal -> 0
-      | _                                       -> unsupported ctx;
-    after
-  )
-
 let path_relation : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | ctx commands kind x y -> match formula.mode ctx with
     | 0 -> 0
@@ -306,7 +307,8 @@ let path_relation : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let typed_fact : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | text ctx commands name name_end p stop -> (
     let length := name_end - name;
-    let (_, value) := parse_path text ctx commands p stop;
+    let (finish, value) := parse_path text ctx commands p stop;
+    let _ := whole_form text ctx finish stop value;
     match formula.mode ctx with
       | 0 -> match formula.find_name text ctx name length 0 with
         | formula.declared _ -> unsupported ctx

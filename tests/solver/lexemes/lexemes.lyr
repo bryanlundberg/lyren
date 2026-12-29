@@ -1,0 +1,57 @@
+// Token numbers are private to the second client. A formula is a span in
+// a larger JSON document, so lookahead must stop at its exclusive end.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+let {pub} skip_spaces : bytes -> u32 -> u32 -> u32 / diverge :=
+  | text p stop when p < stop ∧ p < slice.len text -> (
+    match text[p] with
+      | 32 -> skip_spaces text (p + 1) stop
+      | _  -> p
+  )
+  | _ p _ -> p
+
+// 0 end, 1 name, 2 numeral, 3 +, 4 *, 5 (, 6 ), 7 <, 8 <=, 9 other,
+// 10 ->, 11 -, 12 colon, 13 universal quantifier.
+let {pub} token_kind : bytes -> u32 -> u32 -> (u32, u32) / diverge :=
+  | text p stop when p < stop ∧ stop ≤ slice.len text -> (
+    let c         := u32 text[p];
+    let next      := p + 1;
+    let following := byte_at text next stop;
+    match c with
+      | _ when c - 48 < 10 -> (2, token_end text next stop)
+      | _ when is_word c   -> (1, token_end text next stop)
+      | 43                 -> (3, next)
+      | 42                 -> (4, next)
+      | 40                 -> (5, next)
+      | 41                 -> (6, next)
+      | 60 when following = 61 -> (8, next + 1)
+      | 60 -> (7, next)
+      | 45 when following = 62 -> (10, next + 1)
+      | 45 -> (11, next)
+      | 58 -> (12, next)
+      | 226 when (following = 136) ∧ (byte_at text (next + 1) stop = 128) -> (
+        13,
+        next + 2
+      )
+      | _                                                                 -> (9, next)
+  )
+  | _ p _ -> (0, p)
+
+let byte_at : bytes -> u32 -> u32 -> u32 :=
+  | b i stop when i < stop ∧ i < slice.len b -> u32 b[i]
+  | _ _ _ -> 0
+
+let token_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | text p stop when is_word (byte_at text p stop) -> token_end text (p + 1) stop
+  | _ p _ -> p
+
+let is_word : u32 -> bool :=
+  | c when c - 97 < 26 -> true
+  | c when c - 48 < 10 -> true
+  | c -> decide_bool (c = 95)
