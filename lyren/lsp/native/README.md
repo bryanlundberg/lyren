@@ -89,17 +89,21 @@ instructions of the host. It prints `LSP transport tests passed.`
 For `lsp_next_tests`, append `client.lyr`, `documents.lyr`, the session
 helpers in [next_client.lyr](../../../tests/compiler/lsp/next_client.lyr),
 the checker cases in [next_checks.lyr](../../../tests/compiler/lsp/next_checks.lyr),
-the quick fixes in [next_fixes.lyr](../../../tests/compiler/lsp/next_fixes.lyr),
-[document_symbols.lyr](../../../tests/compiler/lsp/document_symbols.lyr)
+the quick fixes in [next_fixes.lyr](../../../tests/compiler/lsp/next_fixes.lyr)
 and [next.lyr](../../../tests/compiler/lsp/next.lyr) from the same directory
 to another copy of the prefix. It opens next-dialect sessions over the same
 pipes: the recovery rows of the bars scenarios, a deleted and restored
 brace whose selection and symbols match a fresh parse, checker verdicts
 across edits and inside string holes, unclosed groups, UTF-16 ranges,
 unfinished strings, unsupported characters, each parser limit, the null
-queries, formatting, document symbols, folding ranges, selection ranges
-and quick fixes. It also feeds `lsp_syntax` verdict lines directly,
+queries, formatting and quick fixes. It also feeds `lsp_syntax` verdict lines directly,
 malformed ones included.
+
+For `lsp_outline_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr`,
+[document_symbols.lyr](../../../tests/compiler/lsp/document_symbols.lyr)
+and [outline.lyr](../../../tests/compiler/lsp/outline.lyr) to the prefix.
+It checks flat and hierarchical document symbols, folding and selections.
+Run `"$dir/lsp_outline_tests" "$dir"` for `Next-dialect outline tests passed.`
 
 For `lsp_edit_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr`
 and [edits.lyr](../../../tests/compiler/lsp/edits.lyr) to another copy of the
