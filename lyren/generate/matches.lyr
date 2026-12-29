@@ -38,6 +38,7 @@ let lower_match : bytes -> bytes -> u32 -> (u32, u32) :=
 // no local holds.
 let match_value : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
+    let place   := take_tail g node;
     let subject := first_child b node;
     let first   := child_of b (sibling_of b subject);
     let (raw, raw_op) := match node_detail b node = 1 with
@@ -49,7 +50,22 @@ let match_value : bytes -> bytes -> u32 -> (u32, u32) :=
       | _ -> read_place g raw raw_op (node_start b subject);
     match infallible_transfer g b node given with
       | true  -> lower g b (arm_body b first)
-      | false -> choose_value g b node subject first given operand
+      | false -> (
+        // A slot holds the whole result in one word. On a crowded retry, pass
+        // that word and the live names to the arms before opening the payload.
+        let handle := match true with
+          | _ when generation_failed g            -> operand
+          | _ when opposite (place = 1)           -> operand
+          | _ when opposite (opens_slot given)    -> operand
+          | _ when opposite (is_variable operand) -> operand
+          | _ when opposite (parts_early g)       -> operand
+          | _ when fills_function g b node place 0 -> (
+            let _ := turn_page g b (sibling_of b subject) operand;
+            new_number g operand
+          )
+          | _                                      -> operand;
+        choose_value g b node subject first given handle
+      )
   )
 
 // Dereference a bool or multi-word scalar place when a match arm inspects its value

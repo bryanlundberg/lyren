@@ -148,8 +148,9 @@ observes the end. The capacity test precedes each pull and the source has
 no access to the vec. The generic `vec.push` still contributes `alloc` to
 the type, even though the free slot rules out a growth request.
 
-The native generator limits the words in a function frame. For example,
-in `after_left` in [resumed.lyr](../../../tests/next/iter/resumed.lyr),
-inserting `zip (from read (u32 3))` before the final fold and folding
-each pair `(a, b)` as `100 * acc + 10 * a + b` gives 2312 in the evaluator.
-That larger state currently reaches N39 in native code.
+The [paired remainder](../../../tests/next/iter/paired_rest.lyr) fills
+one slot from the left source, then zips the rest of the chain with a
+countdown from 3. Folding the pairs `(2, 3)` and `(1, 2)` as
+`100 * acc + 10 * a + b` gives 2312 in the evaluator and in native code.
+The native generator can [split a final match](../../generate/parts.md)
+before opening the next state.

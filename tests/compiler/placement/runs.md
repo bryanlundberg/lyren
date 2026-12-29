@@ -28,6 +28,7 @@ The [value programs](values.md) of what the generator's guide says about
 | sure_self | A function calls itself in an inner match and fails in a later step, and one that calls itself never fails. | the boxes of each depth, the innermost first, then `value (19, 900, 55)` |
 | sure_option | A result whose first word is the tag of an option comes from a call without a check. | `heap+9 heap-9`, then `value (9, 4, none, some 4)` |
 | sure_sum | 19 calls in one sum, the most that fit where none can fail. | `value 209` |
+| rows_matched | A final match opens 31 words after a call with 30 words of data. Its guard and a box stay live. | the boxes drop in reverse order on failure, then `value (10, err 42)` |
 | rows_wide | A record of 30 words whose last one is a box goes into a box, and an arena refuses it once. | each box and record dropped once, `r!N`, then `value (44, 900, 50)` |
 | rows_turned | Records and tuples made of the words of each other, of numbers, a text and a `none`. | `value ((8, 5000000000, 7), (8, 6000000000, 5), 11, 7000000000, "low", some 3)` |
 | rows_dropped | Options and results that hold numbers beside a box, dropped as a whole, also by a failure. | the newer box first each time, then `value (6, 900, 1)` |

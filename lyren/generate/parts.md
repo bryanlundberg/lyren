@@ -55,6 +55,14 @@ The first number is the one of the function among the declarations.
   [late.lyr](late.lyr).
 - **More than eight drops** in one place are one sum of calls, which takes one name.
 
+A match that ends a function can also split on a retry. If its subject
+occupies one slot, the call that produced it may have used many words
+that the arms no longer need. The part takes the handle, the names used
+in the guards and bodies and the words needed for cleanup. It opens the
+payload there. The subject runs once. In
+[rows_matched](../../tests/compiler/placement/values/rows_matched.lyr)
+the call takes a row of 30 words and the pattern opens 31.
+
 ## Loop states
 
 [iterations.lyr](iterations.lyr) gives a
