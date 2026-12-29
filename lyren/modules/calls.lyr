@@ -3,7 +3,7 @@
 // that gives a function is none that this writer knows.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(alloc, bytes, get)
 
 let say_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e o node at -> (
@@ -34,35 +34,57 @@ let say_select : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _  -> unsupported e missing_expression at
   )
 
-// Only an ordinary literal whose spelling gives its bytes directly can
-// pass unchanged to S0. A hole has its own expression and effects.
+// Read a constant by the same rules as the other consumers of the tree.
+// A hole has its own expression and effects. Decoding a literal never
+// takes more bytes than its source. The reader needs two header words.
 let say_octets : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e o argument at -> (
-    let text  := unwrapped b argument;
-    let start := node_start b text;
-    let end   := node_end   b text;
+    let text := unwrapped b argument;
     match true with
       | _ when 0 < next_sibling b argument -> unsupported e missing_expression at
       | _ when opposite (node_kind b text = tree_text) ->
         unsupported e missing_expression at
       | _ when 0 < first_child b text -> unsupported e missing_expression at
-      | _ when end < start + 2        -> unsupported e missing_expression at
-      | _ when opposite (source_byte b start = 34)     ->
-        unsupported e missing_expression at
-      | _ when opposite (source_byte b (end - 1) = 34) ->
-        unsupported e missing_expression at
-      | _ when plain_octets b (start + 1) (end - 1)    -> say_source o b start end
-      | _ -> unsupported e missing_expression at
+      | _ -> (
+        let start := node_start b text;
+        let end   := node_end   b text;
+        let out   := alloc (8 + end - start);
+        match syntax_contents b out start end with
+          | false -> unsupported e missing_expression at
+          | true  -> (
+            let _ := put_byte o 34;
+            say_decoded o out 8 (load_word out 0)
+          )
+      )
   )
 
-let plain_octets : bytes -> u32 -> u32 -> bool :=
-  | b i end -> match i = end with
-    | true  -> true
-    | false -> match source_byte b i with
-      | 34                 -> false
-      | 92                 -> false
-      | c when c - 32 < 95 -> plain_octets b (i + 1) end
-      | _                  -> false
+// Write quotes and backslashes as hex too, so a quote always ends
+// the literal when check_depth reads the generated declaration.
+let say_decoded : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | o out i stop -> match i = stop with
+    | true  -> put_byte o 34
+    | false -> (
+      let c := get (out, i);
+      let _ := match c with
+        | 34                 -> say_hex_byte o c
+        | 92                 -> say_hex_byte o c
+        | _ when c - 32 < 95 -> put_byte o c
+        | _                  -> say_hex_byte o c;
+      say_decoded o out (i + 1) stop
+    )
+
+let say_hex_byte : bytes -> u32 -> u32 :=
+  | o c -> (
+    let _ := put_byte o 92;
+    let _ := put_byte o 120;
+    let _ := put_byte o (hex_digit (c / 16));
+    put_byte o (hex_digit (c % 16))
+  )
+
+let hex_digit : u32 -> u32 :=
+  | n -> match n < 10 with
+    | true  -> 48 + n
+    | false -> 87 + n
 
 let say_slice : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e o family argument at -> match slice_member_of b family with

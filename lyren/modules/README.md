@@ -43,7 +43,7 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 | A sum | A sum with the same constructors. A private one with a payload of several words is a `new` product of the number of the constructor and a place for each payload, up to 16 words, and its constructors are functions. |
 | `ref (array u8 n)`, `slice u8` | `bytes`. An array by itself is refused, since a `bytes` does not copy. |
 | `slice.len`, `len` on octets | `size` |
-| `str.bytes "abc"` | An S0 [byte literal](../.x/spec/s0/README.md#byte-literals-in-revision-3) for plain printable ASCII without escapes or holes |
+| `str.bytes "abc"` | An S0 [byte literal](../.x/spec/s0/README.md#byte-literals-in-revision-3) with the decoded UTF-8 bytes of a fixed string |
 | `option t` | The tuple `(bool, t)`. The bool of `some x` is true, and that of `none` is false and stands before some value of `t` that nobody reads. |
 | `result t e` | The tuple `(bool, t, e)` in the same way, with true for `ok`. A sum without a name, `(t \| e)`, is unsupported |
 | A match on numbers, a bool, a sum or an option with patterns of one level | The same match |
@@ -60,8 +60,12 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 
 The [specialization verifier](../../.x/bench/specialization/core/prints.lyr) uses
 `str.bytes` for its printer markers. Each evaluation makes a fresh S0 region, even for
-an empty literal. [Suite 67](../../tests/compiler/modules/README.md) checks the bytes
-and the refusal of escapes, non-ASCII text and a different member of `str`.
+an empty literal. The [string reader](../syntax/text.lyr) decodes escapes and
+multiline indentation. The writer spells control bytes, quotes, backslashes
+and bytes above ASCII as `\xHH` in S0. Only the two delimiters remain as
+quotes, so the depth check can skip the literal.
+[Suite 67](../../tests/compiler/modules/README.md)
+checks the decoded bytes and refuses a computed string or another member of `str`.
 
 A call in last position stays one, so C0 makes a loop of it.
 
