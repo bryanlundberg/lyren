@@ -1,11 +1,9 @@
 # aarch64
 
-This directory writes the code for aarch64. With the files for
-[macOS](../../system/README.md#macos) that is an [object file](#object-file) with functions
-that C can call, or a whole [program](#programs). The [shared part](../../machine/README.md) chooses where the
-values live and checks the choice. The boot of a Mac makes the
-[filters of the workspace](../../../lyren/build/native_darwin.md#filters-through-coda)
-with it.
+On [macOS](../../system/README.md#macos) this backend writes AArch64
+[object files](#object-file) that C can call into, or [programs](#programs) such as
+the [bootstrap filters](../../../lyren/build/native_darwin.md#filters-through-coda).
+The [shared code](../../machine/README.md) assigns locations and checks them.
 
 ## Registers
 
