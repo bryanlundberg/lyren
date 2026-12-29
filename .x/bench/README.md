@@ -32,7 +32,9 @@ the executable and keeps measured times in ascending order after it.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_samples.lyr`
 to check the warmup, ascending and descending values, ties and a short row.
 The [test](core/check_samples.lyr) reads the words with the binary library
-and checks the bytes beside the row as well.
+and checks the bytes beside the row as well. Both reports set program
+handles by column. The writer checks the stride and the number of whole
+rows before multiplying, so an invalid column cannot wrap back to row zero.
 
 Both reports rotate the starting column once per round. An unavailable
 tool keeps its place in that rotation. The row stride includes one
