@@ -117,11 +117,12 @@ let say_bounded : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       | 45 -> 2
       | 42 -> 4
       | _  -> 0;
+    let t := node_type b e argument;
     // The checker requires one integer type. A shared loan shows the same
     // word as a value, but a narrower or signed word has different bounds.
     match bit with
       | 0 -> unsupported e missing_expression at
-      | _ when type_kind e (node_type b e argument) = type_u32 -> (
+      | _ when integer_form e t = 32 -> (
         let _ := match flag with
           | true  -> (
             let _ := use_helper o (bit * overflow_bit);
@@ -135,7 +136,11 @@ let say_bounded : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
           );
         say_arguments b e o argument
       )
-      | _ -> unsupported e missing_expression at
+      | _ when is_fixed_word e t     -> (
+        let _ := say_bounds e o t bit flag;
+        say_arguments b e o argument
+      )
+      | _                            -> unsupported e missing_expression at
   )
 
 // No name from the source keeps a suffix of _at0, even at the public border.
@@ -143,6 +148,29 @@ let overflow_name : u32 -> bytes :=
   | 1 -> "overflowing_add_at0"
   | 2 -> "overflowing_sub_at0"
   | _ -> "overflowing_mul_at0"
+
+// For a signed word the half span fits even when the whole span does not.
+let say_bounds : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | e o t bit flag -> (
+    let (low, high) := match is_signed e t with
+      | false -> (0, word_span e t - 1)
+      | true  -> (
+        let half := two_to (integer_form e t % integer_signed - 1);
+        (0 - half, half - 1)
+      );
+    let _ := use_helper o 4096;
+    let _ := match flag with
+      | true  -> say o "word_fails_at0 "
+      | false -> (
+        let _ := use_helper o 8192;
+        say o "checked_word_at0 "
+      );
+    let _ := say_number o bit;
+    let _ := put_byte o 32;
+    let _ := say_number o low;
+    let _ := put_byte o 32;
+    say_number o high
+  )
 
 let use_helper : bytes -> u32 -> u32 :=
   | o bit -> (
@@ -314,8 +342,10 @@ let say_helpers : bytes -> u32 :=
     // The sign-extended value plus 2^31 is unsigned. The divisor divides
     // that bias exactly, so subtracting its share rounds toward minus infinity.
     let _ := say_word_op o 1024 "shr" "(a + 2147483648) / b - 2147483648 / b";
-    let _ := say_word_divide o;
-    let _ := say_word_and    o;
+    let _ := say_word_divide  o;
+    let _ := say_word_fails   o;
+    let _ := say_checked_word o;
+    let _ := say_word_and     o;
     say_word_power o
   )
 
@@ -340,6 +370,41 @@ let say_word_divide : bytes -> u32 :=
       let _ := say o "    match op with\n";
       let _ := say o "      | 1 -> q - step\n      | 2 -> r + step * y\n";
       say o "      | 3 -> q\n      | _ -> r\n  )\n"
+    )
+
+// Narrow unsigned inputs and sign-extended signed inputs share this test.
+// Both distances fit a word, even from the least i32 to the greatest.
+// For multiplication choose the allowed magnitude by the sign of the product.
+let say_word_fails : bytes -> u32 :=
+  | o -> match mask_has (load_word o 8) 4096 with
+    | false -> 0
+    | true  -> (
+      let _ := say o "\nlet word_fails_at0 :=\n";
+      let _ := say o "  | (op low high x y : u32) : bool -> match op with\n";
+      let _ := say o "    | 1 when y < 2147483648 -> high - x < y\n";
+      let _ := say o "    | 1 -> x - low < 0 - y\n";
+      let _ := say o "    | 2 when y < 2147483648 -> x - low < y\n";
+      let _ := say o "    | 2 -> high - x < 0 - y\n";
+      let _ := say o "    | _ when y = 0 -> false\n    | _ -> (\n";
+      let _ := say o "      let a := match x < 2147483648 with ";
+      let _ := say o "| true -> x | false -> 0 - x;\n";
+      let _ := say o "      let b := match y < 2147483648 with ";
+      let _ := say o "| true -> y | false -> 0 - y;\n";
+      let _ := say o "      let bound := match x / 2147483648 = y / 2147483648 ";
+      let _ := say o "with | true -> high | false -> 0 - low;\n";
+      say o "      bound / b < a\n    )\n"
+    )
+
+let say_checked_word : bytes -> u32 :=
+  | o -> match mask_has (load_word o 8) 8192 with
+    | false -> 0
+    | true  -> (
+      let _ := say o "\nlet checked_word_at0 :=\n";
+      let _ := say o "  | (op low high x y : u32) : (bool, u32) -> ";
+      let _ := say o "match word_fails_at0 op low high x y with\n";
+      let _ := say o "    | true  -> (false, 0)\n";
+      let _ := say o "    | false -> (true, (match op with ";
+      say o "| 1 -> x + y | 2 -> x - y | _ -> x * y))\n"
     )
 
 let say_helper : bytes -> u32 -> bytes -> bytes -> bytes -> u32 :=

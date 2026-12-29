@@ -51,8 +51,8 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 | Any other match: a pattern inside another one, a guard on a constructor, several inputs | `match true with` and a test for each arm, behind which its names are bound |
 | A name of another module, as `shapes.line` or `line` behind an import | `shapes.line`, and an import of the module |
 | `(x @ 1 : t)` | An input. How often the body uses it says nothing to S0. |
-| `checked.add`, `checked.sub` and `checked.mul` of `u32` | A private helper such as `checked_add_at0` on first use. The suffix keeps `checked_add` free for the public API. |
-| `overflowing.add`, `overflowing.sub` and `overflowing.mul` of `u32` | The same overflow test as in the corresponding `checked` function, returning only the flag |
+| `checked.add`, `checked.sub` and `checked.mul` through 32 bits | A private helper such as `checked_add_at0` on first use. The suffix keeps `checked_add` free for the public API. |
+| `overflowing.add`, `overflowing.sub` and `overflowing.mul` through 32 bits | The same overflow test as in the corresponding `checked` function, returning only the flag |
 | `div`, `mod`, `quot` and `rem` of unsigned numbers | `/` and `%` |
 | [Signed division](../.x/spec/16-division.md) through 32 bits | `word_divide_at0` divides magnitudes, adjusts `div` and `mod` for floor and wraps narrow quotients. The checker proves the divisor nonzero. |
 | A name of a type for another one | Nothing, unless it is public |
@@ -74,10 +74,14 @@ A call in last position stays one, so C0 makes a loop of it.
 Either operand of a `checked` or `overflowing` operation can be a
 [shared loan](../.x/spec/26-destruction.md#numbers-behind-a-loan). The checker
 establishes the common number type. The writer passes the word to the helper
-once per operand. The [loan cases](../../tests/compiler/modules/cases/values.txt) use the
-[suite 67 format](../../tests/compiler/modules/README.md) to check the last
-product that fits, the first that wraps and the refusal of narrower and signed
-overflow tests.
+once per operand. For narrower or signed words, `word_fails_at0` compares
+the magnitude of the second operand with the distance to the relevant endpoint
+for addition and subtraction. For a nonzero multiplier it divides the allowed
+magnitude by the magnitude of the multiplier, including when the result can
+be the least signed value.
+[Suite 67](../../tests/compiler/modules/README.md) checks
+[`u32` boundaries](../../tests/compiler/modules/cases/values.txt) and
+[other widths and signs](../../tests/compiler/modules/cases/matches.txt).
 
 Tuples of S0 lie in the frame, and two modules agree on their types. A sum of S0 whose
 payload has several words takes memory for each value until the program ends. So a loop
