@@ -103,8 +103,14 @@ The request to `/home` still carries the session. Set the admin path to
 sent, and the [S0 writer](../net/http/cookie.lyr) requires every selected
 pair to fit. With `admin=Earl%20Grey`, both pairs go through.
 
-[letter](letter.lyr) reads the folded boundary and quoted parameters of the
-[original mail](s0/letter.lyr). Try `filename="menu;2.csv"` in the attachment
+[letter](letter.lyr) adds a folded
+[extended filename](../next/mime.md#extended-parameters)
+to the [original mail](s0/letter.lyr). The report shows `茶の葉.csv`.
+Replace the starred value with `utf-8''%FF` or `utf-8''%0A`. Both give
+`?`, one for invalid UTF-8 and one for a line break in a cell.
+
+Remove the starred parameter, leaving the empty line before the body.
+Now the name is `menu.csv`. Try `filename="menu;2.csv"` in the attachment
 header. The semicolon belongs to the name. If two parameters have the same
 name, the first one counts, even when its value is empty.
 The [media reader](../next/mime.md#media-types) checks the whole field.
@@ -138,8 +144,9 @@ attachment and `--b 1-- \r\n` after it. The table stays the same.
 A line before the first boundary or after the closing one is outside
 the parts. Inside a part, `See --b 1` and `--b 1 more` are body text.
 
-Try replacing the space before `filename` with `\r\n\t` in both versions of
-the letter. The name stays `menu.csv` because a tab can continue a header.
+With just the ordinary name, replace the space before `filename` with `\r\n\t`
+in both versions of the letter. The name stays `menu.csv` because a tab can
+continue a header.
 In the body, replacing `is =\r\nopen` with `is\r\n\topen` changes 14 bytes to
 16. The line break and tab belong to the text.
 

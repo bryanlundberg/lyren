@@ -1,0 +1,107 @@
+// A single extended parameter carries a charset, language and octets.
+// Leave ordinary parameters, including literal percent signs, untouched.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt),
+  mem.(alloc, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(encoding.hex, encoding.mime.media, encoding.percent, text, text.ascii)
+
+let {pub} value := (
+  language : string,
+  content  : string
+)
+
+let {pub} problem := (
+  | missing_separator
+  | unsupported_charset
+  | bad_language
+  | bad_character
+  | bad_encoding hex.problem
+)
+
+// The first starred value takes precedence even when its content is
+// empty. Invalid input is distinct from a missing parameter.
+let {pub} parameter :
+  str -> ref media.media -> result (option string) problem / alloc :=
+  | name it -> (
+    let key := "${name}*";
+    match media.parameter (string.view key) it with
+      | none     -> ok (media.parameter name it)
+      | some raw -> match parse (string.view raw) with
+        | err why  -> err why
+        | ok found -> ok (some found.content)
+  )
+
+let {pub} parse : str -> result value problem / alloc :=
+  | raw -> match text.cut "'" raw with
+    | none -> err missing_separator
+    | some (charset, rest) -> match text.cut "'" rest with
+      | none -> err missing_separator
+      | some (tag, data) -> match ascii.same charset "utf-8" with
+        | false -> err unsupported_charset
+        | true  -> decode tag data
+
+let decode : str -> str -> result value problem / alloc :=
+  | tag data -> match language_ok 0 tag with
+    | false -> err bad_language
+    | true  -> match characters 0 data with
+      | false -> err bad_character
+      | true  -> match with (attempt hex.problem) (percent.text data) with
+        | err why -> err (bad_encoding why)
+        | ok made -> ok (value (language := "${tag}", content := made))
+
+let {pub} encode : str -> str -> result string problem :=
+  | tag source -> match language_ok 0 tag with
+    | false -> err bad_language
+    | true  -> ok "UTF-8'${tag}'${percent.encode source}"
+
+// An optional language label, without trying to recognize particular
+// languages. Require nonempty alphanumeric pieces separated by hyphens.
+let language_ok : u32 -> str -> bool :=
+  | at tag when at < str.len tag -> (
+    match str.get at tag with
+      | some 45 when 0 < at ∧ at + 1 < str.len tag -> (
+        match str.get (at + 1) tag with
+          | some 45 -> false
+          | _       -> language_ok (at + 1) tag
+      )
+      | some b when alphanumeric b -> language_ok (at + 1) tag
+      | _                          -> false
+  )
+  | _ _ -> true
+
+let alphanumeric : u8 -> bool :=
+  | b -> match ascii.class_of b with
+    | ascii.upper_letter -> true
+    | ascii.lower_letter -> true
+    | ascii.digit        -> true
+    | _                  -> false
+
+// Raw characters are a strict subset of token bytes. percent.text
+// checks the digits after each percent sign and the resulting UTF-8.
+let characters : u32 -> str -> bool :=
+  | at data when at < str.len data -> (
+    match str.get at data with
+      | some b when alphanumeric b -> characters (at + 1) data
+      | some b when punctuation  b -> characters (at + 1) data
+      | _                          -> false
+  )
+  | _ _ -> true
+
+let punctuation : u8 -> bool :=
+  | 33                -> true
+  | b when b - 35 < 4 -> true
+  | 43                -> true
+  | 45                -> true
+  | 46                -> true
+  | b when b - 94 < 3 -> true
+  | 124               -> true
+  | 126               -> true
+  | _                 -> false
+
+let env.module := env.std.encoding.mime.extended

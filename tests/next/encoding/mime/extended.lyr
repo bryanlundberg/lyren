@@ -1,0 +1,98 @@
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  encoding.hex, encoding.mime.extended, encoding.mime.media,
+  testing.(expect, it, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "keeps language and literal plus and reads percent escapes once"
+      expect (read "uTf-8'ja-JP'%e8%8C%b6+%25%32%30") "ja-JP|茶+%20"
+      expect (read "UTF-8''") "|"
+      expect (read "utf-8'zh-Hant-419'!#$&+-.^_`|~") "zh-Hant-419|!#$&+-.^_`|~"
+    with it "keeps ordinary and starred parameters separate"
+      expect (file "filename=100%25") "100%25"
+      expect (file "name=tea") "missing"
+      expect (file "filename*=UTF-8'';filename=other") ""
+      expect (file "filename=old;FileName*=UTF-8'fr'caf%C3%A9.csv") "café.csv"
+      expect (file "filename*=utf-8''a;filename*=utf-8''b") "a"
+      expect (file "filename*=utf-8''a;broken") "field"
+      expect (plain "filename=old;filename*=utf-8''new") "old"
+    with it "rejects missing separators, unknown charsets and malformed labels"
+      expect (read "utf-8")   "separator"
+      expect (read "utf-8'a") "separator"
+      expect (read "''x")     "charset"
+      expect (read "iso-8859-1''a")  "charset"
+      expect (read "UTF-8'-en'y")    "language"
+      expect (read "UTF-8'en-'y")    "language"
+      expect (read "UTF-8'en--US'y") "language"
+      expect (read "UTF-8'fr_CA'y")  "language"
+      expect (write "bad tag" "x") "language"
+    with it "requires escapes outside the raw alphabet"
+      expect (read "utf-8''a b")       "character"
+      expect (read "UTF-8''x*y")       "character"
+      expect (read "UTF-8''x'y")       "character"
+      expect (read "UTF-8''茶")        "character"
+      expect (read "UTF-8''%2a%27%3B") "|*';"
+    with it "distinguishes bad octets and bad text without silent fallback"
+      expect (read "UTF-8''%")         "escape"
+      expect (read "UTF-8''x%E")       "escape"
+      expect (read "UTF-8''%2g")       "escape"
+      expect (read "UTF-8''ab%C0%80")  "text"
+      expect (read "UTF-8''%ed%a0%80") "text"
+      expect (file "filename=old;filename*=UTF-8''%ff") "invalid"
+    with it "writes a mail token and reads the display name back"
+      expect (write "ja" "茶 +%'*") "UTF-8'ja'%E8%8C%B6%20%2B%25%27%2A"
+      expect (round_trip "a; 🫖=50% + '") "a; 🫖=50% + '"
+      expect (round_trip "") ""
+
+let read : str -> string / alloc :=
+  | input -> match extended.parse input with
+    | ok item -> "${item.language}|${item.content}"
+    | err extended.missing_separator   -> "separator"
+    | err extended.bad_language        -> "language"
+    | err extended.unsupported_charset -> "charset"
+    | err extended.bad_character       -> "character"
+    | err (extended.bad_encoding why) -> match why.what with
+      | hex.no_text -> "text"
+      | _           -> "escape"
+
+let file : str -> string / alloc, fail oom :=
+  | suffix -> (
+    let source := "attachment; ${suffix}";
+    match media.parse (string.view source) with
+      | err _   -> "field"
+      | ok item -> match extended.parameter "FILENAME" item with
+        | ok none        -> "missing"
+        | ok (some name) -> name
+        | err _          -> "invalid"
+  )
+
+let plain : str -> string / alloc, fail oom :=
+  | suffix -> (
+    let source := "attachment; ${suffix}";
+    match media.parse (string.view source) with
+      | err _   -> "field"
+      | ok item -> match media.parameter "filename" item with
+        | none      -> "missing"
+        | some name -> name
+  )
+
+let write : str -> str -> string :=
+  | tag input -> match extended.encode tag input with
+    | err _   -> "language"
+    | ok data -> data
+
+let round_trip : str -> string / alloc, fail oom :=
+  | content -> (
+    let encoded := write "" content;
+    let pair    := "filename*=${encoded}";
+    file (string.view pair)
+  )

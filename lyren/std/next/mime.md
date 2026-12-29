@@ -53,6 +53,30 @@ Use `fields.encode` to check the complete line before writing it.
 The [media tests](../../../tests/next/encoding/mime/media.lyr) include the
 reference examples from the [S0 suite](../encoding/mime/spec.lyr).
 
+### Extended parameters
+
+[`env.std.encoding.mime.extended`](encoding/mime/extended.lyr) handles one
+starred value such as `filename*=UTF-8'ja'%E8%8C%B6.csv`. Use
+`extended.parameter "filename" it` to get `ok (some "茶.csv")`. The first
+starred value wins, including an empty value. Only when the starred name
+is absent does the reader use the first ordinary value, unchanged. With
+neither name the answer is `ok none`.
+
+- `parse raw` reads the part after the equals sign. The result holds
+  `language` and `content`. Only UTF-8 is supported. A plus stays a plus
+  and each percent escape is decoded once. The language label can be
+  empty or consist of alphanumeric pieces separated by hyphens.
+- `encode language content` gives a token for use with a starred name.
+  To send it, write the media value and then use `fields.encode`.
+- A missing separator, unsupported charset, malformed label, forbidden
+  raw byte or [percent decoding error](encoding/percent.lyr) gives `err`.
+  A nested offset counts from the encoded payload for syntax errors
+  and from the decoded bytes for invalid UTF-8.
+
+[These operations](../../../tests/next/encoding/mime/extended.lyr) do
+not assemble numbered continuations. Interpret the decoded text according
+to its use. The letter example checks for ASCII controls before display.
+
 ## Quoted-printable
 
 [`env.std.encoding.mime.quoted`](encoding/mime/quoted.lyr) reads and writes

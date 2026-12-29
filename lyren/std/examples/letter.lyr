@@ -1,6 +1,7 @@
 // List the parts of a multipart letter. Count bytes after transfer decoding,
 // including the newline in the CSV but excluding the CRLF of each boundary.
 let env.core.(
+  bool.(bool, false, true),
   effect.(attempt, fail, log),
   failure.(oom),
   mem.(alloc),
@@ -10,8 +11,8 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(
-  encoding.mime.fields, encoding.mime.media, encoding.mime.multipart,
-  encoding.mime.transfer,
+  encoding.mime.extended, encoding.mime.fields, encoding.mime.media,
+  encoding.mime.multipart, encoding.mime.transfer,
   host.(success),
   io.(print, println),
   list,
@@ -42,9 +43,10 @@ let letter : () -> string :=
     let message := "Caf=C3=A9 is =\r\nopen.\r\n";
     let second  := "--b 1\r\nContent-Type: text/csv\r\n";
     let encoded := "Content-Transfer-Encoding: base64\r\n";
-    let file    := "Content-Disposition: attachment; filename=\"menu.csv\"\r\n\r\n";
+    let file    := "Content-Disposition: attachment; filename=menu.csv;\r\n";
+    let title   := " filename*=utf-8'ja'%E8%8C%B6%E3%81%AE%E8%91%89.csv\r\n\r\n";
     let start   := "${from}${kind}${first}${quoted}${message}";
-    "${start}${second}${encoded}${file}dGVhLDMK\r\n--b 1--\r\n"
+    "${start}${second}${encoded}${file}${title}dGVhLDMK\r\n--b 1--\r\n"
   )
 
 // The index follows an ASCII line break, so it is a scalar boundary.
@@ -78,7 +80,7 @@ let read :
   | rows (ok  it) -> (
     let disposition := fields.value_of "Content-Disposition" it.fields
       |> option.or_value "";
-    let name := parameter "filename" (string.view disposition);
+    let name := filename (string.view disposition);
     let kind := match fields.value_of "Content-Type" it.fields with
       | none        -> "text/plain"
       | some source -> type_name (string.view source);
@@ -95,6 +97,26 @@ let parameter : str -> str -> string / alloc, fail oom :=
   | key source -> match media.parse source with
     | err _ -> ""
     | ok it -> media.parameter key it |> option.or_value ""
+
+// A name is one table cell. Keep decoded control bytes out of the report.
+let filename : str -> string / alloc, fail oom :=
+  | source -> match media.parse source with
+    | err _ -> ""
+    | ok it -> match extended.parameter "filename" it with
+      | err _   -> "?"
+      | ok none -> ""
+      | ok (some name) -> match printable 0 (string.view name) with
+        | true  -> name
+        | false -> "?"
+
+let printable : u32 -> str -> bool :=
+  | at name when at < str.len name -> (
+    match str.get at name with
+      | some b when b < 32 -> false
+      | some 127           -> false
+      | _                  -> printable (at + 1) name
+  )
+  | _ _ -> true
 
 let type_name : str -> string / alloc, fail oom :=
   | source -> match media.parse source with
