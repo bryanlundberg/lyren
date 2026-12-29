@@ -222,6 +222,8 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    `lane_counts` compares the frequencies of two bytes in 17 lanes. Nine ones,
    seven twos and one three leave no zero, even when the final register has
    empty lanes. The 17 equal lanes in a self-comparison must all count.
+   A separate three-lane mask compares against 4294967295 to catch a signed
+   ordering and against zero on the left to distinguish an empty mask.
    `lane_scan` finds where the plain part of a JSON string ends, 16 bytes at a time from a
    running place of a slice. Its rows put an end into the first and the last lane, the second
    block and the tail, and quotes right outside of the slice. A block that is taken for a hit
