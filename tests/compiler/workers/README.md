@@ -22,7 +22,7 @@ can exit 0 as well. [Below](#teams) are the checks of the module for workers.
 | `refuse` | EPERM for thirteen requests of a worker and for `host_finish` in the caller. A worker has no arguments |
 | `private` | Neither side sees what the other writes after the spawn. The worker finds the slice of `host_scratch` and what was on the operand stack |
 | `memory LENGTH` | Two arrays that take all of the memory reach the worker and come back |
-| `truncate` | A result of 100 bytes joined into 10 reports 100 and leaves the byte behind the buffer alone |
+| `truncate` | Joining 100 bytes into 10 copies the exact ten-byte prefix, reports 100 and leaves the next byte alone |
 | `fork` | A forked child gets EINVAL for the handle of its caller, starts workers of its own and ends without waiting. The caller still joins its worker |
 | `exec` | A program that does not exist leaves the workers alone. The next one does not wait for a worker that is blocked |
 | `unread` | A write to a pipe without a reader gives EPIPE on macOS, and on Linux if the shell ignores SIGPIPE. By default the signal ends the process there |
