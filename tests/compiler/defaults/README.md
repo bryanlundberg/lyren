@@ -54,12 +54,16 @@ checker and solver as the fixtures. The verdict must be exactly
 only on a zero exit with empty stderr. A failed generator can still have
 written a partial source.
 
-For these three programs `observe --bind DIR/` takes that source on
-stdin. It pipes `request --runtime PATH` into the same wide binder as
-the seed builds. The filter writes the runtime, one LF and the generated
-source, even when the runtime already ends in LF. Only the seed builds
-write the combined source to disk. A failed copy or binder prevents
-linking, even if the other stage succeeds.
+Only the request filter itself uses the native `append_files` to join
+the runtime and generated source. To build the observer, the driver
+passes its generated source to `request --runtime PATH`. The filter writes
+the runtime, one LF and the source, even when the runtime ends in LF.
+The driver checks the exit status and stderr before binding that file.
+
+For the other three programs `observe --bind DIR/` takes the generated
+source on stdin and pipes the same filter into the wide binder without
+staging the combined file. A failed copy or binder prevents linking,
+even if the other stage succeeds.
 
 The [group program](groups.lyr) runs `observe --scenario DIR/ ID` for scenarios and pins and
 `observe --adjacent DIR/ ID` for adjacent cases, with the fixture on stdin.
@@ -250,6 +254,8 @@ After collecting the input, `--suite` also stages a sample through
 first 65536 bytes. Copying this file twice with an empty file between
 must return two complete copies. Joining it to a program containing a
 NUL with `--runtime` must preserve the final LF and add one more LF.
+With an empty runtime and the long sample as the generated program,
+the separator must come first and both chunks of the program must follow.
 The controls stage a second, shorter sample containing a different NUL
 sequence. Paired `C`, `E`, `L` and `D` requests must place it after the
 input. For `P` the long table goes between the input and the shorter
