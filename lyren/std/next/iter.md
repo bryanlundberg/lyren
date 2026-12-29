@@ -106,6 +106,35 @@ The [full protocol](../../.x/spec/43-operations.md#one-traversal-protocol)
 also describes automatic traversal selection, lending and exact extents.
 Those remain outside this module.
 
+## Selecting items
+
+A callback returning `option b` can [select and convert](../../../tests/next/iter/selected.lyr)
+in one step. Both `filter_map` and `map_while` emit the value inside
+`some`. On `none`, `filter_map` returns a skip while `map_while` stops.
+Use `find_map` for just the first successful conversion.
+
+The [prefix example](../../../tests/next/iter/prefixes.lyr) emits 4, 2 and
+1 with a skip after 4. The predicate rejects 2. With `take_while` the
+result is 4 and the source never reads 1. With `skip_while` the result
+is 2 then 1, and the predicate never sees 1. Neither predicate runs on a skip.
+
+Use these [consumers](../../../tests/next/iter/consumers.lyr) when no vec is needed.
+
+| Call | Result | On [empty input](../../../tests/next/iter/empty_pull.lyr) |
+| --- | --- | --- |
+| `nth n` | Item at index n, counting emissions from zero | `none` |
+| `last` | Final emission | `none` |
+| `find_map f` | First `some` from f | `none` |
+| `all test` | Stop at the first false answer | `true` |
+| `reduce join` | Left fold starting with the first emission | `none` |
+| `for_each visit` | Pass each item by value to visit | `()` |
+
+The [pull laws](../../.x/spec/46-library-laws.md#pull-operations) apply to
+[owned inputs](../../../tests/next/iter/consume_owned.lyr) too. Each discarded
+item [drops before the next pull](../../../tests/compiler/placement/values/library_pull.out).
+The sink must admit [callback effects](../../../tests/next/iter/pick_effect.lyr)
+and consumes the source [even on early exit](../../../tests/next/iter/nth_twice.lyr).
+
 ## Combining two sources
 
 For [`left |> zip right`](../../../tests/next/iter/zipped.lyr) the two
@@ -154,3 +183,13 @@ countdown from 3. Folding the pairs `(2, 3)` and `(1, 2)` as
 `100 * acc + 10 * a + b` gives 2312 in the evaluator and in native code.
 The native generator can [split a final match](../../generate/parts.md)
 before opening the next state.
+
+A [bounded prefix](../../../tests/next/iter/limited_pull.lyr) skips 6,
+stores 5 and resumes with `filter_map` and `last`, which give `some 20`.
+Moving `filter_map pick` before `fill_into dest` in this example reaches
+N31 in the current checker. The same diagnostic about
+[loans in vec elements](../../elaborate/vecs.lyr) occurs with
+`take 6 |> filter keep |> map twice` before the fill, where `twice`
+doubles a u32. In the original example, matching `next source` first
+and doing the fill and resume inside the `skip rest` arm reaches the
+native frame limit N39.

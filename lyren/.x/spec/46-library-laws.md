@@ -213,6 +213,37 @@ reduction. An arbitrary supplied function still needs evidence before
 regrouping. The checked terms above cover pure models. Connecting them
 to the executable modules remains a separate refinement obligation.
 
+## Pull operations
+
+In [env.std.iter.pull](../../std/next/iter.md#selecting-items), each adapter
+transforms one [step](43-operations.md#implementing-a-source) per request.
+Construction pulls nothing. A source skip passes through without invoking a
+callback or changing the adapter's position. A source end gives done. For
+an emitted x the following rules apply.
+
+| Adapter | Callback | Output |
+| --- | --- | --- |
+| `filter_map f` | Consume x for f | Emit y for some y, skip for none |
+| `map_while f` | Consume x for f | Emit y for some y, stop for none |
+| `take_while p` | Borrow x for p | Emit x for true, stop for false |
+| `skip_while p` | Borrow x for p until the first false | Skip the true prefix, then emit that first false item and every later item |
+
+A sink consumes the source and ignores skips. Its effects include the
+pulls, callbacks and cleanup that can run, and divergence even on a
+source that only skips. Propagate failure before any further pull.
+Drop discarded items before the next pull. Close the remaining state
+once on early exit. None of these operations needs a collection.
+
+- `nth n` returns some x at the zero-based u32 emission index n and stops.
+  Exhaustion before that item gives none. `find_map f` is `filter_map f`
+  followed by `nth 0`.
+- `all p` borrows each item once for p and stops with false on the first
+  false answer. Exhaustion gives true.
+- `reduce join` follows the [left reduction](#fold-consumers) above.
+  `last` chooses the later item at every join. Both give none on empty input.
+- `for_each visit` gives each item by value to visit in order and returns
+  unit on exhaustion.
+
 ## Items in place
 
 These operations of `env.std.vec` change the items of a vec, and only `grow`,

@@ -55,10 +55,9 @@ let names :=
     |> collect
 ```
 
-Construct stages left to right without pulling. The sink requests at
-most eight names. The predicate may inspect more than eight users. Do
-not pull a ninth user after eight matches. Keep the source, callbacks
-and allocator live only as required by their loans and cleanup duties.
+Construct stages left to right without pulling. The sink requests at most eight
+names. Inspect as many users as needed, stopping at the eighth match. Keep the
+source, callbacks and allocator live only for their loans and cleanup duties.
 
 Use these library types in signatures. Each carries the latent pull effects of its
 implementation, written E in the schemas above. The unqualified examples below use pure
@@ -201,8 +200,9 @@ overflow, rounding and effects. Keep the specified sequential fold for ordinary 
 addition. Report surviving buffers, calls, checks, task costs and scalar tails in
 [inspection](45-inspection.md).
 
-[S0](../../std/iter/) and the [next dialect](../../std/next/iter.md) implement subsets
-of the [traversal cases](../tests/operations/traversal/). See [model limits](../tests/models.md#traversal-models).
+[S0](../../std/iter/) and the [next dialect](../../std/next/iter.md) cover subsets of
+the [traversal cases](../tests/operations/traversal/). See [model limits](../tests/models.md#traversal-models)
+and the [pull operations](46-library-laws.md#pull-operations).
 
 ## Functions
 

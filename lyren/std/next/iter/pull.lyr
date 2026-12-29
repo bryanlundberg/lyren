@@ -61,6 +61,72 @@ let filtered :
       | true  -> emit (x, later)
       | false -> skip later
 
+// Each pull asks once. A missing result skips an item for filter_map
+// and ends the source for map_while.
+let {pub} filter_map :
+  (a -> option b / e) -> (s, s -> step s a / e) ->
+    (
+      (s, s -> step s a / e),
+      (s, s -> step s a / e) -> step (s, s -> step s a / e) b / e
+    ) :=
+  | choose source -> (source, selected false choose)
+
+let {pub} map_while :
+  (a -> option b / e) -> (s, s -> step s a / e) ->
+    (
+      (s, s -> step s a / e),
+      (s, s -> step s a / e) -> step (s, s -> step s a / e) b / e
+    ) :=
+  | choose source -> (source, selected true choose)
+
+let selected :
+  bool -> (a -> option b / e) -> (s, s -> step s a / e) ->
+    step (s, s -> step s a / e) b / e :=
+  | stop choose source -> match next source with
+    | done       -> done
+    | skip later -> skip later
+    | emit (x, later) -> match choose x with
+      | some y -> emit (y, later)
+      | none   -> match stop with
+        | true  -> done
+        | false -> skip later
+
+let {pub} take_while :
+  (ref a -> bool / e) -> (s, s -> step s a / e) ->
+    (
+      (s, s -> step s a / e),
+      (s, s -> step s a / e) -> step (s, s -> step s a / e) a / e
+    ) :=
+  | test source -> (source, prefix test)
+
+let prefix :
+  (ref a -> bool / e) -> (s, s -> step s a / e) -> step (s, s -> step s a / e) a / e :=
+  | test source -> match next source with
+    | done       -> done
+    | skip later -> skip later
+    | emit (x, later) -> match test x with
+      | true  -> emit (x, later)
+      | false -> done
+
+// The first false answer ends the tests and keeps that item.
+let {pub} skip_while :
+  (ref a -> bool / e) -> (s, s -> step s a / e) ->
+    (
+      (bool, (s, s -> step s a / e)),
+      (bool, (s, s -> step s a / e)) -> step (bool, (s, s -> step s a / e)) a / e
+    ) :=
+  | test source -> ((true, source), skipping test)
+
+let skipping :
+  (ref a -> bool / e) -> (bool, (s, s -> step s a / e)) ->
+    step (bool, (s, s -> step s a / e)) a / e :=
+  | test (active, source) -> match next source with
+    | done       -> done
+    | skip later -> skip (active, later)
+    | emit (x, later) -> match active ∧ test x with
+      | true  -> skip (true, later)
+      | false -> emit (x, (false, later))
+
 // Count emissions. At zero even a source that would skip must stay untouched.
 let {pub} take :
   u32 -> (s, s -> step s a / e) ->
@@ -148,12 +214,72 @@ let {pub} find :
     | skip later -> find test later
     | emit (x, later) -> match test x with
       | true  -> some x
-      | false -> find test later
+      | false -> (
+        discard x;
+        find test later
+      )
+
+// Move a rejected item out of its arm before asking for another one.
+// Leaving it in scope would keep the whole rejected prefix alive.
+let discard : a -> () :=
+  | _ -> ()
 
 let {pub} any : (ref a -> bool / e) -> (s, s -> step s a / e) -> bool / diverge, e :=
   | test source -> match find test source with
     | some _ -> true
     | none   -> false
+
+let {pub} all : (ref a -> bool / e) -> (s, s -> step s a / e) -> bool / diverge, e :=
+  | test source -> match next source with
+    | done       -> true
+    | skip later -> all test later
+    | emit (x, later) -> match tested test x with
+      | true  -> all test later
+      | false -> false
+
+let tested : (ref a -> bool / e) -> a -> bool / e :=
+  | test x -> test x
+
+// The first emission has index zero. A skip leaves the index alone.
+let {pub} nth : u32 -> (s, s -> step s a / e) -> option a / diverge, e :=
+  | n source -> match next source with
+    | done       -> none
+    | skip later -> nth n later
+    | emit (x, later) -> match n with
+      | 0 -> some x
+      | _ -> (
+        discard x;
+        nth (n - 1) later
+      )
+
+let {pub} find_map :
+  (a -> option b / e) -> (s, s -> step s a / e) -> option b / diverge, e :=
+  | choose source ->
+    source
+      |> filter_map choose
+      |> nth 0
+
+let {pub} reduce :
+  (a -> a -> a / e) -> (s, s -> step s a / e) -> option a / diverge, e :=
+  | join source -> match next source with
+    | done            -> none
+    | skip later      -> reduce join later
+    | emit (x, later) -> some (fold x join later)
+
+let {pub} last : (s, s -> step s a / e) -> option a / diverge, e :=
+  | source -> reduce latest source
+
+let latest : a -> a -> a :=
+  | _ x -> x
+
+let {pub} for_each : (a -> () / e) -> (s, s -> step s a / e) -> () / diverge, e :=
+  | visit source -> match next source with
+    | done       -> ()
+    | skip later -> for_each visit later
+    | emit (x, later) -> (
+      visit x;
+      for_each visit later
+    )
 
 // Return the destination, the number appended and the remaining source.
 // A full vec leaves even the end of its source unobserved.
