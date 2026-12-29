@@ -42,8 +42,14 @@ for a function input tells after the others: `same : a -> a` in `map same rules`
 `rule -> b` once `rules` has told `a`. Such a name tells once more at the end, so in
 `compose same rule_of` it meets `b -> c` once `rule_of` has told `b`, see
 [INF.APP.143–147 and 157–158](../.x/tests/inference/application/functions.lyr). Only those
-calls, constructors and type names are read, and the body no further, so no function
-is checked before its first use.
+calls, constructors and type names are read, and the clause body no further.
+
+An argument can be the first use of a later function. In
+`(| n -> n + 1) (f 3)`, the checker visits the declaration of
+`f : u8 -> u8` in its own scope before reading its result. A generic function
+gives each use a fresh instance. The argument still runs after the head.
+A recursive use cannot start a second check or tell a type that is still
+open. See [the declaration orders](../.x/tests/inference/application/order.lyr).
 No move and no loan goes back with it. If the input expects a declared sum,
 an option or a result, a local with a different known head is already a type
 error. For example, no choice of `a` makes a text fit `list a`, so the error
