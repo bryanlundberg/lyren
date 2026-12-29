@@ -73,9 +73,11 @@ let lower_container : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   )
 
 // The reservation pushes an entry that returns the slot, so a failure of
-// the initializer leaves no reserved slot behind. The initializer's value
-// must own storage, since the reservation already says the box holds a
-// handle.
+// the initializer leaves no reserved slot behind. Nothing tells the
+// payload before the initializer runs, so the reservation prints as one of
+// a handle, and the fill writes the layout of the value with its words. A
+// value that box e stages in a block is unsupported, since chapter 25 lets
+// a direct initializer keep small scalar and handle temporaries only.
 let lower_box_init : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b argument at -> match generation_failed g with
     | true  -> (0, 0)
@@ -89,20 +91,28 @@ let lower_box_init : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       let _ := push_unwind g unwind_release handle at;
       let (ty, operand) := lower g b argument;
       match true with
-        | _ when generation_failed g   -> (0, 0)
-        | _ when opposite (in_slot ty) -> not_lowered g at
+        | _ when generation_failed g      -> (0, 0)
+        | _ when opposite (fills_slot ty) -> not_lowered g at
         | _ -> (
           let _ := reserve_wildcard g at;
           let _ := emit_on_line g 0 "let _ := slot_fill m ";
           let _ := emit_variable g handle;
           let _ := emit_byte     g 32;
-          let _ := emit_operand g b operand;
+          let _ := emit_decimal g (layout_of ty 0);
+          let _ := emit_payload g b operand 0 (words_of ty);
+          let _ := emit_payload g b 0 (words_of ty) payload_limit;
           let _ := emit_byte g 59;
           let _ := pop_unwind g 1;
           let _ := set_region g handle (union_of selected (region_of g operand));
           (box_type g ty at, handle)
         )
     )
+
+// Whether box e would hold the value in the words of its slot, see lower_container.
+let fills_slot : u32 -> bool :=
+  | ty -> match box_contents ty with
+    | true  -> fields_fit ty 0
+    | false -> false
 
 // box p for a value in a box. A declaration named box hides the word.
 let opened_box : bytes -> bytes -> u32 -> (u32, u32) :=

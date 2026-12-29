@@ -657,10 +657,10 @@ its value. Status 1 means it failed and already dropped what it held.
   write to a tuple with labels, and `ptr.from_ref` of a `ref` input with addresses.
 - **Direct initialization.** `box e` is an ordinary strict call: it
   evaluates `e`, then requests the box's slot, like a constructor with
-  one field. `box.init e` reserves the box's slot first and runs `e`
-  only when the reservation succeeds, then fills the slot once with its
-  value. A failure of `e` returns the reserved slot, which never held a
-  payload, so it prints no cleanup. The value of `box.init` must own a
-  slot, since the reservation already promises a handle.
+  one field. `box.init e` reserves the box's slot first and runs `e` only when the
+  reservation succeeds, then fills the slot once with its value and layout. A failure
+  of `e` returns the reserved slot, which never held a payload, so it prints no
+  cleanup. The value may be one that `box e` keeps in the words of its slot. One that
+  `box e` moves into a block, as an array or a string, stays unsupported.
 - **Matches.** How a match chooses its arm, and what an arm owns, see
   [matches](matches.md).
