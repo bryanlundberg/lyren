@@ -180,7 +180,9 @@ column must end on the same line. A missing final LF still causes a silent
 failure after the last line.
 
 In a decision queue scope, both `R001-R003` and `R001–R003` include
-all three rules. The [range check](parse/check_rules.lyr) uses the same
+all three rules. The [scope check](parse/check_scope.lyr) follows a mixed
+line through both separators and a singleton, then checks that the writer
+stops after the upper endpoint. The [range check](parse/check_rules.lyr) uses the same
 upper bound for explicit targets and both endpoints of a range.
 Validate the first rule before checking that the second
 has all three digits. For example, `R000–R02` fails on zero first, while
