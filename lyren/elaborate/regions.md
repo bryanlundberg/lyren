@@ -143,7 +143,7 @@ that leaves the local arena:
 Parentheses around a call's head leave the checks on writes and failures
 in force. In `(cell.set) c b` and `(fail) b` the name inside the parentheses
 identifies the operation. Its arguments follow the closing parenthesis.
-See [MEM.ALLOC.850–854](../.x/tests/ownership/allocation/values.lyr) and
+See [MEM.ALLOC.852–856](../.x/tests/ownership/allocation/values.lyr) and
 [EFF.FAIL.410–412](../.x/tests/effects/failure/named.lyr).
 
 ## A write that surely escapes
