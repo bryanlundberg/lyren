@@ -49,8 +49,8 @@ static int typed_header(FILE *file, struct call *call) {
 
 // In a session, a Lyren program supplies the data, never the file path,
 // shader, launch geometry or buffer capacities.
-static int dispatch(const char *path, FILE *request, FILE *reply,
-                    const struct call *typed) {
+static int dispatch(struct gpu_session *gpu, const char *path, FILE *request,
+                    FILE *reply, const struct call *typed) {
   FILE *f = fopen(path, "rb");
   if (!f) return 2;
   if (typed) {
@@ -141,7 +141,7 @@ static int dispatch(const char *path, FILE *request, FILE *reply,
     if (c != EOF || ferror(stdin)) goto done;
   }
   status = 1;
-  if (n && launch(shader, length, n, tile, height, depth, count, buffers, 1))
+  if (n && launch(gpu, shader, length, n, tile, height, depth, count, buffers))
     goto done;
   if (reply && !typed && fputc(0, reply) == EOF) goto done;
   for (uint32_t i = 0; i < count && n; ++i) {
@@ -164,12 +164,13 @@ done:
 // Each call is synchronous. Slot 255 ends the protocol and passes the
 // rest of the program's output through. Close both pipes before waiting,
 // including on a shape mismatch while the program is still sending data.
-static int serve(int count, char **paths, FILE *request, FILE *reply) {
+static int serve(struct gpu_session *gpu, int count, char **paths,
+                 FILE *request, FILE *reply) {
   for (;;) {
     int slot = fgetc(request);
     if (slot == 255) break;
     if (slot < 0 || slot >= count) return 2;
-    int status = dispatch(paths[slot], request, reply, NULL);
+    int status = dispatch(gpu, paths[slot], request, reply, NULL);
     if (status) return status;
   }
   return 0;
@@ -190,7 +191,8 @@ static int field(FILE *stream, int end, uint32_t *value) {
 
 // Reserve ASCII RS for env.std.gpu. Other bytes, including the printed
 // result of main, pass through. No shader runs until a complete request.
-static int serve_typed(int count, char **paths, FILE *request, FILE *reply) {
+static int serve_typed(struct gpu_session *gpu, int count, char **paths,
+                       FILE *request, FILE *reply) {
   struct call records[255];
   for (int i = 0; i < count; ++i) {
     FILE *f = fopen(paths[i], "rb");
@@ -218,13 +220,13 @@ static int serve_typed(int count, char **paths, FILE *request, FILE *reply) {
     while (i < count && (records[i].entry != call.entry ||
            records[i].iterations != call.iterations)) ++i;
     if (i == count) return 2;
-    int status = dispatch(paths[i], NULL, reply, &call);
+    int status = dispatch(gpu, paths[i], NULL, reply, &call);
     if (status) return status;
   }
   return ferror(request) || fflush(stdout);
 }
 
-static int session(char **args, int count, int typed) {
+static int session(struct gpu_session *gpu, char **args, int count, int typed) {
   if (count < 1 || count > 255) return 2;
   int input[2], output[2];
   if (pipe(input) || pipe(output)) return 1;
@@ -248,8 +250,8 @@ static int session(char **args, int count, int typed) {
   FILE *reply = fdopen(input[1], "wb");
   int status = 1;
   if (request && reply)
-    status = typed ? serve_typed(count, args + 1, request, reply)
-                   : serve(count, args + 1, request, reply);
+    status = typed ? serve_typed(gpu, count, args + 1, request, reply)
+                   : serve(gpu, count, args + 1, request, reply);
   if (reply) fclose(reply);
   else close(input[1]);
   if (!status && !typed) {
@@ -269,9 +271,15 @@ static int session(char **args, int count, int typed) {
 #endif
 
 int main(int argc, char **argv) {
+  struct gpu_session gpu = {0};
+  int status = 2;
+  if (argc == 2) status = dispatch(&gpu, argv[1], NULL, NULL, NULL);
 #ifdef LYREN_GPU_SESSION
-  if (argc >= 4 && !strcmp(argv[1], "--run")) return session(argv + 2, argc - 3, 0);
-  if (argc >= 4 && !strcmp(argv[1], "--typed")) return session(argv + 2, argc - 3, 1);
+  if (argc >= 4 && !strcmp(argv[1], "--run"))
+    status = session(&gpu, argv + 2, argc - 3, 0);
+  if (argc >= 4 && !strcmp(argv[1], "--typed"))
+    status = session(&gpu, argv + 2, argc - 3, 1);
 #endif
-  return argc == 2 ? dispatch(argv[1], NULL, NULL, NULL) : 2;
+  close_device(&gpu);
+  return status;
 }

@@ -354,7 +354,9 @@ done > "$D/pairs"
 "$D/map" "$D/words.spv" < "$D/pairs"
 ```
 
-Expect matches at 0, 1, 63, 64, 65 and 257 elements. Each run also checks all
-input words and all untouched output words. A CPU Vulkan implementation such
+Expect matches at 0, 1, 63, 64, 65 and 257 elements. Each size runs twice
+in [one session](../../lyren/std/shader/teams.md#repeated-calls), reversing
+the inputs and changing the sentinels on the second call. Each run checks
+all inputs and all untouched output words. A CPU Vulkan implementation such
 as SwiftShader exercises the interface in software. Check the printed device
 name and type before reporting a hardware run.

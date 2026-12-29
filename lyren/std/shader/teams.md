@@ -9,11 +9,12 @@ accepted expressions, limits and buffer layouts.
 
 Continue in the Bash session from [the vector example](compute.md#a-vector-and-a-scalar)
 with `coda_asm`, `compile_spirv`, `spirv-val` and the host available.
-Build [product.lyr](product.lyr), which writes a request, and
-[pipeline.lyr](pipeline.lyr), which makes two synchronous GPU calls.
+Build [product.lyr](product.lyr), which writes a request,
+[pipeline.lyr](pipeline.lyr), which makes two synchronous GPU calls, and
+[repeat.lyr](repeat.lyr), which reuses one plan.
 
 ```bash
-for tool in product pipeline; do
+for tool in product pipeline repeat; do
   case $(uname -sm) in
     'Linux x86_64')
       "$lyr" build "//std/shader:$tool" --profile release
@@ -69,8 +70,8 @@ Import `run_gpu` and `finish_gpu` from [`env.std.shader.device`](device.lyr).
 result. Concatenate readable bindings in binding order as little-endian
 words. Reserve the exact byte length of all writable bindings in that
 order. An input may double as an equal-sized result because the program
-sends the entire input first. The host creates separate device buffers and
-a fresh Vulkan launch for each call. Device data does not persist.
+sends the entire input first. Each binding has its own device buffer. Every call submits a
+dispatch with fresh contents.
 
 The host starts the program by path without a shell. Standard input and
 output are reserved for the session. Each call writes a slot byte (0..254),
@@ -83,6 +84,41 @@ Lyren. Call `finish_gpu 0` once to send byte 255 and enable ordinary stdout.
 Use the native unbuffered S0 byte streams. The host handles both LGP1 and
 LGP2, including the [grid limits](grid.md). No driver is needed for
 compilation or the [CPU checks](../../../coda/spirv/README.md#tests).
+
+### Repeated calls
+
+The host opens the device on the first nonempty launch in a session.
+It keeps one recording with its pipeline, command buffer and up to four
+mapped buffers. Reuse requires identical shader bytes, push constant,
+workgroup counts and binding sizes in order. Each request still reads
+and checks the record. A change releases the old recording before
+allocating another. This applies to both `--run` and `--typed`.
+
+The queue finishes before the host reads or replaces any data. The
+buffers are host coherent. Every submission refreshes the entire contents
+of each binding, including zeroes for a write-only output. No data is
+implicitly carried to the next call. With the record limits, one recording
+holds at most 16 MiB of buffer payload and a 4 MiB shader copy, plus
+driver storage and alignment. Empty calls need no device.
+
+Run [repeat.lyr](repeat.lyr) to change the inputs of a four-word sum
+32 times. It checks every result before requesting the next one.
+Suite 3 also supplies a repeated stale result and checks that it stops.
+
+```bash
+"$D/vulkan" --run "$D/repeat" "$D/sum.gpu" > "$D/out" 2> "$D/device"
+printf 'ok\n' | cmp - "$D/out"
+test "$(grep -c 'device type' "$D/device")" = 1
+```
+
+For a local comparison on Apple M4 Max with MoltenVK, build each host
+as in [the compute guide](compute.md), and use the same executable
+and shader with both. Time the whole command including startup. Warm
+both once, alternate order for 12 rounds and compare medians. On one
+machine this took 57.25 ms with a fresh device per call and 31.18 ms
+with reuse. Changing the count in `repeat.lyr` to 128 and rebuilding
+gave 144.15 and 44.67 ms. At one call both took about 24.6 ms. These
+measurements include process and pipe costs.
 
 ## Offload an ordinary loop
 

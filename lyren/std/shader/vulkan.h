@@ -64,11 +64,34 @@ static uint32_t *buffer(VkPhysicalDevice gpu, VkDevice device,
   exit(1);
 }
 
-// Each binding owns distinct storage. An in-place output reuses one binding.
-static int launch(const uint32_t *shader, size_t length, uint32_t size,
-                  uint32_t tile, uint32_t height, uint32_t depth, uint32_t count,
-                  struct binding *bindings, int identify) {
-  uint32_t groups = size ? (size - 1) / (64 * tile) + 1 : 1;
+// A session owns one device and at most one recorded dispatch. All work
+// completes before a binding can be refreshed or its storage reclaimed.
+struct recording {
+  uint32_t *shader;
+  size_t length;
+  uint32_t size, groups, height, depth, count, words[4];
+  VkDescriptorSetLayout layout;
+  VkPipelineLayout pipeline_layout;
+  VkPipeline pipeline;
+  VkDescriptorPool pool;
+  VkCommandPool commands;
+  VkCommandBuffer cmd;
+  VkBuffer buffers[4];
+  VkDeviceMemory memory[4];
+  uint32_t *mapped[4];
+};
+
+struct gpu_session {
+  VkInstance instance;
+  VkPhysicalDevice gpu;
+  VkPhysicalDeviceLimits limits;
+  uint32_t family;
+  VkDevice device;
+  VkQueue queue;
+  struct recording last;
+};
+
+static int open_device(struct gpu_session *s) {
   VkApplicationInfo app = {
     .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1,
   };
@@ -81,21 +104,14 @@ static int launch(const uint32_t *shader, size_t length, uint32_t size,
       (const char *[]){VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME},
 #endif
   };
-  VkInstance instance;
-  CHECK(vkCreateInstance(&instance_info, NULL, &instance));
+  CHECK(vkCreateInstance(&instance_info, NULL, &s->instance));
   uint32_t n = 1;
   VkPhysicalDevice gpu;
-  VkResult got = vkEnumeratePhysicalDevices(instance, &n, &gpu);
+  VkResult got = vkEnumeratePhysicalDevices(s->instance, &n, &gpu);
   if ((got != VK_SUCCESS && got != VK_INCOMPLETE) || !n) return 1;
   VkPhysicalDeviceProperties props;
   vkGetPhysicalDeviceProperties(gpu, &props);
-  if (identify)
-    fprintf(stderr, "%s (device type %d)\n", props.deviceName, props.deviceType);
-  if (groups > props.limits.maxComputeWorkGroupCount[0] ||
-      height > props.limits.maxComputeWorkGroupCount[1] ||
-      depth > props.limits.maxComputeWorkGroupCount[2]) return 1;
-  for (uint32_t i = 0; i < count; ++i)
-    if (bindings[i].words > props.limits.maxStorageBufferRange / 4) return 1;
+  fprintf(stderr, "%s (device type %d)\n", props.deviceName, props.deviceType);
   if (props.apiVersion < VK_API_VERSION_1_1) return 1;
   vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, NULL);
   VkQueueFamilyProperties *families = calloc(n, sizeof(*families));
@@ -116,11 +132,55 @@ static int launch(const uint32_t *shader, size_t length, uint32_t size,
     .enabledExtensionCount = has_portability_subset(gpu),
     .ppEnabledExtensionNames = (const char *[]){"VK_KHR_portability_subset"},
   };
-  VkDevice device;
-  CHECK(vkCreateDevice(gpu, &di, NULL, &device));
-  VkQueue queue;
-  vkGetDeviceQueue(device, family, 0, &queue);
+  CHECK(vkCreateDevice(gpu, &di, NULL, &s->device));
+  vkGetDeviceQueue(s->device, family, 0, &s->queue);
+  s->gpu = gpu;
+  s->limits = props.limits;
+  s->family = family;
+  return 0;
+}
 
+static void discard(VkDevice device, struct recording *p) {
+  if (!p->shader) return;
+  vkDestroyCommandPool(device, p->commands, NULL);
+  vkDestroyDescriptorPool(device, p->pool, NULL);
+  for (uint32_t i = 0; i < p->count; ++i) {
+    vkUnmapMemory(device, p->memory[i]);
+    vkDestroyBuffer(device, p->buffers[i], NULL);
+    vkFreeMemory(device, p->memory[i], NULL);
+  }
+  vkDestroyPipeline(device, p->pipeline, NULL);
+  vkDestroyPipelineLayout(device, p->pipeline_layout, NULL);
+  vkDestroyDescriptorSetLayout(device, p->layout, NULL);
+  free(p->shader);
+  *p = (struct recording){0};
+}
+
+static void close_device(struct gpu_session *s) {
+  discard(s->device, &s->last);
+  if (s->device) vkDestroyDevice(s->device, NULL);
+  if (s->instance) vkDestroyInstance(s->instance, NULL);
+}
+
+// A path or slot can point at different bytes on a later call. Compare
+// everything baked into the pipeline, descriptors and command buffer.
+// Read/write modes govern host I/O only. All bindings are storage buffers.
+static int matches(const struct recording *p, const uint32_t *shader,
+                   size_t length, uint32_t size, uint32_t groups,
+                   uint32_t height, uint32_t depth, uint32_t count,
+                   const struct binding *bindings) {
+  if (!p->shader || p->length != length || p->size != size ||
+      p->groups != groups || p->height != height || p->depth != depth ||
+      p->count != count) return 0;
+  for (uint32_t i = 0; i < count; ++i)
+    if (p->words[i] != bindings[i].words) return 0;
+  return !memcmp(p->shader, shader, length);
+}
+
+static void record(struct gpu_session *s) {
+  struct recording *p = &s->last;
+  VkDevice device = s->device;
+  uint32_t count = p->count;
   const VkDescriptorType storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
   const VkShaderStageFlags compute = VK_SHADER_STAGE_COMPUTE_BIT;
   VkDescriptorSetLayoutBinding slots[4];
@@ -130,18 +190,16 @@ static int launch(const uint32_t *shader, size_t length, uint32_t size,
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
     .bindingCount = count, .pBindings = slots,
   };
-  VkDescriptorSetLayout layout;
-  CHECK(vkCreateDescriptorSetLayout(device, &set_info, NULL, &layout));
+  CHECK(vkCreateDescriptorSetLayout(device, &set_info, NULL, &p->layout));
   VkPipelineLayoutCreateInfo pi = {
     .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-    .setLayoutCount = 1, .pSetLayouts = &layout, .pushConstantRangeCount = 1,
+    .setLayoutCount = 1, .pSetLayouts = &p->layout, .pushConstantRangeCount = 1,
     .pPushConstantRanges = (VkPushConstantRange[]){{compute, 0, 4}},
   };
-  VkPipelineLayout pipeline_layout;
-  CHECK(vkCreatePipelineLayout(device, &pi, NULL, &pipeline_layout));
+  CHECK(vkCreatePipelineLayout(device, &pi, NULL, &p->pipeline_layout));
   VkShaderModuleCreateInfo si = {
     .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-    .codeSize = length, .pCode = shader,
+    .codeSize = p->length, .pCode = p->shader,
   };
   VkShaderModule module;
   CHECK(vkCreateShaderModule(device, &si, NULL, &module));
@@ -149,58 +207,53 @@ static int launch(const uint32_t *shader, size_t length, uint32_t size,
     .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
     .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
               .stage = compute, .module = module, .pName = "main"},
-    .layout = pipeline_layout,
+    .layout = p->pipeline_layout,
   };
-  VkPipeline pipeline;
-  CHECK(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, NULL, &pipeline));
+  CHECK(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, NULL, &p->pipeline));
+  vkDestroyShaderModule(device, module, NULL);
   VkDescriptorPoolCreateInfo pool_info = {
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
     .maxSets = 1, .poolSizeCount = 1,
     .pPoolSizes = (VkDescriptorPoolSize[]){{storage, count}},
   };
-  VkDescriptorPool pool;
-  CHECK(vkCreateDescriptorPool(device, &pool_info, NULL, &pool));
+  CHECK(vkCreateDescriptorPool(device, &pool_info, NULL, &p->pool));
   VkDescriptorSetAllocateInfo ai = {
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-    .descriptorPool = pool, .descriptorSetCount = 1, .pSetLayouts = &layout,
+    .descriptorPool = p->pool, .descriptorSetCount = 1, .pSetLayouts = &p->layout,
   };
   VkDescriptorSet set;
   CHECK(vkAllocateDescriptorSets(device, &ai, &set));
-  VkBuffer buffers[4];
-  VkDeviceMemory memory[4];
-  uint32_t *mapped[4];
   for (uint32_t i = 0; i < count; ++i) {
-    size_t bytes = 4 * (size_t)bindings[i].words;
-    mapped[i] = buffer(gpu, device, &buffers[i], &memory[i], bytes);
-    memcpy(mapped[i], bindings[i].data, bytes);
+    size_t bytes = 4 * (size_t)p->words[i];
+    p->mapped[i] = buffer(s->gpu, device, &p->buffers[i], &p->memory[i], bytes);
     VkWriteDescriptorSet write = {
       .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = i,
       .descriptorCount = 1, .descriptorType = storage,
-      .pBufferInfo = (VkDescriptorBufferInfo[]){{buffers[i], 0, bytes}},
+      .pBufferInfo = (VkDescriptorBufferInfo[]){{p->buffers[i], 0, bytes}},
     };
     vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
   }
   VkCommandPoolCreateInfo cp = {
-    .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = family,
+    .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = s->family,
   };
-  VkCommandPool commands;
-  CHECK(vkCreateCommandPool(device, &cp, NULL, &commands));
+  CHECK(vkCreateCommandPool(device, &cp, NULL, &p->commands));
   VkCommandBufferAllocateInfo ca = {
-    .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = commands,
+    .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = p->commands,
     .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1,
   };
   VkCommandBuffer cmd;
   CHECK(vkAllocateCommandBuffers(device, &ca, &cmd));
+  p->cmd = cmd;
 
   VkCommandBufferBeginInfo begin = {
     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
   };
   CHECK(vkBeginCommandBuffer(cmd, &begin));
-  vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-  vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout,
+  vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline);
+  vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline_layout,
                           0, 1, &set, 0, NULL);
-  vkCmdPushConstants(cmd, pipeline_layout, compute, 0, 4, &size);
-  vkCmdDispatch(cmd, groups, height, depth);
+  vkCmdPushConstants(cmd, p->pipeline_layout, compute, 0, 4, &p->size);
+  vkCmdDispatch(cmd, p->groups, p->height, p->depth);
   VkMemoryBarrier barrier = {
     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
     .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
@@ -209,27 +262,48 @@ static int launch(const uint32_t *shader, size_t length, uint32_t size,
   vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                        VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, NULL, 0, NULL);
   CHECK(vkEndCommandBuffer(cmd));
+}
+
+// Preserve the caller's initial contents even for write-only and inactive
+// lanes. The coherent mappings are idle before every host read or write.
+static int launch(struct gpu_session *s, const uint32_t *shader, size_t length,
+                  uint32_t size, uint32_t tile, uint32_t height, uint32_t depth,
+                  uint32_t count, struct binding *bindings) {
+  uint32_t groups = size ? (size - 1) / (64 * tile) + 1 : 1;
+  if (!s->device && open_device(s)) return 1;
+  struct recording *p = &s->last;
+  if (groups > s->limits.maxComputeWorkGroupCount[0] ||
+      height > s->limits.maxComputeWorkGroupCount[1] ||
+      depth > s->limits.maxComputeWorkGroupCount[2] || !count || count > 4)
+    return 1;
+  for (uint32_t i = 0; i < count; ++i)
+    if (bindings[i].words > s->limits.maxStorageBufferRange / 4) return 1;
+
+  if (!matches(p, shader, length, size, groups, height, depth, count, bindings)) {
+    discard(s->device, p);
+    p->shader = malloc(length);
+    if (!p->shader) return 1;
+    memcpy(p->shader, shader, length);
+    p->length = length;
+    p->size = size;
+    p->groups = groups;
+    p->height = height;
+    p->depth = depth;
+    p->count = count;
+    for (uint32_t i = 0; i < count; ++i) p->words[i] = bindings[i].words;
+    record(s);
+  }
+
+  for (uint32_t i = 0; i < count; ++i)
+    memcpy(p->mapped[i], bindings[i].data, 4 * (size_t)p->words[i]);
   VkSubmitInfo submit = {
     .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-    .commandBufferCount = 1, .pCommandBuffers = &cmd,
+    .commandBufferCount = 1, .pCommandBuffers = &p->cmd,
   };
-  CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
-  CHECK(vkQueueWaitIdle(queue));
-
-  vkDestroyCommandPool(device, commands, NULL);
-  vkDestroyDescriptorPool(device, pool, NULL);
-  for (uint32_t i = 0; i < count; ++i) {
-    memcpy(bindings[i].data, mapped[i], 4 * (size_t)bindings[i].words);
-    vkUnmapMemory(device, memory[i]);
-    vkDestroyBuffer(device, buffers[i], NULL);
-    vkFreeMemory(device, memory[i], NULL);
-  }
-  vkDestroyPipeline(device, pipeline, NULL);
-  vkDestroyShaderModule(device, module, NULL);
-  vkDestroyPipelineLayout(device, pipeline_layout, NULL);
-  vkDestroyDescriptorSetLayout(device, layout, NULL);
-  vkDestroyDevice(device, NULL);
-  vkDestroyInstance(instance, NULL);
+  CHECK(vkQueueSubmit(s->queue, 1, &submit, VK_NULL_HANDLE));
+  CHECK(vkQueueWaitIdle(s->queue));
+  for (uint32_t i = 0; i < count; ++i)
+    memcpy(bindings[i].data, p->mapped[i], 4 * (size_t)p->words[i]);
   return 0;
 }
 #endif
