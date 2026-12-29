@@ -6,7 +6,10 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.x.nightly.version.(plan, tag, valid_sha)
-let env.x.nightly.flow.steps.(transition)
+let env.x.nightly.flow.steps.(after_lookup, malformed, proceed, stale, transition)
+let env.x.nightly.flow.steps.(
+  after_reply, already_published, retry_with, stopped, upload
+)
 let env.x.nightly.host.(input, local, fail)
 let env.x.nightly.github.(day, require, tags, reserve, inspect, publish)
 let env.x.nightly.bundle.(bundle)
@@ -32,28 +35,25 @@ let main :=
 let select : bytes -> bytes -> u32 -> u32 -> u32 :=
   | date sha previous retries -> (
     let (serial, found) := plan date sha (tags date);
-    let _     := require (0 < serial) "malformed tag list or exhausted serial";
-    let name  := tag date serial;
-    let stage := match found with
-      | true  -> transition 0 1 retries
-      | false -> (
-        let _ := require (previous < serial) "no new tag after conflict";
-        transition 0 0 retries
-      );
-    let next := match stage with
-      | 1 -> transition stage (reserve name sha) retries
-      | 2 -> transition stage (inspect name) retries
+    let stage := match after_lookup previous serial found retries with
+      | malformed    -> fail "malformed tag list or exhausted serial"
+      | stale        -> fail "no new tag after conflict"
+      | proceed next -> next;
+    let name     := tag date serial;
+    let observed := match stage with
+      | 1 -> reserve name sha
+      | 2 -> inspect name
       | _ -> fail "invalid tag state";
-    match next with
-      | 0 when 0 < retries -> select date sha serial (retries - 1)
-      | 3 -> (
+    match after_reply stage observed retries with
+      | retry_with left -> select date sha serial left
+      | upload -> (
         let _   := bundle name sha;
         let end := transition 3 (publish name sha) retries;
         let _   := require (end = 4) "upload failed, rerun this workflow";
         report "Published " name
       )
-      | 4 -> report "Already published " name
-      | _ -> fail "could not reserve a nightly version"
+      | already_published -> report "Already published " name
+      | stopped           -> fail "could not reserve a nightly version"
   )
 
 let report : bytes -> bytes -> u32 :=

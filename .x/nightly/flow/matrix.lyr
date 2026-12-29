@@ -1,11 +1,13 @@
 // Expected stages for observations 0, 1, 2 and the maximum u32.
 // Only a conflict at reserve depends on the retry budget.
-let env.core.(bool.(bool, decide_bool), num.(u32))
+let env.core.(bool.(bool, decide_bool, false, true), num.(u32))
 
-let env.x.nightly.flow.steps.(transition)
+let env.x.nightly.flow.steps.(
+  after_lookup, after_reply, malformed, proceed, retry_with, stale, stopped, transition,
+)
 
 let {pub} check_matrix : () -> bool :=
-  | () -> matrix 0 5 ∧ matrix 1 0 ∧ matrix 4294967295 0
+  | () -> matrix 0 5 ∧ matrix 1 0 ∧ matrix 4294967295 0 ∧ decisions ()
 
 let matrix : u32 -> u32 -> bool :=
   | budget conflict ->
@@ -25,3 +27,32 @@ let row : u32 -> u32 -> u32 -> u32 -> bool :=
       ∧ decide_bool (transition stage 1 budget = second)
       ∧ decide_bool (transition stage 2 budget = 5)
       ∧ decide_bool (transition stage 4294967295 budget = 5)
+
+// Equal serials after a conflict mean different things for a new reservation
+// and a tag already at this commit.
+let decisions : () -> bool :=
+  | () -> (
+    let empty := match after_lookup 0 0 true 1 with
+      | malformed -> true
+      | _         -> false;
+    let unchanged := match after_lookup 7 7 false 1 with
+      | stale -> true
+      | _     -> false;
+    let existing := match after_lookup 7 7 true 1 with
+      | proceed stage -> decide_bool (stage = 2)
+      | _             -> false;
+    let exhausted := match after_reply 1 1 0 with
+      | stopped -> true
+      | _       -> false;
+    empty
+      ∧ unchanged
+      ∧ existing
+      ∧ exhausted
+      ∧ remaining 1 0
+      ∧ remaining 4294967295 4294967294
+  )
+
+let remaining : u32 -> u32 -> bool :=
+  | budget expected -> match after_reply 1 1 budget with
+    | retry_with left -> decide_bool (left = expected)
+    | _               -> false
