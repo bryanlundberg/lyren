@@ -1,0 +1,87 @@
+// Glue a and b along a span from c. Each x in c gives a path,
+// so two witnesses of the same endpoints may give different paths.
+let env.core.(path.(path), proof.(elim, refl), universe.(level, max, type))
+
+let env.std.proof.prop.(is_set, over)
+
+let joined :=
+  | {u v w : level} (a : type u) (b : type v) (c : type w)
+    (f : c -> a) (g : c -> b) : type (max u (max v w)) -> (
+      | left  a
+      | right b
+      | edge {x : c} :
+        left {u := u} {v := v} {w := w} {a := a} {b := b}
+          {c := c} {f := f} {g := g} (f x) =
+          right (g x)
+    )
+
+let {pub} pushout :
+  ∀ {u v w : level} {a : type u} {b : type v} {c : type w} ->
+    (c -> a) -> (c -> b) -> type (max u (max v w)) :=
+  | f g -> joined a b c f g
+
+let {pub} in_left :
+  ∀ {u v w : level} {a : type u} {b : type v} {c : type w}
+      (f : c -> a) (g : c -> b) -> a -> pushout f g :=
+  | f g x -> left x
+
+let {pub} in_right :
+  ∀ {u v w : level} {a : type u} {b : type v} {c : type w}
+      (f : c -> a) (g : c -> b) -> b -> pushout f g :=
+  | f g y -> right y
+
+let {pub} seam :
+  ∀ {u v w : level} {a : type u} {b : type v} {c : type w}
+      (f : c -> a) (g : c -> b) (x : c) ->
+    in_left f g (f x) = in_right f g (g x) :=
+  | f g x -> edge {u := u} {v := v} {w := w} {a := a}
+    {b := b} {c := c} {f := f} {g := g} {x := x}
+
+// To extend two sections, connect their values over each seam.
+let {pub} induction :
+  ∀ {u v w t : level} {a : type u} {b : type v} {c : type w}
+      (f : c -> a) (g : c -> b) (p : pushout f g -> type t)
+      (l : ∀ (x : a) -> p (in_left f g x))
+      (r : ∀ (y : b) -> p (in_right f g y)) ->
+    (∀ (z : c) -> path {| i -> p (seam f g z i)} (l (f z)) (r (g z))) ->
+    ∀ (q : pushout f g) -> p q :=
+  | f g p l r agree -> elim p l r (| {x : c} -> agree x)
+
+// A map to a fixed target needs a path in the target for each z.
+let {pub} descend :
+  ∀ {u v w t : level} {a : type u} {b : type v} {c : type w}
+      (f : c -> a) (g : c -> b) (d : type t) (l : a -> d) (r : b -> d) ->
+    (∀ (z : c) -> l (f z) = r (g z)) -> pushout f g -> d :=
+  | f g d l r agree ->
+    induction f g (| (q : pushout f g) -> d) l r agree
+
+// Rebuild a map from its restrictions to the pieces and the paths.
+let {pub} rebuild :
+  ∀ {u v w t : level} {a : type u} {b : type v} {c : type w}
+      (f : c -> a) (g : c -> b) (d : type t) ->
+    (pushout f g -> d) -> pushout f g -> d :=
+  | f g d h -> descend f g d (| x -> h (in_left f g x)) (| y -> h (in_right f g y))
+    (| z i -> h (seam f g z i))
+
+// On each seam the two maps follow the very same path.
+let {pub} eta :
+  ∀ {u v w t : level} {a : type u} {b : type v} {c : type w}
+      (f : c -> a) (g : c -> b) (d : type t) (h : pushout f g -> d) ->
+    rebuild f g d h = h := opaque
+  | f g d h i q ->
+    induction f g (| (z : pushout f g) -> rebuild f g d h z = h z)
+      (| x -> refl) (| y -> refl) (| z j -> refl) q i
+
+// When the target is a set, the values on the two pieces suffice.
+let {pub} ext :
+  ∀ {u v w t : level} {a : type u} {b : type v} {c : type w}
+      (f : c -> a) (g : c -> b) (d : type t) -> is_set d ->
+    ∀ (h k : pushout f g -> d) ->
+      (∀ (x : a) -> h (in_left f g x) = k (in_left f g x)) ->
+      (∀ (y : b) -> h (in_right f g y) = k (in_right f g y)) -> h = k := opaque
+  | f g d set h k l r i q ->
+    induction f g (| (z : pushout f g) -> h z = k z) l r (
+      | (x : c) -> over (| (z : pushout f g) -> set (h z) (k z)) (
+        seam f g x
+      ) (l (f x)) (r (g x))
+    ) q i

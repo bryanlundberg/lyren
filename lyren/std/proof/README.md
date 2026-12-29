@@ -296,6 +296,28 @@ the quotient a set using sums with paths. It needs no new kernel rule.
 The relation need not be an equivalence, so a path between classes gives
 no general way to recover a witness of `r`.
 
+## Pushouts
+
+[pushout.lyr](pushout.lyr) joins two types along a span
+`f : c -> a` and `g : c -> b`. The three types can have different levels.
+The maps `in_left f g` and `in_right f g` put the two pieces into
+`pushout f g`. For each `x : c`, `seam f g x` connects the images of
+`f x` and `g x`. The pushout keeps the path for each index.
+
+Use `induction` for a family over the pushout. For a fixed target,
+`descend` takes a map on each piece and a path between their values for
+each index. On a seam it follows the supplied path. For any map `h`,
+`rebuild` uses its restrictions to the two pieces and its action on
+the seams. The law `eta` recovers `h`, even for a target such as
+`type 0`. For a set target, `ext` proves uniqueness from agreement
+on the two pieces alone.
+
+The [example](../../../tests/dependent/library/pushout.lyr) joins twice
+a number on the left to its square on the right. Squaring on the left
+and multiplying by four on the right give one map because
+`(n + n) * (n + n) = 4 * (n * n)`. [Multiplying by three](../../../tests/dependent/library/broken_span.lyr)
+fails the path obligation.
+
 ## Laws of numbers
 
 [numbers.lyr](numbers.lyr) holds the laws of natural numbers that need induction. The
