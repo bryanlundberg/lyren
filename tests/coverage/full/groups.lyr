@@ -1,0 +1,101 @@
+// The inputs of ../groups.lyr, with nested changes evaluated one at a time.
+// The two suites leave the same arms of within and steps untaken.
+// Run lyr test --mutate full/groups.lyr separately. Array writes and div
+// give it different changes from the switches of S0.
+let env.core.(
+  arith.(div, mod),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail),
+  failure.(zero_divisor),
+  mem.(mut),
+  num.(u8, u32),
+)
+let env.std.(list.(cons, list, nil), testing.(expect, it, suite))
+
+let main :=
+  | () -> with suite
+    with it "mixes operators"
+      expect "${mixed 9 4 5}"   "4294967278"
+      expect "${mixed 20 3 11}" "4294967278"
+    with it "compares sums"
+      expect "${truth (ordered 3 4)}" "0"
+      expect "${truth (ordered 3 5)}" "1"
+      expect "${truth (same 5 4)}"    "1"
+      expect "${truth (same 6 4)}"    "0"
+    with it "names numbers"
+      expect "${named 1}" "10"
+      expect "${named 2}" "20"
+      expect "${named 3}" "30"
+      expect "${named 4}" "60"
+      expect "${named 5}" "50"
+    with it "looks into lists"
+      expect "${within nil 4}" "1"
+      expect "${within (cons (4, cons (1, nil))) 5}" "3"
+      expect "${within (cons (7, nil)) 3}" "1"
+    with it "picks"
+      expect "${picked 0}" "7"
+      expect "${picked 6}" "8"
+      expect "${picked 7}" "9"
+    with it "steps"
+      expect "${steps 2}" "3"
+    with it "halves"
+      expect "${halved 40 0}" "5"
+
+// Changing one operand can change the result of every operation around it.
+let mixed : u32 -> u32 -> u32 -> u32 / fail zero_divisor :=
+  | a b c -> a - b + mod (div (c * a) b) 7 - 2 * (b - 1) * c + mod a b * 3
+
+let truth : bool -> u32 :=
+  | true  -> 1
+  | false -> 0
+
+let ordered : u32 -> u32 -> bool :=
+  | a b -> a + 1 * b < b * 2 - 1
+
+let same : u32 -> u32 -> bool :=
+  | a b -> decide_bool (mod a 10 + 1 = div b 2 * 3)
+
+let named : u32 -> u32 :=
+  | n -> match n * 2 - n with
+    | 1 -> 10
+    | 2 -> 20
+    | 3 -> 30
+    | 5 -> 50
+    | _ -> 60
+
+let within : list u32 -> u32 -> u32 / diverge :=
+  | items n -> match items with
+    | nil -> (
+      match n with
+        | 4 -> 1
+        | _ -> 2
+    )
+    | cons (x, rest) -> match x + n with
+      | 9 when n = 5 -> 3
+      | _            -> within rest (n + 1)
+
+let picked : u32 -> u32 :=
+  | 0 -> 7
+  | 6 -> 8
+  | _ -> 9
+
+// The second byte is zero even when the conditional write is left out.
+let steps : u32 -> u32 :=
+  | n -> (
+    let b := mut [u8 0, 0, 0, 0];
+    b[2] := u8 ((n + 1) & 255);
+    match n < 3 with
+      | true  -> (
+        b[1] := 0;
+        ()
+      )
+      | false -> ();
+    u32 b[2] + u32 b[1]
+  )
+
+let halved : u32 -> u32 -> u32 / diverge :=
+  | n times -> match n with
+    | 0 -> times
+    | _ -> match mod n 2 with
+      | 1 -> halved (n - 1) times
+      | _ -> halved (div n 2) (times + 1)
