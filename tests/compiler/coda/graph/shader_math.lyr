@@ -1,4 +1,4 @@
-// Run just the scalar call of a single-operation map from floats.coda.
+// Run the scalar call of a map from floats.coda or gpu_facts.coda.
 // Index the functions and labels in its SPIR-V, not in the writer's plan.
 // The fixture starts with a quoted operation, '#', a byte count in four
 // little-endian bytes, the shader and the usual JSON table.
@@ -77,11 +77,22 @@ let {package} complete : bytes -> bool :=
 
 // Ignore rows of other widths. A misspelled operation cannot pass on
 // an empty selection.
-let {package} agrees : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b op from to x y expected -> match op with
+let {package} agrees :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (number.outcome, u32) -> bool :=
+  | b op from to x y answer -> match op with
     | _ when op = get4 (b, selected) -> match from % 2 + to % 2 with
       | 0 -> (
         let _ := put4 (b, seen, 1);
+        // gpu_facts handles zero divisors with 0 and bad conversions with 42.
+        let (end, result) := answer;
+        let expected := match end with
+          | number.defined -> result
+          | number.trapped -> match op with
+            | 6  -> 0
+            | 7  -> 0
+            | 60 -> 42
+            | 61 -> 42
+            | _  -> text.stop "unexpected trap";
         call b (get4 (b, entry)) x y 0 = expected
       )
       | _ -> true
@@ -111,6 +122,7 @@ let run : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 254 -> value b (at + 4)
         | 248 -> run b next (get4 (b, at + 4)) block depth (fuel - 1)
         | 246 -> run b next block previous depth (fuel - 1)
+        | 247 -> run b next block previous depth (fuel - 1)
         | 249 -> run b (value b (at + 4)) block previous depth (fuel - 1)
         | 250 -> (
           let target := match value b (at + 4) with
@@ -161,6 +173,8 @@ let pair : u32 -> u32 -> u32 -> u32 :=
   | op x y -> match op with
     | 128           -> x + y
     | 130           -> x - y
+    | 132           -> x * y
+    | 135           -> divide x y
     | 166           -> number.truth (0 < x + y)
     | 167           -> x * y
     | 170           -> number.truth (x = y)
@@ -179,3 +193,12 @@ let pair : u32 -> u32 -> u32 -> u32 :=
     )
     | 196 -> x * number.power y
     | _   -> text.stop "unknown shader instruction"
+
+let divide : u32 -> u32 -> u32 :=
+  | x y -> match y with
+    | 0 -> text.stop "shader division by zero"
+    | 4294967295 when x = 2147483648 -> text.stop "shader division overflow"
+    | _ -> (
+      let (_, quotient, _) := number.pair 6 0 x 0 y 0;
+      quotient
+    )

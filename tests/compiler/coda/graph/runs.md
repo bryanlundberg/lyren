@@ -200,9 +200,13 @@ and suite 3 starts it as it does for the numbers.
 
 For each `run` line of [kernels.txt](kernels.txt), [shader_math.lyr](shader_math.lyr)
 also executes the compiled scalar function for each matching 32-bit row of
-the two tables. The line name selects the operation. The table, the interpreter
+the three tables. The line name selects the operation. The table, the interpreter
 and the [SPIR-V shader](../../../../coda/spirv/README.md#binary32-arithmetic)
-must agree on every result bit. The selection cannot be empty.
+must agree on every defined result bit. The selection cannot be empty.
+For a trapping row [the guarded kernels](modules/gpu_facts.coda) must instead
+return 0 for a zero divisor or 42 for an invalid float conversion. The model
+also rejects an executed signed divide of the smallest word by −1, even
+though Coda defines the result of that pair.
 
 An answer that is a result or a trap also has to come from WebAssembly. The suite
 compiles the module and runs it in the [engine of the Wasm

@@ -312,8 +312,10 @@ examples.
 For `run`, a [small model](../../tests/compiler/coda/graph/shader_math.lyr)
 executes the scalar code in the generated shader on the matching 32-bit
 [arithmetic and conversion rows](../../tests/compiler/coda/graph/runs.md).
-It follows calls, phis and branches in these single-operation maps. It does
-not model the Vulkan wrapper, device scheduling or memory access.
+It follows calls, phis and branches, including the guards around signed
+division, remainder and truncation. It checks the fallback results for
+trapping inputs. It does not model the Vulkan wrapper, device scheduling
+or memory access.
 
 To replay the optional [Vulkan caller](../../tests/compiler/coda/spirv/map.c),
 continue after **Try it** with a Vulkan 1.1 device, headers, loader and
