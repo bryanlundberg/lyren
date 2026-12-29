@@ -150,12 +150,18 @@ let times_named : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // tell this from an end with the local, since push_rest takes no part whose end shows.
 let release_rest : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
-    let atom  := unwrapped b (first_child b node);
-    let label := next_sibling b (first_child b node);
-    let at    := node_start b node;
+    let atom   := unwrapped b (first_child b node);
+    let label  := next_sibling b (first_child b node);
+    let at     := node_start b node;
+    let local  := find_local g b atom;
+    let points := match local with
+      | 0 -> false
+      | _ -> match is_storage (local_type g (local - 1)) with
+        | true  -> names_pointers g b
+        | false -> false;
     let (ty, operand) := match true with
       | _ when is_kind b atom tree_select -> release_rest g b atom
-      | _ when points_into g b atom       -> not_lowered g at
+      | _ when points                     -> not_lowered g at
       | _                                 -> lower_number g b atom;
     match true with
       | _ when generation_failed g      -> (0, 0)
@@ -170,15 +176,6 @@ let release_rest : bytes -> bytes -> u32 -> (u32, u32) :=
         (own, word)
       )
   )
-
-// Whether a raw pointer may name a part of the local. The other fields stay for it, while
-// the records of a local that gives up its value end.
-let points_into : bytes -> bytes -> u32 -> bool :=
-  | g b name -> match find_local g b name with
-    | 0     -> false
-    | local -> match is_storage (local_type g (local - 1)) with
-      | true  -> names_pointers g b
-      | false -> false
 
 // Two answers about the whole unit, behind generate_applied_from. Each is 0 before the
 // first question, 1 for no and 2 for yes.
@@ -252,17 +249,16 @@ let shows_end : bytes -> bytes -> u32 -> bool :=
       | _                       -> true
 
 // A literal of planned 1-word scalar owners drops each slot via its deferred
-// cleanup_slot calls, so its block needs no per-element drop tag.
+// cleanup_slot calls, so its block needs no per-element drop tag. When element is 0,
+// walk the sibling items verifying each is a cleanup_value.
 let item_fits : bytes -> bytes -> u32 -> u32 -> bool :=
-  | g b first element -> match true with
-    | _ when fills_literal g element   -> true
+  | g b first element -> match element with
+    | 0 -> match first with
+      | 0 -> true
+      | _ when node_fact b (unwrapped b first) = cleanup_value ->
+        item_fits g b (next_sibling b first) 0
+      | _                                                      -> false
+    | _ when fills_literal g element          -> true
     | _ when nominal_drop_index g element = 0 -> false
     | _ when opposite (words_of element = 1)  -> false
-    | _                                       -> all_cleanup_values b first
-
-let all_cleanup_values : bytes -> u32 -> bool :=
-  | b item -> match item with
-    | 0 -> true
-    | _ when node_fact b (unwrapped b item) = cleanup_value ->
-      all_cleanup_values b (next_sibling b item)
-    | _                                                     -> false
+    | _                                       -> item_fits g b first 0
