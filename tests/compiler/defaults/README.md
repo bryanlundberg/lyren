@@ -105,10 +105,19 @@ expected answers.
 
 ## Adjacent cases
 
+The `config` cases exercise the [expected record type](../../../lyren/.x/spec/07-defaults.md#expected-record-type)
+at a call or a binding. The typed and anonymous bindings have the same
+initializer. Only the typed binding supplies a target for construction.
+
 | Case | Next to | Shows |
 | --- | --- | --- |
 | [config_value](cases/config_value.lyr) | order | Forward a bound record by position. |
 | [config_inline](cases/config_inline.lyr) | order | Pass the same constructor directly. |
+| [config_literal](cases/config_literal.lyr) | order | The parameter fixes the fresh literal's type. |
+| [config_typed](cases/config_typed.lyr) | order | The binding fixes the target before the call. |
+| [config_anonymous](cases/config_anonymous.lyr) | order | A bound product stays anonymous. |
+| [config_defaults](cases/config_defaults.lyr) | order | Explicit construction fills both fields. |
+| [config_unit](cases/config_unit.lyr) | order | Bare unit cannot stand for a record. |
 | [ordered](cases/ordered.lyr) | order | Same-name fields require explicit labels. |
 | [reversed](cases/reversed.lyr) | order | Swapping two u32 fields fails. |
 | [bare_names](cases/bare_names.lyr) | order | Positional names cannot fill labeled fields. |
