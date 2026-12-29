@@ -45,6 +45,47 @@ let text_field : case_reader -> bytes -> bytes :=
     value
   )
 
+// When a token is longer than a line, a source may give its text in parts.
+// Read only strings. The shared output buffer enforces the same size limit
+// as for a single literal and inserts nothing between parts.
+let source_field : case_reader -> bytes :=
+  | (case_reader (b, pos, out)) -> (
+    let r     := case_reader (b, pos, out);
+    let _     := field_start r "source";
+    let value := match ahead r "(" with
+      | omitted -> claim_string r
+      | follows -> (
+        let _ := advance r;
+        let _ := reset_output out;
+        let _ := source_parts r 0;
+        format_copy out
+      );
+    let _ := field_end r;
+    value
+  )
+
+let source_parts : case_reader -> u32 -> u32 :=
+  | (case_reader (b, pos, out)) count -> (
+    let r := case_reader (b, pos, out);
+    match ahead r ")" with
+      | follows -> (
+        let _ := reader_require r (1 < count) "expected two or more source parts";
+        advance r
+      )
+      | omitted -> (
+        let i     := token_index r token_string;
+        let start := token_start b i;
+        let _     := reader_require r (source_byte b start = 34) "expected quoted text";
+        let ok    := contents_placed b out start (token_end b i) contents_textual;
+        let _     := reader_require r ok "invalid source part";
+        let _     := match output_overflowed out with
+          | true  -> reader_fail r "oversized source"
+          | false -> 0;
+        let _ := field_end r;
+        source_parts r (count + 1)
+      )
+  )
+
 // A text field that a case may leave out, which reads as empty text. A
 // written one must not be empty, so leaving it out is the only way to say
 // that there is none.
@@ -532,7 +573,7 @@ let read_case : case_reader -> fixture :=
     let origin      := read_origin      r;
     let dialect     := read_dialect     r;
     let environment := read_environment r;
-    let source      := text_field r "source";
+    let source      := source_field r;
     let parsed      := read_syntax  r;
     let checked     := read_check   r;
     let ran         := read_execute r;

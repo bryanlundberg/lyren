@@ -175,6 +175,13 @@ writes it with an escape, which the reader decodes, as in
 literal, `bytes "..."`, whose `\xHH` the reader decodes, as in
 [malformed.lyr](syntax/literals/malformed.lyr).
 
+If a token itself would cross the width limit, write `source` as a product of
+two or more ordinary quoted strings, as in the
+[literal vectors](syntax/literals/vectors.lyr).
+The reader decodes escapes in each part and joins the bytes in order with no
+separator. The same output limit applies to the whole source. Only string
+literals are allowed in this product.
+
 A case is an ID, a source and one product for each phase it observes,
 in this order. A phase without a product does not apply. A case that
 replaces a row of an older suite names that row's ID as `legacy`, after
