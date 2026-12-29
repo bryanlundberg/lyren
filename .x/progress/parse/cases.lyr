@@ -3,7 +3,7 @@ let env.core.(
   array.(slice),
   bool.(bool, false, true),
   effect.(diverge, state),
-  mem.(mut),
+  mem.(mut, ref),
   num.(u8, u32),
   text.(bytes),
 )
@@ -68,24 +68,50 @@ let {pub} keep_case : mut (slice u8) -> u32 -> u32 -> bool / state :=
 let place_case : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
   | slots at address left
     when 0 < left ∧ 4 ≤ slice.len slots ∧ at ≤ slice.len slots - 4 -> (
-      let low  := u32 slots[at] + 256 * u32 slots[at + 1];
-      let high := u32 slots[at + 2] + 256 * u32 slots[at + 3];
-      match low + 65536 * high with
+      match case_address slots at with
         | 0 -> (
+          let middle := div address 256;
+          let high   := div address 65536;
           slots[at] := u8 (rem address 256);
-          slots[at + 1] := u8 (rem (div address 256) 256);
-          slots[at + 2] := u8 (rem (div address 65536) 256);
+          slots[at + 1] := u8 (rem middle 256);
+          slots[at + 2] := u8 (rem high 256);
           slots[at + 3] := u8 (div address 16777216);
           true
         )
         | _ -> (
-          let next := match at + 4 < slice.len slots with
-            | true  -> at + 4
-            | false -> 0;
+          let next := next_slot at (slice.len slots);
           place_case slots next address (left - 1)
         )
     )
   | _ _ _ _ -> false
+
+// Return the first address with room for the entire ID and the trailing
+// space, plus the next probe if the record comparison fails. Only an
+// empty slot ends the search in a well-formed table.
+let {pub} case_probe : bytes -> u32 -> u32 -> u32 -> (u32, u32) / diverge :=
+  | slots at stop width -> probe_at slots at stop width (div (slice.len slots) 4)
+
+let probe_at : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) / diverge :=
+  | slots at stop width left when 0 < left -> (
+    let next := next_slot at (slice.len slots);
+    match case_address slots at with
+      | 0 -> (0, at)
+      | row when row ≤ stop ∧ width ≤ stop - row -> (row, next)
+      | _ -> probe_at slots next stop width (left - 1)
+  )
+  | _ at _ _ _ -> (0, at)
+
+let case_address : ref (slice u8) -> u32 -> u32 :=
+  | slots at when 4 ≤ slice.len slots ∧ at ≤ slice.len slots - 4 -> (
+    let low  := u32 slots[at] + 256 * u32 slots[at + 1];
+    let high := u32 slots[at + 2] + 256 * u32 slots[at + 3];
+    low + 65536 * high
+  )
+  | _ _ -> 0
+
+let next_slot : u32 -> u32 -> u32 :=
+  | at length when at + 4 < length -> at + 4
+  | _ _ -> 0
 
 // Adjacent case numbers have adjacent hashes. Mix before reducing to
 // a slot index so an entire family does not form a single run of probes.

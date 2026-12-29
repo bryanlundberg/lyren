@@ -126,6 +126,11 @@ address wraps to byte zero. Addresses use four little-endian bytes and
 zero marks an empty slot. A lookup compares the space after the ID too,
 so `ABI.EDGE.09` cannot select either row.
 
+The [lookup check](parse/check_probe.lyr) exercises the record boundary.
+A candidate at address 262 fits a four-byte comparison ending at 266.
+If the record ends at 265 the lookup skips that candidate and wraps to
+the next slot. The native driver compares only complete spans.
+
 Keep the insertion diagnostic in the failure branch. An S0
 [byte literal](../../lyren/.x/spec/s0/README.md#byte-literals-in-revision-3)
 allocates on every evaluation. A message per ID can exhaust the arena
