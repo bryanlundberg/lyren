@@ -100,3 +100,20 @@ the fields. Write one empty line, then `1 /w/p/a/run.b0` and
 the product even over budget. Expect exit zero and exactly 21 bytes.
 The first line contains two zeros separated by a tab. Next come `-`,
 one copy of the note and an empty line.
+
+Repeat with 250,000 copies of that note. Expect the same 21 bytes.
+The [ranking pass](../capacity/weights.lyr) must count every position
+but can look up a consecutive run of identical product notes just once.
+
+Test two different products whose labels share a prefix. Use budget
+`2`, root `/w/` and one graph row with `package`, a tab and `unused`.
+After the empty line, write the original note twice and a third copy
+with the suffix changed to `.b01`. End the notes with an empty line.
+List one byte each for `/w/p/a/run.b0`, its key, `/w/p/a/run.b01` and
+its key, in order. Expect one release of two KiB, budget two, only
+the `.b01` note, an empty line and the zero-terminated paths of the
+`.b0` product and its key.
+
+Insert another original note after the `.b01` note. Now the `.b0`
+note must stay and the `.b01` product and key must go. Change any
+note ending to CR LF and expect the same LF output.
