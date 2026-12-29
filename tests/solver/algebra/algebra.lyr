@@ -1,0 +1,89 @@
+// A status 5 model is a count followed by four words per point.
+// Class labels are opaque. Only slots and point references are indices.
+let env.core.(
+  arith.(div),
+  array.(slice),
+  bool.(bool, false, true),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+let {package} functional : bytes -> u32 -> u32 -> bool :=
+  | b words names when 0 < words ∧ words ≤ div (slice.len b) 4 -> (
+    let n := word b 0;
+    match n with
+      | _ when n ≤ div (words - 1) 4 ∧ (words = 1 + 4 * n) -> (
+        match well_formed b n names n with
+          | true  -> consistent b n
+          | false -> false
+      )
+      | _                                                  -> false
+  )
+  | _ _ _ -> false
+
+let word : bytes -> u32 -> u32 :=
+  | b index -> (
+    let p := 4 * index;
+    match p with
+      | _
+        when p < slice.len b
+          ∧ p + 1 < slice.len b
+          ∧ p + 2 < slice.len b
+          ∧ p + 3 < slice.len b -> (
+            let low  := u32 b[p] + 256 * u32 b[p + 1];
+            let high := u32 b[p + 2] + 256 * u32 b[p + 3];
+            low + 65536 * high
+          )
+      | _ -> 0
+  )
+
+// Check every index before following any edge, including those that
+// the particular goal does not visit.
+let well_formed : bytes -> u32 -> u32 -> u32 -> bool :=
+  | _ _ _ 0 -> true
+  | b n names left -> (
+    let i := left - 1;
+    let x := field b i 1;
+    let y := field b i 2;
+    match field b i 0 with
+      | 1 when x < names ∧ (y = 0) -> well_formed b n names i
+      | 5 when x < n ∧ y < n       -> well_formed b n names i
+      | _                          -> false
+  )
+
+let field : bytes -> u32 -> u32 -> u32 :=
+  | b i j -> word b (1 + 4 * i + j)
+
+// Every point must agree with the first point for the same variable
+// or for the same pair of function and input classes.
+let consistent : bytes -> u32 -> bool :=
+  | _ 0    -> true
+  | b left -> (
+    let i     := left - 1;
+    let first := match field b i 0 with
+      | 1 -> variable b (field b i 1)
+      | _ -> application b (part b i 1) (part b i 2);
+    match first with
+      | some c when c = field b i 3 -> consistent b i
+      | _                           -> false
+  )
+
+let {package} variable : bytes -> u32 -> option u32 :=
+  | b slot -> find (word b 0) b 1 slot 0
+
+let {package} application : bytes -> u32 -> u32 -> option u32 :=
+  | b f x -> find (word b 0) b 5 f x
+
+let find : u32 -> bytes -> u32 -> u32 -> u32 -> option u32 :=
+  | 0 _ _ _ _ -> none
+  | left b kind x y -> (
+    let i := word b 0 - left;
+    match field b i 0 with
+      | 1 when (kind = 1) ∧ (field b i 1 = x) -> some (field b i 3)
+      | 5 when (kind = 5) ∧ (part b i 1 = x) ∧ (part b i 2 = y) -> some (field b i 3)
+      | _ -> find (left - 1) b kind x y
+  )
+
+let part : bytes -> u32 -> u32 -> u32 :=
+  | b i j -> field b (field b i j) 3

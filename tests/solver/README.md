@@ -135,6 +135,14 @@ the two sides in scope. `symmetry`, `chain` and `proofs_joined` replay
 path proofs in a fresh session; `uniqueness` keeps two proofs of one path
 apart.
 
+The [path model reader](algebra/algebra.lyr) checks the
+[status 5 payload](../../tono/README.md) before evaluating a path.
+It expects exactly four words per point after the count. A variable
+uses a declared slot and a zero padding word. An application references
+two points. Class labels are opaque. Repeated slots must agree, as must
+applications with equal function and input classes. Phase W checks
+both consistent and conflicting repeats and malformed records.
+
 `congruence` swaps two equal inputs of one function and
 `equal_functions` maps two equal keys by two equal functions. `orbit`
 derives `f x = x` from the third and the fifth power of `f`, which needs

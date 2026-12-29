@@ -12,7 +12,8 @@
 // the client accepts only when they form a model.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(bytes, get, size)
+let env.package.solver.algebra
 let env.package.solver.formula
 let env.package.solver.formula.(
   differs, skip_spaces, store_word, supported, token_kind, unsupported,
@@ -143,44 +144,22 @@ let {super} declare_constructors :
         declare_constructors text ctx commands names end (i + 1)
       )
 
-// The classes form a model when every application has the value that the
-// first application of equal parts has.
-let {super} functional : bytes -> bytes -> u32 -> bool :=
-  | ctx model n -> match n with
-    | _ when n = formula.load_word model 0    -> true
-    | _ when differs (model_word model n 0) 5 -> functional ctx model (n + 1)
+// Reuse the command buffer only once the row has declared its names.
+// Check the entire payload before evaluating a side of a path.
+let {super} load_classes : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | results model at count names -> match count with
+    | _ when size model / 4 < count -> false
     | _ -> (
-      let first := applied_class
-        ctx model (part_class model n 1) (part_class model n 2) 0;
-      match first - model_word model n 3 with
-        | 0 -> functional ctx model (n + 1)
-        | _ -> false
+      let _ := copy_classes results model at 0 count;
+      algebra.functional model count names
     )
 
-// The solver's classes as an algebra, kept in the unused command buffer:
-// the number of points, then kind, left, right and class of each. The value
-// of a name is the class of its slot. The value of an application is the
-// class of any application whose parts have the same values.
-let model_word : bytes -> u32 -> u32 -> u32 :=
-  | model n field -> formula.load_word model (1 + n * 4 + field)
-
-let applied_class : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | ctx model f x n -> match true with
-    | _ when n = formula.load_word model 0    -> store_word ctx 6 1
-    | _ when differs (model_word model n 0) 5 -> applied_class ctx model f x (n + 1)
-    | _ when differs (part_class model n 1) f -> applied_class ctx model f x (n + 1)
-    | _ when part_class model n 2 = x         -> model_word model n 3
-    | _                                       -> applied_class ctx model f x (n + 1)
-
-let part_class : bytes -> u32 -> u32 -> u32 :=
-  | model n field -> model_word model (model_word model n field) 3
-
-let {super} load_classes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+let copy_classes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | results model at i count -> match i with
     | _ when i = count -> count
     | _ -> (
       let _ := store_word model i (formula.load_word results (at + i));
-      load_classes results model at (i + 1) count
+      copy_classes results model at (i + 1) count
     )
 
 let side_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -193,7 +172,7 @@ let side_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let value := match formula.mode ctx with
           | 0 -> 0
           | 1 -> formula.emit_term ctx commands 15 head input 0 2
-          | _ -> applied_class ctx commands head input 0;
+          | _ -> class_value ctx (algebra.application commands head input);
         match next with
           | _ when supported ctx -> side_inputs text ctx commands next stop value
           | _                    -> (next, 0)
@@ -217,16 +196,14 @@ let parse_side : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 let side_name : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | text ctx commands start after -> match formula.mode ctx with
     | 2 -> match formula.find_name text ctx start (after - start) 0 with
-      | formula.declared i -> slot_class ctx commands i 0
+      | formula.declared i -> class_value ctx (algebra.variable commands i)
       | formula.undeclared -> formula.undefined ctx
     | _ -> formula.name_value text ctx commands start after
 
-let slot_class : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | ctx model slot n -> match true with
-    | _ when n = formula.load_word model 0    -> store_word ctx 6 1
-    | _ when differs (model_word model n 0) 1 -> slot_class ctx model slot (n + 1)
-    | _ when model_word model n 1 = slot      -> model_word model n 3
-    | _                                       -> slot_class ctx model slot (n + 1)
+let class_value : bytes -> (bool, u32) -> u32 :=
+  | ctx (found, value) -> match found with
+    | true  -> value
+    | false -> formula.undefined ctx
 
 let {super} parse_abstract : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | text ctx commands p stop -> (
