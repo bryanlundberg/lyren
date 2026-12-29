@@ -1,8 +1,8 @@
 # Expansions
 
 `lyr expand FILE...` prints the last file of a unit with what its uses of
-[macros and declared operators](notation.md) and [`derive`](derivations.md) stand for. The rest of the file stays as it is, and the
-formatter lays the answer out:
+[macros and declared operators](notation.md) and [`derive`](derivations.md) stand for.
+The formatter lays the answer out.
 
 ```text
 $ cat interval.lyr
@@ -49,3 +49,14 @@ declares it, or if an input or a local around the use has the name of the functi
 The filter answers request `E` with a row for each outermost use: where it starts and ends
 in the unit, and the text. [The driver](../cli/expand.lyr) puts these into the file, since a
 long unit goes [without comments](../cli/joined.lyr) through the filter.
+
+A derived function borrows its inputs. Its printed type spells `ref`, even
+when the source did not need that import. The driver also sends request
+`E` to [the group filter](needed.lyr) with the original tree. It recognizes
+the generated `ref` by its empty span. The driver merges the resulting
+`env.core.mem.(ref)` into the imports of the last file, keeping an existing
+import and leaving unrelated missing names alone. The edits use the places
+in the original file so that expanding one module cannot shift the imports
+of the next. See
+[an absent import](../../tests/next/rules/syntax/derived_mix.lyr) and
+[an existing one](../../tests/next/rules/syntax/derived_present.lyr).

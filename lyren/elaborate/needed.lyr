@@ -33,6 +33,7 @@ let needed_size  := 256 + core_rows * 132 + 8
 let needed_kind := (
   | asks_program
   | asks_proof
+  | asks_expansion
 )
 
 let row_place : u32 -> u32 :=
@@ -93,15 +94,28 @@ let note_each_below : bytes -> bytes -> bytes -> u32 -> u32 :=
       note_each_below b e g (next_sibling b node)
     )
 
-// Only request I loads the rows, so any other one marks nothing.
+// Only import requests load the rows. For E, the input that lent_input in
+// derivations.lyr makes has an unspelled ref. Its printed form needs the
+// first word after "mem " in core_row 7. The driver merges that word with
+// the source imports, including an existing ref.
+let note_expansion : bytes -> bytes -> u32 -> u32 :=
+  | b g name -> match node_fact b name = word_ref with
+    | false -> 0
+    | true  -> match node_start b name = node_end b name with
+      | false -> 0
+      | true  -> mark_missing g 7 4 (node_start b name)
+
 let note_word : bytes -> bytes -> u32 -> u32 :=
   | b g name -> match true with
     | _ when get (g, needed_rows) = 0 -> 0
     | _ when opposite (load_word g 28 = pass_references) -> 0
     | _ when opposite (node_kind b name = tree_name)     -> 0
-    | _ when unresolved b name -> 0
-    | _ when name_module b name = module_builtin -> 0
-    | _                                          -> mark_word b g name
+    | _ -> match asked_kind g with
+      | asks_expansion -> note_expansion b g name
+      | _ -> match true with
+        | _ when unresolved b name -> 0
+        | _ when name_module b name = module_builtin -> 0
+        | _                                          -> mark_word b g name
 
 // The parse filter makes names of its own over a piece of the source that spells
 // something else, so the spelling counts and not the code.
@@ -128,15 +142,17 @@ let mark_word : bytes -> bytes -> u32 -> u32 :=
 
 let belongs_elsewhere : bytes -> bytes -> u32 -> u32 -> bool :=
   | b g name code -> match asked_kind g with
-    | asks_proof   -> false
-    | asks_program -> match code with
+    | asks_proof     -> false
+    | asks_expansion -> false
+    | asks_program   -> match code with
       | 0 -> spells_one b name proof_words 0
       | _ -> false
 
 let asked_kind : bytes -> needed_kind :=
   | g -> match load_word g needed_asks with
     | 0 -> asks_program
-    | _ -> asks_proof
+    | 1 -> asks_proof
+    | _ -> asks_expansion
 
 let mark_missing : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g row at place -> (
@@ -182,6 +198,7 @@ let part_end : bytes -> u32 -> u32 :=
 // first use of one and where the last declaration in front of the module ends, behind which
 // its imports stand. P is for a proof. Request N writes those of I and behind them the line
 // of W, since the checks of the groups change what the tree says of some names.
+// E reports only the words that the expansion writes for generated names.
 let needed_lines : bytes -> bytes -> bytes -> needed_kind -> u32 -> u32 :=
   | b e g kind root -> match root with
     | 0 -> 0
@@ -192,8 +209,9 @@ let needed_lines : bytes -> bytes -> bytes -> needed_kind -> u32 -> u32 :=
       let _ := group_reset g;
       let _ := load_rows g 0;
       let _ := match kind with
-        | asks_program -> store_word g needed_asks 0
-        | asks_proof   -> store_word g needed_asks 1;
+        | asks_program   -> store_word g needed_asks 0
+        | asks_proof     -> store_word g needed_asks 1
+        | asks_expansion -> store_word g needed_asks 2;
       let _ := declare_each b e (first_child b root);
       let _ := classify_declarations b e g;
       let _ := forget_verdict e;
@@ -230,8 +248,10 @@ let print_module : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       let start := node_start b (declaration_name e first);
       let own   := name_module b (declaration_name e first);
       let begin := end_before b (first_child b root) start 0;
-      let _     := note_spent b g own syntax_node_base (load_word b 20);
-      let _     := print_needed g begin 0;
+      let _     := match asked_kind g with
+        | asks_expansion -> 0
+        | _              -> note_spent b g own syntax_node_base (load_word b 20);
+      let _ := print_needed g begin 0;
       store_word g needed_gives 0
     )
 

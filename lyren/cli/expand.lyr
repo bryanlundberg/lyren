@@ -21,15 +21,40 @@ let expand_command : u32 -> u32 :=
       | finished found -> found
       | stopped _      -> explain files (framed "v" 0 image);
     let (texts, start) := root_texts files (joined_parts files) 0 0;
-    let path   := root_file at;
-    let source := with_expansions (source_file path) texts start rows (0, 0);
+    let path  := root_file at;
+    let file  := source_file path;
+    let names := match length rows with
+      | 0 -> rows
+      | _ -> match ask "next_groups" "E" [image] with
+        | finished lines -> lines
+        | stopped _      -> explain files (framed "v" 0 image);
+    let edits  := expansion_imports file texts start names (length names) [];
+    let source := with_expansions file texts start rows (0, 0) edits;
     out (format_source (tool "fmt_next") (page_form 0) path source)
   )
 
+// At most one row per module asks for ref. Take the rows backwards so
+// the edits stand in source order, with the places of the original file.
+// An expansion in one module can move all the imports of the next.
+let expansion_imports :
+  u32 -> file_texts -> u32 -> u32 -> u32 -> [import_edit] -> [import_edit] :=
+  | file texts start names end edits -> match end with
+    | 0 -> edits
+    | _ -> (
+      let (from, place, top, row) := last_import texts start names end;
+      match place < start with
+        | true  -> edits
+        | false -> (
+          let edit := edit_import (buffer file) top (length file) row;
+          expansion_imports file texts start names from [edit, ..edits]
+        )
+    )
+
 // The source from a place on with the rows from another one on. A row for a place in
 // front of the file belongs to a module that the file imports.
-let with_expansions : u32 -> file_texts -> u32 -> u32 -> (u32, u32) -> u32 :=
-  | source texts start rows (at, from) -> match at = length rows with
+let with_expansions :
+  u32 -> file_texts -> u32 -> u32 -> (u32, u32) -> [import_edit] -> u32 :=
+  | source texts start rows (at, from) edits -> match at = length rows with
     | true  -> slice source from (length source)
     | false -> (
       let b      := buffer rows;
@@ -39,14 +64,29 @@ let with_expansions : u32 -> file_texts -> u32 -> u32 -> (u32, u32) -> u32 :=
       let begin  := read_count (slice rows at first) 0 0;
       let end    := read_count (slice rows (first + 1) second) 0 0;
       match begin < start with
-        | true  -> with_expansions source texts start rows (past + 1, from)
+        | true  -> with_expansions source texts start rows (past + 1, from) edits
         | false -> (
           let top := line_starts (0, 0);
           let (left,  _) := place_in_file texts top (begin - start);
           let (right, _) := place_in_file texts top (end   - start);
-          let kept := slice source from left;
+          let (kept, rest) := kept_source source from left edits;
           let text := slice rows (second + 1) past;
-          cat kept text (with_expansions source texts start rows (past + 1, right))
+          let more := with_expansions source texts start rows (past + 1, right) rest;
+          cat kept text more
+        )
+    )
+
+// Each import belongs to the part before the first expansion of its module.
+let kept_source : u32 -> u32 -> u32 -> [import_edit] -> (u32, [import_edit]) :=
+  | source from end edits -> match edits with
+    | [] -> (slice source from end, edits)
+    | [edit, ..rest] -> (
+      let import_edit (at, to, text, n) := edit;
+      match at < end with
+        | false -> (slice source from end, edits)
+        | true  -> (
+          let (more, left) := kept_source source to end rest;
+          (cat (slice source from at) (record_bytes text 0 n) more, left)
         )
     )
 
