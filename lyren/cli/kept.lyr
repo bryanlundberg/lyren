@@ -4,30 +4,35 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 
 // A file command keeps its cache in the current directory, even for a
-// source elsewhere. Use the workspace budget when dialect discovery found
-// it here. An explicit dialect must not start configuration discovery.
+// source elsewhere. Dialect discovery remembers the source folder and
+// its root, but may skip intermediate directories such as the current one.
 let file_ledger : u32 -> ledger :=
   | _ -> (
-    let dir  := current_path 0;
-    let row  := root_row_of dir root_table known_folders;
-    let rows := match row with
-      | 0 -> standalone_root 0
-      | _ -> (
+    let dir := current_path 0;
+    open_ledger dir (known_budget_rows dir)
+  )
+
+// Consult only known rows. An explicit dialect skips discovery and
+// must not start reading configurations on the way up.
+let known_budget_rows : u32 -> u32 :=
+  | dir -> match dir with
+    | 0 -> standalone_root 0
+    | _ -> match root_row_of dir root_table known_folders with
+      | 0   -> known_budget_rows (parent_dir dir)
+      | row -> (
         let (root, _, rows, _) := kept_root row;
         match root with
           | 0 -> standalone_root 0
           | _ -> rows
-      );
-    open_ledger dir rows
-  )
+      )
 
-// The path is relative to .work. Keep the program that is about to
-// replace the driver even if the budget cannot hold a single entry.
+// The path is relative to .work. Protect a program that replaces the
+// driver or is itself the requested output, even at zero budget.
 let settle_file : ledger -> u32 -> bool -> u32 :=
-  | book path running -> (
+  | book path keep -> (
     let name  := slice path 6 (length path);
     let _     := note_use book [name];
-    let graph := match running with
+    let graph := match keep with
       | true  -> cat (literal "running\t") name (lf 0)
       | false -> 0;
     settle (current_path 0) graph book
