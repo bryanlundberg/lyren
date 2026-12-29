@@ -225,21 +225,17 @@ let check_value : bytes -> bytes -> u32 -> u32 -> u32 :=
     let ty := outlasting b e given at;
     let _  := leave_body e base (binding_count e) ty at;
     match true with
-      | _ when 0 < body_effects e  -> top_effects e at
+      // No row can be written here. Whether one may hold a recursive sum is open.
+      | _ when 0 < body_effects e  -> match without_storage e (body_effects e) with
+        | 0 when 0 < load_word e 104 -> unsupported e missing_effect_set at
+        | _                          -> reject_because e reason_top 0 rule_effect at
       | _ when contains_state e ty -> unsupported e missing_sync       at
       | _ when shares_state e ty   -> unsupported e missing_sync       at
-      | _ when has_duty e ty       -> unsupported e missing_expression at
+      | _ when has_duty e ty -> unsupported e missing_expression at
       | _ when opposite (type_kind e (resolve e ty) = type_candidate) -> ty
       | _ when 0 < written -> ty
       | _                  -> reject_rule e rule_ambiguous at
   )
-
-// A value of the top level has no row to write. Whether one may hold a recursive sum
-// is open.
-let top_effects : bytes -> u32 -> u32 :=
-  | e at -> match without_storage e (body_effects e) with
-    | 0 when 0 < load_word e 104 -> unsupported e missing_effect_set at
-    | _                          -> reject_because e reason_top 0 rule_effect at
 
 let nominal_value : bytes -> u32 -> bool :=
   | b value -> match node_kind b value = tree_apply with
@@ -325,14 +321,18 @@ let elaborate_declaration : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     match true with
       | _ when declares_primitive b (declaration_name e index) ->
         (kind_value, primitive_type b e index written)
-      | _ when 0 < named_entries b (declaration_name e index)  ->
-        (kind_row, row_type b e value)
+      | _ when 0 < named_entries b (declaration_name e index)  -> (
+        let unit := prim type_unit;
+        let row  := effect_row b e value;
+        (kind_row, new_type e type_arrow unit unit row (node_start b value))
+      )
       | _ when nominal_value b value   -> (kind_nominal, nominal_type b e index value)
       | _ when foreign_body b e value  -> foreign_function b e index written
       | _ when foreign_match b e value -> foreign_function b e index written
       | _ when 0 < aliased             -> (kind_nominal, aliased)
       | _ when aliases_constructor b e value -> (kind_alias, alias_function b e value)
-      | _ when writes_arrow b value          -> (kind_type,  arrow_alias    b e value)
+      | _ when node_with b (unwrapped b value) tree_infix 10 ->
+        (kind_type, arrow_alias b e value)
       | _ when makes_refinement b e (unwrapped b value) ->
         (kind_type, refined_type b e (unwrapped b value))
       | _ when writes_width b e (unwrapped b value)     ->
@@ -343,34 +343,22 @@ let elaborate_declaration : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when node_kind b value = tree_clauses -> checked_function b e index written
       | _ when imported b e index               -> (kind_library, 0)
       | _ when module_constant b e index value  -> checked_value b e index written
-      | _ when stated_product b e value written ->
-        (kind_value, unsupported e missing_expression (node_start b value))
-      | _ when record_value b value -> (kind_nominal, record_type b e index value)
+      // In a value of a product type a component may state a type of its own, as
+      // x : u8 := 1, which is a field of a record. No chapter says what it means there.
+      | _ when record_value b value -> (
+        let product := type_kind e (resolve e written) = type_product;
+        match product with
+          | true  -> (kind_value, unsupported e missing_expression (node_start b value))
+          | false -> (kind_nominal, record_type b e index value)
+      )
       | _ -> (
         let (kind, ty) := checked_value b e index written;
         (kind, tell_unit_value b e index written ty)
       )
   )
 
-// Whether a value of a product type has a component that states a type of its own, as
-// x : u8 := 1, which is a field of a record. No chapter says what it means there.
-let stated_product : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e value written -> match record_value b value with
-    | false -> false
-    | true  -> type_kind e (resolve e written) = type_product
-
-let row_type : bytes -> bytes -> u32 -> u32 :=
-  | b e value -> (
-    let unit := prim type_unit;
-    new_type e type_arrow unit unit (effect_row b e value) (node_start b value)
-  )
-
-// Whether a value is a function type, perhaps in parentheses.
-let writes_arrow : bytes -> u32 -> bool :=
-  | b value -> node_with b (unwrapped b value) tree_infix 10
-
-// The type that an alias of a function type stands for. A region that it names
-// would be one for all uses of the alias.
+// The type that an alias of a function type, perhaps in parentheses, stands for. A
+// region that it names would be one for all uses of the alias.
 let arrow_alias : bytes -> bytes -> u32 -> u32 :=
   | b e value -> (
     let mark := binding_count e;
