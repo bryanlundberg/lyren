@@ -6,13 +6,20 @@ Pending rows do not establish compiler support. The bootstrap trap in
 
 ## Operation preconditions
 
-Suite 47 compiles and runs [obligations.lyr](obligations.lyr) against
+Suite 47 joins [the full Lyren decision model](obligation/obligation.lyr)
+with [its output driver](obligations.lyr) and compares the result with
 [obligations.txt](obligations.txt). Each row gives one outcome of evidence
 checking. Columns represent a mandatory proof, a closed pure boundary,
 a permitted failure and a local handler. D means direct execution, R
 rejection, G a guard with outward failure and C a guard with local capture.
 In order, proof permits all four, refutation rejects all four, an unknown
 goal permits the last two, and invalid evidence rejects all four.
+
+The printed table assumes permission to access the array. For every cell,
+the model also tries refuted, undecided and invalid access evidence and
+requires rejection before printing the row. A bounds proof or a handler
+cannot discharge an
+[access obligation](../../../lyren/.x/spec/30-execution.md#operation-preconditions).
 
 This finite decision model starts after proof replay. The `obligation_`
 rows in [execution.jsonl](../../../lyren/.x/tests/execution.jsonl) are
