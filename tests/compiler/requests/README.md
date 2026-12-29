@@ -65,6 +65,7 @@ and rules out and each space that keeps no two words apart.
 | `high_tag` | Three bits cannot hold a tag of 8 |
 | `lost_index` | Packing 2^29 above three tag bits loses the index |
 | `stray_bit` | Letting one bit of the other operand pass can change the result |
+| `two_scales` | The difference of 9x and 7x gives 2x, so recovering x fails at 1 |
 | `half_long`, `right_wide` | A half that is a whole word |
 | `full_turn` | A shift by the width as a product |
 | `sign_lost` | `shr_s` as `shr_u` for a word that can have the sign |

@@ -71,6 +71,24 @@ One case does cost. The readers are counted once, before `share` has made all eq
 one. So where a program writes the same inner sum twice, each of the two outer sums can make
 a root of its own, at one addition more.
 
+## Recovering a base
+
+For a difference of two i32 values, [regroup](regroup.lyr) also asks
+for the [affine forms](bounds.md#scalar-evolution) of both operands.
+If they have the same base `v` and their scales differ by one in that
+order, `(m*v + p) - (k*v + q)` gives `v + (p - q)` modulo 2^32. This
+also works for scales 0x80000000 and 0x7fffffff, even when the products
+wrap. [The proof](../rules/shorter.lyr) uses the entire width. A
+difference of one in the low words alone would fail for i64.
+
+For equal offsets [share](share.lyr) can replace every use by `v`.
+Check [pressure](pressure.lyr) for that whole lifetime and unlink the
+difference from the list of available instructions. For a nonzero offset
+require a small immediate and an inner operation in this block with just
+one reader. Count the base as an operand at the subtraction. A later
+`dead` can remove the unused arithmetic. The base and any trap it might
+cause remain. See the [examples](../../tests/compiler/coda/graph/loops.md#recovered-bases).
+
 ## Halves of a word
 
 A program of S0 has a word of 64 bits as two of 32, and the lifter

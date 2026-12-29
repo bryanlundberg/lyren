@@ -314,3 +314,19 @@ In `loop` the seed increases by 16 plus its bottom three bits. After
 three rounds these bits are zero. Compare [instruction counts](steps.txt)
 for zero, seven and eight rounds. To time the removed test, export only
 `loop`, run the usual passes and call it with 8,388,607 and varying seeds.
+
+## Recovered bases
+
+In the loop above, [share](../../../../coda/graph/shorter.md#recovering-a-base)
+turns `(9*x + 16) - 8*x` into `x + 16`. This leaves the same test for
+`ranges` to remove. The two products and the subtraction disappear.
+Check the same seven and eight rounds in [steps.txt](steps.txt).
+
+In [recovered_bases](modules/recovered_bases.coda), `root` asks twice
+for the same difference with offset zero. The [result](modules/recovered_bases_less.coda)
+uses the original input twice. The scales in `back` are −1 and −2.
+In `part`, keep the division and its trap. In `live` both operands
+have other readers. The [edits](bounds.txt) remove either extra read
+and test both signs of 4095 and 4096. In `wide`, the scales differ by
+2^32 + 1, so the high half changes from 1 to 4 when the low half is 3.
+Check the two halves in [arithmetic.txt](arithmetic.txt).

@@ -39,6 +39,8 @@ let env.package.graph.stand.(constant_low, is_constant)
 
 let env.package.graph.use_counts
 
+let env.package.graph.affine
+
 // Above all values, so that no root of this kind looks like one of them.
 let {pub} made := places.value_room
 
@@ -76,6 +78,8 @@ let {pub} is_form : u32 -> bool :=
 // What to do with a sum, once share.lyr has looked for the root.
 let {pub} step := (
   | keep
+  // An existing value alone.
+  | reuse
   // With a root and a number.
   | onto
   // With the two inputs of the root and a number. The writer may make the root.
@@ -347,19 +351,40 @@ let sums : bool -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
 
 // A difference with a literal behind an inner sum takes both numbers together.
 let of_difference : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
-  | b n at x y -> (
-    let alone := match is_constant b y with
-      | true  -> is_constant b x
-      | false -> true;
-    match alone with
-      | true  -> no_plan 0
-      | false -> (
-        let (root, bottom, top) := form_of b x;
-        match root with
-          | _ when root = no_root -> no_plan 0
-          | _                     -> lessened b n at x y root bottom top
-      )
+  | b n at x y -> match true with
+    | _ when is_constant b x     -> no_plan 0
+    | _ when is_constant b y     -> (
+      let (root, bottom, top) := form_of b x;
+      match root with
+        | _ when root = no_root -> no_plan 0
+        | _                     -> lessened b n at x y root bottom top
+    )
+    | _ when cells.load b at = 2 -> recovered b n x y
+    | _                          -> no_plan 0
+
+// For i32, (m*v + p) - (k*v + q) is v + (p - q) when m - k is one
+// modulo the word size. Use the existing v. Only introduce a literal
+// if it fits an immediate and an inner operation can go.
+let recovered : bytes -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
+  | b n x y -> (
+    let (a, m, p) := affine.form b x;
+    let (c, k, q) := affine.form b y;
+    match m - k with
+      | 1 when a = c -> match p - q with
+        | 0 -> (reuse, a - 1, 0, 0, 0)
+        | d when is_small 0 d 0 -> match true with
+          | _ when removable b n a x -> (onto, a - 1, 0, d, 0)
+          | _ when removable b n a y -> (onto, a - 1, 0, d, 0)
+          | _                        -> no_plan 0
+        | _                     -> no_plan 0
+      | _            -> no_plan 0
   )
+
+// The base itself stays even if the difference is its only reader.
+let removable : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n base v -> match v + 1 = base with
+    | true  -> false
+    | false -> is_alone b n v
 
 let lessened :
   bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
