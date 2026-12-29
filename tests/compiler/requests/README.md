@@ -42,7 +42,7 @@ words of negative numbers, `signed_sum` adds one to the greatest number, and
 programs come last.
 
 Seven more processes check the [rules of the optimizer](../../../coda/rules/README.md)
-behind the laws of words, and 25 [rewrites](../../dependent/rules/) that are wrong. The
+behind the laws of words, and 26 [rewrites](../../dependent/rules/) that are wrong. The
 texts of a process have room for 64 KiB together, so the replay leaves the comments of laws
 and rules out and each space that keeps no two words apart.
 
