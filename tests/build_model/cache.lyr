@@ -1,0 +1,75 @@
+// Each build records one key and result per stage. The cache holds event
+// numbers plus one in order of last use, with zero for a vacant slot.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
+  num.(u8, u32),
+)
+
+// The last name of the list, publish, is no stage.
+let {pub} stages : u32 := 16
+
+let {pub} event_bytes : u32 := stages * 2 * 8
+
+let {pub} action := (
+  | absent
+  | miss u32
+  | hit  u32
+  | inconsistent
+)
+
+// The number with a hit or miss is how many slots to shift. With no
+// capacity a miss still runs the stage but leaves no entry behind.
+let {pub} lookup : ref (slice u8) -> ref (slice u8) -> u32 -> action :=
+  | events slots event when event < stages * 2 ∧ (slice.len events = event_bytes) -> (
+    let key := word events (event * 8);
+    match key with
+      | 0 -> absent
+      | _ -> find (slice.len slots) events slots key event
+  )
+  | _ _ _ -> inconsistent
+
+let find : u32 -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> action :=
+  | 0 _ slots _ _ -> (
+    match slice.len slots with
+      | 0 -> miss 0
+      | n -> miss (n - 1)
+  )
+  | left events slots key event -> (
+    let at := slice.len slots - left;
+    match at < slice.len slots with
+      | false -> inconsistent
+      | true  -> match u32 slots[at] with
+        | 0                -> miss at
+        | n when event < n -> inconsistent
+        | n when word events ((n - 1) * 8) = key -> (
+          let previous := word events ((n - 1) * 8 + 4);
+          match previous with
+            | _ when previous = word events (event * 8 + 4) -> hit at
+            | _                                             -> inconsistent
+        )
+        | _ -> find (left - 1) events slots key event
+  )
+
+// Compare all four bytes of the handles that the model interns.
+let word : ref (slice u8) -> u32 -> u32 :=
+  | data at when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let low  := u32 data[at] + 256 * u32 data[at + 1];
+    let high := u32 data[at + 2] + 256 * u32 data[at + 3];
+    low + 65536 * high
+  )
+  | _ _ -> 0
+
+let {pub} promote : mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | slots 0 _ when slice.len slots = 0 -> true
+  | slots 0 event when 0 < slice.len slots ∧ event < stages * 2 -> (
+    slots[0] := u8 (event + 1);
+    true
+  )
+  | slots at event when 0 < at ∧ at < slice.len slots -> (
+    slots[at] := slots[at - 1];
+    promote slots (at - 1) event
+  )
+  | _ _ _ -> false

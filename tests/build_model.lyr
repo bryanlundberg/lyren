@@ -7,6 +7,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put)
+let env.package.build_model.cache
 let env.std.cmp
 let env.std.collections.words
 let env.std.encoding.json
@@ -40,17 +41,14 @@ let rows : json.document -> u32 -> u32 -> u32 -> u32 :=
 // the events, and the events of this one start with the first one.
 let round := new (json.document, u32, u32, u32, bytes, bytes, u32)
 
-// The last name of the list, publish, is no stage.
-let stages : u32 := 16
-
 let scenario : json.document -> u32 -> u32 -> u32 :=
   | doc base row -> (
     let pairs  := alloc 2052;
-    let events := copy.filled 0 256;
+    let events := copy.filled 0 cache.event_bytes;
     let old    := needed "base" doc row;
     let edit   := needed "edit" doc row;
-    let _      := build (round (doc, base, old, old,  pairs, events, 0));
-    let made   := build (round (doc, base, old, edit, pairs, events, stages));
+    let _      := build (round (doc, base, old, old, pairs, events, 0));
+    let made   := build (round (doc, base, old, edit, pairs, events, cache.stages));
     let public := json.text_of doc (needed "publish" doc row);
     let _      := ensure (cmp.same public (label made));
     let names  := needed "stages" doc base;
@@ -236,82 +234,38 @@ let label : product -> bytes :=
     | published -> "true"
     | withheld  -> "false"
 
-// Play the events of both builds with a cache for some of them, and print the
-// letter of each stage that the second build runs. The answer is a region
-// with 1 for these stages. The cache has how many events it holds, and then
-// the events with the last used one first.
+// The first build fills the cache. The second prints a letter per miss
+// and marks the corresponding stage for the must and skip checks.
 let replay : bytes -> u32 -> bytes :=
   | events limit -> (
-    let cache := copy.filled 0 132;
-    let ran   := copy.filled 0 (stages + 1);
-    let _     := play events cache ran limit 0;
+    let slots := copy.filled 0 limit;
+    let ran   := copy.filled 0 (cache.stages + 1);
+    let _     := play events slots ran 0;
     let _     := write 124;
     ran
   )
 
-let play : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | events cache ran limit event -> match event with
-    | _ when event = stages * 2 -> 0
+let play : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | events slots ran event -> match event with
+    | _ when event = cache.stages * 2 -> 0
     | _ -> (
-      let _ := match words.load events (event * 2) with
-        | 0 -> 0
-        | _ -> access events cache ran limit event;
-      play events cache ran limit (event + 1)
+      let _ := match cache.lookup events slots event with
+        | cache.absent       -> 0
+        | cache.inconsistent -> write 256
+        | cache.hit  at      -> ensure (cache.promote slots at event)
+        | cache.miss at -> (
+          let _ := run_stage ran event;
+          ensure (cache.promote slots at event)
+        );
+      play events slots ran (event + 1)
     )
 
-let place := (
-  | in_slot u32
-  | nowhere
-)
-
-// Answer an event with an earlier one that has the same key, or run the stage.
-// The earlier one must have the same result.
-let access : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | events cache ran limit event -> (
-    let held := words.load cache 0;
-    match place_of events cache held event 1 with
-      | nowhere    -> (
-        let _    := run_stage ran event;
-        let last := cmp.smaller limit (held + 1);
-        let _    := words.store cache last 0;
-        promote cache last event
-      )
-      | in_slot at -> (
-        let earlier := words.load cache at;
-        let _       := ensure (result_of events earlier = result_of events event);
-        promote cache at event
-      )
-  )
-
-let place_of : bytes -> bytes -> u32 -> u32 -> u32 -> place :=
-  | events cache held event at -> match at with
-    | _ when held < at -> nowhere
-    | _ when key_of events event = key_of events (words.load cache at) -> in_slot at
-    | _ -> place_of events cache held event (at + 1)
-
-let key_of : bytes -> u32 -> u32 :=
-  | events event -> words.load events (event * 2)
-
-let result_of : bytes -> u32 -> u32 :=
-  | events event -> words.load events (event * 2 + 1)
-
-// The first build fills the cache. Only the second one reports its stages.
 let run_stage : bytes -> u32 -> u32 :=
   | ran event -> match event with
-    | _ when event < stages -> 0
+    | _ when event < cache.stages -> 0
     | _ -> (
-      let _ := put (ran, event - stages, 1);
-      write (65 + event - stages)
-    )
-
-// Put an event into the first slot. Those before the last one move by one.
-let promote : bytes -> u32 -> u32 -> u32 :=
-  | cache last event -> match last with
-    | 0 -> 0
-    | 1 -> words.store cache event 1
-    | _ -> (
-      let _ := words.store cache (words.load cache (last - 1)) last;
-      promote cache (last - 1) event
+      let _ := put (ran, event - cache.stages, 1);
+      write (65 + event - cache.stages)
     )
 
 // Compare the mark of each stage in a list.

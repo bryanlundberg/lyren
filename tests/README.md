@@ -133,6 +133,12 @@ for a cache large enough for both builds, then 0, 64, 256 and 1024 bytes.
 Each group ends in a vertical bar. A through P follow the stages array in
 build-defaults.jsonl. An empty group means all queries hit.
 
-The model interns exact pairs within each scenario and compares cached
-outputs to a fresh result at every query. Each simulated entry costs 64
-bytes. This is a policy test, with no measurement of resident memory.
+The model interns exact pairs within each scenario. The [cache](build_model/cache.lyr)
+in full Lyren stores the most recently used event first. Each slot holds
+the event number plus one, leaving zero for an unused slot. A hit must
+agree with the fresh result in all four bytes. [Suite 65](compiler/native/models.lyr)
+changes the high byte of the second result for the unchanged resolve key
+in B001. The replay must stop before it prints a stage or separator.
+
+Each simulated entry costs 64 bytes regardless of how the model stores
+the slot. The trace measures policy, with no measurement of resident memory.
