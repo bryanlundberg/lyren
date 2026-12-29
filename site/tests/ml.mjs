@@ -56,6 +56,10 @@ test('reject invalid dimensions, offsets, learning rates and arithmetic', () => 
   for (let probe = 1; probe <= 19; probe++) spec(Buffer.of(probe), null)
 })
 
+test('invalid operands cannot cancel or disappear behind zero', () => {
+  for (let probe = 21; probe <= 25; probe++) spec(Buffer.of(probe), null)
+})
+
 test('non-square signed products match a separate integer implementation', () => {
   for (let n = 1; n <= 30; n++) {
     const rows = 1 + n % 5, inner = 1 + n % 7, cols = 1 + n % 4

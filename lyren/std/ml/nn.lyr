@@ -2,14 +2,11 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get4, put4, size)
-let env.std.ml.fixed.(fixed_add, fixed_less, fixed_mul)
-let env.std.ml.tensor.(ml_cols, ml_get, ml_matmul, ml_rows, ml_tensor)
-
-let activation := (
-  | rectifier u32
-  | hard_tanh
-  | hard_sigmoid
+let env.std.ml.fixed.(fixed_add, fixed_less, require_word)
+let env.std.ml.rules.thousandths.(
+  activation, activate, rectifier, hard_tanh, hard_sigmoid,
 )
+let env.std.ml.tensor.(ml_cols, ml_get, ml_matmul, ml_rows, ml_tensor)
 
 // Affine projection. The bias has one row, shared by every sample.
 let {pub} ml_dense : bytes -> bytes -> bytes -> bytes :=
@@ -33,10 +30,10 @@ let shift : bytes -> bytes -> u32 -> u32 -> u32 :=
     )
 
 let {pub} ml_relu : bytes -> bytes :=
-  | x -> activate x (rectifier 0)
+  | x -> map_points x (rectifier 0)
 
 let {pub} ml_leaky_relu : bytes -> u32 -> bytes :=
-  | x slope -> activate x (rectifier (check_slope slope))
+  | x slope -> map_points x (rectifier (check_slope slope))
 
 let check_slope : u32 -> u32 :=
   | slope -> match slope < 1001 with
@@ -44,12 +41,12 @@ let check_slope : u32 -> u32 :=
     | false -> write 256
 
 let {pub} ml_hard_tanh : bytes -> bytes :=
-  | x -> activate x hard_tanh
+  | x -> map_points x hard_tanh
 
 let {pub} ml_hard_sigmoid : bytes -> bytes :=
-  | x -> activate x hard_sigmoid
+  | x -> map_points x hard_sigmoid
 
-let activate : bytes -> activation -> bytes :=
+let map_points : bytes -> activation -> bytes :=
   | x mode -> (
     let out := ml_tensor (ml_rows x) (ml_cols x);
     let _   := map_activation x out mode 8;
@@ -60,23 +57,10 @@ let map_activation : bytes -> bytes -> activation -> u32 -> u32 :=
   | x out mode i -> match i = size x with
     | true  -> 0
     | false -> (
-      let _ := put4 (out, i, point (get4 (x, i)) mode);
+      let value := require_word (activate mode (get4 (x, i)));
+      let _     := put4 (out, i, value);
       map_activation x out mode (i + 4)
     )
-
-let point : u32 -> activation -> u32 :=
-  | x mode -> match mode with
-    | hard_tanh    -> match true with
-      | _ when fixed_less x (0 - 1000) -> 0 - 1000
-      | _ when fixed_less 1000 x       -> 1000
-      | _                              -> x
-    | hard_sigmoid -> match true with
-      | _ when fixed_less x (0 - 3000) -> 0
-      | _ when fixed_less 3000 x       -> 1000
-      | _                              -> (x + 3000) / 6
-    | rectifier slope -> match fixed_less x 0 with
-      | true  -> fixed_mul x slope
-      | false -> x
 
 // Return the first maximum on ties, including all-negative rows.
 let {pub} ml_argmax : bytes -> u32 -> u32 :=

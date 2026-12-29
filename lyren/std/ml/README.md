@@ -1,9 +1,14 @@
 # Small models in Lyren
 
 Train a linear model, check a prediction and run dense layers with the
-same S0 code on Linux x86-64 and WebAssembly. The library uses integer
+same code on Linux x86-64 and WebAssembly. The library uses integer
 arithmetic and caller-owned tensors. It needs no downloaded models,
 network connection, JavaScript math library or accelerator.
+
+[Signed arithmetic, normalization and activation](rules/thousandths.lyr)
+use the full dialect. Each checked operation returns an option. The
+[S0 adapter](fixed.lyr) stops on a missing result, so an invalid operand
+still stops a tensor operation even if the other operand is zero.
 
 ## Fit a line
 
@@ -46,13 +51,14 @@ predict(2)   4.995
 ~~~
 
 For a stand-alone build with existing host tools, set `host` to the
-directory containing `c0_wide`, `filter` and `wasm1`.
+directory containing `c0_wide`, `filter`, `wasm1` and the five
+[module writer filters](../../modules/README.md).
 
 ~~~sh
 set -euo pipefail
 mkdir -p site/.work site/.generated
 for name in demo ml_spec data_probe; do
-  bash .x/join.sh --raw "lyren/std/ml/$name.lyr" |
+  bash .x/join.sh --tools "$host" "lyren/std/ml/$name.lyr" |
     "$host/c0_wide" > "site/.work/$name.b0"
   "$host/filter" < "site/.work/$name.b0" > "site/.work/$name"
   chmod 700 "site/.work/$name"

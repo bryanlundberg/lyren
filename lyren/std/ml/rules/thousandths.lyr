@@ -1,0 +1,98 @@
+// Signed thousandths stored as two's-complement words. Biasing by
+// 65535 maps the whole interval to 0 through 131070 in signed order.
+let env.core.(
+  arith.(div),
+  bool.(bool, false, true),
+  num.(u32),
+  option.(none, option, some),
+)
+
+let {pub} valid : u32 -> bool :=
+  | x when x + 65535 < 131071 -> true
+  | _                         -> false
+
+// Check both operands even if their errors would cancel in the result.
+let {pub} add : u32 -> u32 -> option u32 :=
+  | a b when valid a ∧ valid b -> checked (a + b)
+  | _ _ -> none
+
+let {pub} subtract : u32 -> u32 -> option u32 :=
+  | a b when valid a ∧ valid b -> checked (a - b)
+  | _ _ -> none
+
+let {pub} checked : u32 -> option u32 :=
+  | x when valid x -> some x
+  | _              -> none
+
+let {pub} less : u32 -> u32 -> option bool :=
+  | a b when valid a ∧ valid b -> (
+    match a + 65535 < b + 65535 with
+      | true  -> some true
+      | false -> some false
+  )
+  | _ _ -> none
+
+let {pub} absolute : u32 -> option u32 :=
+  | x when valid x -> some (magnitude x)
+  | _              -> none
+
+// A product of magnitudes fits in one word. Scale before restoring
+// the sign so both operations truncate toward zero.
+let {pub} multiply : u32 -> u32 -> option u32 :=
+  | a b when valid a ∧ valid b -> signed a b (div (magnitude a * magnitude b) 1000)
+  | _ _ -> none
+
+let {pub} divide : u32 -> u32 -> option u32 :=
+  | a b when valid a ∧ valid b -> (
+    match magnitude b with
+      | d when 0 < d -> signed a b (div (magnitude a * 1000) d)
+      | _            -> none
+  )
+  | _ _ -> none
+
+let magnitude : u32 -> u32 :=
+  | x when x < 65536 -> x
+  | x                -> 0 - x
+
+let signed : u32 -> u32 -> u32 -> option u32 :=
+  | _ _ n when 65535 < n -> none
+  | a b n when (a     < 65536) ∧ (b     < 65536) -> some n
+  | a b n when (65535 < a)     ∧ (65535 < b)     -> some n
+  | _ _ n -> some (0 - n)
+
+let {pub} activation := (
+  | rectifier u32
+  | hard_tanh
+  | hard_sigmoid
+)
+
+let {pub} activate : activation -> u32 -> option u32 :=
+  | mode x when valid x -> (
+    match mode with
+      | hard_tanh    -> some (clamp 1000 x)
+      | hard_sigmoid -> some (div (clamp 3000 x + 3000) 6)
+      | rectifier slope when 1000  < slope -> none
+      | rectifier slope when 65535 < x     -> multiply x slope
+      | rectifier _ -> some x
+  )
+  | _ _ -> none
+
+let clamp : u32 -> u32 -> u32 :=
+  | bound x when x + 65535 < 65535 - bound -> 0 - bound
+  | bound x when 65535 + bound < x + 65535 -> bound
+  | _ x -> x
+
+// Bias all three inputs together. Even across zero, the largest
+// numerator is 131070 * 1000. A constant column maps to zero.
+let {pub} normalize : u32 -> u32 -> u32 -> option u32 :=
+  | lo hi x when valid lo ∧ valid hi ∧ valid x ->
+    scale (lo + 65535) (hi + 65535) (x + 65535)
+  | _ _ _ -> none
+
+let scale : u32 -> u32 -> u32 -> option u32 :=
+  | lo hi _ when hi < lo     -> none
+  | lo hi _ when hi = lo     -> some 0
+  | lo _ x when x < lo       -> some 0
+  | _ hi x when hi < x       -> some 1000
+  | lo hi x when 0 < hi - lo -> some (div ((x - lo) * 1000) (hi - lo))
+  | _ _ _ -> none
