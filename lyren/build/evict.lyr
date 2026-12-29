@@ -34,10 +34,10 @@ let env.memory := 15
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, get, size)
 let env.package.capacity.entries.(
-  count_start, delimiter, entry_suffix, field_ends, file_lines, names_in_order,
-  path_parts, raw_span, row_span,
+  count_start, delimiter, entry_suffix, field_ends, file_lines,
+  mark_note, names_in_order, note_marked, path_parts, raw_span, row_span,
 )
 let env.std.checksum.fnv
 let env.std.cmp.(equal, greater, less, same, same_run, words)
@@ -66,7 +66,7 @@ let answer : bytes -> u32 :=
     let root    := slice (delimiter 9 input 0 + 1) (rows - 1) input;
     let entries := file_lines input files |> table_for input;
     let _       := add_files entries root files;
-    let _       := add_notes entries used 1;
+    let limit   := add_notes entries used 1;
     let _       := add_graph entries graph [] "";
     let (open, sum)  := weighed entries budget (view_of graph) 0 [] 0;
     let (count, kib) := sorted entries open |> released entries budget sum 0 0;
@@ -77,7 +77,7 @@ let answer : bytes -> u32 :=
     let _ := print_state (view_of graph) budget (sum - kib);
     let _ := match budget with
       | 0 -> 0
-      | _ -> alloc (files - notes) |> marked entries 0 |> print_notes used 1;
+      | _ -> alloc limit |> marked entries 0 |> print_notes used 1;
     let _ := write 10;
     print_files entries [] root files
   )
@@ -233,9 +233,10 @@ let set_cell : table -> u32 -> u32 -> u32 -> u32 :=
 // The last note about it, from 1 on.
 let last_note : u32 := 3
 
+// Return the first unused note number for the mark table.
 let add_notes : table -> [bytes] -> u32 -> u32 :=
   | entries notes number -> match notes with
-    | [] -> 0
+    | [] -> number
     | [note, ..rest] -> (
       let _ := mark entries last_note number (noted_name note);
       add_notes entries rest (number + 1)
@@ -516,19 +517,30 @@ let marked : table -> u32 -> bytes -> bytes :=
       | _ when row = rows -> marks
       | _ -> (
         let _ := match cell entries row is_gone with
-          | 0 -> put (marks, cell entries row last_note, 1)
+          | 0 -> mark_latest marks (cell entries row last_note)
           | _ -> 0;
         marked entries (row + 1) marks
       )
   )
 
+// Zero means the entry had no note. A mark outside the table is an error.
+let mark_latest : bytes -> u32 -> u32 :=
+  | marks number -> match number with
+    | 0 -> 0
+    | _ -> match mark_note marks number with
+      | true  -> 0
+      | false -> write 256
+
 let print_notes : [bytes] -> u32 -> bytes -> u32 :=
   | notes number marks -> match notes with
     | [] -> 0
     | [note, ..rest] -> (
-      let _ := match get (marks, number) with
-        | 0 -> 0
-        | _ -> print.line note;
+      let (valid, keep) := note_marked marks number;
+      let _ := match valid with
+        | false -> write 256
+        | true  -> match keep with
+          | false -> 0
+          | true  -> print.line note;
       print_notes rest (number + 1) marks
     )
 
