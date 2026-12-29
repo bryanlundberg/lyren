@@ -1,3 +1,4 @@
+// An input with a prefix quantity and a call with a missing close.
 // Where a sign ) is missing, as far as the unit tells: a call ends behind the last input
 // that its function takes, and the unit may say how many these are. The tree is all that
 // is known here, since the checker never sees a unit with an open group. unclosed.lyr
@@ -262,3 +263,58 @@ let plain_source : bytes -> u32 -> u32 -> u32 -> bool :=
         | _ when c = 92 -> false
         | _             -> plain_source b (i + 1) stop (room - 1)
     )
+
+// TYP.USAGE.013. In (0 x : a) the parser keeps 0 as an error with x
+// as its child. A literal pattern has no such child, and an expression
+// outside an input can have the same error without naming a binder.
+let prefix_quantity : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | out b node parent depth -> (
+    let start := node_start b node;
+    let name  := first_child b node;
+    match depth with
+      | _ when depth < 3 -> false
+      | _ when opposite (node_end b node = start + 1) -> false
+      | _ when 1 < source_byte b start - 48           -> false
+      | _ when opposite (node_kind b parent = tree_ascription) -> false
+      | _ when opposite (first_child b parent = node)          -> false
+      | _ when opposite (tree_record b name)           -> false
+      | _ when opposite (node_kind b name = tree_name) -> false
+      | _ when 0 < next_sibling b name                 -> false
+      | _ when anonymous_input b name -> false
+      | _                             -> binder_group out b parent (depth - 1)
+  )
+
+// The group around the annotation must itself be a clause input or
+// the domain to the left of an arrow. Both ( ) and { } bind names.
+let binder_group : bytes -> bytes -> u32 -> u32 -> bool :=
+  | out b annotation depth -> (
+    let group := load_word out (editor_path + (depth - 1) * 4);
+    let outer := load_word out (editor_path + (depth - 2) * 4);
+    match true with
+      | _ when opposite (node_kind b group = tree_group)   -> false
+      | _ when opposite (first_child b group = annotation) -> false
+      | _ when 0 < next_sibling b annotation               -> false
+      | _ when node_kind b outer = tree_patterns           -> true
+      | _ when node_with b outer tree_infix 10 -> first_child b outer = group
+      | _                                      -> false
+  )
+
+let anonymous_input : bytes -> u32 -> bool :=
+  | b name -> match node_end b name - node_start b name with
+    | 1 -> source_byte b (node_start b name) = 95
+    | _ -> false
+
+let report_quantity : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out b node start end -> (
+    let name := first_child b node;
+    let left := node_start b name;
+    let past := node_end   b name;
+    let _    := item_start out b 14 start end;
+    let _    := put_text out "Write the quantity after the name, as in " 0;
+    let _    := match plain_source b left past 32 with
+      | true  -> put_span out b left past
+      | false -> put_byte out 120;
+    let _ := put_text out " @ " 0;
+    let _ := put_byte out (source_byte b start);
+    item_end out
+  )
