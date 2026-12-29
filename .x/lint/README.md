@@ -135,6 +135,27 @@ printf -v line 'let input := readonly_key item 800\n%.0s' {1..285}
 )
 ```
 
+The second byte can also be punctuation or a one-column leading byte.
+A quote or slash stays pending. Spaces and tabs may pair even beyond
+the limit. The next code byte still reports at its own byte column.
+This punctuation batch used to stop after 237 files. The last file
+checks a comment and then a finding after a tab and a space.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+printf -v marks '(),+-.*%.0s' {1..11}
+printf -v rows "$marks\n%.0s" {1..129}
+{
+  for i in {1..375}; do printf 'a.lyr\0%s\0' "$rows"; done
+  printf 'end.lyr\0%86sx.//ok\r\n%86sx.\t x\0' '' ''
+} | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
+  printf '\0%.0s' {1..375}
+  printf 'L8@2:91 Code exceeds 88 columns\t'
+  printf 'Break the expression at an argument boundary.\n\0'
+)
+```
+
 ## Replay long quoted lines
 
 Inside a literal the [scanner](core/width.lyr) can consume two bytes
@@ -245,8 +266,14 @@ Both width and order stream decimal coordinates without allocating a
 string per finding. Check the shared digit reader through the largest
 `u32` with `"$lyr" exec --dialect full .x/lint/core/check_coordinates.lyr`.
 
-For individual width transitions run
-`"$lyr" exec --dialect full .x/lint/core/check_width.lyr`.
+Run individual width and padding transitions separately to stay within
+the default checker budget.
+
+```bash
+"$lyr" exec --dialect full .x/lint/core/check_width.lyr
+"$lyr" exec --dialect full .x/lint/core/check_padding.lyr
+```
+
 Run the [order rule](order.lyr) reader and row lifecycle cases separately
 so both fit the default checker budget.
 
