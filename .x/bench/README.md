@@ -201,6 +201,9 @@ to compile or produces the wrong bytes fails the probe.
 The plain probes driver does not need the baseline recipes. The native
 child imports the version and build arguments in full Lyren and inserts
 the destination path from the record store only for an available tool.
+Native and specialization samples share a single-run Hyperfine recipe.
+The jq filter expects one reading in seconds and rounds it to nanoseconds.
+The host supplies both commands with the same indexed export path.
 Check the flags, argument boundaries and destination positions with
 `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_compare.lyr`.
 

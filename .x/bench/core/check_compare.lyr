@@ -8,7 +8,9 @@ let env.core.(
   num.(u8, u32),
   text.(str),
 )
-let env.compare.(baseline_kind, baseline_recipe, go_mix, rust_mix, zig_mix)
+let env.compare.(
+  baseline_kind, baseline_recipe, go_mix, rust_mix, timing_recipe, zig_mix
+)
 let env.std.host.(exit, failure, success)
 
 let go_prefix :=
@@ -16,6 +18,9 @@ let go_prefix :=
 
 let zig_prefix :=
   "zig\tbuild-exe\t-O\tReleaseFast\t-fstrip\t-lc\ttests/bench/mix.zig\t-femit-bin="
+
+let query :=
+  "jq\t-er\t.results[0].times | select(length == 1) | .[0] * 1000000000 | round\t"
 
 let main : () -> exit / diverge :=
   | () -> (
@@ -28,9 +33,9 @@ let main : () -> exit / diverge :=
         go_mix "go" "env\tGOTOOLCHAIN=local\tgo\tversion" go_prefix
         "\ttests/bench/mix.go";
     let zig := recipe zig_mix "zig" "env\tzig\tversion" zig_prefix "";
-    match (rust, go, zig) with
-      | (true, true, true) -> success
-      | _                  -> failure 1
+    match (rust, go, zig, timing ()) with
+      | (true, true, true, true) -> success
+      | _                        -> failure 1
   )
 
 let recipe : baseline_kind -> str -> str -> str -> str -> bool / diverge :=
@@ -47,6 +52,25 @@ let recipe : baseline_kind -> str -> str -> str -> str -> bool / diverge :=
           ∧ same second before[cut..end] 0
           ∧ same last (str.bytes suffix) 0
       | _                -> false
+  )
+
+// Keep one timed launch and select exactly one sample. The last tab
+// starts the path argument. Spaces inside the filter belong to jq.
+let timing : () -> bool / diverge :=
+  | () -> (
+    let ((start, mid, end), (select, scale)) := timing_recipe ();
+    let args   := "hyperfine\t-N\t--runs\t1\t--style\tnone\t--input\t";
+    let before := str.bytes query;
+    let cut    := slice.len select;
+    let n      := slice.len before;
+    match cut with
+      | _ when cut ≤ n ->
+        same start (str.bytes args) 0
+          ∧ same mid (str.bytes "\t--output\t") 0
+          ∧ same end (str.bytes "\t--export-json\t") 0
+          ∧ same select before[0..cut] 0
+          ∧ same scale before[cut..n] 0
+      | _              -> false
   )
 
 let same : ref (slice u8) -> ref (slice u8) -> u32 -> bool / diverge :=
