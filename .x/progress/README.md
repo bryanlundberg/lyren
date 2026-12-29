@@ -87,6 +87,11 @@ without a recorded state **Unverified**.
 
 ### Check the collector
 
+The [shard check](parse/check_shards.lyr) distinguishes the final zero byte
+from a zero inside a path. Each path must end with LF. The first space on a
+T row separates its case ID from the claims. A row without a space retains
+the whole ID and fails the missing-claims check.
+
 The [claim reader](parse/claims.lyr) pairs a phase with a complete
 `pass` or `pending` word before a space, semicolon or LF in a T row.
 For example, `a passed b pass; c pending` contributes only `b` and `c`.
