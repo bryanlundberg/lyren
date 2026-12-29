@@ -136,7 +136,7 @@ let measure_samples :
     | measure_executable info -> (
       let (round, next, slot, exe) := info;
       let (input, want) := files;
-      let sample := timed_run exe input want round;
+      let sample := timed_run (timing_commands exe input) want round;
       let stored := keep_native_sample t slot round sample;
       let _      := ensure stored "Missing native sample.\n";
       measure_samples t checks files (next_probe t round next)
@@ -156,30 +156,43 @@ let verified_input : (u32, u32, u32, bytes) -> u32 -> (u32, u32) :=
     (input, want)
   )
 
-let timed_run : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | exe input want index -> (
+// All five specialization samples share these arguments. Only the
+// export index changes. Native rounds can select a different executable.
+let timing_commands : u32 -> u32 -> probe_commands :=
+  | exe input -> (
     let output := probe_path "result.bin";
-    let _      := save output 0;
-    let leaf   := cat (basename exe) (literal "-") (digits index);
-    let dest   := append (join (literal "reports") leaf) (literal ".json");
     let prefix := literal "hyperfine\t-N\t--runs\t1\t--style\tnone\t--input\t";
     let files  := cat input (literal "\t--output\t") output;
     let args   := cat prefix files (literal "\t--export-json\t");
-    let last   := cat dest (literal "\t") exe;
-    let _      := command (append args last);
-    let _      := ensure (same (file output) want) "Unexpected timed probe output.\n";
+    let base   := join (literal "reports") (basename exe);
+    let last   := append (literal "\t") exe;
     let select := literal "jq\t-er\t.results[0].times | select(length == 1) | ";
-    let nanos  := literal ".[0] * 1000000000 | round\t";
-    let value  := command (cat select nanos dest);
-    let ns     := measurement_value nanoseconds value;
-    (ns, peak_run exe input want)
+    let query  := append select (literal ".[0] * 1000000000 | round\t");
+    let path   := probe_path "peak.txt";
+    let peak   := (path, rss_command path last, input);
+    prepared ((output, args, base, last, query), peak)
   )
 
-let peak_run : u32 -> u32 -> u32 -> u32 :=
-  | exe input want -> (
-    let path   := probe_path "peak.txt";
-    let last   := append (literal "\t") exe;
-    let result := run (rss_command path last) input;
+let timed_run : probe_commands -> u32 -> u32 -> (u32, u32) :=
+  | commands want index -> match commands with
+    | prepared payload -> (
+      let ((output, args, base, last, query), peak) := payload;
+      let _ := save output 0;
+      // Like digits, copy the suffix before reusing the transfer window.
+      let data  := scratch 0;
+      let end   := export_suffix index 16 data;
+      let _     := ensure (16 < end) "Incomplete export filename.\n";
+      let dest  := append base (record_bytes data 16 end);
+      let _     := command (cat args dest last);
+      let _     := ensure (same (file output) want) "Unexpected timed probe output.\n";
+      let value := command (append query dest);
+      let ns    := measurement_value nanoseconds value;
+      (ns, peak_run peak want)
+    )
+
+let peak_run : (u32, u32, u32) -> u32 -> u32 :=
+  | (path, argv, input) want -> (
+    let result := run argv input;
     let _      := ensure (same result want) "Unexpected RSS probe output.\n";
     measurement_value kibibytes (file path)
   )

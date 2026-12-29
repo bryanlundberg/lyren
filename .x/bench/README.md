@@ -154,6 +154,13 @@ tools and stops at each seed boundary. The driver checks
 the next seed against all three reference programs before another launch.
 Each timed run uses Hyperfine
 without a shell, with a file for stdin and a fresh empty output file.
+The [filename writer](core/csv.lyr) appends `-<index>.json` to
+`reports/<executable name>` using the record store's transfer window.
+The [specialization report](specialization/report.lyr) reuses the command
+arguments for its five repetitions and gives each export its own index.
+Run `"$lyr" exec --dialect full .x/bench/core/check_csv.lyr` to check
+the suffix, including a ten-digit index and a clipped window.
+
 The driver checks the four bytes after every run. A separate checked
 launch under GNU time records peak RSS for each seed. The native and
 specialization probes store the time and peak together after both
