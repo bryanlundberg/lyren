@@ -462,8 +462,8 @@ divisors. For affine products test all 8^4 sets of three-bit coefficients
 against the first three products. Enumerate keys for 11,016 four-bit intervals
 with masks. If any exist, require the exact count from `capacity` and both ends
 from `ceiling`. Check the full word and all odd words too.
-In [stretched](stretched.lyr) `b4095` keeps the first and last product's
-low bits. With one more product the first must still fold.
+In [stretched](stretched.lyr) `b4095` keeps both products, `b4096` just the
+first. In `z4095` identity shifts must leave room for a product's low bits.
 Compare the last index, exit and trip count with repeated addition for
 every seed, step and limit from 0 to 15. Repeat with the seed and limit at
 the top of the word. Walk a second input up and down near both ends.

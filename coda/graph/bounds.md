@@ -96,7 +96,8 @@ the sign of its dividend, so neither follows this rule.
 
 When only the leading bits are known, the high or low part also has
 only a fixed prefix. Tighten the interval without allocating a mask row.
-A left shift can add fixed low zeros, so retain its mask too.
+A left shift by a nonzero effective count can add fixed low zeros, so
+retain its mask too. A shift by a multiple of 32 leaves the prefix intact.
 
 In [bit_slices](../../tests/compiler/coda/graph/modules/bit_slices.coda)
 `index` clears bit 5 before shifting right by 35. Bit 2 of the result
