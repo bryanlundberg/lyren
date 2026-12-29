@@ -490,6 +490,42 @@ let table_of_files : guest -> bytes :=
     | of_none -> "LRPC"
     | _       -> "LRPF"
 
+// Bind the shared prefix separately so main leaves room for new import tables.
+let bind_common :
+  bytes -> bytes -> guest -> (bool, bool, bool, bool, bool) -> u32 :=
+  | b roots wasi flags -> (
+    let (host, timing, report, threads, files) := flags;
+    let slots := size roots / 4;
+    let _     := save roots 0 (word b (entry_point b + 16));
+    let _     := bind_from b roots 1 "argc 1 1 arg_is 12 3 open_arg 1 1";
+    let _     := bind_from b roots 4 "select_output 1 1 process_exit 1 1";
+    let _     := match host with
+      | true  -> bind_host b roots wasi
+      | false -> 0;
+    let _ := match timing with
+      | false -> 0
+      | true  -> match host with
+        | false -> reject 26 16
+        | true  -> bind_from b roots 16 "host_monotonic 1 11";
+    let _ := match report with
+      | false -> 0
+      | true  -> match size roots < 88 with
+        | true  -> reject 26 16
+        | false -> bind_report b roots wasi;
+    let _ := match threads with
+      | false -> 0
+      | true  -> match slots with
+        | 26 -> bind_threads b roots 22
+        | 46 -> bind_threads b roots 42
+        | _  -> reject 26 22;
+    match has_names files wasi with
+      | false -> 0
+      | true  -> match slots with
+        | 29                -> bind_files b roots 17
+        | _ when 33 < slots -> bind_files b roots 22
+        | _                 -> reject 26 17
+  )
+
 // Prefix a normal executable image with the relocated import indices.
 // Root zero is main and already has a call in the C0 runtime.
 let main : u32 -> u32 :=
@@ -519,41 +555,14 @@ let main : u32 -> u32 :=
     let environ := match wasi with
       | of_wasi -> declared b 16 "wasi_env_sizes"
       | _       -> false;
-    let extra := extended environ 8 + extended ipv6 4;
-    let below := extended trees 12 + more_roots wasi talks + extra;
+    let added := extended environ 8 + extended ipv6 4;
+    let below := extended trees 12 + more_roots wasi talks + added;
     let last  := extended signals 4 + waits + extended sockets 4 + below;
     let roots := match host with
       | true  -> alloc (host_roots timing report threads files + last)
       | false -> alloc 24;
     let slots := size roots / 4;
-    let entry := save roots 0 (word b (entry_point b + 16));
-    let _     := bind_from b roots 1 "argc 1 1 arg_is 12 3 open_arg 1 1";
-    let _     := bind_from b roots 4 "select_output 1 1 process_exit 1 1";
-    let extra := match host with
-      | true  -> bind_host b roots wasi
-      | false -> 0;
-    let _ := match timing with
-      | false -> 0
-      | true  -> match host with
-        | false -> reject 26 16
-        | true  -> bind_from b roots 16 "host_monotonic 1 11";
-    let _ := match report with
-      | false -> 0
-      | true  -> match size roots < 88 with
-        | true  -> reject 26 16
-        | false -> bind_report b roots wasi;
-    let _ := match threads with
-      | false -> 0
-      | true  -> match slots with
-        | 26 -> bind_threads b roots 22
-        | 46 -> bind_threads b roots 42
-        | _  -> reject 26 22;
-    let _ := match has_names files wasi with
-      | false -> 0
-      | true  -> match slots with
-        | 29                -> bind_files b roots 17
-        | _ when 33 < slots -> bind_files b roots 22
-        | _                 -> reject 26 17;
+    let _ := bind_common b roots wasi (host, timing, report, threads, files);
     let _ := bind_beyond b roots signals 34 "host_signal 11 1";
     let _ := bind_beyond b roots polls 35 (poll_of wasi);
     let _ := bind_beyond b roots queues  36 "host_queue 1112 1";
