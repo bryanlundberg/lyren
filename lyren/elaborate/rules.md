@@ -360,16 +360,16 @@ have the rules for [guards and patterns](guards.md) and for
   error there, and so is `race ()`, which has no winner, at the call. A
   component that is no future is a type error at it. `join` or `race` as a value
   of its own is unsupported.
-- **Scopes of tasks.** `with scope (e)` runs `e`, and `fork f` in `e` gives the
+- **Scopes of tasks.** `with scope (e)` runs `e`, and `spawn f` in `e` gives the
   scope a future to run. The scope ends once its tasks have, so none outlives
   it, see [chapter 29](../.x/spec/29-concurrency.md#scope-arbitration).
-  `fork f` is a task, which `.await`, `join` and `race` take like a future. The
-  scope may run a task from the fork on until it ends itself. So `async` and the
+  `spawn f` is a task, which `.await`, `join` and `race` take like a future. The
+  scope may run a task from the spawn on until it ends itself. So `async` and the
   effects of the task are those of the scope, also when nothing awaits the task,
   and an await of it adds `async` alone. The failure of a task is one of its
   scope: an `attempt` around the scope catches it, and one in `e` around the
   await does not. A task that catches its own failure, as
-  `fork (future (with attempt (e)))`, gives it as data. The `u32` `n` of
+  `spawn (future (with attempt (e)))`, gives it as data. The `u32` `n` of
   `with (scope n) (e)` changes no rule for `e`.
 
   A task in the value of its scope, alone or in a product, or a join of one is a
@@ -377,10 +377,10 @@ have the rules for [guards and patterns](guards.md) and for
   one. No other type tells the scope of a task in it. So a task in an option, a
   result, an array or a cell, one that a future or a clause value uses, and one
   where a function takes a future or a value of any type are unsupported. So is
-  a task beside a future in the arms of a match. `fork` goes to the scope around
+  a task beside a future in the arms of a match. `spawn` goes to the scope around
   it in the same function. Where there is none, as in a clause value or in
   another future, it is unsupported, since no effect row says that a function
-  forks. A task keeps the [loans](loans.md#functions-and-futures) of its future
+  spawns. A task keeps the [loans](loans.md#functions-and-futures) of its future
   up to its await. One that nobody awaits may run after the names of `e` are
   gone, see [tasks that nobody awaits](loans.md#tasks-that-nobody-awaits).
 
@@ -389,7 +389,7 @@ have the rules for [guards and patterns](guards.md) and for
   an `ownership` error at the name of the cell in the future, or of a record, a
   sum or a loan that leads to one. The task may own a cell and borrow anything
   else, also exclusively. A function or a future whose effects have `state` may
-  retain a cell, and its type does not say which. So `fork` of what uses one is
+  retain a cell, and its type does not say which. So `spawn` of what uses one is
   `unsupported sync` at its name. A function with `async` in its row may give a
   task what its letters and type parameters stand for. So may one whose type has such
   a function in any part, as an option of one that it gives or an input of its

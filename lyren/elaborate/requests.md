@@ -40,7 +40,7 @@ a sign and 262,144 more for a floating one, and 262,166 for a `rational`. A nume
 
 The next list marks `xs[i]` with a nonliteral index, shifts with a nonliteral count and
 divisions that needed proof. Each index or count is in bounds and each divisor is
-nonzero. It also marks conversions checked at runtime, [`fork`](tasks.lyr) when its task
+nonzero. It also marks conversions checked at runtime, [`spawn`](tasks.lyr) when its task
 may run on a copy of memory, each `p.x` that [moves out of p](rules.md) and each local
 lent to a letter for reading or exclusively, as `x` in `id x` or `some x`. A zero ends
 the list.

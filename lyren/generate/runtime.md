@@ -143,7 +143,7 @@ and one left reserved at the end is a fault too.
 - **Tests.** The runtime of a test writes `#` over the bytes of a text that ends, and
   a read by its old key is `a text is read behind its end`, until a new text takes the
   record.
-- **Workers.** A worker starts with a copy of the texts. `text_fork` keeps those there
+- **Workers.** A worker starts with a copy of the texts. `text_spawn` keeps those there
   whatever drops them, since a result may name one by its key.
 
 Some of them end late or only with the program:

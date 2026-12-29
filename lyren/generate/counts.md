@@ -57,7 +57,7 @@ when it joins the worker.
 All workers must agree on the strong and weak counts.
 
 The [generator](counts.lyr) scans the whole unit for selections on `rc`
-or `arc` before lowering any fork. In such a unit a task can leave only
+or `arc` before lowering any spawn. In such a unit a task can leave only
 if it directly captures an eligible strong or weak `arc` or a shared loan
 of an eligible mutex. The other captures must be plain values.
 A mask records the handles and loans among

@@ -1,14 +1,14 @@
-# Run Lyren forks on Web Workers
+# Run Lyren tasks on Web Workers
 
 Use `lyr build --wasm-poll --workers` to let a numbered
-[`scope`](../../generate/turns.md#tasks-on-other-workers) run eligible forks
+[`scope`](../../generate/turns.md#tasks-on-other-workers) run eligible tasks
 in parallel. Ordinary [poll builds](poll.md) keep their two imports and
 single-threaded scheduler. The worker option changes the Wasm ABI. For a
 given ABI, `--js` and `--types` change only the companion files.
 
 Start with the [poll setup](poll.md#prepare-the-example) and keep the same
 shell. The [example](../../../tests/compiler/wasm/poll/workers.lyr) runs
-once with one thread and once with four. Two forks add 10 and 20 to the
+once with one thread and once with four. Two tasks add 10 and 20 to the
 same mutex containing 1. Another returns a pair. Both runs must read 31
 after the joins, whichever writer went first.
 
@@ -57,7 +57,7 @@ already started tasks before releasing their shared records.
 ## Which tasks leave the parent
 
 The [generator](../../generate/away.lyr) selects private, non-suspending
-fork bodies with plain captures or direct loans of a mutex or reader-writer
+task bodies with plain captures or direct loans of a mutex or reader-writer
 lock containing plain data. A frame can carry up to 31 captured words and
 return up to two plain words. Tasks using timers, logging, owned captures,
 value-carrying failures or nested workers stay local. Units with counted
@@ -131,10 +131,10 @@ Return zero from control unless the table specifies another reply.
 Copy `memory.buffer.slice(0)` and the values of mutable globals `pc`,
 `sp` and `rp` **inside** operation 3. Transfer the copy with the compiled
 module and shared table. Instantiate the same module in the child, restore
-the four fields, then call `poll(0)`. The PC already points past the fork
-instruction. A fresh instance reads a zero reply and follows the child
+the four fields, then call `poll(0)`. The PC already points past operation 3.
+A fresh instance reads a zero reply and follows the child
 branch. The parent receives the job ID and can start more tasks before
-joining. Discard the group on a trap or worker failure. Replaying a fork
+joining. Discard the group on a trap or worker failure. Replaying a launch
 could duplicate a write.
 
 Allocate an `Int32Array` over a zeroed `SharedArrayBuffer(512 * 176)` per

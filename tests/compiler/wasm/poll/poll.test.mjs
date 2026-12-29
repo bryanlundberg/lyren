@@ -295,7 +295,7 @@ test('a contended parent parks, wakes and retries without blocking JS', async t 
   const send = Worker.prototype.postMessage
   const wait = Atomics.waitAsync
   let parked = false
-  // Hold the first mutex across the fork. With one child, the other
+  // Hold the first mutex across the spawn. With one child, the other
   // writer must take the same lock on the parent event loop.
   t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
     if (message.snapshot) {
@@ -333,12 +333,12 @@ test('a failed worker rejects the run and timers still use Promise waits', async
 })
 
 test('a timed future stays on the parent beside a worker', async () => {
-  writeFileSync(file('mixed.lyr'), `let env.core.(num.(u32), task.(async, fork, future, scope))
+  writeFileSync(file('mixed.lyr'), `let env.core.(num.(u32), task.(async, future, scope, spawn))
 
 let main :=
   | () -> with (scope 3) (
-    let a := fork (future (u32 20));
-    let b := fork (future (pass_time 0 500; u32 22));
+    let a := spawn (future (u32 20));
+    let b := spawn (future (pass_time 0 500; u32 22));
     a.await + b.await
   )
 
@@ -362,7 +362,7 @@ test('worker locks preserve native poisoning and reader/writer semantics', async
       ? 'bool.(bool, false, true), effect.(attempt, fail, state), mem.(cell, mut, ref), num.(u8, u32)'
       : 'effect.(state), mem.(mut, ref), num.(u32)'
     const source = readFileSync('tests/compiler/program/' + name + '.lyr', 'utf8')
-    const common = 'result.(err, ok), task.(async, fork, future, scope)'
+    const common = 'result.(err, ok), task.(async, future, scope, spawn)'
     writeFileSync(file(name + '.lyr'), 'let env.core.(' + imports + ', ' + common + ')\n' + source)
     build(file(name + '.lyr'), name, '--js', null, true)
     const { run } = await import(pathToFileURL(file(name + '.js')))

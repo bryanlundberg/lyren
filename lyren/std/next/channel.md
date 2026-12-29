@@ -78,4 +78,4 @@ has more than 120 lines open, from the next line on. That is why the effect is `
 go to another task. Its ends are owned values that close themselves, and the program says
 how many values fit. This version takes texts only, so a program has to write its values
 as texts and read them again. Values need the generator, which already writes the result
-of a `fork` for another worker.
+of a `spawn` for another worker.

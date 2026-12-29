@@ -556,15 +556,15 @@ unsupported `region`, also in some correct programs:
   chapter says when such an arena ends. The evaluator ends it with the match.
 - A task that nobody awaits may use an arena that ends in the body of its scope,
   as in this program. The scope may run it after the body. So may a task that is
-  forked in an `attempt` inside the scope, since a failure may drop it.
+  spawned in an `attempt` inside the scope, since a failure may drop it.
 
 ```lyren full
-let env.core.(mem.(alloc, arena, box), task.(fork, future, scope))
+let env.core.(mem.(alloc, arena, box), task.(future, scope, spawn))
 
 let main :=
   | () -> with scope
     let p := arena 1
-    let _ := fork (
+    let _ := spawn (
       future (
         with alloc p
           let b := box 1

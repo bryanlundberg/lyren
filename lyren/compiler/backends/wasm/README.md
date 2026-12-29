@@ -59,7 +59,7 @@ and the remaining fuel across waits. See the [host contract](../../../build/web/
 
 The [worker ABI](../../../build/web/workers.md#supply-a-host) replaces
 `env.wait` with `env.control` and exports private memory and three globals.
-The host copies these at a fork instruction. Both poll emitters share the
+The host copies these at operation 3. Both poll emitters share the
 dispatcher in [templates.lyr](templates.lyr).
 
 ## WASI Preview 1 command

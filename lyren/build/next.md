@@ -539,7 +539,7 @@ full-dialect unit with a `poll` export. The default output is
 In an S0 workspace put `--dialect full` before `--wasm-poll`.
 
 Add [`--workers`](web/workers.md) to let numbered scopes start parallel
-forks with shared mutexes. With `--js` this also writes `NAME.worker.js`.
+tasks with shared mutexes. With `--js` this also writes `NAME.worker.js`.
 The host acknowledges timer waits. The module has fixed memory and stacks,
 so the native sizing options do not apply. See the [two hosting
 examples](web/poll.md) for the JS Promise API and the raw Wasm contract.

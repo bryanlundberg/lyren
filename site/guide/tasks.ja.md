@@ -25,16 +25,16 @@ let work : string -> u32 -> u32 / log :=
 ## 二つの計算をスコープに渡す {#scope}
 
 ```lyren full
-let env.core.task.(fork, future, scope)
+let env.core.task.(future, scope, spawn)
 
 let main :=
   | () -> with scope
-    let left  := fork (future (work "left"  3))
-    let right := fork (future (work "right" 4))
+    let left  := spawn (future (work "left"  3))
+    let right := spawn (future (work "right" 4))
     left.await + right.await
 ```
 
-括弧の内側から順に読みます．`future` は後で実行する計算を保存します．この時点ではまだメッセージは出ません．`fork` はその計算を周囲のスコープに渡し，タスクを返します．先ほどの紙に，結果を受け取るための名前として `left` と `right` を書き加えます．
+括弧の内側から順に読みます．`future` は後で実行する計算を保存します．この時点ではまだメッセージは出ません．`spawn` はその計算を周囲のスコープに渡し，タスクを返します．同じワーカーで実行されることもあります．先ほどの紙に，結果を受け取るための名前として `left` と `right` を書き加えます．
 
 本体の最後の行を追いましょう．それぞれの `.await` が，対応するタスクの数値を取り出します．9 と 16 を足して，スコープの外へ 25 を渡します．結果を使わないタスクがあっても，スコープはその仕事が終わるまで待ちます．
 
@@ -55,12 +55,12 @@ let main :=
 `lyr check lyren/compiler/examples/next/reject/tasks.lyr` を実行します．[拒否される例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/tasks.lyr) では，スコープのブロックがどこで終わるかに注目してください．
 
 ```lyren
-let env.core.(num.(u32), task.(fork, future, scope))
+let env.core.(num.(u32), task.(future, scope, spawn))
 
 let main :=
   | () ->
     let job := with scope
-      fork (future (u32 1))
+      spawn (future (u32 1))
     job.await
 ```
 

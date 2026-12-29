@@ -52,7 +52,7 @@ See [MEM.PLACE.298 and 299](../.x/tests/ownership/places/iteration_parts.lyr).
 
 Where a task or the body of a scope may pause, the order of the tasks is known only at
 run time. So the tasks of all scopes of that function lie in the machine, and
-[tasks.lyr](tasks.lyr) writes the queue that runs them. A `fork` makes a frame that
+[tasks.lyr](tasks.lyr) writes the queue that runs them. A `spawn` makes a frame that
 starts the task. While a task runs, it has the provider that it selected and the handler
 around the scope. Unlike any other task, it may take an owner.
 
@@ -61,10 +61,10 @@ connection an arena of its own. The frame keeps its handle, and the provider clo
 the function goes on and leaves it, or once the task is given up.
 
 If a task fails, each frame that is left goes on with a failure that no `attempt`
-catches, in the order of the forks. So it drops what it holds as after any other
+catches, in spawn order. So it drops what it holds as after any other
 failure.
 
-[queues.lyr](queues.lyr) marks functions reachable from a fork or a local
+[queues.lyr](queues.lyr) marks functions reachable from a spawn or a local
 child of `join` or `race`. A scope in such a function can suspend its own
 queue. Its wait stops at the old tail so a task that just paused cannot take
 another turn ahead of an outer peer. The frame holds the scope and a suspended body,
@@ -113,12 +113,12 @@ the winning value or raising its failure. A winning `rc` or `arc` moves to
 the caller. The [race cases](../.x/tests/ownership/sharing/races.lyr) check
 the order and the lifetime of the returned handle.
 
-A child submitted with `fork` already has a place in its own scope.
+A child submitted with `spawn` already has a place in its own scope.
 [The unwind stack](joins.lyr) keeps its task number until the group takes
 its result. On failure or a lost race, `task_cancel` marks the task done
 before unwinding its frame. A later turn skips it and closing the scope
 only frees its block. A task which already reported has no frame to unwind.
-A race polls its first task in place, so an earlier fork cannot start a
+A race polls its first task in place, so an earlier spawn cannot start a
 loser. An ordinary await still runs the queue. Dropping a handle alone
 still lets the task run.
 
@@ -183,7 +183,7 @@ and the [worker case](../../tests/compiler/program/mixed_scopes.lyr).
 A local `join` or `race` can occupy a child slot. Its frame takes one
 round of the inner group per turn of the parent. See the order of the
 seven logs in [RUN.UNIT.220](../.x/tests/evaluation/units/child_turns.lyr).
-A forked task still takes its turns in its own scope.
+A spawned task still takes its turns in its own scope.
 
 In a child slot word 1 distinguishes an unstarted frame (0), a paused
 frame (1) and a result (2). Bit 4 of word 3 marks a group. Cancelling
@@ -359,7 +359,7 @@ the program:
 let env.core.(
   effect.(diverge),
   num.(u32),
-  task.(fork, future, scope),
+  task.(future, scope, spawn),
 )
 
 let count : u32 -> u32 -> u32 / diverge :=
@@ -369,8 +369,8 @@ let count : u32 -> u32 -> u32 / diverge :=
 
 let main :=
   | () -> with scope 3
-    let left  := fork (future (count 40000000 1))
-    let right := fork (future (count 40000000 2))
+    let left  := spawn (future (count 40000000 1))
+    let right := spawn (future (count 40000000 2))
     let own   := count 1000 3
     own + left.await + right.await
 ```
@@ -385,7 +385,7 @@ A task starts on its own worker at its first turn, so once the body awaits somet
 does so if
 
 - its scope states a number, and fewer than `n - 1` of its tasks run elsewhere,
-- the source writes the future at the fork, as in `fork (future (e))`,
+- the source writes the future at the spawn, as in `spawn (future (e))`,
 - its effects are at most `async`, `diverge`, `state`, `alloc` and `net`.
   A task sharing counts can log but cannot use `net`,
 - it changes a borrowed place only through a shared mutex,
@@ -399,7 +399,7 @@ Other workers can see a shared count change or a mutex update before
 the parent joins the task. A task with such a capture can
 fall back to local execution before it starts, but never runs a second time.
 
-The checker marks `fork` for a private task, both `fork` and `future` for
+The checker marks `spawn` for a private task, both `spawn` and `future` for
 connections, and only `future` for a task that logs. The last form needs
 a direct `arc` capture and cannot pause. A worker has no standard output.
 For tasks that cannot run again, its file starts with log chunks, each
@@ -446,15 +446,15 @@ their callers from one port:
 let env.core.(
   effect.(diverge),
   mem.(ref),
-  task.(async, fork, future, scope),
+  task.(async, future, scope, spawn),
 )
 let env.std.net.tcp
 
 let serve : ref tcp.listener -> () / async, net, diverge :=
   | at -> with scope 4
-    let first  := fork (future (answer_all at))
-    let second := fork (future (answer_all at))
-    let third  := fork (future (answer_all at))
+    let first  := spawn (future (answer_all at))
+    let second := spawn (future (answer_all at))
+    let third  := spawn (future (answer_all at))
     answer_all at
     first.await
     second.await
@@ -509,7 +509,7 @@ the events that the evaluator has.
 ## What is unsupported
 
 Local children can return owners that fit a product field, including
-nested tuples. Forked tasks still require results whose only owners are
+nested tuples. Spawned tasks still require results whose only owners are
 texts.
 
 When [a later argument fails](../.x/tests/ownership/sharing/attempts.lyr)

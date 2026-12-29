@@ -98,7 +98,7 @@ uses of a number share one record, as before.
 
 ## Tasks
 
-A task of `fork` and a child of `join` or `race` may point to the places that they hold
+A task of `spawn` and a child of `join` or `race` may point to the places that they hold
 themselves, also across a turn that they give away. MEM.SHARE.601-612 show it for
 [tasks](../.x/tests/ownership/sharing/workers.lyr),
 [scopes and calls inside them](../.x/tests/ownership/sharing/transfers.lyr),

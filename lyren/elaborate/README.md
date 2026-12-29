@@ -196,7 +196,7 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     patterns that take one apart.
 41. [futures.lyr](futures.lyr) checks `join` and `race` over a product of
     futures.
-42. [tasks.lyr](tasks.lyr) checks `with scope (e)`, `fork f` in it and `drop x`.
+42. [tasks.lyr](tasks.lyr) checks `with scope (e)`, `spawn f` in it and `drop x`.
     [crossing.lyr](crossing.lyr) tells what may cross to such a task.
     [duties.lyr](duties.lyr) behind them follows the values of `linear x`, and
     [destructors.lyr](destructors.lyr) finds the [destructors](declarations.md#destructors).

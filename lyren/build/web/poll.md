@@ -10,7 +10,7 @@ resumes it. Both hosts use the same Wasm bytes.
 | None | `app.wasm` | Your host |
 | `--types` | `app.wasm`, `app.d.ts` | Your host, with types for the Wasm boundary |
 
-Add [`--workers`](workers.md) for parallel forks and shared mutexes. This
+Add [`--workers`](workers.md) for parallel tasks and shared mutexes. This
 selects a different Wasm ABI. With `--js` it also writes `app.worker.js`.
 The examples and host contract below use the default single-threaded ABI.
 

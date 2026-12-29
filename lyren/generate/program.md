@@ -66,7 +66,7 @@ Its status says how it ended, as that of `lyr run --interpret` does:
 | 1 | `The output could not be written` | lost its output |
 | 1 | `A task ended on its worker without a result`, behind the line about its fuel | lost a [worker](turns.md#tasks-on-other-workers) |
 | 1 | `An argument is not text` | asked for an argument that is no UTF-8 |
-| 1 | `Broken rule: a guard crossed a fork` | broke a rule of the machine, which only a mistake of the generator does |
+| 1 | `Broken rule: a guard crossed a spawn` | broke a rule of the machine, which only a mistake of the generator does |
 | 3 | `Not completed: the text space is full` | reached a limit |
 
 Only a [test](runtime.md) looks for each broken rule. `machine_checks` is false here, so a

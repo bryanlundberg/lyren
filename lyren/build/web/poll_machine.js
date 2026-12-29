@@ -25,7 +25,7 @@ function park(words, index, request) {
 }
 
 // Each instance owns its stacks, poll tickets and fuel. Only the mutex
-// records are shared. A child starts with a fresh zero fork reply.
+// records are shared. A child starts with a fresh zero reply to operation 3.
 async function drive(module, words, host, snapshot) {
   let pending, result
   function control(op, a, b) {

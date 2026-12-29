@@ -122,7 +122,7 @@ then, and drops it where nothing calls the function.
 | taken_escapes | A clause that holds a box leaves the arena of the box. | rejected region at `a` |
 | taken_two | A clause takes two boxes. | `value 10` |
 | taken_field | Clauses read a field of a record with a box, which stays outside. | `value 27` |
-| taken_forked | A task takes a box. | `value 5` |
+| taken_spawned | A task takes a box. | `value 5` |
 | taken_copies | Clauses write a captured array and copy it, and one writes a captured number twice. | see its `.out` |
 | taken_lent | A clause lends a record to a `mut` input and then moves it. | `heap+1 heap-1`, then `value 9` |
 | taken_lent_arm | Only one arm moves the record that the clause lent. A clause that nobody calls has another one. | Each box once, then `value (16, 8)` |

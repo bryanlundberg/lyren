@@ -96,7 +96,7 @@ the whole have a track of their own. No tool needs them.
 | eff.8 | A program declares an operation and handles it: reader, state, writer, exceptions | `EFF.HANDLE`, `EFF.HOST.010` |
 | eff.9 | `let _ := with h;` handles the rest of a sequence | `EFF.HANDLE.021`, `EFF.HANDLE.055-059`, `RUN.PROG.311-312`, `EFF.FAIL.349-352` |
 | eff.10 | `defer` and a destructor have effects and run on each way out | `RUN.PROG.313-315`, `RUN.PROG.377-379`, `RUN.PROG.384`, `RUN.PROG.387`, `RUN.PROG.389-397`, `EFF.FAIL.368-382`, `EFF.FAIL.388-391`, `RUN.UNIT.331-342` |
-| eff.11 | `scope`, `fork`, `join`, `race` and `unsafe` | `EFF.TASK`, `EFF.BATCH.251-289`, `RUN.UNIT.054-084`, `RUN.PROG.041` |
+| eff.11 | `scope`, `spawn`, `join`, `race` and `unsafe` | `EFF.TASK`, `EFF.BATCH.251-289`, `RUN.UNIT.054-084`, `RUN.PROG.041` |
 | eff.12 | Handlers that wait, `lazy`, `retry` and `timeout` | `RUN.PROG.316-317` |
 | eff.13 | A rule says which effects may leave `main` | `EFF.HOST.011-012` |
 | eff.14 | The kernel knows rows | `EFF.KERNEL` |

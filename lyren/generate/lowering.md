@@ -446,16 +446,16 @@ its value. Status 1 means it failed and already dropped what it held.
   call runs to its end unless it [pauses](turns.md), and an await that ends a
   body is a tail call. A named tuple keeps the concrete shapes of its
   futures so each child can start or release its own captures.
-- **Tasks.** `fork f` in `with scope (e)` writes nothing: which tasks wait is known
+- **Tasks.** `spawn f` in `with scope (e)` writes nothing: which tasks wait is known
   where each step is written, so the generator keeps a record of each task and its
   value holds no word. As in the evaluator, the await of a task that waits calls all
-  tasks of its scope that wait, in the order of their forks, and the end of `e` calls
+  tasks of its scope that wait, in spawn order, and the end of `e` calls
   those that are left. Each result stays in variables of its own until an await reads
   it. A task that fails ends the function or the attempt around the scope, so the
   tasks after it never start. An arm of a match, an `attempt` or a handler inside
   `e` may not run, may fail apart from the scope or have another provider. So a
-  `fork` for the scope in one of them, and an await there of a task that still waits,
-  are unsupported `expression`. So is a task whose result owns storage. A `fork`
+  `spawn` for the scope in one of them, and an await there of a task that still waits,
+  are unsupported `expression`. So is a task whose result owns storage. A `spawn`
   outside of a scope is unsupported `handler`, and a task in the value of its scope
   is rejected for `region`.
 - **Joins.** `join (f, g)` and `race (f, g)` keep records of the children.

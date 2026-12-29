@@ -111,16 +111,16 @@ frame ends, in reverse order of acquisition, and a view never does.
   only the first one starts. It drops both in input order, as [chapter 29](../.x/spec/29-concurrency.md#closing-and-publication)
   orders the reports of independent children. A scope that nothing awaits
   drops its children as a product does, the last one first.
-- `fork f` in `with scope (e)` makes a task that waits, and `e` goes on.
+- `spawn f` in `with scope (e)` makes a task that waits, and `e` goes on.
   `with (scope n) (e)` evaluates `n` and then does the same with one worker, in tests too. The
   await of a task that waits runs all waiting tasks of its scope, in the order
-  of their forks, and then gives the result of that one. When `e` has given its
+  of their spawns, and then gives the result of that one. When `e` has given its
   value and its locals are gone, the scope runs the tasks that are left. The
   owner of a task owns its result, so dropping it before the task ran does not
   stop the task, whose result then drops at once. The provider that serves the
   scope serves its tasks. A failure of `e` or of a task ends the scope: the tasks
   that still wait never start, and the scope drops what they captured in the
-  order of the forks. No attempt inside a scope that the failure of its task ends
+  order of the spawns. No attempt inside a scope that the failure of its task ends
   catches that failure. An inner scope that it ends as well drops what waits
   there first. See [turns](#turns-of-tasks) for a task that pauses.
 - A clause value or a future captures the places it may use where it is
@@ -245,7 +245,7 @@ that wait already and goes on where it was, so two tasks can alternate, as
   that paused ends the run of the queue.
 - When the body itself calls `give_turn`, each task that waits then has one turn. The end
   of the body runs them until none is left.
-- A failure drops what the waiting tasks hold in the order of their forks. One that
+- A failure drops what the waiting tasks hold in spawn order. One that
   paused drops its bindings as a failure at its pause would, the innermost first.
 - Without a scope `give_turn` does nothing.
 
@@ -326,7 +326,7 @@ each have one turn, as after `give_turn`. A nested group has one round as
 its turn. A top-level `join` of tasks alone awaits them one after another.
 
 In a [mixed join](../.x/tests/evaluation/units/turns.lyr) the first
-pending task gives its queue one round in fork order. Other slots in the
+pending task gives its queue one round in spawn order. Other slots in the
 same round take results already available. Where the tasks belong to
 nested groups or different queues, each slot polls its own task in place.
 This keeps a sibling from starting work that a nested race might cancel.
@@ -338,7 +338,7 @@ task gets one poll in its slot. The first report ends the race. Neither
 mixed operation drives the queue again between rounds.
 
 When a local future wins a race or fails a join, a sibling submitted by
-`fork` may still be waiting in its own scope. The evaluator takes what the
+`spawn` may still be waiting in its own scope. The evaluator takes what the
 task holds before publishing the result. It releases the captures of an
 unstarted task, unwinds a paused task or drops a completed result. The queue
 skips the empty task on its next turn. This also ends the task's loans.

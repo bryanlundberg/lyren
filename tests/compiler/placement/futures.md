@@ -20,13 +20,13 @@ and the evaluator say of them.
 | future_join | `join` of two futures. | `value 7` |
 | future_open | A numeral whose type only the await tells. | unsupported expression at `(future 255).await` |
 | future_options | The same in the options of an array, whose elements are a `fin`. | unsupported expression at `(future [some 1, some 2]).await` |
-| task_order | Tasks that an await runs, and one that the end of the scope does. | `log start`, `log forked`, `log a`, `log b`, `log body`, `log c`, then `value 34` |
+| task_order | Tasks that an await runs, and one that the end of the scope does. | `log start`, `log spawned`, `log a`, `log b`, `log body`, `log c`, then `value 34` |
 | task_held | Tasks that hold a number and a text, one with a scope of its own, and an inner scope that awaits a task of the outer one. | `value (71, ("k", 5))` |
 | task_failed | A task that fails, so the next one never starts. | `log body`, `log a`, `log b`, then `value err 7` |
 | task_arm | An await in an arm. | unsupported expression at `a.await` |
 | task_owned | A task that gives a list. | unsupported expression at `future` |
 | task_outlives | A task as the value of its scope. | rejected region at `with` |
-| task_alone | A fork without a scope. | unsupported handler at `fork` |
+| task_alone | A spawn without a scope. | unsupported handler at `spawn` |
 | turn_arms | Tasks that pause in the arms of a match. | `log a`, `log c`, `log b`, `log a`, `log b`, `log x`, then `value (12, 7, 10)` |
 | turn_words | Frames and results of several words, and pauses between two functions that call each other. | `value ((20000000000, "t", 5000000000), 8, 4, 98)` |
 | turn_scopes | A scope in the body of another one, both of which pause. | `log in`, `log b1`, `log b2`, `log six`, `log end`, then `value 10` |

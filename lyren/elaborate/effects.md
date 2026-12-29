@@ -196,7 +196,7 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   So `| (h : handle) : u32 -> stop h` is an ownership error at the call, and
   `first g (same h)` is accepted for `first : ref {r} handle -> ref handle ->
   u32 / fail (ref {r} handle)`. A returned function or future keeps the loans
-  that its declared failure payload can carry, a direct `fork (future e)` inside
+  that its declared failure payload can carry, a direct `spawn (future e)` inside
   an `attempt` checks `e` against the scope's outer handler, and a checked bare
   `fail` declaration checks what its body raised. Other retained loans without a
   payload type stay `unsupported region`.

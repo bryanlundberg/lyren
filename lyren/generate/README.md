@@ -438,8 +438,8 @@ operand gives the type of both inputs, as in the [checker](../elaborate/operator
 runs its `e`, as in `let later := future (log "body"; k + 1); later.await`. See
 [futures](lowering.md).
 
-`with scope (e)` runs `e`, and `fork f` in `e` gives the scope the future `f` to
-run, as in `with scope (let a := fork (future (f 1)); a.await)`. The awaits of tasks
+`with scope (e)` runs `e`, and `spawn f` in `e` gives the scope the future `f` to
+run, as in `with scope (let a := spawn (future (f 1)); a.await)`. The awaits of tasks
 and the end of their scope run them, one after the other. `join (f, g)` and
 `race (f, g)` make one future of several futures and tasks. See
 [tasks and joins](lowering.md) for which ones are unsupported. In

@@ -100,7 +100,7 @@ negation `¬a`, the decision `decide_bool (a = b)` or, right behind `match`,
 [`decide (a = b)`](propositions.md#decisions), `()`, a parenthesized
 expression, a product `(a, b)` or `(a,)`, a sequence `(a; b)`, a clause value
 such as `(| (h : ref handle) -> true)`, a future `future e`, `join (f, g)` or
-`race (f, g)`, a task `fork f`, the postfix await `f.await`, the propagation
+`race (f, g)`, a task `spawn f`, the postfix await `f.await`, the propagation
 `e?` of a result, a field projection `p.name`, a match, a handler scope
 `with h (e)` or a [layout query](layouts.md#layout-queries). An arm's pattern is a name
 for what it matches, `_`, `none`, `true`, `false`, `some p` with a pattern `p` for the

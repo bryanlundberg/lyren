@@ -354,16 +354,16 @@ A raw pointer carries an address-space requirement. Typed offsets scale by eleme
 | `arc a` | Atomic sharing requires send and sync for a. It does not add synchronization to arbitrary mutation. |
 | `ref a`, `mut a` | Sending shared access requires sync a. Sending exclusive access requires send a. Both also require a sufficient lifetime. A `slice a` is shared access to its elements, and a `mut (slice a)` exclusive access. |
 
-Combine these constraints through products and captures. `arc (mutex u64)` can cross threads. A task of `fork` may run on another [worker](29-concurrency.md#workers), so it must not capture an rc. Release synchronous guards before suspension. Channels transfer ownership and must expose closure. A bounded channel can exert backpressure. Atomic orders are operation-specific: release is invalid for a pure load. Volatile access supplies no inter-thread ordering.
+Combine these constraints through products and captures. `arc (mutex u64)` can cross threads. A task of `spawn` may run on another [worker](29-concurrency.md#workers), so it must not capture an rc. Release synchronous guards before suspension. Channels transfer ownership and must expose closure. A bounded channel can exert backpressure. Atomic orders are operation-specific: release is invalid for a pure load. Volatile access supplies no inter-thread ordering.
 
-`future` retains a computation. `fork` submits work. Postfix `.await` can suspend and carries the async effect. Creating two futures and awaiting them sequentially does not promise overlap. Scoped tasks cannot escape their parent. An unstarted future still owns its captures. Check cancellation paths, sendability and pinning at actual suspension points.
+`future` retains a computation. `spawn` submits work. Postfix `.await` can suspend and carries the async effect. Creating two futures and awaiting them sequentially does not promise overlap. Scoped tasks cannot escape their parent. An unstarted future still owns its captures. Check cancellation paths, sendability and pinning at actual suspension points.
 
 See [scope arbitration](29-concurrency.md#scope-arbitration) for result ownership.
 
-Values cross at `fork`. What the body of the future moves or copies becomes the
+Values cross at `spawn`. What the body of the future moves or copies becomes the
 task's own and needs send. What it borrows is shared access or exclusive access
 of the table above. The result crosses back and needs send. A future that nobody
-forks stays with its maker, so `join` and `race` of such futures ask for neither.
+spawns stays with its maker, so `join` and `race` of such futures ask for neither.
 A function and a future retain what their bodies name, and their types show only
 the effects. One without `state` in its row crosses, since nobody looks into a
 cell without that effect. One with it crosses only where the places behind the

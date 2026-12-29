@@ -41,7 +41,7 @@ lie in the arena or not in cases region_two, region_older, region_nested and
 region_result, and so may the one that the function of region_arms gives. In case region_passed a call returns the arena that it was given, and
 in cases region_hidden and region_initial no type shows that a call makes one.
 In case region_task nobody awaits a task that uses an arena of its scope's
-body, and in case region_forked a failure may leave a task to the scope before
+body, and in case region_spawned a failure may leave a task to the scope before
 a box moves that the task uses. In cases region_joined, region_raced and
 region_failed an inner scope drops a task of the scope around it, and a handle
 moves that the task uses.

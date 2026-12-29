@@ -25,6 +25,21 @@ order. On an escaping failure cancel unfinished siblings and retain all
 committed failures. A child wrapped in attempt returns its failure as data.
 No cancellation can silently consume a pending linear success value.
 
+## Spawning a task
+
+`spawn f` consumes the future `f`, submits its work to the enclosing scope
+and returns a handle to the task. The scope waits for its children even
+when the caller discards a handle. A handle cannot leave its scope.
+Spawning permits the child to run before the caller awaits it. It promises
+neither an immediate first poll nor a new thread. See [transfer of captures
+and results](21-resources.md#sharing-and-asynchronous-work) and
+[scope arbitration](#scope-arbitration).
+
+This pre-alpha rename replaces `fork` in [env.core.task](17-library.md).
+Change the import and calls to `spawn`. To keep existing call sites, write
+`let env.core.task.(fork := spawn, future, scope)`. The old spelling has
+no built-in meaning. Both names follow ordinary binding rules.
+
 ## Workers
 
 A worker is one thread of execution with a loop, a heap, ready tasks and host
@@ -36,22 +51,22 @@ what may cross.
 | Work | Where it runs | What has to cross |
 | --- | --- | --- |
 | A future under `join` or `race` | On the worker that awaits it | Nothing |
-| A task of `fork` | On a worker that its scope chooses once, before the first poll | Its captures and its result |
+| A task of `spawn` | On a worker that its scope chooses once, before the first poll | Its captures and its result |
 
 * A task stays on its worker from the first poll until it is quiescent. No
-  executor takes over a task that has begun. So the check at `fork` is enough,
+  executor takes over a task that has begun. So the check at `spawn` is enough,
   and what a task makes for itself need not be send, even across an await:
 
 ```lyren
 let env.core.(
   mem.(cell),
   num.(u32),
-  task.(fork, future, scope),
+  task.(future, scope, spawn),
 )
 
 let main :=
   | () -> with scope
-    let job := fork (
+    let job := spawn (
       future (
         let total := cell (u32 1);
         let later := future (u32 3);
@@ -69,12 +84,12 @@ let main :=
   `n` is a `u32` and is known before the block starts:
 
 ```lyren
-let env.core.(num.(u32), task.(async, fork, future, scope))
+let env.core.(num.(u32), task.(async, future, scope, spawn))
 
 let total : u32 -> u32 / async :=
   | workers -> with scope workers
-    let left  := fork (future (u32 20))
-    let right := fork (future (u32 22))
+    let left  := spawn (future (u32 20))
+    let right := spawn (future (u32 22))
     let sum   := left.await
     sum + right.await
 
@@ -85,10 +100,10 @@ let main :=
 * The number belongs to its scope alone. A scope inside `e`, one in a function that
   `e` calls and one in a task state their own. The body `e` and the children of its
   `join` and `race` stay on the worker of the parent.
-* `fork` allows parallel work and never promises it, so a program has the same
+* `spawn` allows parallel work and never promises it, so a program has the same
   permitted outcomes with one worker, whatever `n` is. A target without threads
-  has only one. The values that cross at a `fork` are checked in every scope, so
-  a number added to a scope makes no `fork` in it wrong.
+  has only one. Every scope checks the values that cross at `spawn`, so adding
+  a worker count leaves those checks unchanged.
 * A task that does not suspend holds up every other task of its worker. No rule
   interrupts it.
 * The worker of the parent decides for a scope. Another worker sends it the

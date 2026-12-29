@@ -36,7 +36,7 @@ outlives that call. Its release in `main` destroys the `rc` block. The trace
 reads `drops close,main destroys token,rc`.
 
 The evaluator schedules one worker. An upgrade cannot suspend between the
-zero test and the increment. The [fork and cancellation
+zero test and the increment. The [spawn and cancellation
 cases](../.x/tests/ownership/sharing/counts.lyr) exercise ownership at task
 boundaries. They do not test simultaneous access on different processors.
 
@@ -66,7 +66,7 @@ and upgrades, and charges a consuming capture to the future or closure.
 Borrowing the handle or keeping a weak handle adds no release effect.
 
 The [cleanup cases](../.x/tests/ownership/sharing/cleanup.lyr) cover the
-last clone, provider refusal, unwinding, owned fields, a fork, cancellation
+last clone, provider refusal, unwinding, owned fields, a spawn, cancellation
 and missing effects. See [native workers](../generate/counts.md#workers)
 for which of these tasks can leave the caller.
 
@@ -91,8 +91,8 @@ checks an update through a mutex whose two numbers must sum to eight.
 
 ## Transfer
 
-`fork` may move the work to another worker. A local future may retain an `rc`.
-Forking that same future is an ownership error, including when the future has
+`spawn` may move the work to another worker. A local future may retain an `rc`.
+Spawning that same future is an ownership error, including when the future has
 a name. A task's result has to cross back too. The [walk](crossing.lyr) looks
 through records, products, payloads, loans and captures. It asks separately
 whether a worker can take a value (send) or share it (sync).
@@ -135,7 +135,7 @@ with one pointer could write at once, as in MEM.SHARE.257. So it stays with its 
 also inside of an option or an `arc`. `with unsafe` permits the access and does not
 change that. A task can take a pointer to a place of its own, as in MEM.SHARE.258, and
 a future that stays on that worker may hold one. When a second future captures the
-first, it takes the same pointer with it. Forking the second is rejected (MEM.SHARE.260),
+first, it takes the same pointer with it. Spawning the second is rejected (MEM.SHARE.260),
 while awaiting both locally is allowed (MEM.SHARE.261).
 
 `join` and `race` make one future of several, and the arms of a match give one of

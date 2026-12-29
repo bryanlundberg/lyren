@@ -34,7 +34,7 @@ These numbers follow the discussion order in draft 0.15. They are independent of
 | D22 | [30](02-language.md) | Scope the exit operation to the computation it can leave. |
 | D23 | [90](21-resources.md) | Model production as suspension with retained state and explicit cleanup. |
 | D24 | [43](21-resources.md) | Check the captured environment against the number of allowed resumptions. |
-| D25 | [89](21-resources.md) | Distinguish retaining a future from scheduling it with fork. |
+| D25 | [89](21-resources.md) | Distinguish retaining a future from scheduling it with spawn. |
 | D26 | [89](21-resources.md) | Await with postfix syntax and express overlap explicitly. |
 | D27 | [88](21-resources.md) | Keep scoped children within the parent's lifetime. |
 | D28 | [91](21-resources.md) | Count the first attempt and propagate parent cancellation. |

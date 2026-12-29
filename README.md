@@ -81,22 +81,22 @@ Weaken the guard by one and the compiler points to the second read.
 
 ## Clauses
 
-Two tasks square their arguments. Both are started before either result is
-awaited. The enclosing scope owns their lifetimes.
+Two tasks square their arguments. Each [`spawn`](lyren/.x/spec/29-concurrency.md#spawning-a-task)
+gives a future to the enclosing scope before either result is awaited.
 
 ```lyren full
 let env.core.(
   effect.(log),
   num.(u32),
-  task.(fork, future, scope),
+  task.(future, scope, spawn),
   text.(string),
 )
 let env.std.io.(println)
 
 let main :=
   | () -> with scope
-    let left  := fork (future (work "left"  3))
-    let right := fork (future (work "right" 4))
+    let left  := spawn (future (work "left"  3))
+    let right := spawn (future (work "right" 4))
     left.await + right.await
 
 let work : string -> u32 -> u32 / log :=

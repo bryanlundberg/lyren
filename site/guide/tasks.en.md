@@ -25,16 +25,16 @@ Write two lines on paper, one for each call. For `work "left" 3` the text is `le
 ## Give both futures to a scope {#scope}
 
 ```lyren full
-let env.core.task.(fork, future, scope)
+let env.core.task.(future, scope, spawn)
 
 let main :=
   | () -> with scope
-    let left  := fork (future (work "left"  3))
-    let right := fork (future (work "right" 4))
+    let left  := spawn (future (work "left"  3))
+    let right := spawn (future (work "right" 4))
     left.await + right.await
 ```
 
-Read from the inside out. `future` saves a computation for later. Creating it does not print the message. `fork` hands the future to the surrounding scope and returns a task. Mark the two names as handles to results still to be collected.
+Read from the inside out. `future` saves a computation for later. Creating it does not print the message. `spawn` hands the future to the surrounding scope and returns a task. The task may run on the same worker. Mark the two names as handles to results still to be collected.
 
 Follow the last line of the body. Each `.await` retrieves the number from its own task. Add 9 and 16 and carry 25 out of the scope. The scope waits for its tasks to finish even if you leave a result unused.
 
@@ -42,7 +42,7 @@ Follow the last line of the body. Each `.await` retrieves the number from its ow
 
 With a driver from this revision, run `lyr run --interpret lyren/compiler/examples/next/tasks.lyr` at the repository root. Compare the three lines with the [transcript](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/transcript.txt). It shows `left works`, `right works` and `value 25`, then status 0.
 
-In a copy, try `right.await + left.await`. The [reference evaluator](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/interpret/ownership.md) lets the body continue after each fork. Awaiting an unfinished task runs the pending tasks of this scope in fork order. Neither worker pauses here. The left message still comes first, even when you ask for the right result first. This trace measures no parallel speedup.
+In a copy, try `right.await + left.await`. The [reference evaluator](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/interpret/ownership.md) lets the body continue after each spawn. Awaiting an unfinished task runs the pending tasks of this scope in spawn order. Neither worker pauses here. The left message still comes first, even when you ask for the right result first. This trace measures no parallel speedup.
 
 ## Exercise — distinguish the two results {#order}
 
@@ -55,12 +55,12 @@ The answer is 5. The second wait retrieves 9 even though you have already collec
 Run `lyr check lyren/compiler/examples/next/reject/tasks.lyr`. The [rejected program](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/reject/tasks.lyr) depends on where the block of its scope ends.
 
 ```lyren
-let env.core.(num.(u32), task.(fork, future, scope))
+let env.core.(num.(u32), task.(future, scope, spawn))
 
 let main :=
   | () ->
     let job := with scope
-      fork (future (u32 1))
+      spawn (future (u32 1))
     job.await
 ```
 

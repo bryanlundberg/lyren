@@ -11,7 +11,7 @@ export type PollImports = {
 export type PollExports = {
   /** Start with 0. Resume with the last positive ticket. 0 succeeds, -1 fails. */
   poll(ticket: number): number
-  /** Copy these four fields together at fork, before returning the job ID. */
+  /** Copy these four fields together at operation 3, before returning the job ID. */
   memory: WebAssembly.Memory
   pc: WebAssembly.Global<'i32'>
   sp: WebAssembly.Global<'i32'>

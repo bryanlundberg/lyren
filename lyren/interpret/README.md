@@ -107,7 +107,7 @@ these files in this order.
 29. [futures.lyr](futures.lyr) makes clause values and futures with their
     captures and awaits futures. [joins.lyr](joins.lyr) runs the children
     of `join` and `race`.
-30. [tasks.lyr](tasks.lyr) runs `with scope (e)` and the tasks that `fork`
+30. [tasks.lyr](tasks.lyr) runs `with scope (e)` and the tasks that `spawn`
     gives it. [pauses.lyr](pauses.lyr) leaves a task that gives its
     [turn](ownership.md#turns-of-tasks) and goes on with it later, and
     [loops.lyr](loops.lyr) one that waits for a time.
