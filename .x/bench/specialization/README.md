@@ -26,7 +26,9 @@ and leaves the first source byte for the fragment reader.
 
 The verifier counts fixed fragments of the input and output
 printers. Update those checks when deliberately changing printer syntax.
-It also runs the emitted function on all byte values, 2^31 and 2^32 − 1.
+The contract requests one result at a time from the emitted function,
+first for every byte, then for 2^31 and 2^32 − 1. It stops at the first
+mismatch and accepts only after all 258 replies.
 The [full Lyren contract](core/contract.lyr) predicts the counts and values
 independently of the generator. From the root after boot, run its
 [eight-leaf check](core/check.lyr) with
