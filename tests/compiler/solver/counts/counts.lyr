@@ -1,0 +1,48 @@
+// Suite 33 builds the independent client and the kernel adapter from
+// space-separated names. A name can end at the end of the list.
+let env.core.(
+  arith.(div),
+  array.(slice),
+  bool.(false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+let {pub} name_end : bytes -> u32 -> u32 / diverge :=
+  | names at when at < slice.len names -> (
+    match names[at] with
+      | 32 -> at
+      | _  -> name_end names (at + 1)
+  )
+  | names _ -> slice.len names
+
+// Phase B has one frame for each LF in the two scenario files.
+let {pub} line_count : bytes -> u32 -> u32 -> u32 / diverge :=
+  | text i count when i < slice.len text -> (
+    match text[i] with
+      | 10 -> line_count text (i + 1) (count + 1)
+      | _  -> line_count text (i + 1) count
+  )
+  | _ _ count -> count
+
+// Phase W supplies a byte count, not the whole capacity of the buffer.
+// Each little-endian length counts words after the four-byte header.
+// Check the remaining space before converting the length to bytes.
+let {pub} frame_count : bytes -> u32 -> option u32 / diverge :=
+  | input end when end ≤ slice.len input -> count_from input 0 end 0
+  | _ _ -> none
+
+let count_from : bytes -> u32 -> u32 -> u32 -> option u32 / diverge :=
+  | _ at end count when at = end -> some count
+  | input at end count when at < end ∧ 4 ≤ end - at ∧ at + 3 < slice.len input -> (
+    let low   := u32 input[at] + 256 * u32 input[at + 1];
+    let high  := u32 input[at + 2] + 256 * u32 input[at + 3];
+    let words := low + 65536 * high;
+    let start := at + 4;
+    match words ≤ div (end - start) 4 with
+      | true  -> count_from input (start + 4 * words) end (count + 1)
+      | false -> none
+  )
+  | _ _ _ _ -> none

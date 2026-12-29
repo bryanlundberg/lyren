@@ -13,6 +13,7 @@ let env.deps.compiler.backends.native.process.(argc, process_exit, select_output
 let env.deps.driver.native.host
 let env.deps.driver.native.host.(append_bytes, host_error, arg, argv, no_args)
 let env.deps.driver.native.host.(exited, failed, process_result, signaled)
+let env.package.compiler.solver.counts.(frame_count, line_count, name_end)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -173,12 +174,6 @@ let files_at : bytes -> bytes -> u32 -> argv :=
       arg (path, files_at dir names (end + 1))
     )
     | _                      -> no_args
-
-let name_end : bytes -> u32 -> u32 :=
-  | names at -> match at with
-    | _ when at = size names      -> at
-    | _ when get (names, at) = 32 -> at
-    | _                           -> name_end names (at + 1)
 
 let name_part : bytes -> bytes -> u32 -> u32 -> bytes :=
   | name names at i -> match i with
@@ -437,12 +432,6 @@ let save : bytes -> bytes -> u32 :=
       | _ -> fail (append_bytes "short write " path)
   )
 
-let line_count : bytes -> u32 -> u32 -> u32 :=
-  | text i count -> match i with
-    | _ when i = size text      -> count
-    | _ when get (text, i) = 10 -> line_count text (i + 1) (count + 1)
-    | _                         -> line_count text (i + 1) count
-
 // The client forges four frames that no solver sees.
 let check_forged : bytes -> u32 :=
   | dir -> (
@@ -460,18 +449,16 @@ let check_sessions : bytes -> u32 :=
     let frames := append_bytes dir "frames";
     let _      := run dir client (phase_input dir "W" 0) frames;
     let words  := alloc 131072;
-    let count  := frame_count words 0 (load frames words) 0;
-    check_adapter dir "sessions" count
+    // A header for 65536 words without a body is not an empty frame.
+    let (complete, _) := frame_count "\x00\x00\x01\x00" 4;
+    let _ := match complete with
+      | true  -> fail "counted a frame without its payload"
+      | false -> 0;
+    let (valid, count) := frame_count words (load frames words);
+    match valid with
+      | true  -> check_adapter dir "sessions" count
+      | false -> fail "incomplete session frame"
   )
-
-// A frame is a number of words and the words themselves.
-let frame_count : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | words at end count -> match at with
-    | _ when at = end -> count
-    | _ -> (
-      let length := get (words, at) + get (words, at + 1) * 256;
-      frame_count words (at + 4 + length * 4) end (count + 1)
-    )
 
 let stage_name : u32 -> bytes :=
   | 0  -> "building the solver process"

@@ -53,6 +53,12 @@ buffer, so their size does not depend on its arena. These limits remain:
 A larger file fails the suite with a line that names the file and the
 limit, such as `DIR/outputs holds more than 196608 bytes`.
 
+The [full Lyren counters](counts/counts.lyr) count LF bytes for phase B
+and complete frames for phase W. The four-byte little-endian length is
+the number of words following the header. The replay also passes the
+header `00 00 01 00` alone. Its 65,536 words are missing, so counting
+only the low two bytes and accepting an empty frame fails the replay.
+
 On failure inspect `DIR/parts-output`, `DIR/sweeps-output`, `DIR/models-output`,
 `DIR/inequalities-output`, `DIR/phase`, `DIR/frames`, `DIR/outputs`, `DIR/second`,
 `DIR/wire-cases`, `DIR/report`, `DIR/mutants`,
