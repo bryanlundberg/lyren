@@ -8,6 +8,9 @@ let env.deps.driver.native.host.(transfer)
 let env.std.cmp.(same)
 let env.std.text.copy.(concat)
 let env.x.nightly.core.records.(bundle_matches, read_trace)
+let env.x.nightly.core.records.(read_release, release_reply, ordinary, missing_release)
+let env.x.nightly.core.records.(successful_404, short_status, conflict, forbidden)
+let env.x.nightly.core.records.(trailing_lf, draft_release, stable_release)
 let env.x.nightly.fixture.(load, record, stop)
 
 let {pub} mock_github : () -> u32 :=
@@ -54,6 +57,10 @@ let run : bytes -> bytes -> u32 :=
 let other : () -> bytes :=
   | () -> "0123456789abcdef0123456789abcdef01234567"
 
+let {pub} release_case : bytes -> (bool, release_reply) :=
+  | test -> read_release test "existing" "missing" "success404" "truncated"
+    "lookup409" "lookup403" "trailing" "draft" "stable"
+
 let refs : bytes -> bytes -> bytes -> bool -> u32 :=
   | sha test listing first -> (
     let _ := verify "refs" [
@@ -62,20 +69,13 @@ let refs : bytes -> bytes -> bytes -> bool -> u32 :=
     ];
     let prefix := "refs/tags/nightly-2026-12-27.1 ";
     let own    := concat [prefix, sha, "\n"];
+    let (listed, _) := release_case test;
     match first with
-      | _ when same test "refs403"    -> reply 1 "forbidden"
-      | _ when same test "malformed"  -> reply 0 "invalid"
-      | _ when same test "existing"   -> reply 0 own
-      | _ when same test "missing"    -> reply 0 own
-      | _ when same test "lookup403"  -> reply 0 own
-      | _ when same test "lookup409"  -> reply 0 own
-      | _ when same test "truncated"  -> reply 0 own
-      | _ when same test "success404" -> reply 0 own
-      | _ when same test "draft"      -> reply 0 own
-      | _ when same test "stable"     -> reply 0 own
-      | _ when same test "trailing"   -> reply 0 own
-      | _ when same test "stale"      -> reply 0 ""
-      | _ when first -> reply 0 ""
+      | _ when same test "refs403"   -> reply 1 "forbidden"
+      | _ when same test "malformed" -> reply 0 "invalid"
+      | _ when listed                -> reply 0 own
+      | _ when same test "stale"     -> reply 0 ""
+      | _ when first                 -> reply 0 ""
       | _ when same test "same commit" -> reply 0 own
       | _                              -> reply 0 (concat [prefix, other (), "\n"])
   )
@@ -106,17 +106,18 @@ let inspect : bytes -> u32 :=
     ];
     let success := "HTTP/2.0 200 OK\x0d\nContent-Type: application/json\x0d\n\x0d\n";
     let tag     := "nightly-2026-12-27.1";
-    match true with
-      | _ when same test "missing"    -> reply 1 "HTTP/2.0 404 Not Found\x0d\n\x0d\n{}"
-      | _ when same test "success404" -> reply 0 "HTTP/2 404 Not Found"
-      | _ when same test "truncated"  -> reply 1 "HTTP/2 40"
-      | _ when same test "lookup409"  -> reply 1 "HTTP/1.1 409 Conflict\n"
-      | _ when same test "lookup403"  -> reply 1 "HTTP/2.0 403 Forbidden\x0d\n\x0d\n{}"
-      | _ when same test "trailing"   ->
+    let (_, kind) := release_case test;
+    match kind with
+      | missing_release -> reply 1 "HTTP/2.0 404 Not Found\x0d\n\x0d\n{}"
+      | successful_404  -> reply 0 "HTTP/2 404 Not Found"
+      | short_status    -> reply 1 "HTTP/2 40"
+      | conflict        -> reply 1 "HTTP/1.1 409 Conflict\n"
+      | forbidden       -> reply 1 "HTTP/2.0 403 Forbidden\x0d\n\x0d\n{}"
+      | trailing_lf    ->
         reply 0 (concat [success, "false true ", tag, "\n"])
-      | _ when same test "draft"  -> reply 0 (concat [success, "true true ",   tag])
-      | _ when same test "stable" -> reply 0 (concat [success, "false false ", tag])
-      | _                         -> reply 0 (concat [success, "false true ",  tag])
+      | draft_release  -> reply 0 (concat [success, "true true ",   tag])
+      | stable_release -> reply 0 (concat [success, "false false ", tag])
+      | ordinary -> reply 0 (concat [success, "false true ",  tag])
   )
 
 let upload : bytes -> bytes -> bytes -> u32 :=
