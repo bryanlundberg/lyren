@@ -296,6 +296,7 @@ let run_width : bytes -> u32 -> u32 :=
 // stands between them, as in """abc""", the fix writes one quote in place of each, so
 // the text becomes an ordinary string. The walk keeps the last run without a partner in
 // words 20 and 24 of the state, so a request on either run gets the fix.
+// Word 28 keeps the start of the token, before any raw prefix.
 let run_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b uri state cursor node -> (
     let end   := node_end b node;
@@ -309,6 +310,7 @@ let run_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
       )
       | false -> (
         let _ := store_word state 20 quote;
+        let _ := store_word state 28 (node_start b node);
         store_word state 24 end
       )
   )
@@ -337,14 +339,34 @@ let pair_fix : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u
     | _ when load_word state 4 < open       -> 0
     | _ when fix_limit = load_word state 12 -> 0
     | _ -> (
+      let double := match load_word state 28 = open with
+        | true  -> odd_backslashes b close quote
+        | false -> false;
       let _ := fix_opening state;
       let _ := say_text "Write one quote on each side" 0;
-      let _ := edits_opening uri state;
-      let _ := say_edit b cursor open close "\\\"";
-      let _ := write 44;
-      let _ := say_edit b cursor quote end "\\\"";
+      let _ := match double with
+        | true  -> say_text " and double the last backslash" 0
+        | false -> 0;
+      let _    := edits_opening uri state;
+      let _    := say_edit b cursor open close "\\\"";
+      let _    := write 44;
+      let last := match double with
+        | true  -> "\\\\\\\""
+        | false -> "\\\"";
+      let _ := say_edit b cursor quote end last;
       say_text "]}}}" 0
     )
+
+// An unpaired backslash would escape the new closing quote. Count
+// backwards by pairs, stopping at the end of the opening run.
+let odd_backslashes : bytes -> u32 -> u32 -> bool :=
+  | b start i -> match i with
+    | _ when i = start -> false
+    | _ when source_byte b (i - 1) = 92 -> match i - start with
+      | 1 -> true
+      | _ when source_byte b (i - 2) = 92 -> odd_backslashes b start (i - 2)
+      | _                                 -> true
+    | _                                 -> false
 
 // A missing close and a stray one may have different places. A request
 // at either error gets the same edit, on the stray sign alone.
@@ -582,9 +604,9 @@ let twin_text : u32 -> bytes :=
     )
 
 // The state of a fix walk: the start and end of the range, the length of
-// the URI, the fixes written, the nodes visited and the quotes of the last
-// run without a partner, see run_fix.
-let fix_state := 28
+// the URI, the fixes written, the nodes visited and the quote range and
+// token start of the last run without a partner, see run_fix.
+let fix_state := 32
 
 // Quick fixes for request A: the range's ends, then its URI as JSON of at
 // most 4,096 bytes, then the image. A longer URI gets no fix.

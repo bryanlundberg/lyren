@@ -496,7 +496,7 @@ backslash`, which keeps it in the text, and so does `\x` without two hex digits.
 Four hex digits after `\u`, as other languages write a scalar in `"caf\u00e9"`,
 get `Put the hex digits in braces`, which writes `\u{00e9}`. `\u` before a brace or the
 digits of a surrogate and `\x` before two hex digits get no fix: the author may have
-meant an escape. A char holds one scalar, so `'\q'` gets `Remove the backslash`. An ordinary string whose first string in a hole runs on to the end of its line, as in `"value=${n"`, gets `Insert }` in front of that quote. Two runs of as many quotes alone on a line that pair up as the lexer pairs them, with no quote and no line break between them, as in `"""abc"""`, get `Write one quote on each side` at either run, two edits that make the text between them an ordinary string.
+meant an escape. A char holds one scalar, so `'\q'` gets `Remove the backslash`. An ordinary string whose first string in a hole runs on to the end of its line, as in `"value=${n"`, gets `Insert }` in front of that quote. Two runs of as many quotes alone on a line that pair up as the lexer pairs them, with no quote and no line break between them, as in `"""abc"""`, get `Write one quote on each side` at either run, two edits that replace each run with one quote. If an unpaired final backslash would escape the closing quote, the second edit doubles that backslash as well. Raw strings keep every backslash.
 
 An invalid token that is a character the eye may not see also gets a
 fix over its UTF-16 range. A space replaces one that spaces text: the
