@@ -253,25 +253,47 @@ let meets_maybe  := 2
 let meets : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node value -> (
     let (head, argument) := pattern_parts b node;
-    let declared := named_constructor b e head;
-    let code     := match declared with
-      | 0 when type_kind e (carrier_of e (type_first e value)) = type_lock_error ->
-        lock_case b head
-      | 0 -> pattern_word b head argument
-      | _ -> known_constructors + declared - 1;
-    let known := load_word e value;
-    match node_kind b head with
-      | _ when opposite (elaborate_steps e 3 (node_start b head)) -> meets_never
-      | _ when numeral_node b head   -> meets_numeral b e head value
-      | _ when unit_group b head     -> meets_always
-      | 9 when known = known_product -> meets_product b e head (first_part e value)
-      | 9 when open_pattern b e head -> meets_always
-      | 9 when known = 0             -> value
-      | 9 -> meets_maybe
-      | _ when opposite (node_kind b head = tree_name) -> meets_maybe
+    match elaborate_steps e 3 (node_start b head) with
+      | false -> meets_never
+      | true  -> match node_kind b head with
+        | 1 -> meets_name b e head argument value
+        | 9 -> (
+          let known := load_word e value;
+          match true with
+            | _ when known = known_product ->
+              meets_product b e head (first_part e value)
+            | _ when open_pattern b e head -> meets_always
+            | _ when known = 0 -> value
+            | _                -> meets_maybe
+        )
+        | _ when numeral_node b head -> meets_numeral b e head value
+        | _ when unit_group b head   -> meets_always
+        | _                          -> meets_maybe
+  )
+
+let meets_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e head argument value -> (
+    let entry    := name_entry head;
+    let declared := get (e, entry) + get (e, entry + 1) * 256;
+    let known    := load_word e value;
+    match declared with
+      | 0 -> meets_builtin b e head argument value known
       | _ when opens e declared -> match opens_part e value with
         | true  -> meets b e argument (type_second e value)
         | false -> meets b e argument value
+      | _ when known = 0 -> value
+      | _ when opposite (known = known_constructors + declared - 1) -> meets_never
+      | _ when argument = 0 -> meets_always
+      | _                   -> meets b e argument (type_second e value)
+  )
+
+let meets_builtin : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e head argument value known -> (
+    let code :=
+      match type_kind e (carrier_of e (type_first e value)) = type_lock_error with
+        | true  -> lock_case b head
+        | false -> pattern_word b head argument;
+    match true with
       | _ when code = 0                -> meets_always
       | _ when known = 0               -> value
       | _ when opposite (known = code) -> meets_never
