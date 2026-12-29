@@ -1,12 +1,14 @@
 let env.core.(
   bool.(false, true),
-  effect.(diverge),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u8),
   text.(str),
 )
-let env.fragments.(count, starts, tally)
+let env.fragments.(bad_input, byte_stored, count, part_end, starts, take_byte, tally)
 let env.std.host.(exit, failure, success)
 
-let main : () -> exit / diverge :=
+let main : () -> exit / diverge, state :=
   | () -> (
     let data  := str.bytes "ababa";
     let text  := str.bytes "aba";
@@ -20,7 +22,7 @@ let main : () -> exit / diverge :=
       | _               -> failure 1
   )
 
-let prefix : () -> exit / diverge :=
+let prefix : () -> exit / diverge, state :=
   | () -> (
     let data  := str.bytes "let specialized :=\n";
     let text  := str.bytes "let specialized :=";
@@ -34,7 +36,7 @@ let prefix : () -> exit / diverge :=
   )
 
 // The last marker in the buffer begins just beyond the occupied bytes.
-let markers : () -> exit / diverge :=
+let markers : () -> exit / diverge, state :=
   | () -> (
     let data    := str.bytes "let a    let v op0 op1 op1 op0 ";
     let binding := str.bytes "let ";
@@ -44,6 +46,26 @@ let markers : () -> exit / diverge :=
     let cut     := tally data 27 binding local step join;
     let all     := tally data 31 binding local step join;
     match (cut, all) with
-      | ((2, 1, 1, 2), (2, 1, 2, 2)) -> success
+      | ((2, 1, 1, 2), (2, 1, 2, 2)) -> boundaries ()
       | _                            -> failure 1
+  )
+
+let boundaries : () -> exit / state :=
+  | () -> (
+    let data   := mut [u8 42, 43, 44];
+    let eof    := 4294967295;
+    let early  := take_byte (mut data[0..2]) 0 0 eof;
+    let first  := take_byte (mut data[0..2]) 0 0 255;
+    let second := take_byte (mut data[0..2]) 0 1 65;
+    let full   := take_byte (mut data[0..2]) 0 2 0;
+    let over   := take_byte (mut data[0..2]) 0 2 66;
+    let source := match (early, first, second, full, over, data[0], data[1]) with
+      | (bad_input, byte_stored, byte_stored, part_end, bad_input, 255, 65) -> true
+      | _                                                                   -> false;
+    let nul  := take_byte (mut data[0..2]) eof 1 0;
+    let end  := take_byte (mut data[0..2]) eof 2 eof;
+    let past := take_byte (mut data[0..2]) eof 3 eof;
+    match (source, nul, end, past, data[1], data[2]) with
+      | (true, byte_stored, part_end, bad_input, 0, 44) -> success
+      | _                                               -> failure 1
   )
