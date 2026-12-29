@@ -141,9 +141,16 @@ let nine : square {m := sums} 9 = 18 := refl
 - Labels exist in the checker alone. The kernel sees nested pairs, and `m.one` is
   `m.1.1.0` there.
 
-A projection is the transparent call of `| (q : (x : a, b x)) -> q.0` or
-`q.1`. The kernel therefore checks the component that the result drops, by
-the rule that covers every call. [The mutations](../../../tests/compiler/evidence/mutations.md)
+A projection of a concrete pair is the transparent call of
+`| (q : (x : a, b x)) -> q.0` or `q.1`. Its call record keeps the component
+that the result drops. On a neutral operand, both a numeric and a named
+projection retain the operand itself. The kernel derives its type and checks
+the projection directly. In `t.1.1.0` it therefore checks one chain instead
+of a separate transparent call for every prefix. Each projection still
+uses the whole pair. The [projection rows](../../../tests/compiler/evidence/rows.lyr)
+check a long chain and the single-use rule.
+
+[The mutations](../../../tests/compiler/evidence/mutations.md)
 107 to 121 break each premise. The cases of [pairs](../../.x/tests/evidence/pairs/dependent.lyr)
 and of [structures](../../.x/tests/evidence/pairs/structures.lyr) pin what the checker
 accepts.
