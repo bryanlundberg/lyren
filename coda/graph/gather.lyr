@@ -10,7 +10,8 @@
 // The word is read where its last part is added. All its loads dominate that place, so
 // they have run, and the memory is in the same state there as at each of them. So their
 // bytes are inside of the memory and the word cannot trap. A load only goes if a check
-// that dominates it covers all its bytes. Else it stays where it is, and
+// that dominates it covers all its bytes, or if only what is quiet stands between it and
+// the word in one block. Then the word traps in its place. Else it stays where it is, and
 // each trap stays in front of what it was in front of.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -50,7 +51,7 @@ let env.package.graph.scatter.(number_at)
 //   there only while the pass `loads` runs, and joined.lyr keeps its tables at
 //   `stand.grafted`. The writing at the end makes its notes there.
 // - The records, from 278,532 behind the counts of regroup.lyr to 442,376. Behind these
-//   scatter.lyr has its words until 461,612.
+//   scatter.lyr has its words until 461,612. Then comes `quiet_from`.
 
 // For each address that checks say something about, 1 more than the number of the last fact
 // about it.
@@ -75,11 +76,16 @@ let record_count := index + 2 * places.value_room
 
 // A record has the root of an address and its factor, the address of the byte in the lowest
 // place, which bytes the value holds, the state at their loads and the value with the
-// address of the lowest byte, or 0. Then a byte that says whether a byte load is surely
-// inside of the memory, and one with 1 for a word to read and 2 for a part of one.
+// address of the lowest byte, or 0. Then a byte with 1 if a byte load is surely inside of
+// the memory and 2 if the word can trap for it, and one with 1 for a word to read and 2
+// for a part of one.
 let records     := record_count + 4
 
 let record_room := 8192
+
+// Where the instructions of this block begin that nobody can tell from a trap in front of
+// them: a check, a load, and what only computes.
+let quiet_from := places.notes + 461612
 
 // The record of a value, or 0.
 let record : bytes -> u32 -> u32 :=
@@ -142,6 +148,7 @@ let walk : bytes -> u32 -> u32 -> u32 :=
       let last  := flow.ending b n;
       let state := loads.enter_state b n;
       let _     := scatter.forget b;
+      let _     := cells.store4 b quiet_from list;
       let after := body b n (code.after_list b list) last v state;
       let _     := loads.leave_state b last after;
       walk b reached (k + 1)
@@ -155,8 +162,19 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let after := match loads.changes b at with
         | true  -> loads.new_state b
         | false -> state;
+      let _ := match is_quiet b at with
+        | true  -> 0
+        | false -> cells.store4 b quiet_from (at + 1);
       body b n (code.after b at) stop (v + code.defined b at) after
     )
+
+let is_quiet : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | 27 -> true
+    | 28 -> true
+    | op -> match words.is_charge op with
+      | true  -> false
+      | false -> scatter.lets_wait b at
 
 let look : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at v state -> match code.operation b at with
@@ -334,10 +352,22 @@ let below : bytes -> u32 -> u32 :=
     match mask_of b v with
       | 0 -> 0
       | _ -> (
-        let _ := put (b, record b v + 15, 2);
-        stand.definition b v |> consume b
+        let row := record b v;
+        let at  := stand.definition b v;
+        let _   := put (b, row + 15, 2);
+        let _   := trap_later b row at;
+        consume b at
       )
   )
+
+// The walk stands at the word, which can trap for a load if all since that is quiet. A
+// larger word asks again.
+let trap_later : bytes -> u32 -> u32 -> u32 :=
+  | b row at -> match get (b, row + 14) with
+    | 1 -> 0
+    | _ -> match at < cells.load4 b quiet_from with
+      | true  -> put (b, row + 14, 0)
+      | false -> put (b, row + 14, 2)
 
 // A shift by whole bytes. The count goes by the width.
 let shifted : bytes -> u32 -> u32 -> u32 :=

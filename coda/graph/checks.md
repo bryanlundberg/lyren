@@ -230,9 +230,11 @@ The word is read where its last part is added:
 - Every contributing load dominates that place, so it has run, and the memory has the same
   [state](#what-a-load-knows) there as at each of them. So the word cannot trap, and the
   memory has less than 65,536 pages, so that no address of it goes on at 0.
-- A load goes only if its whole width fits. A check of the first byte of a four-byte
-  half can leave its last three bytes outside memory. In that case the load stays in
-  place so a trap still precedes any intervening output or charge.
+- A load goes if its whole width surely fits. A check of the first byte of a four-byte
+  half can leave its last three bytes outside memory.
+- Any other load goes if only checks, loads and what computes stand between it and the word in
+  one block. The word then traps in its place, and nobody can tell the two apart. Behind a
+  load that stays, an output, a charge or another block comes first, so its trap still does.
 - Each part has one reader.
 
 A check that `ranges` has proved and taken away says nothing here, so such a load stays.
