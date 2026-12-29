@@ -1,0 +1,71 @@
+// Admit images in arrival order. An invalid request never spends any bytes.
+let env.core.(
+  effect.(attempt, diverge, fail, log),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(
+  fmt,
+  io.(println),
+  num.(overflow),
+  num.arithmetic.(less, plus, times),
+  parse, queue,
+  queue.(first, nobody),
+  text,
+)
+
+let budget : u32 := 1000000
+
+let requests := "40000x30000, 640x480, 320x240, 30x?, 400x400, 1x1"
+
+let main :=
+  | () -> (
+    let pending := text.split "," enqueue (queue.empty ()) requests;
+    serve budget pending
+  )
+
+// Queue an owned copy. Parse only when the request reaches the front.
+let enqueue : queue.queue string -> str -> queue.queue string / alloc, fail oom :=
+  | pending item -> queue.push "${text.trim item}" pending
+
+let serve : u32 -> queue.queue string -> () / log, alloc, fail oom, diverge :=
+  | left pending -> match queue.pop pending with
+    | nobody -> println "remaining: ${fmt.grouped "," "${left}"} bytes"
+    | first (item, rest) -> (
+      match with (attempt string) (charge left (string.view item)) with
+        | err why  -> (
+          println "[${item}] ${why}";
+          serve left rest
+        )
+        | ok after -> (
+          println "[${item}] accepted";
+          serve after rest
+        )
+    )
+
+let charge : u32 -> str -> u32 / fail string :=
+  | left item -> match text.cut "x" item with
+    | none -> fail "expected width x height"
+    | some (w, h) -> (
+      let width  := dimension "width"  w;
+      let height := dimension "height" h;
+      let pixels := step "too many pixels"      (with attempt (width  |> times height));
+      let bytes  := step "pixel data too large" (with attempt (pixels |> times 4));
+      let size   := step "no room for header"   (with attempt (bytes  |> plus  54));
+      step "over budget" (with attempt (left |> less size))
+    )
+
+let dimension : str -> str -> u32 / fail string :=
+  | label field -> match parse.natural 0xffffffffffffffff (text.trim field) with
+    | err what -> fail "${label} ${parse.message what}"
+    | ok 0     -> fail "${label} must be positive"
+    | ok n when n ≤ 4294967295 -> u32 n
+    | ok _ -> fail "${label} is too large"
+
+let step : string -> result u32 overflow -> u32 / fail string :=
+  | _ (ok n)    -> n
+  | why (err _) -> fail why

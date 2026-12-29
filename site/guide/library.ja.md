@@ -77,6 +77,25 @@ let bitmap : u32 -> u32 -> u32 / fail overflow :=
 
 キー順に読む場合，[map.insert](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/map.lyr) の結果は `added next` か `replaced (before, next)` です．[phones.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/map/phones.lyr) の[ネイティブ実行](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/map/transcript.txt) では Ada の古い番号が報告され，`map.look` の一覧には新しい番号が出ます．その場で集計する [hash_map.update](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/hash_map.lyr) にはハッシュ関数と等値判定を渡します．[words.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/hash_maps/words.lyr) は `"tea"`，`"milk"`，`"tea"` の順に数え，[両方の実行](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/hash_maps/transcript.txt) でキーは 2 種類，`"tea"` の個数は 2 になります．
 
+## 到着順に画像の容量を差し引く {#bitmaps}
+
+[画像の容量計算](/ja/playground/?example=full/bitmaps) を開きます．
+プログラムは `requests` をコンマで区切り，前後の空白を除いてキューに入れます．
+先頭の要求を取り出すと，`charge` が幅と高さを読み，上の計算を順に試します．
+引き算が成功したときだけ残りの容量が変わります．例では `30x?` で高さの
+エラーを報告します．その後の 2 枚は収まり，52,634 バイト残ります．
+
+`budget` を `62` に，`requests` を `"1x1, 2x1"` に変えてください．
+最初の画像に 58 バイト使うので，次の画像は収まりません．順番を逆にすると，
+最初の画像が 62 バイトすべてを使います．どちらも 1 枚だけ収まりますが，
+残りの容量を見ればどちらを先に処理したか分かります．
+
+次は `"65536x65536, 1073741824x1, 1073741811x1"` を試してください．
+最初の画像は画素数が `u32` の最大値を 1 超えます．2 枚目は画素数が
+収まりますが，画素ごとに 4 バイト使うと上限を超えます．3 枚目だけが
+ヘッダーの 54 バイトを足すところまで進み，そこで上限を超えます．
+3 枚とも残りの容量と比べる前に失敗するので，容量は減りません．
+
 ## ファイルを扱う fs，path，host {#files}
 
 パスの組み立てには [path.join](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/path.lyr) を使います．[fs.read](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/fs.lyr) は `string` のパスを受け取り `result bytes io_error` を返します．`fs.read_to_string` はパスを借用し，内容が UTF-8 として正しいかを調べます．どちらも `fs.read` エフェクトを宣言します．文字列の書き込みには `fs.write` エフェクトが必要です．[host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.lyr) には引数を読む `argument` と失敗の理由を説明する `reason` があります．

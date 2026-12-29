@@ -292,6 +292,7 @@ const workshops = {
   'full/header_model':t('Header model','ヘッダのモデル'),
   'full/clauses':t('Message size','メッセージの長さ'),
   'full/uppercase':t('Part labels','部品ラベル'),
+  'full/bitmaps':t('Image budget','画像の容量計算'),
   'full/identifiers':t('Post bylines','投稿と著者'),
   'full/postfix':t('Postfix expressions','後置記法の計算'),
   'full/tree':t('Shared branches','枝の共有'),

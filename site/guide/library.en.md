@@ -77,6 +77,27 @@ For arrival order, [queue.push and queue.pop](https://github.com/ubugeeei-prod/l
 
 For key order, [map.insert](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/map.lyr) returns `added next` or `replaced (before, next)`. In [phones.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/map/phones.lyr), Ada’s old number is reported and `map.look` lists the new one in the [native run](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/map/transcript.txt). For in-place counts, [hash_map.update](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/hash_map.lyr) takes hash and equality functions. [words.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/hash_maps/words.lyr) counts tea, milk and tea again. [Both runs](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/hash_maps/transcript.txt) finish with two keys and a count of two for tea.
 
+## Spend a byte budget in arrival order {#bitmaps}
+
+Open [Image budget](/playground/?example=full/bitmaps). The program splits
+`requests` at each comma and puts the trimmed fields in a queue. When a
+request reaches the front, `charge` reads both dimensions and tries each
+step of the calculation above. Only a successful subtraction replaces the
+balance. In the sample, `30x?` reports a bad height. The next two images
+still fit, leaving 52,634 bytes.
+
+Set `budget` to `62` and `requests` to `"1x1, 2x1"`. The first image
+uses 58 bytes, so the second cannot fit. Reverse the requests. Now the
+first image uses all 62 bytes. Both orders accept one image, but the
+remaining space tells you which one the queue served first.
+
+To find the first operation that overflows, try
+`"65536x65536, 1073741824x1, 1073741811x1"`. The first pixel count is
+one above the largest `u32`. For the second image, the count fits but
+four bytes per pixel do not. Only the third reaches the addition of 54
+bytes. It fails there, before the program compares the size with the
+budget. All three leave the balance alone.
+
 ## fs, path and host for files {#files}
 
 Use [path.join](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/path.lyr) to compose a name. [fs.read](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/fs.lyr) takes a `string` path and returns `result bytes io_error`. `fs.read_to_string` borrows the path and checks UTF-8. Both declare the `fs.read` effect. Writing text requires the `fs.write` effect. [host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.lyr) supplies `argument` and `reason` for reading arguments and explaining errors.
