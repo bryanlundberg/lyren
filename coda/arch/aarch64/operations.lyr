@@ -1,7 +1,10 @@
 // The operations of aarch64 on operands that are in registers. An i32 in a register has
 // zeros above it, and an instruction for 32 bits clears the upper half.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.cells
+
 let env.package.graph.words
 
 let env.package.graph.code
@@ -131,8 +134,42 @@ let {pub} branch : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 
 let {pub} branch_number : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b at held x to -> (
-    let next := with_number b at held bank.spare x to;
-    (turned b at held |> branches.jump_if, next)
+    let condition := turned b at held;
+    let type      := code.type b at;
+    match forms.of b at held with
+      | forms.against n -> match against_zero condition n with
+        | 0     -> compare_then b type x n condition to
+        | sense -> match needs_flags b (at + 6) with
+          | true  -> compare_then b type x n condition to
+          | false -> match sense with
+            | 1 -> decide.zero b type x to
+            | _ -> (branches.jump_if_zero type x |> branches.unless, to)
+      | _ -> (branches.jump_if condition, with_number b at held bank.spare x to)
+  )
+
+let compare_then : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b type x n condition to ->
+    (branches.jump_if condition, encoder.compare_number b type x n to)
+
+// 1 for zero, 2 for nonzero. On unsigned words x < 1 means x = 0,
+// and 0 < x means x is not zero. The signed ordering differs.
+let against_zero : u32 -> u32 -> u32 :=
+  | condition n -> match n with
+    | 0 when condition = encoder.equal     -> 1
+    | 0 when condition = encoder.different -> 2
+    | 0 when condition = encoder.above     -> 2
+    | 1 when condition = encoder.below     -> 1
+    | _                                    -> 0
+
+// Keep the flags for a switch whose two edges can use csel. A check
+// has no edges. Leave switches with extra cases to the general path.
+let needs_flags : bytes -> u32 -> bool :=
+  | b after -> (
+    let (first, count) := code.first_edge b after;
+    match count with
+      | 0 -> false
+      | 2 -> cells.load b first = cells.load b (code.after_edge b first)
+      | _ -> true
   )
 
 // The branch that goes if a register has a number.

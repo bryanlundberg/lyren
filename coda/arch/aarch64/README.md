@@ -322,9 +322,9 @@ before it loads or stores, unless something before it [says that it is inside](.
 adds 3 to the address first, in 64 bits, so the sum cannot start again at zero. The
 instruction holds the size of up to 255 pages. For a larger memory the size is in x17,
 less 3 for a word. An address that is a literal is compared when the code is written. A
-`check` or switch that alone uses the comparison right before it needs only
-the flags. For floats, `fcmp` sets C and V on a NaN. Both branches and word
-results use EQ, MI and LS for equal, less and less or equal.
+`check` or switch can branch on zero directly, including for unsigned `0 < x`
+and `x < 1`. A conditional select still needs the flags. For floats, `fcmp` sets C
+and V on a NaN. Branches and word results use EQ, MI and LS for `=`, `<` and `≤`.
 
 [streams.lyr](streams.lyr) has a routine that takes one byte of the input and
 one that gives a byte to the output, as well as the routines for `send` and
