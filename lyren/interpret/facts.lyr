@@ -7,9 +7,10 @@
 // scalar of a type or of an operand, plus one. The second holds for a name the node
 // that binds it plus fact_place times the distance of that binding from the first one
 // of the frame, or fact_unbound for a name that the running frame does not bind. For a
-// numeral it holds its value, for the head of a pattern the constructor that it names,
-// plus one, and for a call its form, see calls.lyr. An infix operation marks
-// this word while it evaluates its operands, see operators.lyr.
+// type declaration it holds the last name in its alias chain, for a numeral its
+// value, for the head of a pattern its constructor plus one and for a call its
+// form, see calls.lyr. An infix operation marks this word while it evaluates
+// its operands, see operators.lyr.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -50,6 +51,38 @@ let scan_bucket : bytes -> bytes -> u32 -> u32 -> u32 :=
         | true  -> link
         | false -> scan_bucket b v name (run_declaration_next v (link - 1))
     )
+
+// The last name in a chain of type aliases and its declaration plus one,
+// or zero for the prelude. The node that declares the name never refers
+// to a local, so every use of the alias can share its second word.
+let type_origin : bytes -> bytes -> u32 -> (u32, u32) :=
+  | b v name -> match true with
+    | _ when name = 0 -> (0, 0)
+    | _ when opposite (node_kind b name = tree_name) -> (0, 0)
+    | _ -> match lookup_declaration b v name with
+      | 0     -> (name, 0)
+      | found -> (
+        let key   := run_declaration_name v (found - 1);
+        let final := match known_number v key with
+          | 0     -> (
+            let result := last_alias b v name (run_declaration_count v);
+            let _      := keep_number v key result;
+            result
+          )
+          | known -> known;
+        match final with
+          | 0 -> (0, 0)
+          | _ -> (final, lookup_declaration b v final)
+      )
+
+// A checked chain of aliases can visit every declaration once.
+let last_alias : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v name left -> match lookup_declaration b v name with
+    | 0               -> name
+    | _ when left = 0 -> 0
+    | found -> match type_named b (run_declaration_value v (found - 1)) with
+      | 0    -> name
+      | next -> last_alias b v next (left - 1)
 
 // The width of an integer type, or of a transparent alias of one, which
 // type_class follows as the checker does: the prelude word of its scalar,

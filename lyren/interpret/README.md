@@ -27,8 +27,8 @@ these files in this order.
 2. [evaluate.lyr](evaluate.lyr) evaluates names, calls and groups in frames
    of bindings. [snapshots.lyr](snapshots.lyr) notes what a call of `log`, `print`,
    `println` or `debug` writes, for `debug` with a copy of the value as it is then.
-3. [facts.lyr](facts.lyr) keeps what a run finds out once about a node: the
-   declaration that a name denotes, the binder of a local, the scalar of a type
+3. [facts.lyr](facts.lyr) keeps the declaration that a name denotes, the last
+   name in a chain of type aliases, the binder of a local, the scalar of a type
    and the value of a numeral. [shapes.lyr](shapes.lyr) does so for a pattern,
    [calls.lyr](calls.lyr) for a call and [selections.lyr](selections.lyr) for a
    selection, which the last two then run. [plain.lyr](plain.lyr) keeps what a walk
@@ -423,7 +423,9 @@ payload, as it does for [overloads](#calls). It asks each part of a tuple, and o
 that differs shows that the types do. For `option t` it compares the value inside
 `some` with `t` by the same rules. It follows
 [constructor aliases](../elaborate/declarations.md#higher-kinds) such as
-`let maybe := option`. The value `none` gives no evidence of `t`, so choosing
+`let maybe := option`. In [EFF.FAIL.404](../.x/tests/effects/failure/selected.lyr)
+the selector follows 65 names for `option` and eight for `u8` to tell two
+failures apart. The value `none` gives no evidence of `t`, so choosing
 between options stays `unsupported 1` there, as for a function, a declared
 type with parameters, a product with labels and a number without a scalar.
 
@@ -567,7 +569,7 @@ asks about a value seldom changes. The first use finds the answer, and later one
 
 | Table | Row | Answers |
 | --- | --- | --- |
-| [facts.lyr](facts.lyr) | two words for a node | the declaration of a name, where its local stands in the frame, a scalar, the value of a numeral, the form of a [call](calls.lyr) or of a [selection](selections.lyr), whether an arm of a match has a guard |
+| [facts.lyr](facts.lyr) | two words for a node | the declaration of a name, the last name in a chain of aliases, where a local stands in the frame, a scalar, the value of a numeral, the form of a [call](calls.lyr) or of a [selection](selections.lyr), whether an arm of a match has a guard |
 | [shapes.lyr](shapes.lyr) | a byte for a node | what the head of a pattern names, how an input takes its argument and whether an expression reads a value that stays in its place |
 | [plain.lyr](plain.lyr) | a word for each of 32,768 values | whether something in the value moves or drops, whether it has an array and whether a number or a declared sum still needs type information |
 | [plain.lyr](plain.lyr) | two words for each of 512 values | that nothing in the value was dropped yet |

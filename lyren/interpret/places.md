@@ -27,6 +27,11 @@ an alias. Each use keeps its own field types. Adding one to a field holding
 255 gives 0 for `pair u8` and 256 for `pair u32`. See
 [MEM.PLACE.300, 312 and 313](../.x/tests/ownership/places/empty_fields.lyr).
 
+The first write and a pattern that opens the record must find the same
+declaration. Both follow [type aliases](facts.lyr) as far as the unit has
+declarations. [TYP.IDENT.056](../.x/tests/types/identity/openings.lyr)
+writes the fields in reverse order and opens the record through 65 aliases.
+
 The record tracks the order of acquisition until the last hole is filled. Leaving
 early drops just the live fields, newest first. After that last write the
 record owns its fields in declaration order, even across a later field move.
