@@ -37,6 +37,11 @@ print an empty heading and list. Only a missing channel prints `no channel`.
 An empty `<item />` still adds a row. With `<title/><title>Second</title>`
 the first title is empty, so the heading stays empty.
 
+Try `<item ><title >Tea > ice</title ></item >`. Spaces, tabs and line
+breaks before the closing `>` of a tag leave the row unchanged. The
+title still prints as `Tea &gt; ice`. The full example expects plain
+tags without attributes and text without nested elements.
+
 Try `Tea &#38; Caf&#xE9; &#x1F375;` as the channel title. Both programs print
 `<h1>Tea &amp; Café 🍵</h1>`. Each reference is read once, so `&#38;lt;`
 prints as `&amp;lt;`. The full example leaves an unknown or invalid reference

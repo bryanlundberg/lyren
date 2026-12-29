@@ -1,7 +1,7 @@
 // Read the channel and items of a small RSS feed. Resolve links against the
 // channel URL and escape the titles and addresses for HTML.
 let env.core.(
-  bool.(false, true),
+  bool.(bool, false, true),
   effect.(attempt, diverge, fail, log),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
@@ -33,7 +33,7 @@ let feed := """
 
 let main :=
   | () -> (
-    let source := expand (protect feed);
+    let source := protect feed;
     match inside "<channel>" "</channel>" (string.view source) with
       | none -> println "no channel"
       | some channel -> (
@@ -87,28 +87,6 @@ let address : url.url -> str -> string / alloc, fail oom :=
           | _                                                               -> "#"
     )
 
-// After protecting CDATA, read an empty element like <item /> as a pair.
-// The fields of this feed have no attributes or nested tags.
-let expand : string -> string :=
-  | source -> match text.cut_last "/>" (string.view source) with
-    | none -> source
-    | some (parts, tail) -> (
-      let before := text.split "/>" element "" parts;
-      "${before}${tail}"
-    )
-
-// Only split at possible empty elements. An ordinary title may contain />.
-let element : string -> str -> string :=
-  | before part -> match text.cut_last "<" part with
-    | none -> "${before}${part}/>"
-    | some (plain, tag) -> match text.trim_end tag with
-      | name
-        when (name = "channel")
-          ∨ (name = "item")
-          ∨ (name = "title")
-          ∨ (name = "link") -> "${before}${plain}<${name}></${name}>"
-      | _ -> "${before}${part}/>"
-
 // A missing channel and an empty one give different pages.
 let inside : str -> str -> str -> option str :=
   | start stop source -> match text.cut start source with
@@ -156,7 +134,7 @@ let section : str -> (string, str) :=
   | rest when text.starts "!--" rest -> skip "-->" rest
   | rest when text.starts "?"   rest -> skip "?>"  rest
   | rest -> match text.drop_start "![CDATA[" rest with
-    | none -> ("<", rest)
+    | none -> element rest
     | some literal -> match text.cut "]]>" literal with
       | some (body, tail) -> (html.encode body, tail)
       | none              -> ("<", rest)
@@ -165,6 +143,34 @@ let skip : str -> str -> (string, str) :=
   | end rest -> match text.cut end rest with
     | some (_, tail) -> ("", tail)
     | none           -> ("<", rest)
+
+// The fields of this feed have no attributes or nested tags. Allow space
+// before > on either tag and expand an empty element like <item /> here.
+let element : str -> (string, str) :=
+  | source -> match text.cut ">" source with
+    | none -> ("<", source)
+    | some (tag, rest) -> match text.drop_end "/" tag with
+      | some empty -> (
+        match text.trim_end empty with
+          | name when known name -> ("<${name}></${name}>", rest)
+          | _                    -> ("<", source)
+      )
+      | none -> (
+        let name := text.trim_end tag;
+        let bare := match text.drop_start "/" name with
+          | some field -> field
+          | none       -> name;
+        match known bare with
+          | true  -> ("<${name}>", rest)
+          | false -> ("<", source)
+      )
+
+let known : str -> bool :=
+  | "channel" -> true
+  | "item"    -> true
+  | "title"   -> true
+  | "link"    -> true
+  | _         -> false
 
 let value : str -> str -> str -> string / alloc, fail oom :=
   | start stop source -> match inside start stop source with
