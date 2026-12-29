@@ -43,9 +43,14 @@ let asks_sharing := 10
 
 let in_local     := 11
 
-// The last byte of the first word says that the calls of a declaration may still fix the
-// number, see hold_numbers. No declaration closes such a one before the unit ends.
-let held_open := 3
+// The last byte of the first word says whose uses may fix the number: those of a local
+// function, see bind_unwritten, or of a declaration, see hold_numbers. No declaration
+// closes one of the latter before the unit ends.
+let held_open      := 3
+
+let by_local       := 1
+
+let by_declaration := 2
 
 // That byte in the first word of a type.
 let held_kind := 16777216
@@ -57,12 +62,13 @@ let open_asks : bytes -> u32 -> u32 -> bool :=
   | e open asked -> get (e, open + asked) = 1
 
 let ask_width : bytes -> u32 -> width_use -> u32 :=
-  | e open use -> keep_rank e open (width_rank use)
+  | e open use -> keep_rank e (open + asks_width) (width_rank use)
 
-// Of two uses the one of the greater rank asks for all that the other one does.
+// Of two uses the one of the greater rank asks for all that the other one does. place
+// is that of the byte.
 let keep_rank : bytes -> u32 -> u32 -> u32 :=
-  | e open rank -> match get (e, open + asks_width) < rank with
-    | true  -> put (e, open + asks_width, rank)
+  | e place rank -> match get (e, place) < rank with
+    | true  -> put (e, place, rank)
     | false -> 0
 
 // The type that a numeral was checked against, which the evaluator reads, see
@@ -91,9 +97,9 @@ let meet_type : bytes -> u32 -> u32 -> bool :=
 
 let join_open : bytes -> u32 -> u32 -> bool :=
   | e later earlier -> (
-    let _ := pass_asked e later earlier asks_integer;
-    let _ := pass_asked e later earlier held_open;
-    let _ := keep_rank e earlier (get (e, later + asks_width));
+    let _ := keep_rank e (earlier + asks_integer) (get (e, later + asks_integer));
+    let _ := keep_rank e (earlier + held_open)    (get (e, later + held_open));
+    let _ := keep_rank e (earlier + asks_width)   (get (e, later + asks_width));
     let _ := ask_fraction e earlier (match fraction_asked e later with
       | 3     -> fraction_only
       | asked -> asked);
@@ -101,44 +107,50 @@ let join_open : bytes -> u32 -> u32 -> bool :=
     0 < stand_for e later earlier
   )
 
-let pass_asked : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e open other asked -> match open_asks e open asked with
-    | true  -> ask_open e other asked
-    | false -> 0
-
-// The calls of a declaration give the number that they fix a record of its own. Whatever
+// The calls of a function give the number that they fix a record of its own. Whatever
 // takes its type from there, as x in let x := dbl 4 true, has this very record, so a
-// mismatch tells whether another call may have chosen the type, see differ. The record
-// of a numeral without a width has a meaning of its own and keeps it. So does another
-// open number, which a later call still has to reach.
+// mismatch tells whether another call may have chosen the type, see differ. A record
+// that tells as much already stays, as does an open number, which a later call still
+// has to reach. That of a numeral without a width has a meaning of its own and stays
+// too. A local would leave its mark there for later declarations, so its use counts
+// instead, see count_shared.
 let stand_for : bytes -> u32 -> u32 -> u32 :=
   | e open ty -> (
     let bare := unnamed_number e ty;
     let t    := resolve e bare;
+    let tie  := get (e, open + held_open);
     let made := match true with
-      | _ when opposite (open_asks e open held_open) -> bare
-      | _ when is_open e t -> t
+      | _ when tie = 0 -> bare
+      | _ when tie < get (e, t + held_open) + 1 -> t
       | _ when t = default_word () -> (
-        let _ := ask_open e t held_open;
+        let _ := keep_rank e (t + held_open) (tie / by_declaration * tie);
         t
       )
-      | _ -> new_scalar e (type_kind e t + held_kind) (type_first e t) nowhere;
+      | _ -> new_scalar e (type_kind e t + tie * held_kind) (type_first e t) nowhere;
     let _ := store_word e (open + 4) made;
     let _ := count_shared e open;
     made
   )
 
-// Whether the calls of a declaration fix a number, open or not.
-let is_tied : bytes -> u32 -> bool :=
-  | e ty -> open_asks e (resolve e ty) held_open
+// Whose uses fix a number, open or not, or zero.
+let tie_of : bytes -> u32 -> u32 :=
+  | e ty -> get (e, resolve e ty + held_open)
 
-// A tied number tells its share by itself. Counted here, it would excuse every other
-// mistake with numbers in the declaration.
+// A tied number tells its share by itself. Counted with the others, it would excuse
+// every other mistake with numbers in the declaration. That of a local function counts
+// in the upper half of the word, which only check_closed reads.
 let count_shared : bytes -> u32 -> u32 :=
-  | e ty -> match true with
-    | _ when opposite (shares_numeral e ty) -> 0
-    | _ when is_tied e ty -> 0
-    | _ -> store_word e elaborate_shared (load_word e elaborate_shared + 1)
+  | e ty -> match shares_numeral e ty with
+    | false -> 0
+    | true  -> (
+      let one := match tie_of e ty with
+        | 0 -> 1
+        | 1 -> tied_use
+        | _ -> 0;
+      store_word e elaborate_shared (load_word e elaborate_shared + one)
+    )
+
+let tied_use := 65536
 
 let shares_numeral : bytes -> u32 -> bool :=
   | e ty -> match type_kind e ty with
@@ -163,8 +175,8 @@ let serves : bytes -> u32 -> u32 -> bool :=
 // a type error unless the uses of a local or of a declaration have a part in it.
 // They share one type here, while full Lyren generalizes it, as chapter 10 asks,
 // and each use has its own. No type says which use of a local fixed it, so any may
-// have a part once one has met another type. What the uses of a declaration share
-// is told by the type itself, so numbers apart from it are compared as ever.
+// have a part once one has met another type. What the uses of a function share is told
+// by the type itself, so numbers apart from it are compared as ever.
 let differ : bytes -> u32 -> u32 -> bool :=
   | e first second -> match true with
     | _ when opposite (numeral_type e (resolve e first))  -> false
@@ -174,8 +186,7 @@ let differ : bytes -> u32 -> u32 -> bool :=
 
 let blame_sharing : bytes -> u32 -> bool :=
   | e ty -> (
-    let part := match load_word e elaborate_shared with
-      | 0 when is_tied e ty -> true
+    let part := match load_word e elaborate_shared % tied_use + tie_of e ty with
       | 0 -> shares_numeral e ty
       | _ -> true;
     match part with
@@ -328,7 +339,7 @@ let close_numeral : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
       | _ -> match found with
         | 0 -> ask_open e t asks_sharing
         | _ -> 0;
-    let held := load_word e held_checks * get (e, t + held_open);
+    let held := load_word e held_checks * (get (e, t + held_open) / by_declaration);
     match walk with
       | share_types  -> ask_open e t in_local
       | check_values -> check_closed b e t
@@ -354,7 +365,7 @@ let check_closed : bytes -> bytes -> u32 -> u32 :=
       | _ when divides_exactly e t ty ->
         reject_because e reason_divisor 0 rule_type at
       | _ when is_open e ty -> match true with
-        | _ when 0 < load_word e held_checks * get (e, ty + held_open) -> 0
+        | _ when 0 < load_word e held_checks * (tie_of e ty / by_declaration) -> 0
         | _ when 0 < fraction_asked e ty -> match open_asks e ty asks_integer with
           | true  -> unsupported e missing_expression at
           | false -> 0
@@ -363,9 +374,10 @@ let check_closed : bytes -> bytes -> u32 -> u32 :=
         | _ -> unsupported e missing_expression at
       | _ when numeral_holds b e numeral ty -> 0
       | _ -> (
-        let shared := match is_tied e t with
-          | true  -> 0
-          | false -> load_word e elaborate_shared;
+        let uses   := load_word e elaborate_shared;
+        let shared := match tie_of e t with
+          | 2 -> 0
+          | _ -> uses % tied_use + uses / tied_use;
         match shared with
           | 1 when open_asks e t in_local -> reject_numeral e ty at
           | _ -> (

@@ -260,6 +260,8 @@ record of its own, see stand_for in [numerals.lyr](numerals.lyr), and whatever t
 type from there has that record. So where [such a type](../../tests/soundness/types/number_held_tied.lyr)
 meets another width, a second use is never taken for a mistake, while numbers
 [apart from it](../../tests/soundness/types/number_held_apart.lyr) are compared as ever.
+The number of a local function has such a record as well, so in `let next := | n -> n + 1`
+its uses [excuse no other numeral](../../tests/soundness/types/number_local_apart.lyr).
 A numeral out of the range of the number found is `unsupported generic` for the same
 reason, see [number_held_past_range](../../tests/soundness/types/number_held_past_range.lyr).
 A computation with an open number asks for a fixed width, so no call makes it a `nat`,
