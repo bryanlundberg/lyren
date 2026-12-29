@@ -1,18 +1,23 @@
 let env.core.(
   bool.(bool, false, true),
-  effect.(diverge),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u8),
   option.(none, some),
   text.(str),
 )
 let env.std.host.(exit, failure, success)
 let env.x.(
   bench.specialization.core.contract.(concrete, generic, overloaded, unused),
-  bench.specialization.core.prints.(checked_body, checked_source, source_window),
+  bench.specialization.core.prints.(
+    checked_body, checked_source, finish_source, invalid_source, more_source,
+    source_complete, source_window
+  ),
 )
 
-let main : () -> exit / diverge :=
+let main : () -> exit / diverge, state :=
   | () -> (
-    match sources () ∧ bodies () ∧ windows () with
+    match sources () ∧ bodies () ∧ windows () ∧ advance () with
       | true  -> success
       | false -> failure 1
   )
@@ -82,4 +87,25 @@ let windows : () -> bool / diverge :=
     match (keep, first, both, last) with
       | (2, (1, 1, 1, 2), (2, 2, 2, 3), (1, 1, 1, 2)) -> true
       | _                                             -> false
+  )
+
+// Even correct counts need a terminator. Keep two unfinished bytes
+// and charge only the other three against the remaining source budget.
+let advance : () -> bool / diverge, state :=
+  | () -> (
+    let args  := (unused, concrete, 8);
+    let data  := mut [u8 97, 98, 99, 100, 101];
+    let part  := (8, 0);
+    let ok    := (2, (1, 0, 0, 0));
+    let bad   := (2, (2, 0, 0, 0));
+    let next  := finish_source args (mut data[0..5]) part false ok;
+    let short := finish_source args (mut data[0..2]) part false ok;
+    let done  := finish_source args (mut data[0..5]) part true  ok;
+    let extra := finish_source args (mut data[0..5]) part true  bad;
+    let kept  := match (next, data[0], data[1]) with
+      | (more_source ((5, 0), 2, (1, 0, 0, 0)), 100, 101) -> true
+      | _                                                 -> false;
+    match (short, done, extra) with
+      | (invalid_source, source_complete, invalid_source) -> kept
+      | _                                                 -> false
   )

@@ -46,7 +46,12 @@ ceiling, whichever is larger. The source limit stays at 65535 bytes.
 
 The [source counter](core/prints.lyr) retains one byte less than the
 longest marker between windows. It subtracts matches wholly inside
-that prefix, so each crossing counts once. For example, the windows
+that prefix, so each crossing counts once. It checks the first byte of
+each marker before comparing the remaining bytes and advances one byte
+even after a match. Only the source terminator allows the verifier to
+accept the counts and start reading the body.
+
+For example, the windows
 `aba` and `baba` with a shared `ba` spell `ababa`. Both `aba` and `ba`
 occur twice. A named local counts as a binding too.
 The contract checks for one more binding than locals before reporting
