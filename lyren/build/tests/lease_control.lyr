@@ -17,11 +17,14 @@ let stop_cases : u32 -> u32 -> u32 -> u32 :=
     stop_case ctx "" "replaced" "Lease authority changed." ok
   )
 
-// Write a complete, valid response before announcing readiness. A driver
-// that only refuses to publish after the runtime exits leaves "continued".
+// Dispatch four distinct requests in one generation. Each runtime writes
+// a complete reply before announcing readiness. Waiting for natural exits
+// would leave "continued" even if the driver rejected all four replies.
 let interrupt_case : (u32, u32, u32) -> bytes -> bytes -> u32 :=
   | (driver, exe, work) reason event -> (
-    let peer   := copy_fixture work "packages" reason;
+    let peer := checkpoint_fixture work reason;
+    let _    := edit peer "app/.config.lyr" "other])"
+      "other, binary (name := \"run\", source := \"main.lyr\", deps := [facade])])";
     let dir    := append peer (literal ".store");
     let key    := test_store driver dir;
     let module := under peer "guest.wasm";
@@ -30,14 +33,13 @@ let interrupt_case : (u32, u32, u32) -> bytes -> bytes -> u32 :=
     let target := under peer ".work/dev/app/run.b0";
     let _      := save (under peer "image") (file target);
     let _      := io_result (remove_file target);
-    let delay  := literal ": >ready\n/bin/sleep 1\n: >continued\n";
-    let _      := save_mode exe (append (runtime_script 0) delay) 448;
+    let _      := save_mode exe (waiting_runtime 0) 448;
     let head   := cat driver (literal "\t--b0-wasi\t") exe;
     let guest  := cat head (literal "\t") module;
     let cmd    := cat guest (literal "\t--lease-ms\t30000\t--lease-store\t") dir;
     let save   := append (trace_to cmd peer "events") (literal "\t--save-checkpoint\t");
     let export := under peer "checkpoint";
-    let run    := cat save export (literal "\tbuild\t//app:run");
+    let run    := cat save export (literal "\tbuild\t--jobs\t4");
     let src    := io_result (host_open (0, 0, "/dev/null\x00"));
     let job    := begin_child (arguments run peer) src;
     let _      := must_run (append (literal "/bin/sh\t-c\t") (wait_for "ready")) 0 peer;
@@ -46,12 +48,25 @@ let interrupt_case : (u32, u32, u32) -> bytes -> bytes -> u32 :=
     let _      := prints (cat stop args key) work "" "";
     let _      := ensure (end_child job = 1) "Installed a stopped guest.\n";
     let log    := file (under peer "events");
-    let _      := reports log "worker.interrupted";
-    let _      := reports log event;
-    let _      := ensure (length (file (state_file dir)) = 68) "Committed a stop.\n";
+    let _      := expect_count log "worker.interrupted" 4;
+    let _      := expect_count log event 4;
+    let _      := expect_count log "lane.failed" 4;
+    let states := must_run (literal "/bin/sh\t-c\t/bin/cat */state") 0 dir;
+    let _      := ensure (length states = 4 * 68) "Committed a stop.\n";
     let _      := absent_after_stop (under peer   "continued");
     let _      := absent_after_stop (under export "manifest");
+    let _      := absent_after_stop (under peer   ".work/dev/app/direct.b0");
+    let _      := absent_after_stop (under peer   ".work/dev/app/through.b0");
+    let _      := absent_after_stop (under peer   ".work/dev/app/other.b0");
     absent_after_stop target
+  )
+
+let waiting_runtime : u32 -> u32 :=
+  | _ -> (
+    let echo := literal "#!/bin/sh\nset -e\n/bin/dd bs=104 count=1 2>/dev/null\n";
+    let mark := literal "/bin/cat image\n: >ready.$$\nset -- ready.*\n";
+    let last := literal "if test \"$#\" = 4; then : >ready; fi\n";
+    cat echo mark (append last (literal "/bin/sleep 3\n: >continued\n"))
   )
 
 let absent_after_stop : u32 -> u32 :=

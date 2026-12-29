@@ -363,8 +363,9 @@ changes only the tag on an old reply. Two clients exercise the same
 request concurrently. The [control fixture](tests/lease_control.lyr)
 tries to stop from the worker, then independently closes a generation
 while a worker holds back a valid reply or a failure. Neither case may
-install a product after the stop. Both stop reasons must interrupt a
-managed runtime even after it has written a valid image. Its final marker
-and the checkpoint manifest must both be absent.
+install a product after the stop. For each stop reason the test waits
+for four managed runtimes to finish writing their replies. All four must
+report interruption and leave their attempts uncommitted. The final
+marker, products and checkpoint manifest must all be absent.
 These tests leave host clock correctness, the compiler, storage atomicity,
 concurrency and eventual progress outside the proof.
