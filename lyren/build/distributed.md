@@ -65,8 +65,10 @@ optional `--b0-worker FILE` and `--build-trace FILE`, then one checkpoint option
 
 The writer creates a new directory with mode 0700. For each eligible action,
 it writes the raw image to a new 0600 file named by the [B0 action digest](shared_cache.md#action-key-and-directory-format).
-Only after closing the file does the worker append one fixed-size row to
-the parent's private descriptor. The parent waits for a successful build,
+After closing the file the worker opens the checkpoint directory separately
+and holds an exclusive lock on it for one fixed-size write to the parent's
+private descriptor. This serializes updates to the shared file position while
+leaving object creation parallel. The parent waits for a successful build,
 writes `pending` and renames it to `manifest` on the same filesystem.
 Partial directories without a valid manifest supply no results.
 

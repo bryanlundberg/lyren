@@ -106,7 +106,13 @@ let checkpoint_product : u32 -> [u32] -> u32 -> u32 :=
     let stamp := checkpoint_digest action image;
     let _     := checkpoint_file (cat dir (literal "/") action) image;
     let row   := buffer (append action stamp);
-    let _ := ensure (host_write (fd, 0, 128, row) = 128) "Incomplete checkpoint row.";
+    // The workers share the manifest offset. Lock a separately opened
+    // directory per writer so they cannot race to advance that offset.
+    let gate    := io_result (host_open (0, 0, buffer dir));
+    let _       := io_result (host_lock (gate, 2));
+    let written := host_write (fd, 0, 128, row);
+    let _       := io_result (host_close gate);
+    let _       := ensure (written = 128) "Incomplete checkpoint row.";
     trace_event "checkpoint.saved" start (length image)
   )
 
