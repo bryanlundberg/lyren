@@ -282,8 +282,10 @@ tells us that `s` is a boolean. Before leaving the block, told_after_uses
 tries the same proof again for the local that holds the arrow. Both the
 input and the result must be complete, copyable and free of loans and
 functions. A second waiting input or a suggestion prevents the retry.
-The binding stays monomorphic. See
-[TYP.TERM.131 and 135–142](../.x/tests/types/terms/held.lyr).
+The same check applies to `let (f, x) := ((| s -> s), true); f x`.
+Here [open_local](openings.lyr) records the type on the whole subject
+before taking it apart. The binding stays monomorphic. See
+[TYP.TERM.131 and 135–151](../.x/tests/types/terms/held.lyr).
 
 ## A number that the calls fix
 
