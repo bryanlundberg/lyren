@@ -28,7 +28,8 @@ none.example
 A [command of WASI 0.3](../../build/wasm.md#connections) answers addresses of IPv4 and
 IPv6, names below and including `localhost` and invalid names itself. It asks the host for
 other names with `wasi:sockets/ip-name-lookup`. The result can have addresses of both
-families. A host that does not allow lookups gives `denied`. The
+families. An explicit `access-denied` gives `denied`. A permanent resolver failure or an
+unspecified host error gives `failed`. The
 [command test](../../../tests/next/commands/finds.lyr) runs without that permission.
 WASI Preview 1 and 0.2 refuse programs with lookups.
 

@@ -152,7 +152,9 @@ server answered on every
 system, and 5 that none had a helpful answer. Any other number is that of the
 system. In [WASI 0.3](../build/wasm.md#connections) the
 [driver](../generate/wasi3_names.lyr) asks the host asynchronously for IPv4 and IPv6.
-It gives 13 when the host refuses permission. Earlier WASI targets refuse the operation.
+It gives 13 for an explicit access denial, 111 for a temporary resolver failure,
+200 for an invalid or unresolvable name and 5 for the other host errors.
+Earlier WASI targets refuse the operation.
 
 ## Poll imports
 
