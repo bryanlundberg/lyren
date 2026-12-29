@@ -164,6 +164,13 @@ a bad trailing declaration and an incorrect key before sampling.
   64 KiB allocated for the S0 file and 32 KiB plus 20 bytes per S0 byte
   for the executable. Disk columns measure individual files with `du -sk`.
   Recheck these margins on Linux before tightening. Time remains descriptive.
+  The [budget checks](core/check_budget.lyr) exercise each inclusive limit
+  and the next value, including the zero RSS sentinel. Run them from the
+  root with the packed compiler after boot.
+
+```sh
+"$(cat .work/boot-path)" exec --dialect full .x/bench/specialization/core/check_budget.lyr
+```
 
 ## Darwin arm64 observations
 
