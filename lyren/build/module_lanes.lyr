@@ -1,10 +1,32 @@
 // Targets and plans give the start and end offsets of adjacent misses
-// with identical source. Each queue entry holds member, path and source.
+// with identical source. Each miss holds member, path and source.
+// The byte count and a bounded run of cached rows follow the 256 slots.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, size)
 
 let module_queue := new (bytes, bytes)
+
+// A hit without a pending miss goes straight to the graph. Otherwise
+// remember the preceding miss, the member and the next hit position.
+// The terminating zero is part of the copy, including for nested members.
+let queued_hit : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | queue first entry at end -> match load_word queue 0 with
+    | 0     -> false
+    | count -> (
+      let i    := hit_start + load_word queue hit_bytes_at;
+      let next := i + 12 + (end - at) + 1;
+      match size queue < next with
+        | true  -> false
+        | false -> (
+          let _ := store_word queue i (4 + (count - 1) * 12);
+          let _ := store_word queue (i + 4) first;
+          let _ := store_word queue (i + 8) next;
+          let _ := put_bytes queue (i + 12) entry at end;
+          let _ := store_word queue hit_bytes_at (next - hit_start);
+          true
+        )
+    )
 
 let flush_modules : member_inputs -> bytes -> bytes -> u32 -> bytes -> u32 :=
   | inputs queue b graph pending -> match load_word queue 0 with
@@ -22,7 +44,8 @@ let flush_modules : member_inputs -> bytes -> bytes -> u32 -> bytes -> u32 :=
           let (ends, _) := run_lanes (manifests modules) starts limits batches lanes;
           ends
         );
-      let _ := take_modules inputs modules results limits graph pending 4 0 0;
+      let _ := take_modules inputs modules results limits graph pending 4 0 0 hit_start;
+      let _ := store_word queue hit_bytes_at 0;
       store_word queue 0 0
     )
 
@@ -51,8 +74,8 @@ let module_groups :
 // failed lane one member at a time in queue order for the first diagnostic.
 let take_modules :
   member_inputs -> module_queue -> bytes -> bytes -> u32 -> bytes ->
-  u32 -> u32 -> u32 -> u32 :=
-  | inputs modules results limits graph pending i group reply -> (
+  u32 -> u32 -> u32 -> u32 -> u32 :=
+  | inputs modules results limits graph pending i group reply hit -> (
     let module_queue (queue, b) := modules;
     let at   := group * result_size;
     let rows := match load_word results at with
@@ -63,15 +86,31 @@ let take_modules :
       | 1 -> reply
       | _ -> queued_rows modules [] i;
     let _    := evaluated_member inputs b queue i rows graph pending;
+    let kept := replay_hits inputs modules graph i hit;
     let next := i + 12;
     match next with
       | _ when next = 4 + load_word queue 0 * 12   -> 0
       | _ when next = load_word limits (group * 4) ->
-        take_modules inputs modules results limits graph pending next (group + 1) 0
+        take_modules inputs modules results limits graph pending next (group + 1) 0 kept
       | _ -> (
         let more := rows + 4 + length_only rows;
-        take_modules inputs modules results limits graph pending next group more
+        take_modules inputs modules results limits graph pending next group more kept
       )
+  )
+
+// Reproduce both the graph and the child queue in declaration order.
+let replay_hits : member_inputs -> module_queue -> u32 -> u32 -> u32 -> u32 :=
+  | inputs modules graph miss hit -> (
+    let module_queue (queue, b) := modules;
+    match hit with
+      | _ when hit = hit_start + load_word queue hit_bytes_at -> hit
+      | _ when load_word queue hit = miss -> (
+        let member_inputs (_, _, _, _, nested) := inputs;
+        let first := load_word queue (hit + 4);
+        let _     := add_rows graph nested queue (hit + 12) b first;
+        replay_hits inputs modules graph miss (load_word queue (hit + 8))
+      )
+      | _                                 -> hit
   )
 
 // Only the source enters the compiler. Execute its program once per name.

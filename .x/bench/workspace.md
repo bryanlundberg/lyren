@@ -22,10 +22,14 @@ source files are in the build plan. This exercises workspace discovery,
 planning and reuse of one output. The [synthetic DAG](scale.md) measures a
 different workload.
 
-On a cold walk, adjacent cache misses with byte-for-byte identical
+On a cold or mixed walk, consecutive misses with byte-for-byte identical
 configuration sources share a compilation in a
 [worker](../../lyren/build/module_lanes.lyr) when running in memory.
-With `--linked`, each request still compiles and runs separately.
+A hit after a miss can wait in an 8 KiB buffer. The driver replays it
+after that miss, keeping the order of both the graph and the nested packages.
+If the hit does not fit, the driver finishes the queue first. An entirely
+warm walk writes directly to the graph. With `--linked`, each request
+still compiles and runs separately.
 A worker handles up to eight members and runs the program separately for each
 package name. A failed worker triggers individual evaluations in member order.
 To measure the effect, compare cold builds separately from warm builds and

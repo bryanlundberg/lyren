@@ -379,9 +379,13 @@ let nested_members : u32 -> bytes -> u32 -> bytes -> u32 -> u32 :=
         nested_members nested rows (line_end rows i + 1) b first
       )
 
+let hit_bytes_at := 4 + 256 * 12
+
+let hit_start    := hit_bytes_at + 4
+
 // One walk reuses these buffers: the leaf of a configuration, its path, its
 // source, the slot path after the cache folder, the entry and a key. The last
-// one is the queue of the configurations without cached rows.
+// one keeps the misses and any cached rows waiting behind them.
 let member_buffers := new (bytes, bytes, bytes, bytes, bytes, bytes, bytes)
 
 // read_fd closes the stream and materializes one immutable graph for all
@@ -398,7 +402,7 @@ let workspace_graph : u32 -> u32 -> bytes -> u32 :=
     let entry     := alloc 196608;
     let key       := alloc 16;
     let leaf      := "/.config.lyr";
-    let queue     := alloc (4 + 256 * 12);
+    let queue     := alloc (hit_start + 8192);
     let buffers   := member_buffers (leaf, file_name, source, slot, entry, key, queue);
     let _         := package_rounds inputs buffers graph (graph_rows data) pending;
     read_fd graph
@@ -522,8 +526,8 @@ let rejected_member : u32 -> u32 -> bytes -> u32 :=
     )
     | _          -> invalid_workspace_path 0
 
-// A hit writes the stamped rows straight to the graph, after those of the queued
-// members before it. On a miss, copy only the bytes read for this member before
+// Keep small hits behind queued misses so the next miss can join them.
+// On a miss, copy only the bytes read for this member before
 // the next one reuses the buffer. A full buffer or a read error needs read_fd,
 // which seeks back to the start of the same open module.
 let read_member :
@@ -547,11 +551,12 @@ let read_member :
           | _ when sn = size source -> read_fd fd
           | _                       -> record_bytes source 0 sn;
         let _ := match data with
-          | _ when load_word queue 0 * 12 + 4 = size queue ->
+          | _ when load_word queue 0 * 12 + 4 = hit_bytes_at ->
             flush_modules inputs queue b graph pending
-          | _                                              -> 0;
+          | _                                                -> 0;
         queue_miss queue first path data
       )
+      | _ when queued_hit queue first entry at en -> 0
       | _ -> (
         let _ := flush_modules inputs queue b graph pending;
         let _ := put (entry, en, 0);
