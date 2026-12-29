@@ -100,7 +100,9 @@ next function in a pipe may need it, and an input `ref a` could not give it on. 
 at a value that stays where it is, lend it: `debug (ref name)` shows the name and gives
 the loan back.
 
-For example, `debug (ref v)` shows the current elements of a vec
+Give an empty vec its element type before printing it, as in
+`let v : vec u32 := mut (vec.empty_in r ())`. After a push, the element
+already tells the compiler the type. For example, `debug (ref v)` shows the current elements of a vec
 like its view. A later push leaves that line unchanged. See the
 [vec](../../../tests/next/io/debug_vec.lyr) and
 [list](../../../tests/next/io/debug_list.lyr) examples.
