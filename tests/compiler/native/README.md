@@ -148,6 +148,11 @@ AVX2, which some suites ask for. The runner itself has no part in it, so give `s
 `reuse.lyr` a new number when a suite starts in another way. FILE grows with each new pass.
 Above 1 MiB it does not count any more, so keep its newest lines, as CI does.
 
+Before computing any key or making the processor copies, the runner removes
+`tests/compiler/wasm/core` and `tests/compiler/wasm/poll` from the private copy.
+The `components` job runs those host tests. Changes to the reference engine in
+`tests/compiler/wasm/engine` still invalidate passes because Coda builds it.
+
 The ordered paths come from the same `suite_files` call as the join. For
 example, dropping `poll_process` from the board's host calls must invalidate
 suite 81 even though the file is still in the tree. The last row with a
