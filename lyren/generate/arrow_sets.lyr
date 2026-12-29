@@ -11,14 +11,37 @@ let env.s0.mem.(bytes)
 let arrow_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b code wanted at -> match function_or_arrow wanted with
     | false -> 0
-    | true  -> match only_arrow g b (first_child b (code_value g code)) 0 with
+    | true  -> match meeting_clause g b (first_child b (code_value g code)) 0 0 with
       | 0      -> 0
       | picked -> declared_overload g b code picked 0 at
 
-// The one clause whose first input writes an arrow, or zero where none or more than one
-// does, or where a first input writes no type or a letter, which a function may meet.
-let only_arrow : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b clause found -> match clause with
+// A set of clauses as the argument of a function. A clause value whose clauses split on
+// the type of their first input is a set too, and the domain of the arrow that the
+// callee writes for its input chooses before the value exists, as apply : (seconds ->
+// u32) -> u32 takes the clause of seconds alone from apply (| (m : meters) : u32 -> 1
+// | (s : seconds) : u32 -> 2). The value keeps that clause, and its span shrinks to it,
+// so it holds no local that only another clause names. Where several clauses have that
+// type, or one writes none, the value stays as it is. It is lowered as before, so this
+// gives zero.
+let chosen_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b row node pattern -> (
+    let first  := first_child b node;
+    let domain := arrow_domain b (input_written b pattern);
+    match true with
+      | _ when next_sibling b first = 0 -> 0
+      | _ when domain = 0               -> 0
+      | _ -> match known_type g b row domain with
+        | 0 -> 0
+        | wanted -> match meeting_clause g b first wanted 0 with
+          | 0      -> 0
+          | picked -> kept_clause b node picked
+  )
+
+// The one clause from this one on whose first input meets what is wanted, an arrow for
+// zero or else that type, or zero where none or more than one does, or where a first
+// input writes no type or a letter, which a function or any type may meet.
+let meeting_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b clause wanted found -> match clause with
     | 0 -> found
     | _ -> (
       let first   := first_child b (first_child b clause);
@@ -27,8 +50,23 @@ let only_arrow : bytes -> bytes -> u32 -> u32 -> u32 :=
       match true with
         | _ when first = 0   -> 0
         | _ when written = 0 -> 0
-        | _ when names_parameter g b written   -> 0
-        | _ when aliased_arrow g b written = 0 -> only_arrow g b next found
-        | _ when found = 0 -> only_arrow g b next clause
+        | _ when names_parameter g b written -> 0
+        | _ when opposite (input_meets g b written wanted) ->
+          meeting_clause g b next wanted found
+        | _ when found = 0 -> meeting_clause g b next wanted clause
         | _                -> 0
     )
+
+let input_meets : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b written wanted -> match wanted with
+    | 0 -> 0 < aliased_arrow g b written
+    | _ -> known_type g b 0 written = wanted
+
+let kept_clause : bytes -> u32 -> u32 -> u32 :=
+  | b node picked -> (
+    let _ := store_word b (node   + 12) picked;
+    let _ := store_word b (picked + 16) 0;
+    let _ := store_word b (node + 4) (node_start b picked);
+    let _ := store_word b (node + 8) (node_end   b picked);
+    0
+  )
