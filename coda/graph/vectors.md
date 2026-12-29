@@ -242,6 +242,16 @@ the loop.
   common base subtract the scales first. With no variable term the
   shifted gap itself gives both bounds.
 
+  Save a second form of each incoming address when collecting streams.
+  [Project](affine.lyr) its tag at the actual address scale, before
+  multiplying by the input stride. Sixteen ten-byte forms fit in the
+  space that [across](across.lyr) uses for latches in a separate pass.
+  First subtract the original forms. If two terms remain, try the
+  projected forms and accept only a constant gap. It needs no index.
+  This keeps a common factor such as `x & 127` in `cyclic_wide`, where
+  just one of the two products drops the mask. See
+  [scaled starts](../../tests/compiler/coda/graph/dependences.md#scaled-starts).
+
   For an AND, OR or XOR base, use the [bits of both operands](checks.md#short-loops)
   to refine the [progression](bit_facts.lyr). For instance `(x & 28) | 1`
   has masks (1, 29), so the base advances in steps of four. See

@@ -144,3 +144,26 @@ zero while the read sees 2147483648 and traps. In `flip` toggling bit 30
 before doubling adds 2^31 either way. In `lower` toggling bit 29 adds
 or subtracts 2^30. Compare the [result](modules/scaled_tags_less.coda),
 [edits](remaining.txt) and [calls](access_actions.txt).
+
+## Scaled starts
+
+The loops in [scaled_streams](modules/scaled_streams.coda) use word
+indices with two tag bits above the low eleven bits. The byte address
+is four times the index. Compute the scale after reading the incoming
+jump and before narrowing the index to its progression. As in
+[scaled tags](#scaled-tags), bits 30 and 31 disappear.
+
+- In `apart`, clearing the tag before scaling changes nothing. The
+  second stream adds 16 bytes. In `set`, bit 2 of the index starts
+  clear. Setting it along with bit 30 gives the same distance.
+- In `equal` the starts agree despite flipping both high bits. A lane
+  reads and writes only its own word. All three loops need no test.
+- In `near`, the second stream starts four bytes later. The write
+  supplies the next read, so the loop stays scalar.
+- In `toggle`, bit 1 still matters. The gap is 24 or 8. In `vary`,
+  clearing bit 2 leaves a gap of 20 or 4. Keep both paths. After
+  twelve turns only the smaller gaps propagate the first word to
+  the third word of the second stream.
+
+Compare the [copies](modules/scaled_streams_less.coda), [edits](remaining.txt),
+[scalar calls](access_actions.txt) and [vector calls](vector_loops.txt).

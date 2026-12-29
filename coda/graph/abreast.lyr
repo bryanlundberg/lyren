@@ -411,6 +411,7 @@ let note_stream : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> bool :=
         // Equal strides make the first difference valid on every turn.
         let outer := affine.form b address;
         let form  := affine.incoming b (cells.load4 b entry) outer;
+        let _     := save b (projected count) (affine.project b form);
         let (base, _, _) := form;
         let (width, scale, offset) := affine.steps b form;
         let (low, high) := bounds.affine_arc 0 width scale offset;
@@ -418,10 +419,8 @@ let note_stream : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> bool :=
         let _ := cells.store4 b (starts + 8 * count + 4) high;
         let _ := cells.clear b row (row + stream_size);
         let _ := cells.store b row address;
-        let _ := cells.store  b (row + 2)  k;
-        let _ := cells.store  b (row + 10) base;
-        let _ := cells.store4 b (row + 12) offset;
-        let _ := cells.store4 b (row + 16) scale;
+        let _ := cells.store b (row + 2) k;
+        let _ := save b (row + 10) (base, scale, offset);
         let _ := cells.store b stream_count (count + 1);
         note_order b writes k row
       )
@@ -556,11 +555,21 @@ let forced : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
         )
     )
 
-let saved : bytes -> u32 -> (u32, u32, u32) :=
-  | b row -> (
-    let base := cells.load b (row + 10);
-    (base, cells.load4 b (row + 16), cells.load4 b (row + 12))
+// Ten more bytes per stream in the space used by across.latches
+// in the other pass. Project before removing the input stride.
+let projected : u32 -> u32 :=
+  | k -> ahead.ways + 2 * places.block_room + 10 * k
+
+let save : bytes -> u32 -> (u32, u32, u32) -> u32 :=
+  | b at form -> (
+    let (base, m, p) := form;
+    let _ := cells.store b at base;
+    let _ := cells.store4 b (at + 2) p;
+    cells.store4 b (at + 6) m
   )
+
+let saved : bytes -> u32 -> (u32, u32, u32) :=
+  | b at -> (cells.load b at, cells.load4 b (at + 6), cells.load4 b (at + 2))
 
 // Send a distance and its negative to the same bucket. Keep the first
 // pair for the writer. Look for it even when the table is full.
@@ -599,7 +608,20 @@ let note_test : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   )
 
 let distance : bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
-  | b i k -> affine.gap (saved b (stream k)) (saved b (stream i))
+  | b i k -> (
+    let gap := affine.gap (saved b (stream k + 10)) (saved b (stream i + 10));
+    let (_, _, n, _) := gap;
+    match n with
+      | 0 -> gap
+      | _ -> (
+        // Only a constant is independent of the choice of index.
+        let alt := affine.gap (saved b (projected k)) (saved b (projected i));
+        let (base, _, _, _) := alt;
+        match base with
+          | 0 -> alt
+          | _ -> gap
+      )
+  )
 
 // A hash only skips comparisons. Check both coefficients, the base
 // numbers and the full offset before reusing a test.
