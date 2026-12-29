@@ -79,6 +79,22 @@ checks the inferred proofs against `unique a` and `set_of_prop h`.
 transport along it applies the map. The laws that give a path between two paths are
 opaque. No program computes with one, and a statement that uses it stays small.
 
+## Families of sets
+
+[families.lyr](families.lyr) works with a family `b : a -> type v` over
+`a : type u`. If each `b x` is a set, `functions_set b` shows that the
+dependent functions form a set. The index type can be arbitrary. If it
+too is a set, `pairs_set b` shows that the dependent pairs
+`total b = (x : a, b x)` form a set.
+
+For `s t : total b`, `unpack b s t` turns a path into `components b s t`.
+The first component is a path between the indices. The second compares
+the values after transporting the first value to the second fiber.
+`pack b s t` builds a path from these components by path induction.
+The [slot example](../../../tests/dependent/library/families.lyr) uses both
+operations. [Equal indices alone](../../../tests/dependent/library/unequal_pair.lyr)
+leave the second equation to prove.
+
 ## Sets
 
 [set.lyr](set.lyr) proves that a type is a set if its equality can be decided. `decision a`
