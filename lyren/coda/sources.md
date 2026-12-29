@@ -283,6 +283,13 @@
     cells out of a place, and
     [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let` bindings,
     tuples and calls. [known_callees.lyr](known_callees.lyr) has names for what can fail.
+    [field_inputs.lyr](field_inputs.lyr) looks at a direct callee before writing
+    the call. For a layout record of up to 32 like scalars it tracks the fields
+    read by a simple expression. The call can repeat a needed word in place of
+    an unused one. This leaves [wire2_unused.lyr](wire2_unused.lyr) free to omit
+    loads at their source. A whole-record use or an unknown expression keeps
+    all the words. The [core library test](../../tests/compiler/wasm/core/library.test.mjs)
+    compares the Wasm with direct projections and checks a read across a write.
 34. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
     copies of values that hold flat-memory arrays, and nominal types with
     constructor clauses.

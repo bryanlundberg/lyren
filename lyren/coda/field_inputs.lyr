@@ -1,0 +1,150 @@
+// A slice read gives the words of a record at once. Passing it to a helper
+// keeps even the loads of fields that the helper never reads. After inlining
+// it is too late to drop them: in Coda an arbitrary load can trap.
+//
+// The list made by lower_call_args_inst belongs to this call. Repeat one
+// needed word in unused positions of the same kind. The binding, the order
+// of evaluation and the signature all stay as they were. wire2_unused can
+// now discard the unused reads, but keeps checks and other effects.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let narrow_inputs :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f id fn vs count -> match true with
+    | _ when count < 2             -> 0
+    | _ when inst_fn_base - 1 < id -> 0
+    | _ when jspi_import b e f id  -> 0
+    | _ -> (
+      let clause := only_clause b (declaration_value e id);
+      match coda_clause_guard b clause with
+        | 0 -> narrow_params b e f (clause_body b clause)
+          (coda_explicit_from b (first_child b (first_child b clause))) fn vs count
+        | _ -> 0
+    )
+
+// Stop where counting to the next input would need a full flattening.
+let narrow_params :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f body pat fn vs left -> match true with
+    | _ when left < 2 -> 0
+    | _ when pat = 0  -> 0
+    | _ when type_kind e fn = type_arrow -> (
+      let t := resolve e (type_first e fn);
+      let n := match coda_fixed_word e t with
+        | coda_single _ -> 1
+        | coda_unit     -> 0
+        | coda_inspect  -> match type_kind e t with
+          | kind when kind = type_layout_of ->
+            narrow_record b e f body pat (coda_fields_of e t) vs left
+          | _                               -> 0;
+      match n with
+        | 0 -> 0
+        | _ -> narrow_params b e f body (coda_next_explicit b pat)
+          (resolve e (type_second e fn)) (vs + n) (left - n)
+    )
+    | _                                  -> 0
+
+let narrow_record :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f body pat fields vs left -> match fields with
+    | 0 -> 0
+    | _ -> (
+      let kind := type_kind e (resolve e (field_type e fields));
+      let n    := input_width e fields kind 0;
+      match true with
+        | _ when left < n -> 0
+        | _ when n < 2    -> n
+        | _ -> (
+          let binder := coda_param_binder b e pat;
+          let _      := narrow_binder b e f body binder fields vs n;
+          n
+        )
+    )
+
+let narrow_binder :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f body binder fields vs n -> match binder with
+    | 0 -> 0
+    | _ -> (
+      let (mask, room) := input_reads b e body binder fields 0 48;
+      match room with
+        | 0 -> 0
+        | _ -> repeat_input f vs n mask mask 0
+    )
+
+// One bit per field, one scalar word per bit. A string can own memory.
+let input_width : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e field kind n -> match true with
+    | _ when field = 0          -> n
+    | _ when n = 32             -> 0
+    | _ when kind = type_string -> 0
+    | _ -> (
+      let t := resolve e (field_type e field);
+      match coda_fixed_word e t with
+        | coda_single _ -> match type_kind e t = kind with
+          | true  -> input_width e (next_field e field) kind (n + 1)
+          | false -> 0
+        | coda_inspect  -> 0
+        | coda_unit     -> 0
+    )
+
+// The second result counts visits left. Zero means to keep every field.
+// Inspect only simple expressions. In particular a use of the whole
+// parameter, even just once, rules out narrowing.
+let input_reads :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e node binder fields mask room -> match true with
+    | _ when node = 0 -> (mask, room)
+    | _ when room < 2 -> (0, 0)
+    | _ -> (
+      let child := first_child b node;
+      let (here, rest) := match node_kind b node with
+        | 1 when names_input e node binder -> (0, 0)
+        | 1 -> (mask, room - 1)
+        | 2 -> (mask, room - 1)
+        | 26 when node_kind b child = tree_name -> match names_input e child binder with
+          | true  -> (input_bit b e fields (next_sibling b child) mask 1, room - 1)
+          | false -> (mask, room - 1)
+        | 6  -> input_reads b e child binder fields mask (room - 1)
+        | 8  -> input_reads b e child binder fields mask (room - 1)
+        | 9  -> input_reads b e child binder fields mask (room - 1)
+        | 27 -> input_reads b e child binder fields mask (room - 1)
+        | _  -> (0, 0);
+      match rest with
+        | 0 -> (0, 0)
+        | _ -> input_reads b e (next_sibling b node) binder fields here rest
+    )
+
+let names_input : bytes -> u32 -> u32 -> bool :=
+  | e node binder -> match marked_meaning e node with
+    | means_local id   -> id = binder
+    | means_declared _ -> false
+    | means_nothing    -> false
+    | means_prelude    -> false
+
+let input_bit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e field label mask bit -> match field with
+    | 0 -> 4294967295
+    | _ when same_name b label (field_name b (field_element e field)) ->
+      coda_add_bit mask bit
+    | _ -> input_bit b e (next_field e field) label mask (bit * 2)
+
+// Find a live word before changing any argument. A mask of zero can
+// also mean that the parameter itself is unused.
+let repeat_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f vs n mask rest i -> match true with
+    | _ when i = n        -> 0
+    | _ when rest % 2 = 1 -> fill_inputs f vs n mask (ir_vlist_at f (vs + i))
+    | _                   -> repeat_input f vs n mask (rest / 2) (i + 1)
+
+let fill_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f vs n mask word -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := match mask % 2 with
+        | 0 -> ir_vlist_set f vs word
+        | _ -> 0;
+      fill_inputs f (vs + 1) (n - 1) (mask / 2) word
+    )

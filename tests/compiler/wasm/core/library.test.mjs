@@ -115,6 +115,59 @@ test('a core library can borrow a larger memory at instantiation', async () => {
     WebAssembly.RuntimeError)
 })
 
+test('a helper reads just the fields it uses from a captured record', () => {
+  const source = 'tests/compiler/wasm/core/field_inputs.lyr'
+  const code = readFileSync(source, 'utf8')
+  const inline = code.replace('    total p\n', '    p.x + p.y\n')
+  assert.notEqual(inline, code)
+  const direct = dir + '/direct.lyr'
+  writeFileSync(direct, inline)
+
+  for (const imported of [false, true]) {
+    const compile = file => {
+      const path = dir + '/fields.wasm'
+      const flags = imported ? ['--import-memory'] : []
+      const result = build('--wasm-core', ...flags, '--host-buffer', '65536',
+        file, '--out', path)
+      assert.equal(result.status, 0, result.stderr)
+      return readFileSync(path)
+    }
+    // Inlining alone used to leave six extra i64.load and drop pairs.
+    const bytes = compile(source)
+    assert.deepEqual(bytes, compile(direct))
+    const module = new WebAssembly.Module(bytes)
+    const imports = {}
+    if (imported) {
+      const [layout] = WebAssembly.Module.customSections(module, 'lyren.memory')
+      const initial = new DataView(layout).getUint32(0, true)
+      imports.env = { memory: new WebAssembly.Memory({ initial }) }
+    }
+    const { exports: e } = new WebAssembly.Instance(module, imports)
+    const [base] = e.host_buffer()
+    const ps = new Float64Array(e.memory.buffer, base, 16)
+    ps.set([3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59])
+    for (const read of [e.via_record, e.via_field]) {
+      assert.deepEqual(read(base, 2, 1), [0, 60])
+      assert.deepEqual(read(base, 1, 1), [1, 0])
+      assert.deepEqual(read(base, 2, -1), [1, 0])
+    }
+    // A selected field alongside the whole value needs every original word.
+    assert.deepEqual(e.whole(base, 2, 0), [0, 17, ...ps.slice(0, 8)])
+    assert.deepEqual(e.pair(base, 2, 0, 1), [0, (7 - 41) + (17 - 53)])
+    assert.deepEqual(e.pair(base, 1, 0, 1), [1, 0])
+    assert.deepEqual(e.saved(base, 2, 0, 101), [0, 3 + 5 + 23])
+    assert.equal(ps[0], 101)
+    assert.deepEqual(e.saved(base, 0, 0, 103), [1, 0])
+    assert.equal(ps[0], 101)
+    if (imported) {
+      e.memory.grow(1)
+      assert.deepEqual(e.via_record(base, 2, 0), [0, 106])
+      assert.throws(() => e.via_record(e.memory.buffer.byteLength, 1, 0),
+        WebAssembly.RuntimeError)
+    }
+  }
+})
+
 function calls(importMemory = false) {
   const path = dir + (importMemory ? '/imported-calls.wasm' : '/calls.wasm')
   const src = 'tests/compiler/wasm/core/calls.lyr'
