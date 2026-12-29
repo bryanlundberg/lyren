@@ -123,6 +123,8 @@ scalars, IEEE bits, fixed integer widths and the kept tree of a snapshot
 across compaction and closing.
 
 For `lsp_names_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr`,
+[renames.lyr](../../../tests/compiler/lsp/renames.lyr),
+[signature_help.lyr](../../../tests/compiler/lsp/signature_help.lyr),
 [semantic.lyr](../../../tests/compiler/lsp/semantic.lyr) and
 [names.lyr](../../../tests/compiler/lsp/names.lyr) to another copy of the prefix. It
 asks for definitions, references and highlights of locals, declarations, operations,
@@ -261,6 +263,27 @@ record store with `client.lyr`, `documents.lyr`, `hover.lyr` and
 Pass the absolute tool directory as the only argument. The client
 checks the default and opt-in sessions over pipes, including diagnostics
 and recovery after incremental edits.
+
+## Signature help
+
+Invoke `textDocument/signatureHelp` at an argument of a direct call in the
+full dialect. For example, with `let plus : u32 -> u32 -> u32 := | a b -> a + b`,
+a request just after the space in `plus 1 ` shows `plus : u32 -> u32 -> u32`
+with the second parameter active. Immediately after the digit the first
+parameter is still active. The server advertises manual invocation.
+
+The router sends J with the request ID, a tab and the cursor byte offset.
+[The name filter](../signature_help.lyr) chooses the innermost application
+whose arguments have begun. It resolves the function as for a definition.
+A space or tab after a bare function name selects its first argument.
+Only a function declared in the current document with a written arrow
+type supplies a signature. The label includes the original type and names.
+Each explicit input contributes one parameter, including a function type
+in parentheses. Braced inputs do not advance the active parameter.
+
+An incomplete tree, a shadowing local, an imported function, a position
+inside a braced argument or a call with no parameter left gives `null`.
+So do S0 and configuration files.
 
 ## Semantic tokens
 

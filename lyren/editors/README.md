@@ -62,6 +62,8 @@ server's only trigger character, and `<C-y>` accepts an item. The omnifunc
 (`<C-x><C-o>`) works too. Other languages keep their own completion. The
 server offers [semantic highlighting](../lsp/native/README.md#semantic-tokens)
 of resolved names and [local rename](../lsp/rename.md) in the full dialect.
+At an argument of a call, use `:lua vim.lsp.buf.signature_help()` to see
+the [declared type and active parameter](../lsp/native/README.md#signature-help).
 To keep the files without starting the server, call `vim.lsp.enable('lyren', false)` in your
 configuration.
 
