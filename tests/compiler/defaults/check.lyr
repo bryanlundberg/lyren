@@ -1,5 +1,5 @@
-// Suite 39. The S0 entry supplies spans from the shared JSONL reader and
-// prints the selected part of each verdict. Span ends are exclusive.
+// Suite 39. Read the construction rows and select the part of each verdict
+// to print. Span ends are exclusive.
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool, false, true),
@@ -56,6 +56,56 @@ let bytes_match : bytes -> u32 -> bytes -> u32 -> u32 -> bool / diverge :=
   )
   | _ _ _ _ _ -> false
 
+// The suite reads quoted fields, not arbitrary JSON. A missing key has an
+// empty span at stop. Keep malformed values separate from missing fields.
+let {pub} field_result := (
+  | field_span (u32, u32)
+  | expected_string
+  | escaped_string
+  | open_string
+)
+
+let spaces_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | input i stop when i < stop ∧ i < slice.len input -> (
+    match input[i] with
+      | 32 -> spaces_end input (i + 1) stop
+      | _  -> i
+  )
+  | _ _ stop -> stop
+
+let string_end : bytes -> u32 -> u32 -> u32 -> field_result / diverge :=
+  | input start i stop when i < stop ∧ i < slice.len input -> (
+    match input[i] with
+      | 34 -> field_span (start, i)
+      | 92 -> escaped_string
+      | _  -> string_end input start (i + 1) stop
+  )
+  | _ _ _ _ -> open_string
+
+let string_at : bytes -> u32 -> u32 -> field_result / diverge :=
+  | input i stop when i < stop ∧ i < slice.len input -> (
+    match input[i] with
+      | 34 -> string_end input (i + 1) (i + 1) stop
+      | _  -> expected_string
+  )
+  | _ _ _ -> expected_string
+
+// A quoted word used as a value is not a key. Look for the colon before
+// committing to a match, even if the same word appears twice on the line.
+let {pub} row_field : bytes -> bytes -> u32 -> u32 -> field_result / diverge :=
+  | input key i stop when i < stop ∧ slice.len key ≤ stop - i -> (
+    match bytes_match input i key 0 (slice.len key) with
+      | false -> row_field input key (i + 1) stop
+      | true  -> (
+        let colon := spaces_end input (i + slice.len key) stop;
+        match colon < stop ∧ colon < slice.len input with
+          | true when input[colon] = 58 ->
+            string_at input (spaces_end input (colon + 1) stop) stop
+          | _                           -> row_field input key (i + 1) stop
+      )
+  )
+  | _ _ _ stop -> field_span (stop, stop)
+
 let same_part : bytes -> u32 -> u32 -> (u32, u32) -> bool / diverge :=
   | input i stop (start, end) when stop - i = end - start ->
     bytes_match input i input start (stop - i)
@@ -92,10 +142,10 @@ let {pub} compare_verdict :
     let runs := match decide_bool (verb - said = slice.len accepted) with
       | true  -> bytes_match input said accepted 0 (slice.len accepted)
       | false -> false;
-    match true with
-      | _ when ¬status_ok -> wrong_status
-      | _ when ¬rule_ok   -> wrong_rule
-      | _ when adjacent   -> show_until noun
+    match status_ok with
+      | false           -> wrong_status
+      | _ when ¬rule_ok -> wrong_rule
+      | _ when adjacent -> show_until noun
       | _ when runs -> (
         match bytes_match input verb entries 0 (slice.len entries) with
           | true  -> show_until stop

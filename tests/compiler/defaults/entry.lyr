@@ -1,19 +1,31 @@
-// S0 adapter for the shared row reader. The input holds verdict lines,
-// then the JSONL rows and finally the fixtures headed by their row ids.
+// Stream I/O and fixture lookup still come from the shared S0 replay.
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes)
 
-// Supply the two literal byte strings here since next_module takes slices
+let read_field : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | input key start stop -> match row_field input key start stop with
+    | field_span span -> span
+    | expected_string -> bad_field "expected a string"
+    | escaped_string  -> bad_field "escapes are not used in guard rows"
+    | open_string     -> bad_field "unterminated string"
+
+let bad_field : bytes -> (u32, u32) :=
+  | why -> (
+    let _ := fail_replay "rows" why;
+    (0, 0)
+  )
+
+// Supply the literal byte strings here since next_module takes slices
 // from its caller but cannot yet write text literals.
 let check_fixture : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | input start stop said said_end -> (
-    let status := text_field input "\"status\"" start stop;
-    let (named, named_end) := text_field input "\"rule\"" start stop;
+    let status := read_field input "\"status\"" start stop;
+    let (named, named_end) := read_field input "\"rule\"" start stop;
     let rule := match named_end - named with
-      | 0 -> text_field input "\"feature\"" start stop
+      | 0 -> read_field input "\"feature\"" start stop
       | _ -> (named, named_end);
-    let (other, other_end) := text_field input "\"neighbor\"" start stop;
+    let (other, other_end) := read_field input "\"neighbor\"" start stop;
     let adjacent := other < other_end;
     let result   := compare_verdict input (said, said_end) status rule adjacent
       "accepted" " entries ";
@@ -30,7 +42,7 @@ let check_fixture : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let check_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | input start stop rows fixtures n -> (
-    let (id, id_stop) := text_field input "\"id\"" start stop;
+    let (id, id_stop) := read_field input "\"id\"" start stop;
     let found := find_fixture input fixtures n id id_stop;
     let (said, said_end) := verdict_of input 0 rows (id, id_stop);
     let _ := print_span input id id_stop;

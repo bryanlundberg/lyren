@@ -18,11 +18,11 @@ listed the same way and must match [pins.txt](pins.txt).
 
 For [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409), the suite
 lowers [check.lyr](check.lyr) from full Lyren with
-[`next_module`](../../../lyren/modules/README.md). It finds verdicts by id,
-checks the status, rule and run, and selects the span to print. The S0
-[entry](entry.lyr) reads the fields with [rows.lyr](../guards/rows.lyr)
-and writes the listing. Moving that entry requires a full-dialect row
-reader and a way to run its stream I/O in the native suite.
+[`next_module`](../../../lyren/modules/README.md). It reads quoted fields
+as spans within a single row and finds verdicts by id. It checks the status,
+rule and run and selects the span to print. The S0 [entry](entry.lyr)
+supplies the quoted keys and prints the listing. It still uses the shared
+[rows.lyr](../guards/rows.lyr) for fixture lookup and stream I/O.
 
 The replay never chooses a program or an answer by id. For each row it
 reads `expect`, finds the program whose first line names that id and
@@ -125,6 +125,11 @@ evaluator's run, as a scenario row shows it.
 | [self_field](pins/self_field.lyr) | self | The default stands in an initializer that the entry leaves out: unsupported, never rejected. |
 
 ## Controls
+
+A quoted word such as `"status"` used as a value before the key does not
+select the field. A key needs a following colon, with optional spaces.
+A missing key gives the empty span. A number in place of the string,
+a backslash or a missing closing quote fails the replay on that row.
 
 Each of these changes made the comparison fail.
 
