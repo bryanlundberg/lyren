@@ -72,12 +72,8 @@ let lower_container : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
-// The reservation pushes an entry that returns the slot, so a failure of
-// the initializer leaves no reserved slot behind. Nothing tells the
-// payload before the initializer runs, so the reservation prints as one of
-// a handle, and the fill writes the layout of the value with its words. A
-// value that box e stages in a block keeps its words in a block of the box,
-// see init_block.
+// Keep the reservation below the individual fields on the unwind stack. Until
+// publication it owns only raw storage, never the fields themselves.
 let lower_box_init : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b argument at -> match generation_failed g with
     | true  -> (0, 0)
@@ -86,46 +82,49 @@ let lower_box_init : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       let _        := note_request g at;
       let _        := note_reason  g reason_oom;
       let (status, handle) := begin_operation g at;
-      let _ := emit_text g "slot_reserve m 3";
-      let _ := end_step g status at;
-      let _ := push_unwind g unwind_release handle at;
-      match block_payload g b argument with
-        | 0     -> init_slot g b argument handle selected at
-        | shown -> init_block g b argument handle selected shown at
+      let _ := emit_text g "slot_reserve m ";
+      // Lowering the payload tells us the width to insert in the reservation.
+      let width := output_size g;
+      let _     := end_step g status at;
+      let _     := push_unwind g unwind_release handle at;
+      let (ty, operand) := lower g b argument;
+      match true with
+        | _ when generation_failed g        -> (0, 0)
+        | _ when opposite (box_contents ty) -> not_lowered g at
+        | _ -> (
+          let reach := value_region g ty operand;
+          let words := words_of ty;
+          let stop  := output_size g;
+          let count := match true with
+            | _ when fields_fit ty 0 -> 0
+            | _ when own_block ty    -> words + 1
+            | _                      -> words;
+          let _ := emit_decimal g count;
+          let _ := bring_forward g width stop;
+          match count with
+            | 0 -> fill_reserved g b handle ty operand words reach selected at
+            | _ -> (
+              let block := fill_block g b handle ty operand at;
+              fill_reserved g b handle ty block 1 reach selected at
+            )
+        )
     )
 
-let init_slot : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b argument handle selected at -> (
-    let (ty, operand) := lower g b argument;
-    let reach := region_of g operand;
-    match true with
-      | _ when generation_failed g      -> (0, 0)
-      | _ when opposite (fills_slot ty) -> not_lowered g at
-      | _ -> fill_reserved g b handle ty operand (words_of ty) reach selected at
-  )
-
-// A value of more words than the slot holds, as (u64 5, u32 6), lies in a block of the
-// box, as box e puts it. Chapter 25 asks a direct initializer to acquire its whole
-// destination before the value runs, so the block is made with the slot, the value's
-// words go there once, and a failure of the value returns both. Only a type that the
-// value shows before it runs tells the size of the block.
-let init_block :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b argument handle selected shown at -> (
-    let words := payload_words shown;
-    let block := reserve_block g words at;
-    let _     := push_unwind g unwind_block block at;
-    let (ty, operand) := lower g b argument;
-    match true with
-      | _ when generation_failed g   -> (0, 0)
-      | _ when opposite (ty = shown) -> not_lowered g at
-      | _ -> (
-        let _ := reserve_wildcard g at;
-        let _ := emit_on_line g 0 "let _ := ";
-        let _ := put_field g b block operand 0 words;
-        let _ := pop_unwind g 1;
-        fill_reserved g b handle ty block 1 (value_region g ty operand) selected at
-      )
+// The operands of a product are aliases for its fields, see gather_words.
+// Write them once, into the block that the reserved slot already owns.
+let fill_block : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b handle ty operand at -> (
+    let block := fresh_variable g at;
+    let _     := emit_binding  g block;
+    let _     := emit_text     g "slot_first m ";
+    let _     := emit_variable g handle;
+    let _     := emit_byte     g 59;
+    let _     := reserve_wildcard g at;
+    let _     := emit_on_line g 0 "let _ := ";
+    let _     := match own_block ty with
+      | false -> put_field g b block operand 0 (words_of ty)
+      | true  -> put_owner g b block operand ty (kept_row g ty at);
+    block
   )
 
 // Write the words of a value into the slot that the reservation holds, which keeps them
@@ -145,37 +144,6 @@ let fill_reserved :
     let _ := set_region g handle (union_of selected reach);
     (box_type g ty at, handle)
   )
-
-// The type of a value that box e would keep in a block, as it shows before it runs, or
-// zero. One with owners of its own needs their cleanup in the block and stays
-// unsupported.
-let block_payload : bytes -> bytes -> u32 -> u32 :=
-  | g b argument -> (
-    let shown := evident_type g b (unwrapped b argument);
-    match true with
-      | _ when shown = 0 -> 0
-      | _ when opposite (box_contents shown) -> 0
-      | _ when fields_fit shown 0            -> 0
-      | _ when own_block shown               -> 0
-      | _ when payload_words shown < 2       -> 0
-      | _                                    -> shown
-  )
-
-// A block of words, as new_block makes one, that nothing has written yet.
-let reserve_block : bytes -> u32 -> u32 -> u32 :=
-  | g words at -> (
-    let block := fresh_variable g at;
-    let _     := emit_binding g block;
-    let _     := emit_block g type_word words;
-    let _     := emit_byte g 59;
-    block
-  )
-
-// Whether box e would hold the value in the words of its slot, see lower_container.
-let fills_slot : u32 -> bool :=
-  | ty -> match box_contents ty with
-    | true  -> fields_fit ty 0
-    | false -> false
 
 // box p for a value in a box. A declaration named box hides the word.
 let opened_box : bytes -> bytes -> u32 -> (u32, u32) :=
@@ -224,12 +192,17 @@ let stage_cleanup_block : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b operand ty action at -> (
     let words := words_of ty;
     let block := new_block g type_word (words + 1) 1 at;
-    let _     := emit_text     g "block_put m ";
-    let _     := emit_variable g block;
-    let _     := emit_text     g " 0 ";
-    let _     := emit_decimal  g action;
-    let _     := put_field g b block (operand - 1) 1 (words + 1);
+    let _     := put_owner g b block operand ty action;
     block
+  )
+
+let put_owner : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b block operand ty action -> (
+    let _ := emit_text     g "block_put m ";
+    let _ := emit_variable g block;
+    let _ := emit_text     g " 0 ";
+    let _ := emit_decimal  g action;
+    put_field g b block (operand - 1) 1 (words_of ty + 1)
   )
 
 let put_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=

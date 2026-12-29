@@ -658,9 +658,9 @@ its value. Status 1 means it failed and already dropped what it held.
 - **Direct initialization.** `box e` is an ordinary strict call: it
   evaluates `e`, then requests the box's slot, like a constructor with
   one field. `box.init e` reserves the box's slot first and runs `e` only when the
-  reservation succeeds, then fills the slot once with its value and layout. A failure
-  of `e` returns the reserved slot, which never held a payload, so it prints no
-  cleanup. The value may be one that `box e` keeps in the words of its slot. One that
-  `box e` moves into a block, as an array or a string, stays unsupported.
+  reservation succeeds. For a wider value the slot owns its final block before
+  the first field runs. Scalar words and handles go straight into that block.
+  A failure unwinds the fields before releasing the raw storage. Only the final
+  fill publishes the layout and transfers ownership of the fields to the box.
 - **Matches.** How a match chooses its arm, and what an arm owns, see
   [matches](matches.md).
