@@ -7,8 +7,9 @@ let env.core.(
 )
 
 let env.answers.(
-  bad_window, line_length, more_line, record_line, answer_end, captured_line,
-  version_window, same_answer, verifier_end, verifier_line, version_line
+  answer_match, answer_window, invalid_window, more_answer, bad_window, line_length,
+  more_line, record_line, answer_end, captured_line, version_window, same_answer,
+  verifier_end, verifier_line, version_line
 )
 let env.std.host.(exit, failure, success)
 
@@ -22,7 +23,7 @@ let main : () -> exit / diverge :=
     let cr    := agrees "Json 100" "Json 100\r\n";
     let good  := timed ∧ final ∧ empty ∧ terminators () ∧ rows () ∧ records ();
     match (good, short, extra, cr) with
-      | (true, false, false, false) -> success
+      | (true, false, false, false) -> comparisons ()
       | _                           -> failure 1
   )
 
@@ -125,4 +126,72 @@ let progress : () -> bool / diverge :=
         bad_window
       ) -> true
       | _ -> false
+  )
+
+// Refill the same scratch position after exactly matching the reference.
+// The next byte still distinguishes a delimiter from a longer answer.
+let comparisons : () -> exit / diverge :=
+  | () -> (
+    let want  := str.bytes "AB";
+    let first := answer_window want (str.bytes "XABZ") (1, 2) 0 3;
+    match first with
+      | more_answer offset -> (
+        let lf    := answer_window want (str.bytes "X\nZ")   (1, 1) offset 3;
+        let nul   := answer_window want (str.bytes "X\u{0}") (1, 1) offset 3;
+        let cr    := answer_window want (str.bytes "X\r\n")  (1, 1) offset 3;
+        let extra := answer_window want (str.bytes "XC")     (1, 1) offset 3;
+        match (offset, lf, nul, cr, extra) with
+          | (
+            2,
+            answer_match true,
+            answer_match true,
+            answer_match false,
+            answer_match false
+          ) -> tails ()
+          | _ -> failure 2
+      )
+      | _                  -> failure 3
+  )
+
+let tails : () -> exit / diverge :=
+  | () -> (
+    let want  := str.bytes "AB\nsecond";
+    let data  := str.bytes "XABC";
+    let exact := answer_window want data (1, 2) 0 2;
+    let short := answer_window want data (1, 1) 0 1;
+    let tail  := answer_window want data (2, 1) 1 2;
+    let wrong := answer_window want data (3, 1) 1 2;
+    let empty := answer_window (str.bytes "") data (4, 0) 0 0;
+    let early := answer_window want (str.bytes "AB\n") (0, 3) 0 99;
+    match (exact, short, tail, wrong, empty, early) with
+      | (
+        answer_match true,
+        answer_match false,
+        answer_match true,
+        answer_match false,
+        answer_match true,
+        answer_match true
+      ) -> invalid ()
+      | _ -> failure 4
+  )
+
+let invalid : () -> exit / diverge :=
+  | () -> (
+    let data  := str.bytes "ab";
+    let past  := answer_window data data (2, 1) 0 1;
+    let stuck := answer_window data data (0, 0) 0 1;
+    let large := answer_window data data (4294967295, 1) 0 1;
+    let short := answer_window data data (0, 2) 1 2;
+    let wrap  := answer_window data data (0, 2) 4294967294 4294967295;
+    let over  := answer_window data data (0, 1) 4 3;
+    match (past, stuck, large, short, wrap, over) with
+      | (
+        invalid_window,
+        invalid_window,
+        invalid_window,
+        invalid_window,
+        invalid_window,
+        invalid_window
+      ) -> success
+      | _ -> failure 5
   )

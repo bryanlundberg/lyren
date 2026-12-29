@@ -124,15 +124,13 @@ records in the same 32 KiB transfer window used for version output.
 Only the position in the grammar and the partial number carry over
 between windows. Process capture stays unchanged.
 
-Warmup and measured launches share a local answer buffer across all rows.
-The [reader](core/answers.lyr) asks for at least 32 bytes on first use
-so a longer short answer can fit too. It includes one byte for the
-terminating NUL and restores it when the next program prints less.
-When a capture no longer fits, both reports double the previous capacity
-up to 4096 bytes. A first capture over 31 bytes or a jump beyond that
-growth gets its exact length plus one. This bounds spare room for short
-lines while the host retains all previous buffers. Allocation happens
-after the clock stops.
+For warmup and measured launches, the [host](record_answer.lyr) reads
+the local answer in windows of at most 32 KiB. The [comparison](core/answers.lyr)
+keeps just the offset into the reference between reads. A window ending
+exactly at the last expected byte still needs the next byte if the record
+continues. Bytes outside the occupied span never count. Neither report
+allocates or copies a second buffer for the sample.
+
 AWFY keeps the path to `request.json` across rows. Every timed launch
 opens it again and transfers the descriptor to the process launcher.
 A harness time may straddle two windows. An embedded NUL ends the

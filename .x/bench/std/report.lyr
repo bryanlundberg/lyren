@@ -20,11 +20,11 @@ let main : u32 -> u32 :=
     let ports := prepare_ports dir (arg 4);
     let _     := out (literal "| Program | Lyren | Go | Rust | MoonBit |\n");
     let _     := out (literal "| --- | ---: | ---: | ---: | ---: |\n");
-    named_rows (build, ports) layout 5 (alloc 0, alloc 0, alloc 0)
+    named_rows (build, ports) layout 5 (alloc 0, alloc 0)
   )
 
 let named_rows :
-  (build_paths, library_ports) -> row_layout -> u32 -> (bytes, bytes, bytes) -> u32 :=
+  (build_paths, library_ports) -> row_layout -> u32 -> (bytes, bytes) -> u32 :=
   | tools layout i previous -> match select_program i (arg i) with
     | use_manifest   -> (
       let names := file (literal ".x/bench/std/programs.txt");
@@ -40,7 +40,7 @@ let named_rows :
 // The record buffer has one trailing NUL after the last LF.
 let all_rows :
   (build_paths, library_ports) -> row_layout -> bytes -> (u32, u32) ->
-    (bytes, bytes, bytes) -> u32 :=
+    (bytes, bytes) -> u32 :=
   | tools layout data cursor previous -> (
     let (status, next, (start, end)) := next_library data cursor;
     match status with
@@ -55,8 +55,8 @@ let all_rows :
 
 let print_row :
   (build_paths, library_ports) -> row_layout -> u32 ->
-    (bytes, bytes, bytes) -> (bytes, bytes, bytes) :=
-  | (build, ports) layout id (old, text, previous) -> (
+    (bytes, bytes) -> (bytes, bytes) :=
+  | (build, ports) layout id (old, text) -> (
     let (valid, (stride, room, extra)) := prepare_row library_report layout old;
     let _     := ensure valid "Timing table too large.\n";
     let table := match room with
@@ -75,14 +75,14 @@ let print_row :
         let rust := build_source rust_files id;
         (go, rust, moon_program moon id)
       );
-    let slots   := library_slots table stride (path, go, rust, other);
-    let _       := ensure slots "Missing program slot.\n";
-    let want    := expected_line (answer path) 0;
-    let start   := begin_rounds table stride;
-    let capture := rounds table stride want start previous;
-    let row     := library_cells table stride output;
+    let slots := library_slots table stride (path, go, rust, other);
+    let _     := ensure slots "Missing program slot.\n";
+    let want  := expected_line (answer path) 0;
+    let start := begin_rounds table stride;
+    let _     := rounds table stride want start;
+    let row   := library_cells table stride output;
     let _ := out (cat (literal "| `") (append id (literal "` |")) (append row (lf 0)));
-    (table, output, capture)
+    (table, output)
   )
 
 let prepare_ports : u32 -> u32 -> library_ports :=
@@ -184,40 +184,29 @@ let expected_line : u32 -> u32 -> (bytes, u32) :=
       )
   )
 
-let rounds : bytes -> u32 -> (bytes, u32) -> report_action -> bytes -> bytes :=
-  | table stride answer action previous -> match action with
-    | timing_complete -> previous
-    | missing_slot    -> (
-      let _ := fail "Missing timing slot.\n";
-      previous
-    )
+let rounds : bytes -> u32 -> (bytes, u32) -> report_action -> u32 :=
+  | table stride answer action -> match action with
+    | timing_complete -> 0
+    | missing_slot    -> fail "Missing timing slot.\n"
     | run_sample sample -> (
       let (path, _, cursor) := sample;
-      let (us, data) := timed path answer previous;
+      let us   := timed path answer;
       let next := finish_sample table stride cursor us;
-      rounds table stride answer next data
+      rounds table stride answer next
     )
 
-let timed : u32 -> (bytes, u32) -> bytes -> (u32, bytes) :=
-  | path (want, limit) previous -> (
+let timed : u32 -> (bytes, u32) -> u32 :=
+  | path (want, limit) -> (
     let (start, ns) := host_monotonic 0;
     let output := answer path;
     let (stop, end) := host_monotonic 0;
     let clocks := (start, ns, stop, end);
-    let used   := answer_bytes limit (length_only output);
-    let data   := match next_capture previous used with
-      | keep_capture       -> previous
-      | grow_capture space -> alloc space
-      | invalid_capture -> (
-        let _ := fail "Report driver I/O failed.\n";
-        previous
-      );
-    let _     := read_store (output + 4) data 0 used;
-    let value := match library_time want data clocks with
+    let used   := answer_bytes limit (io_result (length_only output));
+    let ok     := compare_record want (output + 4) 0 used;
+    match finish_library ok clocks with
       | library_us us    -> us
       | different_answer -> fail "Two programs differ.\n"
-      | hour_limit       -> fail "A program took an hour.\n";
-    (value, data)
+      | hour_limit       -> fail "A program took an hour.\n"
   )
 
 // Four cells of at most 24 bytes each, in program order.

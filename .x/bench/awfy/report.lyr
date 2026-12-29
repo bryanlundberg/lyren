@@ -29,7 +29,7 @@ let main : u32 -> u32 :=
     let dest    := append dir (literal "/awfy-");
     let build   := build_prefixes (cmd, literal ".lyr\t--out\t", dest);
     let tools   := (build, original, ports, records, request);
-    all_rows tools layout (buffer table) (0, 0) (alloc 0, alloc 0, alloc 0)
+    all_rows tools layout (buffer table) (0, 0) (alloc 0, alloc 0)
   )
 
 // A line for each column that has times, and one for each checkout.
@@ -134,7 +134,7 @@ let language : harness_kind -> bytes :=
 // A record buffer includes one trailing NUL after the last LF.
 let all_rows :
   (build_paths, u32, u32, bytes, bytes) -> row_layout -> bytes -> (u32, u32) ->
-    (bytes, bytes, bytes) -> u32 :=
+    (bytes, bytes) -> u32 :=
   | tools layout data cursor previous -> (
     let (status, next, (a, b), (c, d), (e, f)) := next_benchmark data cursor;
     match status with
@@ -152,8 +152,8 @@ let all_rows :
 
 let print_row :
   (build_paths, u32, u32, bytes, bytes) -> row_layout -> (u32, u32, u32) ->
-    (bytes, bytes, bytes) -> (bytes, bytes, bytes) :=
-  | tools layout (name, call, answer) (old, text, previous) -> (
+    (bytes, bytes) -> (bytes, bytes) :=
+  | tools layout (name, call, answer) (old, text) -> (
     let (build, original, ports, records, request) := tools;
     let (valid, (stride, room, extra)) := prepare_row awfy_report layout old;
     let _     := ensure valid "Timing table too large.\n";
@@ -164,17 +164,17 @@ let print_row :
       | 0                -> text
       | _ when extra = 0 -> table
       | _                -> alloc extra;
-    let path    := build_lyren build name;
-    let _       := ensure (set_program table stride 0 path) "Missing program slot.\n";
-    let _       := store_calls table stride (call, original, ports, records) 1;
-    let start   := begin_rounds table stride;
-    let want    := buffer answer;
-    let inputs  := (request, want, answer_end want);
-    let capture := rounds table stride inputs start previous;
-    let _       := out (cat (literal "| `") name (literal "` |"));
-    let _       := print_cells table stride output;
-    let _       := out (lf 0);
-    (table, output, capture)
+    let path   := build_lyren build name;
+    let _      := ensure (set_program table stride 0 path) "Missing program slot.\n";
+    let _      := store_calls table stride (call, original, ports, records) 1;
+    let start  := begin_rounds table stride;
+    let want   := buffer answer;
+    let inputs := (request, want, answer_end want);
+    let _      := rounds table stride inputs start;
+    let _      := out (cat (literal "| `") name (literal "` |"));
+    let _      := print_cells table stride output;
+    let _      := out (lf 0);
+    (table, output)
   )
 
 let build_lyren : build_paths -> u32 -> u32 :=
@@ -212,25 +212,22 @@ let store_calls : bytes -> u32 -> (u32, u32, u32, bytes) -> u32 -> u32 :=
       )
   )
 
-let rounds : bytes -> u32 -> (bytes, bytes, u32) -> report_action -> bytes -> bytes :=
-  | table stride inputs action previous -> match action with
-    | timing_complete -> previous
-    | missing_slot    -> (
-      let _ := fail "Missing timing slot.\n";
-      previous
-    )
+let rounds : bytes -> u32 -> (bytes, bytes, u32) -> report_action -> u32 :=
+  | table stride inputs action -> match action with
+    | timing_complete -> 0
+    | missing_slot    -> fail "Missing timing slot.\n"
     | run_sample sample -> (
       let (path, column, cursor) := sample;
-      let (us, data) := timed path column inputs previous;
+      let us   := timed path column inputs;
       let next := finish_sample table stride cursor us;
-      rounds table stride inputs next data
+      rounds table stride inputs next
     )
 
 // The microseconds of one run. Those of a program in Lyren go from the start of its
 // process to its end, and the original tells how long its benchmark took without the
 // start.
-let timed : u32 -> u32 -> (bytes, bytes, u32) -> bytes -> (u32, bytes) :=
-  | argv column (request, answer, limit) previous -> (
+let timed : u32 -> u32 -> (bytes, bytes, u32) -> u32 :=
+  | argv column (request, answer, limit) -> (
     let (start, ns) := host_monotonic 0;
     let src    := io_result (host_open (0, 0, request));
     let status := capture_fd argv src 0;
@@ -242,11 +239,12 @@ let timed : u32 -> u32 -> (bytes, bytes, u32) -> bytes -> (u32, bytes) :=
     let text  := stream 1;
     let total := io_result (length_only text);
     match plan_output column limit total with
-      | harness_output total -> (
-        let time := read_runtime (text + 4) total first_colon;
-        (time, previous)
+      | harness_output total -> read_runtime (text + 4) total first_colon
+      | local_output used    -> (
+        let ok := compare_record answer (text + 4) 0 used;
+        let _  := ensure ok "A wrong answer.\n";
+        us
       )
-      | local_output used    -> local_sample text us answer used previous
   )
 
 let read_runtime : u32 -> u32 -> runtime_prefix -> u32 :=
@@ -257,20 +255,6 @@ let read_runtime : u32 -> u32 -> runtime_prefix -> u32 :=
       | runtime_value us  -> us
       | bad_runtime       -> fail "The original gives no time.\n"
       | more_runtime next -> read_runtime (at + count) (left - count) next
-  )
-
-let local_sample : u32 -> u32 -> bytes -> u32 -> bytes -> (u32, bytes) :=
-  | text us answer used previous -> (
-    let data := match next_capture previous used with
-      | keep_capture       -> previous
-      | grow_capture space -> alloc space
-      | invalid_capture -> (
-        let _ := fail "Report driver I/O failed.\n";
-        previous
-      );
-    let _ := read_store (text + 4) data 0 used;
-    let _ := ensure (same_answer answer data) "A wrong answer.\n";
-    (us, data)
   )
 
 // Seven cells of at most 24 bytes each.

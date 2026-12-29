@@ -9,17 +9,47 @@ let env.core.(
   option.(none, option, some),
 )
 
-let {pub} same_answer : ref (slice u8) -> ref (slice u8) -> bool / diverge :=
-  | want output -> compare_at want output 0
+// The record offset indexes the reference. The transfer window can be
+// anywhere in scratch and may still contain a suffix from an earlier read.
+let {pub} answer_step := (
+  | invalid_window
+  | more_answer  u32
+  | answer_match bool
+)
 
-let compare_at : ref (slice u8) -> ref (slice u8) -> u32 -> bool / diverge :=
-  | want output i -> (
-    let a := octet want   i;
-    let b := octet output i;
+let {pub} answer_window :
+  ref (slice u8) -> ref (slice u8) -> (u32, u32) -> u32 -> u32 ->
+    answer_step / diverge :=
+  | want data (start, count) offset total
+    when offset ≤ total
+      ∧ count ≤ total - offset
+      ∧ start ≤ slice.len data
+      ∧ count ≤ slice.len data - start
+      ∧ (0 < count ∨ (offset = total)) ->
+        compare_at want data start (start + count) offset total
+  | _ _ _ _ _ -> invalid_window
+
+let compare_at :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 ->
+    answer_step / diverge :=
+  | _ _ i end offset total when (i = end) ∧ offset < total -> more_answer offset
+  | want _ i end offset _ when i = end ->
+    answer_match (decide_bool (octet want offset = 0))
+  | want data i end offset total -> (
+    let a := octet want offset;
+    let b := octet data i;
     match a with
-      | 0            -> decide_bool (b = 0)
-      | _ when a = b -> compare_at want output (i + 1)
-      | _            -> false
+      | 0            -> answer_match (decide_bool (b = 0))
+      | _ when a = b -> compare_at want data (i + 1) end (offset + 1) total
+      | _            -> answer_match false
+  )
+
+let {pub} same_answer : ref (slice u8) -> ref (slice u8) -> bool / diverge :=
+  | want output -> (
+    let n := slice.len output;
+    match answer_window want output (0, n) 0 n with
+      | answer_match ok -> ok
+      | _               -> false
   )
 
 let octet : ref (slice u8) -> u32 -> u8 :=
