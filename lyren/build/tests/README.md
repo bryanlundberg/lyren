@@ -232,7 +232,9 @@ reason, and leave no install behind.
 program and a suite above the limits of the plain C0 must build and run, the
 program for each backend. An image that is too long to run must still build as
 B0. Past each other [limit of a target](../README.md#limits-of-a-target) all
-three must stop with its own message.
+three must stop with its own message. In the full dialect, `--memory 16` selects
+the [generator](../../generate/limits.md). A zero checked at each of 96 different
+`fin` types fits. The 97th gives N39 at that zero and names the types of literals.
 
 [budget.lyr](budget.lyr) runs as its own program on copies of the package
 fixture with a small [cache](../README.md#budget-of-the-cache). The CLI accepts
