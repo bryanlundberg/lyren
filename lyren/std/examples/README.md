@@ -12,7 +12,7 @@ lyr run lyren/std/examples/photos.lyr
 | [feed](s0/feed.lyr) | Turns an RSS feed into a page, with whole links and without the ones that run a script | [xml](../encoding/README.md#xml), [html](../encoding/README.md#texts-inside-of-other-texts), [url](../net/README.md#urls), [template](../text/README.md#templates) |
 | [guest_book](guest_book.lyr) | Answers an HTTP form using a cookie and escapes both inputs for HTML | [http](../next/http.md), [percent](../next/encoding.md#texts-inside-of-a-url), [html](../next/encoding.md#texts-inside-of-html) |
 | [login](login.lyr) | Follows a relative redirect after login and sends the cookies for the new path | [url](../next/url.md), [text](../next/text.md) |
-| [letter](s0/letter.lyr) | Lists the parts of a mail with their names, types and sizes | [multipart](../encoding/mime/README.md), [table](../text/README.md#tables) |
+| [letter](letter.lyr) | Lists the parts of a mail with their names, types and decoded sizes | [base64](../next/encoding.md#base64), [hex](../next/encoding.md), [fmt](../next/fmt.md) |
 | [strangers](strangers.lyr) | Finds the addresses in a log that are in no allowed network | [regex](../regex/README.md), [address and block](../next/address.md) |
 | [expenses](s0/expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/README.md#tables), [digits](../num/README.md#numerals), [table](../text/README.md#tables) |
 | [notes](s0/notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../encoding/README.md#json), [csv](../encoding/README.md#tables), [table](../text/README.md#tables) |
@@ -31,6 +31,13 @@ It follows a relative link on the same server. The fragment stays out of the
 request, the port stays in the Host field and only the root cookie goes to
 `/home`. A cookie for `/admin` would also go to `/admin/users`, but it would
 stay out of a request for `/administrator`.
+
+[letter](letter.lyr) reads the folded boundary and simple parameters of the
+[original mail](s0/letter.lyr). The two hex escapes in `Caf=C3=A9` contribute
+two bytes and the soft line break contributes none. The text has 14 bytes.
+The CSV attachment has six, including its newline. The example counts Base64
+output as bytes so that an attachment need not be text. See the
+[MIME library](../encoding/mime/README.md) for the general S0 reader.
 
 The programs in [s0](s0) read an empty input, as in
 `lyr run lyren/std/examples/s0/feed.lyr < /dev/null`. The [S0 version of
