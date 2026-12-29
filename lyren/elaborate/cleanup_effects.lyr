@@ -92,18 +92,22 @@ let note_cleanup_receiver : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // mode 0 reads bit 1 (0 or 1), mode 1 sets bit 1 on t, mode >= elaborate_type_base
-// copies bit 1 from t (or any product element of t) onto mode.
+// copies bit 1 from t (or any product element of t into a future) onto mode.
 let drops_log_flag : bytes -> u32 -> u32 -> u32 :=
   | e t mode -> match true with
     | _ when t < elaborate_type_base        -> 0
     | _ when opposite (t < load_word e 116) -> 0
     | _ -> (
-      let at  := elaborate_plain_base + (t - elaborate_type_base) / 16;
-      let bit := get (e, at) / 2 % 2;
+      let at   := elaborate_plain_base + (t - elaborate_type_base) / 16;
+      let bit  := get (e, at) / 2 % 2;
+      let prod := match true with
+        | _ when mode < elaborate_type_base              -> false
+        | _ when opposite (type_kind e t = type_product) -> false
+        | _ -> type_kind e mode = type_future;
       match mode with
         | 0 -> bit
         | 1 -> put (e, at, with_flag (get (e, at)) 2)
-        | _ when type_kind e t = type_product -> (
+        | _ when prod    -> (
           let _ := drops_log_flag e (resolve e (type_first e t)) mode;
           drops_log_flag e (type_second e t) mode
         )
@@ -125,13 +129,18 @@ let partial_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite (elaborate_step e at)        -> made
       | _ when opposite (type_kind e c = type_arrow) -> made
       | _ -> (
-        let saved  := body_effects e;
-        let marker := arena_mark e;
-        let _      := restore_effects e marker;
-        let _      := counted_effect b e (type_first e c) at true;
-        let added  := body_effects e - marker;
-        let _      := restore_effects e saved;
-        match row_has added effect_log with
+        let hit := match 0 < drops_log_flag e c 0 with
+          | true  -> true
+          | false -> (
+            let saved  := body_effects e;
+            let marker := arena_mark e;
+            let _      := restore_effects e marker;
+            let _      := counted_effect b e (type_first e c) at true;
+            let added  := body_effects e - marker;
+            let _      := restore_effects e saved;
+            row_has added effect_log
+          );
+        match hit with
           | true  -> (
             let copy :=
               renoted e m (noted_word e m) (type_first e m) (type_second e m) at;
@@ -177,6 +186,8 @@ let record_generic_params : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let own := type_effects e parameter;
       let _   := match true with
         | _ when opposite (type_kind e parameter = type_parameter) -> 0
+        | _ when state = 3 -> store_word e generic_cleanups
+          (new_type e 2 ty (load_word e generic_cleanups) own at)
         | _ when get (e, parameter + 3) = 1 -> store_word e generic_cleanups
           (new_type e 0 own (load_word e generic_cleanups) at at)
         | _ when state < 2 -> store_word e generic_cleanups
@@ -193,28 +204,14 @@ let sweep_generic_cleanups : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let _ := match type_kind e node with
         | 0 -> counted_effect b e (type_first e node) (type_effects e node) true
+        | 2 -> (
+          let _ := counted_inputs b e (type_first e node) 1 0;
+          match row_has (body_effects e) effect_state with
+            | true  -> counted_effect b e (type_effects e node) 0 true
+            | false -> 0
+        )
         | _ when get (e, type_first e node + 3) = 1 ->
           counted_effect b e (type_effects e node) 0 true
         | _                                         -> 0;
       sweep_generic_cleanups b e (type_second e node) stop
     )
-
-// Reject if a rigid parameter in [t, stop) was dropped while arrow lacks log;
-// otherwise finish with keeps_letters.
-let finish_opened : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
-  | e since t stop arrow fits at -> (
-    let a     := resolve e arrow;
-    let is_ar := type_kind e a = type_arrow;
-    let logs  := match is_ar with
-      | true  -> row_has (type_effects e a) effect_log
-      | false -> false;
-    match true with
-      | _ when opposite fits       -> false
-      | _ when opposite (t < stop) -> keeps_letters e since at
-      | _ when logs                -> keeps_letters e since at
-      | _ when is_ar -> finish_opened e since t stop (type_second e a) fits at
-      | _ when opposite (type_kind e t = type_parameter) ->
-        finish_opened e since (t + 16) stop 0 fits at
-      | _ when get (e, t + 3) = 1 -> 0 < reject_rule e rule_effect at
-      | _                         -> finish_opened e since (t + 16) stop 0 fits at
-  )

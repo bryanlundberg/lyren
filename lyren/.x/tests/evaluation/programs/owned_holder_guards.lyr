@@ -422,3 +422,192 @@ let destructor_shadowed_nominal_name := (
     heap := "0",
   ),
 )
+
+// A capturing future returned from a call still requires / log when dropped.
+let returned_capturing_future_requires_effect := (
+  id := "RUN.PROG.792",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let mk :=
+      | (r : result file u32) -> future (
+        let _ := r;
+        u32 1
+      )
+
+    let bad : () -> u32 :=
+      | () -> (
+        let t := mk (open 5);
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 16, text := ":"),
+    message := "Dropping a returned capturing future requires log.",
+  ),
+)
+
+// Returning a capturing future with / log drops once; a non-owning future stays pure.
+let returned_capturing_future_runs := (
+  id := "RUN.PROG.793",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let mk :=
+      | (r : result file u32) -> future (
+        let _ := r;
+        u32 1
+      )
+
+    let mk_pure :=
+      | (n : u32) -> future (
+        log "hi";
+        n
+      )
+
+    let drop_pure : () -> u32 :=
+      | () -> (
+        let t := mk_pure (u32 5);
+        u32 2
+      )
+
+    let main :=
+      | () -> (
+        let t := mk (open 5);
+        log "b";
+        drop_pure ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "closed 5"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A second partial application preserves its captured owner's / log requirement.
+let second_partial_application_requires_effect := (
+  id := "RUN.PROG.794",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let pr : result file u32 -> u32 -> u32 -> u32 / log :=
+      | r k j -> k
+
+    let bad : () -> u32 :=
+      | () -> (
+        let t := pr (open 5);
+        let u := t (u32 1);
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 13, text := ":"),
+    message := "Dropping a chained partial application holding an owner requires log.",
+  ),
+)
+
+// Passing an owner to a higher-rank callback requires / log at the call site.
+let higher_rank_owner_requires_effect := (
+  id := "RUN.PROG.795",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let use : ({a : type} -> a -> u32) -> u32 :=
+      | f -> f (open 5)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 10, text := ":"),
+    message := "Calling a higher-rank callback with an owner requires log.",
+  ),
+)
+
+// Higher-rank callbacks stay valid for pure u32 arguments and / log owner arguments.
+let higher_rank_callbacks_work := (
+  id := "RUN.PROG.796",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let use_pure : ({a : type} -> a -> u32) -> u32 :=
+      | f -> f (u32 5)
+
+    let use_log : ({a : type} -> a -> u32) -> u32 / log :=
+      | f -> f (open 5)
+
+    let main :=
+      | () -> use_pure (| _ -> u32 1) + use_log (| _ -> u32 1)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed 5",),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
