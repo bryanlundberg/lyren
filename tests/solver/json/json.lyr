@@ -1,0 +1,155 @@
+// Read the members of one scenario per line. Zero is not a position
+// inside an object or array and marks a missing or malformed span.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+let {package} member : bytes -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | text p end key -> match at_byte text p end with
+    | 123 -> find_member text (skip_spacing text (p + 1) end) end key
+    | _   -> 0
+
+// The next row can share this buffer. Its bytes cannot close a string
+// or supply a value that the current row lacks.
+let at_byte : bytes -> u32 -> u32 -> u32 :=
+  | text p end when p < end ∧ p < slice.len text -> u32 text[p]
+  | _ _ _ -> 0
+
+let find_member : bytes -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | text p end key -> (
+    let start := member_value text p end;
+    let stop  := value_end text start end;
+    let after := skip_spacing text stop end;
+    match stop with
+      | 0 -> 0
+      | _ -> match named text p end key with
+        | true  -> (
+          match at_byte text after end with
+            | 44  -> start
+            | 125 -> start
+            | _   -> 0
+        )
+        | false -> match at_byte text after end with
+          | 44 -> find_member text (skip_spacing text (after + 1) end) end key
+          | _  -> 0
+  )
+
+// The member name must match the key exactly, including its length.
+let named : bytes -> u32 -> u32 -> bytes -> bool / diverge :=
+  | text p end key -> (
+    let stop := string_end text (p + 1) end;
+    match stop - p - 2 - slice.len key with
+      | 0 -> same_text text (p + 1) key 0
+      | _ -> false
+  )
+
+let {package} same_text : bytes -> u32 -> bytes -> u32 -> bool / diverge :=
+  | _ _ key i when i = slice.len key -> true
+  | text p key i when i < slice.len key ∧ p + i < slice.len text -> (
+    match text[p + i] with
+      | c when c = key[i] -> same_text text p key (i + 1)
+      | _                 -> false
+  )
+  | _ _ _ _ -> false
+
+let {package} array_item : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | text p end i -> match at_byte text p end with
+    | 91 -> nth_item text (skip_spacing text (p + 1) end) end i
+    | _  -> 0
+
+// Check the requested item too. Returning the first byte without
+// scanning it would make an unfinished string look like an item.
+let nth_item : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | text p end i -> (
+    let stop  := value_end text p end;
+    let after := skip_spacing text stop end;
+    match stop with
+      | 0 -> 0
+      | _ -> match at_byte text after end with
+        | 44 when i = 0 -> p
+        | 44            -> nth_item text (skip_spacing text (after + 1) end) end (i - 1)
+        | 93 when i = 0 -> p
+        | _             -> 0
+  )
+
+let value_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | _ 0 _ -> 0
+  | text p end -> match at_byte text p end with
+    | 0   -> 0
+    | 34  -> string_end text (p + 1) end
+    | 91  -> sequence_end text (skip_spacing text (p + 1) end) end 93
+    | 123 -> sequence_end text (skip_spacing text (p + 1) end) end 125
+    | _   -> match scalar_end text p end with
+      | stop when p < stop -> stop
+      | _                  -> 0
+
+// Skip a nested array or object by structure. A quoted bracket cannot
+// end a sequence. Object members have a name before each value.
+let sequence_end : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | text p end close -> match at_byte text p end with
+    | c when c = close -> p + 1
+    | _ -> (
+      let start := match close with
+        | 125 -> member_value text p end
+        | _   -> p;
+      let stop  := value_end text start end;
+      let after := skip_spacing text stop end;
+      match stop with
+        | 0 -> 0
+        | _ -> match at_byte text after end with
+          | 44 -> sequence_end text (skip_spacing text (after + 1) end) end close
+          | c when c = close -> after + 1
+          | _                -> 0
+    )
+
+let {package} member_value : bytes -> u32 -> u32 -> u32 / diverge :=
+  | text p end -> match at_byte text p end with
+    | 34 -> (
+      let stop  := string_end text (p + 1) end;
+      let colon := skip_spacing text stop end;
+      match at_byte text colon end with
+        | 58 when 0 < stop -> skip_spacing text (colon + 1) end
+        | _                -> 0
+    )
+    | _  -> 0
+
+// Leave escapes in the span. They only affect where a string ends.
+let {package} string_span : bytes -> u32 -> u32 -> (u32, u32) / diverge :=
+  | text p end -> match at_byte text p end with
+    | 34 -> (
+      match string_end text (p + 1) end with
+        | 0    -> (0, 0)
+        | stop -> (p + 1, stop - 1)
+    )
+    | _  -> (0, 0)
+
+let {package} string_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | text p end -> match at_byte text p end with
+    | 0  -> 0
+    | 34 -> p + 1
+    | 92 -> string_end text (p + 2) end
+    | _  -> string_end text (p + 1) end
+
+let {package} scalar_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | text p end -> match at_byte text p end with
+    | 0                -> p
+    | 44               -> p
+    | 93               -> p
+    | 125              -> p
+    | c when spacing c -> p
+    | _                -> scalar_end text (p + 1) end
+
+let {package} skip_spacing : bytes -> u32 -> u32 -> u32 / diverge :=
+  | text p end -> match spacing (at_byte text p end) with
+    | true  -> skip_spacing text (p + 1) end
+    | false -> p
+
+let spacing : u32 -> bool :=
+  | 9  -> true
+  | 13 -> true
+  | 32 -> true
+  | _  -> false

@@ -42,11 +42,19 @@ From the repository root, with the client and solver built in `.work`:
   .work/client
 ```
 
-Build the client from `json`, `formula`, `numbers`, `logic`, `paths`, `problem`,
-`phases`, `forged`, `judge`, `wire_checks`, `wire_bounds`, `wire_split`,
-`wire_search`, `wire_integers`, `wire_either`, `wire` and `main` in that order, as
-described for the solver. Each of them is a module that imports what it takes from the
-others.
+Build the client from [main.lyr](main.lyr). Its imports bring all 17 files
+of the unit, including the [full Lyren row reader](json/json.lyr). With the
+packed tools and lowerer described for the solver, join the unit with
+`bash .x/join.sh --tools "$tools" tests/solver/main.lyr` and use the wide C0.
+Both the [native replay](../compiler/solver/) and the
+[experiments](../experiments/run/shared.lyr) start at that file.
+
+The reader locates members and array items within one row. It skips nested
+objects, arrays and escaped quotes, and returns spans in the original bytes.
+It leaves scalar interpretation to the client. Phase W first checks that a
+nested key cannot mask a later top-level key, that an unfinished array
+string has no position and that an absent value cannot be skipped to reach
+a later key. These checks emit no frames.
 
 ## Observations
 
