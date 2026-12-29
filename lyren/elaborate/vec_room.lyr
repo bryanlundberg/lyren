@@ -1,85 +1,79 @@
-// Chapter 43, initialization and rollback. The marks identify each
-// owner, tail and operation by its binding, including renamed imports.
+// Chapter 43. Check each put in its own invocation. The question is
+// (owner binding, receiver of put). Its state is (guaranteed owner room,
+// current guard binding or zero, guaranteed private room). Only finish
+// updates the owner from the guard. A new spare starts from the owner,
+// so leaving an unfinished guard needs no special rollback step.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, slack)
 
-// A put spends one slot. The loan check has already established that the
-// guard excludes every other access to its owner. Follow direct moves
-// backwards, adding writes under each name up to the move.
 let require_room : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e use at -> match guard_room b e use 0 with
-    | true  -> 0
-    | false -> reject_rule e rule_evidence at
-
-let guard_room : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e use spent -> (
-    let name  := local_binder e use;
-    let bound := match name with
-      | 0 -> 0
-      | _ -> storage_binding b e (name + 20) use;
+  | b e use at -> (
+    let owner := guard_owner b e use;
+    let scope := room_scope b e use (use + 20) 0;
+    let (_, guard, left) := match true with
+      | _ when owner = 0 -> (0, 0, 0)
+      | _ when scope = 0 -> (0, 0, 0)
+      | _                -> room_step b e (owner, use) scope (0, 0, 0);
     match true with
-      | _ when bound = 0 -> false
-      | _ when repeated_use b e name use (use + 20) -> false
-      | _ when opposite (first_child b (first_child b bound) = name) -> false
-      | _ -> match private_writes b e name use spent with
-        | total when total = most_word -> false
-        | total -> (
-          let source := storage_initializer b bound;
-          match node_kind b source = tree_name with
-            | true  -> guard_room b e source total
-            | false -> total < free_slots b e name bound
-        )
+      | _ when left = 0 -> reject_rule e rule_evidence at
+      | _ when guard = local_binder e use -> 0
+      | _                                 -> reject_rule e rule_evidence at
   )
 
-// A loop body and a clause value can both run again. Nodes follow
-// their children, so look ahead for the innermost clause list that
-// contains this use. A binding inside it is fresh on every invocation.
-// A binding outside it cannot pay for arbitrarily many writes.
-let repeated_use : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e name use node -> match true with
-    | _ when opposite (node < load_word b 20) -> false
-    | _ when opposite (elaborate_step e 0)    -> true
+// Follow direct moves back to spare. Only the binding identities matter,
+// even when two owners or two guards have the same spelling.
+let guard_owner : bytes -> bytes -> u32 -> u32 :=
+  | b e use -> match local_binder e use with
+    | 0    -> 0
+    | name -> match storage_binding b e (name + 20) use with
+      | 0 -> 0
+      | bound when first_child b (first_child b bound) = name -> (
+        let value := storage_initializer b bound;
+        match node_kind b value = tree_name with
+          | true  -> guard_owner b e value
+          | false -> spare_owner b e value
+      )
+      | _                                                     -> 0
+
+let storage_name : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node_kind b node = tree_name with
+    | true  -> local_binder e node
+    | false -> 0
+
+let spare_owner : bytes -> bytes -> u32 -> u32 :=
+  | b e call -> match node_kind b call = tree_apply with
+    | false -> 0
+    | true  -> (
+      let head := first_child b call;
+      match storage_word b e head = word_spare with
+        | true  -> storage_name b e (next_sibling b head)
+        | false -> 0
+    )
+
+// Nodes follow their children. Find the outermost sequence enclosing
+// this use before a loop or a function boundary. Plain match arms run
+// once and inherit their input, unlike the clauses of a call.
+let room_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e use node found -> match true with
+    | _ when opposite (node < load_word b 20) -> found
+    | _ when opposite (elaborate_step e 0)    -> 0
     | _ when node_start b use < node_start b node ->
-      repeated_use b e name use (node + 20)
-    | _ when opposite (node_start b use < node_end b node)    ->
-      repeated_use b e name use (node + 20)
-    | _ when opposite (node_start b name < node_start b node) -> false
-    | _ when node_kind b node = tree_clauses -> (
-      // A match runs its chosen arm once. Its clause list immediately
-      // precedes the match. The clauses of loop belong to a call.
+      room_scope b e use (node + 20) found
+    | _ when opposite (node_start b use < node_end b node) ->
+      room_scope b e use (node + 20) found
+    | _ when node_kind b node = tree_sequence ->
+      room_scope b e use (node + 20) node
+    | _ when node_kind b node = tree_clauses  -> (
       let outer := node + 20;
       match true with
-        | _ when opposite (outer < load_word b 20)         -> true
-        | _ when opposite (node_kind b outer = tree_match) -> true
+        | _ when opposite (outer < load_word b 20)         -> found
+        | _ when opposite (node_kind b outer = tree_match) -> found
         | _ when next_sibling b (first_child b outer) = node ->
-          repeated_use b e name use outer
-        | _                                                  -> true
+          room_scope b e use outer found
+        | _                                                  -> found
     )
-    | _                                      -> repeated_use b e name use (node + 20)
-
-// Nodes follow their children. A use inside a closed function may repeat
-// arbitrarily often. The binder itself signals an unknown number of writes.
-let previous_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e node name inside -> match true with
-    | _ when name = 0        -> 0
-    | _ when node < name + 1 -> 0
-    | _ when opposite (elaborate_step e 0)   -> name
-    | _ when node_kind b node = tree_clauses -> (
-      // A nested function must not hide the start of the outer one.
-      let start := node_start b node;
-      let first := match start < inside with
-        | true  -> start
-        | false -> inside;
-      previous_use b e (node - 20) name first
-    )
-    | _ when node_kind b node = tree_name    -> match local_binder e node = name with
-      | false -> previous_use b e (node - 20) name inside
-      | true  ->
-        match node_start b node < inside with
-          | true  -> node
-          | false -> name
-    | _                                      -> previous_use b e (node - 20) name inside
+    | _                                       -> room_scope b e use (node + 20) found
 
 let storage_word : bytes -> bytes -> u32 -> u32 :=
   | b e head -> match node_kind b head = tree_name with
@@ -95,131 +89,199 @@ let storage_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when node_with b node tree_binding 0 -> node
     | _                                      -> storage_binding b e (node + 20) stop
 
-// A checked write may succeed even when its result is discarded. An
-// unknown use loses the whole bound. The tree holds fewer than 65536 nodes.
-let private_writes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e name before spent -> match previous_use b e (before - 20) name most_word with
-    | 0 -> spent
-    | use when use = name -> most_word
-    | use -> match storage_use b e use with
-      | code when code - word_write < 2 -> private_writes b e name use (spent + 1)
-      | _                               -> most_word
-
-// A direct last argument immediately precedes its call in the tree.
-let storage_use : bytes -> bytes -> u32 -> u32 :=
-  | b e use -> (
-    let call := use + 20;
-    let head := first_child b call;
-    match true with
-      | _ when opposite (node_kind b call = tree_apply) -> 0
-      | _ when opposite (last_sibling b head = use)     -> 0
-      | _                                               -> storage_word b e head
-  )
-
-let free_slots : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e name bound -> (
-    let call  := storage_initializer b bound;
-    let head  := first_child b call;
-    let use   := next_sibling b head;
-    let owner := match node_kind b use = tree_name with
-      | true  -> local_binder e use
-      | false -> 0;
-    match true with
-      | _ when opposite (node_kind b call = tree_apply)      -> 0
-      | _ when opposite (storage_word b e head = word_spare) -> 0
-      | _ when owner = 0 -> 0
-      | _ -> (
-        let ty := marked_type b e owner;
-        match type_kind e ty with
-          | 89 -> match repeated_use b e owner use (use + 20) with
-            | true  -> 0
-            | false -> fixed_slots b e owner use (type_second e ty)
-          | _  -> reserved_slots b e owner (name - 20) bound
-      )
-  )
-
 let storage_initializer : bytes -> u32 -> u32 :=
   | b bound -> (
     let value := unwrapped b (last_sibling b (first_child b bound));
     let head  := first_child b value;
-    match word_code b head = word_mut with
-      | false -> value
-      | true  -> unwrapped b (next_sibling b head)
-  )
-
-// A fresh fixed owner starts empty. Each possible insertion costs one
-// slot. A previous tail only published its writes if it was finished.
-let fixed_slots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e owner before left -> match left with
-    | 0 -> 0
-    | _ -> match previous_use b e (before - 20) owner most_word with
-      | 0 -> initial_slots b e owner before left
-      | use when use = owner -> 0
-      | use -> (
-        let spent := match storage_use b e use with
-          | 110 -> 1
-          | 111 -> 0
-          | 112 -> 0
-          | 115 -> published_writes b e (use + 20) before 0
-          | _   -> most_word;
-        match spent < left with
-          | false -> 0
-          | true  -> fixed_slots b e owner use (left - spent)
-      )
-
-// Only a direct constructor proves that this local started empty.
-let initial_slots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e owner before left -> match storage_binding b e (owner + 20) before with
-    | 0 -> 0
-    | bound when first_child b (first_child b bound) = owner -> (
-      let call := storage_initializer b bound;
-      match storage_word b e (first_child b call) = word_fixed with
-        | true  -> left
-        | false -> 0
-    )
-    | _                                                      -> 0
-
-// Follow the same moves forwards for an earlier spare. Only finish
-// commits the writes, even if the last name never wrote a slot itself.
-let published_writes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e source before spent -> match storage_binding b e (source + 20) before with
-    | 0 -> most_word
-    | bound when storage_initializer b bound = source -> (
-      let name := first_child b (first_child b bound);
-      match previous_use b e (before - 20) name most_word with
-        | 0 -> 0
-        | last when last = name -> most_word
-        | last -> (
-          let total := private_writes b e name last spent;
-          match storage_use b e last with
-            | _ when total = most_word        -> most_word
-            | code when code = word_finish    -> total
-            | code when code - word_write < 2 -> 0
-            | _                               -> published_writes b e last before total
-        )
-    )
-    | _                                               -> most_word
-
-// Only a propagated reservation in the preceding step guarantees room.
-// The owner is compared by its binding, even when another has the same name.
-// The propagation node has kind 31, as in expressions.lyr.
-let reserved_slots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e owner prior bound -> (
-    let step := match node_kind b prior = tree_binding with
-      | true  -> last_sibling b (first_child b prior)
-      | false -> prior;
-    let call  := unwrapped b (first_child b step);
-    let head  := first_child b call;
-    let count := next_sibling b head;
-    let use   := next_sibling b count;
     match true with
-      | _ when opposite (next_sibling b prior = bound)         -> 0
-      | _ when opposite (node_kind b step = 31)                -> 0
-      | _ when opposite (node_kind b call = tree_apply)        -> 0
-      | _ when opposite (node_kind b use = tree_name)          -> 0
-      | _ when opposite (storage_word b e head = word_reserve) -> 0
-      | _ when opposite (local_binder e use = owner)           -> 0
-      | _ when opposite (node_kind b count = tree_number)      -> 0
-      | _ when word_numeral b count -> word_value b count
-      | _                           -> 0
+      | _ when opposite (node_kind b value = tree_apply) -> value
+      | _ when opposite (word_code b head = word_mut)    -> value
+      | _ when 0 < next_sibling b (next_sibling b head)  -> value
+      | _ -> unwrapped b (next_sibling b head)
   )
+
+// Stop before the argument of put. Among siblings only one subtree
+// can contain the stop. Earlier siblings run to completion.
+let room_steps : bytes -> bytes -> (u32, u32) -> u32 ->
+  (u32, u32, u32) -> (u32, u32, u32) :=
+  | b e (owner, stop) node state -> match node with
+    | 0 -> state
+    | _ -> (
+      let after := room_step b e (owner, stop) node state;
+      match node < stop with
+        | false -> after
+        | true  -> room_steps b e (owner, stop) (next_sibling b node) after
+    )
+
+let room_step : bytes -> bytes -> (u32, u32) -> u32 ->
+  (u32, u32, u32) -> (u32, u32, u32) :=
+  | b e (owner, stop) node state -> match true with
+    | _ when node = stop              -> state
+    | _ when slack () < reading_calls -> (0, 0, 0)
+    | _ when opposite (elaborate_step e 0)    -> (0, 0, 0)
+    | _ when node_kind b node = tree_match    ->
+      room_match b e (owner, stop) node state
+    | _ when node_kind b node = tree_sequence ->
+      room_steps b e (owner, stop) (first_child b node) state
+    | _ when stop < node ->
+      room_steps b e (owner, stop) (first_child b node) state
+    | _ when opposite (unwrapped b node = node) ->
+      room_step b e (owner, stop) (unwrapped b node) state
+    | _ when node_with b node tree_binding 0    ->
+      room_binding b e (owner, stop) node state
+    | _                                         -> room_effect b e owner node state
+
+// A direct fixed constructor starts empty. Moving a guard changes
+// its name and preserves both bounds.
+let room_binding : bytes -> bytes -> (u32, u32) -> u32 ->
+  (u32, u32, u32) -> (u32, u32, u32) :=
+  | b e (owner, stop) node (free, guard, left) -> (
+    let name  := first_child b (first_child b node);
+    let value := storage_initializer b node;
+    match true with
+      | _ when name = owner -> (
+        let ty := marked_type b e name;
+        match true with
+          | _ when opposite (type_kind e ty = 89) -> (0, 0, 0)
+          | _ when storage_word b e (first_child b value) = word_fixed ->
+            (type_second e ty, 0, 0)
+          | _                                                          -> (0, 0, 0)
+      )
+      | _ when spare_owner b e value = owner                -> (free, name, free)
+      | _ when touches_guard guard (storage_name b e value) -> (free, name, left)
+      | _ -> room_step b e (owner, stop) value (free, guard, left)
+  )
+
+// A stop beyond the match visits every arm. No syntax node has
+// address most_word, so it also marks the empty join in the guard field.
+let room_match : bytes -> bytes -> (u32, u32) -> u32 ->
+  (u32, u32, u32) -> (u32, u32, u32) :=
+  | b e (owner, stop) node state -> (
+    let subject := first_child b node;
+    let first   := first_child b (next_sibling b subject);
+    let start   := room_step b e (owner, stop) subject state;
+    let until   := match node < stop with
+      | true  -> most_word
+      | false -> stop;
+    match subject < stop with
+      | false -> start
+      | true  -> room_arms b e (owner, until) first start (0, most_word, 0)
+  )
+
+// Only one arm body runs. At a put inside the match take only its
+// own arm. At a later put use the least remaining room over all arms.
+// A guard expression may run even if its arm does not.
+let room_arms : bytes -> bytes -> (u32, u32) -> u32 ->
+  (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32) :=
+  | b e (owner, stop) arm state best -> match true with
+    | _ when arm = 0 -> best
+    | _ when opposite (elaborate_step e 0) -> (0, 0, 0)
+    | _ -> (
+      let (_, guard, _) := state;
+      let test  := clause_guard b arm;
+      let start := match touches_storage b e owner guard test with
+        | true  -> (0, 0, 0)
+        | false -> state;
+      let body := clause_body b arm;
+      let rest := next_sibling b arm;
+      match true with
+        | _ when stop = most_word -> (
+          let after := room_step b e (owner, stop) body start;
+          room_arms b e (owner, stop) rest start (join_room best after)
+        )
+        | _ when arm < stop  -> room_arms b e (owner, stop) rest start best
+        | _ when stop < test -> (0, 0, 0)
+        | _                  -> room_step b e (owner, stop) body start
+    )
+
+let join_room : (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32) :=
+  | (a, first, x) (b, second, y) -> (
+    let free := lesser_room a b;
+    match true with
+      | _ when first = most_word -> (b, second, y)
+      | _ when first = second    -> (free, first, lesser_room x y)
+      | _                        -> (free, 0, 0)
+  )
+
+let lesser_room : u32 -> u32 -> u32 :=
+  | a b -> match a < b with
+    | true  -> a
+    | false -> b
+
+// A propagated reservation is a lower bound on all remaining slots.
+// A checked insertion can spend a slot even when its result is ignored.
+let room_effect : bytes -> bytes -> u32 -> u32 ->
+  (u32, u32, u32) -> (u32, u32, u32) :=
+  | b e owner node (free, guard, left) -> (
+    let call := match node_kind b node = 31 with
+      | true  -> unwrapped b (first_child b node)
+      | false -> node;
+    let head := first_child b call;
+    let arg  := match node_kind b call = tree_apply with
+      | true  -> last_sibling b head
+      | false -> 0;
+    let use := storage_name b e arg;
+    match true with
+      | _ when use = owner -> match storage_word b e head with
+        | 111 -> (free, 0, 0)
+        | 112 -> (free, 0, 0)
+        | 114 -> (
+          let count := next_sibling b head;
+          let slots := match true with
+            | _ when opposite (node_kind b node = 31)           -> 0
+            | _ when opposite (node_kind b count = tree_number) -> 0
+            | _ when word_numeral b count -> word_value b count
+            | _                           -> 0;
+          match true with
+            | _ when free < slots -> (slots, 0, 0)
+            | _ when touches_storage b e owner guard count -> (0,     0, 0)
+            | _                                            -> (free,  0, 0)
+        )
+        | 110 -> spend_owner b e owner head free
+        | 113 -> spend_owner b e owner head free
+        | _   -> (0, 0, 0)
+      | _ when touches_guard guard use -> match storage_word b e head with
+        | 118 -> (left, 0, 0)
+        | code when code - word_write < 2 ->
+          match touches_storage b e owner guard (next_sibling b head) with
+            | true  -> (0, 0, 0)
+            | false -> (free, guard, spend_slot left)
+        | _                               -> (0, 0, 0)
+      | _ when touches_storage b e owner guard node -> (0, 0, 0)
+      | _                                           -> (free, guard, left)
+  )
+
+let spend_owner : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b e owner head free ->
+    match touches_storage b e owner 0 (next_sibling b head) with
+      | true  -> (0, 0, 0)
+      | false -> (spend_slot free, 0, 0)
+
+let spend_slot : u32 -> u32 :=
+  | free -> match free with
+    | 0 -> 0
+    | _ -> free - 1
+
+let touches_guard : u32 -> u32 -> bool :=
+  | guard use -> match guard with
+    | 0 -> false
+    | _ -> guard = use
+
+// An unknown expression, including a closure, can use a captured
+// owner or guard any number of times. Keep facts only if it cannot
+// reach either binding.
+let touches_storage : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e owner guard node -> match true with
+    | _ when node = 0                 -> false
+    | _ when slack () < reading_calls -> true
+    | _ when opposite (elaborate_step e 0) -> true
+    | _ when node_kind b node = tree_name  -> match local_binder e node with
+      | name when name = owner -> true
+      | name -> touches_guard guard name
+    | _ -> storage_in_parts b e owner guard (first_child b node)
+
+let storage_in_parts : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e owner guard node -> match true with
+    | _ when node = 0 -> false
+    | _ when touches_storage b e owner guard node -> true
+    | _ -> storage_in_parts b e owner guard (next_sibling b node)

@@ -365,21 +365,28 @@ keeping a loan or another owner.
 `spare` gives a guard that holds the exclusive loan until cleanup or
 `finish`. A checked `write` can return the element. A `put` asks the
 [settling filter](vec_room.lyr) to prove there is a free slot. It follows
-bindings back to a fresh fixed owner or to a literal reservation on the
-same owner propagated with `?` immediately before `spare`.
+the guard back to the owner and checks the steps leading up to the `put`.
+A fresh fixed owner starts with its extent free. On a growable owner,
+propagating `(reserve k xs)?` with a literal count guarantees at least
+`k` free slots. A smaller reservation preserves the larger guarantee.
+Ignoring the result of `reserve` establishes no new room.
 
 Direct [moves](../.x/tests/operations/storage/moves.lyr) carry the loan and
 the remaining slots. To move a mutable guard, write `let held := tail` and
 then `let rest := mut held`. A direct `mut tail` would reborrow the mutable
-place under [chapter 21](../.x/spec/21-resources.md). The checker counts
-writes back through the earlier names for `put` and follows the moves
-forward to see whether a later `finish` published them.
+place under [chapter 21](../.x/spec/21-resources.md).
 
-Each possible insertion or private write spends one slot, even if its result
-is ignored. A completed earlier guard on a fixed owner spends its writes.
-An unfinished one restores the previous bound when its scope ends. Another
-use with unknown effects loses the bound, including a captured insertion
-that a function may repeat. The scan can overcount writes on separate paths.
+Each possible insertion or private write spends one slot, even if its
+result is ignored. The guard starts with the owner's bound. Only `finish`
+transfers the remaining bound back. An unfinished guard leaves the owner
+unchanged. See [both exits](../../tests/next/vecs/storage/remaining.lyr).
+
+Unrelated steps preserve [remaining room](../.x/tests/operations/storage/remaining.lyr).
+Each arm of a plain `match` starts from the bound after the scrutinee.
+After the match only the minimum across all arms is guaranteed. A guard
+condition that touches the owner or tail can run even on the way to a
+later arm, so it loses the bound. So does an unknown use of either binding.
+
 A loop or clause can run the same write again. The guard must be fresh
 on each turn. The fixed owner must also be fresh, since finishing the
 guard publishes its writes. A reservation inside the loop can establish
