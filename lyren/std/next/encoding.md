@@ -234,8 +234,9 @@ text form (encode form (str.bytes t)) = t
 
 The [cases](../../../tests/next/encoding/base64/cases.lyr) have the texts of the RFC and
 the damaged ones. They also read each whole alphabet as the values 0 through
-63 in order. The reader builds its 256-byte table from the chosen alphabet
-eight signs at a time. A zero entry still marks a byte outside the alphabet.
+63 in order. Each alphabet has a constant 256-byte inverse table. A sign
+with value k has entry k + 1. Zero rejects every other byte, including
+non-ASCII bytes at the beginning of a character.
 [long.lyr](../../../tests/next/encoding/base64/long.lyr) spells each
 part of a row of 45 bytes in both forms and gets it back, and compares the texts with
 those of Python. [signs.lyr](../../../tests/next/encoding/base64/signs.lyr)
