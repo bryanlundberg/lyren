@@ -174,6 +174,17 @@ is merely inhabited. Here `h` proves that the target is a set. A
 [example](../../../tests/dependent/library/choice.lyr) applies it to the
 predecessor on naturals and checks that unique choice computes.
 
+[Diaconescu's argument](diaconescu.lyr) gives
+`by_choice u : set_choice (u + 1) u -> excluded_middle u`.
+For a proposition p, take two subsets of a two-point set. Each contains
+one point unconditionally and the other if p holds. A selector picks
+the same point from both exactly when p holds. Equality of the points
+is decidable, and the decision of p is itself a proposition, so mere
+existence of the selector suffices. The index of inhabited subsets
+[lives one level higher](../../../tests/dependent/library/small_choice.lyr).
+A [client](../../../tests/dependent/library/diaconescu.lyr) uses this
+decision to resize propositions into any universe.
+
 With a preimage at each input, `section_of f` collects the inverse and
 its law. For an injection into a set, [bijection.lyr](bijection.lyr)
 proves that the type of preimages is a proposition. Thus `inverse` takes

@@ -1,0 +1,139 @@
+// Diaconescu's argument using inhabited subsets of a two-point set.
+// The choice hypothesis supplies mere existence of a selector.
+let env.core.(num.(nat), proof.(elim, refl), universe.(level, max, type))
+
+let env.std.proof.choice.(set_choice)
+let env.std.proof.decision.(decision_prop)
+let env.std.proof.families.(pairs_set, total)
+let env.std.proof.path.(cong, transport)
+let env.std.proof.power.(subsets)
+let env.std.proof.prop.(hprop, is_prop, is_set, over, set_of_prop)
+let env.std.proof.resize.(excluded_middle)
+let env.std.proof.set.(by_codes, decides, decision, no, of_decision, yes)
+let env.std.proof.subset.(equal, member, member_set, subset, within)
+let env.std.proof.truncation.(exists, hide, into)
+
+let two :=
+  | (u : level) : type u -> (
+    | red
+    | blue
+  )
+
+let code : ∀ (u : level) -> two u -> nat :=
+  | u -> elim (| (x : two u) -> nat) 0 1
+
+let read : ∀ (u : level) -> nat -> two u :=
+  | u -> elim (| (n : nat) -> two u) red (| (n : nat) (x : two u) -> blue)
+
+let compare : ∀ (u : level) -> decides (two u) :=
+  | u -> by_codes (code u) (read u) (
+    elim (| (x : two u) -> read u (code u x) = x) refl refl
+  )
+
+let two_set : ∀ (u : level) -> is_set (two u) := opaque
+  | u -> of_decision (compare u)
+
+let truth : ∀ (u : level) -> hprop u :=
+  | u -> (read u 0 = read u 0, two_set u (read u 0) (read u 0))
+
+let left : ∀ {u : level} -> hprop u -> subset (two u) :=
+  | p -> elim (| (x : two u) -> hprop u) (truth u) p
+
+let right : ∀ {u : level} -> hprop u -> subset (two u) :=
+  | p -> elim (| (x : two u) -> hprop u) p (truth u)
+
+// A common member proves p, whichever point it is.
+let common :
+  ∀ {u : level} (p : hprop u) (x : two u) ->
+    (left p x).carrier -> (right p x).carrier -> p.carrier :=
+  | p -> elim (
+    | (x : two u) -> (left p x).carrier -> (right p x).carrier -> p.carrier
+  ) (| h k -> k) (| h k -> h)
+
+// The argument needs the path of subsets, never its expansion into
+// univalence at each point. Keep that expansion out of the audit.
+let join : ∀ {u : level} (s t : subset (two u)) ->
+    within s t -> within t s -> s = t := opaque
+  | s t -> equal s t
+
+// If p holds, both subsets contain every point.
+let coincide : ∀ {u : level} (p : hprop u) -> p.carrier -> left p = right p := opaque
+  | p h -> join (left p) (right p) (
+    | x k -> elim (| (y : two u) -> (right p y).carrier) h refl x
+  ) (
+    | x k -> elim (| (y : two u) -> (left p y).carrier) refl h x
+  )
+
+let inhabited : ∀ {u : level} -> subset (two u) -> type u :=
+  | s -> (exists (member s)).carrier
+
+let index : ∀ (u : level) -> type (u + 1) :=
+  | u -> total (inhabited {u := u})
+
+let indices : ∀ (u : level) -> is_set (index u) := opaque
+  | u -> pairs_set (inhabited {u := u}) (subsets (two u)) (
+    | s -> set_of_prop (exists (member s)).unique
+  )
+
+let first : ∀ {u : level} -> hprop u -> index u :=
+  | p -> (left p, hide (member (left p)) (red, refl))
+
+let second : ∀ {u : level} -> hprop u -> index u :=
+  | p -> (right p, hide (member (right p)) (blue, refl))
+
+let mere : ∀ {u : level} (s : subset (two u)) -> is_prop (inhabited s) :=
+  | s -> (exists (member s)).unique
+
+let same_index :
+  ∀ {u : level} (s t : index u) -> s.0 = t.0 -> s = t := opaque
+  | s t p i -> (
+    p i,
+    over (mere {u := u}) p s.1 t.1 i
+  )
+
+let joined :
+  ∀ {u : level} (p : hprop u) -> p.carrier -> first p = second p := opaque
+  | p h -> same_index (first p) (second p) (coincide p h)
+
+let selector : ∀ (u : level) -> type (u + 1) :=
+  | u -> ∀ (s : index u) -> member s.0
+
+let choose :
+  ∀ (u : level) -> set_choice (u + 1) u -> (exists (selector u)).carrier := opaque
+  | u ac -> ac (index u) (indices u) (| (s : index u) -> member s.0)
+    (| s -> member_set s.0 (two_set u)) (| s -> s.1)
+
+let point :
+  ∀ {u : level} -> selector u -> index u -> two u :=
+  | pick s -> (pick s).0
+
+let belongs : ∀ {u : level} -> hprop u -> two u -> type u :=
+  | p x -> (left p x).carrier
+
+let together :
+  ∀ {u : level} (p : hprop u) (s : member (left p)) (t : member (right p)) ->
+    s.0 = t.0 -> p.carrier := opaque
+  | p s t e -> common p t.0 (
+    transport (cong (belongs p) e) s.1
+  ) t.1
+
+// A decision transfers along implications in both directions.
+let transfer :
+  ∀ {u : level} {a b : type u} -> (a -> b) -> (b -> a) -> decision a -> decision b :=
+  | f g -> elim (
+    | (d : decision a) -> decision b
+  ) (| x -> yes (f x)) (| k -> no (| (y : b) -> k (g y)))
+
+let test :
+  ∀ {u : level} (p : hprop u) -> selector u -> decision p.carrier := opaque
+  | p pick -> transfer (together p (pick (first p)) (pick (second p))) (
+    | (h : p.carrier) -> cong (point pick) (joined p h)
+  ) (compare u (point pick (first p)) (point pick (second p)))
+
+let answer : ∀ {u : level} -> hprop u -> hprop u :=
+  | p -> (decision p.carrier, decision_prop p.unique)
+
+// Eliminate mere existence only into a decision of a proposition.
+let {pub} by_choice : ∀ (u : level) -> set_choice (u + 1) u -> excluded_middle u :=
+  | u ac p -> into (selector u) (answer p)
+    (test p) (choose u ac)
