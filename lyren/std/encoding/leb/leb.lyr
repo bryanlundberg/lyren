@@ -23,25 +23,27 @@ let {pub} loaded := (
 )
 
 let {pub} load : ref (slice u8) -> u32 -> loaded / state :=
-  | region at -> read_from region false at 0 0
+  | region at -> read_from region false at (0, 1) 0
 
 let {pub} load_signed : ref (slice u8) -> u32 -> loaded / state :=
-  | region at -> read_from region true at 0 0
+  | region at -> read_from region true at (0, 1) 0
 
-let read_from : ref (slice u8) -> bool -> u32 -> u32 -> index -> loaded / state :=
-  | region signed at sum group when at < slice.len region -> (
+// The next group has weight 128 times that of the current one.
+// Only a continuation advances both the checked index and the weight.
+let read_from :
+  ref (slice u8) -> bool -> u32 -> (u32, u32) -> index -> loaded / state :=
+  | region signed at (sum, unit) group when at < slice.len region -> (
     let byte := region[at];
     match group with
-      | 4 -> fifth signed byte sum (at + 1)
+      | 4 -> fifth signed byte (sum, unit) (at + 1)
       | _ -> (
         let c     := mut (cursor (group := group,));
         let digit := u7 (mod byte 128);
-        let unit  := u32 1 << u5 (group * 7);
         let word  := sum + u32 digit * unit;
         match c.group with
           | _ when c.group < 4 ∧ 128 ≤ byte -> (
             c.group := c.group + 1;
-            read_from region signed (at + 1) word c.group
+            read_from region signed (at + 1) (word, unit * 128) c.group
           )
           | _ -> (
             let value := match signed with
@@ -54,15 +56,15 @@ let read_from : ref (slice u8) -> bool -> u32 -> u32 -> index -> loaded / state 
   | _ _ _ _ _ -> cut
 
 // Only four bits remain. The upper bits must be zero or repeat the sign bit.
-let fifth : bool -> u8 -> u32 -> u32 -> loaded :=
-  | false byte sum stop when byte < 16 -> finish (u4 byte) sum stop
-  | true byte sum stop when byte < 8   -> finish (u4 byte) sum stop
-  | true byte sum stop when 120 ≤ byte ∧ byte < 128 ->
-    finish (u4 (mod byte 16)) sum stop
+let fifth : bool -> u8 -> (u32, u32) -> u32 -> loaded :=
+  | false byte partial stop when byte < 16 -> finish (u4 byte) partial stop
+  | true byte partial stop when byte < 8   -> finish (u4 byte) partial stop
+  | true byte partial stop when 120 ≤ byte ∧ byte < 128 ->
+    finish (u4 (mod byte 16)) partial stop
   | _ _ _ _ -> too_large
 
-let finish : u4 -> u32 -> u32 -> loaded :=
-  | high sum stop -> number (word := sum + (u32 high << 28), stop := stop)
+let finish : u4 -> (u32, u32) -> u32 -> loaded :=
+  | high (sum, unit) stop -> number (word := sum + u32 high * unit, stop := stop)
 
 // The unsigned form always needs at least one byte, even for zero.
 let {pub} width : u32 -> u32 :=
