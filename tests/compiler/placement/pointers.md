@@ -50,6 +50,8 @@ say of them.
 | inner_exchanged | `mem.swap` of the arrays in two elements. | unsupported expression at `cs` |
 | inner_held | A clause reads an element of an array in an element and outlives both. | `heap 0` and `value 8` |
 | inner_printed | An array of such records as a result. | unsupported result at `main` |
+| pointer_indexed | One index evaluation per shared pointer, including a failed lookup. | `log 1`, `log 2`, then `value (ok 4294967303, err bounds)` |
+| pointer_snapshot_address | A copied array element has no observable address. | unsupported expression at `samples` |
 | pointer_held | A pointer in a tuple. | `value 6` |
 | pointer_payload | A pointer in a generic record, which the payload of a sum holds. | `value 42` |
 | pointer_wide | A write to a `u64`. | `value 4294967298` |

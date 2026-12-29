@@ -634,9 +634,9 @@ its value. Status 1 means it failed and already dropped what it held.
       5
   ```
 
-- **Pointers and writes.** `with unsafe (e)` is `e`. A write to a place ends every
-  `ptr t` to it, so a pointer that may still be read has the value that the place had when
-  `ptr.from_ref` made it, and it holds that value. A local that may be written has a
+- **Pointers and writes.** `with unsafe (e)` is `e`. A write ends shared pointers to
+  the place, so without address observation `ptr.from_ref` can keep the scalar it
+  reads, including a field or indexed element. A local that may be written has a
   record in the table of the cells for each word, which a use reads and the end of its
   scope gives back: one that its scope writes as `x := e;` or `x.y := e;` or hands to a
   call. A `mut t` is the [numbers of these records](places.lyr), so those of a field are
