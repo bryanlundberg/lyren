@@ -7,10 +7,11 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.deps.compiler.backends.native.process.(arg_is)
-let env.deps.driver.native.host.(append_bytes)
+let env.deps.driver.native.host.(append_bytes, arg, no_args, spawn)
 let env.package.compiler.board.(empty_board, passed, set_state, state, waits, wishes)
 let env.package.compiler.inputs.(basic_tools)
-let env.package.compiler.native.checks.(path_arg, require, save)
+let env.package.compiler.native.checks.(checked, expect, expect_exit, path_arg)
+let env.package.compiler.native.checks.(require, save)
 let env.package.compiler.native.texts.(list_entry_at, no_entry, one_entry)
 let env.package.compiler.reuse.(keep_pass, settle)
 
@@ -27,7 +28,10 @@ let main : u32 -> u32 :=
     let _ := settle b;
     match true with
       | _ when arg_is (1, "plain") -> (
-        let _ := require (state b 2 = waits) "unexpected earlier pass";
+        let dir := path_arg 2;
+        let _   := rejection dir "let main := (\n" "E10@14\n";
+        let _   := rejection dir "let main : u32 -> u32 := | _ -> missing\n" "E19@32\n";
+        let _   := require (state b 2 = waits) "unexpected earlier pass";
         keep_pass b 2
       )
       | _ -> (
@@ -44,6 +48,21 @@ let main : u32 -> u32 :=
             require (state b 52 = waits) "changed S0 kept a pass"
           )
       )
+  )
+
+// Run the single-suite entry point. A bad unit must stop before the linker
+// and leave the binder's reason and byte offset on stderr.
+let rejection : bytes -> bytes -> bytes -> u32 :=
+  | dir source diagnostic -> (
+    let input  := append_bytes dir "/bad.lyr";
+    let output := append_bytes dir "/stdout";
+    let error  := append_bytes dir "/stderr";
+    let _      := save input source;
+    let args   := arg ("./replay", arg ("unused", arg (dir, no_args)));
+    let pid    := checked (spawn args input output error false) "./replay";
+    let _      := expect_exit pid 1 "./replay";
+    let _      := expect "./replay" output "";
+    expect "./replay" error (append_bytes diagnostic "./bind exit 1\n")
   )
 
 // The basic tools are hashed but never run in these lookups.

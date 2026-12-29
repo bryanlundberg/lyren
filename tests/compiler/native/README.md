@@ -24,6 +24,11 @@ root. The runner starts a suite with two arguments.
   exits 1. Diagnostics go to stderr. A signal or spawn failure cannot satisfy
   an expected program trap.
 
+If the binder rejects a suite before it runs, replay prints C0's code and
+byte offset before `./bind exit 1`. The offset counts bytes of the joined unit.
+For example, `E6@0` means the unit reached the [instruction limit](../../../lyren/bootstrap/c0/core/image.lyr).
+The [runner tests](../reuse_tests.lyr) check a syntax error and an unknown name.
+
 The suites build all their tools and fixtures from the repository inputs. They
 need no prebuilt compiler, interpreter, external comparison utility, ELF reader
 or system linker. The runner finds `mkdir`, `cp`, Bash and the tools for
