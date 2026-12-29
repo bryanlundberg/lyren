@@ -100,8 +100,13 @@ its result. [TYP.TERM.122 and 168 to 171](../.x/tests/types/terms/) show it.
   the words that this one holds, so S0 needs no indirect call.
   [dispatch.lyr](dispatch.lyr) writes it.
 - What a call may request, fail with and reach is what any function of the dispatcher
-  does. New ones turn up while the unit is typed, so its functions are lowered again
-  until nothing changes, as in a [recursive group](passes.lyr).
+  does. When a new arm can change these facts, lower the dispatcher again
+  and revisit its readers as in a [recursive group](passes.lyr).
+- During typing, a finished arm with no effects, requests, failures or result
+  regions adds only a read and a call from the dispatcher. Record both so a
+  later change still invalidates the dispatcher and a pause can reach its
+  callers. A stale dispatcher always takes the full path. The final program
+  still contains every arm. See the [visit counts](../../.x/bench/retries.md).
 - A function may put itself in a place and call it from there.
 - The arms of a match may give a place different functions.
 - A call that ends an arm or a body gives its triple as that of the arm. One

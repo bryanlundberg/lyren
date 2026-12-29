@@ -11,7 +11,7 @@
 // A dispatcher is a declaration without a name whose value is the type of the place.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 
 let arm_record : u32 -> u32 :=
   | number -> generate_stored_base + 4 + number * 8
@@ -88,14 +88,41 @@ let arm_number : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> arm_number g b ty index (number + 1) at
       | _ when number = generate_stored_limit -> exceeded g exceeded_instances at
       | _ -> (
-        let _ := store_word g record index;
-        let _ := store_word g (record + 4) ty;
-        let _ := store_word g generate_stored_base (count + 1);
-        let _ := lower_quietly g b index;
-        let _ := mark_stale g index;
+        let _    := store_word g record index;
+        let _    := store_word g (record + 4) ty;
+        let _    := store_word g generate_stored_base (count + 1);
+        let code := shape_code g ty - 1;
+        let _    := match quiet_arm g index code with
+          | true  -> (
+            let _ := add_mark g index code called_read;
+            add_mark g index code called_outside
+          )
+          | false -> (
+            let _ := lower_quietly g b index;
+            mark_stale g index
+          );
         number
       )
   )
+
+// A dispatcher already has its result and status before its first arm.
+// A finished arm with no effects, requests, failure or result regions
+// adds only the two edges that note_call and mark_callee would record.
+// Its call is outside a task scope, since lower_function starts a fresh
+// scope. A later change to the callee still reaches this reader.
+// Revisit stale dispatchers and recursive or unfinished arms in full.
+let quiet_arm : bytes -> u32 -> u32 -> bool :=
+  | g index code -> match true with
+    | _ when opposite (generation_typing g)      -> false
+    | _ when 0 < get (g, generate_stale + index) -> false
+    | _ when code = index -> false
+    | _ when opposite (code < declared_count g)              -> false
+    | _ when opposite (declared_kind g code = kind_function) -> false
+    | _ when opposite (declared_state g code = 2)            -> false
+    | _ when 0 < declared_field g code 1 -> false
+    | _ when 0 < declared_field g code 2 -> false
+    | _ when 0 < declared_field g code 3 -> false
+    | _                                  -> same_failures g code 0 0
 
 // The function that ty is where it takes and gives what the type wanted says, or zero.
 // That tells an open one which instance it is, as an arrow does, see meet_open.
@@ -420,16 +447,6 @@ let names_side : bytes -> bytes -> u32 -> bool :=
       | _ -> match names_side g b (first_child b arrow) with
         | true  -> true
         | false -> names_side g b (arrow_target b arrow)
-  )
-
-let unbound_side : bytes -> bytes -> u32 -> u32 -> bool :=
-  | g b row written -> (
-    let arrow := aliased_arrow g b written;
-    match arrow with
-      | 0 -> unbound g b row written
-      | _ -> match unbound_side g b row (first_child b arrow) with
-        | true  -> true
-        | false -> unbound_side g b row (arrow_target b arrow)
   )
 
 let known_side : bytes -> bytes -> u32 -> u32 -> u32 :=

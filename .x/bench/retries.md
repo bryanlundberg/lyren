@@ -10,7 +10,10 @@ next match needs a 33rd retry record or that a single group needs 41 words.
 Measured on macOS arm64 with one generator process at a time. Both
 requests agree on the counts below except where noted. Each pass calls
 [lower_loaded](../../lyren/generate/taken.lyr) once, including the last
-pass. Each retry is a line before that last pass.
+pass. Each `retry pass=` line before the last one records a retry.
+Each `retry visit=` line gives the declaration index passed to
+[lower_alone](../../lyren/generate/functions.lyr). This includes partial
+work in a failed pass. Indexes can be reused after a restart.
 
 | Input | Passes | Peak records | Result |
 | --- | ---: | ---: | --- |
@@ -58,6 +61,9 @@ u=$(mktemp -d .work/retries.XXXXXXXX)
 grep -Fqx 'let first_kept := 28' "$b/units/next_generate"
 sed '
   /^let first_kept := 28$/s/28$/52/
+  /:= lower_alone g b index;/i\
+    let _ := retry_field "retry visit=" index;\
+    let _ := write 10;
   /^let run_again :/,/^  )$/ {
     s/clear_registers g /retry_clear g kept /
     /:= move_tables g kept true;/i\
@@ -73,6 +79,7 @@ sed '
 ' "$b/units/next_generate" > "$u/probe.lyr"
 grep -Fqx 'let first_kept := 52' "$u/probe.lyr"
 test "$(grep -c ':= retry_pass ' "$u/probe.lyr")" = 1
+test "$(grep -c ':= retry_field "retry visit=" ' "$u/probe.lyr")" = 1
 test "$(grep -c ':= retry_check_calls ' "$u/probe.lyr")" = 1
 cat .x/bench/retries.lyr >> "$u/probe.lyr"
 "$b/bind" < "$u/probe.lyr" | "$b/link" > "$u/linked"
@@ -131,7 +138,8 @@ for name in 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41; do
       *) test "$after" = 0 ;;
     esac
     sed '/^retry /d' "$trace" | cmp "$u/plain" -
-    printf '%s %s exit=%s ' "$name" "$mode" "$after"
+    visits=$(grep -c '^retry visit=' "$trace")
+    printf '%s %s exit=%s visits=%s ' "$name" "$mode" "$after" "$visits"
     grep '^retry total ' "$trace"
   done
 done
@@ -150,11 +158,13 @@ done
 grep -q ' records=0 no-drafts ' "$u/25x4.drafts"
 grep -q '^retry total passes=52 peak=25 ' "$u/25x4.drafts"
 grep -q '^retry total passes=26 peak=25 ' "$u/25x4.plain"
+test "$(grep -c '^retry visit=' "$u/16x4.drafts")" = 779
+test "$(grep -c '^retry visit=' "$u/16x4.plain")" = 827
 ```
 
 ## Read a trace
 
-In `$u/33x4.drafts`, the last two passes are
+In `$u/33x4.drafts`, the last two `retry pass=` lines are
 
 ```text
 retry pass=32 records=32 tag first=5438 at=5500..5538
@@ -180,6 +190,13 @@ cleared all 1,024 rows of [call marks](../../lyren/generate/recursion.lyr).
 The input starts with 17 declarations, but lowering adds functions.
 The 16 retries now clear between 22 and 84 rows each. The count includes
 all declarations at the end of that pass, before restoring the original 17.
+
+At 01ee70a16f the same input visited functions 1,357 times with drafts
+and 1,405 times without them. Recording the
+[read and call](../../lyren/generate/stored.md#call)
+directly for a finished arm that adds no effects, requests, failures or
+result regions brings those counts to 779 and 827. The 17 passes and
+the reset counts stay the same.
 
 The totals use the lengths in the saved header, the ranges measured in
 `run_again`, the ranges cleared by
