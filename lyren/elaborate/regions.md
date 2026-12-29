@@ -522,6 +522,9 @@ unsupported `region`, also in some correct programs:
   keeps one, may store a box in an older cell that it is lent or, unless it
   is a declared function, in one that it captured. So may an `await`. A
   counter in a cell that a local function keeps is refused in this way too.
+  The digits of a `nat` or an `int` and the bytes of a `string` count as a box does, also
+  [behind a `mut` input](../../tests/soundness/ownership/text_copy_stored_beyond_arena.lyr),
+  if the arena serves the call.
 - The older cell of such a call or of a write may stand anywhere in the type of a local:
   behind a loan [in a pair](../../tests/soundness/ownership/cell_stored_through_pair.lyr),
   or behind a [counted handle](../../tests/soundness/ownership/cell_stored_through_clone.lyr)
