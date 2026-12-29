@@ -20,7 +20,7 @@ let env.package.text.copy
 let env.package.text.list
 let env.package.text.rules.byte_runs.(line_count)
 let env.package.text.rules.diagonals
-let env.package.text.rules.diagonals.(slide_down, slide_up)
+let env.package.text.rules.diagonals.(box, needs_split, slide_down, slide_up)
 let env.package.text.rules.hunks.(from_gap, line_after, next_gap, separate, window)
 let {pub} env.package.text.rules.hunks.(change, span)
 let env.package.text.rules.line_index.(first_slot, index_bytes, next_slot)
@@ -181,43 +181,42 @@ let turned : [change] -> [change] -> [change] :=
     | []              -> later
     | [first, ..rest] -> turned [first, ..later] rest
 
-// Rows of the first text from top up to bottom, and columns, which are lines of the
-// second one, from left up to right, for which the changes are still to find. Both
-// are indices of shared names. The first row is 2, so the search has row 1 for all in
-// front of a box and row 0 where it has not come yet.
-let box := new (top : u32, bottom : u32, left : u32, right : u32)
-
-// reached has two words for each diagonal: the row that the way from the start has
-// come to, and the row that the way from the end has come to. A row on a diagonal
-// has the column row + base - diagonal, with a base for each box. The search is one
-// loop for each round with few words, since each call of itself copies them.
+// Row 2 is the first shared name. That leaves row 1 just before the
+// first box and row 0 for a diagonal not reached from the start.
+// Keep the shared edges before sizing the two words per diagonal.
+// Each half fits in this first interior, including one neighbor on each side.
 let keep_common : bytes -> shared -> u32 :=
   | stays lines ->
     let shared (names := names, places := places, rows := rows, count := count) := lines
-    let whole   := box (top := 2, bottom := rows, left := rows, right := count)
-    let reached := alloc (8 * (count + 3))
-    solve names places stays reached (count - rows + 1) [whole]
+    let whole := box (top := 2, bottom := rows, left := rows, right := count)
+    let part  := trim names places stays whole
+    match needs_split part with
+      | false -> 0
+      | true  ->
+        let box (top := top, bottom := bottom, left := left, right := right) := part
+        let middle  := right - left + 1
+        let reached := alloc (8 * (middle + (bottom - top) + 2))
+        let boxes   := halves names reached middle part []
+        solve names places stays reached middle boxes
 
-// Keep the lines that a box has in common at its start and at its end. A shortest
-// way through the rest has a point in its middle, which gives two smaller boxes.
 let solve : bytes -> bytes -> bytes -> bytes -> u32 -> [box] -> u32 :=
   | names places stays reached middle left_over -> match left_over with
-      | [] -> 0
-      | [first, ..rest] ->
-        let box (top := top, bottom := bottom, left := left, right := right) := first
-        let row  := slide_down names top left bottom right
-        let _    := keep stays places top left (row - top)
-        let low  := left + row - top
-        let last := slide_up names bottom right row low
-        let high := right + last - bottom
-        let _    := keep stays places last high (bottom - last)
-        match 0 with
-          | _ when row = last -> solve names places stays reached middle rest
-          | _ when low = high -> solve names places stays reached middle rest
-          | _ ->
-            let part  := box (top := row, bottom := last, left := low, right := high)
-            let boxes := halves names reached middle part rest
-            solve names places stays reached middle boxes
+    | [] -> 0
+    | [first, ..rest] ->
+      let part  := trim names places stays first
+      let boxes := match needs_split part with
+        | false -> rest
+        | true  -> halves names reached middle part rest
+      solve names places stays reached middle boxes
+
+let trim : bytes -> bytes -> bytes -> box -> box :=
+  | names places stays whole ->
+    let part := diagonals.interior names whole
+    let box (top := top, bottom := bottom, left := left, ..) := whole
+    let box (top := row, bottom := last,   right := high, ..) := part
+    let _ := keep stays places top  left (row    - top)
+    let _ := keep stays places last high (bottom - last)
+    part
 
 let keep : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | stays places row column count -> match count with
@@ -235,7 +234,7 @@ let halves : bytes -> bytes -> u32 -> box -> [box] -> [box] :=
     let box (top := top, bottom := bottom, left := left, right := right) := part
     let last := middle + bottom - top
     let far  := last - (right - left)
-    let _    := clear reached (middle - (right - left) - 1) (last + 2)
+    let _    := clear reached (size names) (middle - (right - left) - 1) (last + 2)
     let _    := little.store reached top (8 * middle + 8)
     let _    := little.store reached bottom (8 * far - 4)
     let (row, column) := meet names reached part middle far 0
@@ -243,13 +242,15 @@ let halves : bytes -> bytes -> u32 -> box -> [box] -> [box] :=
     let below := box (top := row, bottom := bottom, left := column, right := right)
     [above, below, ..rest]
 
-let clear : bytes -> u32 -> u32 -> u32 :=
-  | reached diagonal stop -> match diagonal with
+// The sweeps may step beyond the box. The byte size of names exceeds
+// even that row, regardless of how few diagonals the interior needs.
+let clear : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | reached unseen diagonal stop -> match diagonal with
     | _ when diagonal = stop -> stop
     | _ ->
       let _ := little.store reached 0 (8 * diagonal)
-      let _ := little.store reached (size reached) (8 * diagonal + 4)
-      clear reached (diagonal + 1) stop
+      let _ := little.store reached unseen (8 * diagonal + 4)
+      clear reached unseen (diagonal + 1) stop
 
 // A row and a column on a shortest way through a box. Each round takes one change
 // more, first from the start and then from the end, until the two ways meet. They
