@@ -287,6 +287,11 @@ for both numbers, as in [RUN.UNIT.176](../.x/tests/evaluation/units/turns.lyr).
 The right side of `&&` or `||` runs only if needed and gives the result
 directly. See [RUN.UNIT.473–479](../.x/tests/evaluation/units/operand_turns.lyr).
 
+For `!` and `~`, only the operand resumes. The operator waits for its value
+before testing a boolean or choosing the integer width. Failure and cancellation
+leave the operator unapplied. See
+[RUN.UNIT.655–658](../.x/tests/evaluation/units/operand_turns.lyr).
+
 A suspended write keeps the target node. It resolves
 the place only when the right side succeeds. On cancellation the right side ends
 before the old fields, as in
@@ -313,7 +318,7 @@ bindings without running a handler arm. See
 
 A turn is `unsupported` elsewhere:
 
-- in a prefix operand, an argument other than the value of `mem.replace`, a guard,
+- in an argument other than the value of `mem.replace`, a guard,
   an indexed or traced write and under a user-defined handler,
 - where a value that is still being made holds an arena. One that a binding of the task or
   the child holds waits with it.

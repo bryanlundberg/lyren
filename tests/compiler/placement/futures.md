@@ -74,7 +74,7 @@ task_outlives, task_wrapped and task_component at the same offsets and leaves
 task_alone unsupported.
 
 It accepts every turn program. It gives the same values and logs for turn_arms,
-turn_words, turn_chain, turn_shared, turn_scopes, turn_table, turn_times, turn_race,
-turn_join, turn_joins_failed, turn_join_nested, turn_race_tasks, turn_nested and
-turn_loop. A provider and an operand around a pause are unsupported there,
-and so is turn_arena.
+turn_operand, turn_words, turn_chain, turn_shared, turn_scopes, turn_table,
+turn_times, turn_race, turn_join, turn_joins_failed, turn_join_nested,
+turn_race_tasks, turn_nested and turn_loop. A provider around a pause is
+unsupported there, and so is turn_arena.
