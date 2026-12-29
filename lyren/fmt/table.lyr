@@ -27,7 +27,7 @@ let {package} max_lines := 8192
 // A row describes a line in words: its start, the end of its code, the := behind
 // a type that the line writes or zero, the operator, the parenthesis depth at its
 // start, the lowest depth it reaches, the width that the line is padded to in
-// front of that :=, its kind and the width that its header is padded to.
+// front of that :=, its kind and indentation, and the width of its padded header.
 let {package} row_size    := 52
 
 let {package} type_sign   := 2
@@ -38,7 +38,7 @@ let {package} lowest      := 5
 
 let {package} type_padded := 6
 
-let {package} row_kind    := 7
+let row_header            := 7
 
 let {package} padded      := 8
 
@@ -84,7 +84,7 @@ let {package} item_row      := 10
 
 // Whether a line starts with a bar.
 let {package} is_bar : bytes -> u32 -> bool :=
-  | rows row -> cell rows row row_kind - arm_row < 2
+  | rows row -> row_kind rows row - arm_row < 2
 
 let {package} cell : bytes -> u32 -> u32 -> u32 :=
   | rows row index -> little.load rows (row * row_size + index * 4)
@@ -99,7 +99,7 @@ let {package} depth_after : bytes -> u32 -> u32 :=
 // The end of the header, in front of the gap before the operator. An item has
 // no header.
 let {package} header_end : bytes -> bytes -> u32 -> u32 :=
-  | text rows row -> match cell rows row row_kind = item_row with
+  | text rows row -> match row_kind rows row = item_row with
       | true  -> cell rows row 3
       | false -> before_gap text (cell rows row 3)
 
@@ -108,11 +108,22 @@ let {package} before_gap : bytes -> u32 -> u32 :=
     | true  -> before_gap text (i - 1)
     | false -> i
 
-let {package} line_indent : bytes -> bytes -> u32 -> u32 :=
-  | text rows row -> (
-    let start := cell rows row 0;
-    scan.past 32 text start - start
-  )
+// The page holds at most 256 KiB, so the offset fits in three bytes.
+// Reading a line can change its kind without moving its first non-space byte.
+let {package} set_header : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | rows row first kind -> set_cell rows row row_header (first * 256 + kind)
+
+let {package} row_kind : bytes -> u32 -> u32 :=
+  | rows row -> get (rows, row * row_size + row_header * 4)
+
+let {package} set_kind : bytes -> u32 -> u32 -> u32 :=
+  | rows row kind -> put (rows, row * row_size + row_header * 4, kind)
+
+let {package} after_indent : bytes -> u32 -> u32 :=
+  | rows row -> cell rows row row_header / 256
+
+let {package} line_indent : bytes -> u32 -> u32 :=
+  | rows row -> after_indent rows row - cell rows row 0
 
 // The width of the code from the operator on.
 let {package} rest_width : bytes -> bytes -> u32 -> u32 :=
@@ -122,27 +133,27 @@ let {package} rest_width : bytes -> bytes -> u32 -> u32 :=
 // further in than the margin, as the bindings of a block do, which the next
 // dialect writes without parentheses. The clauses of a declaration count as
 // part of it.
-let {package} is_local : bytes -> bytes -> u32 -> bool :=
-  | text rows row -> match true with
+let {package} is_local : bytes -> u32 -> bool :=
+  | rows row -> match true with
     | _ when 0 < cell rows row depth -> true
     | _ when is_bar rows row         -> false
-    | _                              -> 0 < line_indent text rows row
+    | _                              -> 0 < line_indent rows row
 
-let {package} body_follows : bytes -> bytes -> u32 -> u32 -> bool :=
-  | text rows count row -> match true with
+let {package} body_follows : bytes -> u32 -> u32 -> bool :=
+  | rows count row -> match true with
     | _ when row + 1 = count          -> false
     | _ when literal_follows rows row -> true
-    | _ -> line_indent text rows row < line_indent text rows (row + 1)
+    | _ -> line_indent rows row < line_indent rows (row + 1)
 
 // Whether a line ends inside a literal.
 let {package} literal_follows : bytes -> u32 -> bool :=
-  | rows row -> cell rows (row + 1) row_kind = literal_row
+  | rows row -> row_kind rows (row + 1) = literal_row
 
 let {package} blank_between : bytes -> bytes -> u32 -> u32 -> bool :=
   | text rows first row -> match true with
-    | _ when is_local text rows first             -> false
-    | _ when cell rows row row_kind = literal_row -> false
-    | _ -> match get (text, scan.past 32 text (cell rows row 0)) with
+    | _ when is_local rows first             -> false
+    | _ when row_kind rows row = literal_row -> false
+    | _ -> match get (text, after_indent rows row) with
       | 10 -> true
       | 13 -> true
       | _  -> false
@@ -474,7 +485,7 @@ let {package} write_text : bytes -> u32 -> u32 -> u32 :=
 // A value starts behind the type that the line writes.
 let {package} part_of : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | text rows row kind -> match kind = header_table with
-      | true  -> (scan.past 32 text (cell rows row 0), header_end text rows row)
+      | true  -> (after_indent rows row, header_end text rows row)
       | false -> (
         let sign  := cell rows row type_sign;
         let start := match sign with
@@ -486,22 +497,22 @@ let {package} part_of : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // Arms relate their headers, and any lines of a run their values. A value
 // that goes on over more lines is no row, and labels.lyr arranges one with
 // labels.
-let is_row : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | text rows count row kind -> match true with
+let is_row : bytes -> u32 -> u32 -> u32 -> bool :=
+  | rows count row kind -> match true with
     | _ when cell rows row 3 = 0 -> false
     | _ when kind = header_table ->
-      cell rows row row_kind = arm_row
-    | _ when 0 < cell rows row label_spaces   -> false
-    | _ when body_follows text rows count row -> false
+      row_kind rows row = arm_row
+    | _ when 0 < cell rows row label_spaces -> false
+    | _ when body_follows rows count row    -> false
     | _ -> depth_after rows row = cell rows row depth
 
-let {package} same_place : bytes -> bytes -> u32 -> u32 -> bool :=
-  | text rows first row -> match true with
-    | _ when cell rows row row_kind = cell rows first row_kind -> match true with
+let {package} same_place : bytes -> u32 -> u32 -> bool :=
+  | rows first row -> match true with
+    | _ when row_kind rows row = row_kind rows first -> match true with
       | _ when cell rows row depth = cell rows first depth ->
-        line_indent text rows row = line_indent text rows first
+        line_indent rows row = line_indent rows first
       | _                                                  -> false
-    | _                                                        -> false
+    | _                                              -> false
 
 // The room that a line leaves for its part, one byte more than fits.
 let room_for : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -509,7 +520,7 @@ let room_for : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let before := match kind = header_table with
-        | true  -> line_indent text rows row + rest_width text rows row
+        | true  -> line_indent rows row + rest_width text rows row
         | false -> larger (cell rows row padded) (cell rows row type_padded);
       line_width text - smaller before (line_width text)
     )
@@ -526,7 +537,7 @@ let {package} next_row : bytes -> bytes -> u32 -> u32 -> u32 :=
 let {package} find : (bytes, bytes, bytes, u32, u32, u32) -> u32 :=
   | (text, rows, columns, count, row, kind) -> match row < count with
     | false -> 0
-    | true  -> match is_row text rows count row kind with
+    | true  -> match is_row rows count row kind with
       | false -> find (text, rows, columns, count, row + 1, kind)
       | true  -> (
         let (i, end) := part_of text rows row kind;
@@ -563,9 +574,9 @@ let last_row : (bytes, bytes, bytes, u32, u32, u32) -> u32 -> u32 :=
 
 let continues : (bytes, bytes, bytes, u32, u32, u32) -> u32 -> u32 -> bool :=
   | (text, rows, columns, count, row, kind) next limit ->
-    match is_row text rows count next kind with
+    match is_row rows count next kind with
     | false -> false
-    | true  -> match same_place text rows row next with
+    | true  -> match same_place rows row next with
       | false -> false
       | true  -> (
         let (i, end)  := part_of text rows row kind;
@@ -573,7 +584,7 @@ let continues : (bytes, bytes, bytes, u32, u32, u32) -> u32 -> u32 -> bool :=
         let last  := before_separator text end;
         let other := before_separator text stop;
         // What follows a name behind a bar can start with anything.
-        let kin := match cell rows row row_kind = bar_row with
+        let kin := match row_kind rows row = bar_row with
           | true  -> true
           | false -> related text i j;
         let alike := match kin with
@@ -596,7 +607,7 @@ let mark : (bytes, bytes, bytes, u32, u32, u32) -> u32 -> u32 :=
         | _ -> (
           let (i, end) := part_of text rows row kind;
           let width := shared_width text columns i end 0 0 (line_width text);
-          set_cell rows row header_width (line_indent text rows row + width)
+          set_cell rows row header_width (line_indent rows row + width)
         );
       mark (text, rows, columns, first, last, kind) (row + 1)
     )

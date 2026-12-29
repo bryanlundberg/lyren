@@ -23,20 +23,21 @@ let {package} describe : (bytes, bytes, u32, u32, u32) -> u32 -> u32 :=
       | _ when get (text, p) = 0         -> row
       | _ when row = table.max_lines - 1 -> 0
       | _ -> (
-        let rest  := cell rows row table.row_kind = literal_row;
+        let rest  := table.row_kind rows row = literal_row;
+        let inset := scan.past 32 text p;
         let first := match rest with
           | true  -> fence_end text p
-          | false -> scan.past 32 text p;
+          | false -> inset;
         let _ := set_cell rows row table.depth  depth;
         let _ := set_cell rows row table.lowest depth;
         let _ := set_cell rows row 1 first;
         let (kind, sign) := match rest with
           | true  -> (literal_row, 0)
           | false -> line_header text first last (depth + (first - p));
-        let _     := set_cell rows row table.row_kind kind;
+        let _     := table.set_header rows row inset kind;
         let _     := set_cell rows row 3 sign;
         let end   := read_line (text, rows, first, row, depth);
-        let found := cell rows row table.row_kind;
+        let found := table.row_kind rows row;
         let _     := match true with
           | _ when found = arm_row  -> read_bar text rows (row, first, end)
           | _ when found = item_row -> read_item rows row first
@@ -70,7 +71,7 @@ let read_bar : bytes -> bytes -> (u32, u32, u32) -> u32 :=
       | _ when wraps      -> 0
       | _ -> (
         let _ := set_cell rows row 3 word;
-        set_cell rows row table.row_kind bar_row
+        table.set_kind rows row bar_row
       )
   )
 
@@ -80,7 +81,7 @@ let read_item : bytes -> u32 -> u32 -> u32 :=
   | rows row first -> (
     let indent := first - cell rows row 0;
     match indent < 2 with
-      | true  -> set_cell rows row table.row_kind other_line
+      | true  -> table.set_kind rows row other_line
       | false -> (
         let _ := set_cell rows row 3 first;
         set_cell rows row table.padded (indent - 1)
@@ -182,7 +183,7 @@ let read_line : (bytes, bytes, u32, u32, u32) -> u32 :=
           | 255 -> read_line (text, rows, code_end rows row (stop + 1), row, depth)
           | _   -> (
             let _ := code_end rows row stop;
-            let _ := set_cell rows (row + 1) table.row_kind literal_row;
+            let _ := table.set_kind rows (row + 1) literal_row;
             end_line (rows, line_feed text stop + 1, row, depth)
           )
       )
@@ -226,7 +227,7 @@ let literal_stop : bytes -> u32 -> u32 :=
 // that type. Code after a comma or a semicolon is a second item on the line.
 let read_sign : bytes -> bytes -> u32 -> u32 -> u32 :=
   | text rows i row -> (
-    let kind := cell rows row table.row_kind;
+    let kind := table.row_kind rows row;
     let x    := get (text, i);
     match x * 256 + get (text, i + 1) with
       | _ when kind = other_line  -> match x with
@@ -237,7 +238,7 @@ let read_sign : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 11582 when kind = arm_row -> read_arrow rows i row
       | 57990 when kind = arm_row -> read_arrow rows i row
       | _ when kind = arm_row     -> 0
-      | 14909 when kind = item_row     -> set_cell rows row table.row_kind other_line
+      | 14909 when kind = item_row     -> table.set_kind rows row other_line
       | 14909 when type_row - 1 < kind -> match cell rows row table.type_sign with
         | 0 -> set_cell rows row table.type_sign i
         | _ -> 0
@@ -255,8 +256,8 @@ let read_separator : bytes -> bytes -> u32 -> u32 -> u32 :=
   | text rows i row -> match line_ends text (i + 1) with
     | true  -> 0
     | false -> match cell rows row 3 with
-      | 0 -> set_cell rows row table.row_kind crowded_line
-      | _ -> set_cell rows row table.row_kind other_line
+      | 0 -> table.set_kind rows row crowded_line
+      | _ -> table.set_kind rows row other_line
 
 let line_ends : bytes -> u32 -> bool :=
   | text i -> (
@@ -273,11 +274,11 @@ let line_ends : bytes -> u32 -> bool :=
 let end_line : (bytes, u32, u32, u32) -> u32 :=
   | (rows, next, row, depth) -> (
     let _    := set_cell rows (row + 1) table.depth depth;
-    let kind := cell rows row table.row_kind;
+    let kind := table.row_kind rows row;
     let _    := match cell rows row table.lowest < cell rows row table.depth with
       | false -> 0
       | true  -> match arm_row < kind with
-        | true  -> set_cell rows row table.row_kind other_line
+        | true  -> table.set_kind rows row other_line
         | false -> 0;
     next
   )
