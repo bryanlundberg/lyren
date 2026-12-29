@@ -39,6 +39,11 @@ let main : () -> exit / alloc, async, diverge, fail oom, io, process :=
             | some id -> fixture (string.view second) (string.view id) only_checked
             | _       -> failure 1
         )
+        | "--generate" -> (
+          match argument 2 with
+            | some name -> generate (string.view second) name
+            | _         -> failure 1
+        )
         | "--check"    -> checked (check (string.view second))
         | "--run" -> run (string.view second)
         | _       -> pipe (program first) (program second)
@@ -82,13 +87,16 @@ let settle :
 // Solve only after an accepted scenario or pin. E takes the checked
 // image and the tree. L takes the same tree and the solutions.
 let run : str -> exit / alloc, async, diverge, fail oom, process :=
+  | dir -> match solve dir with
+    | success      -> evaluate dir
+    | failure code -> failure code
+
+let solve : str -> exit / alloc, async, diverge, fail oom, process :=
   | dir -> (
     let request := paired dir "E" "${dir}next-checked" "${dir}defaults-image";
     let solver  := program "${dir}defaults-settle"
       |> with_output_to "${dir}defaults-solved";
-    match pipe request solver with
-      | success      -> evaluate dir
-      | failure code -> failure code
+    pipe request solver
   )
 
 let evaluate : str -> exit / alloc, async, diverge, fail oom, process :=
@@ -98,6 +106,78 @@ let evaluate : str -> exit / alloc, async, diverge, fail oom, process :=
     let filters  := cons (program "${dir}defaults-evaluate", observer);
     execute (cons (input, filters))
   )
+
+// Once this observer is built, use the fixture filters for the remaining
+// units. Only an exact acceptance line may reach the generator.
+let generate : str -> string -> exit / alloc, async, diverge, fail oom, io, process :=
+  | dir name -> (
+    let source := "${dir}defaults-source";
+    let unit   :=
+      program "${dir}defaults-prefix"
+        |> with_argument "--unit"
+        |> with_argument name
+        |> with_output_to "${source}";
+    match launch unit with
+      | failure code -> failure code
+      | success      -> check_program dir source
+  )
+
+let check_program :
+  str -> string -> exit / alloc, async, diverge, fail oom, io, process :=
+  | dir source -> (
+    let image  := "${dir}defaults-image";
+    let parser :=
+      program "${dir}defaults-parse"
+        |> with_input_from source
+        |> with_output_to "${image}";
+    match launch parser with
+      | failure code -> failure code
+      | success      -> checked_program dir (string.view image)
+  )
+
+let checked_program :
+  str -> str -> exit / alloc, async, diverge, fail oom, io, process :=
+  | dir image -> match check_image dir image with
+    | err code -> failure code
+    | ok said when string.view said = "accepted\n" -> (
+      match solve dir with
+        | success      -> collect dir
+        | failure code -> failure code
+    )
+    | ok said -> refused (string.view said)
+
+let collect : str -> exit / alloc, async, diverge, fail oom, process :=
+  | dir -> (
+    let command :=
+      program "${dir}defaults-collect"
+        |> with_input_from "${dir}defaults-image"
+        |> with_output_to "${dir}defaults-table";
+    match launch command with
+      | success      -> emit_program dir
+      | failure code -> failure code
+  )
+
+let emit_program : str -> exit / alloc, async, diverge, fail oom, process :=
+  | dir -> (
+    let path := "${dir}defaults-generate.in";
+    match launch (generation_request dir |> with_output_to "${path}") with
+      | failure code -> failure code
+      | success -> launch (program "${dir}defaults-generate" |> with_input_from path)
+  )
+
+let launch : command -> exit / async, process :=
+  | child -> match process.run child with
+    | err _   -> failure 1
+    | ok 0    -> success
+    | ok code -> failure code
+
+let generation_request : str -> command :=
+  | dir ->
+    program "${dir}defaults-prefix"
+      |> with_argument "P"
+      |> with_argument "${dir}defaults-table"
+      |> with_argument "${dir}defaults-solved"
+      |> with_input_from "${dir}defaults-image"
 
 let pipe : command -> command -> exit / alloc, async, diverge, fail oom, process :=
   | first second -> execute (cons (first, cons (second, nil)))

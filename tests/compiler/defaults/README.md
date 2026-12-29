@@ -44,6 +44,15 @@ declaration table and the checker's solutions. Only the request filter
 itself uses the seed writer in [replay.lyr](replay.lyr). The driver
 checks the exit status and stderr before passing the bytes to the generator.
 
+After building the request filter and the observer, the native driver
+runs `observe --generate DIR/ NAME` for `check`, `controls` and `groups`.
+The observer waits for the complete parser input, then uses the same
+checker and solver as the fixtures. The verdict must be exactly
+`accepted` followed by LF. It collects declarations and stages request
+`P` before starting the generator. The driver binds the generated source
+only on a zero exit with empty stderr. A failed generator can still have
+written a partial source.
+
 The [group program](groups.lyr) runs `observe --scenario DIR/ ID` for scenarios and pins and
 `observe --adjacent DIR/ ID` for adjacent cases, with the fixture on stdin.
 The program writes the tree to `defaults-image` and the checked
@@ -434,6 +443,27 @@ printf 'a\000b' > "$dir/binary"
 : > "$dir/empty"
 "$w/request" --copy "$dir/binary" "$dir/empty" "$dir/binary" > "$dir/joined"
 cat "$dir/binary" "$dir/binary" | cmp - "$dir/joined"
+```
+
+A failed collector must stop generation. Use a separate directory so
+the fixture tools remain available. The generator here would leave a
+marker even if it received empty input.
+
+```bash
+set -eo pipefail
+build=$(mktemp -d "$w/generation.XXXXXXXX")
+for tool in prefix parse check settle; do
+  ln -s "$(cd "$dir" && pwd)/defaults-$tool" "$build/defaults-$tool"
+done
+printf '%s\n' '#!/bin/sh' 'printf partial' 'exit 37' > "$build/defaults-collect"
+printf '%s\n' '#!/bin/sh' 'echo reached' > "$build/defaults-generate"
+chmod 700 "$build/defaults-collect" "$build/defaults-generate"
+status=0
+"$w/observe" --generate "$build/" check > "$build/out" 2> "$build/err" || status=$?
+test "$status" = 37
+printf partial | cmp - "$build/defaults-table"
+test ! -s "$build/out"
+test ! -s "$build/err"
 ```
 
 A failed collection must stop the suite even if it wrote a complete

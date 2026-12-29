@@ -50,10 +50,15 @@ let build_programs : bytes -> bytes -> u32 :=
     let input    := request_source dir buffer;
     let seed     := (input, "");
     let _        := compile_program dir buffer tools "request" "defaults-prefix" seed;
-    let _        := build_program dir buffer tools "check"    "defaults-compare";
-    let _        := build_program dir buffer tools "controls" "defaults-controls";
-    let _        := build_program dir buffer tools "groups"   "defaults-groups";
-    build_program dir buffer tools "observe" "defaults-run"
+    let prefix   := append_bytes dir "defaults-prefix";
+    let args     := arg (prefix, arg ("--unit", arg ("observe", no_args)));
+    let _        := capture dir args "/dev/null" input "observe";
+    let observer := (input, prefix);
+    let _        := compile_program dir buffer tools "observe" "defaults-run" observer;
+    let link     := (binder, runtime);
+    let _        := build_program dir buffer link "check"    "defaults-compare";
+    let _        := build_program dir buffer link "controls" "defaults-controls";
+    build_program dir buffer link "groups" "defaults-groups"
   )
 
 // Only the request filter has to be assembled before --unit is available.
@@ -69,14 +74,14 @@ let request_source : bytes -> bytes -> bytes :=
     input
   )
 
-let build_program :
-  bytes -> bytes -> (bytes, bytes, bytes, bytes) -> bytes -> bytes -> u32 :=
-  | dir buffer tools name exe -> (
-    let source := append_bytes dir "defaults-source";
-    let prefix := append_bytes dir "defaults-prefix";
-    let args   := arg (prefix, arg ("--unit", arg (name, no_args)));
-    let _      := capture dir args "/dev/null" source name;
-    compile_program dir buffer tools name exe (source, prefix)
+// The observer drives the filters for the other three programs.
+let build_program : bytes -> bytes -> (bytes, bytes) -> bytes -> bytes -> u32 :=
+  | dir buffer (binder, runtime) name exe -> (
+    let observer := append_bytes dir "defaults-run";
+    let args     := arg (observer, arg ("--generate", arg (dir, arg (name, no_args))));
+    let program  := append_bytes dir "defaults-program.lyr";
+    let _        := capture dir args "/dev/null" program name;
+    bind_program dir buffer binder runtime program exe
   )
 
 let compile_program :
@@ -91,10 +96,15 @@ let compile_program :
     let solved  := append_bytes dir "defaults-solved";
     let _       := settle_image dir buffer "defaults" "E" image solved;
     let program := generate_program dir buffer collect generate image solved prefix;
-    let full    := append_bytes dir "defaults-full.lyr";
-    let _       := append_files buffer full runtime program;
-    let table   := append_bytes dir "defaults.lrp";
-    let _       := run dir binder full table 0;
+    bind_program dir buffer binder runtime program exe
+  )
+
+let bind_program : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir buffer binder runtime program exe -> (
+    let full  := append_bytes dir "defaults-full.lyr";
+    let _     := append_files buffer full runtime program;
+    let table := append_bytes dir "defaults.lrp";
+    let _     := run dir binder full table 0;
     make_program dir "./link" table (append_bytes dir exe)
   )
 
