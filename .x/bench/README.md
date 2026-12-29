@@ -50,6 +50,8 @@ to check sparse columns, the warmup, the last launch and size limits.
 For a populated column the [cell writer](core/cells.lyr) needs a 24-byte
 buffer. It truncates both times to tenths of a millisecond and uses the
 upper middle sample for an even run count. A missing program gives ` |`.
+The reader requires a stride of whole words. Only the requested row
+has to fit, so a partial following row does not hide a complete one.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_cells.lyr`
 to check the exact text, sample selection and short buffers.
 
