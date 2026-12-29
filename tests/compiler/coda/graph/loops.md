@@ -294,3 +294,23 @@ the word back and adds 2. Moving the second address forward by four
 bytes carries each increment into the next round, so the last result
 is 19. Moving the first address forward instead lets the last round
 overwrite the result of the previous one with 1.
+
+## Path differences
+
+In [guarded](modules/path_differences.coda), compute `9*x + 16` and `8*x`
+before testing `x < 8`. On the true edge the difference lies in 16 through
+23. The [rewrite](modules/path_differences_less.coda) keeps the other
+test. There, 8 traps and −1 returns −1. Increasing the limit to 9 or
+lowering the second limit to 23 in [bounds.txt](bounds.txt) requires
+both tests.
+
+Joining 0 and 7 gives the same bound. So does subtracting products with
+scales 0x80000000 and 0x7fffffff and adding 16. With scales 8 and 9
+in `negative`, the result is `7 - (x & 7)`. In `split`, subtracting from
+6 can reach 0xffffffff. In `independent`, equal intervals still allow
+different inputs. Check both answers in [arithmetic.txt](arithmetic.txt).
+
+In `loop` the seed increases by 16 plus its bottom three bits. After
+three rounds these bits are zero. Compare [instruction counts](steps.txt)
+for zero, seven and eight rounds. To time the removed test, export only
+`loop`, run the usual passes and call it with 8,388,607 and varying seeds.

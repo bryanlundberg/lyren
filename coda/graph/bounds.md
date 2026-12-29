@@ -455,12 +455,13 @@ the case count before adding one.
 ## Scalar evolution
 
 [affine.lyr](affine.lyr) writes an i32 as `scale * base + offset` modulo 2^32.
-Follow at most eight additions, subtractions, products or left shifts with
-a literal. The first other result is the base. Two equal bases and scales
-give a constant difference. This decides equality and subtraction, but
-wrapping can reverse an unsigned comparison. [even](even.lyr) uses the same
-form for a loop step and [abreast](vectors.md#loops-in-lanes) for distances
-between addresses.
+Walk back up to eight sums, differences, products or left shifts with a
+literal. [even](even.lyr) uses this form for steps and [abreast](vectors.md#loops-in-lanes)
+for addresses. For a common base, subtract scales and offsets first.
+Equal scales give a constant. Otherwise map the current interval of the
+base through the difference, even if the operands predate the
+[branch](../../tests/compiler/coda/graph/loops.md#path-differences).
+Wrapping still prevents inferring unsigned order from a difference.
 
 [evolution.lyr](evolution.lyr) looks for a non-entry header with all initial
 edges seen and exactly one jump still to come. If the next value has the
