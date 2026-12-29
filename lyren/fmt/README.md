@@ -56,6 +56,9 @@ every file in its folders but for `.work`. `.work/fmt.key` keeps the Git objects
 files that passed, so the next run lays out only what has changed since. Another formatter, another configuration and another list
 start anew. This repository checks itself so with its `layout` task.
 
+The driver [formats files in batches](batches.md) and reports them in argument
+order. If a filter stops or echoes a batch, the driver retries files individually.
+
 ### Programs in raw texts
 
 A test often has a program in a raw text. The root names these texts by a path and by
@@ -83,25 +86,6 @@ with a mistake keeps the bytes of the declaration around the mistake, as in a fi
 A test that names a line of the text, such as `at := (line := 4, text := "x")` in the
 [conformance cases](../.x/tests/README.md), moves by hand with its text.
 `--dialect` leaves all of them alone, since the root gives them a dialect of their own.
-
-Several files are laid out at the same time, one group of 16 for each
-processor, but the paths come in the order of the arguments. `--write` changes
-the files after the last of them is laid out. The first file that cannot be read
-or that a filter gives up on ends the command with status 1. The files before it
-are done, and none behind it changes.
-
-Sources in one folder share a run of their dialect's filter, up to 64 KiB in
-all. Markdown, configurations, files with byte 255 and S0 files over 65,535
-bytes go alone, as do files with `--blocks`. If a run stops, each file gets its
-own run to find the first error and keep the layouts before it. The driver also
-retries files individually if a filter echoes the entire request. An older S0
-filter can preserve it as malformed input, including the batch header and
-widths that must never reach the files.
-
-Each command runs a filter installed beside `lyr`. The
-[workspace builder](../../.x/workspace.lyr) lists `fmt` with the shared
-filters and builds `fmt_next` beside the editor's next-dialect filters.
-[The formatter tests](../../tests/compiler/fmt/) run both through `lyr`.
 
 ## S0
 
