@@ -127,6 +127,16 @@ It checks the expected results of all eight runs in both wire formats.
 Keep the two generators in agreement for each shape (`G`, `M`, `J`) and
 request (`I` for input, `P` for proposal, `V` for validation).
 
+Assembly can hide changes in spacing. After editing either generator,
+run the [separate comparison](run/window_cases.lyr) from the root after
+boot. It compares the nine texts before assembly, including final
+newlines. A mismatch names the first request that differs. The regular
+4072 runner continues to use only the full generator.
+
+```sh
+"$(cat .work/boot-path)" exec --native tests/experiments/run/window_cases.lyr
+```
+
 ## [4073](https://github.com/ubugeeei-prod/lyren/issues/4073) · Mutation of library laws
 
 Run the short experiments with `-- 4073`. For each law take the
