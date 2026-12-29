@@ -9,7 +9,7 @@ let env.core.(
   text.(str, string),
 )
 
-let env.probes.(copies)
+let env.probes.(copies, expect_output, sample)
 
 let env.std.(
   host.(
@@ -22,7 +22,7 @@ let env.std.(
 let main : () -> exit / async, diverge, io, process :=
   | () -> match (argument 0, argument 1) with
     | (some dir, some mode) when string.view mode = "--copies" -> (
-      match with attempt (copies (string.view dir)) with
+      match with attempt (check_copies (string.view dir)) with
         | ok ()   -> success
         | err why -> (
           let _ := print_error "defaults control failed: ${why}\n";
@@ -38,6 +38,37 @@ let main : () -> exit / async, diverge, io, process :=
         )
     )
     | _             -> failure 1
+
+// Source order is lost when the comparator looks up fixtures by id.
+// Inspect the actual copy commands on both sides of the batch boundary.
+let check_copies : str -> () / async, diverge, fail str, process :=
+  | dir -> (
+    copies dir;
+    let base := "${dir}defaults-batch-";
+    sample "${dir}defaults-prefix" "${base}a.lyr" "a";
+    sample "${dir}defaults-prefix" "${base}b.lyr" "b";
+    check_batches dir base
+  )
+
+let check_batches : str -> string -> () / async, diverge, fail str, process :=
+  | dir base -> (
+    let names : str := " a b b a a b a b\na b a a b b b a \n b \n";
+    let stop := check_batch dir "${base}" names 0 "abbaabababaabbba";
+    let end  := check_batch dir base names stop "b";
+    match name_start names end with
+      | i when i = str.len names -> ()
+      | _                        -> fail "unused fixture after batch"
+  )
+
+let check_batch :
+  str -> string -> str -> u32 -> string -> u32 / async, diverge, fail str, process :=
+  | dir base names start expected ->
+    match with attempt (source_batch dir (string.view base) names start) with
+      | err _ -> fail "assemble source batch"
+      | ok (child, stop) -> (
+        expect_output child "source batch order" 0 expected;
+        stop
+      )
 
 let replay : str -> () / async, diverge, fail (u8, string), io, process :=
   | dir -> match argument 1 with
@@ -89,12 +120,18 @@ let sources :
   str -> str -> str -> u32 -> () / async, diverge, fail (u8, string), process :=
   | dir base names start -> match name_start names start with
     | i when i < str.len names -> (
-      let command := program "${dir}defaults-prefix" |> with_argument "--copy";
-      let (next, stop) := paths base names i 16 command;
+      let (next, stop) := source_batch dir base names i;
       run_child next base;
       sources dir base names stop
     )
     | _                        -> ()
+
+let source_batch :
+  str -> str -> str -> u32 -> (command, u32) / diverge, fail (u8, string) :=
+  | dir base names start -> (
+    let command := program "${dir}defaults-prefix" |> with_argument "--copy";
+    paths base names start 16 command
+  )
 
 let paths :
   str -> str -> u32 -> u32 -> command -> (command, u32) / diverge, fail (u8, string) :=

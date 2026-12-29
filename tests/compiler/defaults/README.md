@@ -110,6 +110,9 @@ arguments in order, without a prefix or an extra newline. The group
 program passes up to 16 source paths at once. The filter reuses one
 buffer across files so the arena need only hold one chunk at a time.
 An unreadable path stops the batch before any later file is read.
+The comparator looks up sources by id, so it cannot detect reordering.
+The copy control checks the bytes from a full batch of 16 paths and the
+next single path separately, with spaces and line breaks between ids.
 
 `groups DIR/` reads `pins` and checks the pinned fixtures in order.
 Spaces and line breaks separate names. An empty list or one longer
