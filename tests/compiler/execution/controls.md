@@ -316,7 +316,8 @@ Each of these changes made the replay fail when its cases were added.
   numbers instead lets box_nested_format print `box other`.
 - Ignoring the other input of a repeated type variable. Cases box_unsized
   and stage_unrounded then stop with `unsupported 1`. Taking the format of
-  an unrelated input rounds the exact 1/10 in box_unrelated.
+  an unrelated input rounds 16777217 down in box_unrelated and the exact
+  1/10 to double precision in stage_unrelated.
 - Not restoring the surrounding provider after an `alloc` scope.
   RUN.STORE.006, 007 and 011 then fail with `oom`.
 - Before options printed, cases option_wide, option_nested and

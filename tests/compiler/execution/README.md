@@ -463,7 +463,7 @@ Each case changes one thing next to a row or another case.
 | [partial_wide](cases/partial_wide.lyr) | partial_levels | The arguments that a partial application keeps take no level: 12 of 20 arguments each run. Before, they ran out of native frames and printed nothing. |
 | [box_float](cases/box_float.lyr) | float_literals | The result type `box (fast f32)` rounds the payload of `box 0.1` to `0x1.99999ap-4`. |
 | [box_unsized](cases/box_unsized.lyr) | box_float | The second input fixes the first at single precision before boxing. |
-| [box_unrelated](cases/box_unrelated.lyr) | box_unsized | With distinct type variables, the first input stays an exact rational. |
+| [box_unrelated](cases/box_unrelated.lyr) | box_unsized | With distinct type variables, the integer 16777217 keeps its low bit. |
 | [box_nested_format](cases/box_nested_format.lyr) | box_unsized | A pair as the second argument gives no direct scalar format. The run ends with `unsupported 1`. |
 | [stage_failure](cases/stage_failure.lyr) | execution_shift | `comptime (at_least 0)` fails and has no value, so `main` never runs: `comptime failed "zero"` at the `fail`. |
 | [stage_unreached](cases/stage_unreached.lyr) | stage_failure | The same expression in a function that `main` never calls stops the build too. |
@@ -473,6 +473,7 @@ Each case changes one thing next to a row or another case.
 | [stage_owner](cases/stage_owner.lyr) | stage_kept | A handle made at build time would have many owners: `comptime unsupported 1`. |
 | [stage_handle](cases/stage_handle.lyr) | stage_failure | The failure owns a handle, which the build drops: `comptime failed handle 1`, no leak. |
 | [stage_unrounded](cases/stage_unrounded.lyr) | stage_failure | The failure carries 5 at the double precision of the first input. |
+| [stage_unrelated](cases/stage_unrelated.lyr) | stage_unrounded | The failure keeps 1/10 exact when the two inputs have different type variables. |
 | [stage_dangling](cases/stage_dangling.lyr) | partial_dangling | A function value of the build keeps a view of a dropped handle. The first handle of `main` is another one, so the call is `invalid 5` too. The checker rejects it. |
 | [stage_processor](cases/stage_processor.lyr) | stage_kept | A function that `comptime` calls asks the processor, which would be that of the build: `comptime unsupported 2`. |
 | [stage_storage](cases/stage_storage.lyr) | stage_kept | A recursive constructor allocates, and no chapter says that a build may: `unsupported effects`. |

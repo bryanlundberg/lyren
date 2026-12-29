@@ -102,6 +102,10 @@ let assoc :=
   function, including the types of its captures, before the call collects their
   values. So `apply (| (n : u16) -> n + 1) (u16 7)` tells `u16` in TYP.MATCH.324.
   A call that takes an array still shows nothing.
+- In `first 0.1 one` for `first : a -> a -> a`, the numeral can take the fast
+  floating format of `one` from a local or a written value of the unit. The two
+  input types must name the same parameter. Reading that type in
+  [named_arguments.lyr](named_arguments.lyr) does not run the second argument.
 - An argument that carries nothing takes, in the same way, what the arguments behind it
   tell before it runs, as `none` in `get none "seven"` for `get : option a -> a -> a`.
   One that carries a payload but tells only part of its type, as `left true` of

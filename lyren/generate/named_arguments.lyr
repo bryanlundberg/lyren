@@ -16,21 +16,27 @@ let expect_passed : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
 let lower_one :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | g b row types pattern argument count at early named -> (
-    let _     := learn_place g b row pattern argument;
-    let value := unwrapped b argument;
-    let _     := match row with
+    let _       := learn_place g b row pattern argument;
+    let value   := unwrapped b argument;
+    let written := input_written b pattern;
+    let _       := match row with
       | 0 -> false
       | _ when node_kind b value = tree_array ->
         learn_length g b row pattern (siblings b (array_items b value) 0) at
-      | _ when carries_nothing g b value    ->
+      | _ when carries_nothing g b value ->
         tell_later g b row (next_sibling b pattern) (next_sibling b argument) false
-      | _ when constructs_payload g b value -> (
-        let _ := tell_payload g b row (input_written b pattern) value;
-        tell_later g b row (next_sibling b pattern) (next_sibling b argument) true
-      )
-      | _                                   -> false;
-    let written  := input_written b pattern;
-    let known    := argument_input g b types pattern;
+      | _ when node_kind b value = tree_apply ->
+        match declared_head g b (first_child b value) with
+          | 0 -> false
+          | code when declared_kind g (code - 1) = kind_constructor -> (
+            let _ := tell_payload g b row written value code;
+            tell_later g b row (next_sibling b pattern) (next_sibling b argument) true
+          )
+          | _                                                       -> false
+      | _                                     -> false;
+    let known := match argument_input g b types pattern with
+      | 0 when numeral_node b value -> peer_format g b pattern argument written
+      | ty -> ty;
     let expected := match known with
       | 0 -> lent_whole g b written argument
       | _ -> known;
@@ -78,6 +84,35 @@ let lower_one :
     words
   )
 
+// For first : a -> a -> a, the second argument can settle a leading
+// numeral. Read only a name's type, without running its initializer.
+let peer_format : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b pattern argument written -> (
+    let next := next_sibling b pattern;
+    let peer := next_sibling b argument;
+    match true with
+      | _ when peer = 0    -> 0
+      | _ when next = 0    -> 0
+      | _ when written = 0 -> 0
+      | _ when opposite (same_letter b written (input_written b next)) -> 0
+      | _ when opposite (free_letter g b written) -> 0
+      | _ -> (
+        let name := unwrapped b peer;
+        let ty   := match declared_head g b name with
+          | 0 when node_kind b name = tree_name -> named_domain g b name
+          | 0 -> 0
+          | d when declared_kind g (d - 1) = kind_value ->
+            match value_written g b (d - 1) with
+              | 0 -> 0
+              | ty when node_kind b ty = tree_apply -> known_type g b 0 ty
+              | _                                   -> 0
+          | _                                           -> 0;
+        match ty - type_fast_base < 2 with
+          | true  -> ty
+          | false -> 0
+      )
+  )
+
 // A constructor that carries nothing, as none in get none "seven" for
 // get : option a -> a -> a, tells no parameter, and lowering it first would guess one.
 // So the arguments behind it whose types show tell them before it runs, as tell_parts
@@ -95,35 +130,22 @@ let tell_later : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
     | _ -> (
       let written := input_written b pattern;
       let value   := unwrapped b argument;
-      let later   := next_sibling b pattern;
-      let behind  := next_sibling b argument;
-      match true with
-        | _ when carries_nothing g b value -> tell_later g b row later behind sure
-        | _ when opposite (unbound g b row written)     ->
-          tell_later g b row later behind sure
+      let more    := match true with
+        | _ when carries_nothing g b value              -> true
+        | _ when opposite (unbound g b row written)     -> true
         | _ when opposite (tells_surely g b value sure) -> false
-        | _ when fills_letter g b row written value     ->
-          tell_later g b row later behind sure
-        | _                                             -> false
+        | _ -> fills_letter g b row written value;
+      match more with
+        | false -> false
+        | true  ->
+          tell_later g b row (next_sibling b pattern) (next_sibling b argument) sure
     )
-
-// Whether an argument is a declared constructor with a payload, as left true.
-let constructs_payload : bytes -> bytes -> u32 -> bool :=
-  | g b value -> (
-    let code := match node_kind b value = tree_apply with
-      | true  -> declared_head g b (first_child b value)
-      | false -> 0;
-    match code with
-      | 0 -> false
-      | _ -> declared_kind g (code - 1) = kind_constructor
-  )
 
 // A constructor's payload tells the letter of the written input in the place of the
 // sum's parameter that the payload names, when the payload's type is sure, as the true
 // of left true tells the a of either a b.
-let tell_payload : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | g b row written value -> (
-    let code     := declared_head g b (first_child b value);
+let tell_payload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | g b row written value code -> (
     let template := constructor_sum (declared_meaning g (code - 1));
     let whole    := unwrapped b written;
     let applied  := applied_template g b whole = template + 1;
