@@ -304,7 +304,7 @@ No native evaluation or replay verdict supplies evidence.
 | --- | --- | --- | --- | --- |
 | Explicit | 29 / 112 | 61 / 146 | 125 / 210 | K / E38 |
 | Double | 40 / 212 | 53 / 227 | 67 / 241 | K / E38 |
-| Reflect | 20 / 2030 | 22 / 2034 | 22 / 2034 | K / E37 at 8, E39 / E39 above |
+| Reflect | 20 / 2042 | 22 / 2046 | 22 / 2046 | K / E37 at 8, E39 / E39 above |
 
 Sizes are UTF-8 bytes of the proof body / complete source, including
 imports, helpers and comments in the second number. The [wide checker](../../lyren/compiler/dependent/README.md)
