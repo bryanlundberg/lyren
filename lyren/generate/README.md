@@ -113,7 +113,7 @@ These files follow.
 | | [conversions.lyr](conversions.lyr) lowers an integer type applied to a number, as the checker proved it. |
 | | [told.lyr](told.lyr) keeps the types that the checker found for the parameters of operations, for the elements of array literals and for values at build time, and makes the instances of the operations. |
 | | [captures.lyr](captures.lyr) makes the error of an attempt around failures of several types, in the order that the checker found. |
-| | [wide.lyr](wide.lyr) reads the numerals of numbers of more than one word and lowers what these numbers need. It shares the `option u4` [digit reader](../std/num/words/hex.lyr) with [names.lyr](names.lyr). |
+| | [wide.lyr](wide.lyr) reads integer operands and patterns. At an integer type, a point or exponent is allowed when the exact magnitude fits two words. The reader checks every discarded bit before applying the sign. It shares the `option u4` [digit reader](../std/num/words/hex.lyr) with [names.lyr](names.lyr). |
 | | [helpers.lyr](helpers.lyr) lists the functions that the operations of long integers call, and writes each once. |
 | | [bounds.lyr](bounds.lyr) writes those that add, subtract and multiply. |
 | | [floats.lyr](floats.lyr) rounds the numerals of an `f32` and an `f64` with [literals.lyr](../interpret/literals.lyr) of the evaluator, which joins after it, and lowers `+`, `-`, `*`, `/`, `fma`, the root of an `f64` as one lane of `simd.sqrt`, the orders, `ieee.equal` and `bits.equal`. `bits.u64 x` and its siblings give the variables of the number another type. |
@@ -655,8 +655,8 @@ and what [arrays](arrays.md), [vecs](vecs.md#not-yet), [results](results.md#what
 [owners in them](holders.md#not-yet) lack are missing, and so are a [long block](parts.md) as a value that moves an owner from outside,
 a report of a value other than a number, a bool, unit, text or an option, a result, a
 product, an array or a sum of these, a sum of `nat` or `int` that nothing bounds, the
-other prelude words that the
-checker reads, an integer with a point or an exponent, a box of `()`, a
+other prelude words that the checker reads, a box of `()`, a scaled integer
+whose magnitude needs more than two words, a
 match whose arms do not all give a text literal where a `str` is checked, a hole of another type than an integer or a
 text, as a bool, and freeing a built text. Recursion through a
 function without a written result type and an implicit input `{e : effect}` are

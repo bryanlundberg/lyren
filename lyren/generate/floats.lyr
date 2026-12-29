@@ -44,14 +44,33 @@ let float_numeral : bytes -> bytes -> u32 -> (u32, u32) :=
     (load_word g (generate_float_numeral + 4), load_word g (generate_float_numeral + 8))
   )
 
-// Keep the words of the rounded numeral.
+// Keep floating bits in their own cache. For an integer the digit reader
+// stopped at the point or exponent, so replace even the higher words of
+// the partial magnitude before read_number applies the sign.
 let new_literal : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
   | b g numeral words exponent -> (
     let ty := numeral_type g b numeral;
-    let (lowest, highest) := literal_format b numeral (format_word ty) words exponent;
-    let _ := store_word g generate_float_numeral (numeral + ty);
-    let _ := store_word g (generate_float_numeral + 4) lowest;
-    store_word g (generate_float_numeral + 8) highest
+    match float_type ty with
+      | true  -> (
+        let (low, high) := literal_format b numeral (format_word ty) words exponent;
+        let _ := store_word g generate_float_numeral (numeral + ty);
+        let _ := store_word g (generate_float_numeral + 4) low;
+        store_word g (generate_float_numeral + 8) high
+      )
+      | false -> (
+        let (high, second, third, last) := words;
+        let shift := one_exponent + 63 - exponent;
+        match whole_words high second third last shift with
+          | false -> 2
+          | true  -> (
+            let (upper, lower) := lowered high second shift;
+            let base := generate_number_base + 8;
+            let _    := clear_registers g (base + 8) (base + generate_number_words * 4);
+            let _    := store_number_word g 0 lower;
+            let _    := store_number_word g 1 upper;
+            literal_fits
+          )
+      )
   )
 
 // A call of runtime_floats.lyr for the format, as f32_below or f64_below, with
