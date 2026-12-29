@@ -2,6 +2,7 @@
 // driver survives even when the next build can keep nothing. See #6774.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
+let env.s0.mem.(bytes)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -16,6 +17,8 @@ let main : u32 -> u32 :=
     let first  := file output;
     let key    := cache_keys dir;
     let _      := ensure (0 < length key) "No program was cached.\n";
+
+    let _ := program_identities (arg 1) dir key;
 
     let _    := save source (literal "let main :=\n  | () -> 8\n");
     let _    := prints driver dir "\t--cache\t0KiB\trun\tvalue.lyr" "value 8\n";
@@ -98,3 +101,28 @@ let file_workspace : u32 -> u32 -> u32 :=
     let _   := ensure (0 < length (cache_keys app)) "Explicit dialect read rows.\n";
     out (literal "File cache budget passed.\n")
   )
+
+// After the 16-byte stamp come four direct tools, link and bind. The
+// common tools follow in reverse lookup order, then the two drivers.
+// Check the actual key so changing both the writer and reader cannot
+// silently invalidate existing programs.
+let program_identities : u32 -> u32 -> u32 -> u32 :=
+  | tools dir key -> (
+    let path  := join dir (slice key 0 (length key - 1));
+    let names := [
+      "next_generate.id", "next_collect.id", "next_run.id", "lsp_settle.id",
+      "lsp_check.id", "next_groups.id", "lsp_parse.id", "lyr.id", "lyr-tools.id",
+    ];
+    check_identities tools (file path) (16 + 6 * 68) names
+  )
+
+let check_identities : u32 -> u32 -> u32 -> [bytes] -> u32 :=
+  | tools key at names -> match names with
+    | [] -> 0
+    | [name, ..rest] -> (
+      let id    := file (under tools name);
+      let field := append (literal "\x40\x00\x00\x00") id;
+      let value := slice key at (at + 68);
+      let _     := ensure (same value field) "Unexpected tool in the program key.\n";
+      check_identities tools key (at + 68) rest
+    )
