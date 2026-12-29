@@ -597,10 +597,11 @@ application: fifteen check in 0.08 s on darwin-01 and sixteen exhaust the arena 
 The kernel also stops with E39 after 16,000 declarations and calls, since it numbers them
 for its cache. The [level replay](../../../tests/compiler/levels/README.md) pins both.
 
-This fragment requires written universe levels. It
+Write the level after `type`. The checker
 [inserts binders](implicits.md#levels-without-a-binder) for unbound one-letter
 level names in a signature or in the typed inputs and result of a declaration's
-only clause. It omits bare `type` inference, usage inference beyond zero, eta for
+only clause. It also generalizes free type letters in signatures like `a -> a`.
+It omits bare `type` inference, usage inference beyond zero, eta for
 paths, local lets, patterns, tactics, recursive functions, arithmetic on values
 and code for more than
 [scalar programs](specialize.md).

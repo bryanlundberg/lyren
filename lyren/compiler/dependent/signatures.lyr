@@ -12,7 +12,7 @@ let env.package.dependent.check
 let env.package.dependent.kernel_uses.(enter_binding, require_visit, switch_scope)
 let env.package.dependent.substitution.(convertible, opened, parameter)
 let env.package.dependent.terms.(denoted, implicit_input, level, lookup, rank_of)
-let env.package.dependent.terms.(remember, typed, unbound_implicit)
+let env.package.dependent.terms.(remember, typed, unbound_implicit, universe)
 let env.package.dependent.uses
 
 // No inferred statement, level value or automatic registration for an axiom.
@@ -242,20 +242,84 @@ let signature_type : bytes -> u32 -> u32 -> u32 :=
         node b 17 0 key domain rest
       )
       | _ -> (
-        let rest := first b (check.annotation b env signature);
-        level_schema b (load32 b (arena.levels b)) 17 rest
+        let types := arrow_names b env signature;
+        let rest  := first b (check.annotation b env signature);
+        level_schema b (load32 b (arena.levels b)) 17 (type_schema b types rest)
       )
   )
+
+// Each side of an unnamed arrow is a type position. Stop at a written
+// binder, which has its own scope, and never look inside a value argument.
+// Collect before checking the signature, while names still have their hashes.
+let arrow_names : bytes -> u32 -> u32 -> u32 :=
+  | b env term -> match true with
+    | _ when arena.failed b     -> 1
+    | _ when tag_of b term = 11 -> match first b term with
+      | 0 -> (
+        let _    := arrow_name b env (second b term);
+        let rest := third b term;
+        match tag_of b rest with
+          | 11 -> arrow_names b env rest
+          | _  -> arrow_name  b env rest
+      )
+      | _ -> load32 b (arena.levels b)
+    | _                         -> load32 b (arena.levels b)
+
+// A fresh level for each free type letter. Its empty spelling cannot
+// capture a source name, even if a later binder or a global uses u.
+// Only the type is a source binding. Repeated occurrences find it in
+// the same chain as the levels inserted by terms.level_of_name.
+let arrow_name : bytes -> u32 -> u32 -> u32 :=
+  | b env id -> (
+    let chain := load32 b (arena.levels b);
+    match tag_of b id with
+      | 1 when first b id = 1 -> match denoted b id (lookup b env 0 id) with
+        | 0 -> (
+          let pos      := arena.at_pos b id;
+          let hidden   := node b 21 pos 0 0 0;
+          let base     := node b 1  0   0 0 hidden;
+          let _        := arena.mark_braces b base 1;
+          let spelling := node b 21 pos 1 0 (third b id);
+          let key      := node b 1 0 0 0 spelling;
+          let _        := arena.mark_braces b key 1;
+          let domain   := universe b (level b base 0);
+          let entry    := node b 19 pos key domain 0;
+          let cell     := node b 18 0 spelling entry chain;
+          match arena.failed b with
+            | true  -> chain
+            | false -> (
+              let _ := arena.store32 b (arena.levels b) cell;
+              cell
+            )
+        )
+        | _ -> chain
+      | _                     -> chain
+  )
+
+// All levels precede all type parameters. The chain is newest first.
+let type_schema : bytes -> u32 -> u32 -> u32 :=
+  | b chain term -> match chain < 2 with
+    | true  -> term
+    | false -> (
+      let entry := second b chain;
+      let ty    := node b 11 0 (first b entry) (second b entry) term;
+      type_schema b (third b chain) ty
+    )
 
 // Wrap a term in the level parameters inserted for a signature's eligible
 // names, so the first occurrence is outermost: a type in schema binders
 // (17), a clause's value in level parameters (12).
 let level_schema : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b chain form term -> match chain with
-    | 1 -> term
-    | _ -> (
+  | b chain form term -> match chain < 2 with
+    | true  -> term
+    | false -> (
       let entry   := second b chain;
-      let key     := first b (first b entry);
-      let wrapped := node b form 0 key (second b entry) term;
+      let domain  := second b entry;
+      let wrapped := match tag_of b domain with
+        | 3 -> (
+          let key := first b (first b domain);
+          node b 17 0 key (node b 4 0 0 0 0) term
+        )
+        | _ -> node b form 0 (first b (first b entry)) domain term;
       level_schema b (third b chain) form wrapped
     )

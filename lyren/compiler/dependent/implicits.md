@@ -269,9 +269,20 @@ written level binders. See the [level cases](../../.x/tests/types/levels/eligibl
 Insertion stops at the arrow. The body sees the inserted levels as locals, also
 when the kernel replays a call. A name first used in the body, as in
 `| (n : u32) -> type v`, still reports E32 at `v`. A pair of clauses and a clause
-inside an expression insert no levels yet, and neither does a free type name such
-as `a` in `a -> a`. Bare `type` without a level, generalization and constraints
-between unknown levels are not supported.
+inside an expression insert no levels yet.
+
+In a written signature, a free letter that stands for a whole input or result
+of an unnamed arrow introduces an implicit type and its own level.
+For example, `let same : a -> a := | x -> x` checks as if its type were
+`∀ {u : level} -> ∀ {a : type u} -> a -> a`. The display writes `^a` for
+this level. It has no source name. Each use can choose a different level,
+also when passing `{a := type 0}`.
+The [cases](../../.x/tests/types/levels/constraints.lyr)
+check the shared parameter, independent uses and errors at a fixed type.
+
+The search follows the outer arrows up to a named binder. It does not infer
+a type constructor, turn a value argument into a binder or solve constraints
+on bare `type`. Names already in scope keep their meaning.
 
 ## Named arguments
 
