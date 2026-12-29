@@ -141,16 +141,23 @@ let lanes : ref vector -> parts :=
 // The vector at a right angle to a and b, in this order after the right hand. Its
 // size is the area between them.
 let {pub} cross : ref vector -> ref vector -> vector :=
-  | a b -> unpack (outer (halves (lanes a)) (halves (lanes b)))
+  | a b -> outer (halves (lanes a)) (halves (lanes b))
 
 // Form the areas in z, x, y order so only the result needs rotating back.
-let outer : split -> split -> parts :=
+let outer : split -> split -> vector :=
   | a b -> (
-    let p := product a (rotate b);
-    let q := product (rotate a) b;
-    let v := difference q p;
-    simd.shuffle (1, 2, 0) v v
+    let (p, e) := product a (rotate b);
+    let (q, f) := product (rotate a) b;
+    let h := zero - q;
+    let l := zero - f;
+    let x := area (simd.lane 1 p) (simd.lane 1 e) (simd.lane 1 h) (simd.lane 1 l);
+    let y := area (simd.lane 2 p) (simd.lane 2 e) (simd.lane 2 h) (simd.lane 2 l);
+    let z := area (simd.lane 0 p) (simd.lane 0 e) (simd.lane 0 h) (simd.lane 0 l);
+    of x y z
   )
+
+let area : f64 -> f64 -> f64 -> f64 -> f64 :=
+  | p e h l -> wide.near_sum (p, e) (h, l)
 
 let rotate : split -> split :=
   | a ->
@@ -160,29 +167,7 @@ let rotate : split -> split :=
       low   := simd.shuffle (1, 2, 0) a.low   a.low,
     )
 
-let unpack : parts -> vector :=
-  | v -> of (simd.lane 0 v) (simd.lane 1 v) (simd.lane 2 v)
-
 let zero := simd.splat 3 (f64 0)
-
-// Follow wide.less and wide.near independently in each lane.
-let difference : (parts, parts) -> (parts, parts) -> parts :=
-  | (a, b) (c, d) -> (
-    let (s, e) := sum (zero - a) c;
-    let (t, f) := sum (zero - b) d;
-    let y := e + t;
-    let h := s + y;
-    let l := y - (h - s) + f;
-    let r := h + l;
-    r + (l - (r - h))
-  )
-
-let sum : parts -> parts -> (parts, parts) :=
-  | x y -> (
-    let s := x + y;
-    let t := s - x;
-    (s, x - (s - t) + (y - t))
-  )
 
 // The length.
 let {pub} size : ref vector -> f64 :=
@@ -227,6 +212,9 @@ let {pub} unit : ref vector -> option vector :=
       | r                 -> some (unpack (divide x r))
   )
 
+let unpack : parts -> vector :=
+  | v -> of (simd.lane 0 v) (simd.lane 1 v) (simd.lane 2 v)
+
 // Correct all three quotients as in wide.over. Adding zero to the dividend
 // still matters for a negative zero.
 let divide : parts -> (f64, f64) -> parts :=
@@ -240,6 +228,25 @@ let divide : parts -> (f64, f64) -> parts :=
     let r := difference (h, t - (h - p)) (x, zero) / d;
     let s := q + r;
     s + (r - (s - q))
+  )
+
+// Follow wide.less and wide.near independently in each lane.
+let difference : (parts, parts) -> (parts, parts) -> parts :=
+  | (a, b) (c, d) -> (
+    let (s, e) := sum (zero - a) c;
+    let (t, f) := sum (zero - b) d;
+    let y := e + t;
+    let h := s + y;
+    let l := y - (h - s) + f;
+    let r := h + l;
+    r + (l - (r - h))
+  )
+
+let sum : parts -> parts -> (parts, parts) :=
+  | x y -> (
+    let s := x + y;
+    let t := s - x;
+    (s, x - (s - t) + (y - t))
   )
 
 let divisor : f64 -> split :=
@@ -257,9 +264,10 @@ let divisor : f64 -> split :=
 // of them is zero.
 let {pub} between : ref vector -> ref vector -> f64 :=
   | a b -> (
-    let x := halves (lanes a);
-    let y := halves (lanes b);
-    angle.toward (inner x y) (wide.near (length (outer x y)))
+    let x      := halves (lanes a);
+    let y      := halves (lanes b);
+    let normal := lanes (outer x y);
+    angle.toward (inner x y) (wide.near (length normal))
   )
 
 let env.module := env.std.num.vector

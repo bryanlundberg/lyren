@@ -157,6 +157,49 @@ let {pub} by : f64 -> (f64, f64) -> (f64, f64) :=
 let {pub} near : (f64, f64) -> f64 :=
   | (x, y) -> x + y
 
+// Round the sum of two normalized pairs directly. Even a pair of about 106
+// bits can lose the part that decides on which side of a midpoint the sum lies.
+// The two additions in lo miss at most 3 * 2^-53 times the sum of the three
+// magnitudes. Allow another five units for rounding the bounds themselves.
+let {pub} near_sum : (f64, f64) -> (f64, f64) -> f64 :=
+  | (a, b) (c, d) -> (
+    let (hi, e) := sum a c;
+    let lo    := e + b + d;
+    let error := (magnitude e + magnitude b + magnitude d) * 0x1p-50;
+    match hi + (lo + error) with
+      | r when ieee.equal r (hi + (lo - error)) -> r
+      | _                                       -> expanded a b c d
+  )
+
+let magnitude : f64 -> f64 :=
+  | x -> bits.f64 (bits.u64 x & 0x7fffffffffffffff)
+
+// Insert d and then c from the low end of the expansion, keeping each
+// remainder. Add back from the high end until a sum rounds.
+let expanded : f64 -> f64 -> f64 -> f64 -> f64 :=
+  | a b c d -> (
+    let (p, u) := sum d b;
+    let (q, v) := sum p a;
+    let (r, low) := sum c u;
+    let (s, mid) := sum r v;
+    match sum s q with
+      | (x, y) when ieee.equal y 0   -> (
+        match sum x mid with
+          | (h, l) when ieee.equal l 0 -> h + low
+          | (h, l) -> tipped h l low
+      )
+      | (x, y) when ieee.equal mid 0 -> tipped x y low
+      | (x, y) -> tipped x y mid
+  )
+
+// Only a tie can move. Twice the rounding error then reaches the neighbour
+// exactly, and the leading remaining part tells which side of the tie to take.
+let tipped : f64 -> f64 -> f64 -> f64 :=
+  | x y tail -> match x + (y + y) with
+    | z when ieee.equal (z - x) (y + y) ∧ (0 < y) ∧ (0    < tail) -> z
+    | z when ieee.equal (z - x) (y + y) ∧ (y < 0) ∧ (tail < 0)    -> z
+    | _                                                           -> x
+
 // The f64 nearest to a pair times 2^n, for a pair from 1/2 up to 4. It is rounded
 // once, also where a subnormal number keeps fewer digits.
 let {pub} rounded : i32 -> (f64, f64) -> f64 :=

@@ -389,7 +389,13 @@ value (0x1p-54, 0x1p-55, (0x1.5555555555555p-2, 0x1.5555555555555p-56))
 | `root x` | The square root of a pair that is not below zero |
 | `step z c s` | `c + z * s`, a step of Horner's rule |
 | `near x` | The nearest `f64` |
+| `near_sum y x` | The nearest `f64` to the sum of two normalized pairs, ties to even |
 | `rounded n x` | The nearest `f64` to `x * 2^n` for an `x` from 1/2 up to 4, also a subnormal one |
+
+For a sum of two products, use `wide.product a b |> wide.near_sum (wide.product c d)`.
+Rounding first to a pair with `plus` can lose a term that breaks a tie. For example,
+[the complex product and the cross product](../../../tests/next/complex/midpoints.lyr)
+both need a term of size 2^-160 to round a result near 1.5.
 
 For pairs, a sum is within one part in 2^104 and a root within two. A product
 or quotient can lose a few parts in 2^100. These estimates apply while the
