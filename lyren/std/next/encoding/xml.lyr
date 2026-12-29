@@ -1,0 +1,284 @@
+// One XML 1.0 document in UTF-8. Comments, processing instructions and
+// the distinction between CDATA and ordinary text disappear on input.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let {pub} env.std.encoding.xml.syntax.(
+  bad_character, bad_declaration, bad_markup, bad_name, bad_reference, bad_text,
+  bad_value, explain, flaw, has_declarations, no_end, other_encoding, outside, problem,
+  repeated, unknown_entity, wrong_end
+)
+let env.std.(
+  encoding.html, encoding.xml.prolog, text.normal,
+  encoding.xml.syntax.(
+    checked, expected, name_end, octet, part, position, skip, starts, wrong
+  ),
+  encoding.xml.values, list,
+  list.(cons, list, nil),
+  text,
+  text.rules.byte_runs.(until_either),
+)
+
+// Names include their prefix. Attributes and children stay in source order.
+let {pub} node := (
+  | element (string, list (string, string), list node)
+  | data    string
+)
+
+let step := (
+  | piece  (string, u32)
+  | opens  (string, list (string, string), u32)
+  | empty  (node,   u32)
+  | closes (string, u32)
+)
+
+// Save the siblings to the left of each open element in reverse order.
+let frame := (
+  name   : string,
+  own    : list (string, string),
+  before : list node
+)
+
+let {pub} parse : str -> node / alloc, fail oom, fail problem :=
+  | source -> (
+    let at := prolog.front source;
+    match step_at at source with
+      | empty (it, next) -> (
+        prolog.finish next source;
+        it
+      )
+      | opens (name, attrs, next) -> (
+        let root := frame (name := name, own := attrs, before := nil);
+        read (str.len source) next source "" nil (cons (root, nil))
+      )
+      | _                         -> wrong at outside
+  )
+
+// Each step advances by at least one byte. Flush a text only at an
+// element boundary, even if comments or references split the run.
+let read :
+  u32 -> u32 -> str -> string -> list node -> list frame ->
+    node / alloc, fail oom, fail problem :=
+  | left at source words done stack when 0 < left -> (
+    match step_at at source with
+      | piece (more, next) -> read (left - 1) next source "${words}${more}" done stack
+      | empty (it, next)   -> (
+        let all := cons (it, flush words done);
+        read (left - 1) next source "" all stack
+      )
+      | opens (name, attrs, next) -> (
+        let parent := frame (name := name, own := attrs, before := flush words done);
+        read (left - 1) next source "" nil (cons (parent, stack))
+      )
+      | closes (end, next) -> match stack with
+        | nil -> wrong at outside
+        | cons ((name := name, own := attrs, before := before), rest) -> (
+          let it := element (name, attrs, list.reverse (flush words done));
+          closing it end at;
+          match rest with
+            | nil  -> (
+              prolog.finish next source;
+              it
+            )
+            | more -> read (left - 1) next source "" (cons (it, before)) more
+        )
+  )
+  | _ _ source _ _ _ -> wrong (str.len source) no_end
+
+let closing : ref node -> string -> u32 -> () / fail problem :=
+  | (element (name, _, _)) end _ when string.view name = string.view end -> ()
+  | _ _ at -> wrong at wrong_end
+
+let flush : string -> list node -> list node / alloc, fail oom :=
+  | words done when string.view words = "" -> done
+  | words done -> cons (data words, done)
+
+let step_at : u32 -> str -> step / alloc, fail oom, fail problem :=
+  | at source -> match octet at source with
+    | 38  -> piece (values.reference at source)
+    | 60  -> (
+      match octet (at + 1) source with
+        | 33 -> special at source
+        | 47 -> close_at (at + 2) source
+        | 63 -> piece ("", prolog.aside at source)
+        | _  -> open_at (at + 1) source
+    )
+    | 256 -> wrong at no_end
+    | _   -> (
+      let stop  := until_either 38 60 (str.bytes source) at;
+      let words := part at stop source;
+      match text.find "]]>" words with
+        | some n -> wrong (at + n) bad_text
+        | none   -> piece (values.with_lf words, stop)
+    )
+
+let special : u32 -> str -> step / fail problem :=
+  | at source when starts "<!--" at source -> piece ("", prolog.aside at source)
+  | at source -> match prolog.token "<![CDATA[" at source with
+    | false -> wrong at bad_markup
+    | true  -> (
+      let stop := position "]]>" (at + 9) source;
+      piece (values.with_lf (part (at + 9) stop source), stop + 3)
+    )
+
+let close_at : u32 -> str -> step / fail problem :=
+  | at source -> (
+    let stop := name_end at (str.bytes source);
+    let end  := skip stop source;
+    match octet end source with
+      | _ when at = stop -> expected at source bad_name
+      | 62               -> closes ("${part at stop source}", end + 1)
+      | _                -> expected end source bad_markup
+  )
+
+let open_at : u32 -> str -> step / alloc, fail oom, fail problem :=
+  | at source -> match name_end at (str.bytes source) with
+    | stop when at = stop -> expected at source bad_name
+    | stop -> (
+      let (attrs, next) := values.attributes stop source;
+      let name := part at stop source;
+      match octet next source with
+        | 62 -> opens ("${name}", attrs, next + 1)
+        | 47 when octet (next + 1) source = 62 ->
+          empty (element ("${name}", attrs, nil), next + 2)
+        | 47 -> expected (next + 1) source bad_markup
+        | _  -> expected next source bad_markup
+    )
+
+// Direct children only. The loan of a matching child ends with the tree.
+let {pub} child : str -> ref {r} node -> option (ref {r} node) :=
+  | _ (data _)                 -> none
+  | name (element (_, _, all)) -> first name all
+
+let first : str -> ref {r} (list node) -> option (ref {r} node) :=
+  | _ nil -> none
+  | name (cons (one, later)) -> match named name one with
+    | true  -> some one
+    | false -> first name later
+
+let {pub} inside : str -> (a -> ref node -> a / e) -> a -> ref node -> a / e :=
+  | _ _ start (data _) -> start
+  | name step start (element (_, _, all)) -> list.look (when_named name step) start all
+
+let when_named : str -> (a -> ref node -> a / e) -> a -> ref node -> a / e :=
+  | name step done it when named name it -> step done it
+  | _ _ done _ -> done
+
+let named : str -> ref node -> bool :=
+  | name (element (key, _, _)) when string.view key = name -> true
+  | _ _ -> false
+
+let {pub} attribute : str -> ref node -> option string :=
+  | _ (data _)                -> none
+  | key (element (_, own, _)) -> values.lookup key own
+
+let {pub} text_of : ref node -> string / alloc, fail oom :=
+  | it -> (
+    let room := arena 4294967295;
+    let out  := mut (vec.empty_in room ());
+    collect it out;
+    normal.text_of out
+  )
+
+let collect : ref node -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | (data words) out          -> add (string.view words) out
+  | (element (_, _, all)) out -> contents all out
+
+let contents : ref (list node) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | nil _ -> ()
+  | (cons (it, later)) out -> (
+    collect it out;
+    contents later out
+  )
+
+let add : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | words out -> match vec.append (str.bytes words) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// An invalid tree has a reason but no input offset. Quote the characters
+// a reader would otherwise normalize, including CR in ordinary data.
+let {pub} encode : ref node -> string / alloc, fail oom, fail flaw :=
+  | it -> (
+    let room := arena 4294967295;
+    let out  := mut (vec.empty_in room ());
+    write it out;
+    normal.text_of out
+  )
+
+let write : ref node -> mut {r} (vec u8) -> () / alloc, fail oom, fail flaw, state r :=
+  | (data words) out -> escape false (string.view words) out
+  | (element (name, own, all)) out -> (
+    valid (string.view name);
+    add "<" out;
+    add (string.view name) out;
+    pairs own out;
+    match all with
+      | nil -> add "/>" out
+      | children -> (
+        add ">" out;
+        write_all children out;
+        add "</" out;
+        add (string.view name) out;
+        add ">" out
+      )
+  )
+
+let write_all :
+  ref (list node) -> mut {r} (vec u8) -> () / alloc, fail oom, fail flaw, state r :=
+  | nil _ -> ()
+  | (cons (it, later)) out -> (
+    write it out;
+    write_all later out
+  )
+
+let pairs :
+  ref (list (string, string)) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail flaw, state r :=
+  | nil _ -> ()
+  | (cons ((key, value), later)) out -> (
+    let name := string.view key;
+    valid name;
+    match values.lookup name later with
+      | some _ -> fail repeated
+      | none   -> ();
+    add " "   out;
+    add name  out;
+    add "=\"" out;
+    escape true (string.view value) out;
+    add "\"" out;
+    pairs later out
+  )
+
+let valid : str -> () / fail flaw :=
+  | "" -> fail bad_name
+  | name when name_end 0 (str.bytes name) = str.len name -> ()
+  | _                                                    -> fail bad_name
+
+let escape :
+  bool -> str -> mut {r} (vec u8) -> () / alloc, fail oom, fail flaw, state r :=
+  | quotes words out -> (
+    match with (attempt problem) (checked 0 (str.bytes words)) with
+      | err _ -> fail bad_character
+      | ok _  -> ();
+    let safe := html.encode words;
+    let cr   := text.replace "\r" "&#13;" (string.view safe);
+    match quotes with
+      | false -> add (string.view cr) out
+      | true  -> (
+        let tabs  := text.replace "\t" "&#9;"   (string.view cr);
+        let lines := text.replace "\n" "&#10;"  (string.view tabs);
+        let value := text.replace "\"" "&quot;" (string.view lines);
+        add (string.view value) out
+      )
+  )
+
+let env.module := env.std.encoding.xml

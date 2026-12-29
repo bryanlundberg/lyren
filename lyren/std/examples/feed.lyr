@@ -1,24 +1,18 @@
 // Read the channel and items of a small RSS feed. Resolve links against the
 // channel URL and escape the titles and addresses for HTML.
 let env.core.(
-  array.(slice),
-  bool.(bool, false, true),
-  effect.(attempt, diverge, fail, log, state),
+  effect.(attempt, fail, log),
   failure.(oom),
-  mem.(alloc, arena, mut, ref),
-  num.(u8, u32),
-  option.(none, option, some),
+  mem.(alloc, ref),
+  option.(none, some),
   result.(err, ok),
-  text.(bytes, str, string),
+  text.(str, string),
 )
 let env.std.(
   host.(success),
-  encoding.html,
+  encoding.html, encoding.xml,
   io.(println),
-  net.url,
-  num.(hexadecimal),
-  parse, text, text.ascii, text.builder,
-  text.builder.(builder),
+  net.url, text.ascii,
 )
 
 let feed := """
@@ -38,47 +32,43 @@ let feed := """
 
 let main :=
   | () -> (
-    let source := protect feed;
-    match inside "<channel>" "</channel>" (string.view source) with
-      | none -> println "no channel"
-      | some channel -> (
-        let (first, items) := match text.cut "<item>" channel with
-          | some parts -> parts
-          | none       -> (channel, "");
-        let fields := text.split "<item>" outside "${first}" items;
-        let link   := value "<link>" "</link>" (string.view fields);
-        match with (attempt url.problem) (url.parse (string.view link)) with
-          | err why -> println (url.message why)
-          | ok home -> page home (string.view fields) items
-      );
+    match with (attempt xml.problem) (xml.parse feed) with
+      | err why -> println "${xml.explain why.what} at byte ${why.at}"
+      | ok root -> match xml.child "channel" root with
+        | none         -> println "no channel"
+        | some channel -> render channel;
     success
   )
 
-// The channel's own title and link can also stand between or after items.
-let outside : string -> str -> string :=
-  | fields part -> match text.cut "</item>" part with
-    | some (_, rest) -> "${fields}${rest}"
-    | none           -> fields
-
-let page : url.url -> str -> str -> () / log, alloc, fail oom :=
-  | home fields items -> (
-    let title := value "<title>" "</title>" fields;
-    println "<h1>${html.encode (string.view title)}</h1>\n<ul>";
-    text.split "<item>" (row home) () items;
-    println "</ul>"
+let render : ref xml.node -> () / log, alloc, fail oom :=
+  | channel -> (
+    let link := field "link" channel;
+    match with (attempt url.problem) (url.parse (string.view link)) with
+      | err why -> println (url.message why)
+      | ok home -> (
+        let title := field "title" channel;
+        println "<h1>${html.encode (string.view title)}</h1>\n<ul>";
+        xml.inside "item" (row home) () channel;
+        println "</ul>"
+      )
   )
 
-let row : url.url -> () -> str -> () / log, alloc, fail oom :=
-  | home () part -> match text.cut "</item>" part with
-    | none -> ()
-    | some (item, _) -> (
-      let title  := value "<title>" "</title>" item;
-      let link   := value "<link>"  "</link>"  item;
-      let target := address home (string.view link);
-      let place  := html.encode_value (string.view target);
-      let words  := html.encode (string.view title);
-      println "  <li><a href=\"${place}\">${words}</a></li>"
-    )
+// Only a direct child supplies a field. Markup inside that field can
+// surround any part of its text.
+let field : str -> ref xml.node -> string / alloc, fail oom :=
+  | name it -> match xml.child name it with
+    | none       -> ""
+    | some value -> xml.text_of value
+
+let row : url.url -> () -> ref xml.node -> () / log, alloc, fail oom :=
+  | home () item -> (
+    let title  := field "title" item;
+    let link   := field "link"  item;
+    let target := address home (string.view link);
+    let place  := html.encode_value (string.view target);
+    let words  := html.encode (string.view title);
+    println "  <li><a href=\"${place}\">${words}</a></li>"
+  )
 
 let address : url.url -> str -> string / alloc, fail oom :=
   | home link -> match with (attempt url.problem) (url.parse link) with
@@ -91,199 +81,3 @@ let address : url.url -> str -> string / alloc, fail oom :=
           | some name when ascii.same "https" name ∨ ascii.same "http" name -> resolved
           | _                                                               -> "#"
     )
-
-// A missing channel and an empty one give different pages.
-let inside : str -> str -> str -> option str :=
-  | start stop source -> match text.cut start source with
-    | none -> none
-    | some (_, rest) -> match text.cut stop rest with
-      | none           -> none
-      | some (body, _) -> some body
-
-// Consume one complete section at a time. A comment can hide an item,
-// while the same comment inside CDATA belongs to the title.
-let protect : str -> string / alloc, fail oom, diverge :=
-  | source -> (
-    let room := arena 4294967295;
-    let out  := builder.empty_in room;
-    // Normalize the document before joining text or reading references.
-    // A carriage return spelled as &#13; has to survive.
-    let made := match text.has "\r" source with
-      | false -> markup out source 0
-      | true  -> (
-        let pairs := text.replace "\r\n" "\n" source;
-        let lines := text.replace "\r" "\n" (string.view pairs);
-        markup out (string.view lines) 0
-      );
-    builder.text (ref made)
-  )
-
-// An extension such as image can have a title and link of its own. Count
-// open tags in the skipped subtree, including any nested items. Comments
-// and CDATA never change this depth, even when they contain closing tags.
-let markup : builder -> str -> u32 -> builder / alloc, fail oom, diverge :=
-  | before source hidden -> (
-    let out := mut before;
-    match text.cut "<" source with
-      | none -> (
-        append hidden source out;
-        out
-      )
-      | some (plain, rest) -> (
-        append hidden plain out;
-        let (piece, tail, depth) := section rest hidden;
-        append hidden (string.view piece) out;
-        markup out tail depth
-      )
-  )
-
-let append : u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
-  | 0 piece out -> builder.add piece out
-  | _ _ _       -> ()
-
-// The opening < has already been read.
-let section : str -> u32 -> (string, str, u32) :=
-  | rest hidden when text.starts "!--" rest -> skip "-->" rest hidden
-  | rest hidden when text.starts "?"   rest -> skip "?>"  rest hidden
-  | rest hidden -> match text.drop_start "![CDATA[" rest with
-    | none -> element rest hidden
-    | some literal -> match text.cut "]]>" literal with
-      | some (body, tail) -> (html.encode body, tail, hidden)
-      | none              -> ("<", rest, hidden)
-
-let skip : str -> str -> u32 -> (string, str, u32) :=
-  | end rest hidden -> match text.cut end rest with
-    | some (_, tail) -> ("",  tail, hidden)
-    | none           -> ("<", rest, hidden)
-
-// An empty element closes immediately. Keep both ends of an empty field
-// so the first title wins even when it has no text.
-let element : str -> u32 -> (string, str, u32) :=
-  | source hidden -> match tag_parts source with
-    | none -> ("<", source, hidden)
-    | some (tag, rest) -> match text.drop_end "/" tag with
-      | some empty -> (
-        match tag_name empty with
-          | _ when 0 < hidden    -> ("", rest, hidden)
-          | name when known name -> ("<${name}></${name}>", rest, 0)
-          | _                    -> ("", rest, hidden)
-      )
-      | none -> (
-        let name := tag_name tag;
-        match text.drop_start "/" name with
-          | some _ when 0 < hidden      -> ("", rest, hidden - 1)
-          | some field when known field -> ("<${name}>", rest, 0)
-          | some _               -> ("", rest, 0)
-          | none when 0 < hidden -> ("", rest, hidden + 1)
-          | none when known name -> ("<${name}>", rest, 0)
-          | none                 -> ("", rest, 1)
-      )
-
-// A > or /> inside a quoted attribute belongs to its value. Only the
-// unquoted ASCII delimiter gives two UTF-8 boundaries for the slices.
-let tag_parts : str -> option (str, str) :=
-  | source -> match tag_end (str.bytes source) 0 0 with
-    | none   -> none
-    | some i ->
-      match (str.slice 0 i source, str.slice (i + 1) (str.len source) source) with
-        | (ok tag, ok rest) -> some (tag, rest)
-        | _                 -> none
-
-let tag_end : bytes -> u32 -> u8 -> option u32 :=
-  | data i quote when i < slice.len data -> (
-    match data[i] with
-      | b when b = quote -> tag_end data (i + 1) 0
-      | _ when 0 < quote -> tag_end data (i + 1) quote
-      | 34               -> tag_end data (i + 1) 34
-      | 39               -> tag_end data (i + 1) 39
-      | 62               -> some i
-      | _                -> tag_end data (i + 1) 0
-  )
-  | _ _ _ -> none
-
-// Only the first word names the element. Ignore attributes such as the
-// version in <rss version="2.0">.
-let tag_name : str -> str :=
-  | tag ->
-    tag
-      |> before " "
-      |> before "\t"
-      |> before "\n"
-
-let before : str -> str -> str :=
-  | gap tag -> match text.cut gap tag with
-    | some (name, _) -> name
-    | none           -> tag
-
-let known : str -> bool :=
-  | "rss"     -> true
-  | "channel" -> true
-  | "item"    -> true
-  | "title"   -> true
-  | "link"    -> true
-  | _         -> false
-
-let value : str -> str -> str -> string / alloc, fail oom :=
-  | start stop source -> match inside start stop source with
-    | none -> ""
-    | some body when text.has "<![CDATA[" body -> ""
-    | some body -> decoded body
-
-let decoded : str -> string / alloc, fail oom :=
-  | source -> match text.cut "&" source with
-    | none -> "${source}"
-    | some (first, rest) -> (
-      let room := arena 4294967295;
-      let out  := mut (builder.empty_in room);
-      builder.add first out;
-      let made := text.split "&" reference out rest;
-      builder.text (ref made)
-    )
-
-// Each part starts after an original ampersand. Never read the decoded text
-// again, so &amp;lt; stays &lt;.
-let reference : builder -> str -> builder / alloc, fail oom :=
-  | before part -> (
-    let out := mut before;
-    let (code, tail) := match text.cut ";" part with
-      | some (name, rest) -> (character name, rest)
-      | none              -> (none, "");
-    match code with
-      | some n -> (
-        builder.add_char n out;
-        builder.add tail out
-      )
-      | none   -> (
-        builder.add "&"  out;
-        builder.add part out
-      );
-    out
-  )
-
-let character : str -> option u32 :=
-  | "lt"   -> some 60
-  | "gt"   -> some 62
-  | "quot" -> some 34
-  | "apos" -> some 39
-  | "amp"  -> some 38
-  | name   -> match text.drop_start "#" name with
-    | none -> none
-    | some digits -> (
-      let code := match text.drop_start "x" digits with
-        | some hex -> parse.based hexadecimal 1114111 hex
-        | none     -> parse.natural 1114111 digits;
-      match code with
-        | ok n when n ≤ 1114111 -> legal (u32 n)
-        | _                     -> none
-    )
-
-// XML admits three controls and excludes the surrogates, U+FFFE and U+FFFF.
-let legal : u32 -> option u32 :=
-  | 9             -> some 9
-  | 10            -> some 10
-  | 13            -> some 13
-  | n when n < 32 -> none
-  | n when n - 55296 < 2048 -> none
-  | 65534 -> none
-  | 65535 -> none
-  | n     -> some n

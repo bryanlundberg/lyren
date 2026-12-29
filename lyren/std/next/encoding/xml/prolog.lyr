@@ -1,0 +1,219 @@
+// Document boundaries. An external identifier is only syntax. There is
+// no document-defined replacement text, file access or DTD validation.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  encoding.xml.syntax.(
+    bad_character, bad_declaration, bad_markup, bad_name, checked, expected,
+    has_declarations, layout, name_end, no_end, octet, other_encoding, outside, part,
+    position, problem, rest, skip, starts, wrong
+  ),
+  encoding.xml.values.(attributes),
+  list.(cons, list, nil),
+  text, text.ascii,
+  text.rules.byte_runs.(past_in),
+)
+
+let {package} front : str -> u32 / alloc, fail oom, fail problem :=
+  | source -> (
+    let start := match starts "\u{feff}" 0 source with
+      | true  -> 3
+      | false -> 0;
+    checked start (str.bytes source);
+    let at := misc (str.len source) (declaration start source) source;
+    match token "<!DOCTYPE" at source with
+      | false -> at
+      | true  -> (
+        let next := misc (str.len source) (doctype (at + 9) source) source;
+        match starts "<!DOCTYPE" next source with
+          | true  -> wrong next bad_markup
+          | false -> next
+      )
+  )
+
+let {package} finish : u32 -> str -> () / fail problem :=
+  | at source -> match misc (str.len source) at source with
+    | stop when stop < str.len source -> wrong stop outside
+    | _                               -> ()
+
+let misc : u32 -> u32 -> str -> u32 / fail problem :=
+  | left at source when 0 < left -> (
+    let start := skip at source;
+    match aside start source with
+      | next when start < next -> misc (left - 1) next source
+      | _                      -> start
+  )
+  | _ at _ -> at
+
+let {package} aside : u32 -> str -> u32 / fail problem :=
+  | at source when starts "<?" at source -> instruction (at + 2) source
+  | at source -> match token "<!--" at source with
+    | false -> at
+    | true  -> (
+      let stop := position "--" (at + 4) source + 2;
+      match octet stop source with
+        | 62 -> stop + 1
+        | _  -> expected stop source bad_markup
+    )
+
+let instruction : u32 -> str -> u32 / fail problem :=
+  | at source -> (
+    let stop := name_end at (str.bytes source);
+    match true with
+      | _ when stop = str.len source -> wrong stop no_end
+      | _ when stop = at             -> wrong at   bad_name
+      | _ when ascii.same "xml" (part at stop source) -> wrong at   bad_name
+      | _ when layout (octet stop source)             -> position "?>" stop source + 2
+      | _ -> match token "?>" stop source with
+        | true  -> stop + 2
+        | false -> wrong stop bad_markup
+  )
+
+// A truncated delimiter leaves the reader at the end of the input.
+let {package} token : str -> u32 -> str -> bool / fail problem :=
+  | word at source when starts word at source -> true
+  | word at source when at < str.len source ∧ text.starts (rest at source) word ->
+    wrong (str.len source) no_end
+  | _ _ _ -> false
+
+let declaration : u32 -> str -> u32 / alloc, fail oom, fail problem :=
+  | at source when starts "<?xml" at source ∧ layout (octet (at + 5) source) -> (
+    match with (attempt problem) (attributes (at + 5) source) with
+      | err (at := pos, what := _) -> expected pos source bad_declaration
+      | ok (own, stop) -> match token "?>" stop source with
+        | false -> expected stop source bad_declaration
+        | true  -> match text.find "&" (part at stop source) with
+          | some _ -> wrong at bad_declaration
+          | none   -> (
+            declared at own (stop + 2) source;
+            stop + 2
+          )
+  )
+  | at _ -> at
+
+let declared : u32 -> list (string, string) -> u32 -> str -> () / fail problem :=
+  | at (cons ((key, value), more)) next source when string.view key = "version" -> (
+    let said := string.view value;
+    let end  := past_in (str.bytes "0123456789") (str.bytes said) 2;
+    match text.starts "1." said ∧ (2 < end) ∧ decide_bool (end = str.len said) with
+      | false -> wrong at bad_declaration
+      | true  -> encoding at more next source
+  )
+  | at _ _ _ -> wrong at bad_declaration
+
+let encoding : u32 -> list (string, string) -> u32 -> str -> () / fail problem :=
+  | at (cons ((key, value), more)) next source when string.view key = "encoding" -> (
+    match string.view value with
+      | v when ascii.same v "utf-8"    -> alone at more
+      | v when ascii.same v "us-ascii" -> (
+        plain next source;
+        alone at more
+      )
+      | _                              -> wrong at other_encoding
+  )
+  | at own _ _ -> alone at own
+
+let plain : u32 -> str -> () / fail problem :=
+  | at source when at < str.len source -> (
+    match octet at source with
+      | b when b < 128 -> plain (at + 1) source
+      | _              -> wrong at bad_character
+  )
+  | _ _ -> ()
+
+let alone : u32 -> list (string, string) -> () / fail problem :=
+  | _ nil -> ()
+  | at (cons ((key, value), nil)) when string.view key = "standalone" -> (
+    match string.view value with
+      | "yes" -> ()
+      | "no"  -> ()
+      | _     -> wrong at bad_declaration
+  )
+  | at _ -> wrong at bad_declaration
+
+let doctype : u32 -> str -> u32 / fail problem :=
+  | at source -> (
+    let start := skip at source;
+    let stop  := name_end start (str.bytes source);
+    match true with
+      | _ when at = start   -> expected start source bad_markup
+      | _ when start = stop -> expected start source bad_name
+      | _ -> (
+        let end  := skip (external stop source) source;
+        let last := match octet end source with
+          | 91 -> subset (misc (str.len source) (end + 1) source) source
+          | _  -> end;
+        match octet last source with
+          | 62 -> last + 1
+          | _  -> expected last source bad_markup
+      )
+  )
+
+let external : u32 -> str -> u32 / fail problem :=
+  | at source -> (
+    let start := skip at source;
+    match decide_bool (start = at) with
+      | true  -> start
+      | false -> match token "SYSTEM" start source with
+        | true  -> quoted (start + 6) source
+        | false -> match token "PUBLIC" start source with
+          | false -> start
+          | true  -> public_id (start + 6) source
+  )
+
+let public_id : u32 -> str -> u32 / fail problem :=
+  | at source -> (
+    let after   := quoted at source;
+    let allowed :=
+      " \r\nabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-'()+,./:=?;!*#@$_%";
+    let stop := past_in (str.bytes allowed) (str.bytes source) (skip at source + 1);
+    match stop < after - 1 with
+      | true  -> wrong stop bad_markup
+      | false -> quoted after source
+  )
+
+let quoted : u32 -> str -> u32 / fail problem :=
+  | at source -> (
+    let start := skip at source;
+    match octet start source with
+      | _ when at = start -> expected at source bad_markup
+      | 34                -> position "\"" (start + 1) source + 1
+      | 39                -> position "'"  (start + 1) source + 1
+      | _                 -> expected start source bad_markup
+  )
+
+let subset : u32 -> str -> u32 / fail problem :=
+  | at source -> match octet at source with
+    | 93 -> skip (at + 1) source
+    | 37 -> (
+      let stop := name_end (at + 1) (str.bytes source);
+      match octet stop source with
+        | 256 -> wrong stop no_end
+        | 59 when at + 1 < stop -> wrong at   has_declarations
+        | _                     -> wrong at   bad_markup
+    )
+    | _  -> (
+      forbid "<!ENTITY"   at source;
+      forbid "<!ATTLIST"  at source;
+      forbid "<!NOTATION" at source;
+      forbid "<!ELEMENT"  at source;
+      expected at source bad_markup
+    )
+
+let forbid : str -> u32 -> str -> () / fail problem :=
+  | word at source -> match token word at source with
+    | false -> ()
+    | true  -> match octet (at + str.len word) source with
+      | 256             -> wrong (str.len source) no_end
+      | c when layout c -> wrong at has_declarations
+      | _               -> ()
+
+let env.module := env.std.encoding.xml.prolog

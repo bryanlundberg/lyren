@@ -1,0 +1,116 @@
+// XML 1.0 sections 2, 3 and 4. Offsets count bytes of the input.
+let env.core.(
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(encoding.xml, list.(cons, list, nil), testing.(expect, it, suite))
+
+let main :=
+  | () -> with suite
+    with it "reads the declaration and keeps names, order and mixed content"
+      let doc    := "\u{feff}<?xml version='1.0' encoding='UTF-8' standalone='yes'?>"
+      let body   := "<日 b='&lt;&#65;' z='2'><?p q?>x<![CDATA[<&]]><b:c/>&#x3b1;अ</日>"
+      let source := "${doc}<!-- a --><!DOCTYPE 日 SYSTEM 'no.dtd'>${body}<?done?>"
+      expect (
+        again (string.view source)
+      ) "<日 b=\"&lt;A\" z=\"2\">x&lt;&amp;<b:c/>αअ</日>"
+      expect (again "<!DOCTYPE a PUBLIC '-//b' '' [<!-- ] --><?p?>]><a/>") "<a/>"
+      expect (again "<a\u{301}·1></a\u{301}·1>") "<a\u{301}·1/>"
+    with it "normalizes literals before resolving character references once"
+      let doc  := "<a b=' 1\t2\r\n3\n4\r5&#10;'>1\r\n2\r3\n4&#13;&amp;lt;&#x1f375;</a>"
+      let root := xml.parse doc
+      expect (attribute root) " 1 2 3 4 5\n"
+      expect (xml.text_of root) "1\n2\n3\n4\r&lt;🍵"
+      expect (
+        again "<a>1<!-- x -->2<?p?>3<![CDATA[&lt;\r\n]]></a>"
+      ) "<a>123&amp;lt;\n</a>"
+      expect (coalesced (xml.parse "<e>A<!-- x -->B&amp;<![CDATA[C]]></e>")) "AB&C"
+      expect (again "<a><![CDATA[]]></a>") "<a/>"
+    with it "visits direct children in order and joins all descendant text"
+      let root := xml.parse "<a><b>1<b>2</b></b><c/>x<b>3</b></a>"
+      expect (xml.inside "b" append "" root) "[12][3]"
+      expect (first "b" root) "12"
+      expect (first "z" root) "missing"
+      expect (attribute root) "missing"
+      expect (xml.text_of root) "12x3"
+    with it "quotes markup and attribute whitespace and validates constructed nodes"
+      let source := "<a b=\"&quot;&#9;&#10;&#13;'&gt;\">\"&gt;'\t\n&#13;</a>"
+      expect (again source) "${source}"
+      expect (written (xml.element ("1!", nil, nil))) (why xml.bad_name)
+      expect (written (xml.data "\u{1}")) (why xml.bad_character)
+      let attrs : list (string, string) := cons (("x", "1"), cons (("x", "2"), nil))
+      expect (written (xml.element ("a", attrs, nil))) (why xml.repeated)
+    with it "rejects invalid tags and text at the original byte"
+      expect (again "<a>日</b>")        (at 6 xml.wrong_end)
+      expect (again "<a>\r\n]]></a>")   (at 5 xml.bad_text)
+      expect (again "<a/><b/>")         (at 4 xml.outside)
+      expect (again "<a b='1' b='2'/>") (at 9 xml.repeated)
+      expect (again "<a b='1'c='2'/>")  (at 8 xml.bad_markup)
+      expect (again "<a b='<'/>")       (at 6 xml.bad_value)
+      expect (again "<a><!-- a -- b --></a>") (at 12 xml.bad_markup)
+      expect (again "<a><?xMl a?></a>")       (at 5  xml.bad_name)
+      expect (again "<a>\u{fffe}</a>")        (at 3  xml.bad_character)
+      expect (again "<\u{37e}/>") (at 1 xml.bad_name)
+    with it "rejects bad declarations and never expands document entities"
+      expect (again "<?xml version='1.&#48;'?><a/>") (at 0 xml.bad_declaration)
+      expect (again "<?xml version='1.x'?><a/>")     (at 0 xml.bad_declaration)
+      expect (
+        again "<?xml version='1.0' encoding='latin1'?><a/>"
+      ) (at 0 xml.other_encoding)
+      expect (
+        again "<?xml version='1.0' encoding='us-ascii'?><aé/>"
+      ) (at 43 xml.bad_character)
+      expect (again "<!DOCTYPE a [<!ENTITY b 'x'>]><a/>") (at 13 xml.has_declarations)
+      expect (again "<!DOCTYPE a [%pe;]><a/>") (at 13 xml.has_declarations)
+      expect (again "<!DOCTYPE a [<!ENTITYx>]><a/>") (at 13 xml.bad_markup)
+      expect (again "<a>&nbsp;</a>")     (at 3 xml.unknown_entity)
+      expect (again "<a>&#x;</a>")       (at 3 xml.bad_reference)
+      expect (again "<a>&#0;</a>")       (at 3 xml.bad_reference)
+      expect (again "<a>&#xD800;</a>")   (at 3 xml.bad_reference)
+      expect (again "<a>&#x110000;</a>") (at 3 xml.bad_reference)
+      expect (again "<a>&#4294967361;</a>") (at 3 xml.bad_reference)
+    with it "distinguishes incomplete delimiters and references from malformed ones"
+      expect (again "") (at 0 xml.no_end)
+      expect (again "<a/><!--") (at 8 xml.no_end)
+      expect (again "<!DOCTYPE a [<!E") (at 16 xml.no_end)
+      expect (again "<a><![CD") (at 8 xml.no_end)
+      expect (again "<a>&#65") (at 7 xml.no_end)
+      expect (again "<a>&#65 </a>") (at 3 xml.bad_reference)
+
+let again : str -> string / alloc, fail oom :=
+  | source -> match with (attempt xml.problem) (xml.parse source) with
+    | err (at := place, what := what) -> at place what
+    | ok root -> written root
+
+let at : u32 -> xml.flaw -> string :=
+  | place what -> "${place} ${xml.explain what}"
+
+let written : ref xml.node -> string / alloc, fail oom :=
+  | node -> match with (attempt xml.flaw) (xml.encode node) with
+    | err what -> why what
+    | ok text  -> text
+
+let why : xml.flaw -> string :=
+  | what -> "${xml.explain what}"
+
+let attribute : ref xml.node -> string :=
+  | root -> match xml.attribute "b" root with
+    | none   -> "missing"
+    | some b -> b
+
+let coalesced : ref xml.node -> string :=
+  | xml.element (_, _, cons (xml.data text, nil)) -> "${text}"
+  | _                                             -> "split"
+
+let append : string -> ref xml.node -> string / alloc, fail oom :=
+  | done it -> "${done}[${xml.text_of it}]"
+
+let first : str -> ref xml.node -> string / alloc, fail oom :=
+  | name root -> match xml.child name root with
+    | none    -> "missing"
+    | some it -> xml.text_of it

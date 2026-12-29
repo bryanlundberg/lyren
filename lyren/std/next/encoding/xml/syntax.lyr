@@ -1,0 +1,166 @@
+// XML 1.0 fifth edition. Byte offsets always refer to the original
+// UTF-8 text, before line ending and attribute normalization.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(fail),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str),
+)
+let env.std.(text, text.utf8)
+
+let {pub} flaw := (
+  | no_end
+  | bad_character
+  | bad_declaration
+  | other_encoding
+  | has_declarations
+  | bad_name
+  | bad_markup
+  | bad_value
+  | repeated
+  | bad_reference
+  | unknown_entity
+  | bad_text
+  | wrong_end
+  | outside
+)
+
+let {pub} explain : flaw -> str :=
+  | no_end           -> "the document is not complete"
+  | bad_character    -> "no character of UTF-8 that XML allows"
+  | bad_declaration  -> "the first line is no declaration of XML 1.0"
+  | other_encoding   -> "the document says that it is not in UTF-8"
+  | has_declarations -> "the document declares entities or elements of its own"
+  | bad_name         -> "a name is missing or has a wrong character"
+  | bad_markup       -> "something in a tag, a comment or an instruction does not fit"
+  | bad_value        -> "a value needs quotes around it and has no <"
+  | repeated         -> "an element has this attribute twice"
+  | bad_reference    -> "an & without the name or number of a character behind it"
+  | unknown_entity   -> "an entity that XML does not know by itself"
+  | bad_text         -> "a text has ]]> in it"
+  | wrong_end        -> "the end of another element than the one that is open"
+  | outside          -> "something stands outside of the one element"
+
+let {pub} problem := (
+  at   : u32,
+  what : flaw
+)
+
+let {package} wrong : u32 -> flaw -> a / fail problem :=
+  | at what -> fail (problem (at := at, what := what))
+
+let {package} expected : u32 -> str -> flaw -> a / fail problem :=
+  | at source what when at < str.len source -> wrong at what
+  | _ source _ -> wrong (str.len source) no_end
+
+let {package} octet : u32 -> str -> u32 :=
+  | at source -> match str.get at source with
+    | some c -> u32 c
+    | none   -> 256
+
+let {package} part : u32 -> u32 -> str -> str :=
+  | at end source -> match str.slice at end source with
+    | ok it -> it
+    | err _ -> ""
+
+let {package} rest : u32 -> str -> str :=
+  | at source -> part at (str.len source) source
+
+let {package} starts : str -> u32 -> str -> bool :=
+  | token at source -> text.starts token (rest at source)
+
+let {package} position : str -> u32 -> str -> u32 / fail problem :=
+  | token at source -> match text.find token (rest at source) with
+    | some distance -> at + distance
+    | none          -> wrong (str.len source) no_end
+
+let {package} layout : u32 -> bool :=
+  | 9  -> true
+  | 10 -> true
+  | 13 -> true
+  | 32 -> true
+  | _  -> false
+
+let {package} skip : u32 -> str -> u32 :=
+  | at source when at < str.len source ∧ layout (octet at source) ->
+    skip (at + 1) source
+  | at _ -> at
+
+let {package} legal : u32 -> bool :=
+  | c when c < 32    -> layout c
+  | c when c < 55296 -> true
+  | c when c < 65536 -> c - 57344 < 8190
+  | c                -> c < 1114112
+
+let {package} checked : u32 -> bytes -> () / fail problem :=
+  | at input -> check_from (slice.len input) at input
+
+let check_from : u32 -> u32 -> bytes -> () / fail problem :=
+  | left at input when 0 < left ∧ at < slice.len input -> (
+    let first := input[at];
+    match legal (utf8.code first at input) with
+      | false -> wrong at bad_character
+      | true  -> check_from (left - 1) (at + utf8.width first) input
+  )
+  | _ _ _ -> ()
+
+let {package} name_end : u32 -> bytes -> u32 :=
+  | at input when at < slice.len input -> (
+    let first := input[at];
+    match starts_name (utf8.code first at input) with
+      | true  -> later (slice.len input) (at + utf8.width first) input
+      | false -> at
+  )
+  | at _ -> at
+
+let later : u32 -> u32 -> bytes -> u32 :=
+  | left at input when 0 < left ∧ at < slice.len input -> (
+    let first := input[at];
+    match continues_name (utf8.code first at input) with
+      | true  -> later (left - 1) (at + utf8.width first) input
+      | false -> at
+  )
+  | _ at _ -> at
+
+let starts_name : u32 -> bool :=
+  | code -> match code with
+    | _ when code < 128      -> starts_plain_name code
+    | _ when code - 192 < 23 -> true
+    | _ when code - 216 < 31 -> true
+    | _ when code < 248      -> false
+    | _ when code < 768      -> true
+    | _ when code < 880      -> false
+    | 894                -> false
+    | _ when code < 8192 -> true
+    | _                  -> starts_later_name code
+
+let starts_plain_name : u32 -> bool :=
+  | code -> match code with
+    | 58 -> true
+    | 95 -> true
+    | _  -> (code - 65 < 26) ∨ (code - 97 < 26)
+
+let starts_later_name : u32 -> bool :=
+  | code -> match true with
+    | _ when code - 8204 < 2      -> true
+    | _ when code - 8304 < 288    -> true
+    | _ when code - 11264 < 1008  -> true
+    | _ when code - 12289 < 43007 -> true
+    | _ when code - 63744 < 1232  -> true
+    | _ when code - 65008 < 526   -> true
+    | _                           -> code - 65536 < 917504
+
+let continues_name : u32 -> bool :=
+  | code -> match code with
+    | 45  -> true
+    | 46  -> true
+    | 183 -> true
+    | _ when code - 48 < 10   -> true
+    | _ when code - 768 < 112 -> true
+    | _ when code - 8255 < 2  -> true
+    | _                       -> starts_name code
+
+let env.module := env.std.encoding.xml.syntax

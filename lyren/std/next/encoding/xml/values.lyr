@@ -1,0 +1,151 @@
+// References are expanded exactly once. Normalize line endings and
+// attribute whitespace on literal runs before adding a reference.
+let env.core.(
+  arith.(div),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(
+  encoding.xml.syntax.(
+    bad_markup, bad_reference, bad_value, expected, legal, name_end, no_end, octet,
+    part, problem, repeated, skip, unknown_entity, wrong
+  ),
+  list,
+  list.(cons, list, nil),
+  text,
+  text.normal.(put_char, text_of),
+  text.rules.byte_runs.(until_any),
+)
+
+let {package} attributes :
+  u32 -> str -> (list (string, string), u32) / alloc, fail oom, fail problem :=
+  | at source -> pairs (str.len source) at source nil
+
+let pairs :
+  u32 -> u32 -> str -> list (string, string) ->
+    (list (string, string), u32) / alloc, fail oom, fail problem :=
+  | left at source made -> (
+    let start := skip at source;
+    let stop  := name_end start (str.bytes source);
+    match start < stop with
+      | false                -> (list.reverse made, start)
+      | true when start = at -> wrong start bad_markup
+      | true when 0 < left -> (
+        let (value, after) := value_at stop source;
+        let key := part start stop source;
+        match lookup key made with
+          | some _ -> wrong start repeated
+          | none   -> pairs (left - 1) after source (cons (("${key}", value), made))
+      )
+      | _                  -> wrong at bad_markup
+  )
+
+let value_at : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
+  | at source -> (
+    let sign := skip at source;
+    match octet sign source with
+      | 61 -> (
+        let start := skip (sign + 1) source;
+        match octet start source with
+          | 34 -> quoted (str.len source) 34 (start + 1) source ""
+          | 39 -> quoted (str.len source) 39 (start + 1) source ""
+          | _  -> expected start source bad_value
+      )
+      | _  -> expected sign source bad_value
+  )
+
+let quoted :
+  u32 -> u32 -> u32 -> str -> string -> (string, u32) / alloc, fail oom, fail problem :=
+  | left quote at source made when 0 < left -> (
+    let stop  := until_any quote 38 60 (str.bytes source) at;
+    let plain := blanks (part at stop source);
+    match octet stop source with
+      | 60  -> wrong stop bad_value
+      | 256 -> wrong stop no_end
+      | 38  -> (
+        let (word, next) := reference stop source;
+        quoted (left - 1) quote next source "${made}${plain}${word}"
+      )
+      | _   -> ("${made}${plain}", stop + 1)
+  )
+  | _ _ _ source _ -> wrong (str.len source) no_end
+
+let blanks : str -> string :=
+  | source -> (
+    let lines := with_lf source;
+    let plain := text.replace "\n" " " (string.view lines);
+    text.replace "\t" " " (string.view plain)
+  )
+
+let {package} with_lf : str -> string :=
+  | source -> (
+    let paired := text.replace "\r\n" "\n" source;
+    text.replace "\r" "\n" (string.view paired)
+  )
+
+let {package} lookup : str -> ref (list (string, string)) -> option string :=
+  | _ nil -> none
+  | name (cons ((key, value), _)) when name = string.view key -> some "${value}"
+  | name (cons (_, rest)) -> lookup name rest
+
+let {package} reference : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
+  | at source -> match octet (at + 1) source with
+    | 35 -> (
+      match octet (at + 2) source with
+        | 120 -> numeric at (at + 3) 16 source
+        | _   -> numeric at (at + 2) 10 source
+    )
+    | _  -> (
+      let stop := name_end (at + 1) (str.bytes source);
+      match octet stop source with
+        | 256 -> wrong stop no_end
+        | 59 when at + 1 < stop -> (entity at (part (at + 1) stop source), stop + 1)
+        | _                     -> wrong at bad_reference
+    )
+
+let entity : u32 -> str -> string / fail problem :=
+  | _ "amp"  -> "&"
+  | _ "apos" -> "'"
+  | _ "lt"   -> "<"
+  | _ "gt"   -> ">"
+  | _ "quot" -> "\""
+  | at _     -> wrong at unknown_entity
+
+let numeric :
+  u32 -> u32 -> u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
+  | at start base source -> (
+    let (code, stop) := digits start base source 0 at;
+    match octet stop source with
+      | 256 -> wrong stop no_end
+      | 59 when start < stop ∧ legal code -> (
+        let room := arena 4;
+        let out  := mut (vec.empty_in room ());
+        put_char code out;
+        (text_of out, stop + 1)
+      )
+      | _                                 -> wrong at bad_reference
+  )
+
+let digits : u32 -> u32 -> str -> u32 -> u32 -> (u32, u32) / fail problem :=
+  | at base source code start when at < str.len source -> (
+    match value (octet at source) with
+      | digit when base ≤ digit -> (code, at)
+      | digit when code ≤ div (4294967295 - digit) base ->
+        digits (at + 1) base source (code * base + digit) start
+      | _                                               -> wrong start bad_reference
+  )
+  | at _ _ code _ -> (code, at)
+
+let value : u32 -> u32 :=
+  | c when c - 48 < 10 -> c - 48
+  | c when c - 65 < 6  -> c - 55
+  | c when c - 97 < 6  -> c - 87
+  | _                  -> 16
+
+let env.module := env.std.encoding.xml.values
