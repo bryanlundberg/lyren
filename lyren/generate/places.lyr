@@ -138,7 +138,9 @@ let names_writers : bytes -> bytes -> bool :=
   | g b -> match get (g, generate_writers) with
     | 1 -> false
     | 2 -> true
-    | _ -> finds_word b word_from_mut syntax_node_base |> keep_answer g generate_writers
+    | _ ->
+      finds_word b word_from_mut syntax_node_base (load_word b 20)
+        |> keep_answer g generate_writers
 
 let keep_answer : bytes -> u32 -> bool -> bool :=
   | g place found -> (
@@ -148,15 +150,25 @@ let keep_answer : bytes -> u32 -> bool -> bool :=
     found
   )
 
-let finds_word : bytes -> u32 -> u32 -> bool :=
-  | b word node -> match true with
-    | _ when opposite (node < load_word b 20) -> false
-    | _ when prelude_code b node = word       -> true
-    | _ when prelude_code b node = word_mem   -> true
-    | _ when writes_local b node              -> true
-    | _ when writes_field b node              -> true
-    | _ when hands_field b node               -> true
-    | _                                       -> finds_word b word (node + 20)
+let finds_word : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b word node limit -> match node < limit with
+    | false -> false
+    | true  -> match node_kind b node with
+      | 1  -> (
+        let code := prelude_code b node;
+        match true with
+          | _ when code = word     -> true
+          | _ when code = word_mem -> true
+          | _                      -> finds_word b word (node + 20) limit
+      )
+      | 25 -> match true with
+        | _ when writes_local b node -> true
+        | _ when writes_field b node -> true
+        | _                          -> finds_word b word (node + 20) limit
+      | 7  -> match hands_field b node with
+        | true  -> true
+        | false -> finds_word b word (node + 20) limit
+      | _  -> finds_word b word (node + 20) limit
 
 // Whether a node is f p.xs where that input of f is a mut one, so that an input p needs a
 // place for the same reason.
@@ -312,21 +324,15 @@ let declaration_around : bytes -> u32 -> u32 -> u32 :=
     | _ when node_end b node < at   -> declaration_around b at (next_sibling b node)
     | _                             -> node
 
+// Whether a node for which fills_name holds writes an input of its declaration.
 let fills_input : bytes -> u32 -> u32 -> bool :=
-  | b declaration node -> match true with
-    | _ when node = 0 -> false
-    | _ when opposite (fills_name b node) ->
-      fills_input b declaration (node_before b node)
-    | _ when opposite (lies_inside b node declaration) ->
-      fills_input b declaration (node_before b node)
-    | _ -> (
-      let name  := unwrapped b (first_child b node);
-      let bound := match let_binds b name declaration declaration with
-        | true  -> true
-        | false -> fills_number b name declaration declaration false;
-      match bound with
-        | true  -> fills_input b declaration (node_before b node)
-        | false -> true
+  | b declaration node -> match lies_inside b node declaration with
+    | false -> false
+    | true  -> (
+      let name := unwrapped b (first_child b node);
+      match let_binds b name declaration declaration with
+        | true  -> false
+        | false -> opposite (fills_number b name declaration declaration false)
     )
 
 // Whether all functions of a declaration that have an input of this name, one at least,

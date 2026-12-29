@@ -52,33 +52,36 @@ let filler_place : u32 -> u32 :=
 let find_fillers : bytes -> bytes -> u32 :=
   | g b -> match load_word g generate_filler_base with
     | 0 -> (
-      let rows := declared_count g;
-      let _    := clear_registers g (filler_place 1) (filler_place (rows + 1));
-      let _    := store_word g generate_filler_base 1;
-      let _    := note_writers g b syntax_node_base false;
-      let _    := add_filling g b (first_declaration b);
+      let rows  := declared_count g;
+      let _     := clear_registers g (filler_place 1) (filler_place (rows + 1));
+      let _     := store_word g generate_filler_base 1;
+      let limit := load_word b 20;
+      let _     := note_writers g b syntax_node_base limit false;
+      let _     := add_filling g b (first_declaration b);
+      let _     := add_handing g b (limit - 20) 0 tree_assignment;
       spread_fillers g b
     )
     | _ -> 0
 
 // The parser puts the nodes of a declaration in front of it, and what the checker adds
 // comes behind the root.
-let note_writers : bytes -> bytes -> u32 -> bool -> u32 :=
-  | g b node seen -> match true with
-    | _ when opposite (node < load_word b 20) -> 0
-    | _ when parser_declaration b node -> (
-      let _ := match seen with
-        | true  -> note_writer g b node
-        | false -> 0;
-      note_writers g b (node + 20) false
-    )
-    | _ when opposite (prelude_code b node = word_mut) ->
-      note_writers g b (node + 20) seen
-    | _ when load_word b 52 < node -> (
-      let _ := note_writer g b (nodes_at b (node_start b node));
-      note_writers g b (node + 20) seen
-    )
-    | _                            -> note_writers g b (node + 20) true
+let note_writers : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | g b node limit seen -> match node < limit with
+    | false -> 0
+    | true  -> match node_kind b node with
+      | 18 when node < load_word b 52 -> (
+        let _ := match seen with
+          | true  -> note_writer g b node
+          | false -> 0;
+        note_writers g b (node + 20) limit false
+      )
+      | 1 when prelude_code b node = word_mut -> match load_word b 52 < node with
+        | true  -> (
+          let _ := note_writer g b (nodes_at b (node_start b node));
+          note_writers g b (node + 20) limit seen
+        )
+        | false -> note_writers g b (node + 20) limit true
+      | _                                     -> note_writers g b (node + 20) limit seen
 
 let note_writer : bytes -> bytes -> u32 -> u32 :=
   | g b declaration -> (
@@ -96,12 +99,13 @@ let spread_fillers : bytes -> bytes -> u32 :=
     let _      := match before with
       | 1 -> 0
       | _ -> add_held g b (first_declaration b);
-    let _     := add_handing g b (load_word b 20 - 20) 0;
+    let limit := load_word b 20;
+    let _     := add_handing g b (limit - 20) 0 tree_apply;
     let after := load_word g generate_filler_base;
     let _     := match true with
       | _ when before < after -> 0
       | _ when after = 1      -> 0
-      | _                     -> add_values g b syntax_node_base;
+      | _                     -> add_values g b syntax_node_base limit;
     match before < load_word g generate_filler_base with
       | true  -> spread_fillers g b
       | false -> 0
@@ -112,9 +116,8 @@ let add_filling : bytes -> bytes -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let row   := writer_row g b node;
-      let found := match true with
-        | _ when row = 0                 -> false
-        | _ when fills_input b node node -> true
+      let found := match row with
+        | 0 -> false
         | _ -> gives_mut b (child_of b (next_sibling b (bound_name b node)));
       let _ := match found with
         | false -> 0
@@ -159,45 +162,58 @@ let add_held : bytes -> bytes -> u32 -> u32 :=
     )
 
 // Go over the nodes of the unit from the last one to the first, so that a declaration
-// comes in front of its own. It is zero for one that has no answer left to find. What the
-// checker has added comes behind the root and asks for its declaration.
-let add_handing : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b node declaration -> match true with
-    | _ when node < syntax_node_base   -> 0
-    | _ when parser_declaration b node -> (
-      let writer := match writer_row g b node with
+// comes in front of its own. It is zero for one that has no answer left to find, and one
+// asks add_call to look up the declaration of a checker-added node behind the root only
+// after the node passes its quick filter. Pass tree_assignment for direct fills_name
+// writes, or tree_apply for calls.
+let add_handing : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b node declaration wanted -> match true with
+    | _ when node < syntax_node_base -> 0
+    | _ when node_kind b node = tree_declaration  -> (
+      let writer := match node < load_word b 52 with
+        | false -> declaration
+        | true  -> match writer_row g b node with
+          | 0 -> 0
+          | _ -> node;
+      add_handing g b (node - 20) writer wanted
+    )
+    | _ when opposite (node_kind b node = wanted) ->
+      add_handing g b (node - 20) declaration wanted
+    | _ -> (
+      let target := match load_word b 52 < node with
+        | true  -> 1
+        | false -> declaration;
+      let next := match target with
         | 0 -> 0
-        | _ -> node;
-      add_handing g b (node - 20) writer
+        | _ -> match add_call g b node target wanted with
+          | true  -> 0
+          | false -> declaration;
+      add_handing g b (node - 20) next wanted
     )
-    | _ when opposite (node_kind b node = tree_apply) ->
-      add_handing g b (node - 20) declaration
-    | _ when load_word b 52 < node -> (
-      let _ := add_call g b node (nodes_at b (node_start b node));
-      add_handing g b (node - 20) 0
-    )
-    | _ when declaration = 0 -> add_handing g b (node - 20) 0
-    | _ -> match add_call g b node declaration with
-      | true  -> add_handing g b (node - 20) 0
-      | false -> add_handing g b (node - 20) declaration
 
-// Whether this call makes its declaration one of them, since it gives an input to a
-// declaration that was found, to mem.replace or mem.swap, or to a function value, of
-// which the text does not tell what it writes.
-let add_call : bytes -> bytes -> u32 -> u32 -> bool :=
-  | g b node declaration -> (
-    let head  := first_child b node;
+// Whether this node makes its declaration a filler: for tree_assignment, a fills_name
+// write to an input; for tree_apply, a call that gives an input to a filler,
+// mem.replace/swap, or a function value.
+let add_call : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b node declaration wanted -> (
+    let head := first_child b node;
+    let pass := match wanted = tree_assignment with
+      | true  -> fills_name b node
+      | false -> may_fill g b head;
+    let decl := match pass with
+      | false -> 0
+      | true  -> match declaration with
+        | 1 -> nodes_at b (node_start b node)
+        | _ -> declaration;
+    let row   := writer_row g b decl;
     let hands := match true with
-      | _ when declaration = 0 -> false
-      | _ when opposite (lies_inside b node declaration) -> false
-      | _ when may_fill g b head -> hands_name g b (next_sibling b head) declaration
-      | _                        -> false;
-    let row := match hands with
-      | true  -> writer_row g b declaration
-      | false -> 0;
-    let _ := match row with
-      | 0 -> 0
-      | _ -> add_filler g row;
+      | _ when row = 0 -> false
+      | _ when wanted = tree_assignment           -> fills_input b decl node
+      | _ when opposite (lies_inside b node decl) -> false
+      | _ -> hands_name g b (next_sibling b head) decl;
+    let _ := match hands with
+      | false -> 0
+      | true  -> add_filler g row;
     hands
   )
 
@@ -206,24 +222,25 @@ let add_call : bytes -> bytes -> u32 -> u32 -> bool :=
 // does, since its arrow does then. An arrow anywhere else does not tell, so a function
 // that a name alone gives there takes places, and so does an arrow in the declaration of
 // a type.
-let add_values : bytes -> bytes -> u32 -> u32 :=
-  | g b node -> match true with
-    | _ when opposite (node < load_word b 20)        -> 0
-    | _ when opposite (node_kind b node = tree_name) -> add_values g b (node + 20)
-    | _ -> (
-      let row   := find_declared g b node;
-      let maybe := match row with
-        | 0 -> false
-        | _ -> load_word g (filler_place row) = writes_maybe;
-      let found := match true with
-        | _ when opposite maybe -> false
-        | _ when declared_name g (row - 1) = node -> false
-        | _                                       -> fills_as_value g b row node;
-      let _ := match found with
-        | false -> 0
-        | true  -> add_filler g row;
-      add_values g b (node + 20)
-    )
+let add_values : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b node limit -> match node < limit with
+    | false -> 0
+    | true  -> match node_kind b node with
+      | 1 -> (
+        let row   := find_declared g b node;
+        let maybe := match row with
+          | 0 -> false
+          | _ -> load_word g (filler_place row) = writes_maybe;
+        let found := match true with
+          | _ when opposite maybe -> false
+          | _ when declared_name g (row - 1) = node -> false
+          | _                                       -> fills_as_value g b row node;
+        let _ := match found with
+          | false -> 0
+          | true  -> add_filler g row;
+        add_values g b (node + 20) limit
+      )
+      | _ -> add_values g b (node + 20) limit
 
 let fills_as_value : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b row name -> (
@@ -299,13 +316,19 @@ let heads_next : bytes -> u32 -> u32 -> bool :=
 
 let may_fill : bytes -> bytes -> u32 -> bool :=
   | g b head -> (
-    let callee := called_row g b head;
-    let named  := called_name b head;
-    match true with
-      | _ when 0 < callee -> is_filler g callee
-      | _ when prelude_code b named = word_mem -> true
-      | _ when 0 < prelude_code b named        -> false
-      | _                                      -> 1 < load_word g generate_filler_base
+    let named := called_name b head;
+    match load_word g generate_filler_base with
+      | 1 -> match prelude_code b named = word_mem with
+        | false -> false
+        | true  -> called_row g b head = 0
+      | _ -> (
+        let callee := called_row g b head;
+        match true with
+          | _ when 0 < callee -> is_filler g callee
+          | _ when prelude_code b named = word_mem -> true
+          | _ when 0 < prelude_code b named        -> false
+          | _                                      -> true
+      )
   )
 
 // The row of the declaration that the head of a call names, or zero.
