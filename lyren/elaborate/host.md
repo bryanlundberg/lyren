@@ -140,7 +140,10 @@ An otherwise unknown operation with `async` and one host effect can then
 name a callback supplied by the host. [operations.lyr](operations.lyr)
 supplies `word_promise` (239) with a copy of the declared name below it.
 [host.lyr](host.lyr) checks the row and uses the declared type for this
-word. The [generator](../generate/promises.lyr) checks the transport types.
+word. A final `mut (vec u8)` takes the same loan, effects and result
+as `pour_file` with the host effect of the declaration. See
+[byte replies](../build/web/promises.md#exchange-bytes).
+The [generator](../generate/promises.lyr) checks the transport types.
 Built-in operations and operations whose row names themselves take
 precedence. Ordinary request `I` keeps the original rules. These poll
 bindings do not enter the native operation table or recorded runs.

@@ -1,6 +1,6 @@
 // Synchronous imports for a module with host imports. See promises.md for opcodes.
 export type PollOperation = 1
-  | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24
+  | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25
 
 export type PollImports = {
   env: {

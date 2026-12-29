@@ -1,6 +1,6 @@
 // The poll parser marks named host calls with word_promise. Emit the same
 // codecs in the signature consumed by the CLI and in the guest's submission.
-// 2 is reserved for raw byte replies to the file adapters. A plain result
+// 2 carries bytes into a caller-owned destination. A plain result
 // adds 10 to its tag. Only result t u32 can receive a guest-visible errno.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -15,7 +15,19 @@ let promise_tag : bytes -> u32 -> u32 -> u32 :=
     | _ when ty = type_i32    -> 6
     | _                       -> lacking g lacking_import at
 
-let promise_reply : bytes -> u32 -> u32 -> u32 :=
+let promise_reply : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b first ty at -> (
+    let (_, last) := typed_input g b (last_sibling b first);
+    match true with
+      | _ when opposite (is_exclusive last)      -> promise_value g ty at
+      | _ when opposite (is_vec (owner_of last)) -> lacking g lacking_import at
+      | _ when opposite (vec_element g (owner_of last) = type_u8) ->
+        lacking g lacking_import at
+      | _ when promise_value g ty at = 1 -> 2
+      | _                                -> lacking g lacking_import at
+  )
+
+let promise_value : bytes -> u32 -> u32 -> u32 :=
   | g ty at -> match is_outcome ty with
     | false -> 10 + promise_tag g ty at
     | true  -> match true with
@@ -33,16 +45,17 @@ let emit_imports : bytes -> bytes -> u32 -> u32 :=
       let _ := match true with
         | _ when opposite (main_reaches g index) -> 0
         | _ when operation_word g b index = word_promise -> (
-          let name := declared_name g index;
-          let at   := node_start b name;
-          let _    := distinct_import g b name index;
-          let tag  := promise_reply g (declared_meaning g index) at;
-          let _    := emit_text g "//+";
-          let _    := emit_name g b name;
-          let _    := emit_byte g 32;
-          let _    := emit_byte g (48 + tag / 10);
-          let _    := emit_byte g (48 + tag % 10);
-          let _    := promise_inputs g b (first_input g b (index + 1)) 0 true;
+          let name  := declared_name g index;
+          let at    := node_start b name;
+          let _     := distinct_import g b name index;
+          let first := first_input g b (index + 1);
+          let tag   := promise_reply g b first (declared_meaning g index) at;
+          let _     := emit_text g "//+";
+          let _     := emit_name g b name;
+          let _     := emit_byte g 32;
+          let _     := emit_byte g (48 + tag / 10);
+          let _     := emit_byte g (48 + tag % 10);
+          let _     := promise_inputs g b first 0 true;
           emit_byte g 10
         )
         | _                                              -> 0;
@@ -73,12 +86,13 @@ let emit_promise : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     match s0_name b name with
       | false -> lacking g lacking_import at
       | true  -> (
-        let tag := promise_reply g ty at;
-        let _   := emit_text g "(let r := promise_begin m (loop_submit m 0 0) \"";
-        let _   := emit_name g b name;
-        let _   := emit_text    g "\" ";
-        let _   := emit_decimal g tag;
-        let _   := promise_inputs g b (first_input g b (index + 1)) start false;
+        let first := first_input g b (index + 1);
+        let tag   := promise_reply g b first ty at;
+        let _     := emit_text g "(let r := promise_begin m (loop_submit m 0 0) \"";
+        let _     := emit_name g b name;
+        let _     := emit_text    g "\" ";
+        let _     := emit_decimal g tag;
+        let _     := promise_inputs g b first start false;
         emit_text g "; promise_submit m r)"
       )
   )
@@ -89,14 +103,37 @@ let promise_inputs : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
     | _ when generation_failed g -> 0
     | _ -> (
       let (_, ty) := typed_input g b pattern;
-      let tag := promise_tag g (owner_of ty) (node_start b pattern);
-      let _   := match true with
-        | _ when tag = 5   -> 0
-        | _ when signature -> emit_byte g (48 + tag)
+      let next := next_sibling b pattern;
+      let at   := node_start b pattern;
+      let end  := entry + words_of ty;
+      match is_exclusive ty with
+        | true  -> match true with
+          | _ when 0 < next  -> lacking g lacking_import at
+          | _ when signature -> 0
+          | _ -> (
+            // Only the winning request appends to this vec, see driver_finish.
+            let _ := emit_text g "; let _ := block_put m r 10";
+            emit_arguments g b entry end
+          )
+        | false -> (
+          let tag := match ty = type_bytes with
+            | true  -> 2
+            | false -> promise_tag g (owner_of ty) at;
+          let _ := promise_argument g b tag entry end signature;
+          promise_inputs g b next end signature
+        )
+    )
+
+let promise_argument : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b tag entry end signature -> match true with
+    | _ when tag = 5   -> 0
+    | _ when signature -> emit_byte g (48 + tag)
+    | _ -> (
+      let _ := match tag with
+        | 2 -> emit_text g "; let _ := promise_bytes m"
         | _ -> (
-          let _ := emit_text    g "; let _ := promise_input m ";
-          let _ := emit_decimal g tag;
-          emit_arguments g b entry (entry + 1)
+          let _ := emit_text g "; let _ := promise_input m ";
+          emit_decimal g tag
         );
-      promise_inputs g b (next_sibling b pattern) (entry + words_of ty) signature
+      emit_arguments g b entry end
     )

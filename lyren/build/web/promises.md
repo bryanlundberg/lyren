@@ -65,11 +65,13 @@ Promise of that value.
 | `bool` | Boolean |
 | `string` | String copied as UTF-8 |
 | `ref string` | String argument copied before suspension |
+| `bytes` | Argument copied to a new `Uint8Array` before suspension |
+| Final `mut (vec u8)` | Destination in Lyren. Return a `Uint8Array` or `{ errno: n }` from JS |
 | `result t u32` | Return a value of type `t` for `ok` or `{ errno: n }` for `err`, with `n` between 1 and 2147483647 |
 
 A result payload can be unit, an integer from the table, a boolean or text.
-The [file adapters](files.md) also accept byte replies. A reply is limited
-to 16 KiB and text must fit the remaining guest text storage. Overflow
+For a binary reply use a destination as [shown below](#exchange-bytes).
+Each reply is limited to 16 KiB. Text must also fit guest text storage. Overflow
 gives `err 27` for a result and rejects `run` for a plain reply.
 
 A missing callback, an invalid reply or a thrown or rejected error rejects
@@ -77,6 +79,50 @@ A missing callback, an invalid reply or a thrown or rejected error rejects
 and aborts pending work through `signal`. Late replies are ignored. The
 [worker ABI](workers.md) runs the callbacks on the parent, also when
 `maxWorkers` is zero.
+
+## Exchange bytes
+
+The [binary example](../../../tests/compiler/wasm/poll/binary.lyr) sends
+`00 ff` and a number. Its last argument is the destination.
+
+```lyren
+let exchange :
+  bytes -> u32 -> mut (vec u8) -> result u32 u32 / alloc, async, net, state
+```
+
+Pass `bytes` anywhere among the inputs, including a view of a `vec u8`.
+The host gets a copy and can keep or modify it. To receive bytes, add a
+final `mut (vec u8)`, declare `alloc` and `state` alongside `async` and
+one host effect, and return `result u32 u32`. The destination stays in
+the guest. The caller owns it across suspension.
+
+```bash
+binary=tests/compiler/wasm/poll/binary.lyr
+"$lyr" build --dialect full --wasm-poll --js "$binary" --out "$out/binary.wasm"
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+import { run } from './binary.js'
+
+const wasm = await readFile('./binary.wasm')
+const imports = {
+  async exchange(data, channel) {
+    if (channel !== 7) return { errno: 22 }
+    return data.subarray(1)
+  },
+}
+process.stdout.write(await run({ wasm, imports }))
+JS
+)
+```
+
+Expect `value (ok 1, some 255, some 1)`. Like [`pour_file`](files.md),
+this appends the reply after the existing byte and returns the number
+added. An empty reply gives `ok 0`. Cancellation, an errno, a reply over
+16 KiB (`err 27`) or insufficient arena space (`err 12`) leaves the
+destination unchanged. To inspect bytes and return a scalar, omit the
+destination and its two effects.
 
 ## Read a stream
 
@@ -140,7 +186,7 @@ Use `lifetime` for a resource shared by several requests in one run.
 
 The first build produces only Wasm. The second adds `PollImports`,
 `PollExports` and `HostImports` for use in your own host. Compare with
-the JS build above.
+the [JS build](#generate-javascript).
 
 ```bash
 "$lyr" build --dialect full --wasm-poll "$input" --out "$out/namedOnly.wasm"
@@ -155,17 +201,19 @@ The only export without workers is `poll(ticket) -> i32`. The
 See the [tests](../../../tests/compiler/wasm/poll/imports.mjs) for
 an unsigned scalar reply and the [JS driver](poll_promises.js) for a queue.
 
-Use a fresh argument list at operation 14. Both names and text arguments
-arrive as UTF-8 bytes. Tag 1 denotes `u32`, 2 bytes, 3 text, 4 a boolean
-(0 or 1), 5 unit and 6 `i32`. Add 10 for a plain return type. Tags below
-10 allow an errno. All operands are i32. Return zero unless specified.
+Use a fresh argument list and empty byte buffer at operation 14. Decode
+only names and text arguments as UTF-8. Tag 1 denotes `u32`, 2 bytes,
+3 text, 4 a boolean (0 or 1), 5 unit and 6 `i32`. Add 10 for a plain
+return type. Tags below 10 allow an errno. All operands are i32.
+Return zero unless specified.
 
 | Op | Action |
 | --- | --- |
 | 14 | Start request `a` with reply tag `b`. |
-| 15 | Append byte `a` to the current string. |
-| 21 | Take the string as the callback name and clear it. |
-| 22 | Append the string to the arguments and clear it. |
+| 15 | Append byte `a` to the buffer. |
+| 21 | Decode the buffer as the callback name and clear it. |
+| 22 | Append the decoded text to the arguments and clear the buffer. |
+| 25 | Append a copy of the raw bytes to the arguments and clear the buffer. |
 | 23 | Append scalar `a` of tag `b`. Interpret a `u32` as `a >>> 0`. |
 | 16 | Submit request `a`. Schedule the callback outside the import. |
 | 1 | If `b < 1000000000`, wait for a reply or a timer of `a >>> 0` seconds and `b` ns. Otherwise wait for any reply if `a = 0` or the direct file call if `a = -1`. |
@@ -174,6 +222,11 @@ arrive as UTF-8 bytes. Tag 1 denotes `u32`, 2 bytes, 3 text, 4 a boolean
 | 19 | Return byte `b` of reply `a`. |
 | 24 | Return the scalar word for reply `a`. |
 | 20 | Release or cancel request `a`. Its ID can be reused immediately. |
+
+For [binary calls](../../../tests/compiler/wasm/poll/binary.test.mjs),
+operation 25 also ends an empty argument. Reply tag 2 needs a byte length
+at operation 18 and the raw bytes at 19, just as for a file read.
+The host never receives a guest address.
 
 Only operation 1 suspends for timers or host calls. Keep each request
 separate from the [single-use poll ticket](poll.md#host-contract). Resume

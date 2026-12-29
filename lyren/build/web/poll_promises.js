@@ -9,10 +9,10 @@ function promiseHost(imports, wait, signal) {
   let call, winner, notify, timer
   const bytes = []
 
-  function takeText() {
-    const text = decoder.decode(Uint8Array.from(bytes))
+  function takeBytes() {
+    const data = Uint8Array.from(bytes)
     bytes.length = 0
-    return text
+    return data
   }
 
   // The result tag is part of the call. Only result t u32 accepts an errno.
@@ -117,8 +117,9 @@ function promiseHost(imports, wait, signal) {
     switch (op) {
       case 14: call = { id: a, kind: b, args: [] }; break
       case 15: bytes.push(a); break
-      case 21: call.name = takeText(); break
-      case 22: call.args.push(takeText()); break
+      case 21: call.name = decoder.decode(takeBytes()); break
+      case 22: call.args.push(decoder.decode(takeBytes())); break
+      case 25: call.args.push(takeBytes()); break
       case 23: call.args.push(b === 4 ? Boolean(a) : b === 1 ? a >>> 0 : a); break
       case 16: submit(call); call = undefined; break
       case 17: return winner

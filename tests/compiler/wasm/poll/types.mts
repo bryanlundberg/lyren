@@ -80,6 +80,22 @@ fileHost.env.control(3, 0, 0)
 // @ts-expect-error Await the Promise outside of the raw Wasm import.
 fileHost.env.control = async () => 0
 
+import { run as binary, type HostImports as BinaryImports } from './binary.js'
+
+const bytes: BinaryImports = {
+  async exchange(data, n, { signal }) {
+    if (signal.aborted) return { errno: 125 }
+    return data.subarray(0, n)
+  },
+}
+const exchanged: Promise<string> = binary({ imports: bytes })
+fileHost.env.control(25, 0, 0)
+local.env.control(25, 0, 0)
+// @ts-expect-error The guest receives a count, the callback returns bytes.
+binary({ imports: { exchange: data => data.length } })
+// @ts-expect-error A binary argument is a Uint8Array.
+binary({ imports: { exchange: (data: string) => new Uint8Array() } })
+
 import { run as named, type HostImports } from './named.js'
 import type { HostImports as BareImports } from './bareImports.d.ts'
 
