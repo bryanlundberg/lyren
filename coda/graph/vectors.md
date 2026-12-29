@@ -185,11 +185,12 @@ the loop.
   it directly too. Subtract scales and offsets modulo 2^32 before
   taking bounds. In [these examples](../../tests/compiler/coda/graph/loops.md#relative-gaps)
   the individual ranges overlap even when both orders are safe.
-  Use the [entry progression](checks.md#short-loops) for the remaining
-  base. If the lowest k bits are fixed, multiply the difference of
-  the scales by 2^k and reduce the number of steps accordingly.
-  In the separate per-stream test keep the original arcs and their
-  original strides together. See [masked bases](../../tests/compiler/coda/graph/loops.md#masked-bases).
+  Express each stream in terms of the index into its base's
+  [entry progression](checks.md#short-loops). The arc and stride
+  must describe the same progression. When subtracting two such
+  expressions only recover the index range. Applying the stride
+  a second time could skip a hazard. See [masked bases](../../tests/compiler/coda/graph/loops.md#masked-bases)
+  and [address steps](../../tests/compiler/coda/graph/loops.md#address-steps).
 
   Keep the stride of the difference while the scaled width fits.
   Both ends of the resulting arc are members of the progression.
@@ -232,10 +233,10 @@ the loop.
   `(0, k)`, for OR they are `(k, 2^32 - 1)`. Let that progression be
   `r + t*j`. A term `m*base + p` now starts at `m*r + p` and steps
   by `m*t`. This holds modulo 2^32 even if the scale wraps. For a
-  shared base subtract the coefficients before taking this step.
-  [Scalar differences](evolution.lyr) use the same calculation.
-  Keep the original terms for sharing tests. Two bases with the same
-  low bits can still hold different values.
+  shared base subtracting the scales before this substitution gives
+  the same result. [Scalar differences](evolution.lyr) do that.
+  Use the new coefficients for sharing tests but keep the original
+  value numbers. Two bases with the same low bits can still differ.
 
   For example, addresses `4*x` and `20*x` give a gap of `16*x`. With
   either bias the least possible word is 15. It clears the one-way

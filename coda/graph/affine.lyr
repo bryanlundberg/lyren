@@ -133,26 +133,25 @@ let inputs : bytes -> u32 -> (u32, u32, u32) :=
         | _ -> (width, 1, lo)
   )
 
+// Express the address as offset + scale*i for i in 0..width.
+// Keep the original base number to identify the index. Two inputs
+// with the same masks can still vary independently.
+let {pub} steps : bytes -> (u32, u32, u32) -> (u32, u32, u32) :=
+  | b expression -> (
+    let (base, m, p) := expression;
+    match m with
+      | 0 -> (0, 0, p)
+      | _ -> (
+        let (width, step, lo) := inputs b base;
+        (width, m * step, p + m * lo)
+      )
+  )
+
 // An ordinary interval loses both ends when the arc crosses zero.
 let {pub} interval : bytes -> (u32, u32, u32) -> (u32, u32) :=
   | b expression -> (
-    let (base, m, p) := expression;
-    match m with
-      | 0 -> (p, p)
-      | _ -> affine_gaps.arc_on (inputs b base) m p |> bounds.clip bounds.most
-  )
-
-// Per-stream arcs in abreast use the original scale as their stride.
-// Restrict the input progression only after combining the two streams.
-let {pub} arc : bytes -> (u32, u32, u32) -> (u32, u32) :=
-  | b expression -> (
-    let (base, m, p) := expression;
-    match m with
-      | 0 -> (p, p)
-      | _ -> (
-        let (lo, hi) := defined b (stand.definition b (base - 1));
-        bounds.affine_arc lo hi m p
-      )
+    let (width, m, p) := steps b expression;
+    bounds.affine_arc 0 width m p |> bounds.clip bounds.most
   )
 
 // Check the whole instruction cell, including the type. A literal
@@ -222,10 +221,20 @@ let {pub} relative_steps :
   | b x y -> (
     let (base, m, n, p) := gap x y;
     match n with
+      | 0 -> steps b (base, m, p)
+      | _ -> (bounds.most, 1, 0)
+  )
+
+// Streams already use the index into the input progression. Only
+// recover its width. Applying the input stride again could hide a hit.
+let {pub} stream_gap : bytes -> (u32, u32, u32, u32) -> (u32, u32, u32) :=
+  | b difference -> (
+    let (base, m, n, p) := difference;
+    match n with
       | 0 when m = 0 -> (0, 0, p)
       | 0 -> (
-        let (width, step, lo) := inputs b base;
-        (width, m * step, p + m * lo)
+        let (width, _, _) := inputs b base;
+        (width, m, p)
       )
       | _ -> (bounds.most, 1, 0)
   )

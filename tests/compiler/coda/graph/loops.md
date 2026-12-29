@@ -645,3 +645,19 @@ The limit is seven. Neither loop needs a copy. Keep one for `edge`
 where 2 is possible and for `eight` where the first input admits
 eight turns. See the [edits](bounds.txt), [original calls](remaining_actions.txt)
 and [vector calls](vectors.txt).
+
+## Address steps
+
+In [apart](modules/address_steps.coda), x runs from 32 to 38 by two.
+The other start is `16 + 19*(b & 14)`. Its first two values are 16
+and 54, both at least 16 bytes from every x. The [copy](modules/address_steps_less.coda)
+needs no distance test. In `near` the scale is 18 and 52 can follow
+38 by 14. In `loose` the mask is 15 and 35 can be on either side of x.
+
+Reverse the order in `back` and the stride in `fall`. In `high`
+the base starts at −15 and advances by two. In `wrap` the scale is
+19 − 2^31 so the step is still 38. In `zero` it vanishes.
+In `mixed` the two masks agree but their inputs are independent.
+With inputs 2 and 0 the starts are 70 and 56. In `over` use 4 for b
+to reach 48 after wrapping. See the [edits](bounds.txt) and compare
+[scalar](remaining_actions.txt) and [vector](vectors.txt) calls.
