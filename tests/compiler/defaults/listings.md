@@ -174,3 +174,16 @@ from `byte` and check that only the scenario can be pending.
 
 For synthetic names, `compare --suite` checks the links within the input
 alone. Without arguments the comparator also allows omitted targets.
+
+## Malformed verdicts
+
+The [controls](controls.lyr) pass a row, its fixture and the required
+diagnostic to the [request checks](probes/probes.lyr). For each group,
+`changed` supplies the case name and the exact verdict before the first
+LF. The shared loop sends each case to a separate comparator process.
+Each must exit 1 and print the entire expected diagnostic. The trailing
+spaces in the empty count and missing detail cases are significant.
+
+Keep the indices consecutive from zero through the explicit `none` for
+each group. A gap fails the replay. Sharing the process calls leaves room
+for further checks under the [program output limit](../../../lyren/generate/arena.lyr).

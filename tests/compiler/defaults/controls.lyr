@@ -14,7 +14,10 @@ let env.plan.(
   verdict_only
 )
 
-let env.probes.(double, expect_file, expect_output, requests)
+let env.probes.(
+  bad_count, bad_offset, double, expect_file, expect_output, extra_detail, no_detail,
+  refusals, requests, wrong_rule
+)
 
 let env.stages.(verdict)
 
@@ -291,7 +294,7 @@ let replay_status : u8 -> () / fail str, io :=
     | failure got when got = code -> ()
     | _                           -> fail "comparator status"
 
-let row_fields : str -> () / async, fail str, process :=
+let row_fields : str -> () / async, diverge, fail str, process :=
   | path -> (
     verdicts path;
     scenario_detail path;
@@ -326,13 +329,11 @@ let verdicts : str -> () / async, fail str, process :=
   )
 
 // Scenario rows describe the observation without naming a rule.
-let scenario_detail : str -> () / async, fail str, process :=
+let scenario_detail : str -> () / async, diverge, fail str, process :=
   | path -> (
     let tail := "\n{\"id\":\"x\",\"status\":\"rejected\"}\n// row x\n";
     let bad  := "x replay FAIL verdict: missing detail\n";
-    check path "bare rejection" "x rejected${tail}"     1 "${bad}";
-    check path "trailing space" "x rejected ${tail}"    1 "${bad}";
-    check path "unnamed offset" "x rejected @39${tail}" 1 "${bad}";
+    refusals path no_detail "${tail}" bad;
     check
       path "inferred rule" "x rejected type@39${tail}" 0
       "x rejected type\ndefaults: every fixture checked against its row\n"
@@ -340,14 +341,11 @@ let scenario_detail : str -> () / async, fail str, process :=
 
 // An observation may be cut off just after the entries label. Check
 // the whole count without losing any following observation bytes.
-let run_counts : str -> () / async, fail str, process :=
+let run_counts : str -> () / async, diverge, fail str, process :=
   | path -> (
     let end := "\n{\"id\":\"x\",\"status\":\"accepted\"}\n// row x\n";
     let bad := "x replay FAIL run: did not complete\n";
-    check path "empty count"   "x accepted entries ${end}"        1 "${bad}";
-    check path "skipped count" "x accepted entries  body -${end}" 1 "${bad}";
-    check path "signed count"  "x accepted entries -1${end}"      1 "${bad}";
-    check path "mixed count" "x accepted entries 2x body -${end}" 1 "${bad}";
+    refusals path bad_count "${end}" bad;
     let said := "x accepted entries 12 body - drops - value 3";
     check
       path "guard count" "${said}${end}" 0
@@ -355,13 +353,12 @@ let run_counts : str -> () / async, fail str, process :=
   )
 
 // An adjacent acceptance ends at the status. Only a scenario has a run.
-let accepted_neighbor : str -> () / async, fail str, process :=
+let accepted_neighbor : str -> () / async, diverge, fail str, process :=
   | path -> (
     let row := "{\"id\":\"x\",\"neighbor\":\"b\",\"status\":\"accepted\"}\n";
     let end := "\n${row}// row x\n";
     let bad := "x replay FAIL verdict: unexpected detail\n";
-    check path "accepted detail" "x accepted type@39${end}"   1 "${bad}";
-    check path "adjacent run"    "x accepted entries 0${end}" 1 "${bad}";
+    refusals path extra_detail "${end}" bad;
     check
       path "accepted offset" "x accepted@39${end}" 1
       "x replay FAIL verdict: differs from the status\n"
@@ -396,14 +393,12 @@ let unsupported_keys :
 
 // A correct listing alone cannot tell whether the comparator checked
 // the rule or feature. Change one word of the observed verdict at a time.
-let adjacent_verdicts : str -> () / async, fail str, process :=
+let adjacent_verdicts : str -> () / async, diverge, fail str, process :=
   | path -> (
     let start := "{\"id\":\"byte\",\"neighbor\":\"scalar\",\"expect\":{";
     let row   := "\"status\":\"rejected\",\"rule\":\"type\"}}\n// row byte: example\n";
     let wrong := "byte replay FAIL verdict: names another rule\n";
-    check path "adjacent rule" "byte rejected scope@103\n${start}${row}" 1 "${wrong}";
-    check path "missing rule" "byte rejected\n${start}${row}" 1 "${wrong}";
-    check path "rule prefix" "byte rejected typex@103\n${start}${row}" 1 "${wrong}";
+    refusals path wrong_rule "\n${start}${row}" wrong;
     check
       path "rule at end" "byte rejected type\n${start}${row}" 0
       "byte rejected type\ndefaults: every fixture checked against its row\n";
@@ -466,7 +461,7 @@ let fields : str -> str -> () / async, fail str, process :=
   )
 
 // The listing drops the offset, so malformed digits could go unnoticed.
-let offsets : str -> () / async, fail str, process :=
+let offsets : str -> () / async, diverge, fail str, process :=
   | path -> (
     let row := "{\"id\":\"x\",\"status\":\"rejected\",\"rule\":\"type\"}\n";
     let end := "\n${row}// row x: example\n";
@@ -474,11 +469,7 @@ let offsets : str -> () / async, fail str, process :=
     check
       path "rule separator" "x rejected@type@39${end}" 1
       "x replay FAIL verdict: differs from the status\n";
-    check path "detached offset"     "x rejected type 39${end}"  1 "${bad}";
-    check path "space before marker" "x rejected type @39${end}" 1 "${bad}";
-    check path "empty offset"        "x rejected type@${end}"    1 "${bad}";
-    check path "invalid offset"      "x rejected type@x${end}"   1 "${bad}";
-    check path "mixed offset"        "x rejected type@4x${end}"  1 "${bad}";
+    refusals path bad_offset "${end}" bad;
     valid_offsets path end
   )
 

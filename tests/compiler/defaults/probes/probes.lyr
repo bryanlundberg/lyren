@@ -1,7 +1,7 @@
 // Suite 39. Exercise the request filter on binary input and compare the
 // complete output and status of each child.
 let env.core.(
-  effect.(fail),
+  effect.(diverge, fail),
   num.(u8, u32),
   option.(none, option, some),
   result.(err, ok),
@@ -479,3 +479,52 @@ let compare_fields :
         |> with_input input;
     expect_output child "repeated row field" status expected
   )
+
+// Submit each malformed verdict to the same comparator with the
+// original row and fixture. A mismatched diagnostic names its case.
+let {pub} mutation := (
+  | no_detail
+  | bad_count
+  | extra_detail
+  | wrong_rule
+  | bad_offset
+)
+
+let {pub} refusals :
+  str -> mutation -> string -> str -> () / async, diverge, fail str, process :=
+  | path kind tail message -> refuse_each path kind tail message 0
+
+let refuse_each :
+  str -> mutation -> string -> str -> u32 -> () / async, diverge, fail str, process :=
+  | path kind tail message i -> match changed kind i with
+    | none -> ()
+    | some (name, said) -> (
+      let child := program "${path}" |> with_input "${said}${tail}";
+      expect_output child name 1 "${message}";
+      refuse_each path kind tail message (i + 1)
+    )
+
+let changed : mutation -> u32 -> option (str, str) / fail str :=
+  | no_detail 0    -> some ("bare rejection", "x rejected")
+  | no_detail 1    -> some ("trailing space", "x rejected ")
+  | no_detail 2    -> some ("unnamed offset", "x rejected @39")
+  | no_detail 3    -> none
+  | bad_count 0    -> some ("empty count",   "x accepted entries ")
+  | bad_count 1    -> some ("skipped count", "x accepted entries  body -")
+  | bad_count 2    -> some ("signed count",  "x accepted entries -1")
+  | bad_count 3    -> some ("mixed count",   "x accepted entries 2x body -")
+  | bad_count 4    -> none
+  | extra_detail 0 -> some ("accepted detail", "x accepted type@39")
+  | extra_detail 1 -> some ("adjacent run",    "x accepted entries 0")
+  | extra_detail 2 -> none
+  | wrong_rule 0   -> some ("adjacent rule", "byte rejected scope@103")
+  | wrong_rule 1   -> some ("missing rule",  "byte rejected")
+  | wrong_rule 2   -> some ("rule prefix",   "byte rejected typex@103")
+  | wrong_rule 3   -> none
+  | bad_offset 0   -> some ("detached offset",     "x rejected type 39")
+  | bad_offset 1   -> some ("space before marker", "x rejected type @39")
+  | bad_offset 2   -> some ("empty offset",        "x rejected type@")
+  | bad_offset 3   -> some ("invalid offset",      "x rejected type@x")
+  | bad_offset 4   -> some ("mixed offset",        "x rejected type@4x")
+  | bad_offset 5   -> none
+  | _ _            -> fail "missing comparator control"
