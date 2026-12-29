@@ -221,8 +221,12 @@ measures calls, without caching kernel state or measuring elapsed time.
 
 [turns.lyr](turns.lyr) runs in the full dialect and emits the same composition
 for the proof (`P`) and executable (`E`). The search selects the dialect
-explicitly because the generator sits beside S0 programs. To inspect one
-candidate, run this from the repository root after boot.
+explicitly because the generator sits beside an S0 program. Counts outside
+1 through 5 (`0E`, `6P`) and an unknown or missing mode (`1X`, `2`) must
+exit with status 1, leave stdout empty and write the original S0 diagnostic
+`lyr: The tool stopped early.` to stderr. The runner checks all three.
+
+To inspect one candidate, run this from the repository root after boot.
 
 ```sh
 lyr=$(cat .work/boot-path)
