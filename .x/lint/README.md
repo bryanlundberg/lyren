@@ -98,6 +98,26 @@ so both fit the default checker budget.
 
 ## Replay long caller labels
 
+Check names of 79, 80 and 81 bytes, then split a two-byte character
+at the cutoff. The first byte of β becomes one question mark before
+the dots. The last file reuses the same rows with a short name.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+printf -v start 'a%.0s' {1..79}
+{
+  for name in "$start" "${start}x" "${start}xy" "${start}β" after; do
+    printf 'a.lyr\0let f := | x -> x\nlet %s := | y -> f y\n\0' "$name"
+  done
+} | "$lyr" exec .x/lint/order.lyr | cmp - <(
+  for label in "$start" "${start}x" "${start}x..." "${start}?..." after; do
+    printf 'L9@1:1 Function above its first caller\t'
+    printf 'Move it below %s, which calls it first.\n\0' "$label"
+  done
+)
+```
+
 Seventy helpers share one 80-byte caller name. Compute its visible end
 once per finding. A separate decision for every byte used to stop this
 batch in file 72. Compare all 5,180 findings and all 74 terminators in

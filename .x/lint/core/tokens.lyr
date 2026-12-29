@@ -29,8 +29,7 @@ let {pub} outcome := (
   | read_rows
 )
 
-// Each call advances past a word, so there cannot be more calls than
-// input bytes. Report the count or the operation that ran out of space.
+// Each call advances a word. Return its count or the first failed operation.
 let {pub} link_calls :
   mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     (outcome, u32, u32) / state :=
@@ -460,8 +459,7 @@ let {pub} pair_result := (
   | short_target
 )
 
-// The graph reads the caller before the target. Return the first
-// incomplete word so the adapter can perform its checked write.
+// Save caller before target and report the first word needing a checked write.
 let {pub} call_pair : mut (slice u8) -> u32 -> u32 -> u32 -> pair_result / state :=
   | data at from to -> match store data at from with
     | false -> short_caller
@@ -469,8 +467,7 @@ let {pub} call_pair : mut (slice u8) -> u32 -> u32 -> u32 -> pair_result / state
       | false -> short_target
       | true  -> pair_saved
 
-// Read the caller's kind and the target's first caller before changing
-// either field. A truncated read must not look like an empty field.
+// Check both reads before mutating. A truncated field cannot stand for zero.
 let {pub} link_caller :
   mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / state :=
   | data caller target from tests offered
@@ -497,9 +494,8 @@ let {pub} record_caller :
     )
   | _ _ _ _ _ _ _ -> false
 
-// Visit declarations in source order. A finding carries the helper's
-// row, its name start and its first caller, even if a later caller was
-// the one outside the cycle. Row zero ends the search.
+// Return the helper row, name start and first caller in source order, even
+// when a later caller breaks the cycle. Row zero ends the search.
 let {pub} next_finding :
   mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     (u32, u32, u32) / state :=
@@ -577,9 +573,8 @@ let store : mut (slice u8) -> u32 -> u32 -> bool / state :=
   )
   | _ _ _ -> false
 
-// Look for a call from a marked row to an unmarked one. Return the
-// number of pairs left after that call and the row to mark. Rows start
-// at one, so zero means that no remaining pair extends the set.
+// A marked caller reaches an unmarked row. Return the remaining pair count
+// and the row to mark, or row zero if no pair extends the set.
 let {pub} next_mark : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | _ _ 0 _ _ _ -> (0, 0)
   | data row left pair marks stride -> (
@@ -595,9 +590,8 @@ let {pub} next_mark : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32,
       | _                    -> next_mark data row (left - 1) (pair + 8) marks stride
   )
 
-// The reachability pass has marked every row the helper can call.
-// Its first caller often decides the finding by itself. A caller inside
-// the cycle does not rule out a later caller outside it.
+// A caller outside the marked set suffices. If the first belongs to the
+// cycle, a later caller may still be outside it.
 let {pub} has_stranger :
   ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | data row first calls pairs marks stride ->
@@ -628,8 +622,7 @@ let offset : ref (slice u8) -> u32 -> u32 :=
   )
   | _ _ -> 0
 
-// The order rule probes by hash but resolves collisions by spelling.
-// Both spans refer to the same source, even for repeated declarations.
+// Probe by hash and resolve collisions by spelling in the same source.
 let {pub} name_hash : ref (slice u8) -> u32 -> u32 -> u32 :=
   | data start stop -> hash data start stop 0
 
@@ -643,8 +636,7 @@ let {pub} same_name : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool :=
     same data start data from to
   | _ _ _ _ _ -> false
 
-// Findings follow declaration order. Continue counting at the previous
-// name instead of scanning from the beginning for every finding.
+// Count from the last finding in declaration order, not the start of the file.
 let {pub} line_of : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
   | data stop at line when at < stop ∧ at < slice.len data -> (
     match data[at] with
@@ -653,8 +645,16 @@ let {pub} line_of : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
   )
   | _ _ _ line -> line
 
-// Compute the visible span once per finding. A name that fits the
-// byte budget exactly needs no ellipsis.
+// Read both words before clipping. A short row needs a checked read.
+let {pub} caller_label : ref (slice u8) -> u32 -> u32 -> (bool, u32, u32, bool) :=
+  | data at limit when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let start := offset data at;
+    let (stop, cut) := label_end start (offset data (at + 4)) limit;
+    (true, start, stop, cut)
+  )
+  | _ _ _ -> (false, 0, 0, false)
+
+// A label that fits exactly needs no ellipsis.
 let {pub} label_end : u32 -> u32 -> u32 -> (u32, bool) :=
   | start stop limit when limit < stop - start -> (start + limit, true)
   | _ stop _ -> (stop, false)
