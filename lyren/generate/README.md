@@ -450,10 +450,10 @@ and that of a test has one worker.
 `with unsafe (e)` runs `e`, which may read and write through pointers, as `ptr.read p`
 and `ptr.write p 7`. See [pointers](lowering.md).
 
-A signature is an arrow from each input's type, `()` for a unit input, to the result, as
-`string -> string` for `| (t : string) -> body`. An input that is a name alone and a
-clause that writes no result have the types of the signature, which the parse filter put
-into the image. The collect filter compares the signature with what the clause writes,
+A signature has an arrow for each input, with `()` for a unit input. After any leading
+braces, parentheses may enclose an arrow, as in `u32 -> (u32 -> u32)`. The signature
+gives the type of a bare input or an omitted result. The collect filter compares
+the signature with the types that the clause writes,
 and the generator checks the body against the result, so `let f : u32 -> string := | x
 -> x` is rejected for type at the body, where the checker rejects it too. The result may
 name the effects `log`, `state`, `state r`, `fail e`, `async`, `sync`, `diverge`,
