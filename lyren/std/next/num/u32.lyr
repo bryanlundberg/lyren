@@ -72,29 +72,31 @@ let power_from : u32 -> u32 -> u32 -> result u32 overflow :=
       | _ -> power_from (done * x) (n >> 1) square
 
 // The greatest number whose square is at most x.
+// Shift in pairs until R = sqrt(z) is in [B/2, B), B = 2^16.
+// For t = R/B, the seed divided by R is 11/16 * (t + 1/(2t))
+// before truncation, between 11*sqrt(2)/16 and 33/32. Dropping less
+// than two units still gives |g - R| ≤ R/32.
+//
+// A step rounds down R + (g - R)^2 / (2g). Its result is at least
+// floor(R). The first error is at most max(1, R/1984) and the next
+// excess is below R/7000000, less than one. Thus only floor(R) and
+// its successor remain. The signed difference z - r*r fits in 18
+// bits, so its high bit in the word is the correction, even at r = B.
 let {pub} root : u32 -> u32 :=
   | 0 -> 0
   | x -> (
-    let k  := ((width x + 1) >> 1) & 31;
-    let g0 := u32 1 << k;
-    let g1 := (g0 + (x >> k)) >> 1;
-    newton 6 g1 x
+    let shift  := leading_zeros x & 30;
+    let z      := x << shift;
+    let g      := ((z >> 16) + 32768) * 11 >> 4;
+    let r      := step z (step z g);
+    let cut    := (shift >> 1) & 31;
+    let excess := (z - r * r) >> 31;
+    (r - excess) >> cut
   )
 
-// Heron's method from g1 = (g0 + (x >> k)) >> 1 with g0 = 2^k, k = ceil(width x / 2).
-// By AM-GM g1 >= floor(sqrt x) >= 1 and g0 + (x >> k) < 2^17, so no sum wraps. With
-// relative excess e0 <= 1, each step leaves at most e^2 / (2 * (1 + e)) (1/4, 1/40,
-// 3.1e-4, ...), which falls below 1 unit in 3 steps for a root < 2^16, so 1 more step
-// lands on floor(sqrt x) (at most 4 descents; countdown 6 leaves a margin of 2).
-let newton : u32 -> u32 -> u32 -> u32 :=
-  | 0 g _    -> g
-  | _ 0 _    -> 0
-  | left g x -> (
-    let next := (g + div x g) >> 1;
-    match next < g with
-      | true  -> newton (left - 1) next x
-      | false -> g
-  )
+let step : u32 -> u32 -> u32 :=
+  | _ 0 -> 0
+  | x g -> (g + div x g) >> 1
 
 // How many decimal digits the number has. Zero has one.
 let {pub} digits : u32 -> u32 :=

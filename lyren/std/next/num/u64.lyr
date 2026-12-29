@@ -74,29 +74,27 @@ let power_from : u64 -> u32 -> u64 -> result u64 overflow :=
       | _ -> power_from (done * x) (n >> 1) square
 
 // The greatest number whose square is at most x.
+// As in u32.root, shift in pairs until R = sqrt(z) lies in [B/2, B),
+// here B = 2^32. The same seed has relative error at most 1/32.
+// Each step rounds down R + (g - R)^2 / (2g), never below floor(R).
+// The first two errors are at most R/1984 and R/7000000. One more
+// step leaves less than one unit of excess. Then |z - r*r| < 2^33,
+// so the high bit of that difference gives its sign even at r = B.
 let {pub} root : u64 -> u64 :=
   | 0 -> 0
   | x -> (
-    let k  := ((width x + 1) >> 1) & 63;
-    let g0 := u64 1 << k;
-    let g1 := (g0 + (x >> k)) >> 1;
-    newton 7 g1 x
+    let shift  := leading_zeros x & 62;
+    let z      := x << shift;
+    let g      := ((z >> 32) + 2147483648) * 11 >> 4;
+    let r      := step z (step z (step z g));
+    let cut    := (shift >> 1) & 63;
+    let excess := (z - r * r) >> 63;
+    (r - excess) >> cut
   )
 
-// Heron's method from g1 = (g0 + (x >> k)) >> 1 with g0 = 2^k, k = ceil(width x / 2).
-// By AM-GM g1 >= floor(sqrt x) >= 1 and g0 + (x >> k) < 2^33, so no sum wraps. With
-// relative excess e0 <= 1, each step leaves at most e^2 / (2 * (1 + e)) (1/4, 1/40,
-// 3.1e-4, 4.7e-8, ...), falling below 1 unit in 4 steps for a root < 2^32, so 1 more
-// step lands on floor(sqrt x) (at most 5 descents; countdown 7 leaves a margin of 2).
-let newton : u32 -> u64 -> u64 -> u64 :=
-  | 0 g _    -> g
-  | _ 0 _    -> 0
-  | left g x -> (
-    let next := (g + div x g) >> 1;
-    match next < g with
-      | true  -> newton (left - 1) next x
-      | false -> g
-  )
+let step : u64 -> u64 -> u64 :=
+  | _ 0 -> 0
+  | x g -> (g + div x g) >> 1
 
 // How many decimal digits the number has. Zero has one.
 let {pub} digits : u64 -> u32 :=
