@@ -377,6 +377,7 @@ test('fragments and compilation do not execute the program', async () => {
   assert.ok(result.wasm)
 })
 
+require('./worker/import_rows.cjs')({ test, example, full })
 require('./worker/tutorial.cjs')({ test, example, ask, full })
 require('./worker/header.cjs')({ test, example, full })
 require('./worker/workshops.cjs')({ test, example, load, full })

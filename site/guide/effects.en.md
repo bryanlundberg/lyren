@@ -93,6 +93,14 @@ Start at 4 and replace the final `stop ()` with `()`. What does each function re
 
 The first function wraps the success first, giving `(ok (), 5)`. The second builds the pair first, giving `ok ((), 5)`. With the second type, the caller can extract 5 only in the success branch. Restore the interruption with the same starting count. Now the first gives `(err (), 5)` and the second gives `err ()`. The difference determines which counts the report can include.
 
+## Which row stopped the import? {#import-rows}
+
+[Run the importer](/playground/?example=full/import_rows). Both reports use the same `load`. It adds the quantities one line at a time. Before parsing a line, `add` records an attempt with `put (get () + 1)`.
+
+The third line is `?`. The audit prints `attempted 3`, so we know which line to fix. The summary can report only the error. Neither report includes the partial total of 20.
+
+Replace `?` with `3` and run again. Both reports now give 30 units for four rows. Try `4294967295` instead. That quantity fits in a `u32`, but adding it to 20 fails. Which report still tells you where to look?
+
 ## Sources {#section-4}
 
 :::sources

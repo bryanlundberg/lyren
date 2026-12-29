@@ -296,6 +296,7 @@ const workshops = {
   'full/postfix':t('Postfix expressions','後置記法の計算'),
   'full/tree':t('Shared branches','枝の共有'),
   'full/example':t('Choose a byte','バイトを選ぶ'),
+  'full/import_rows':t('Import quantities','数量の読み込み'),
   'full/unknown':t('Repair a name','名前を直す'),
   'full/frames':t('Framed input','フレームの読み取り')
 }
