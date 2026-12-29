@@ -6,7 +6,7 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get)
 let env.package.plan.(field, fields, link_slot, load, name_child, output, owner)
-let env.package.plan.(path, place_slot, store)
+let env.package.plan.(name_node, path, place_slot, store)
 let env.package.plan.reports.(nested_variants)
 
 let {super} add : bytes -> u32 -> u32 -> u32 :=
@@ -21,7 +21,9 @@ let {super} add : bytes -> u32 -> u32 -> u32 :=
 
 // A configuration has checked its own directories against each other. So add compares
 // one only with those of the packages around, and the second byte of a member row, which
-// starts no row and no name, keeps where these start.
+// starts no row and no name, keeps where these start in its link slot.
+// It also roots a trie of this member's own directories. The
+// nodes are offsets in the directory fields, separate from target names.
 let inherited : u32 -> u32 :=
   | member -> member + 1
 
@@ -60,39 +62,54 @@ let enclosing : bytes -> u32 -> u32 -> u32 :=
     | 0   -> found
     | row -> row
 
-// A file has one variant at most, so none of these directories lies in another one.
+// Look in each enclosing member once. Its name and the slash that
+// follows it are a known prefix of the package name.
 let outside_all : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b package place i -> match i with
     | 0 -> 0
     | _ -> (
-      let other := field b (owner (b, i));
-      let _     := match outside b (package, place) (other, field b i) with
+      let member := owner (b, i);
+      let name   := field b member;
+      let start  := package + (field b name - name);
+      let root   := inherited member;
+      let next   := fields (b, root);
+      let _      := index_directories b root i next;
+      let _      := match outside b root start place with
         | true  -> 0
         | false -> nested_variants b place;
-      outside_all b package place (fields (b, i))
+      outside_all b package place next
     )
 
-// Compare two paths, each of a package and a directory in it. One lies in the other if
-// it ends first and the other one goes on with a slash.
-let outside : bytes -> (u32, u32) -> (u32, u32) -> bool :=
-  | b one two -> (
-    let (x, after, rest)  := letter b one;
-    let (y, behind, more) := letter b two;
-    match after * behind with
-      | _ when x < y -> true
-      | _ when y < x -> true
-      | 0            -> false
-      | _            -> outside b (after, rest) (behind, more)
-  )
+// Only index a member when a nested package needs to compare paths.
+// A directory row has no target or dependencies. Its place slot records
+// that the row and the rest of this member's chain are in the trie.
+let index_directories : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b root row end -> match row with
+    | _ when row = end -> 0
+    | _ when 0 < load b (place_slot row) -> 0
+    | _ -> (
+      let node := name_node b root (field b row) true;
+      let _    := store b (place_slot node) row;
+      let _    := store b (place_slot row)  node;
+      index_directories b root (fields (b, row)) end
+    )
 
-// The letter at a place, and the place behind it or 0. Both ends count as a slash.
-let letter : bytes -> (u32, u32) -> (u32, u32, u32) :=
-  | b at -> (
-    let (i, directory) := at;
-    match directory with
-      | _ when 31 < get (b, i) -> (get (b, i), i + 1, directory)
-      | _                      -> (47, directory, 0)
-  )
+// Read the relative package name, a slash and the local directory as
+// one path. Only an end or slash can match a directory boundary. At
+// the final end a slash below this node means the new path encloses
+// an existing directory.
+let outside : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b node i directory -> match get (b, i) with
+    | 47 when 0 < load b (place_slot node) -> false
+    | x when 31 < x -> descend b node x (i + 1) directory
+    | _ when 0 < load b (place_slot node) -> false
+    | _ when directory = 0                -> name_child b node 47 = 0
+    | _                                   -> descend b node 47 directory 0
+
+let descend : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b node x next directory -> match name_child b node x with
+    | 0     -> true
+    | child -> outside b child next directory
 
 // Print ^ and the path below the outermost package for each directory in the chain from
 // i on. The linker finds out whether one of them holds the unit.

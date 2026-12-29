@@ -94,6 +94,10 @@ Each row adds tab-separated fields to the path of a unit:
 A nested package inherits variant directories from the nearest enclosing
 member, including those that member inherited. Only a complete member name
 before a slash counts. Intervening directories need no member rows.
+The first comparison indexes the enclosing member's directories in a trie.
+The planner walks each new directory path relative to that member.
+A slash or the end of the path marks a directory boundary,
+so `os` and `os2` are disjoint while `os` and `os/linux` overlap.
 
 No field depends on a target outside of the plan. So a change in the
 configuration of one package leaves the products of all targets that do not

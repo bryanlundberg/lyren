@@ -66,7 +66,50 @@ let driver_filters : bytes -> u32 :=
     let tool := compile_program dir "tests/compiler/workspace/visits.lyr" "visits";
     let _    := observe dir tool "" 0 "\x00\x00\x01\x01\x02\x00\x01\x03";
     let _    := inherited_variants dir;
+    let _    := wide_variants dir;
     trim_chunks dir
+  )
+
+// Compare two sets of 1,024 disjoint directories. Testing every pair
+// exhausted the planner's fuel. Local tags precede inherited ones and
+// each set comes out in reverse declaration order.
+let wide_variants : bytes -> u32 :=
+  | dir -> (
+    let plan  := append_bytes dir "plan";
+    let head  := "!//pkg/sub:main\nmember\tpkg\tpkg\npackage\tpkg\n";
+    let child := "member\tpkg/sub\tpkg/sub\npackage\tpkg/sub\n";
+    let outer := variant_range "variants\tsub/platform_x" "\n" 1000 2023;
+    let inner := variant_range "variants\tplatform_y"     "\n" 1000 2023;
+    let rows  := concat (concat head outer child) inner "library\tmain\tmain.lyr\n";
+    let start := "\x00pkg/sub/main.lyr\t1\t1";
+    let local := variant_range "\t^sub/platform_y" "" 2023 1000;
+    let base  := variant_range "\t^sub/platform_x" "" 2023 1000;
+    let want  := append_bytes (concat start local base) "\t%pkg:sub/main.lyr\n";
+    let _     := observe dir plan rows 0 want;
+    let _     := refuses_overlap dir plan "sub/os" "os/linux";
+    let _     := refuses_overlap dir plan "sub/os/linux" "os";
+    refuses_overlap dir plan "sub/os" "os"
+  )
+
+let variant_range : bytes -> bytes -> u32 -> u32 -> bytes :=
+  | prefix suffix first last -> match first with
+    | _ when first = last -> concat prefix (digits first) suffix
+    | _ -> (
+      let mid := (first + last) / 2;
+      let (end, next) := match first < last with
+        | true  -> (mid, mid + 1)
+        | false -> (mid + 1, mid);
+      let left := variant_range prefix suffix first end;
+      append_bytes left (variant_range prefix suffix next last)
+    )
+
+let refuses_overlap : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir plan outer inner -> (
+    let head  := "!//p/sub:a\nmember\tp\tp\npackage\tp\nvariants\t";
+    let child := "\nmember\tp/sub\tp/sub\npackage\tp/sub\nvariants\t";
+    let rows  := concat (concat head outer child) inner "\nlibrary\ta\ta.lyr\n";
+    let error := "No directory of variants can lie in another one, as in ";
+    observe dir plan rows 1 (concat error inner "\n")
   )
 
 // Unlisted directories between members must not hide either ancestor.
