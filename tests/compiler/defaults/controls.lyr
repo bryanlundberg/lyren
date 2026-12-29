@@ -3,7 +3,7 @@
 let env.core.(
   effect.(attempt, fail),
   num.(u8, u32),
-  option.(none, some),
+  option.(none, option, some),
   result.(err, ok),
   task.(async),
   text.(str, string),
@@ -12,7 +12,7 @@ let env.core.(
 let env.std.(
   host.(
     argument, command, exit, failure, print, print_error, program, success,
-    with_argument, with_input, with_input_from
+    with_argument, with_input, with_input_from, with_output_to
   ),
   process,
 )
@@ -20,16 +20,50 @@ let env.std.(
 let main : () -> exit / async, io, process :=
   | () -> match argument 0 with
     | none -> failure 1
-    | some path -> match with attempt (controls (string.view path)) with
-      | ok ()   -> (
-        match argument 1 with
-          | none       -> success
-          | some input -> replay (string.view path) input
-      )
-      | err why -> (
-        let _ := print_error "defaults control failed: ${why}\n";
+    | some mode when string.view mode = "--suite" -> (
+      match argument 1 with
+        | none     -> failure 1
+        | some dir -> suite (string.view dir)
+    )
+    | some path -> run (string.view path) (argument 1) (argument 2)
+
+// Stage the group's binary output before starting the controls. A failed
+// group may already have written valid rows. Never compare that prefix.
+let suite : str -> exit / async, io, process :=
+  | dir -> (
+    let collect :=
+      program "${dir}defaults-groups"
+        |> with_argument "${dir}"
+        |> with_argument "--input"
+        |> with_output_to "${dir}defaults-input";
+    match process.run collect with
+      | ok 0    -> check_suite dir
+      | ok code -> failure code
+      | err _   -> (
+        let _ := print_error "cannot collect defaults input\n";
         failure 1
       )
+  )
+
+let check_suite : str -> exit / async, io, process :=
+  | dir -> (
+    let path    := "${dir}defaults-compare";
+    let input   := some "${dir}defaults-input";
+    let request := some "${dir}defaults-prefix";
+    run (string.view path) input request
+  )
+
+let run : str -> option string -> option string -> exit / async, io, process :=
+  | path input request -> match with attempt (controls path request) with
+    | ok ()   -> (
+      match input with
+        | none      -> success
+        | some file -> replay path file
+    )
+    | err why -> (
+      let _ := print_error "defaults control failed: ${why}\n";
+      failure 1
+    )
 
 // Run the real listing with the same command as the controls. Send every
 // completed row and the failing id to the error stream on failure.
@@ -49,13 +83,13 @@ let replay : str -> string -> exit / async, io, process :=
       )
   )
 
-let controls : str -> () / async, fail str, io, process :=
-  | path -> (
+let controls : str -> option string -> () / async, fail str, process :=
+  | path request -> (
     bare_id path;
     verdicts path;
     headers path;
     bounds path;
-    requests ()
+    requests request
   )
 
 let verdicts : str -> () / async, fail str, process :=
@@ -159,8 +193,8 @@ let double : u32 -> string -> string :=
 // E and L each require two binary parts. A missing file argument must
 // fail without writing even a request byte. An empty second file is
 // distinct from a missing argument and leaves the first part intact.
-let requests : () -> () / async, fail str, io, process :=
-  | () -> match argument 2 with
+let requests : option string -> () / async, fail str, process :=
+  | request -> match request with
     | none -> ()
     | some path -> (
       parts "${path}" "E";

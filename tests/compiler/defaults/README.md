@@ -180,7 +180,11 @@ evaluator's run, as a scenario row shows it.
 the programs with the same tools. Each control checks the exit status
 and the entire output, and the driver requires empty error output on success.
 With just the comparator path, the program stops after the controls.
-Suite 39 also passes the replay input path and the request filter path.
+An input path adds the real replay. A third path selects the request filter.
+Suite 39 uses `controls --suite DIR/` to find these tools in the build
+directory. It runs `groups DIR/ --input` into `DIR/defaults-input` first.
+If the group fails, the program returns its status without comparing
+the incomplete file.
 For both `E` and `L`, omitting the second file must fail with no output.
 An empty second file must preserve the first part, including a NUL byte.
 Once the controls pass, the program feeds the input file to the comparator.
@@ -334,12 +338,36 @@ for pair in lsp_parse:parse lsp_check:check lsp_settle:settle \
 done
 "$w/groups" "$dir/" --input > "$dir/input"
 cmp "$w/input" "$dir/input"
+ln -s "$(cd "$w" && pwd)/groups" "$dir/defaults-groups"
+"$w/controls" --suite "$dir/" > "$dir/listing"
+cmp "$dir/input" "$dir/defaults-input"
+cmp tests/compiler/defaults/rows.txt "$dir/listing"
 "$w/groups" "$dir/" > "$dir/pins"
 cmp tests/compiler/defaults/pins.txt "$dir/pins"
 printf 'a\000b' > "$dir/binary"
 : > "$dir/empty"
 "$w/request" --copy "$dir/binary" "$dir/empty" "$dir/binary" > "$dir/joined"
 cat "$dir/binary" "$dir/binary" | cmp - "$dir/joined"
+```
+
+A failed collection must stop the suite even if it wrote a complete
+input. Give the group a distinct exit status and check both streams.
+
+```bash
+set -eo pipefail
+mkdir "$dir/failed"
+for tool in compare prefix; do
+  ln -s "../defaults-$tool" "$dir/failed/defaults-$tool"
+done
+printf '%s\n' '#!/bin/sh' 'cat "$1/../input" || exit 1' 'exit 37' \
+  > "$dir/failed/defaults-groups"
+chmod 700 "$dir/failed/defaults-groups"
+status=0
+"$w/controls" --suite "$dir/failed/" > "$dir/out" 2> "$dir/err" || status=$?
+test "$status" = 37
+cmp "$dir/input" "$dir/failed/defaults-input"
+test ! -s "$dir/out"
+test ! -s "$dir/err"
 ```
 
 Check the copy filter at the last path of a full batch and the first
