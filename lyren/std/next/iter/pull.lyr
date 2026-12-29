@@ -18,43 +18,42 @@ let {pub} step :=
   )
 
 // Building the pair makes no request. Every successor owns its state.
-let {pub} from : (s -> step s a / e) -> s -> ((s -> step s a / e), s) :=
-  | advance state -> (advance, state)
+let {pub} from : (s -> step s a / e) -> s -> (s, s -> step s a / e) :=
+  | advance state -> (state, advance)
 
-let {pub} next : ((s -> step s a / e), s) -> step ((s -> step s a / e), s) a / e :=
-  | (advance, state) -> match advance state with
+let {pub} next : (s, s -> step s a / e) -> step (s, s -> step s a / e) a / e :=
+  | (state, advance) -> match advance state with
     | done            -> done
-    | skip later      -> skip (advance, later)
-    | emit (x, later) -> emit (x, (advance, later))
+    | skip later      -> skip (later, advance)
+    | emit (x, later) -> emit (x, (later, advance))
 
 // Keep the previous source in the state. Only the callback goes into
 // the new advance function, so it never captures a stored function.
 let {pub} map :
-  (a -> b / e) -> ((s -> step s a / e), s) ->
+  (a -> b / e) -> (s, s -> step s a / e) ->
     (
-      (((s -> step s a / e), s) -> step ((s -> step s a / e), s) b / e),
-      ((s -> step s a / e), s)
+      (s, s -> step s a / e),
+      (s, s -> step s a / e) -> step (s, s -> step s a / e) b / e
     ) :=
-  | f source -> (mapped f, source)
+  | f source -> (source, mapped f)
 
 let mapped :
-  (a -> b / e) -> ((s -> step s a / e), s) -> step ((s -> step s a / e), s) b / e :=
+  (a -> b / e) -> (s, s -> step s a / e) -> step (s, s -> step s a / e) b / e :=
   | f source -> match next source with
     | done            -> done
     | skip later      -> skip later
     | emit (x, later) -> emit (f x, later)
 
 let {pub} filter :
-  (ref a -> bool / e) -> ((s -> step s a / e), s) ->
+  (ref a -> bool / e) -> (s, s -> step s a / e) ->
     (
-      (((s -> step s a / e), s) -> step ((s -> step s a / e), s) a / e),
-      ((s -> step s a / e), s)
+      (s, s -> step s a / e),
+      (s, s -> step s a / e) -> step (s, s -> step s a / e) a / e
     ) :=
-  | keep source -> (filtered keep, source)
+  | keep source -> (source, filtered keep)
 
 let filtered :
-  (ref a -> bool / e) -> ((s -> step s a / e), s) ->
-    step ((s -> step s a / e), s) a / e :=
+  (ref a -> bool / e) -> (s, s -> step s a / e) -> step (s, s -> step s a / e) a / e :=
   | keep source -> match next source with
     | done       -> done
     | skip later -> skip later
@@ -64,29 +63,28 @@ let filtered :
 
 // Count emissions. At zero even a source that would skip must stay untouched.
 let {pub} take :
-  u32 -> ((s -> step s a / e), s) ->
+  u32 -> (s, s -> step s a / e) ->
     (
-      ((u32, ((s -> step s a / e), s)) -> step (u32, ((s -> step s a / e), s)) a / e),
-      (u32, ((s -> step s a / e), s))
+      (u32, (s, s -> step s a / e)),
+      (u32, (s, s -> step s a / e)) -> step (u32, (s, s -> step s a / e)) a / e
     ) :=
-  | n source -> (taken, (n, source))
+  | n source -> ((n, source), taken)
 
-let taken :
-  (u32, ((s -> step s a / e), s)) -> step (u32, ((s -> step s a / e), s)) a / e :=
+let taken : (u32, (s, s -> step s a / e)) -> step (u32, (s, s -> step s a / e)) a / e :=
   | (0, _) -> done
   | (n, source) -> match next source with
     | done            -> done
     | skip later      -> skip (n, later)
     | emit (x, later) -> emit (x, (n - 1, later))
 
-let {pub} fold : b -> (b -> a -> b / e) -> ((s -> step s a / e), s) -> b / diverge, e :=
+let {pub} fold : b -> (b -> a -> b / e) -> (s, s -> step s a / e) -> b / diverge, e :=
   | acc join source -> match next source with
     | done            -> acc
     | skip later      -> fold acc join later
     | emit (x, later) -> fold (join acc x) join later
 
 let {pub} find :
-  (ref a -> bool / e) -> ((s -> step s a / e), s) -> option a / diverge, e :=
+  (ref a -> bool / e) -> (s, s -> step s a / e) -> option a / diverge, e :=
   | test source -> match next source with
     | done       -> none
     | skip later -> find test later
@@ -94,22 +92,21 @@ let {pub} find :
       | true  -> some x
       | false -> find test later
 
-let {pub} any : (ref a -> bool / e) -> ((s -> step s a / e), s) -> bool / diverge, e :=
+let {pub} any : (ref a -> bool / e) -> (s, s -> step s a / e) -> bool / diverge, e :=
   | test source -> match find test source with
     | some _ -> true
     | none   -> false
 
-let {pub} collect : ((s -> step s a / e), s) -> vec a / alloc, fail oom, diverge, e :=
+let {pub} collect : (s, s -> step s a / e) -> vec a / alloc, fail oom, diverge, e :=
   | source -> gathered source (vec.empty ())
 
 let {pub} collect_in :
-  provider -> ((s -> step s a / e), s) -> vec a / alloc, fail oom, diverge, e :=
+  provider -> (s, s -> step s a / e) -> vec a / alloc, fail oom, diverge, e :=
   | room source -> gathered source (vec.empty_in room ())
 
 // Keep the builder outside the step. On refusal the returned item drops
 // first, then the successor, then the initialized prefix and its buffer.
-let gathered :
-  ((s -> step s a / e), s) -> vec a -> vec a / alloc, fail oom, diverge, e :=
+let gathered : (s, s -> step s a / e) -> vec a -> vec a / alloc, fail oom, diverge, e :=
   | source prev -> (
     let xs := mut prev;
     match next source with

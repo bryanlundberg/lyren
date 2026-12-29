@@ -95,7 +95,7 @@ starts from a boxed handle 9. On refusal of the second push,
 releases the returned box 2, the handle 9 and then the stored box 3 and the
 buffer. Keeping the builder outside the step gives this order.
 
-The pair of advance function and state carries the effects of a pull.
+The pair `(state, advance)` carries the effects of a pull.
 The sink must [admit those effects](../../../tests/next/iter/silent.lyr).
 It also admits `diverge` since skips can continue forever. A source with
 owned state [moves once](../../../tests/next/iter/twice.lyr).
