@@ -277,6 +277,26 @@ done | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
 )
 ```
 
+A repeated byte in indentation, a line ending or a fence is never the
+host's end-of-stream value. The rule converts only the first different
+byte at the end of a run. This batch used to stop after 131 files.
+Check 200 delimiters and the warning from a final file ending at EOF
+without its usual NUL.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+printf -v blanks '\n%.0s' {1..65535}
+{
+  for i in {1..200}; do printf 'x.md\0%s\0' "$blanks"; done
+  printf 'last.md\0~~~lyren\n%87s~~' ''
+} | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
+  printf '\0%.0s' {1..200}
+  printf 'L8@2:89 Code exceeds 88 columns\t'
+  printf 'Break the expression at an argument boundary.\n\0'
+)
+```
+
 Foreign tags can reject the first byte. Allocating the literal
 `lyren` at each opening still used to stop this case after 38 files.
 Check all 39 terminators with 5,041 short blocks per file.

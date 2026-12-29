@@ -8,7 +8,7 @@ let env.s0.mem.(alloc, bytes, put)
 
 let env.x.lint.core.coordinates.(first_place, next_digit)
 let env.x.lint.core.width.(source_start, end_file, line_break, padding)
-let env.x.lint.core.width.(finishes_pair)
+let env.x.lint.core.width.(finishes_pair, input_byte)
 let env.x.lint.core.width.(consume, content, fence_start, indent, literal_byte)
 let env.x.lint.core.width.(foreign, foreign_block, open_fence, prose_line, read_tag)
 let env.x.lint.core.width.(markdown, other, program, rule_input)
@@ -38,7 +38,7 @@ let message := diagnostic (
 )
 
 let main : u32 -> u32 :=
-  | _ -> files message (alloc 4096) (next 0)
+  | _ -> files message (alloc 4096) (input_byte (read 0))
 
 // Each file comes as its path, NUL, its bytes and NUL. Answer it with its
 // findings and NUL.
@@ -48,30 +48,24 @@ let files : warning -> bytes -> u32 -> u32 :=
     | _ -> (
       let n := read_path name x 0;
       let _ := match rule_input name n with
-        | program  -> source notice (next 0) 1
-        | markdown -> prose notice (next 0) 1
-        | other    -> skip (next 0);
+        | program  -> source notice (input_byte (read 0)) 1
+        | markdown -> prose notice (input_byte (read 0)) 1
+        | other    -> skip (input_byte (read 0));
       let _ := write 0;
-      files notice name (next 0)
+      files notice name (input_byte (read 0))
     )
-
-// The next byte of the input, or 0 behind its end.
-let next : u32 -> u32 :=
-  | _ -> match read 0 with
-    | 4294967295 -> 0
-    | x          -> x
 
 let read_path : bytes -> u32 -> u32 -> u32 :=
   | name x i -> match x with
     | 0 -> i
     | _ -> (
       let _ := put (name, i, x);
-      read_path name (next 0) (i + 1)
+      read_path name (input_byte (read 0)) (i + 1)
     )
 
 let skip : u32 -> u32 :=
   | 0 -> 0
-  | _ -> skip (next 0)
+  | _ -> skip (input_byte (read 0))
 
 // A run of breaks advances the line number. A run of spaces or tabs
 // advances the column instead. Keep the first different byte in both cases.
@@ -81,14 +75,14 @@ let source : warning -> u32 -> u32 -> u32 :=
     match step with
       | end_file   -> 0
       | line_break -> (
-        let (after, count) := run x (next 0) 1;
+        let (after, count) := run x 1;
         match finishes_pair x after with
-          | true  -> source notice (next 0) (line + count)
+          | true  -> source notice (input_byte (read 0)) (line + count)
           | false -> source notice after (line + count)
       )
       | _ -> (
         let (first, col) := match step with
-          | padding -> run x (next 0) 2
+          | padding -> run x 2
           | _       -> (x, 1);
         let (below, column) := scan code first col (col - 1);
         let _ := match column with
@@ -105,20 +99,20 @@ let prose : warning -> u32 -> u32 -> u32 :=
     | end_prose  -> 0
     | plain_text -> prose notice (rest x) (line + 1)
     | blank_line -> (
-      let (after, count) := run x (next 0) 1;
+      let (after, count) := run x 1;
       prose notice after (line + count)
     )
     | leading_spaces -> (
-      let (after, _) := run x (next 0) 1;
+      let (after, _) := run x 1;
       prose notice after line
     )
     | count_marks    -> (
-      let (after, count) := run x (next 0) 1;
+      let (after, count) := run x 1;
       match open_fence count after with
         | prose_line    -> prose notice (rest after) (line + 1)
         | foreign_block -> block notice x count foreign (rest after) (line + 1)
         | read_tag -> (
-          let (holds, below) := marked (next 0) 1;
+          let (holds, below) := marked (input_byte (read 0)) 1;
           block notice x count holds below (line + 1)
         )
     )
@@ -127,7 +121,7 @@ let block : warning -> u32 -> u32 -> language -> u32 -> u32 -> u32 :=
   | notice mark count holds x line -> match x with
     | 0  -> 0
     | 10 -> (
-      let (after, lines) := run x (next 0) 1;
+      let (after, lines) := run x 1;
       block notice mark count holds after (line + lines)
     )
     | _  -> (
@@ -155,31 +149,37 @@ let fence : u32 -> u32 -> (u32, u32, u32, u32) :=
   | x col -> match fence_start x with
     | content -> (0, 0, x, col)
     | indent  -> (
-      let (after, end) := run x (next 0) (col + 1);
+      let (after, end) := run x (col + 1);
       fence after end
     )
     | consume -> (
-      let (after, end) := run x (next 0) (col + 1);
+      let (after, end) := run x (col + 1);
       (x, end - col, after, end)
     )
 
-let run : u32 -> u32 -> u32 -> (u32, u32) :=
-  | byte x col -> match x with
-    | _ when x = byte -> run byte (next 0) (col + 1)
-    | _               -> (x, col)
+// The first byte already counted is always nonzero and at most 255.
+// The host sentinel cannot match it. Convert only the first different
+// byte, keeping a NUL in place for the file loop.
+let run : u32 -> u32 -> (u32, u32) :=
+  | byte col -> (
+    let x := read 0;
+    match x = byte with
+      | true  -> run byte (col + 1)
+      | false -> (input_byte x, col)
+  )
 
 // Read the word behind the marks. Return its language and the next line.
 let marked : u32 -> u32 -> (language, u32) :=
   | x i -> (
     let (step, at, holds) := lyren_byte i x;
     match step with
-      | more   -> marked (next 0) at
+      | more   -> marked (input_byte (read 0)) at
       | opened -> (holds, rest x)
   )
 
 let rest : u32 -> u32 :=
   | 0          -> 0
-  | 10         -> next 0
+  | 10         -> input_byte (read 0)
   | 4294967295 -> 0
   | _          -> rest (read 0)
 
@@ -200,10 +200,10 @@ let scan : mode -> u32 -> u32 -> u32 -> (u32, u32) :=
       let (after, width, step) := scan_bytes state x ahead before limit;
       match step with
         | advance      -> scan after ahead (col + 1) width
-        | advance_pair -> scan after (next 0) (col + 2) width
-        | finish_crlf  -> (next 0, 0)
+        | advance_pair -> scan after (input_byte (read 0)) (col + 2) width
+        | finish_crlf  -> (input_byte (read 0), 0)
         | keep_next    -> (ahead, 0)
-        | skip_comment -> (tail (next 0), 0)
+        | skip_comment -> (tail (input_byte (read 0)), 0)
         | report_here  -> (tail ahead, col)
     )
 
@@ -213,8 +213,8 @@ let tail : u32 -> u32 :=
   | x -> match read 0 with
     | 4294967295 -> 0
     | ahead -> match tail_pair x ahead with
-      | read_line  -> next 0
-      | skip_pair  -> tail (next 0)
+      | read_line  -> input_byte (read 0)
+      | skip_pair  -> tail (input_byte (read 0))
       | keep_ahead -> ahead
       | pending_cr -> tail ahead
 
