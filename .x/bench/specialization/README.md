@@ -65,6 +65,11 @@ stops at the end of the input. Run the [boundary cases](core/check_fragments.lyr
 with `"$lyr" exec --dialect full .x/bench/specialization/core/check_fragments.lyr`
 using the packed `lyr` below.
 
+The S0 adapter passes the occupied window and the running counts to `inspect_source`.
+It calls `inspect_body` only after the source check succeeds. Both sets of printer
+markers live in full Lyren. The [module writer](../../../lyren/modules/README.md)
+lowers their plain `str.bytes` calls to the same S0 byte literals.
+
 The [printer checks](core/prints.lyr) choose the call fragment for the
 requested form and require the emitted root before counting bindings.
 Run the [combined check](core/check_prints.lyr) with the same module names
