@@ -161,6 +161,27 @@ Check the last stored word or the result of the early exit in
 [remaining_actions.txt](remaining_actions.txt) and [vectors.txt](vectors.txt).
 The last check in `test` fails for a limit of 18 and passes for 19.
 
+## Cyclic gaps
+
+Compare [cyclic_gaps](modules/cyclic_gaps.coda) with
+[the result](modules/cyclic_gaps_less.coda) of `ahead abreast`.
+See the [pass requests](remaining.txt), [actions](remaining_actions.txt)
+and [vector runs](vectors.txt).
+
+- In `seven` the [clipped difference](../../../../coda/graph/checks.md#short-loops)
+  leaves at most seven rounds. In the earlier `relative_split` edit
+  the four possible counts are 2, 1, 0 and 0. Drop both vector copies.
+- In `small` the counter limit is twice a word in -4..-1 plus eight.
+  The range is 0..6. Adding seven instead lets the limit wrap to
+  the greatest word in `split`. Keep its vector copy.
+- The gap in `before` runs from -127 to zero. It misses 1..15,
+  including at equal starts. For `both` test only the reverse order.
+  In `crossing` one more byte brings both directions into play.
+  In `wrapped` the second stream starts in -7..0 and can trap.
+- [distances.lyr](distances.lyr) reverses either or both arcs of
+  each interval pair. It also checks the affine image and the clipped
+  interval against every word on short arcs.
+
 ## Relative gaps
 
 Compare [relative_gaps](modules/relative_gaps.coda) with

@@ -161,8 +161,9 @@ the loop.
   in order before the next load or the end of the round, so the same
   lane still sees the last write. A gap of 16 also needs no test.
 
-  Use [entry intervals](checks.md#short-loops) to rule out each order
-  separately. Let x range over a..b and y over c..d. For y to follow x
+  Use [entry arcs](checks.md#short-loops) to rule out each order
+  separately. Let x range over a..b and y over c..d, in increasing
+  order modulo 2^32 even when b < a or d < c. For y to follow x
   by 1 through 15 bytes, the reverse distance x - y must reach one of
   the greatest 15 words. Start at b - c modulo 2^32. If this already
   hits, keep the order. Otherwise the difference can decrease by up to
@@ -171,9 +172,9 @@ the loop.
   need 33 bits. Overlap between the intervals can still give equal
   starts without a hazard in one direction.
 
-  With a shared base use the interval of the [difference](affine.lyr)
+  With a shared base use the arc of the [difference](affine.lyr)
   too. Subtract scales and offsets modulo 2^32 before taking bounds.
-  For y - x, keep the forward order only if that interval intersects
+  For y - x, keep the forward order only if that arc intersects
   1..15. Keep the reverse order only if it meets the greatest 15
   words. In [these examples](../../tests/compiler/coda/graph/loops.md#relative-gaps)
   the individual ranges overlap even when both orders are safe.

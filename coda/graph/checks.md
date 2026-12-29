@@ -265,10 +265,12 @@ removes the comparison.
 
 For either end, [`affine.interval`](affine.lyr) uses the definition
 of the base and its literal operands. It needs no branch facts.
-Apply the [interval rules](bounds.lyr) to the operation, then the scale
-and offset. For a negative scale try subtraction from the offset.
-For example, `7 - (x & 3)` lies in 4..7, while `2 - (x & 3)` can
-wrap to the greatest word.
+Apply the [interval rules](bounds.lyr) to the operation. Map its range
+onto the circle of 32-bit words. For a scale m take the smaller of m
+and -m as an unsigned step. Start from the other end if -m is smaller.
+If the step times the width fits, that product gives the width of an
+arc containing every result. Its first word is the scaled start plus
+the offset, even when that calculation wraps. Otherwise allow all words.
 
 Subtract the least possible lower end from the greatest possible
 upper end, stopping at zero. From `x | 8` to `y & 15` this gives
@@ -279,6 +281,13 @@ For example, from `8*x` to `9*x + 4` with x in 0..3, the separate
 ends allow 31 rounds. Subtracting first leaves `x + 4`, at most seven.
 Every entered loop must fit both bounds. When the least difference
 exceeds the separate upper bound, the loop cannot enter.
+
+An arc with its last word below its first crosses zero. Before taking
+an ordinary interval, [clip](bounds.lyr) the arc of the difference
+at the separate upper bound. For example, from `9*x` to `8*x + 7`
+with x in 0..15, the difference runs from -8 through 7. At most 127
+rounds fit between the separate ends. That rules out all eight words
+just below zero, leaving at most seven rounds.
 
 For four to seven possible rounds, the wide tests in front of the loop can
 cost more than the checks they save. The pass leaves checks to
