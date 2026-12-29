@@ -583,8 +583,8 @@ word wraps to zero and the loop runs seven times. Raising the
 upper end by one in `longer` keeps the vector copy. In `stop` the
 maximum is three, below the threshold for hoisting the second test.
 
-See the [result](../../tests/compiler/coda/graph/modules/tagged_peaks_less.coda),
-[edits](../../tests/compiler/coda/graph/remaining.txt),
+See [odd scales](../../tests/compiler/coda/graph/forward.md#odd-scales),
+the [result](../../tests/compiler/coda/graph/modules/tagged_peaks_less.coda),
 [scalar calls](../../tests/compiler/coda/graph/loop_actions.txt) and
 [vector calls](../../tests/compiler/coda/graph/vector_loops.txt).
 

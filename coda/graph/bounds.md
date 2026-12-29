@@ -67,10 +67,10 @@ it treats `x + x` as a shift and `x * x` as a square. Equal masks on distinct
 values give neither fact. The Wasm [address calculation](spans.lyr) uses intervals.
 
 For [alignment](#aligned-addresses), [fold](fold.lyr) asks at `(p /u 4) * 4`.
-Its [query](expression_bits.lyr) follows three levels of i32 sums, products,
-masks, XOR and shifts. A comparison gives 0 or 1. A successful byte or halfword
-load clears the high bits. Equal operands share one mask even at the depth limit.
-Their XOR is zero. When `may % 4 = 0`, p is word aligned.
+Its [query](expression_bits.lyr) follows three levels of i32 arithmetic, masks,
+XOR and shifts. See [word parts](../../tests/compiler/coda/graph/forward.md#word-parts).
+Comparisons give 0 or 1. A byte or halfword load clears high bits. Equal operands
+share a mask even at the depth limit. When `may % 4 = 0`, p is word aligned.
 
 [Product bits](../../tests/compiler/coda/graph/modules/product_bits.coda)
 uses two even factors in `round`. With just one even factor in `partial`,

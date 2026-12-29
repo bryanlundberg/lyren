@@ -39,8 +39,7 @@ let bits_at : bytes -> u32 -> u32 -> (u32, u32) :=
         let k := cells.load4 b (at + 2);
         (k, k)
       )
-      | 1 -> pair b at left 1
-      | 3 -> pair b at left 3
+      | op when op - 1 < 5        -> pair b at left op
       | op when op - 8 < 6        -> pair b at left op
       // Both widths of comparison return an i32. Only a successful
       // load supplies a value. No claim about its address follows.
@@ -59,8 +58,14 @@ let pair : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       | false -> (
         let y := bits_of b v left;
         match op with
-          | 1  -> bit_facts.sum      x y
-          | 3  -> bit_facts.product  x y
+          | 1  -> bit_facts.sum x y
+          | 2  -> (
+            let (_, bits) := bit_facts.difference x y unknown;
+            bits
+          )
+          | 3  -> product x y
+          | 4  -> parts 4 x y
+          | 5  -> parts 5 x y
           | 8  -> bit_facts.and_bits x y
           | 9  -> bit_facts.or_bits  x y
           | 10 -> bit_facts.xor_bits x y
@@ -68,12 +73,36 @@ let pair : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
+// Scaling by a fixed factor can retain bits above the first gap.
+let product : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    match a - b with
+      | 0            -> bit_facts.scale   a y
+      | _ when c = d -> bit_facts.scale   c x
+      | _            -> bit_facts.product x y
+  )
+
+// A quotient or remainder needs every bit of its divisor. A shift
+// needs only the low five. Keep the two tests separate.
+let parts : u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | op x y -> (
+    let (a, b) := y;
+    match a - b with
+      | 0 -> bit_facts.split op x a
+      | _ -> unknown
+  )
+
 // Even at the depth limit both operands still name the same word.
 // Use its mask once. Equal masks alone would not imply equality.
 let repeated : u32 -> (u32, u32) -> (u32, u32) :=
   | op x -> match op with
     | 1  -> bit_facts.scale 2 x
+    | 2  -> (0, 0)
     | 3  -> bit_facts.square x
+    | 4  -> unknown
+    | 5  -> unknown
     | 8  -> x
     | 9  -> x
     | 10 -> (0, 0)

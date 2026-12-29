@@ -146,3 +146,47 @@ and [edits](forwarding.txt).
 In `again` the stored value is already needed later. In `top` Wasm
 must keep it in a local to replace the reload. This takes an extra
 instruction before an out-of-bounds trap. See the [counts](steps.txt).
+
+## Word parts
+
+The [expression query](../../../../coda/graph/expression_bits.lyr) and
+`ranges` use the same [bit operations](../../../../coda/graph/bit_facts.lyr).
+The query sees definitions alone. The three-level limit still bounds it
+to seven definitions, including in a graph with repeated operands.
+
+In [word_parts](modules/word_parts.coda), the following expressions
+keep all their bits through a byte store.
+
+- `top` divides an unsigned word by 2^24. The largest quotient is 255.
+  With 2^24 - 1 in `extra` the quotient can be 256.
+- `triple` scales six bits by three. Adding the shifted and unshifted
+  copies gives at most 189. In `fifth` the product can reach 315.
+- `minus` subtracts a byte from 255. Subtracting it from 254 can borrow
+  past the high bit. In `cancel` both operands name the same value.
+  Two different values with equal masks can differ in every bit.
+
+For unsigned division and remainder the whole divisor must be a known
+power of two to select bits this way. In `variable` the two possible
+divisors have the same low five bits. With an input of 511, returning
+the remainder directly would give 511 instead of 255. In `zero` the
+division can trap before the store. In `field` the remainder modulo
+256 leaves bit 8 clear, so the two addresses agree. Try 256 as the
+input to `overlap`, which takes the remainder modulo 257.
+
+See the [result](modules/word_parts_less.coda), [calls](loop_actions.txt),
+[edits](forwarding.txt) and [steps](steps.txt). In `rest` the halfword
+store can drop an unused remainder modulo 65536. Keeping that value to
+avoid the reload takes one more Wasm instruction.
+
+### Odd scales
+
+In the [edits](remaining.txt) to [tagged_peaks](modules/tagged_peaks.coda),
+let B = 2^28 and q be the unsigned quotient by B. Then 0 ≤ q ≤ 15,
+so flipping bit 28 gives B + q. The upper end in `flip` is 7q + 6.
+
+- At scale 7 the lower end is 7(B + q) − 8B = 7q − B modulo 2^32.
+  It always exceeds the upper end as an unsigned word. Skip the
+  vector copy even though the modular difference is large.
+- At scale B + 1 the lower end is (q − 7)B + q modulo 2^32, since
+  B² vanishes. At q = 7 the loop runs from 7 up to 55, giving 48
+  iterations. Keep the vector copy.
