@@ -28,12 +28,7 @@ let occurrence_label := 131072
 
 let occurrence_unit  := 262144
 
-// The kinds of a clause, a match and a declaration, which tree.lyr leaves without a name.
 let kind_clause      := 13
-
-let kind_match       := 17
-
-let kind_declaration := 18
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -71,7 +66,7 @@ let name_result : bytes -> u32 -> u32 -> u32 :=
     let known := match true with
       | _ when opposite (size uri = after) -> false
       | _ when root = 0                 -> false
-      | _ when cursor < source_length b -> read_names b e g root
+      | _ when cursor < node_end b root -> read_names b e g root
       | _                               -> false;
     let name := match known with
       | true  -> name_around g cursor cursor
@@ -81,7 +76,7 @@ let name_result : bytes -> u32 -> u32 -> u32 :=
       | name_at start -> match request with
         | 68 -> say_location b g uri (origin_of g start) (alloc 12)
         | _ when stands_for_field g start -> say_text "null" 0
-        | _ -> say_occurrences b g uri request (origin_of g start)
+        | _ -> say_occurrences b g uri request (origin_of g start, node_end b root)
       )
 
 let note_use : bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -352,7 +347,7 @@ let find_imports : bytes -> bytes -> bytes -> u32 -> u32 :=
       let select := first_child b node;
       let last   := next_sibling b (first_child b select);
       let _      := match true with
-        | _ when opposite (node_kind b node = kind_declaration) -> 0
+        | _ when opposite (node_kind b node = tree_declaration) -> 0
         | _ when opposite (selects b select)              -> 0
         | _ when opposite (node_kind b last = tree_group) -> 0
         | _ when node_kind b (first_child b last) = tree_tuple ->
@@ -492,7 +487,7 @@ let part_clauses : bytes -> bytes -> u32 -> u32 :=
 let joined_arms : bytes -> u32 -> u32 :=
   | b patterns -> (
     let chosen := last_sibling b patterns;
-    match node_with b chosen kind_match 1 with
+    match node_with b chosen tree_match 1 with
       | true  -> first_child b (next_sibling b (first_child b chosen))
       | false -> 0
   )
@@ -501,10 +496,11 @@ let part_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b g input arm -> match input * arm with
     | 0 -> 0
     | _ -> (
-      let at := node_start b input;
-      let _  := match node_kind b input = tree_name with
+      let name := input_name b input;
+      let at   := node_start b name;
+      let _    := match node_kind b name = tree_name with
         | false -> 0
-        | true  -> match spells_name b at (node_end b input) with
+        | true  -> match spells_name b at (node_end b name) with
           | true  -> part_arms b g at arm
           | false -> 0;
       part_inputs b g (next_sibling b input) arm
@@ -628,15 +624,19 @@ let say_name : bytes -> bytes -> u32 -> bytes -> u32 :=
 // A reply lists at most this many names, as the router does for the other dialects.
 let occurrence_limit := 4096
 
-let say_occurrences : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b g uri request origin -> (
+// The root ends at the end of the document. The parse filter can
+// append words for a template behind it, see elaborate/templates.lyr.
+let say_occurrences : bytes -> bytes -> bytes -> u32 -> (u32, u32) -> u32 :=
+  | b g uri request region -> (
     let _ := write 91;
-    let _ := say_uses b g uri (alloc 12) request origin 0 0;
+    let _ := say_uses b g uri (alloc 12) request region 0 0;
     write 93
   )
 
-let say_uses : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b g uri cursor request origin at said -> (
+let say_uses :
+  bytes -> bytes -> bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b g uri cursor request region at said -> (
+    let (origin, end) := region;
     let own := match length_at g at with
       | 0 -> false
       | _ -> origin_of g at = origin;
@@ -644,16 +644,16 @@ let say_uses : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u
       | 85 when at = origin -> false
       | _                   -> own;
     match true with
-      | _ when at = source_length b    -> 0
+      | _ when at = end                -> 0
       | _ when said = occurrence_limit -> 0
       | _ when listed -> (
         let _ := match said with
           | 0 -> 0
           | _ -> write 44;
         let _ := say_use b g uri cursor request at;
-        say_uses b g uri cursor request origin (at + 1) (said + 1)
+        say_uses b g uri cursor request region (at + 1) (said + 1)
       )
-      | _             -> say_uses b g uri cursor request origin (at + 1) said
+      | _             -> say_uses b g uri cursor request region (at + 1) said
   )
 
 let say_use : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=

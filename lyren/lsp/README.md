@@ -367,6 +367,12 @@ A word of the prelude, the name after the dot of a selection and the rest of a
 computation, as `k` in `| (ask () k) -> k 1`, give `null`. So do the names of
 a handler whose clauses have a shape that the parse filter does not join.
 
+In a `let` or a written `match` arm, `meters n` and `(meters n)` have the
+same head. In a function clause, `| meters n -> ...` can instead name two
+inputs. Each clause keeps its own input even if two clauses write the same
+`(x : u32)`. References and highlights stop at the end of the document,
+before any words the parser adds for a [template](../elaborate/templates.lyr).
+
 No name of a signature is an input of the clauses below it, so in
 `let next : item -> item := | item -> item + 1` the first two lead to the
 declaration of `item`, and a letter there gives `null`. The result that a clause
