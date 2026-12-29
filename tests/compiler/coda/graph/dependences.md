@@ -85,3 +85,33 @@ both operands of OR clear them. In `mixed` the second operand can set
 bit one. In `depth` the AND lies beyond the three levels inspected.
 Compare the [folded form](modules/field_masks_less.coda), [edits](bounds.txt)
 and [calls](arithmetic.txt).
+
+## Literal fields
+
+For a word x and a literal k, both orders of OR add `k - (x & k)` to x.
+XOR adds `k - 2 * (x & k)` modulo 2^32. Intersect the
+[known bits](../../../../coda/graph/expression_bits.lyr) of x with k.
+If the two masks agree, the offset is constant. For XOR compare their
+doubles. They can agree even when bit 31 varies, since doubling drops
+that bit. Every lower bit that varies still distinguishes the masks.
+Only use facts from the definition, independent of paths.
+
+In [literal_fields](modules/literal_fields.coda), `toggle` clears bit 4
+and sets bit 2. The offset is −12. In `mixed` bit 2 is clear and bit 31
+can vary. The offset is still 2^31 + 4. In `high` OR with the top bit
+can add zero instead. In `whole` a byte at `8*i` leaves room for a word at
+`(8*i) | 4`. In `past` the word at `(8*i) | 5` can cross the end of memory.
+Compare the [result](modules/literal_fields_less.coda) and [calls](access_actions.txt).
+
+In [literal_streams](modules/literal_streams.coda) the loop copies a word
+from the first stream to the second, then writes it back to the first.
+
+- In `apart` the starts differ by 16. In `clear` XOR clears a set bit and
+  gives −16. Both [copies](modules/literal_streams_less.coda) save the test.
+- In `near` the gap is always four. Only the scalar loop can run.
+- In `toggle` the gap is 24 or 8, and in `vary` it is 20 or 4. Keep the test.
+  With twelve turns, the word eight bytes after the second start is zero
+  for either larger gap. For the smaller gaps the first word reaches it.
+
+Compare the [edits](remaining.txt), [scalar calls](access_actions.txt)
+and [vector calls](vector_loops.txt).

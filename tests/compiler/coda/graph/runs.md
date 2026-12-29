@@ -108,6 +108,10 @@ have an export `every_row` that compares these results itself, and
 [lane_tests.lyr](../../../../.x/lane_tests.lyr) runs it in Wasmtime. The same goes for
 [repaired_lanes](modules/repaired_lanes.coda).
 
+Put new vector loops in [vector_loops.txt](vector_loops.txt). The interpreter,
+the pass suite and Linux targets with vector registers read both tables
+through [vector_runs](requests.lyr). Row numbers start over at each table.
+
 The lines `abreast_*` and `across_*` run loops before and after they
 [become vectors](../../../../coda/graph/vectors.md#loops-in-lanes). The old loops are here as well,
 since data.txt also goes to processors that have no floats.

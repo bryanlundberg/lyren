@@ -51,6 +51,8 @@ let step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | 1  -> pair b at v scale offset left 1
       | 2  -> pair b at v scale offset left 2
       | 3  -> pair b at v scale offset left 3
+      | 9  -> pair b at v scale offset left 9
+      | 10 -> pair b at v scale offset left 10
       | 11 -> pair b at v scale offset left 11
       | _  -> (v + 1, scale, offset)
 
@@ -63,10 +65,11 @@ let pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | stand.known -> (
         let k := stand.low b r;
         match op with
-          | 1 -> walk b x scale (offset + scale * k) left
-          | 2 -> walk b x scale (offset - scale * k) left
-          | 3 -> walk b x (scale * k) offset left
-          | _ -> walk b x (scale * number.power (k % 32)) offset left
+          | 1  -> walk b x scale (offset + scale * k) left
+          | 2  -> walk b x scale (offset - scale * k) left
+          | 3  -> walk b x (scale * k) offset left
+          | 11 -> walk b x (scale * number.power (k % 32)) offset left
+          | _  -> tagged b v scale offset left op x k
       )
       | stand.other_value -> (
         let l := stand.resolve b x;
@@ -74,15 +77,31 @@ let pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
           | stand.known -> (
             let k := stand.low b l;
             match op with
-              | 1 -> walk b y scale (offset + scale * k) left
-              | 2 -> walk b y (0 - scale) (offset + scale * k) left
-              | 3 -> walk b y (scale * k) offset left
-              | _ -> (v + 1, scale, offset)
+              | 1  -> walk b y scale (offset + scale * k) left
+              | 2  -> walk b y (0 - scale) (offset + scale * k) left
+              | 3  -> walk b y (scale * k) offset left
+              | 11 -> (v + 1, scale, offset)
+              | _  -> tagged b v scale offset left op r k
           )
           | stand.other_value -> match op with
             | 1 when l = r -> walk b l (scale * 2) offset left
             | _            -> (v + 1, scale, offset)
       )
+  )
+
+// For OR with k the change is k - (x & k). XOR subtracts the
+// intersection twice, so even a varying top bit cancels out.
+// The masks depend only on the definition, never on a single path.
+let tagged :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b v scale offset left op x k -> (
+    let (lo, hi) := expression_bits.of_value b x |> bit_facts.and_bits (k, k);
+    let copies := match op with
+      | 9 -> 1
+      | _ -> 2;
+    match copies * lo = copies * hi with
+      | true  -> walk b x scale (offset + scale * (k - copies * lo)) left
+      | false -> (v + 1, scale, offset)
   )
 
 // Substitute a second form for the base of scale * base + offset.
