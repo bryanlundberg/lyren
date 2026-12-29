@@ -22,6 +22,13 @@ adjacent programs that need a unit of their own, last the
 [byte model](../../../lyren/.x/tests/provenance/README.md#byte-model)
 cross-check. The whole listing must match [rows.txt](rows.txt).
 
+The [scanner](scan/scan.lyr) runs in full Lyren through
+[`next_module`](../../../lyren/modules/README.md). Use `bash .x/join.sh`
+with the suite tools when joining the replay. Each field search stops
+at the current line end, even for a partial key. To check this in a
+scratch copy, cut the first row after `"all` and keep the second row
+intact. Expect `provenance: row without allow` before any program runs.
+
 On Darwin, build the runner as CI does, with the binder and the Darwin
 process linker, and replace `build` in a private copy of
 `tests/compiler/native/run.lyr` so that it lowers to a Mach-O object and
