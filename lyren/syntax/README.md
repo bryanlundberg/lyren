@@ -137,9 +137,9 @@ the source is trivia too. Anywhere else U+FEFF is one error token.
 A character that reorders text, such as U+202E, is refused as a malformed byte is, but
 as a whole. `lex_source_end` in [names.lyr](names.lyr) alone decides what a comment or a
 literal may hold, and no name holds such a character. An error token of a comment joins
-no value where only error tokens stand between it and a let, a bar, a `;` or the end. It
-is junk of the list around it or of the binding that the `;` ends, and of a declaration
-or a binding right behind its `:=`, see [comment_errors.lyr](comment_errors.lyr).
+no value where an element of a list starts, or only error tokens part it from a let,
+a bar, a `;` or the end. It is junk of that list, of the binding that the `;` ends, and
+of a binding or declaration behind `:=`, see [comment_errors.lyr](comment_errors.lyr).
 
 A hole opens at `${` in a string and closes at its matching brace. Braces inside it
 nest, and a quote opens an embedded string with holes of its own, so `"a${"b${1}"}"`
