@@ -174,6 +174,10 @@ status 1.
 The [decision queue check](parse/check_queue.lyr) distinguishes a level-two
 heading, a `Scope ` line and an issue table row. A heading starts a new
 scope even when it has no issue link. A deeper heading leaves it unchanged.
+The [queue reader check](parse/check_decisions.lyr) skips unrelated lines
+and returns the offsets of the next heading, scope or source row. The issue
+column must end on the same line. A missing final LF still causes a silent
+failure after the last line.
 
 In a decision queue scope, both `R001-R003` and `R001–R003` include
 all three rules. The [range check](parse/check_rules.lyr) uses the same
