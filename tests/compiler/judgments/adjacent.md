@@ -187,7 +187,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [shared_early](cases/shared_early.lyr) | shared_bare | The same limit applies when the sum comes before the second width. |
 | [later_effects](cases/later_effects.lyr) | judgments_sort | A first branch that is pure and a later one that logs join to a function that may log: the run logs `noisy` once and returns 3. |
 | [later_joined](cases/later_joined.lyr) | judgments_sort | A first branch that logs fixes a function that may log, and a pure one fits there: the run logs `noisy` once and returns 3. |
-| [scaled_words](cases/scaled_words.lyr) | decimal_exponent | Decimal scaling keeps the low bit of 2^53 + 1. The binary powers are 2^32 and the magnitude of the least i64. A fraction beside them keeps its format. |
+| [scaled_words](cases/scaled_words.lyr) | judgments_max | Decimal scaling keeps the low bit of 2^53 + 1. The binary powers are 2^32 and the magnitude of the least i64. A fraction beside them keeps its format. |
 | [pattern_first](cases/pattern_first.lyr) | judgments_guard | `0` matches the arm of 0 and the run returns 7, as the generated code does. |
 | [pattern_rest](cases/pattern_rest.lyr) | judgments_guard | 5 matches no numeral, so the final `_` runs: 9. |
 | [pattern_hex](cases/pattern_hex.lyr) | judgments_guard | `0xff` names 255, however the subject spells it: 1. |
