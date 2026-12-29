@@ -30,8 +30,8 @@ memory is at the start.
 - A failure that leaves the body writes it back too. The saved word is an entry among
   the [owners](drops.lyr), so each exit that drops what the body holds restores it, in
   the reverse order of the scopes, and an `attempt` inside of the body leaves it alone.
-- A `box` asks the provider that the word names when it runs. So a function or a closure
-  asks where it runs and not where it was made.
+- A `box` or `string.copy` asks the provider that the word names when it runs. So a
+  function or a closure asks where it runs, regardless of where it was made.
 
 ## A request
 
@@ -45,20 +45,26 @@ memory is at the start.
 and skips `e`. The slot stays spent when `e` then fails, and a drop gives no slot back,
 as [chapter 25](../.x/spec/25-placement.md) lets an arena do.
 
+[`string.copy`](joined_texts.lyr) reads the source span first. It asks for one
+slot and a block for the four-byte length and the bytes, even for the empty
+string. A full provider or heap raises `oom`. The copy can outlive the
+source, and the [drop](joined_texts.lyr) returns the block as for a text
+with holes. See [prov_copy](../../tests/compiler/coda/next/provider_programs.txt).
+
 `vec.empty ()` saves the word in the vec header. `vec.empty_in p ()` saves
 the address of the counter of `p`. On growth, [both](vecs.lyr) read the
 saved address. Zero skips the slot check and debit. A nonzero counter
 pays only after a successful extension or replacement of the buffer.
 See [captured_provider](../../tests/compiler/coda/next/vec_programs.txt).
 
-A `box` may be lowered before the scope that serves it. So
+A request may be lowered before the scope that serves it. So
 [`fr_find_scopes`](providers.lyr) goes through the node records first, and only in a
-program with such a scope does a `box` read the word. Other modules are as before.
+program with such a scope does a request read the word. Other modules are as before.
 
 ## What is refused
 
 Such a body in a library or a world, whose recursive sums lie in the bump heap and would
-charge nobody.
+charge nobody. A library or world also refuses `string.copy` at the call.
 
 ## Where a counter lies
 

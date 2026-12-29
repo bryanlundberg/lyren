@@ -1,11 +1,11 @@
-// The texts that a program joins at run time. Each comes from the request heap, as a box
+// Texts that a program builds at run time. Each comes from the request heap, as a box
 // does, and has one owner, whose end gives it back. The drops of drops.lyr see to that, as
 // a `string` moves and never copies.
 //
 // A literal without holes is start data in front of that heap, and the text of an argument
 // lies behind it. Both are a `string` too, so the drop asks for the address first.
 //
-// This holds only in a program that joins a text somewhere. In any other one a text is no
+// This holds in programs that make texts, including copies. Otherwise a text is no
 // more than its address, and a library or a component keeps its texts until the end of a
 // call or for good, see heap.lyr.
 let env.core.bool.(bool, false, true)
@@ -15,7 +15,16 @@ let env.s0.mem.(bytes)
 // Behind the parts of aside.lyr.
 let rt_text_back := 49
 
-// Note that a text with holes stands in a program.
+// A function that accepts the owner can precede the copy, so mark the
+// program during the same scan that finds the texts with holes.
+let text_note_copy : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f family -> match coda_prelude_code b e family with
+    | 7 -> match text_member_of b family with
+      | gives_owner -> text_note_join f
+      | _           -> 0
+    | _ -> 0
+
+// Note that a program can make a text that must go back.
 let text_note_join : bytes -> u32 :=
   | f -> match fr_is_prog f with
     | false -> 0
@@ -101,4 +110,30 @@ let text_emit_class : bytes -> bytes -> u32 -> u32 :=
   | e f len -> (
     let whole := emit_binary e f op_add len (emit_const32 e f 4 0) 0;
     emit_rt_call_n e f req_rt_class (ir_vlist_push e f whole 0) 1 1 0
+  )
+
+// string.copy borrows its input before it asks the current provider.
+// Unlike interpolation, lack of room raises the catchable failure oom.
+let lower_text_copy : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let (from, len) := lower_text_parts b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let fits := ir_new_block e f 0 0 at;
+        let made := ir_new_block e f 0 0 at;
+        let full := ir_new_block e f 0 0 at;
+        let most := emit_const32 e f (req_max_bytes - 3) at;
+        let _    := host_when e f (emit_binary e f op_lt_u len most at) fits full;
+        let _    := ir_enter_block f fits;
+        let text := req_from_provider e f (text_emit_class e f len) 4 at;
+        let _    := host_when e f text made full;
+        let _    := ir_enter_block f full;
+        let _    := eff_raise_or_trap e f (fixed_failure failure_oom) at;
+        let _    := ir_enter_block f made;
+        let _    := emit_store32 e f text len at;
+        let dst  := emit_binary e f op_add text (emit_const32 e f 4 at) at;
+        let _    := emit_copy e f dst from len at;
+        ir_vlist_one e f text at
+      )
   )

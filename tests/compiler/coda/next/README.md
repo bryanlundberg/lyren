@@ -284,6 +284,11 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    to make C before A goes back. The array then drops B and C (`ABCabc`).
    Its literal element takes no block. The evaluator sees the same five
    releases in `boxed_elements`. The long run alternates both paths.
+   In `copied_slice` the copy of a slice holds a multibyte character and
+   a zero byte after its original dies. Three copies per turn, without any
+   interpolation, have to fit in one page over 100,000 turns. In
+   [prov_copy](provider_programs.txt) the first copy uses the only arena
+   slot. The second fails with `oom` and the third uses the heap.
    In [entry_number_programs.txt](entry_number_programs.txt) `floor_powers` divides the
    least and the largest numbers with a sign by powers of two and by other divisors,
    `high_products` has the upper halves of products, and the arrays of `constant_numbers`
