@@ -166,12 +166,14 @@ let {pub} source_row :
       | _ when start = stop -> (0, 0, 0, unnamed_row)
       | _ when keyword data start stop env_name -> (stop, start, start, test_row)
       | _ when keyword data start stop binding  -> (
-        let (from, to, kind) := declaration data stop end public result;
-        match kind with
+        // Imports never own a name. Checking their signatures first
+        // would scan the rest of an import list once per declaration.
+        let (from, to, visible) := binding_name data stop end public;
+        match visible with
           | _ when keyword data from to env_name -> (stop, from, from, unnamed_row)
-          | public_name  -> (stop, from, to,   offered_row)
-          | local_helper -> (stop, from, to,   helper_row)
-          | other_name   -> (stop, from, to,   value_row)
+          | true -> (stop, from, to,   offered_row)
+          | false when is_helper data to end result -> (stop, from, to,   helper_row)
+          | false -> (stop, from, to,   value_row)
       )
       | _                                       -> (stop, start, start, unnamed_row)
   )
@@ -195,17 +197,23 @@ let {pub} declaration :
   ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) ->
     (u32, u32, role) :=
   | data at end public result -> (
+    let (from, to, visible) := binding_name data at end public;
+    match visible with
+      | true  -> (from, to, public_name)
+      | false -> (from, to, local_role data to end result)
+  )
+
+let binding_name : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> (u32, u32, bool) :=
+  | data at end public -> (
     let (mark, name, behind) := token data at end;
     match mark with
       | 123 -> (
         let (_, scope, stop) := token data behind end;
         let (_, _, closed) := token data stop end;
         let (_, from, to) := token data closed end;
-        match spells data scope stop public with
-          | true  -> (from, to, public_name)
-          | false -> (from, to, local_role data to end result)
+        (from, to, spells data scope stop public)
       )
-      | _   -> (name, behind, local_role data behind end result)
+      | _   -> (name, behind, false)
   )
 
 let local_role : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> role :=

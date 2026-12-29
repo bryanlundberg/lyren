@@ -93,3 +93,26 @@ for i in {1..7}; do
   printf 'let foo := | x -> x\nlet bar := | x -> foo x\n\0'
 done | "$lyr" exec .x/lint/order.lyr | cmp - <(dense_answers)
 ```
+
+## Replay a long import list
+
+An import has no local function signature. Searching for an arrow or
+assignment after each import used to scan the rest of the list repeatedly.
+The ordinary and package cases below exhausted the instruction budget
+before reaching the helper. All three must report just the helper on
+line 1,801 and finish the file.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+for scope in '' '{package} ' '{pub} '; do
+  {
+    printf 'lyren/document/imports.lyr\0'
+    printf "let ${scope}env.x%d\n" {1..1800}
+    printf 'let foo := | x -> x\nlet bar := | x -> foo x\n\0'
+  } | "$lyr" exec .x/lint/order.lyr | cmp - <(
+    printf 'L9@1801:1 Function above its first caller\t'
+    printf 'Move it below bar, which calls it first.\n\0'
+  )
+done
+```
