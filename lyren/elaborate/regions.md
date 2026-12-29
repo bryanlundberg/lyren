@@ -54,7 +54,9 @@ that leaves the local arena:
   keeps the dependency of an inner box. Returning just its number is safe.
   A sum notes that arena beside its kind, so a
   [tree](../.x/tests/ownership/allocation/trees.lyr) that a constructor built in
-  the arena leaves it too, alone or as the child of a node in another one.
+  the arena leaves it too, alone or as the child of a node in another one. So does a
+  record that holds a box of the arena, as a field or as a default that the scope
+  fills, see [MEM.ALLOC.799 and 800](../.x/tests/ownership/allocation/records.lyr).
 - The same value in an option, or on one side of a result whose other side keeps
   no storage, as the `ok` of `with attempt oom` does beside `oom`. A result holds one
   side, so it keeps what that side keeps: a box or a tree of the arena leaves in `ok`,
