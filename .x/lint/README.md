@@ -238,6 +238,23 @@ done | "$lyr" exec .x/lint/order.lyr | cmp - <(
 )
 ```
 
+Paths of six bytes or fewer only need the short prefixes. A scan of
+all remaining prefixes stopped after 42,244 empty files named `x.lyr`.
+Check the last decision with a source that must report a finding.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+{
+  printf 'x.lyr\0\0aa.lyr\0\0%.0s' {1..40000}
+  printf 'x.lyr\0let f := | x -> x\nlet m := | x -> f x\n\0'
+} | "$lyr" exec .x/lint/order.lyr | cmp - <(
+  printf '\0%.0s' {1..80000}
+  printf 'L9@1:1 Function above its first caller\t'
+  printf 'Move it below m, which calls it first.\n\0'
+)
+```
+
 ## Replay short paths before a source
 
 The [order rule](order.lyr) must answer every path, including names shorter
