@@ -247,6 +247,7 @@ value ok ((11, 7), 7, "x * x + 3 * x + 1")
 | --- | --- |
 | `still x`, `moving x` | `x` with the slope 0 or 1 |
 | `plus y x`, `less y x`, `times y x`, `over y x` | `x + y`, `x - y`, `x * y` and `x / y` |
+| `wide_times y x`, `wide_over y x` | The same product and quotient with extra precision for the slope |
 | `through v s x` | What a function makes of `x` that has the value `v` and the slope `s` there |
 | `derived f x` | The value and the slope of `f` at `x` |
 
@@ -262,9 +263,20 @@ value ok ((11, 7), 7, "x * x + 3 * x + 1")
   in with `x |> through (angle.sin x.value) (angle.cos x.value)`.
 - A step on terms computes nothing and allocates its parts. `slope` computes the values
   once and then goes from the whole term down to each place of a name.
-- Both round each step as `f64` does. The [text](../../../tests/next/math/grouping.lyr)
+- By default both round each step as `f64` does. The [text](../../../tests/next/math/grouping.lyr)
   preserves the grouping. At `a = 2^54`, `b = -2^54` and `c = 1`, the expression
   `a + (b + c)` gives 0 while `a + b + c` gives 1.
+
+When the products in a slope nearly cancel, use `wide_times` or `wide_over`.
+For finite values `x`, `y` and slopes `u`, `v`, they scale both products by powers
+of two and keep their low parts in `u*y + x*v` or `(u*y - x*v)/(y*y)`. This costs
+more arithmetic. The slope can still round. For a zero divisor or a nonfinite
+input the usual stepwise rule applies.
+
+For [an example](../../../tests/next/math/dual_slopes.lyr), put `h = 2^-52`.
+At `x = 1`, the quotient `(x*(1+h)-h)/(x-h)` rounds to `1+h`. Using this value in
+the slope gives zero. Keeping the numerator of the slope until the division
+recovers the small negative slope `-h²/(1-h)²`.
 
 [formulas.lyr](../../../tests/next/math/formulas.lyr) compares the two on a quotient and
 writes terms that need parentheses.

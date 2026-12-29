@@ -430,8 +430,9 @@ See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/n
 | sync.send | A, mut sender[A] | result unit (A,send_error) / async, state r |
 | simd.load | ref slice[A,N] | lanes[A,N] at [element alignment](35-abi.md#portable-lane-access) |
 | simd.store | lanes[A,N], mut slice[A,N] | unit at [element alignment](35-abi.md#portable-lane-access), beside [others on lanes](35-abi.md#lane-operations) |
-| math.sum | additive identity and operation, iter[A,E] | A / E and operation effects |
+| math.sum | additive identity and operation, iter[A,E] | A / E and operation effects, folding left from the given identity. Reordering needs a checked law and effect independence |
 | [num.interval.over](../../std/next/exact.md#intervals) | ref interval y, ref interval x | result interval cause, the tight bounds of x / y, by_zero for an invalid ratio or zero in y, out_of_range for an unrepresentable bound |
+| [num.dual.wide_times, wide_over](../../std/next/math.md#slopes) | ref dual y, ref dual x | dual with the f64 product or quotient and a slope from scaled products with their low parts |
 | [stats.combine](../../std/next/stats.md#combining-batches) | ref sample, ref sample | option sample, pooling both batches with empty as identity and none on count overflow |
 | proof.decide | decision evidence for P | decision P, one of the two checked alternatives |
 
@@ -443,8 +444,7 @@ unless its chosen provider contract permits growth. No implicit entropy or alloc
 See [text operations](14-data.md#text-operations) for boundary evidence, error priority,
 normalization, comparison and borrowed traversal. A failed send transfers nothing.
 Release needs the original allocation identity, even for providers of the same type. A
-fallible asynchronous close stays in the explicit resource protocol. Math sum folds left
-from the given identity. Reordering needs a checked law and effect independence.
+fallible asynchronous close stays in the explicit resource protocol.
 
 ### URL parts
 

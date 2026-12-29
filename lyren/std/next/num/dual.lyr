@@ -4,7 +4,14 @@
 // A dual is x + y e for an e whose square is zero, so each rule of the derivative is a
 // product or a quotient of such sums. Nothing owns, allocates or fails. A quotient by
 // zero is infinite or a NaN, as with f64.
-let env.core.(mem.(ref), num.(f64))
+let env.core.(
+  arith.(ieee),
+  bool.(bool, true, false),
+  mem.(ref),
+  num.(f64, i32),
+  option.(some),
+)
+let env.std.(num.f64, num.wide)
 
 let {pub} dual := (
   value : f64,
@@ -33,6 +40,116 @@ let {pub} over : ref dual -> ref dual -> dual :=
   | y x -> (
     let q := x.value / y.value;
     dual (value := q, slope := (x.slope - q * y.slope) / y.value)
+  )
+
+// The same value, retaining the low parts of both products in the
+// slope. Keep the short operations above for stepwise f64 rounding.
+let {pub} wide_times : ref dual -> ref dual -> dual :=
+  | y x -> dual (value := x.value * y.value, slope := product_slope x y)
+
+let product_slope : ref dual -> ref dual -> f64 :=
+  | x y when ieee.equal x.slope 1 ∧ ieee.equal y.slope 1 -> x.value + y.value
+  | x y when ieee.equal x.slope 0 ∧ (f64.signed f64.plus y.value < 1e999) ->
+    x.value * y.slope
+  | x y when ieee.equal y.slope 0 ∧ (f64.signed f64.plus x.value < 1e999) ->
+    x.slope * y.value
+  | x y when finite x ∧ finite y -> (
+    let p := product (digits x.slope) (digits y.value);
+    let q := product (digits x.value) (digits y.slope);
+    let (n, a, b) := aligned p q;
+    total n a b
+  )
+  | x y -> x.slope * y.value + x.value * y.slope
+
+let {pub} wide_over : ref dual -> ref dual -> dual :=
+  | y x -> (
+    let q := x.value / y.value;
+    dual (value := q, slope := quotient_slope x y q)
+  )
+
+// Keep the common numerator u*y - x*v until the last division.
+// The rounded value x/y can lose the entire derivative, even when
+// the two input values and both slopes are close to one.
+let quotient_slope : ref dual -> ref dual -> f64 -> f64 :=
+  | x y q when ieee.equal y.value 0 -> (x.slope - q * y.slope) / y.value
+  | x y _ when finite x ∧ finite y  -> (
+    match ieee.equal y.slope 0 with
+      | true  -> x.slope / y.value
+      | false -> (
+        let (d, k) := digits y.value;
+        let p := product (digits x.slope) (d, k);
+        let r := product (digits x.value) (digits (0 - y.slope));
+        let (n, a, b) := aligned p r;
+        match f64.signed f64.plus d with
+          | m when ieee.equal m 1 -> total (n - 2 * k) a b
+          | _ -> restored (n - 2 * k) (divided (joined a b) (wide.product d d))
+      )
+  )
+  | x y q -> (x.slope - q * y.slope) / y.value
+
+let finite : ref dual -> bool :=
+  | x -> (f64.signed f64.plus x.value < 1e999) ∧ (f64.signed f64.plus x.slope < 1e999)
+
+let digits : f64 -> (f64, i32) :=
+  | x -> match f64.split x with
+    | some pair -> pair
+    | _         -> (0, 0)
+
+// Each nonzero product is exact in a pair, before applying its exponent.
+// A zero has no leading bit so let the other product set the scale.
+let product : (f64, i32) -> (f64, i32) -> (i32, (f64, f64)) :=
+  | (x, a) (y, b) -> (a + b, wide.product x y)
+
+let aligned : (i32, (f64, f64)) -> (i32, (f64, f64)) -> (i32, (f64, f64), (f64, f64)) :=
+  | (_, (x, _)) (m, b) when ieee.equal x 0 -> (m, (0, 0), b)
+  | (n, a) (_, (y, _)) when ieee.equal y 0 -> (n, a, (0, 0))
+  | (n, a) (m, b) when m < n               -> (n, a, shifted (m - n) b)
+  | (n, a) (m, b) -> (m, shifted (n - m) a, b)
+
+// A distant term can still break a tie. Retain its sign far below
+// the last bit of a product instead of letting it underflow.
+let shifted : i32 -> (f64, f64) -> (f64, f64) :=
+  | n p when n < -500 -> wide.by 0x1p-500 p
+  | n p               -> wide.by (f64.scale n 1) p
+
+// With no division left, round directly unless the result reaches
+// the subnormal range and needs another spacing.
+let total : i32 -> (f64, f64) -> (f64, f64) -> f64 :=
+  | n a b -> match f64.scale n (wide.near_sum a b) with
+    | h when f64.signed f64.plus h ≤ 0x1p-1022 -> restored n (joined a b)
+    | h -> h
+
+// After addition keep the rounding error of the high parts alongside
+// the low parts for division or a final subnormal rounding.
+let joined : (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | a b -> (
+    let (x, u) := a;
+    let (y, v) := b;
+    let (s, t) := wide.sum x y;
+    wide.sum s (t + (u + v))
+  )
+
+// Correct the quotient using the difference between the numerator
+// and the exact product of the leading denominator and first estimate.
+let divided : (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | a b -> (
+    let (x, u) := a;
+    let (y, v) := b;
+    let q := x / y;
+    let (p, r) := wide.product q y;
+    wide.sum q ((x - p + (u - r - q * v)) / y)
+  )
+
+// Normalize the pair again after cancellation and restore the sign
+// after rounding so a tiny negative result can become negative zero.
+let restored : i32 -> (f64, f64) -> f64 :=
+  | n pair -> (
+    let (x, y) := pair;
+    match f64.split x with
+      | some (h, k) when x < 0 ->
+        f64.signed f64.minus (wide.rounded (n + k) (0 - h, f64.scale (0 - k) (0 - y)))
+      | some (h, k) -> wide.rounded (n + k) (h, f64.scale (0 - k) y)
+      | _           -> x
   )
 
 // What another function makes of x, with its value and its slope at x.value, as in
