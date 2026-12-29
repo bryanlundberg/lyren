@@ -6,7 +6,7 @@ One program of the [syntax tests](README.md) checks the token table of
 ## Cases
 
 [tokens.lyr](tokens.lyr) lists the token table, each kind with its byte
-span, for 155 sources written from the
+span, for 161 sources written from the
 [source profile](../../../lyren/.x/spec/03-syntax.md). Malformed UTF-8
 gives one error token per byte: a lone `ff` between two names, as in
 `syntax_invalid` of [the source profile](README.md#scenarios-of-the-source-profile),
@@ -69,7 +69,10 @@ LF and before CRLF, and the hole stays open at the break in the same way.
 The lexer that failed a hole at its comment ended the literal there.
 Three more read names in holes: `raw` before a quote in a hole makes a
 raw string, whose backslash then escapes nothing and whose `${` is text,
-while `braw "x"` is a name and an ordinary string.
+while `braw "x"` is a name and an ordinary string. Six more check where
+that name ends. In `αraw` and `𪜀９raw` the suffix belongs to the name,
+and in `2raw` to a malformed number. A space or `@` before `raw` lets it
+open a raw string. An open hole leaves the next declaration intact.
 
 ## Characters and names
 
@@ -245,6 +248,6 @@ other byte fails. The runner compares the summary lines of the halves
 with [tokens.out](tokens.out):
 
 ```text
-tokens: 155 cases, 1 edit, 2000 random
+tokens: 161 cases, 1 edit, 2000 random
 tokens: 8000 holes and 15000 lines in one literal, 10000 unclosed
 ```

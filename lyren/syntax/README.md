@@ -180,7 +180,8 @@ in `raw "\d+"`. A raw string has no escapes and no holes, so in
 `raw "a\" x` the second quote ends it. A multiline string can be raw too.
 `raw` before anything else, or before a quote on the next line, stays a
 name, and the layout keeps that quote on a line of its own. Inside a hole
-a name reads whole, so `raw` before a quote makes a raw string there too.
+a name reads whole. A separate `raw` before a quote makes a raw string
+there too, while the quote after `αraw` opens an ordinary string.
 
 A number is decimal digits with an optional fraction after a point, which
 needs a digit so `0..10` keeps its dots, and an optional exponent after
