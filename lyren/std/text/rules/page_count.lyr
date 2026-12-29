@@ -1,0 +1,58 @@
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+)
+
+// The generator reserves 256 bytes after the numbers, one flag
+// per value. Each mixed page counts once. Uniform pages share a page
+// with all others holding that value.
+let {pub} count_pages : mut (slice u8) -> u32 -> option u32 / state :=
+  | numbers stop
+    when (mod stop 256 = 0)
+      ∧ stop ≤ slice.len numbers
+      ∧ 256 ≤ slice.len numbers - stop -> (clear_flags numbers stop 256)
+  | _ _ -> none
+
+let clear_flags : mut (slice u8) -> u32 -> u32 -> option u32 / state :=
+  | numbers stop 0 -> pages_from (div stop 256) numbers stop 0 0
+  | numbers stop left
+    when 0 < left
+      ∧ stop ≤ slice.len numbers
+      ∧ left ≤ slice.len numbers - stop
+      ∧ stop + (left - 1) < slice.len numbers -> (
+        numbers[stop + (left - 1)] := 0;
+        clear_flags numbers stop (left - 1)
+      )
+  | _ _ _ -> none
+
+let pages_from : u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> option u32 / state :=
+  | 0 _ stop at count when at = stop -> some count
+  | left numbers stop at count
+    when 0 < left ∧ at < stop ∧ 256 ≤ stop - at ∧ stop ≤ slice.len numbers -> (
+      let value := u32 numbers[at];
+      let next  := at + 256;
+      let index := stop + value;
+      match uniform numbers value (at + 1) 255 with
+        | false -> pages_from (left - 1) numbers stop next (count + 1)
+        | true when value < slice.len numbers - stop ∧ index < slice.len numbers -> (
+          let before := u32 numbers[index];
+          numbers[index] := 1;
+          pages_from (left - 1) numbers stop next (count + 1 - before)
+        )
+        | _                                                                      -> none
+    )
+  | _ _ _ _ _ -> none
+
+let uniform : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
+  | _ _ _ 0 -> true
+  | numbers value at left when at < slice.len numbers ∧ 0 < left -> (
+    match u32 numbers[at] with
+      | n when n = value -> uniform numbers value (at + 1) (left - 1)
+      | _                -> false
+  )
+  | _ _ _ _ -> false
