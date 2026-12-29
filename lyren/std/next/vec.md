@@ -145,14 +145,20 @@ compared. No sort can always do with less than 19,053 comparisons.
   [An interrupted partition](../../../tests/next/vecs/interrupted.lyr) checks
   the order of comparisons on boxes. With 60 as pivot, 90 trades with 0.
   The next scan passes 120 and fails at 10, so 70 and 10 stay in place.
-- `sort` puts runs of 256 items in order: a search by halves finds the place of each
-  item among those before it, and one turn brings it there. Then it merges the runs in
+- [`sort`](vec/stable.lyr) puts runs of 256 items in order. The search for an
+  insertion point halves the range up to twice per call. It probes the same
+  midpoints as before and goes right on ties. One turn brings the item to
+  its place behind all its equals. Then it merges the runs in
   place, as SymMerge of Kim and Kutzner does, down to two runs of fewer than 80 items
-  together. It knits those from the front: the items of the second run that come before
-  the first of the first one go there in one turn. Both searches borrow the item that
-  stays put until the turn. Only the other index needs a check at each comparison.
+  together. To knit those, it borrows the right front while skipping left
+  items that precede or tie it. Then it borrows the first remaining left item
+  while scanning the right run for items strictly before it. Both loans end
+  before the turn. Each scan checks only the moving index per comparison.
   [Interrupted sorts](../../../tests/next/vecs/interrupted.lyr) show which boxes
   have moved when a comparison fails and how a second sort orders ties.
+  [A run of ties](../../../tests/next/vecs/storage/ties.lyr) stops the
+  left scan on the third tie. The last box stays at 63 after two turns and
+  moves to 10 on retry, behind all ten earlier boxes of its key.
   Sorting in place moves items more often than merging into a second vec would.
   [Speed](../core.md#speed) has the times of both.
 - A loop asks for the length once a round, since each index needs a guard. `search`

@@ -19,7 +19,11 @@ let {pub} env.core.(
 )
 let {pub} env.alloc.vec.(push, reserve)
 let env.std.cmp.(equal, less, ordering)
-let {pub} env.std.(iter.(collect, collect_in), vec.fill.(fill))
+let {pub} env.std.(
+  iter.(collect, collect_in),
+  vec.fill.(fill),
+  vec.stable.(sort),
+)
 
 // A loan of the item behind the first n, or none.
 let {pub} at : u32 -> ref {r} (vec a) -> option (ref {r} a) :=
@@ -527,139 +531,5 @@ let greater_child :
       | false -> left
   )
   | _ _ _ _ left -> left
-
-// The same, and two items that the order finds equal keep their places to one another.
-// Runs of 256 items are sorted, and then two neighbors become one until a single run
-// is left. That takes no storage, so it moves items more often than sort_unstable.
-let {pub} sort :
-  (ref a -> ref a -> ordering / e) -> mut (vec a) -> () / state, diverge, e :=
-  | order xs -> (
-    let size := vec.len xs;
-    runs order xs size 0;
-    joined order xs size 256
-  )
-
-let runs :
-  (ref a -> ref a -> ordering / e) -> mut (vec a) -> u32 -> u32 ->
-    () / state, diverge, e :=
-  | order xs size from when 256 < size - from -> (
-    placed order xs from (from + 256) (from + 1);
-    runs order xs size (from + 256)
-  )
-  | order xs size from -> placed order xs from size (from + 1)
-
-let joined :
-  (ref a -> ref a -> ordering / e) -> mut (vec a) -> u32 -> u32 ->
-    () / state, diverge, e :=
-  | order xs size run when run < size -> (
-    pairs_joined order xs size run 0;
-    match run < size - run with
-      | true  -> joined order xs size (2 * run)
-      | false -> ()
-  )
-  | _ _ _ _ -> ()
-
-let pairs_joined :
-  (ref a -> ref a -> ordering / e) -> mut (vec a) -> u32 -> u32 -> u32 ->
-    () / state, diverge, e :=
-  | order xs size run from when run < size - from -> (
-    let middle := from + run;
-    match run < size - middle with
-      | true  -> (
-        merged order xs from middle (middle + run);
-        pairs_joined order xs size run (middle + run)
-      )
-      | false -> merged order xs from middle size
-  )
-  | _ _ _ _ _ -> ()
-
-// Two sorted runs, from a up to m and from there up to b, become one. The items around
-// the middle that stand on the wrong side trade places, which leaves two smaller pairs
-// of runs. This is SymMerge of Kim and Kutzner, 2004. Short runs are knit.
-let merged :
-  (ref a -> ref a -> ordering / e) -> mut (vec a) -> u32 -> u32 -> u32 ->
-    () / state, diverge, e :=
-  | order xs a m b when b - a < 80 -> knit order xs a m b
-  | order xs a m b -> (
-    let middle := a + (b - a >> 1);
-    let both   := middle + m;
-    let start  := match middle < m with
-      | true  -> mirror_of order xs (both - 1) (both - b) middle
-      | false -> mirror_of order xs (both - 1) a m;
-    let end := both - start;
-    vec.turn start m end xs;
-    match a < start ∧ start < middle with
-      | true  -> merged order xs a start middle
-      | false -> ();
-    match middle < end ∧ end < b with
-      | true  -> merged order xs middle end b
-      | false -> ()
-  )
-
-// The same from the front: the items of the second run that come before the first of
-// the first one go there in one turn, and that one is in its place then.
-let knit :
-  (ref a -> ref a -> ordering / e) -> mut (vec a) -> u32 -> u32 -> u32 ->
-    () / state, diverge, e :=
-  | order xs a m b when a < m ∧ m < b ∧ b ≤ vec.len xs -> (
-    match order xs[m] xs[a] with
-      | less -> (
-        let end := forward order xs[a] xs (m + 1) b;
-        vec.turn a m end xs;
-        knit order xs (a + end - m + 1) end b
-      )
-      | _    -> knit order xs (a + 1) m b
-  )
-  | _ _ _ _ _ -> ()
-
-// In [i, j) find the first item that does not come before front, or return j.
-// The loan of front ends before knit turns the two parts.
-let forward :
-  (ref a -> ref a -> ordering / e) -> ref a -> ref (vec a) -> u32 -> u32 ->
-    u32 / diverge, e :=
-  | order front xs i j when i < j ∧ j ≤ vec.len xs -> (
-    match order xs[i] front with
-      | less -> forward order front xs (i + 1) j
-      | _    -> i
-  )
-  | _ _ _ i _ -> i
-
-// The same as inserted for a long run: an item that comes before its neighbor goes
-// behind the last one that does not come after it in one turn.
-let placed :
-  (ref a -> ref a -> ordering / e) -> mut (vec a) -> u32 -> u32 -> u32 ->
-    () / state, diverge, e :=
-  | order xs from to i when 0 < i ∧ i < to ∧ to ≤ vec.len xs -> (
-    match order xs[i] xs[i - 1] with
-      | less -> vec.turn (before_run order xs[i] xs from (i - 1)) i (i + 1) xs
-      | _    -> ();
-    placed order xs from to (i + 1)
-  )
-  | _ _ _ _ _ -> ()
-
-// In [i, j) find the first item that comes after x, or return j.
-let before_run :
-  (ref a -> ref a -> ordering / e) -> ref a -> ref (vec a) -> u32 -> u32 ->
-    u32 / diverge, e :=
-  | order x xs i j when i < j ∧ j ≤ vec.len xs -> (
-    let half := i + (j - i >> 1);
-    match order x xs[half] with
-      | less -> before_run order x xs i half
-      | _    -> before_run order x xs (half + 1) j
-  )
-  | _ _ _ i _ -> i
-
-// The first place from i up to j whose item comes after the one that stands as far
-// before the end of both runs.
-let mirror_of :
-  (ref a -> ref a -> ordering / e) -> ref (vec a) -> u32 -> u32 -> u32 ->
-    u32 / diverge, e :=
-  | order xs last i j when i < j -> (
-    let half := i + (j - i >> 1);
-    match before order xs (last - half) half with
-      | true  -> mirror_of order xs last i half
-      | false -> mirror_of order xs last (half + 1) j
-  )
-  | _ _ _ i _ -> i
 
 let env.module := env.std.vec
