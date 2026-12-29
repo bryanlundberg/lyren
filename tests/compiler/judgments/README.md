@@ -139,7 +139,10 @@ numbers [come round](../../../lyren/elaborate/kinds.lyr). No unit of the suites 
 walks enough to show a mark that stayed. So
 [numbered.lyr](numbered.lyr) builds the checker with the entry of
 [walked.lyr](walked.lyr), which counts 1,200 walks that come to each type with the number
-of the last one there, while others are made and given back.
+of the last one there, while others are made and given back. Before allocating the
+arena, the same program checks the equations for its offsets and sizes. Keep those
+values literal in the checker. C0 emits one function per computed value and the
+unoptimized checker has to fit the function table of the Coda lifter.
 
 ## Numeral matrix
 
