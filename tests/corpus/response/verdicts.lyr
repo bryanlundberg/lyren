@@ -21,6 +21,7 @@ let {pub} dependent_reply : bytes -> u32 -> compiler_reply / diverge :=
   | _ _ -> no_verdict
 
 let diagnostic_at : bytes -> u32 -> u32 -> compiler_reply / diverge :=
+  | b n i when i < n ∧ i < slice.len b ∧ (b[i] = 10) -> no_verdict
   | b n i when i < n ∧ 8 ≤ n - i -> (
     match has_word b i (str.bytes "\"code\":\"") 0 with
       | true  -> diagnostic_code b n (i + 8)
@@ -51,6 +52,7 @@ let diagnostic_code : bytes -> u32 -> u32 -> compiler_reply :=
               | 30 -> no_verdict
               | 31 -> no_verdict
               | 32 -> no_verdict
+              | 39 -> no_verdict
               | 67 -> accepted_source
               | _  -> rejected_source
           )
@@ -60,13 +62,13 @@ let diagnostic_code : bytes -> u32 -> u32 -> compiler_reply :=
 
 // G may append the groups of a module. C emits just the verdict.
 // Both end their single line with LF. Rejections give rule@offset.
-let {pub} filter_reply : bytes -> bool -> compiler_reply / diverge :=
-  | b groups -> (
+let {pub} filter_reply : bytes -> bool -> u32 -> compiler_reply / diverge :=
+  | b groups limit -> (
     let n := slice.len b;
     match has_word b 0 (str.bytes "accepted") 0 with
       | true  -> accepted_tail b groups
       | false -> match has_word b 0 (str.bytes "rejected ") 0 with
-        | true when 12 < n -> rule_at b 9
+        | true when 12 < n -> rule_at b 9 limit
         | _                -> no_verdict
   )
 
@@ -84,20 +86,25 @@ let group_tail : bytes -> u32 -> compiler_reply / diverge :=
   )
   | _ _ -> no_verdict
 
-let rule_at : bytes -> u32 -> compiler_reply / diverge :=
-  | b i when i < slice.len b -> (
+let rule_at : bytes -> u32 -> u32 -> compiler_reply / diverge :=
+  | b i limit when i < slice.len b -> (
     match b[i] with
-      | 64 when 9 < i          -> offset_at b (i + 1) false
-      | c when u32 c - 97 < 26 -> rule_at b (i + 1)
-      | _                      -> no_verdict
-  )
-  | _ _ -> no_verdict
-
-let offset_at : bytes -> u32 -> bool -> compiler_reply / diverge :=
-  | b i seen when i < slice.len b -> (
-    match b[i] with
-      | 10 when seen ∧ decide_bool (i + 1 = slice.len b) -> rejected_source
-      | c when u32 c - 48 < 10 -> offset_at b (i + 1) true
+      | 64 when 9 < i          -> offset_at b (i + 1) limit 0 false
+      | c when u32 c - 97 < 26 -> rule_at b (i + 1) limit
       | _                      -> no_verdict
   )
   | _ _ _ -> no_verdict
+
+// A filter reports a byte position in this source, including EOF.
+// One zero is a complete position. Never wrap a longer field into range.
+let offset_at : bytes -> u32 -> u32 -> u32 -> bool -> compiler_reply / diverge :=
+  | b i limit n seen when i < slice.len b ∧ n ≤ limit -> (
+    match u32 b[i] with
+      | 10 when seen ∧ decide_bool (i + 1 = slice.len b) -> rejected_source
+      | c when c < 48 ∨ 57 < c            -> no_verdict
+      | _ when seen ∧ decide_bool (n = 0) -> no_verdict
+      | c when n < 429496729 ∨ ((n = 429496729) ∧ c ≤ 53) ->
+        offset_at b (i + 1) limit (n * 10 + (c - 48)) true
+      | _                                                 -> no_verdict
+  )
+  | _ _ _ _ _ -> no_verdict
