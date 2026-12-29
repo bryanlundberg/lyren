@@ -50,21 +50,21 @@ let part_failure : native_part -> bytes :=
 
 let specialization_scale : u32 -> u32 -> u32 :=
   | lyr tmp -> (
-    let dir    := join tmp (literal "specialization");
-    let _      := run (append (literal "mkdir\t") dir) 0;
-    let setup  := literal "case,wall_us,peak_kib,bytes,disk_kib\n";
-    let _      := record ("specialization-setup.csv", setup);
-    let counts := literal "case,n,roots,steps,joins,locals,";
-    let sizes  := literal "s0_bytes,elf_bytes,elf_disk_kib,s0_disk_kib,";
-    let times  := literal "median_ns,min_ns,max_ns,peak_kib\n";
-    let _      := record ("specialization.csv", cat counts sizes times);
-    let build  := append lyr (literal "\tbuild\t");
-    let gen    := scale_generator dir (join tmp (literal "lyr"));
-    let unit   := specializer_unit "tests/function_entry.lyr";
-    let pass   := scale_tool dir build "scale-pass" unit;
-    let _      := prepare_verifier dir;
-    let _      := scale_failures dir build gen pass;
-    let _      := scale_depths (dir, build, gen, pass) 0;
+    let dir     := join tmp (literal "specialization");
+    let _       := run (append (literal "mkdir\t") dir) 0;
+    let setup   := literal "case,wall_us,peak_kib,bytes,disk_kib\n";
+    let _       := record ("specialization-setup.csv", setup);
+    let counts  := literal "case,n,roots,steps,joins,locals,";
+    let sizes   := literal "s0_bytes,elf_bytes,elf_disk_kib,s0_disk_kib,";
+    let times   := literal "median_ns,min_ns,max_ns,peak_kib\n";
+    let _       := record ("specialization.csv", cat counts sizes times);
+    let build   := append lyr (literal "\tbuild\t");
+    let gen     := scale_generator dir (join tmp (literal "lyr"));
+    let unit    := specializer_unit "tests/function_entry.lyr";
+    let pass    := scale_tool dir build "scale-pass" unit;
+    let sources := prepare_sources dir;
+    let _       := scale_failures dir build gen pass sources;
+    let _       := scale_depths (dir, build, gen, pass, sources) 0;
     out (file (probe_path "specialization.csv"))
   )
 
@@ -124,15 +124,23 @@ let scale_disk : u32 -> u32 :=
 
 // Lower the full verifier contract once for all bodies, including the
 // deliberately wrong one. Keep this outside every measured command.
-let prepare_verifier : u32 -> u32 :=
+let prepare_sources : u32 -> scale_sources :=
   | dir -> (
-    let head := literal "--\t.x/bench/specialization/case.lyr\t";
-    let ops  := literal ".x/bench/specialization/operations.lyr";
-    stage_file dir "verifier-head.lyr" (joined_in 0 (append head ops))
+    let head       := literal "--\t.x/bench/specialization/case.lyr\t";
+    let ops        := literal ".x/bench/specialization/operations.lyr";
+    let joined     := joined_in 0 (append head ops);
+    let _          := stage_file dir "verifier-head.lyr" joined;
+    let operations := scale_source "operations.lyr";
+    let entry      := scale_source "entry.lyr";
+    let verify     := scale_source "verify.lyr";
+    source_files (operations, entry, joined, verify)
   )
 
-let scale_failures : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | dir build gen pass -> (
+let scale_source : bytes -> u32 :=
+  | name -> file (join (literal ".x/bench/specialization") (literal name))
+
+let scale_failures : u32 -> u32 -> u32 -> u32 -> scale_sources -> u32 :=
+  | dir build gen pass sources -> (
     let _        := scale_reject dir gen (literal "R9\n")  silent_rejection;
     let _        := scale_reject dir gen (literal "R3\nx") silent_rejection;
     let request  := literal "U8\n";
@@ -144,7 +152,7 @@ let scale_failures : u32 -> u32 -> u32 -> u32 -> u32 :=
     let _       := scale_reject dir pass invalid (unused_error (length prefix));
     // The right counts and size do not excuse a different leaf key.
     let wrong := literal "let specialized :=\n  | (x2 : u32) : u32 -> op0 x2 2\n";
-    let exe   := scale_verifier dir build wrong;
+    let exe   := scale_verifier dir build sources wrong;
     let data  := scale_payload request (literal "\x01") source wrong;
     scale_reject dir exe data silent_rejection
   )
@@ -167,15 +175,11 @@ let scale_reject : u32 -> u32 -> u32 -> rejection -> u32 :=
     ensure (length (stream 2) = 0) "Unexpected rejection diagnostic.\n"
   )
 
-let scale_verifier : u32 -> u32 -> u32 -> u32 :=
-  | dir build body -> (
-    let head := file (join dir (literal "verifier-head.lyr"));
-    let unit := cat head body (scale_source "verify.lyr");
-    build_from build dir "checked" unit
+let scale_verifier : u32 -> u32 -> scale_sources -> u32 -> u32 :=
+  | dir build sources body -> (
+    let (head, code, verify) := unit_parts checked_program sources body;
+    build_from build dir "checked" (cat head code verify)
   )
-
-let scale_source : bytes -> u32 :=
-  | name -> file (join (literal ".x/bench/specialization") (literal name))
 
 let scale_payload : u32 -> u32 -> u32 -> u32 -> u32 :=
   | request sample source body -> (
@@ -183,7 +187,8 @@ let scale_payload : u32 -> u32 -> u32 -> u32 -> u32 :=
     cat prefix (literal "\x00") body
   )
 
-let scale_depths : (u32, u32, u32, u32) -> u32 -> u32 :=
+let scale_depths :
+  (u32, u32, u32, u32, scale_sources) -> u32 -> u32 :=
   | tools i -> match next_depth i with
     | schedule_end     -> 0
     | invalid_position -> fail "Incomplete specialization schedule.\n"
@@ -203,7 +208,8 @@ let scale_depths : (u32, u32, u32, u32) -> u32 -> u32 :=
     )
 
 // Each case copies its label into a record before the next column reuses it.
-let scale_modes : (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> bytes -> u32 :=
+let scale_modes :
+  (u32, u32, u32, u32, scale_sources) -> u32 -> u32 -> u32 -> bytes -> u32 :=
   | tools depth column twin label -> match next_case column depth twin label with
     | depth_complete -> 0
     | invalid_case   -> fail "Invalid specialization case.\n"
@@ -216,8 +222,9 @@ let scale_modes : (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> bytes -> u32 :=
 
 // Keep the two-byte label for the export index. A copy through buffer
 // would include the host's trailing NUL.
-let scale_case : (u32, u32, u32, u32) -> bytes -> u32 -> u32 :=
-  | (dir, build, gen, pass) bytes_id twin -> (
+let scale_case :
+  (u32, u32, u32, u32, scale_sources) -> bytes -> u32 -> u32 :=
+  | (dir, build, gen, pass, sources) bytes_id twin -> (
     let id       := record_bytes bytes_id 0 2;
     let request  := append id (lf 0);
     let _        := out request;
@@ -229,7 +236,8 @@ let scale_case : (u32, u32, u32, u32) -> bytes -> u32 -> u32 :=
       | 0 -> 0
       | _ -> ensure (same body twin) "Specialization differs from twin.\n";
     let output := stage_file dir "body.lyr" body;
-    let (stats, size, blocks) := scale_check dir build request (file input) body;
+    let units  := (dir, build, sources);
+    let (stats, size, blocks) := scale_check units request (file input) body;
     let disk    := scale_disk output;
     let _       := ensure (fits_body_disk disk) "Emitted S0 exceeded 64 KiB on disk.\n";
     let samples := scale_measure pass input body bytes_id;
@@ -241,11 +249,12 @@ let scale_case : (u32, u32, u32, u32) -> bytes -> u32 -> u32 :=
     body
   )
 
-let scale_check : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | dir build request source body -> (
-    let (sample, bytes_used, disk) := scale_program dir build body;
-    let exe    := scale_verifier dir build body;
-    let data   := scale_payload request sample source body;
+let scale_check :
+  (u32, u32, scale_sources) -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | (dir, build, sources) request source body -> (
+    let (sample, bytes_used, disk) := scale_program dir build sources body;
+    let exe    := scale_verifier dir     build  sources body;
+    let data   := scale_payload  request sample source  body;
     let input  := stage_file dir "check.in" data;
     let result := run exe input;
     let (valid, end) := verifier_end (buffer result) (length result);
@@ -255,11 +264,10 @@ let scale_check : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
 
 // Measure the executable with only a byte adapter. Compile the full
 // verifier separately so its source checks never count against code size.
-let scale_program : u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | dir build body -> (
-    let ops        := scale_source "operations.lyr";
-    let unit       := cat ops body (scale_source "entry.lyr");
-    let exe        := build_from build dir "program" unit;
+let scale_program : u32 -> u32 -> scale_sources -> u32 -> (u32, u32, u32) :=
+  | dir build sources body -> (
+    let (ops, code, entry) := unit_parts measured_program sources body;
+    let exe        := build_from build dir "program" (cat ops code entry);
     let bytes_used := bytes_at exe;
     let _ := ensure (fits_program (length body) bytes_used) "Native size regression.\n";
     let input  := stage_file dir "zero" (literal "\x00");

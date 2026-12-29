@@ -93,6 +93,11 @@ of benchmark sources except for the pass, which uses repository paths.
 | program | `operations.lyr`, `body.lyr`, `entry.lyr` |
 | checked | Joined `case.lyr` and `operations.lyr`, then `body.lyr`, `verify.lyr` |
 
+The [report](report.lyr) reads the fixed sources once before forking
+the depth workers. The [unit plans](core/budget.lyr) put each emitted body
+between the two records for its executable. Only the measured program
+counts toward the native byte limit.
+
 On Darwin arm64 run `./x boot` once, then these commands from the repository
 root. The checker needs the
 [wide C0](../../../lyren/bootstrap/c0/core/README.md#units-with-more-tokens),
