@@ -38,7 +38,7 @@ that leave the loop and in [assured.lyr](../graph/assured.md) for checks of addr
 | V6 | **Matrix operations**<br>blocks of vector code | [LLVM lower-matrix-intrinsics], [MLIR linalg-block-pack-matmul] | loops, state, arrays, target | None for the layout. A float sum keeps its order. | Missing | L |
 | V7 | **Parallel loops**<br>found by the compiler | [MLIR affine-parallelize], [MLIR async-parallel-for], [LLVM openmp-opt] | loops, state, arrays, summary | OpenMP takes independence from the programmer. Rows and loans prove it ([F7](facts.md#f7-parallel-and-memoized-calls)), but the specification wants explicit tasks, see [Q1](order.md#questions). | Missing | L |
 | V8 | **Loops over sparse data**<br>only stored elements | [MLIR sparsification-and-bufferization] | – | None. | No subject: Lyren has no sparse type | – |
-| V9 | **Kernels for a device**<br>split, fuse, fewer barriers | [MLIR gpu-kernel-outlining], [MLIR gpu-eliminate-barriers] | – | None. | No subject: there is no GPU target | – |
+| V9 | **Kernels for a device**<br>split, fuse, fewer barriers | [MLIR gpu-kernel-outlining], [MLIR gpu-eliminate-barriers] | loops, state, target | Keep the order of dependent accesses. | [Explicit maps](../spirv/README.md) only. No extraction or fusion yet. | – |
 | V10 | **Loop hardware**<br>counted branch instructions | [LLVM hardware-loops] | – | None. | No subject: LLVM asks for it on Arm and PowerPC, not on x86-64, AArch64 or Wasm | – |
 
 [Cranelift elaborate.rs]: https://github.com/bytecodealliance/wasmtime/blob/2984ebe33cde25d67ea118063785fd101690c13b/cranelift/codegen/src/egraph/elaborate.rs

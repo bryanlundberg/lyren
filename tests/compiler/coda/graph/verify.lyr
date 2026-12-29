@@ -2,8 +2,8 @@
 // answer. A line has the parts `NAME | MODULE | EDIT | ANSWER`. EDIT is `-` or a change of
 // the module, see with_edit in edited.lyr. For the module `limit`, it is a request to
 // limits.lyr. Those of atomic_cases.txt are about atomic forms. The
-// lines of compile.txt have the same
-// parts for the compiler.
+// lines of compile.txt and spirv.txt have the same parts for the two
+// compilers. The positive shader cases give the same map of words.
 //
 // It also holds the dominators of random graphs to their definition, and
 // the operations to a table of results.
@@ -27,7 +27,9 @@ let main : u32 -> u32 :=
     let atoms := every_line dir (graph_file "atomic_cases.txt") verified;
     let _     := report atoms " modules with atomic forms got their answers\n";
     let wasm  := every_line dir (graph_file "compile.txt") emitted;
-    report wasm " modules got their answers from the compiler\n"
+    let _     := report wasm " modules got their answers from the compiler\n";
+    let maps  := every_line dir (graph_file "spirv.txt") shader;
+    report maps " modules got their answers from the SPIR-V compiler\n"
   )
 
 let task := (
@@ -38,6 +40,7 @@ let task := (
   | searched
   | verified
   | emitted
+  | shader
 )
 
 let answer_line : bytes -> bytes -> task -> u32 :=
@@ -49,12 +52,14 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | searched -> observe dir (append_bytes dir "paths") (alloc 0) 0 (alloc 0)
     | verified -> verify_line dir line
     | emitted  -> compile_line dir line
+    | shader   -> shader_line dir line
 
 let build_tools : bytes -> u32 :=
   | dir -> (
     let _ := build_texts dir;
     let _ := build_graph dir "check";
     let _ := build_graph dir "compile";
+    let _ := build_wide dir "coda/spirv/compile_main.lyr" "spirv";
     let _ := build_tool dir (graph_file "operand_places.lyr") "operand_places";
     let _ := build_tool dir (graph_file "numbers.lyr")        "numbers";
     let _ := build_tool dir (graph_file "floats.lyr")         "floats";
@@ -178,4 +183,18 @@ let compile_line : bytes -> bytes -> u32 :=
     match verdict_of (part line 3) with
       | valid       -> compiled dir input
       | fault words -> not_compiled dir input words
+  )
+
+// The reference includes the descriptor layout, bounds guard, operand
+// IDs and the header's ID bound. No Vulkan driver is needed here.
+let shader_line : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let input := changed_module dir (part line 1) (part line 2);
+    let tool  := append_bytes dir "spirv";
+    match verdict_of (part line 3) with
+      | valid -> (
+        let expected := graph_file "spirv.hex" |> load |> octets;
+        observe_file dir tool input 0 expected
+      )
+      | fault words -> observe_file dir tool input 1 (append_bytes words "\n")
   )

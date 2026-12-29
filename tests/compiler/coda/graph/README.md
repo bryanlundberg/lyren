@@ -249,9 +249,9 @@ one. The walk sees this edge last. Repeated edges contribute the same predecesso
 verifier still checks each argument. In [same_target_unseen](cases.txt) the second case
 supplies a value from a sibling block and must give G1.
 
-[compile.txt](compile.txt) has the same form for the
-[compiler](../../../../coda/graph/README.md#compile-a-module). It also refuses what the
-verifier refuses, and says so before it says that a module is unsupported.
+[compile.txt](compile.txt) and [spirv.txt](spirv.txt) do the same for
+[WebAssembly](../../../../coda/graph/README.md#compile-a-module) and
+[SPIR-V](../../../../coda/spirv/README.md#tests). Both check the graph first.
 The 4,096 functions of `functions_most` fill every row used first for a
 function address and then for a body size. The next name exceeds the limit.
 In [wasi_late_ref](wasi.txt), only the last function takes a reference to

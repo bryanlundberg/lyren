@@ -1,0 +1,157 @@
+// Lower a single straight-line i32 expression. The graph reader introduces
+// values for literal operands. SPIR-V wants all such constants at module
+// scope, so assign IDs first, then emit constants, then instructions.
+let env.core.bool.(true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.text
+
+let env.package.graph.words
+
+let env.package.spirv.emit
+
+let env.package.spirv.kernel
+
+// At most 16,384 values take 128 KiB of the tool's scratch space after
+// verification. Each row holds an ID and the bits of a literal, or zero
+// for any other expression. A nonzero second word proves a safe divisor.
+let row : u32 -> u32 :=
+  | v -> places.own + 8 * v
+
+let id : bytes -> u32 -> u32 :=
+  | b v -> cells.load4 b (row v)
+
+let literal : bytes -> u32 -> u32 :=
+  | b v -> cells.load4 b (row v + 4)
+
+let assign : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v result bits -> (
+    let _ := cells.store4 b (row v) result;
+    cells.store4 b (row v + 4) bits
+  )
+
+let one_word : bytes -> u32 -> u32 :=
+  | b list -> match cells.load b list with
+    | 1 when cells.load b (list + 2) = 0 -> 0
+    | _                                  -> text.stop "unsupported signature"
+
+let {pub} compile : bytes -> u32 -> u32 :=
+  | b f -> (
+    let _ := one_word b (code.inputs  b f);
+    let _ := one_word b (code.results b f);
+    let _ := match code.blocks b f |> cells.load b with
+      | 1 -> 0
+      | _ -> text.stop "unsupported control flow";
+    let first := code.inputs b f |> code.after_list b;
+    let _     := assign b 0 kernel.input 0;
+    let bound := plan b first 1 (kernel.input + 1);
+    let _     := kernel.declare bound;
+    let _     := constants b first 1;
+    let _     := kernel.begin 0;
+    body b first 1
+  )
+
+// Only literals and binary word operations reach the writer. Each has
+// three cells and defines one value. Reserve any temporary IDs immediately
+// before its result. A refusal must precede even the magic number.
+let plan : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v next -> match code.operation b at with
+    | 22 -> next
+    | op when op < 18 -> (
+      let _ := match code.type b at with
+        | 0 -> 0
+        | _ -> text.stop "unsupported type";
+      let bits := match op with
+        | 0 -> cells.load4 b (at + 2)
+        | _ -> 0;
+      let result := next + extra b at op;
+      let _      := assign b v result bits;
+      plan b (at + 6) (v + 1) (result + 1)
+    )
+    | _               -> text.stop "unsupported instruction"
+
+// Division and remainder take codes 4 through 7. Signed remainder needs
+// both a quotient and a product. Each shift and comparison (11 through 17)
+// needs one temporary for its distance or truth value.
+let extra : bytes -> u32 -> u32 -> u32 :=
+  | b at op -> match true with
+    | _ when op - 4 < 4 -> match literal b (cells.load b (at + 4)) with
+      | 0             -> text.stop "unsupported divisor"
+      | _ when op = 7 -> 2
+      | _             -> 0
+    | _ when 10 < op    -> 1
+    | _                 -> 0
+
+let constants : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match code.operation b at with
+    | 22 -> 0
+    | op -> (
+      let _ := match op with
+        | 0 -> emit.three 43 kernel.uint (id b v) (literal b v)
+        | _ -> 0;
+      constants b (at + 6) (v + 1)
+    )
+
+let body : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match code.operation b at with
+    | 22 -> cells.load b (at + 4) |> id b |> kernel.finish
+    | 0  -> body b (at + 6) (v + 1)
+    | op -> (
+      let x := cells.load b (at + 2) |> id b;
+      let y := cells.load b (at + 4);
+      let _ := pair (words.arithmetic_of op) (id b v) x (id b y) (literal b y);
+      body b (at + 6) (v + 1)
+    )
+
+let pair : words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | op result x y divisor -> match op with
+    | words.add   -> emit.four 128 kernel.uint result x y
+    | words.sub   -> emit.four 130 kernel.uint result x y
+    | words.mul   -> emit.four 132 kernel.uint result x y
+    | words.div_u -> emit.four 134 kernel.uint result x y
+    | words.rem_u -> emit.four 137 kernel.uint result x y
+    | words.div_s -> quotient result x y divisor
+    | words.rem_s -> (
+      let _ := quotient (result - 2) x y divisor;
+      let _ := emit.four 132 kernel.uint (result - 1) (result - 2) y;
+      emit.four 130 kernel.uint result x (result - 1)
+    )
+    | words.and   -> emit.four 199 kernel.uint result x y
+    | words.or    -> emit.four 197 kernel.uint result x y
+    | words.xor   -> emit.four 198 kernel.uint result x y
+    | words.shl   -> shift 196 result x y
+    | words.shr_u -> shift 194 result x y
+    | words.shr_s -> shift 195 result x y
+    | words.eq    -> comparison 170 result x y
+    | words.ne    -> comparison 171 result x y
+    | words.lt_u  -> comparison 176 result x y
+    | words.lt_s  -> comparison 177 result x y
+    | words.upper -> 0 // Only for i64. Code 191 cannot pass plan.
+
+// Coda wraps INT_MIN / -1. Subtraction has the required low bits for
+// every numerator. Compute signed remainder as x - (x / y) * y so even
+// negative operands need no assumptions about the sign of a modulus.
+let quotient : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | result x y divisor -> match divisor with
+    | 4294967295 -> emit.four 130 kernel.uint result kernel.zero x
+    | _          -> emit.four 135 kernel.uint result x y
+
+// In Coda the distance is modulo 32. SPIR-V needs it below the width.
+let shift : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | op result x y -> (
+    let _ := emit.four 199 kernel.uint (result - 1) y kernel.mask;
+    emit.four op kernel.uint result x (result - 1)
+  )
+
+// Coda can use the comparison as any other word.
+let comparison : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | op result x y -> (
+    let _ := emit.four op kernel.boolean (result - 1) x y;
+    emit.five 169 kernel.uint result (result - 1) kernel.unit kernel.zero
+  )
