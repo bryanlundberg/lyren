@@ -128,6 +128,14 @@ marks a call, completed binding or return. With the final field supplied,
 the callee logs once and returns the whole packet. Its fields then drop
 in reverse declaration order.
 
+The `reach` pins change the [visibility](../../../lyren/.x/spec/18-interfaces.md#binding-visibility)
+of a constructor type in `kit.data.counters`. A sibling under `kit.data`
+can use a `{super}` binding, while `kit.run` needs `{package}` to reach
+it. The external `app.run` client needs `{pub}`. Every successful
+import calls the same unit entry once and returns a `count`. Each
+rejection points at `count` in the import. This checks access to the
+type itself and leaves the private dictionary case pending.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -224,3 +232,8 @@ in reverse declaration order.
 | [target_bound](pins/target_bound.lyr) | failure | Fail before the binding completes. |
 | [target_result](pins/target_result.lyr) | failure | Fail before returning. |
 | [target_complete](pins/target_complete.lyr) | override | Drop a complete packet. |
+| [reach_sibling](pins/reach_sibling.lyr) | alias | A sibling can call the alias. |
+| [reach_parent](pins/reach_parent.lyr) | private | The parent scope ends at data. |
+| [reach_package](pins/reach_package.lyr) | alias | The package includes kit.run. |
+| [reach_foreign](pins/reach_foreign.lyr) | private | The app cannot import count. |
+| [reach_public](pins/reach_public.lyr) | alias | The public type reaches the app. |
