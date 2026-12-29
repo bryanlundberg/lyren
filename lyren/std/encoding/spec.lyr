@@ -9,7 +9,7 @@ let env.package.encoding.big
 
 let env.package.encoding.hex
 
-let env.package.encoding.leb.(same_loaded)
+let env.package.encoding.leb.(incomplete, is_number, too_big)
 
 let env.package.encoding.leb.guards
 
@@ -128,19 +128,8 @@ let short_write : u32 -> bool -> u32 -> u32 -> u32 :=
     guards.refused region result
   )
 
-let is_number : u32 -> u32 -> leb128.loaded -> u32 :=
-  | word stop got -> is_result (leb128.number (word := word, stop := stop)) got
-
-let incomplete : leb128.loaded -> u32 :=
-  | got -> is_result leb128.cut got
-
-let too_big : leb128.loaded -> u32 :=
-  | got -> is_result leb128.too_large got
-
-let is_result : leb128.loaded -> leb128.loaded -> u32 :=
-  | expected got -> match same_loaded expected got with
-    | true  -> 1
-    | false -> 0
+// Three signed numbers in sequence: 1, -65 and 2.
+let signed_stream  := "\x01\xbf\x7f\x02"
 
 let min_signed     := "\x80\x80\x80\x80\x78"
 
@@ -278,9 +267,17 @@ env.test (
     | expect (leb128.load_signed "\xc0\xbb\x78" 0 |> is_number 4294843840 3) to_be 1
     | expect (leb128.load_signed min_signed     0 |> is_number 2147483648 5) to_be 1
 
+  | it "starts at the requested byte and stops before the next signed word"
+    | expect (leb128.load_signed signed_stream 1 |> is_number 4294967231 3) to_be 1
+    | expect (leb128.load_signed signed_stream 3 |> is_number 2 4) to_be 1
+    | expect (leb128.load_signed signed_stream 1 |> is_number 4294967231 4) to_be 0
+    | expect (leb128.load_signed signed_stream 1 |> is_number 63 3) to_be 0
+
   | it "distinguishes failures from valid offsets"
     | expect (leb128.number (word := 7, stop := 90) |> incomplete) to_be 0
     | expect (leb128.number (word := 7, stop := 91) |> too_big)    to_be 0
+    | expect (leb128.cut |> too_big) to_be 0
+    | expect (leb128.too_large |> incomplete) to_be 0
     | expect (leb128.cut |> is_number 90 1) to_be 0
     | expect (leb128.too_large |> is_number 91 1) to_be 0
 

@@ -38,9 +38,10 @@ functions `store` and `store_signed` still trap if the number does not fit.
 Run `lyr test //std/encoding:spec --jobs 1` for adjacent writes at an offset,
 short slices and the high bits of the fifth byte. The [guarded buffers](leb/guards.lyr)
 check that neither writer changes a byte at any cut of a five-byte word.
-The suite passes the result of each S0 reader to the package function
-[`same_loaded`](leb/leb.lyr), which checks both the word and the next offset.
-No word or offset stands for a failure.
+The [full module](leb/leb.lyr) compares the S0 readers’ results with
+`same_loaded`. In the signed stream `01 bf 7f 02`, starting at byte 1 gives
+−65 and stops at byte 3, where the next number is 2. No word or offset
+stands for a failure.
 
 ## Texts
 
