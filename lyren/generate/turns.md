@@ -13,9 +13,9 @@ holding its bound variables, its child's frame and the number of the point.
 For a [unit call](values.lyr) outside a scope, the status and child stay in
 the check. [Later frames](../../.x/bench/retries.md#pauses) need neither.
 
-For each point the generator lowers the function once more and keeps what follows the
-point. That gives another S0 function, which loads the variables and goes on. The head
-of [pauses.lyr](pauses.lyr) shows one, and [resumes.lyr](resumes.lyr) writes them.
+[resumes.lyr](resumes.lyr) replays the function up to a point, then loads the
+variables from the frame. Consecutive unit calls can share that replay. Both
+the next call and its resume entry tail-call the same check and continuation.
 `resume` finds the function by the number in the frame. A call that ends a body gives
 the frame of its callee on, so a loop of tail calls pauses in constant space.
 

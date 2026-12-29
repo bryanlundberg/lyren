@@ -82,8 +82,9 @@ let lower_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           let _ := store_word g 12 (pause_register g 16);
           write_laid g
         );
-      let _ := set_pause_register g 0 0;
-      lower_from g b index (point + 1) reached
+      let next := pause_register g 0 + 1;
+      let _    := set_pause_register g 0 0;
+      lower_from g b index next reached
     )
 
 // A task that never started drops what its future holds.
@@ -162,3 +163,48 @@ let reopen_step : bytes -> bool -> u32 -> u32 -> u32 :=
 
 // Added to the value of a wrapper whose third word a group of its own takes.
 let narrowed_wrapper := 65536
+
+// A second checked unit call in a replay reaches the same suffix on success
+// as its own resume point. Emit both entries now. Keep one check, including
+// its failure drops and the frame for a child that pauses again. Never jump
+// over another point or cross a match, a handler or a loop part.
+let share_resume : bytes -> bytes -> u32 :=
+  | g b -> (
+    let point := pause_register g 4;
+    let last  := load_word g 36;
+    match true with
+      | _ when pause_register g 8 = 0 -> 0
+      | _ when opposite (point = pause_register g 0 + 1) -> 0
+      | _ when 0 < pause_register g 12         -> 0
+      | _ when 0 < load_word g iteration_depth -> 0
+      | _ when generation_failed g             -> 0
+      // The new parameters must name exactly the variables the frame saves.
+      | _ when count_bound g 1 last 0 < last   -> 0
+      | _ -> (
+        let index := load_word g 92 - 1;
+        let _     := end_shared g index point last;
+        let _     := set_pause_register g 0 point;
+        let _     := open_resumed g b index point;
+        let _     := absent_groups g 1;
+        let _     := load_kept g 1 last 0;
+        let _     := open_unit_call g;
+        let _     := emit_text g "resume m (frame_child m f) w";
+        let _     := close_call_form g call_unit;
+        let _     := end_shared g index point last;
+        let _     := emit_text g "\nlet after_";
+        let _     := emit_resumed_name g index point;
+        let _     := emit_text g " :=\n  | (m : bytes) (w k : u32)";
+        let _     := emit_parameters g 0 last;
+        emit_text g " : (u32, u32, u32) -> (\n    match k with"
+      )
+  )
+
+let end_shared : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g index point last -> (
+    let _ := emit_on_line g 2 "| k -> after_";
+    let _ := emit_resumed_name g index point;
+    let _ := emit_text g " m w k";
+    let _ := emit_members g 1 (last + 1);
+    let _ := close_groups g (load_word g 40) 0;
+    emit_text g "\n  )\n"
+  )

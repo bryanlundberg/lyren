@@ -165,7 +165,7 @@ for name in 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41 turn{0,1,8,21,32}; do
         echo "$name $mode bytes=$(wc -c < "$u/plain") peak_words=$peak"
         case "$name" in
           turn0) test "$peak" = 0 ;;
-          *) test "$peak" = 1 ;;
+          *) test "$peak" = 1 && test "$visits" = 7 || exit 1 ;;
         esac ;;
     esac
   done
@@ -200,9 +200,17 @@ Each input takes one pass. The two modes emit the same text.
 | ---: | ---: | ---: | ---: | ---: |
 | 0 | 2 | 4 | 740 | 0 |
 | 1 | 7 | 7 | 8,790 | 1 |
-| 8 | 14 | 14 | 25,640 | 1 |
-| 21 | 27 | 27 | 108,838 | 1 |
-| 32 | 38 | 38 | 231,642 | 1 |
+| 8 | 7 | 7 | 17,514 | 1 |
+| 21 | 7 | 7 | 38,634 | 1 |
+| 32 | 7 | 7 | 61,261 | 1 |
+
+At 112de6d9e3, 32 calls took 38 visits and 231,642 bytes with the same
+one-word payload. [Replay](../../lyren/generate/resumes.lyr) now writes
+the next unit call and its resume entry together. They pass the same
+variables, cancellation flag and encoded status to one continuation.
+A missing binding, an open match or attempt, or a loop part keeps its
+own replay. [turn_shared](../../tests/compiler/placement/values/turn_shared.lyr)
+checks immediate success, cancellation and repeated suspension with a live array.
 
 At 050ceb5af4 the first pause saved one word and each later pause saved
 two more. With 21 calls the largest frame saved 41 words and the output
