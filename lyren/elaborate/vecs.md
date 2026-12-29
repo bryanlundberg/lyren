@@ -181,7 +181,14 @@ let main :=
   names a `vec a`, or an `f a` where `f` may be `vec`, asks what `a` is once the
   declaration around it is checked. A loan is unsupported there, and a vec of
   elements that a vec may have is not. A sum or a record that has a `vec a` in it
-  asks as well. `mem.swap xs[i] xs[j]` works on the `vec a` of a caller, as [updates](updates.md#replacing-and-swapping) say.
+  asks as well. A [pull source](../../tests/next/iter/nested_fill.lyr)
+  repeats its cursor type in the input and result of each advance function.
+  A walk that visits shared types once can rule out vecs in a function
+  before the element check descends into both sides. A
+  [callback that takes a vec](../../tests/next/vecs/storage/borrowed_callback.lyr)
+  still needs the element check.
+
+  `mem.swap xs[i] xs[j]` works on the `vec a` of a caller, as [updates](updates.md#replacing-and-swapping) say.
 
 ## Proofs about a length
 

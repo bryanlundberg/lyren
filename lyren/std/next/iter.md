@@ -186,10 +186,11 @@ before opening the next state.
 
 A [bounded prefix](../../../tests/next/iter/limited_pull.lyr) skips 6,
 stores 5 and resumes with `filter_map` and `last`, which give `some 20`.
-Moving `filter_map pick` before `fill_into dest` in this example reaches
-N31 in the current checker. The same diagnostic about
-[loans in vec elements](../../elaborate/vecs.lyr) occurs with
-`take 6 |> filter keep |> map twice` before the fill, where `twice`
-doubles a u32. In the original example, matching `next source` first
-and doing the fill and resume inside the `skip rest` arm reaches the
-native frame limit N39.
+With [`filter_map` before the fill](../../../tests/next/iter/nested_fill.lyr)
+the same slot holds 50. The rest still ends with 20. A
+[mapped source](../../../tests/next/iter/mapped_fill.lyr) stores 12
+and leaves 10, 6 and 4 for a fold.
+
+The caller can also [match the first step](../../../tests/next/iter/skip_fill.lyr)
+before filling. Only that first `next` reads 6. The `skip` arm starts
+the fill at 5 and the resumed source at 4.
