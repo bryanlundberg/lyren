@@ -9,6 +9,21 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// The bindings that the walk of the nodes has passed, so that the search for a name reads
+// those with its bucket and not every node of a long declaration: the last declaration
+// behind it, the last binding of each bucket, and a word for each node, the binding of
+// the same bucket before that one. The generator has the rows of regions.lyr here.
+let passed_declaration := generate_reach_base
+
+let passed_bindings    := generate_reach_base + 4
+
+let earlier_bindings   := passed_bindings + generate_bucket_count * 4
+
+let rooms_arena_size   := earlier_bindings + syntax_node_limit * 4
+
+let earlier_binding : u32 -> u32 :=
+  | node -> earlier_bindings + (node - syntax_node_base) / 5
+
 let choose_place : bytes -> bytes -> u32 :=
   | g b -> (
     let wide := larger least_place (widest_places g b syntax_node_base 0 + 1);
@@ -28,10 +43,28 @@ let widest_places : bytes -> bytes -> u32 -> u32 -> u32 :=
           | false -> 0
         | 9  -> most_held g b (first_child b node) 0
         | 17 -> most_chosen g b (first_child b (next_sibling b (first_child b node))) 0
+        | 18 -> pass_declaration g node
+        | 22 -> pass_binding g b node (pattern_bound b node)
         | 25 -> most_held g b (first_child b node) 0
         | 29 -> most_held g b (first_child b node) 0
         | _  -> 0;
       widest_places g b (node + 20) (larger held widest)
+    )
+
+let pass_declaration : bytes -> u32 -> u32 :=
+  | g node -> (
+    let _ := store_word g passed_declaration node;
+    0
+  )
+
+let pass_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b binding name -> match node_kind b name = tree_name with
+    | false -> 0
+    | true  -> (
+      let head := passed_bindings + bucket_of b name * 4;
+      let _    := store_word g (earlier_binding binding) (load_word g head);
+      let _    := store_word g head binding;
+      0
     )
 
 // Whether a call may make a value that keeps its argument, as some, ok, err and the
@@ -106,24 +139,27 @@ let words_held : bytes -> bytes -> u32 -> u32 :=
   | g b node -> (
     let inner := unwrapped b node;
     match node_kind b inner with
-      | 1  -> match bound_function b inner (inner - 20) with
-        | 0 -> 0
-        | _ -> words_held g b (bound_function b inner (inner - 20))
+      | 1  -> match bound_function g b inner with
+        | 0     -> 0
+        | value -> words_held g b value
       | 12 -> locals_held g b inner (inner - 20) 0
       | 7  -> arguments_held g b inner
       | _  -> 0
   )
 
-// The value of the last binding of a name before node, or zero.
-let bound_function : bytes -> u32 -> u32 -> u32 :=
-  | b name node -> match true with
-    | _ when node < syntax_node_base             -> 0
-    | _ when node_kind b node = tree_declaration -> 0
-    | _ when opposite (node_kind b node = tree_binding) ->
-      bound_function b name (node - 20)
-    | _ when opposite (same_name_node b name (pattern_bound b node)) ->
-      bound_function b name (node - 20)
-    | _ -> last_child b (first_child b node)
+// The value of the last binding of a name before it, or zero.
+let bound_function : bytes -> bytes -> u32 -> u32 :=
+  | g b name ->
+    bound_among g b name (load_word g (passed_bindings + bucket_of b name * 4))
+
+let bound_among : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b name binding -> match true with
+    | _ when binding < load_word g passed_declaration + 1 -> 0
+    | _ when binding < name ->
+      match same_spelling b name (pattern_bound b binding) with
+        | true  -> last_child b (first_child b binding)
+        | false -> bound_among g b name (load_word g (earlier_binding binding))
+    | _ -> bound_among g b name (load_word g (earlier_binding binding))
 
 let pattern_bound : bytes -> u32 -> u32 :=
   | b binding -> first_child b (first_child b binding)
@@ -132,7 +168,7 @@ let pattern_bound : bytes -> u32 -> u32 :=
 let arguments_held : bytes -> bytes -> u32 -> u32 :=
   | g b node -> (
     let head  := first_child b node;
-    let local := bound_function b head (head - 20);
+    let local := bound_function g b head;
     let index := find_declared g b head;
     let value := match true with
       | _ when 0 < local -> unwrapped b local
