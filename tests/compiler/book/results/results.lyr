@@ -1,0 +1,60 @@
+// The search field and live count must be inside the same hidden panel.
+// Skip only translated text, never an intervening tag.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+let env.std.text.rules.substrings.(is_at, next_span)
+
+let {pub} search_panel :
+  bytes -> bytes -> (bytes, bytes, bytes) -> (bytes, bytes, bytes) -> (bytes, bytes) ->
+    u32 -> bool / diverge :=
+  | html heading (offline, panel, label) fields status end -> (
+    match next_span heading html 0 with
+      | some (_, at) -> (
+        let message := after_text html offline (some at) end;
+        let title   := after_text html panel message end;
+        let input   := after_text html label title   end;
+        panel_body html fields status input end
+      )
+      | none -> false
+  )
+
+let after_text : bytes -> bytes -> option u32 -> u32 -> option u32 / diverge :=
+  | html marker (some start) end when start < end ∧ end ≤ slice.len html -> (
+    let at := text_end html start end;
+    match at with
+      | _ when start < at ∧ slice.len marker ≤ end - at ∧ is_at marker html at ->
+        some (at + slice.len marker)
+      | _                                                                      -> none
+  )
+  | _ _ _ _ -> none
+
+let text_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | html i end when i < end ∧ i < slice.len html -> (
+    match u32 html[i] with
+      | 60 -> i
+      | _  -> text_end html (i + 1) end
+  )
+  | _ _ end -> end
+
+let panel_body :
+  bytes -> (bytes, bytes, bytes) -> (bytes, bytes) -> option u32 -> u32 ->
+    bool / diverge :=
+  | html (field, attrs, live) (count, close) (some start) end
+    when is_at field html start -> (
+      let limits := start + slice.len field;
+      let status := limits + slice.len attrs;
+      let text   := some (status + slice.len live);
+      let value  := after_text html count text end;
+      match after_text html close value end with
+        | some at ->
+          is_at attrs html limits ∧ is_at live html status ∧ decide_bool (at = end)
+        | none    -> false
+    )
+  | _ _ _ _ _ -> false
