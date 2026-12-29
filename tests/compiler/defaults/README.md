@@ -219,6 +219,9 @@ A quoted word such as `"status"` used as a value before the key does not
 select the field. A key needs a following colon, with optional spaces.
 A missing key gives the empty span. A number in place of the string,
 a backslash or a missing closing quote fails the replay on that row.
+The escape controls put a pending row first. An escaped id leaves only
+that row before the diagnostic. An escaped status or rule also leaves
+the current id and its following space.
 
 Each of these changes made the comparison fail.
 
