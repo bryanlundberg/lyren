@@ -1,14 +1,71 @@
-// Shared integer arithmetic for final rounding in complex and vector.
+// Shared integer arithmetic for final rounding in complex, dual and vector.
 // The inputs to the product sums are finite. The signs and exponents
 // stay separate from the digits until all cancellation has taken place.
 let env.core.(
-  arith.(bits),
+  arith.(bits, ieee),
   bool.(bool, true, false),
   mem.(ref),
   num.(f64, i32, i64, u32, u64),
   option.(some),
 )
-let env.std.(num.f64, num.u64)
+let env.std.(num.f64, num.u64, num.wide)
+
+// Each component is a dot product divided by a sum of squares. For
+// multiplication that sum is one. Keep the exponent of each product
+// separately until after cancellation, and divide before restoring it.
+let {pub} component :
+  (f64, f64) -> (f64, f64) -> (f64, f64) -> (i32, (f64, f64)) -> f64 :=
+  | a b d (n, y) -> (
+    let (m, x) := scaled a b;
+    let (q, r) := refined x y;
+    match f64.split q with
+      | some (h, k) when q < 0 -> (
+        let (u, v) := a;
+        let opposite := (0 - u, 0 - v);
+        let tail     := f64.scale (0 - k) (0 - r);
+        f64.signed f64.minus (resolved opposite b d (m - n + k) (0 - h) tail)
+      )
+      | some (h, k) -> resolved a b d (m - n + k) h (f64.scale (0 - k) r)
+      | _           -> q
+  )
+
+let {pub} refined : (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | a b -> (
+    let (x, u) := a;
+    let (y, v) := b;
+    let q := x / y;
+    let (p, e) := wide.product q y;
+    wide.sum q ((x - p + (u - e - q * v)) / y)
+  )
+
+let {pub} scaled : (f64, f64) -> (f64, f64) -> (i32, (f64, f64)) :=
+  | (a, b) (c, d) -> aligned (term a c) (term b d)
+
+let {pub} term : f64 -> f64 -> (i32, (f64, f64)) :=
+  | a b -> match (f64.split a, f64.split b) with
+    | (some (x, n), some (y, m)) -> (n + m, wide.product x y)
+    | _                          -> (0, (0, 0))
+
+let aligned : (i32, (f64, f64)) -> (i32, (f64, f64)) -> (i32, (f64, f64)) :=
+  | (_, (x, _)) b when ieee.equal x 0 -> b
+  | a (_, (y, _)) when ieee.equal y 0 -> a
+  | (n, x) (m, y) when m < n          -> (n, joined (m - n) x y)
+  | (n, x) (m, y) -> (m, joined (n - m) y x)
+
+// A term more than 400 places down is inside the rounding error
+// bound. The exact comparison still has both original operands.
+let joined : i32 -> (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | n x _ when n < -400 -> x
+  | n x y               -> wide.plus x (wide.by (f64.scale n 1) y)
+
+let resolved : (f64, f64) -> (f64, f64) -> (f64, f64) -> i32 -> f64 -> f64 -> f64 :=
+  | a b d n h l -> (
+    let low  := wide.rounded n (h, l - 0x1p-94);
+    let high := wide.rounded n (h, l + 0x1p-94);
+    match low with
+      | _ when ieee.equal low high -> low
+      | _                          -> decided a b d low high
+  )
 
 // Compare a*c + b*d with midpoint * (p^2 + q^2).
 // For a negative result the caller has reversed (a,b), so only magnitudes

@@ -11,7 +11,7 @@ let env.core.(
   num.(f64, i32),
   option.(some),
 )
-let env.std.(num.f64, num.wide)
+let env.std.(num.columns, num.f64, num.wide)
 
 let {pub} dual := (
   value : f64,
@@ -57,7 +57,10 @@ let product_slope : ref dual -> ref dual -> f64 :=
     let p := product (digits x.slope) (digits y.value);
     let q := product (digits x.value) (digits y.slope);
     let (n, a, b) := aligned p q;
-    total n a b
+    match f64.scale n (wide.near_sum a b) with
+      | h when f64.signed f64.plus h ≤ 0x1p-1022 ->
+        columns.dot (x.slope, y.value) (x.value, y.slope) (0, 0)
+      | h -> h
   )
   | x y -> x.slope * y.value + x.value * y.slope
 
@@ -76,13 +79,9 @@ let quotient_slope : ref dual -> ref dual -> f64 -> f64 :=
     match ieee.equal y.slope 0 with
       | true  -> x.slope / y.value
       | false -> (
-        let (d, k) := digits y.value;
-        let p := product (digits x.slope) (d, k);
-        let r := product (digits x.value) (digits (0 - y.slope));
-        let (n, a, b) := aligned p r;
-        match f64.signed f64.plus d with
-          | m when ieee.equal m 1 -> total (n - 2 * k) a b
-          | _ -> restored (n - 2 * k) (divided (joined a b) (wide.product d d))
+        let a := (x.slope, x.value);
+        let b := (y.value, 0 - y.slope);
+        columns.component a b (y.value, 0) (columns.term y.value y.value)
       )
   )
   | x y q -> (x.slope - q * y.slope) / y.value
@@ -111,46 +110,6 @@ let aligned : (i32, (f64, f64)) -> (i32, (f64, f64)) -> (i32, (f64, f64), (f64, 
 let shifted : i32 -> (f64, f64) -> (f64, f64) :=
   | n p when n < -500 -> wide.by 0x1p-500 p
   | n p               -> wide.by (f64.scale n 1) p
-
-// With no division left, round directly unless the result reaches
-// the subnormal range and needs another spacing.
-let total : i32 -> (f64, f64) -> (f64, f64) -> f64 :=
-  | n a b -> match f64.scale n (wide.near_sum a b) with
-    | h when f64.signed f64.plus h ≤ 0x1p-1022 -> restored n (joined a b)
-    | h -> h
-
-// After addition keep the rounding error of the high parts alongside
-// the low parts for division or a final subnormal rounding.
-let joined : (f64, f64) -> (f64, f64) -> (f64, f64) :=
-  | a b -> (
-    let (x, u) := a;
-    let (y, v) := b;
-    let (s, t) := wide.sum x y;
-    wide.sum s (t + (u + v))
-  )
-
-// Correct the quotient using the difference between the numerator
-// and the exact product of the leading denominator and first estimate.
-let divided : (f64, f64) -> (f64, f64) -> (f64, f64) :=
-  | a b -> (
-    let (x, u) := a;
-    let (y, v) := b;
-    let q := x / y;
-    let (p, r) := wide.product q y;
-    wide.sum q ((x - p + (u - r - q * v)) / y)
-  )
-
-// Normalize the pair again after cancellation and restore the sign
-// after rounding so a tiny negative result can become negative zero.
-let restored : i32 -> (f64, f64) -> f64 :=
-  | n pair -> (
-    let (x, y) := pair;
-    match f64.split x with
-      | some (h, k) when x < 0 ->
-        f64.signed f64.minus (wide.rounded (n + k) (0 - h, f64.scale (0 - k) (0 - y)))
-      | some (h, k) -> wide.rounded (n + k) (h, f64.scale (0 - k) y)
-      | _           -> x
-  )
 
 // What another function makes of x, with its value and its slope at x.value, as in
 // x |> through (angle.sin x.value) (angle.cos x.value).

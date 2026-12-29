@@ -307,14 +307,22 @@ value ok ((11, 7), 7, "x * x + 3 * x + 1")
 
 When the products in a slope nearly cancel, use `wide_times` or `wide_over`.
 For finite values `x`, `y` and slopes `u`, `v`, they scale both products by powers
-of two and keep their low parts in `u*y + x*v` or `(u*y - x*v)/(y*y)`. This costs
-more arithmetic. The slope can still round. For a zero divisor or a nonfinite
-input the usual stepwise rule applies.
+of two and keep their low parts in `u*y + x*v` or `(u*y - x*v)/(y*y)`. They
+round the slope once to the nearest `f64`, choosing the even neighbor at a
+tie. The quotient compares integer products when the low parts leave the
+choice open. For a zero divisor or a nonfinite input the usual stepwise
+rule applies.
 
 For [an example](../../../tests/next/math/dual_slopes.lyr), put `h = 2^-52`.
 At `x = 1`, the quotient `(x*(1+h)-h)/(x-h)` rounds to `1+h`. Using this value in
 the slope gives zero. Keeping the numerator of the slope until the division
 recovers the small negative slope `-h²/(1-h)²`.
+
+At the other end of the range, take the smallest positive `f64` as `t`,
+`y = 2^53 + 2` and `u = (2^52 + 1)*t`. At zero the response
+`(t + u*x)/(y - t*x)` rounds to zero. Its slope is `t/2 + (t/y)²`,
+just above the midpoint, so the slope rounds to `t`. Changing the minus
+to a plus puts it just below the midpoint and gives zero.
 
 [formulas.lyr](../../../tests/next/math/formulas.lyr) compares the two on a quotient and
 writes terms that need parentheses.

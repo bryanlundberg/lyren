@@ -65,9 +65,9 @@ let magnitude : f64 -> f64 :=
 
 let scaled_times : ref complex -> ref complex -> complex :=
   | a b when finite a ∧ finite b -> (
-    let d  := of 1 0;
-    let re := component (of a.re (0 - a.im)) b d (0, (1, 0));
-    let im := component (of a.im a.re) b d (0, (1, 0));
+    let y  := (b.re, b.im);
+    let re := columns.component (a.re, 0 - a.im) y (1, 0) (0, (1, 0));
+    let im := columns.component (a.im, a.re) y (1, 0) (0, (1, 0));
     of re im
   )
   | _ _ -> undefined ()
@@ -111,7 +111,7 @@ let quotient : ref complex -> ref complex -> complex :=
 let divide : (f64, f64) -> (f64, f64) -> option f64 :=
   | (y, _) (x, _) when ieee.equal x 0 ∧ 0 < y -> some 0
   | (y, v) (x, u) -> (
-    let (h, l) := refined (x, u) (y, v);
+    let (h, l) := columns.refined (x, u) (y, v);
     let error := h * 0x1p-94;
     match h + (l + error) with
       | a when 0x1p-900 ≤ f64.signed f64.plus a ∧ ieee.equal a (h + (l - error)) ->
@@ -122,9 +122,10 @@ let divide : (f64, f64) -> (f64, f64) -> option f64 :=
 let scaled_over : ref complex -> ref complex -> complex :=
   | _ b when ieee.equal b.re 0 ∧ ieee.equal b.im 0 -> undefined ()
   | a b when finite a ∧ finite b -> (
-    let d  := dot b b;
-    let re := component a b b d;
-    let im := component (of a.im (0 - a.re)) b b d;
+    let y  := (b.re, b.im);
+    let d  := columns.scaled y y;
+    let re := columns.component (a.re, a.im) y y d;
+    let im := columns.component (a.im, 0 - a.re) y y d;
     of re im
   )
   | _ _ -> undefined ()
@@ -133,61 +134,6 @@ let undefined : () -> complex :=
   | () -> (
     let nan := bits.f64 0x7ff8000000000000;
     of nan nan
-  )
-
-// Each component is a dot product divided by a sum of squares. For
-// multiplication that sum is one. Keep the exponent of each product
-// separately until after cancellation, and divide before restoring it.
-let component : ref complex -> ref complex -> ref complex -> (i32, (f64, f64)) -> f64 :=
-  | a b d (n, y) -> (
-    let (m, x) := dot a b;
-    let (q, r) := refined x y;
-    match f64.split q with
-      | some (h, k) when q < 0 -> (
-        let opposite := of (0 - a.re) (0 - a.im);
-        let tail     := f64.scale (0 - k) (0 - r);
-        f64.signed f64.minus (rounded opposite b d (m - n + k) (0 - h) tail)
-      )
-      | some (h, k) -> rounded a b d (m - n + k) h (f64.scale (0 - k) r)
-      | _           -> q
-  )
-
-let refined : (f64, f64) -> (f64, f64) -> (f64, f64) :=
-  | a b -> (
-    let (x, u) := a;
-    let (y, v) := b;
-    let q := x / y;
-    let (p, e) := wide.product q y;
-    wide.sum q ((x - p + (u - e - q * v)) / y)
-  )
-
-let dot : ref complex -> ref complex -> (i32, (f64, f64)) :=
-  | a b -> aligned (term a.re b.re) (term a.im b.im)
-
-let term : f64 -> f64 -> (i32, (f64, f64)) :=
-  | a b -> match (f64.split a, f64.split b) with
-    | (some (x, n), some (y, m)) -> (n + m, wide.product x y)
-    | _                          -> (0, (0, 0))
-
-let aligned : (i32, (f64, f64)) -> (i32, (f64, f64)) -> (i32, (f64, f64)) :=
-  | (_, (x, _)) b when ieee.equal x 0 -> b
-  | a (_, (y, _)) when ieee.equal y 0 -> a
-  | (n, x) (m, y) when m < n          -> (n, joined (m - n) x y)
-  | (n, x) (m, y) -> (m, joined (n - m) y x)
-
-// A term more than 400 places down is inside the rounding error
-// bound. The exact comparison still has both original operands.
-let joined : i32 -> (f64, f64) -> (f64, f64) -> (f64, f64) :=
-  | n x _ when n < -400 -> x
-  | n x y               -> wide.plus x (wide.by (f64.scale n 1) y)
-
-let rounded : ref complex -> ref complex -> ref complex -> i32 -> f64 -> f64 -> f64 :=
-  | a b d n h l -> (
-    let low  := wide.rounded n (h, l - 0x1p-94);
-    let high := wide.rounded n (h, l + 0x1p-94);
-    match low with
-      | _ when ieee.equal low high -> low
-      | _ -> columns.decided (a.re, a.im) (b.re, b.im) (d.re, d.im) low high
   )
 
 let split := (
