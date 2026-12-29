@@ -75,6 +75,20 @@ until the end of the walk and leaves gaps for the numbers that it learns last. I
 whether everything fits before it writes the first byte, so a refusal stands alone. The
 tables take 5 MiB.
 
+The [graph](../graph/places.lyr) has room for 4,096 functions and
+imports together. Every module has an entry and an allocator. Keep
+up to 4,094 functions of the image and [count](lift_main.lyr) the
+imports and helpers that the module actually needs before walking
+its bodies. Omit unused imports from this count. For example, three
+imports and no optional helpers leave 4,091 places for functions.
+
+In [the scratch space](room.lyr) each name has a function number.
+Only the 125 system names need separate slots for string numbers.
+For a defined function the [string sort](wire_tables.lyr) writes the
+number back into the function row. This leaves 15,884 fewer bytes in
+the buffer even with the extra rows. See the
+[boundary cases](../../tests/compiler/coda/lift/README.md).
+
 For a call, a return or an edge, the [walk](body.lyr) and the
 [joins](joins.lyr) can skip a whole operand list when each visit would
 do nothing. Literals are operands, so neither round needs to give them
@@ -213,7 +227,7 @@ an overlap that repeats a word from an extent that would wrap to four bytes.
 No function of an image says how many words it gives back. The lifter follows
 its records to the end, starting with the last function. A call with an
 unknown result stops one path. The [sweep](functions.lyr) records the lowest
-and highest caller that reached such a call for each callee. It uses 4,081
+and highest caller that reached such a call for each callee. It uses 4,095
 rows of the segment table before the measured walk initializes the counts.
 
 When a result becomes known, callers below the callee in number still have
@@ -569,7 +583,7 @@ to them:
 | `malformed image` | The letters in front stand in another order, the number behind `P` is not from 1 to 65536 or has no line feed, the header is wrong, a record is cut off or unknown, or a branch leaves the image |
 | `unsupported import N` | The program calls import N of the table of LRPE, for which the lifter has no blocks for [macOS](#on-macos), [Windows](#on-windows) or [WASI](#in-a-command-of-wasi). A worker of LRP5 has the number from 41 on that it has in LRPE. This is the first line |
 | `unsupported record N` | C0 does not write record N there, or the lifter does not follow it, such as the 1,025th word of a function on the stack, or the 129th where two ways meet. For N = 0 the first 246 records are not the ones that it knows |
-| `unsupported size` | More than 557,056 records, which C0 never writes, or 4,080 functions, or a function with more than 4,000 joins, 4,095 blocks, 16,000 segments or 60,000 values. Also a table of more than 48 imports |
+| `unsupported size` | More than 557,056 records, which C0 never writes, or 4,094 functions in the image, or [more than 4,096 names](#wire-v2) in the module, or a function with more than 4,000 joins, 4,095 blocks, 16,000 segments or 60,000 values. Also a table of more than 48 imports |
 
 Each of these is the last line, and the tool ends with status 1. No part of a module
 stands before it.

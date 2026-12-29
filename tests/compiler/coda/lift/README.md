@@ -22,14 +22,21 @@ last letter of either [table for files of
 WASI](../../../../coda/lift/wasi.md#files) that one is refused for
 Linux. The [WASI checks](../../../../.x/command_tests.lyr) run both tables. A refusal has to
 stand alone, with no part of a module before it. Copies of the first function of
-[turns.lyr](programs/turns.lyr) fill the table. The module with 4,080 functions
+[turns.lyr](programs/turns.lyr) fill the table. The module with 4,094 functions
 in its image must verify. One more function must give `unsupported size`.
-With 4,079 copies of the single function in [takes.lyr](programs/takes.lyr)
+With 4,093 copies of the single function in [takes.lyr](programs/takes.lyr)
 behind [pieces.lyr](programs/pieces.lyr), both `F` and `FE` must give valid
 modules. They must differ. The last entry of the table holds the end of
 the image, so writing it must leave the request for `E` intact. Keep the low
-byte of that record count (47 for 77,871 records) different from 1. Otherwise
+byte of that record count (57 for 78,137 records) different from 1. Otherwise
 an overlap would leave the flag set and the test would miss it.
+
+On macOS the table for [asks](programs/asks.lyr) adds the imports
+`write`, `error` and `memcpy`. Its three functions and 4,088 copies of
+`takes` fill the [same table](../../../../coda/lift/README.md#wire-v2)
+with the entry, allocator and imports. With one more copy the image
+still fits but the module has too many names. Run this in its own
+child so the earlier images and modules no longer occupy the arena.
 
 ## Tables
 
