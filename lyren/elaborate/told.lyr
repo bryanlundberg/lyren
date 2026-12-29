@@ -301,11 +301,11 @@ let told_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       told_tuple b e (next_sibling b part) start made depth
     )
 
-// The clause value that a call applies while its head is checked, or zero, and the
-// arrow of what the arguments tell its inputs, see applied_goal.
-let applied_clauses := 86064
+// Only the keyed head reads its hint. A clause value takes an arrow of input
+// types at applied_goal. A call takes the next argument node at meet_returned.
+let applied_head := 86064
 
-let applied_inputs  := 86068
+let applied_hint := 86068
 
 // A clause value that a call applies where it stands takes, for its inputs, the types
 // that the arguments tell, as a callback takes the domain of its callee: in
@@ -316,14 +316,21 @@ let applied_inputs  := 86068
 // result.
 let synth_applied : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e head argument -> (
-    let clauses := unwrapped b head;
-    let told    := match node_kind b clauses = tree_clauses with
-      | true  -> told_domains b e (first_pattern b clauses) argument told_depth
-      | false -> 0;
-    let _  := store_word e applied_clauses (applied_by e clauses told);
-    let _  := store_word e applied_inputs told;
-    let ty := synth b e head (use_of_head b e head);
-    let _  := store_word e applied_clauses 0;
+    let inner := unwrapped b head;
+    let (key, hint) := match true with
+      | _ when node_with b inner tree_apply 0   -> (inner, argument)
+      | _ when node_kind b inner = tree_clauses -> (
+        let told := told_domains b e (first_pattern b inner) argument told_depth;
+        (applied_by e inner told, told)
+      )
+      | _                                       -> (0, 0);
+    let outer := load_word e applied_head;
+    let saved := load_word e applied_hint;
+    let _     := store_word e applied_head key;
+    let _     := store_word e applied_hint hint;
+    let ty    := synth b e head (use_of_head b e head);
+    let _     := store_word e applied_head outer;
+    let _     := store_word e applied_hint saved;
     ty
   )
 
@@ -528,9 +535,9 @@ let tells_input : bytes -> u32 -> bool :=
 // What a call that applies this clause value where it stands tells of its inputs, see
 // synth_applied, or nothing.
 let applied_goal : bytes -> u32 -> clause_goal :=
-  | e node -> match load_word e applied_clauses = node with
+  | e node -> match load_word e applied_head = node with
     | false -> goal_open
     | true  -> (
-      let _ := store_word e applied_clauses 0;
-      goal_choice (load_word e applied_inputs)
+      let _ := store_word e applied_head 0;
+      goal_choice (load_word e applied_hint)
     )
