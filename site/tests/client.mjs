@@ -49,6 +49,11 @@ test('routes match full segments, preserve UTF-8 and reject malformed paths', as
   const app = await createClient(wasm)
   assert.deepEqual(app.match('/:lang/learn/:slug/', '/ja/learn/%E7%90%B4?q=1#hi'),
     { lang: 'ja', slug: '琴' })
+  assert.deepEqual(app.match('/:a/fixed/:b', '/first/fixed/last/?x=/other'),
+    { a: 'first', b: 'last' })
+  const limit = '/a'.repeat(2048)
+  assert.deepEqual(app.match(limit, limit), {})
+  assert.equal(app.match(limit, limit.slice(0, -1) + 'b'), null)
   assert.deepEqual(app.match('/', '/'), {})
   for (const path of ['/learn/', '/learn//a', '/read/a', '/learn/a/b',
     '/learn/%', '/learn/%2f', '/learn/%2E%2e', '/learn/foo//', '/learn/a\0b']) {
