@@ -306,17 +306,41 @@ let path_letters : bytes -> u32 -> u32 :=
 let source_byte : bytes -> u32 -> u32 :=
   | b i -> get (b, i)
 
-// The lines found and those from i on that known does not have.
+let gather_lines : module_lines -> u32 -> module_lines :=
+  | (module_lines (total, parts)) more -> match length_only more with
+    | 0 -> module_lines (total, parts)
+    | n -> module_lines (total + n, [more, ..parts])
+
+// Fill from the end to preserve file order and leave a final zero byte.
+let line_buffer : module_lines -> bytes :=
+  | (module_lines (total, parts)) -> copy_lines (alloc (total + 1)) total parts
+
+let copy_lines : bytes -> u32 -> [u32] -> bytes :=
+  | b end parts -> match parts with
+    | [] -> b
+    | [part, ..rest] -> (
+      let n := length_only part;
+      let _ := read_store (part + 4) b (end - n) n;
+      copy_lines b (end - n) rest
+    )
+
+// Keep only imports that may need files. The destination never passes the
+// source, so the forward copy in write_part works even where they overlap.
 let unmet : bytes -> u32 -> bytes -> u32 -> u32 :=
   | lines i known found -> match get (lines, i) with
-      | 0 -> found
-      | _ -> (
-        let end := line_end lines i;
-        let now := match has_line known 0 lines i (end - i) with
-          | true  -> found
-          | false -> with_line found lines i end;
-        unmet lines (end + 1) known now
-      )
+    | 0 -> (
+      let _ := put (lines, found, 0);
+      found
+    )
+    | _ -> (
+      let end := line_end lines i;
+      let now := match i with
+        | _ when is_builtin_import lines i end      -> found
+        | _ when has_line known 0 lines i (end - i) -> found
+        | _ when i = found -> end + 1
+        | _                -> write_part lines lines i (end + 1) found;
+      unmet lines (end + 1) known now
+    )
 
 // Whether one of the lines from i on has the n bytes of text at place.
 let has_line : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=

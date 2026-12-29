@@ -60,6 +60,10 @@ let named_paths : u32 -> bytes -> u32 -> bytes :=
       named_paths files paths (i + 1)
     )
 
+// The imports and module names of the files on the command line. Keep
+// their records in reverse order so adding a file never copies a prefix.
+let module_lines := new (u32, [u32])
+
 // The unit of the files at these paths, a word each. The text that an editor shows for
 // the last one stands for what that file has, unless it is 0.
 let unit_from : bytes -> u32 -> bytes :=
@@ -67,26 +71,21 @@ let unit_from : bytes -> u32 -> bytes :=
     let count := size paths / 4;
     let root  := load_word paths (4 * count - 4);
     let named := alloc (12 * (count + 2));
-    let none  := literal "";
+    let none  := module_lines (0, []);
     let tally := alloc 12;
     let place := unit_root (root, shown, tally);
     let (wanted, known) := name_files named paths place 0 none none;
-    let met   := buffer known;
-    let lines := unmet (buffer wanted) 0 met 0;
-    let rows  := match length lines with
+    let met  := line_buffer known;
+    let list := line_buffer wanted;
+    let rows := match unmet list 0 met 0 with
       | 0 -> named
       | _ -> (
-        let list := buffer lines;
-        match needs_files list 0 with
-          | false -> named
-          | true  -> (
-            let found := alloc (12 * (count + 303));
-            let home  := unit_home of_programs root tally;
-            let room  := alloc (header_block + header_reach);
-            let walk  := file_search (home, found, alloc (20 * 300), room);
-            let n     := find_files walk 0 0 list 0 met;
-            append_rows found n named 0
-          )
+        let found := alloc (12 * (count + 303));
+        let home  := unit_home of_programs root tally;
+        let room  := alloc (header_block + header_reach);
+        let walk  := file_search (home, found, alloc (20 * 300), room);
+        let n     := find_files walk 0 0 list 0 met;
+        append_rows found n named 0
       );
     match load_word tally tally_narrow * load_word tally tally_bare with
       | 0 -> rows
@@ -94,18 +93,6 @@ let unit_from : bytes -> u32 -> bytes :=
   )
 
 // Built-in env.core.* and env.s0.* modules have no files on disk (see module_at).
-// Avoid allocating file-search tables and reading the workspace root when a unit
-// imports only those modules.
-let needs_files : bytes -> u32 -> bool :=
-  | lines i -> match get (lines, i) with
-    | 0 -> false
-    | _ -> (
-      let end := line_end lines i;
-      match is_builtin_import lines i end with
-        | true  -> needs_files lines (end + 1)
-        | false -> true
-    )
-
 let is_builtin_import : bytes -> u32 -> u32 -> bool :=
   | lines i end -> match is_core_import lines i end with
     | true  -> true
@@ -183,7 +170,9 @@ let unit_root := new (u32, u32, bytes)
 
 // Enter the files that the command names behind row i. Return the paths of the modules
 // that all of them import and of those that they close, each on a line without env.
-let name_files : bytes -> bytes -> unit_root -> u32 -> u32 -> u32 -> (u32, u32) :=
+let name_files :
+  bytes -> bytes -> unit_root -> u32 -> module_lines -> module_lines ->
+    (module_lines, module_lines) :=
   | named paths place i wanted known -> match size paths / 4 - i with
     | 0 -> (wanted, known)
     | _ -> (
@@ -205,18 +194,18 @@ let name_files : bytes -> bytes -> unit_root -> u32 -> u32 -> u32 -> (u32, u32) 
       let row  := match (size paths / 4 - i) * (length own + 1) with
         | 1 -> name_package named i path whose
         | _ -> i;
-      let close := match size paths / 4 - i with
-        | 1 -> literal ""
+      let (close, also) := match size paths / 4 - i with
+        | 1 -> (literal "", own)
         | _ -> match end_of_text text (length source) with
-          | closed_text -> literal ""
-          | open_text   -> header_of (module_path root path);
-      let also := match length close with
-        | 0 -> own
-        | _ -> cat own (module_path root path) (lf 0);
+          | closed_text -> (literal "", own)
+          | open_text   -> (
+            let name := module_path root path;
+            (header_of name, cat own name (lf 0))
+          );
       let _     := enter_file named row path source close;
       let _     := store_word named (12 * row + 12) 0;
-      let asked := append wanted more;
-      let given := append known  also;
+      let asked := gather_lines wanted more;
+      let given := gather_lines known  also;
       name_files named paths place (i + 1) asked given
     )
 
