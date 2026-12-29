@@ -90,10 +90,13 @@ tuple of names. So
 text tells the same, as `(let id := r.id; "${line} ${id}")` does, since the locals
 before it name no type of the text. So does a match with an arm that ends in such a
 text, as `match r.level with | 0 -> line | _ -> "${line} ${r.id}"` does, since every
-arm gives the type of the match. A `let _ := with attempt;` before the end hands the
-rest to its handler, so that sequence gives a result and tells nothing, and a request
-of a handler takes no such step, see
-[INF.APP.620–636](../.x/tests/inference/application/texts.lyr).
+arm gives the type of the match. That holds for the match that the parse filter makes
+of clauses with patterns too, as of
+`| line none -> line | line (some r) -> "${line} ${r.id}"`.
+A `let _ := with attempt;` before the end hands the rest to its handler, so that
+sequence gives a result and tells nothing, and a request of a handler takes no such
+step, see [INF.APP.620–636](../.x/tests/inference/application/texts.lyr) and
+[637–638](../.x/tests/inference/application/text_clauses.lyr).
 
 An argument can be the first use of a later function. In
 `(| n -> n + 1) (f 3)`, the checker visits the declaration of
