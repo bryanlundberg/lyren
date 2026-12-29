@@ -161,8 +161,12 @@ The native and specialization probes [read decimal measurements](core/timing.lyr
 from GNU time, jq and du. A byte below 33 ends the number. Any other
 non-digit fails the probe. The [report driver's limit](../report.lyr)
 allows another digit only when the value so far is at most 429496728.
+The reader uses the [record store](../../lyren/build/native/records.lyr)'s
+32 KiB transfer window. It carries the value across window boundaries
+until a delimiter or the end of the record. Only then does a zero wall
+time fail. A zero disk or RSS reading is valid.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_measurements.lyr`
-to check delimiters, invalid bytes and the exact overflow boundary.
+to check delimiters, split digits, clipped windows and the exact overflow boundary.
 
 The [probe driver](../probes.lyr) joins the [native imports](native_imports.lyr)
 before the host, outside all measurements. The [sample reader](core/samples.lyr)

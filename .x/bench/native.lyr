@@ -166,11 +166,22 @@ let peak_run : u32 -> u32 -> u32 -> u32 :=
   )
 
 let measurement_value : probe_unit -> u32 -> u32 :=
-  | unit text -> match read_probe unit (buffer text) with
-    | measured n   -> n
-    | not_decimal  -> fail "Expected decimal input.\n"
-    | too_large    -> fail "Measurement exceeds u32.\n"
-    | missing_time -> fail "Missing wall time.\n"
+  | unit text -> read_value unit (text + 4) (length_only text) 0
+
+// Share the record store's 32 KiB transfer window. A small record
+// already lives in scratch at the offset returned by window_at.
+let read_value : probe_unit -> u32 -> u32 -> u32 -> u32 :=
+  | unit at left value -> (
+    let count := chunk (left, 32768);
+    let start := window_at at 16 count;
+    match probe_window unit (scratch 0) (start, count) left value with
+      | more_digits n   -> read_value unit (at + count) (left - count) n
+      | complete result -> match result with
+        | measured n   -> n
+        | not_decimal  -> fail "Expected decimal input.\n"
+        | too_large    -> fail "Measurement exceeds u32.\n"
+        | missing_time -> fail "Missing wall time.\n"
+  )
 
 // record_bytes copies the written prefix before the next row reuses it.
 let csv_results : bytes -> u32 -> bytes -> u32 :=

@@ -7,8 +7,8 @@ let env.core.(
 
 let env.timing.(
   captured_bytes, finish_construction, generator_build, pass_build, source_generation,
-  written_file, kibibytes, measured, missing_time, nanoseconds, not_decimal,
-  read_measurement, read_probe, too_large
+  written_file, kibibytes, measured, missing_time, nanoseconds, not_decimal, complete,
+  more_digits, probe_window, read_measurement, read_probe, too_large
 )
 let env.std.host.(exit, failure, success)
 
@@ -25,7 +25,7 @@ let main : () -> exit / diverge :=
     let over   := read_measurement (str.bytes "4294967290\n");
     let bad    := read_measurement (str.bytes "429496729x");
     let signed := read_measurement (str.bytes "-1");
-    match (inputs ∧ probes () ∧ setup (), max, over, bad, signed) with
+    match (inputs ∧ probes () ∧ setup () ∧ windows (), max, over, bad, signed) with
       | (true, measured 4294967289, too_large, not_decimal, not_decimal) -> success
       | _                                                                -> failure 1
   )
@@ -62,6 +62,61 @@ let setup : () -> bool :=
         some (3599999999, captured_bytes 384),
         none,
         none
+      ) -> true
+      | _ -> false
+  )
+
+// The bytes outside the occupied span belong to other records. Neither
+// a zero prefix nor an earlier delimiter can decide the next window.
+let windows : () -> bool / diverge :=
+  | () -> (
+    let data := str.bytes "x007\t9!";
+    let a    := probe_window nanoseconds data (1, 2) 5 0;
+    let b    := probe_window nanoseconds data (3, 2) 3 0;
+    let c    := probe_window nanoseconds data (1, 2) 2 0;
+    let d    := probe_window kibibytes   data (5, 1) 1 12;
+    match (a, b, c, d) with
+      | (
+        more_digits 0,
+        complete (measured 7),
+        complete missing_time,
+        complete (measured 129)
+      ) -> bounds () ∧ carry ()
+      | _ -> false
+  )
+
+let bounds : () -> bool / diverge :=
+  | () -> (
+    let data  := str.bytes "123";
+    let empty := probe_window kibibytes data (3, 0) 0 0;
+    let stuck := probe_window kibibytes data (1, 0) 1 0;
+    let short := probe_window kibibytes data (2, 2) 2 0;
+    let past  := probe_window kibibytes data (0, 3) 2 0;
+    let wrap  := probe_window kibibytes data (4294967295, 2) 2 0;
+    match (empty, stuck, short, past, wrap) with
+      | (
+        complete (measured 0),
+        complete not_decimal,
+        complete not_decimal,
+        complete not_decimal,
+        complete not_decimal
+      ) -> true
+      | _ -> false
+  )
+
+let carry : () -> bool / diverge :=
+  | () -> (
+    let data   := str.bytes "4294967290x";
+    let prefix := probe_window nanoseconds data (0,  9) 10 0;
+    let high   := probe_window nanoseconds data (8,  1) 1  429496728;
+    let over   := probe_window nanoseconds data (9,  1) 1  429496729;
+    let bad    := probe_window nanoseconds data (10, 1) 1  429496729;
+    match (prefix, high, over, bad) with
+      | (
+        more_digits 429496729,
+        complete (measured 4294967289),
+        complete too_large,
+        complete not_decimal
       ) -> true
       | _ -> false
   )

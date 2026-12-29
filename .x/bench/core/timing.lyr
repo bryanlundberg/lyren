@@ -77,19 +77,46 @@ let {pub} probe_unit := (
 )
 
 let {pub} read_probe : probe_unit -> ref (slice u8) -> measurement / diverge :=
-  | unit text -> match (unit, read_measurement text) with
-    | (nanoseconds, measured 0) -> missing_time
-    | (_, result)               -> result
+  | unit text -> finish unit (read_measurement text)
+
+let finish : probe_unit -> measurement -> measurement :=
+  | nanoseconds (measured 0) -> missing_time
+  | _ result                 -> result
 
 let {pub} read_measurement : ref (slice u8) -> measurement / diverge :=
-  | text -> accumulate text 0 0
+  | text -> match accumulate text 0 (slice.len text) 0 with
+    | more_digits n   -> measured n
+    | complete result -> result
 
-let accumulate : ref (slice u8) -> u32 -> u32 -> measurement / diverge :=
-  | text i value when i < slice.len text -> (
+let {pub} measurement_step := (
+  | more_digits u32
+  | complete    measurement
+)
+
+// Read only the occupied bytes in the record store's transfer window.
+// Finish at the first delimiter or the record end. A window of zeros
+// on its own cannot tell whether a positive time follows.
+let {pub} probe_window :
+  probe_unit -> ref (slice u8) -> (u32, u32) -> u32 -> u32 ->
+    measurement_step / diverge :=
+  | unit text (start, count) left value
+    when start ≤ slice.len text
+      ∧ count ≤ slice.len text - start
+      ∧ count ≤ left
+      ∧ (0 < count ∨ (left = 0)) -> (
+        match accumulate text start (start + count) value with
+          | more_digits n when count < left -> more_digits n
+          | more_digits n   -> complete (finish unit (measured n))
+          | complete result -> complete (finish unit result)
+      )
+  | _ _ _ _ _ -> complete not_decimal
+
+let accumulate : ref (slice u8) -> u32 -> u32 -> u32 -> measurement_step / diverge :=
+  | text i end value when i < end ∧ i < slice.len text -> (
     match text[i] with
-      | c when c < 33            -> measured value
-      | c when c < 48 ∨ 57 < c   -> not_decimal
-      | _ when 429496728 < value -> too_large
-      | c -> accumulate text (i + 1) (10 * value + u32 c - 48)
+      | c when c < 33            -> complete (measured value)
+      | c when c < 48 ∨ 57 < c   -> complete not_decimal
+      | _ when 429496728 < value -> complete too_large
+      | c -> accumulate text (i + 1) end (10 * value + u32 c - 48)
   )
-  | _ _ value -> measured value
+  | _ _ _ value -> more_digits value
