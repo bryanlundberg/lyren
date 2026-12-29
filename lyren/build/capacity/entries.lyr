@@ -215,8 +215,7 @@ let separator : ref (slice u8) -> u32 -> bool -> option u32 :=
   )
   | _ _ _ -> none
 
-// Only the exact backend b0 produces separate libraries. Both wasm
-// and wasip are prefixes, since version numbers may follow.
+// Only b0 has library files. Match b0 exactly and wasm or wasip by prefix.
 let {pub} products := (
   | b0_files
   | wasm_files
@@ -224,26 +223,28 @@ let {pub} products := (
 )
 
 let {pub} products_of : ref (slice u8) -> u32 -> u32 -> products :=
-  | input start stop when start < stop ∧ stop ≤ slice.len input -> (
-    let first := byte_at input start;
-    match stop - start with
-      | 2 when (first = 98) ∧ (byte_at input (start + 1) = 48) -> b0_files
-      | n
-        when (4 ≤ n)
-          ∧ (first = 119)
-          ∧ (byte_at input (start + 1) = 97)
-          ∧ (byte_at input (start + 2) = 115) -> (
-            match byte_at input (start + 3) with
-              | 109 -> wasm_files
-              | 105 when (5 ≤ n) ∧ (byte_at input (start + 4) = 112) -> wasm_files
-              | _                                                    -> native_files
-          )
-      | _ -> native_files
-  )
-  | _ _ _ -> native_files
+  | input i stop when (stop ≤ i) ∨ (slice.len input < stop) -> native_files
+  | input i stop -> match stop - i with
+    | 2 when (byte_at input i = 98) ∧ (byte_at input (i + 1) = 48) -> b0_files
+    | n
+      when (4 ≤ n)
+        ∧ (byte_at input i = 119)
+        ∧ (byte_at input (i + 1) = 97)
+        ∧ (byte_at input (i + 2) = 115) -> (
+          match byte_at input (i + 3) with
+            | 109 -> wasm_files
+            | 105 when (5 ≤ n) ∧ (byte_at input (i + 4) = 112) -> wasm_files
+            | _                                                -> native_files
+        )
+    | _ -> native_files
 
-// Keep offsets in the request. A missing field ends at the row end,
-// even if the next row has a tab.
+// A true flag means a library. Every profile builds binaries and suites.
+let {pub} has_output : products -> bool -> bool :=
+  | b0_files _ -> true
+  | _ false    -> true
+  | _ _        -> false
+
+// A missing field ends at the end of this row, even if the next row has a tab.
 let {pub} graph_row : ref (slice u8) -> u32 -> (u32, u32, u32, u32, u32) :=
   | input at -> (
     let (stop, next) := row_span input at;
@@ -251,8 +252,7 @@ let {pub} graph_row : ref (slice u8) -> u32 -> (u32, u32, u32, u32, u32) :=
     (first, second, third, stop, next)
   )
 
-// The graph and notes have LF or CR LF between rows. A final CR
-// without LF is part of the field. Return the end and the next start.
+// Graph and note rows end at LF or CR LF. A final CR alone is field data.
 let {pub} row_span : ref (slice u8) -> u32 -> (u32, u32) :=
   | text start -> (
     let (end, next) := raw_span text start;
