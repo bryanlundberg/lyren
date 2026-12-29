@@ -88,6 +88,12 @@ words of the view. A [slice](arrays.md#slices) passes its block, offset and
 length, even beside another input such as a counter. The caller lends
 these words for the turn. The owner must live across the transfer.
 
+A state can also be an enumeration or an inline sum whose payloads
+copy. An [option](../.x/tests/types/matches/options.lyr) can turn from
+`some` to `none` and a [result](../.x/tests/types/matches/results.lyr)
+from `ok` to `err`. Each turn matches the incoming tag and payload
+together. This does not handle a sum that owns a slot.
+
 An outer mutable place keeps its cell even when the arm moves its box.
 The next turn can refill the cell before the move runs again. When an
 arm can move an outer owner, the generator uses the tracking cells of
