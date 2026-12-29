@@ -6,8 +6,9 @@
 // with f64. Nothing owns, allocates or fails, and only a zero vector has no direction.
 // Vectors of any other length are not here, since a type of an array has no name yet.
 let env.core.(
+  arith.(bits, ieee),
   mem.(ref),
-  num.(f64),
+  num.(f64, u32),
   option.(none, option, some),
   simd.(simd),
 )
@@ -47,8 +48,73 @@ let {pub} dot : ref vector -> ref vector -> f64 :=
   | a b -> inner (halves (lanes a)) (halves (lanes b))
 
 let inner : split -> split -> f64 :=
-  | a b -> wide.near (total (product a b))
+  | a b -> rounded (product a b)
 
+// With u = 2^-53 and M the sum of the magnitudes of the three high parts,
+// the product errors together are at most u M and the two sum errors at most
+// 3 u M. Allow 64 u^2 M for the four additions in lo and rounding its bounds.
+// When the two ends disagree, retain all six parts.
+let rounded : (parts, parts) -> f64 :=
+  | (h, l) -> (
+    let x := simd.lane 0 h;
+    let y := simd.lane 1 h;
+    let z := simd.lane 2 h;
+    let (s, e) := wide.sum x y;
+    let (hi, f) := wide.sum s z;
+    let lo    := e + f + simd.lane 0 l + simd.lane 1 l + simd.lane 2 l;
+    let doubt := (magnitude x + magnitude y + magnitude z) * 0x1p-100;
+    match hi + (lo + doubt) with
+      | r when ieee.equal r (hi + (lo - doubt)) -> r
+      | _                                       -> exact (h, l)
+  )
+
+let magnitude : f64 -> f64 :=
+  | x -> bits.f64 (bits.u64 x & 0x7fffffffffffffff)
+
+// Keep the three products as an expansion of six nonoverlapping numbers.
+// Start with the first product. Add each new part from smallest to largest,
+// leaving the exact remainder at each step. No bit is lost to cancellation.
+let exact : (parts, parts) -> f64 :=
+  | (h, l) -> (
+    let (p, a) := wide.sum (simd.lane 1 l) (simd.lane 0 l);
+    let (c, b) := wide.sum p (simd.lane 0 h);
+    let (q, low) := wide.sum (simd.lane 1 h) a;
+    let (r, middle) := wide.sum q b;
+    let (top, high) := wide.sum r c;
+    third (simd.lane 2 h) (simd.lane 2 l) low middle high top
+  )
+
+let third : f64 -> f64 -> f64 -> f64 -> f64 -> f64 -> f64 :=
+  | h l a b c d -> (
+    let (p, e) := wide.sum l a;
+    let (q, f) := wide.sum p b;
+    let (r, g) := wide.sum q c;
+    let (s, i) := wide.sum r d;
+
+    let (t, first) := wide.sum h e;
+    let (u, second) := wide.sum t f;
+    let (v, third_part) := wide.sum u g;
+    let (w, fourth) := wide.sum v i;
+    finish 4 (wide.sum w s) fourth third_part second first
+  )
+
+// Add back from the largest until a sum rounds. The remaining parts are below
+// its last input bit, so only a tie can change. The first nonzero part decides
+// which way, and doubling the error reaches the neighbour exactly only at a tie.
+let finish : u32 -> (f64, f64) -> f64 -> f64 -> f64 -> f64 -> f64 :=
+  | 0 (s, _) _ _ _ _ -> s
+  | n (s, e) a b c d when ieee.equal e 0    -> finish (n - 1) (wide.sum s a) b c d 0
+  | n pair a b c d when ieee.equal a 0      -> finish (n - 1) pair b c d 0
+  | _ (s, e) a _ _ _ when (0 < e) ∧ (0 < a) -> beside s (e + e)
+  | _ (s, e) a _ _ _ when (e < 0) ∧ (a < 0) -> beside s (e + e)
+  | _ (s, _) _ _ _ _ -> s
+
+let beside : f64 -> f64 -> f64 :=
+  | s step -> match s + step with
+    | x when ieee.equal (x - s) step -> x
+    | _                              -> s
+
+// The squares in a length cannot cancel. Keep their sum as a pair for the root.
 let total : (parts, parts) -> (f64, f64) :=
   | (h, l) ->
     (simd.lane 0 h, simd.lane 0 l)
