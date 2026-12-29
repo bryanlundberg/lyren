@@ -626,8 +626,8 @@ optimizer whose `loads` ignores calls fails for 51 of the first 60.
 
 ### Steps
 
-A pass can also make a program slower. Each line of [steps.txt](steps.txt) pins how many
-instructions the engine runs for the compiled module, before and after all passes:
+The [first](steps.txt) and [second](remaining_steps.txt) tables pin the number of
+instructions the engine runs before and after all passes. A pass can cost steps.
 
 ```text
 NAME | MODULE | REQUEST | STEPS BEFORE | STEPS AFTER

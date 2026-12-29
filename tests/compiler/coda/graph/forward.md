@@ -244,3 +244,29 @@ extra Wasm instructions even on the first store's trapping path.
 
 Compare the [result](modules/separate_slots_less.coda), [edits](forwarding.txt),
 [calls](field_actions.txt) and [counts](steps.txt).
+
+## Fixed gaps
+
+Subtract the [affine forms](../../../../coda/graph/affine.lyr) first.
+If one term remains, write the difference as
+`m * (r + step*i) + d`. When `m * step` vanishes modulo 2^32 the gap
+is always `m*r + d`. Two independent inputs with the same fixed low
+bits cannot share i. Keep their two coefficients separate.
+
+In [fixed_gaps](modules/fixed_gaps.coda), let k = 2^29.
+
+- In `equal` and `back`, x is a multiple of eight, so (k + 1)x = x.
+  In `maybe`, x = 4 gives an in-bounds store followed by a load at
+  2^31 + 4. In `pair`, distinct inputs can address different words.
+- In `tag`, x is three modulo eight. Subtracting 3k after the product
+  recovers x. Subtracting one less in `late` reads a byte further on.
+  In `slot`, shifting a multiple of sixteen right by one leaves a
+  multiple of eight. In `lose`, shifting eight gives four.
+- In `zero`, kx always vanishes. In `high`, input four sets bit 31.
+- In `window`, the first comparison gives x < y. Since y fits in a
+  halfword, x + 3 < y + 3. In `short`, x = 8 and y = 9 leave no room
+  for x + 4. In `wrap`, y = 2^32 − 1 makes y + 3 wrap to two.
+  A fixed gap alone cannot justify either comparison.
+
+Compare the [result](modules/fixed_gaps_less.coda), [edits](forwarding.txt),
+[calls](field_actions.txt) and [counts](remaining_steps.txt).

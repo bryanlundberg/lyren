@@ -459,8 +459,8 @@ Follow up to eight sums, differences, products, left shifts or
 [bitwise offsets](../../tests/compiler/coda/graph/dependences.md#literal-fields)
 with a literal. For [x + x](../../tests/compiler/coda/graph/modules/twice_index.coda)
 double the scale and follow x once. [even](even.lyr) uses the steps and
-[abreast](vectors.md#loops-in-lanes) the addresses. Equal scales on a common
-base cancel in [differences](../../tests/compiler/coda/graph/loops.md#path-differences).
+[abreast](vectors.md#loops-in-lanes) the addresses. In [differences](../../tests/compiler/coda/graph/loops.md#path-differences),
+even unequal scales can give [fixed gaps](../../tests/compiler/coda/graph/forward.md#fixed-gaps).
 For [unsigned order](../../tests/compiler/coda/graph/loops.md#unsigned-order)
 compare the two words at each end and on both sides of each wrap.
 A difference modulo 2^32 alone cannot tell which word is smaller.
