@@ -273,6 +273,8 @@ Each of these changes made the replay fail when its cases were added.
   then ends `invalid 6`.
 - Hiding the handle in the local's own initializer. Case bound_reader
   then misses the conflict and returns 1.
+- Ending the walk outside the scope that binds the local too. Case
+  bound_after then returns 5 instead of reporting the conflict.
 - Letting the lending walk go on behind a local of the owner's name. Case
   bound_hiding then moves the outer handle and ends `invalid 1`.
 - Checking a loan where it is bound. Case bound_unread then ends
