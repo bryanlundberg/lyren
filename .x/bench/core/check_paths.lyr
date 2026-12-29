@@ -1,0 +1,61 @@
+let env.core.(
+  arith.(rem),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(some),
+)
+let env.samples.(native_slots)
+let env.std.(encoding.binary.(little, u32_at), host.(exit, failure, success))
+
+let storage := arena 2048
+
+let main : () -> exit / alloc, fail oom, state, diverge :=
+  | () -> (
+    let data : vec u8 := mut (vec.empty_in storage ());
+    fill data;
+    match vec.len data with
+      | 145 -> (
+        let handles := (16909060, 0, 78, 4294967295);
+        let short   := native_slots (mut data[0..143]) handles;
+        let long    := native_slots (mut data[0..145]) handles;
+        let intact  := unchanged data[0..145] 0 false;
+        let stored  := native_slots (mut data[0..144]) handles;
+        let safe    := unchanged data[0..145] 0 true;
+        match (short, long, intact, stored, safe) with
+          | (false, false, true, true, true) -> paths data[0..144]
+          | _                                -> failure 1
+      )
+      | _   -> failure 1
+  )
+
+let fill : mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | data when vec.len data < 145 -> (
+    vec.push 88 data;
+    fill data
+  )
+  | _                            -> ()
+
+// Check every peak and sample byte and the guard after the last slot.
+let unchanged : ref (slice u8) -> u32 -> bool -> bool / diverge :=
+  | data i written when i < slice.len data -> (
+    match data[i] with
+      | 88 -> unchanged data (i + 1) written
+      | _ when written ∧ i < 144 ∧ rem i 36 < 4 -> unchanged data (i + 1) written
+      | _                                       -> false
+  )
+  | _ _ _ -> true
+
+let paths : slice u8 -> exit :=
+  | data -> (
+    let lyren := u32_at little 0   data;
+    let rust  := u32_at little 36  data;
+    let go    := u32_at little 72  data;
+    let zig   := u32_at little 108 data;
+    match (lyren, rust, go, zig) with
+      | (some 16909060, some 0, some 78, some 4294967295) -> success
+      | _                                                 -> failure 1
+  )

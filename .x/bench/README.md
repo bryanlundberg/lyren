@@ -155,6 +155,10 @@ before the host, outside all measurements. The [sample reader](core/samples.lyr)
 reads a 36-byte slot for each tool. The handle and peak RSS precede seven
 sorted times. The CSV row reports the fourth, first and seventh times,
 in that order. A zero handle skips the slot.
+The [path writer](core/samples.lyr) checks the entire four-slot layout
+before storing the Lyren, Rust, Go and Zig handles in that order.
+Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_paths.lyr`
+to check the handle bytes, skipped tools and untouched measurements.
 The CSV reader walks all four slots in tool order. A clipped slot fails
 the report even when its handle is zero.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_native.lyr`
