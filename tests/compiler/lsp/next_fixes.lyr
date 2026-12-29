@@ -347,17 +347,15 @@ let mismatched_closers : bytes -> u32 :=
     let _       := exact (receive c) (next_published "x" 1 both);
     let at      := line_span 0 11 12;
     let replace := next_change "Replace ] with )" at ")";
-    let first   := cat (literal "[") replace (literal "]");
-    let _       := exact (fix_request c "1" at) (outline_result "1" first);
+    let _       := only_fix c "1" at replace;
     let _       := change c "x" 2 (patch (point (0, 11)) (point (0, 12)) ")");
     let _       := exact (receive c) (next_published "x" 2 0);
     let _       := change c "x" 3 (patch (point (0, 10)) (point (0, 10)) "[");
     let inner   := next_unclosed "x" 0 12 0 10 91;
     let _       := exact (receive c) (next_published "x" 3 inner);
     let insert  := next_fix "]" 0 12 "]";
-    let second  := cat (literal "[") insert (literal "]");
     let here    := line_span 0 12 12;
-    let _       := exact (fix_request c "2" here) (outline_result "2" second);
+    let _       := only_fix c "2" here insert;
     let _       := unicode_closer c;
     let _       := spaced_closer c;
     finish c 0
@@ -374,8 +372,7 @@ let unicode_closer : client -> u32 :=
     let _       := exact (receive c) (next_published "x" 4 both);
     let at      := line_span 0 14 15;
     let replace := next_change "Replace ) with ]" at "]";
-    let listed  := cat (literal "[") replace (literal "]");
-    exact (fix_request c "3" at) (outline_result "3" listed)
+    only_fix c "3" at replace
   )
 
 // Both ranges lead to the same edit on the second line. The comment and
@@ -390,9 +387,8 @@ let spaced_closer : client -> u32 :=
     let here    := line_span 0 11 11;
     let there   := line_span 1 2  3;
     let edit    := next_change "Replace } with ]" there "]";
-    let fixes   := cat (literal "[") edit (literal "]");
-    let _       := exact (fix_request c "4" here)  (outline_result "4" fixes);
-    let _       := exact (fix_request c "5" there) (outline_result "5" fixes);
+    let _       := only_fix c "4" here  edit;
+    let _       := only_fix c "5" there edit;
     let _       := change c "x" 6 (patch (point (1, 2)) (point (1, 3)) "]");
     let _       := exact (receive c) (next_published "x" 6 0);
     trailing_closer c
@@ -401,17 +397,16 @@ let spaced_closer : client -> u32 :=
 // A lone trailing ] can go. A token before another operand cannot.
 let trailing_closer : client -> u32 :=
   | c -> (
-    let _     := change c "x" 7 (replacement "let x := 1] // keep");
-    let item  := next_item 0 10 11 "14" "Unexpected token ]";
-    let _     := exact (receive c) (next_published "x" 7 item);
-    let at    := line_span 0 10 11;
-    let edit  := next_change "Delete ]" at "";
-    let fixes := cat (literal "[") edit (literal "]");
-    let _     := exact (fix_request c "6" at) (outline_result "6" fixes);
-    let _     := change c "x" 8 (patch (point (0, 10)) (point (0, 11)) "");
-    let _     := exact (receive c) (next_published "x" 8 0);
-    let _     := change c "x" 9 (replacement "let x := 1] 2");
-    let _     := exact (receive c) (next_published "x" 9 item);
+    let _    := change c "x" 7 (replacement "let x := 1] // keep");
+    let item := next_item 0 10 11 "14" "Unexpected token ]";
+    let _    := exact (receive c) (next_published "x" 7 item);
+    let at   := line_span 0 10 11;
+    let edit := next_change "Delete ]" at "";
+    let _    := only_fix c "6" at edit;
+    let _    := change c "x" 8 (patch (point (0, 10)) (point (0, 11)) "");
+    let _    := exact (receive c) (next_published "x" 8 0);
+    let _    := change c "x" 9 (replacement "let x := 1] 2");
+    let _    := exact (receive c) (next_published "x" 9 item);
     exact (fix_request c "7" at) (outline_result "7" (literal "[]"))
   )
 
@@ -419,18 +414,23 @@ let trailing_closer : client -> u32 :=
 // its own line, where the fix inserts the ), and the steps behind it keep their trees.
 let group_fixes :=
   | (path : bytes) -> (
-    let c      := next_client path;
-    let head   := "let f := | (g : u32 -> u32) (x : u32) : u32 ->\\n  let y := g (x\\n";
-    let text   := append (literal head) (literal "  let z := y\\n  z");
-    let _      := open_document c "x" "1" text;
-    let error  := next_unclosed "x" 1 15 1 13 40;
-    let _      := exact (receive c) (next_published "x" 1 error);
-    let close  := next_fix ")" 1 15 ")";
-    let whole  := span (point (0, 0), point (3, 3));
-    let listed := cat (literal "[") close (literal "]");
-    let _      := exact (fix_request c "1" whole) (outline_result "1" listed);
-    let _      := change c "x" 2 (patch (point (1, 15)) (point (1, 15)) ")");
-    let _      := exact (receive c) (next_published "x" 2 0);
+    let c     := next_client path;
+    let head  := "let f := | (g : u32 -> u32) (x : u32) : u32 ->\\n  let y := g (x\\n";
+    let text  := append (literal head) (literal "  let z := y\\n  z");
+    let _     := open_document c "x" "1" text;
+    let error := next_unclosed "x" 1 15 1 13 40;
+    let _     := exact (receive c) (next_published "x" 1 error);
+    let close := next_fix ")" 1 15 ")";
+    let whole := span (point (0, 0), point (3, 3));
+    let _     := only_fix c "1" whole close;
+    let _     := change c "x" 2 (patch (point (1, 15)) (point (1, 15)) ")");
+    let _     := exact (receive c) (next_published "x" 2 0);
+    let _     := change c "x" 3 (replacement "let x := ([1");
+    let inner := next_unclosed "x" 0 12 0 10 91;
+    let outer := next_unclosed "x" 0 12 0 9  40;
+    let both  := cat inner (literal ",") outer;
+    let _     := exact (receive c) (next_published "x" 3 both);
+    let _     := only_fix c "2" (line_span 0 12 12) (next_fix "])" 0 12 "])");
     finish c 0
   )
 

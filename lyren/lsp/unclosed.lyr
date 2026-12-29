@@ -2,7 +2,7 @@
 // so it stands at the opening sign. syntax.lyr reports the other missing parts.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(alloc, bytes, get, put)
 
 // A mismatched sign can follow the missing close. A string or character
 // literal that took the sign still gets its own error instead.
@@ -40,8 +40,9 @@ let last_part : bytes -> u32 -> u32 -> u32 :=
 
 let closing_byte : bytes -> u32 -> u32 :=
   | b group -> match node_detail b group with
-    | 40 -> 41
-    | _  -> node_detail b group + 2
+    | 91  -> 93
+    | 123 -> 125
+    | _   -> 41
 
 let has_byte : bytes -> u32 -> u32 -> u32 -> bool :=
   | b sign i end -> match i with
@@ -68,3 +69,38 @@ let report_open : bytes -> bytes -> u32 -> u32 :=
       | _ -> put_call out b call takes close;
     item_end out
   )
+
+// The fix walk meets missing closes from the inside out. If the next
+// one is at the same offset, hold this sign for the last one to write.
+// Its replacement can then cover a stray sign as well. These registers
+// of the fix state lie between the quote positions and the path.
+let close_text : bytes -> bytes -> u32 -> u32 -> u32 -> bytes :=
+  | b state node parent next -> (
+    let sign := match node_kind b parent with
+      | 35 -> 125
+      | _  -> closing_byte b parent;
+    let n    := load_word state 32 + 1;
+    let _    := put (state, 35 + n, sign);
+    let more := match true with
+      | _ when syntax_height_limit = n -> false
+      | _ when next = 0                -> false
+      | _ when missing_close_node b next -> node_start b node = node_start b next
+      | _                                -> false;
+    match more with
+      | true  -> (
+        let _ := store_word state 32 n;
+        ""
+      )
+      | false -> (
+        let _ := store_word state 32 0;
+        copy_closes state (alloc n) n
+      )
+  )
+
+let copy_closes : bytes -> bytes -> u32 -> bytes :=
+  | state text n -> match n with
+    | 0 -> text
+    | _ -> (
+      let _ := put (text, n - 1, get (state, 35 + n));
+      copy_closes state text (n - 1)
+    )

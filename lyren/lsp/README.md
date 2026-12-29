@@ -486,9 +486,9 @@ InvalidParams. A parse limit or a configuration gives `null`.
 
 `textDocument/codeAction` offers quick fixes and edits to write a pattern’s type.
 [`context.only`](pattern_types.md#choosing-code-actions) selects which to return.
-A fix can insert `->`, `)`, `]`, `}` for a group or hole, `:=`, a comma for a one-field
-product or `;` after a step. It replaces `=` with `:=` at a binding. In `(1 ]` it replaces
-`]` with `)`, keeping spaces and comments. In `([1)` it inserts `]` before the outer `)`.
+A fix inserts `->`, `:=`, a field or product comma, `;` after a step or a missing close.
+In `([1` it inserts `])` together. In `([1)` it inserts only `]`. In `(1 ]` it replaces
+`]` with `)`, keeping spaces and comments. At a binding it replaces `=` with `:=`.
 It deletes a lone final closer in `1]` and a trailing `;`, leaving a space in `1;let`.
 It moves a prefix quantity across spaces or tabs, as in `(0 x : a)` to `(x @ 0 : a)`.
 The author supplies headers, bodies, operands, values and `with` if a subject took a bar.
