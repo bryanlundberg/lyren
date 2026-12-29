@@ -281,18 +281,28 @@ with single-letter replies and require the unmatched reply diagnostic.
 They also fill it with blank lines and require a successful empty replay.
 
 After indexing all lines, the comparator uses the rest of the same arena
-to cache the first `id` span of each row in order. Both neighbor searches
-and checks for earlier claims use these spans. A refused push or malformed
-id ends the cache. Searches read uncached fields only when they reach them.
+to cache the first `id` span of each row in order. Neighbor searches use
+these spans. A refused push or malformed id ends the cache. Searches
+read uncached fields only when they reach them.
 The row itself still checks for duplicate fields. The [controls](probes/probes.lyr)
 put a malformed id after a pending scenario and a neighbor. A link to the
 scenario lets both rows print before the error. A link to an absent id
 reaches the error before either row prints.
 
+Keep claims separately from the optional cache. The comparator reserves
+16384 zeroed 64-bit slots, each holding the start and end of a claimed
+id. A linked row needs an id and a scenario or neighbor. In a standalone
+subset only matched fixtures claim a slot, and each also needs a header
+and a verdict. Each claim costs more than 12 input bytes, so the table
+cannot fill. Compare the complete id on a collision and continue to the
+next slot for a different id. The [controls](groups.lyr) distinguish
+`az` from `bY` in the same slot and check duplicates of each.
+
 The [dense row controls](groups.lyr) put 65536 extra replies before
 a neighbor and its target. This grows the line vector to its largest
 capacity. The forward link must still resolve. A second claim after
 the target must still fail before the unmatched replies are reported.
+Two pending rows with the same id must also fail at this size.
 
 A row reaches verdict lookup only after its id matches a fixture header.
 That id has no spaces, so its length gives the only possible end of the
@@ -329,6 +339,14 @@ For example, changing `neighbor` to `scenario` for `byte` used to print the
 same rejection and skip its link to `scalar`. The [controls](groups.lyr)
 require a failure before the listing starts. They keep `bytex` distinct
 from `byte` and check that only the scenario can be pending.
+
+The controls run the same pending cases with `--suite` and `--catalog`.
+Both modes require a nonempty, unique id for each pending scenario.
+Otherwise the listing could have a blank name or a neighbor could link
+to either of two scenarios. Report a missing id before printing the name.
+On a duplicate pending id, print the id and the error in place of a
+second pending verdict. A repeated fixture still fails after its verdict.
+The standalone subset keeps its more permissive pending rows.
 
 For synthetic names, `compare --suite` checks the links within the input
 alone. Without arguments the comparator also allows omitted targets.

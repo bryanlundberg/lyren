@@ -1,12 +1,12 @@
 // Suite 39. Read the construction rows and select the part of each verdict
 // to print. Span ends are exclusive.
 let env.core.(
-  array.(slice, vec),
+  array.(array, slice, vec),
   bool.(bool, decide_bool, false, true),
   effect.(attempt, diverge, fail, state),
   failure.(oom),
-  mem.(alloc, arena, mut),
-  num.(u8, u32),
+  mem.(alloc, arena, mut, stack),
+  num.(u8, u32, u64),
   option.(none, some),
   result.(err, ok),
   text.(bytes, str, string),
@@ -84,8 +84,9 @@ let replay : bytes -> mode -> exit / alloc, io, state, diverge :=
         let lines := vec.view spans;
         let ids : vec (u32, u32) := mut (vec.empty_in space ());
         cache_ids input lines first last ids;
+        let seen := mut (stack.array u64 16384);
         match with attempt (
-          compare_rows input scope first last lines (vec.view ids)
+          compare_rows input scope first last lines (vec.view ids) seen
         ) with
           | ok ()   -> success
           | err why -> refused why
@@ -124,26 +125,31 @@ let index_input :
 
 let compare_rows :
   bytes -> mode -> u32 -> u32 -> slice (u32, u32) -> slice (u32, u32) ->
-    () / io, fail str, diverge :=
-  | input scope first last spans ids when first ≤ last ∧ last ≤ slice.len spans -> (
-    let verdicts := spans[0..first];
-    let rows     := spans[first..last];
-    let headers  := spans[last..slice.len spans];
-    match scope with
-      | subset  -> ()
-      | linked  -> links input rows ids 0
-      | catalog -> (
-        links input rows ids 0;
-        roles input rows headers 0
-      );
-    let matched := check_rows input rows ids verdicts headers 0 0;
-    match slice.len headers - matched with
-      | 0 when first = matched ->
-        emit (bytes "defaults: every fixture checked against its row\n")
-      | 0 -> fail "verdict: no fixture for a reply"
-      | _ -> fail "fixtures: a fixture has no row or two rows"
-  )
-  | _ _ _ _ _ _ -> fail "input: cannot index rows"
+    mut (array u64 16384) -> () / io, fail str, diverge, state :=
+  | input scope first last spans ids seen
+    when first ≤ last ∧ last ≤ slice.len spans -> (
+      let verdicts := spans[0..first];
+      let rows     := spans[first..last];
+      let headers  := spans[last..slice.len spans];
+      let complete := match scope with
+        | subset  -> false
+        | linked  -> (
+          links input rows ids 0;
+          true
+        )
+        | catalog -> (
+          links input rows ids 0;
+          roles input rows headers 0;
+          true
+        );
+      let matched := check_rows input rows verdicts headers complete 0 0 seen;
+      match slice.len headers - matched with
+        | 0 when first = matched ->
+          emit (bytes "defaults: every fixture checked against its row\n")
+        | 0 -> fail "verdict: no fixture for a reply"
+        | _ -> fail "fixtures: a fixture has no row or two rows"
+    )
+  | _ _ _ _ _ _ _ -> fail "input: cannot index rows"
 
 // The group program reads these same two lists. A missing scenario
 // fixture cannot turn a listed program into a pending row.
@@ -223,7 +229,7 @@ let scenario :
   bytes -> slice (u32, u32) -> slice (u32, u32) -> (u32, u32) ->
     bool / fail str, diverge :=
   | input rows ids target -> (
-    let at := find_row input rows ids 0 (slice.len rows) target;
+    let at := find_row input rows ids 0 target;
     match at < slice.len rows with
       | false -> false
       | true  -> (
@@ -235,9 +241,9 @@ let scenario :
   )
 
 let find_row :
-  bytes -> slice (u32, u32) -> slice (u32, u32) -> u32 -> u32 -> (u32, u32) ->
+  bytes -> slice (u32, u32) -> slice (u32, u32) -> u32 -> (u32, u32) ->
     u32 / fail str, diverge :=
-  | input rows ids i stop target when i < stop ∧ i < slice.len rows -> (
+  | input rows ids i target when i < slice.len rows -> (
     let (first, last) := match i < slice.len ids with
       | true  -> ids[i]
       | false -> (
@@ -246,34 +252,75 @@ let find_row :
       );
     match same_part input first last target with
       | true  -> i
-      | false -> find_row input rows ids (i + 1) stop target
+      | false -> find_row input rows ids (i + 1) target
   )
-  | _ _ _ _ stop _ -> stop
+  | _ rows _ _ _ -> slice.len rows
 
+// Only complete collections require an id for a pending row. Record a
+// fixture claim after its verdict, so an earlier mismatch still wins.
 let check_rows :
-  bytes -> slice (u32, u32) -> slice (u32, u32) -> slice (u32, u32) ->
-    slice (u32, u32) -> u32 -> u32 -> u32 / io, fail str, diverge :=
-  | input rows ids verdicts headers i matched when i < slice.len rows -> (
+  bytes -> slice (u32, u32) -> slice (u32, u32) -> slice (u32, u32) -> bool -> u32 ->
+    u32 -> mut (array u64 16384) -> u32 / io, fail str, diverge, state :=
+  | input rows verdicts headers complete i matched seen when i < slice.len rows -> (
     let (start, stop) := rows[i];
     let id := row_field input (bytes "\"id\"") start stop;
+    match (complete, id) with
+      | (false, _) -> ()
+      | (_, (first, last)) when first = last -> fail "rows: missing id"
+      | _                                    -> ();
     span input id;
     emit (bytes " ");
     let used := match has_source input headers 0 id with
       | false -> (
         check_pending input start stop;
+        match complete with
+          | false -> ()
+          | _     -> claim input id seen "rows: duplicate id";
         emit (bytes "pending\n");
         0
       )
       | true  -> (
         let result := check_fixture input start stop (unique_verdict input verdicts id);
-        // A second claim could mask an unclaimed fixture.
-        match find_row input rows ids 0 i id < i with
-          | true  -> fail "fixtures: a fixture has no row or two rows"
-          | false -> result
+        claim input id seen "fixtures: a fixture has no row or two rows";
+        result
       );
-    check_rows input rows ids verdicts headers (i + 1) (matched + used)
+    check_rows input rows verdicts headers complete (i + 1) (matched + used) seen
   )
-  | _ _ _ _ _ _ matched -> matched
+  | _ _ _ _ _ _ matched _ -> matched
+
+// A linked row has both id and scenario or neighbor. A matched fixture
+// has a verdict and header as well. Either costs more than 12 bytes,
+// so the 196608-byte input cannot fill the table. Zero is an empty slot.
+let claim :
+  bytes -> (u32, u32) -> mut (array u64 16384) -> str ->
+    () / state, fail str, diverge :=
+  | input (start, stop) seen why -> (
+    let at := slot input start stop 0;
+    insert input (start, stop) seen at why
+  )
+
+let slot : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | input i stop h when i < stop ∧ i < slice.len input ->
+    slot input (i + 1) stop ((h * 33 + u32 input[i]) & 16383)
+  | _ _ _ h -> h
+
+let insert :
+  bytes -> (u32, u32) -> mut (array u64 16384) -> u32 -> str ->
+    () / state, fail str, diverge :=
+  | input (start, stop) seen at why when at < 16384 -> (
+    match seen[at] with
+      | 0     -> (
+        seen[at] := (u64 start << 32) + u64 stop;
+      )
+      | entry -> (
+        let a := u32 (entry >> 32);
+        let b := u32 (entry & 0xffffffff);
+        match same_part input a b (start, stop) with
+          | true  -> fail why
+          | false -> insert input (start, stop) seen ((at + 1) & 16383) why
+      )
+  )
+  | _ _ _ _ _ -> fail "input: cannot index ids"
 
 let check_fixture : bytes -> u32 -> u32 -> (u32, u32) -> u32 / io, fail str, diverge :=
   | _ _ _ (said, end) when said = end -> fail "verdict: missing for a fixture"

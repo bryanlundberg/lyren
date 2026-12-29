@@ -53,9 +53,8 @@ let suite_controls : str -> () / async, diverge, fail str, process :=
   | dir -> (
     check_copies dir;
     repeated_fields dir;
-    catalog_roles     dir;
-    catalog_scenarios dir;
-    field_cases dir 0;
+    catalog_cases dir "--catalog" 0;
+    catalog_cases dir "--suite"   26;
     dense_input dir;
     dense_rows  dir
   )
@@ -127,47 +126,50 @@ let seed_error : str -> string -> str -> string -> () / async, fail str, process
 
 // The rejected verdict is valid for either role. Only the group list
 // distinguishes byte from a scenario with the same prefix.
-let catalog_roles : str -> () / async, fail str, process :=
-  | dir -> (
+let catalog_roles : u32 -> (string, u8, string) :=
+  | i -> (
     let head    := "byte rejected type@3\n{\"id\":\"byte\",\"status\":\"rejected\",";
     let tail    := "\"rule\":\"type\"}\n{\"id\":\"bytex\",\"scenario\":\"pending\"}\n";
     let valid   := "${head}\"neighbor\":\"bytex\",${tail}";
     let listing := "byte rejected type\nbytex pending\n";
     let done    := "defaults: every fixture checked against its row\n";
-    catalog_check dir "${valid}// row byte" 0 "${listing}${done}";
-    catalog_check dir "${valid}" 1 "byte replay FAIL rows: missing adjacent fixture\n";
-    let wrong := "${head}\"scenario\":\"bytex\",${tail}// row byte";
-    catalog_check dir wrong 1 "byte replay FAIL rows: expected a neighbor\n";
-    let other :=
+    let wrong   := "${head}\"scenario\":\"bytex\",${tail}// row byte";
+    let other   :=
       "{\"id\":\"bytex\",\"neighbor\":\"p\"}\n{\"id\":\"p\",\"scenario\":\"ok\"}\n";
-    catalog_check dir "${other}" 1 "bytex replay FAIL rows: expected a scenario\n"
+    match i with
+      | 0 -> ("${valid}// row byte", 0, "${listing}${done}")
+      | 1 -> (valid,      1, "byte replay FAIL rows: missing adjacent fixture\n")
+      | 2 -> (wrong,      1, "byte replay FAIL rows: expected a neighbor\n")
+      | _ -> ("${other}", 1, "bytex replay FAIL rows: expected a scenario\n")
   )
 
 // A listed scenario cannot quietly become pending. A pending scenario
 // sharing its prefix cannot borrow a verdict and a source header.
-let catalog_scenarios : str -> () / async, fail str, process :=
-  | dir -> (
+let catalog_scenarios : u32 -> (string, u8, string) :=
+  | i -> (
     let row  := "{\"id\":\"direct\",\"scenario\":\"unit\",\"status\":\"accepted\"}\n";
     let near := "{\"id\":\"directx\",\"scenario\":\"next\",\"status\":\"accepted\"}\n";
     let said := "direct accepted entries 0\n";
     let done := "defaults: every fixture checked against its row\n";
     let source := "// row direct\n";
-    catalog_check
-      dir "${said}${row}${near}${source}" 0 "${said}directx pending\n${done}";
-    catalog_check
-      dir "${row}${near}" 1 "direct replay FAIL rows: missing scenario fixture\n";
-    let extra := "directx accepted entries 0\n${near}// row directx\n";
-    catalog_check dir extra 1 "directx replay FAIL rows: unlisted scenario fixture\n"
+    let extra  := "directx accepted entries 0\n${near}// row directx\n";
+    match i with
+      | 4 -> ("${said}${row}${near}${source}", 0, "${said}directx pending\n${done}")
+      | 5 -> ("${row}${near}", 1, "direct replay FAIL rows: missing scenario fixture\n")
+      | _ -> (extra, 1, "directx replay FAIL rows: unlisted scenario fixture\n")
   )
 
-// Keep one asynchronous call site for the verdict and identity controls.
+// Keep one asynchronous call site for all catalog controls.
 // Repeating it per row exhausts the generator's output buffer.
-let field_cases : str -> u32 -> () / async, diverge, fail str, process :=
-  | _ 19  -> ()
-  | dir i -> (
-    let (input, code, expected) := field_case i;
-    catalog_check dir input code expected;
-    field_cases dir (i + 1)
+let catalog_cases : str -> str -> u32 -> () / async, diverge, fail str, process :=
+  | _ _ 32     -> ()
+  | dir mode i -> (
+    let (input, code, expected) := match i with
+      | n when n < 4 -> catalog_roles     n
+      | n when n < 7 -> catalog_scenarios n
+      | _            -> field_case (i - 7);
+    group_check dir mode input code expected;
+    catalog_cases dir mode (i + 1)
   )
 
 let field_case : u32 -> (string, u8, string) / fail str :=
@@ -180,7 +182,8 @@ let field_case : u32 -> (string, u8, string) / fail str :=
   | 12            -> expected_feature 0
   | 13            -> expected_feature 1
   | i when i < 17 -> identity_case i
-  | i             -> pending_identity i
+  | i when i < 19 -> pending_identity i
+  | i             -> pending_claim    i
 
 let valid :
   str := "rejected type\np pending\ndefaults: every fixture checked against its row"
@@ -267,11 +270,46 @@ let pending_identity : u32 -> (string, u8, string) / fail str :=
     ("${first}${target}// row byte\n", 1, "${why}")
   )
 
-let catalog_check : str -> string -> u8 -> string -> () / async, fail str, process :=
-  | dir input code expected -> (
+// The different ids az and bY start at the same slot. Probe past the
+// first before comparing the displaced one with a later claim.
+let pending_claim : u32 -> (string, u8, string) / fail str :=
+  | i -> (
+    let row       := "{\"scenario\":\"one\"}\n";
+    let blank     := "{\"id\":\"\",\"scenario\":\"one\"}\n";
+    let missing   := "replay FAIL rows: missing id\n";
+    let first     := "{\"id\":\"az\",\"scenario\":\"one\"}\n";
+    let other     := "{\"id\":\"bY\",\"scenario\":\"two\"}\n";
+    let prefix    := "az pending\nbY pending\n";
+    let duplicate := "replay FAIL rows: duplicate id\n";
+    let good      := "defaults: every fixture checked against its row\n";
+    match i with
+      | 19 -> ("${row}",   u8 1, "${missing}")
+      | 20 -> ("${blank}", u8 1, "${missing}")
+      | 21 -> ("${first}${other}",         u8 0, "${prefix}${good}")
+      | 22 -> ("${first}${other}${first}", u8 1, "${prefix}az ${duplicate}")
+      | 23 -> ("${first}${other}${other}", u8 1, "${prefix}bY ${duplicate}")
+      | 24 -> ambiguous_target ()
+      | _  -> fail "missing pending claim control"
+  )
+
+let ambiguous_target : () -> (string, u8, string) :=
+  | () -> (
+    let reply  := "byte rejected type@3\n";
+    let row    := "{\"id\":\"byte\",\"neighbor\":\"p\",";
+    let status := "\"status\":\"rejected\",\"rule\":\"type\"}\n";
+    let a      := "{\"id\":\"p\",\"scenario\":\"one\"}\n";
+    let b      := "{\"id\":\"p\",\"scenario\":\"two\"}\n";
+    let lines  := "byte rejected type\np pending\n";
+    let input  := "${reply}${row}${status}${a}${b}// row byte\n";
+    (input, u8 1, "${lines}p replay FAIL rows: duplicate id\n")
+  )
+
+let group_check :
+  str -> str -> string -> u8 -> string -> () / async, fail str, process :=
+  | dir mode input code expected -> (
     let child :=
       program "${dir}defaults-compare"
-        |> with_argument "--catalog"
+        |> with_argument "${mode}"
         |> with_input input;
     expect_output child "fixture group" code expected
   )
@@ -301,12 +339,16 @@ let dense_rows : str -> () / async, fail str, process :=
     let last  := "{\"id\":\"p\",\"scenario\":\"pending\"}\n";
     let head  := "${extra}byte rejected type@3\n${first}${row}${last}";
     let shown := "q pending\nbyte rejected type\np pending\n";
+    group_check
+      dir "--catalog" "${extra}${first}${first}" 1
+      "q pending\nq replay FAIL rows: duplicate id\n";
     let twice := "replay FAIL fixtures: a fixture has no row or two rows\n";
-    catalog_check
-      dir "${head}// row byte\n" 1
+    group_check
+      dir "--catalog" "${head}// row byte\n" 1
       "${shown}replay FAIL verdict: no fixture for a reply\n";
-    catalog_check
-      dir "${head}${row}// row byte\n" 1 "${shown}byte rejected type\n${twice}"
+    group_check
+      dir "--catalog" "${head}${row}// row byte\n" 1
+      "${shown}byte rejected type\n${twice}"
   )
 
 // Source order is lost when the comparator looks up fixtures by id.
