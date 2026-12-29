@@ -85,8 +85,10 @@ thread.
 
 [primes.lyr](primes.lyr) is an example of a program with a team. It has to write
 the same lines with one worker and with four. The [sieve](sieve/sieve.lyr)
-marks multiples in both the initial table and each worker's segment. The
-first segment skips 0 and 1 when counting the unmarked entries.
+stores the gaps between primes in the part of the initial table it has
+already read. Each worker marks only odd numbers in its half-million range.
+The first range counts the unmarked slot for 1 in place of 2, the only even
+prime. Later ranges start above 2.
 
 [copy.lyr](copy.lyr) is an example that reads and writes files on its workers.
 `copy WORKERS SOURCE TARGET [SOURCE TARGET]...` gives each pair a worker, which

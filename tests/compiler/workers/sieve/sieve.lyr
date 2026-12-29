@@ -1,15 +1,51 @@
 // Both the table of small primes and each worker's segment start at zero.
 // A one marks a composite. Different primes can mark the same position.
 let env.core.(
-  arith.(mod),
+  arith.(div, mod),
   array.(slice),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(diverge, state),
   mem.(mut),
   num.(u8, u32),
   option.(none, option, some),
   text.(bytes),
 )
+
+// Store each distance in the part of the sieve already read. When
+// scanning prime p there are fewer than p earlier primes. No later
+// candidate or multiple can read a position we have overwritten.
+let {pub} fill_gaps : mut (slice u8) -> u32 -> bool / state, diverge :=
+  | marks count when slice.len marks = 65536 -> gather marks 2 0 0 count
+  | _ _ -> false
+
+let gather : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool / state, diverge :=
+  | marks candidate previous at count -> (
+    match next_prime marks candidate with
+      | none -> decide_bool (at = count)
+      | some prime when at < slice.len marks ∧ at < prime ∧ prime - previous < 256 -> (
+        marks[at] := u8 (prime - previous);
+        gather marks (prime + 1) prime (at + 1) count
+      )
+      | _ -> false
+  )
+
+let {pub} step := (
+  | finished
+  | factor u32
+  | bad_gap
+)
+
+// The caller built the differences before starting any worker.
+// Once the square is past the segment all later squares are too.
+let {pub} next_factor : bytes -> u32 -> u32 -> u32 -> u32 -> step :=
+  | gaps i previous start width when i < slice.len gaps -> (
+    let prime := previous + u32 gaps[i];
+    match prime with
+      | p when p ≤ previous ∨ p < 2 ∨ 65536 ≤ p      -> bad_gap
+      | p when start ≤ p * p ∧ width ≤ p * p - start -> finished
+      | p -> factor p
+  )
+  | _ _ _ _ _ -> bad_gap
 
 // Start at two, then resume one past the previous prime. Strike its
 // multiples before returning so the next scan skips every composite.
@@ -30,15 +66,39 @@ let {pub} next_prime : mut (slice u8) -> u32 -> option u32 / state, diverge :=
 // without rounding the segment start up beyond the end of a word.
 let {pub} mark_multiples : mut (slice u8) -> u32 -> u32 -> bool / state, diverge :=
   | marks start prime when 1 < prime ∧ prime < 65536 -> (
-    let square := prime * prime;
-    let offset := match mod start prime with
-      | _ when start ≤ square -> square - start
-      | 0         -> 0
-      | remainder -> prime - remainder;
-    strike marks prime offset;
+    strike marks prime (offset start prime);
     true
   )
   | _ _ _ -> false
+
+// Slot i represents start + 2*i + 1. For an odd prime the first
+// odd multiple is either the first multiple or one prime later.
+// Each following odd multiple is two primes away, or prime slots.
+let {pub} mark_odds : mut (slice u8) -> u32 -> u32 -> bool / state, diverge :=
+  | _ start 2 when mod start 2 = 0 -> true
+  | marks start prime when 2 < prime ∧ prime < 65536 ∧ odd_stride start prime -> (
+    let first := offset start prime;
+    // A square minus the even start is already odd. Only the
+    // remainder case needs an addition, and first is below prime.
+    let odd := match mod first 2 with
+      | 0 -> first + prime
+      | _ -> first;
+    strike marks prime (div odd 2);
+    true
+  )
+  | _ _ _ -> false
+
+let odd_stride : u32 -> u32 -> bool :=
+  | start prime -> decide_bool (mod prime 2 = 1) ∧ decide_bool (mod start 2 = 0)
+
+let offset : u32 -> u32 -> u32 :=
+  | start prime when start ≤ prime * prime -> prime * prime - start
+  | start prime when 0 < prime -> (
+    match mod start prime with
+      | 0         -> 0
+      | remainder -> prime - remainder
+  )
+  | _ _ -> 0
 
 // The step is a prime. A square outside the segment needs no mark.
 let strike : mut (slice u8) -> u32 -> u32 -> () / state, diverge :=

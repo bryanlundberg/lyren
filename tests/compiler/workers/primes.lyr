@@ -13,12 +13,13 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 let env.deps.compiler.backends.native.host_process.(host_arg)
 let env.deps.compiler.backends.native.process.(argc, process_exit)
-let env.std.collections.words
 let env.std.encoding.little
 let env.std.io.print
 let env.std.thread
 let env.package.compiler.workers.counts.(prime_team)
-let env.package.compiler.workers.sieve.(mark_multiples, next_prime, unmarked)
+let env.package.compiler.workers.sieve.(
+  bad_gap, factor, fill_gaps, finished, mark_odds, next_factor, unmarked
+)
 
 let main : () -> () :=
   | () -> match argc 0 with
@@ -71,47 +72,35 @@ let report : thread.team -> bytes -> bytes -> u32 -> () :=
       )
       | thread.over -> ()
 
-let width := 500000
+let width       := 500000
 
-// Mark the numbers of a part that a smaller prime divides, and count the rest.
-// The first part starts with 0 and 1, which are no primes.
+let prime_count := 6542
+
+// Keep just the odd numbers. In the first part the unmarked slot for
+// 1 counts the only even prime, 2. All later parts start above 2.
 let primes_of : u32 -> bytes -> u32 :=
   | part primes -> (
-    let marks := alloc width;
-    let _     := sieve marks (width * part) primes 0;
-    match part with
-      | 0 -> unmarked marks 2
-      | _ -> unmarked marks 0
+    let marks := alloc (width / 2);
+    let _     := sieve marks (width * part) primes 0 0;
+    unmarked marks 0
   )
 
-let sieve : bytes -> u32 -> bytes -> u32 -> u32 :=
-  | marks start primes index -> match size primes / 4 - index with
-      | 0 -> index
-      | _ -> (
-        let prime := words.load primes index;
-        match mark_multiples marks start prime with
-          | true  -> sieve marks start primes (index + 1)
-          | false -> process_exit 1
-      )
+let sieve : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | marks start gaps i previous -> match i with
+    | _ when i = prime_count -> i
+    | _ -> match next_factor gaps i previous start (2 * size marks) with
+      | bad_gap  -> process_exit 1
+      | finished -> i
+      | factor p -> match mark_odds marks start p with
+        | true  -> sieve marks start gaps (i + 1) p
+        | false -> process_exit 1
 
-// The 6,542 primes below 65,536.
+// A byte per prime below 65,536, copied to each worker with the caller.
 let small_primes : () -> bytes :=
   | () -> (
-    let primes := alloc (4 * 6542);
-    let count  := gather primes (alloc 65536) 2 0;
-    let _      := match count - size primes / 4 with
-      | 0 -> 0
-      | _ -> process_exit 1;
-    primes
-  )
-
-let gather : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | primes marks candidate count -> (
-    let (found, prime) := next_prime marks candidate;
-    match found with
-      | false -> count
-      | true  -> (
-        let _ := words.store primes prime count;
-        gather primes marks (prime + 1) (count + 1)
-      )
+    let gaps := alloc 65536;
+    let _    := match fill_gaps gaps prime_count with
+      | true  -> 0
+      | false -> process_exit 1;
+    gaps
   )
