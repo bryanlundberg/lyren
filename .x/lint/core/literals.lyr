@@ -1,0 +1,189 @@
+// Hide multiline text in the order rule's private source buffer. Keep
+// every line feed and byte offset. The declaration and call passes then
+// see the same expressions, even after the closing quotes.
+let env.core.(
+  arith.(rem),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
+  num.(u8, u32),
+)
+
+let {pub} mask_text : mut (slice u8) -> u32 -> u32 / state :=
+  | data end when end ≤ slice.len data -> scan end data 0 end
+  | _ _ -> 0
+
+let scan : u32 -> mut (slice u8) -> u32 -> u32 -> u32 / state :=
+  | left data at end when 0 < left ∧ at < end ∧ at < slice.len data -> (
+    let next := match u32 data[at] with
+      | 34 -> string_end data at end
+      | 39 -> quoted data (at + 1) end 39 false
+      | 47 when follows data at end 47 -> line_end data (at + 2) end
+      | _                              -> at + 1;
+    scan (left - 1) data next end
+  )
+  | _ _ at _ -> at
+
+let string_end : mut (slice u8) -> u32 -> u32 -> u32 / state :=
+  | data at end -> (
+    let stop  := quotes data (at + 1) end;
+    let width := stop - at;
+    let raw   := raw_before data at;
+    match width with
+      | _ when 2 < width ∧ opener data stop end -> (
+        blank data at stop;
+        let line := line_end data stop end + 1;
+        block (end - stop) data line end width raw
+      )
+      | _ when rem width 2 = 0 -> stop
+      | _                      -> quoted data stop end 34 raw
+  )
+
+let opener : ref (slice u8) -> u32 -> u32 -> bool :=
+  | data at end when at < end ∧ at < slice.len data -> (
+    match data[at] with
+      | 10 -> true
+      | 13 -> follows data at end 10
+      | _  -> false
+  )
+  | _ _ _ -> false
+
+let block : u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> bool -> u32 / state :=
+  | left data line end width raw when 0 < left ∧ line < end -> (
+    let start := indentation data line end;
+    let stop  := quotes data start end;
+    match stop with
+      | _ when decide_bool (stop - start = width) ∧ boundary data stop end -> (
+        blank data start stop;
+        stop
+      )
+      | _ -> (
+        let last := line_end data stop end;
+        body (last - line) data line last raw;
+        block (left - 1) data (last + 1) end width raw
+      )
+  )
+  | _ _ _ end _ _ -> end
+
+let boundary : ref (slice u8) -> u32 -> u32 -> bool :=
+  | _ at end when at = end             -> true
+  | data at _ when at < slice.len data -> closes (u32 data[at])
+  | _ _ _ -> false
+
+// Keep the braces around each expression. A literal dollar in raw
+// text or after a backslash must not introduce a caller.
+let body : u32 -> mut (slice u8) -> u32 -> u32 -> bool -> () / state :=
+  | left data at end raw when 0 < left ∧ at < end ∧ at < slice.len data -> (
+    let x := u32 data[at];
+    data[at] := 32;
+    let next := match x with
+      | 36 when ¬raw ∧ follows data at end 123 -> hole (end - at) data (at + 2) end 0
+      | 92 when ¬raw ∧ at + 1 < end ∧ at + 1 < slice.len data -> (
+        data[at + 1] := 32;
+        at + 2
+      )
+      | _                                                     -> at + 1;
+    body (left - 1) data next end raw
+  )
+  | _ _ _ _ _ -> ()
+
+let hole : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | left data at end depth when 0 < left ∧ at < end ∧ at < slice.len data -> (
+    match u32 data[at] with
+      | 125 when depth = 0 -> at + 1
+      | 125                -> hole (left - 1) data (at + 1) end (depth - 1)
+      | 123                -> hole (left - 1) data (at + 1) end (depth + 1)
+      | 47 when follows data at end 47 -> end
+      | 34 ->
+        hole (left - 1) data (
+          quoted data (at + 1) end 34 (raw_before data at)
+        ) end depth
+      | 39 -> hole (left - 1) data (quoted data (at + 1) end 39 false) end depth
+      | _  -> hole (left - 1) data (at + 1) end depth
+  )
+  | _ _ _ end _ -> end
+
+let raw_before : ref (slice u8) -> u32 -> bool :=
+  | data at when 0 < at ∧ at ≤ slice.len data -> (
+    match data[at - 1] with
+      | 9  -> raw_before data (at - 1)
+      | 32 -> raw_before data (at - 1)
+      | 119 when 3 ≤ at -> (
+        match (data[at - 3], data[at - 2]) with
+          | (114, 97) -> separate data (at - 3)
+          | _         -> false
+      )
+      | _               -> false
+  )
+  | _ _ -> false
+
+let separate : ref (slice u8) -> u32 -> bool :=
+  | data at when 0 < at ∧ at ≤ slice.len data -> (
+    let x := u32 data[at - 1];
+    ¬(x - 97 < 26 ∨ x - 65 < 26 ∨ x - 48 < 10 ∨ decide_bool (x = 95) ∨ 127 < x)
+  )
+  | _ _ -> true
+
+let quoted : ref (slice u8) -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | data at end quote raw -> quoted_bytes (end - at) data at end quote raw
+
+let quoted_bytes : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | left data at end quote raw when 0 < left ∧ at < end ∧ at < slice.len data -> (
+    match u32 data[at] with
+      | 10 -> at
+      | 92 when ¬raw ∧ at + 1 < end ->
+        quoted_bytes (left - 1) data (at + 2) end quote raw
+      | x when x = quote -> at + 1
+      | _                -> quoted_bytes (left - 1) data (at + 1) end quote raw
+  )
+  | _ _ at _ _ _ -> at
+
+let follows : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
+  | data at end x when at < slice.len data ∧ at + 1 < end ∧ at + 1 < slice.len data -> (
+    let byte := u32 data[at + 1];
+    decide_bool (byte = x)
+  )
+  | _ _ _ _ -> false
+
+let blank : mut (slice u8) -> u32 -> u32 -> () / state :=
+  | data at end when at < end ∧ at < slice.len data -> (
+    data[at] := 32;
+    blank data (at + 1) end
+  )
+  | _ _ _ -> ()
+
+let line_end : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | data at end when at < end ∧ at < slice.len data -> (
+    match data[at] with
+      | 10 -> at
+      | _  -> line_end data (at + 1) end
+  )
+  | _ at _ -> at
+
+let quotes : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | data at end when at < end ∧ at < slice.len data ∧ decide_bool (data[at] = 34) ->
+    quotes data (at + 1) end
+  | _ at _ -> at
+
+let indentation : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | data at end when at < end ∧ at < slice.len data -> (
+    match data[at] with
+      | 9  -> indentation data (at + 1) end
+      | 32 -> indentation data (at + 1) end
+      | _  -> at
+  )
+  | _ at _ -> at
+
+// The same boundaries as lex_after_run in the syntax lexer.
+let closes : u32 -> bool :=
+  | 9   -> true
+  | 10  -> true
+  | 13  -> true
+  | 32  -> true
+  | 41  -> true
+  | 44  -> true
+  | 59  -> true
+  | 93  -> true
+  | 125 -> true
+  | _   -> false

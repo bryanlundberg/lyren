@@ -14,9 +14,10 @@ let env.x.lint.core.paths.(
   order, top_down, its_own, waiting, policy_start, policy_end, record_policy, check_path
 )
 let env.x.lint.core.coordinates.(first_place, next_digit)
-let env.x.lint.core.edges.(finding_groups, next_finding)
+let env.x.lint.core.literals.(mask_text)
+let env.x.lint.core.edges.(finding_groups)
 let env.x.lint.core.tokens.(caller_label, label_byte, line_of)
-let env.x.lint.core.tokens.(clear_names, declare_row)
+let env.x.lint.core.tokens.(clear_names, declare_row, next_finding)
 let env.x.lint.core.tokens.(pair_start, next_row)
 let env.x.lint.core.tokens.(
   link_calls, outcome, linked, read_slot, write_word, read_rows
@@ -235,9 +236,9 @@ let files : bytes -> bytes -> rule -> u32 -> u32 :=
       let _ := match bound name n fixed with
         | false -> skip ()
         | true  -> (
-          let end := read_text b 0;
+          let (end, quoted) := read_text b 0 false;
           match finish_source b end source_size with
-            | inspect_source -> file b end fixed
+            | inspect_source -> file b end quoted fixed
             | empty_source   -> 0
             | drain_source   -> skip ()
             | short_buffer   -> put (b, size b, 0)
@@ -270,8 +271,11 @@ let bound : bytes -> u32 -> rule -> bool :=
     check_path name n rows
   )
 
-let file : bytes -> u32 -> rule -> u32 :=
-  | b end fixed -> (
+let file : bytes -> u32 -> bool -> rule -> u32 :=
+  | b end quoted fixed -> (
+    let _ := match quoted with
+      | true  -> mask_text b end
+      | false -> 0;
     let rule (_, (env_name, binding, public, result), text) := fixed;
     let fresh := (1, 0, false);
     let (rows, pairs) := declare b 0 end 0 0 env_name binding public result fresh;
@@ -438,15 +442,26 @@ let forget : bytes -> u32 -> u32 :=
 
 // The built-in linter refuses sources longer than 65,535 bytes.
 // Stop on the first excess byte. Leave the next read to the drainer.
-let read_text : bytes -> u32 -> u32 :=
-  | b i -> match read 0 with
-    | 0          -> i
-    | 4294967295 -> i
-    | _ when i = source_size - 1 -> source_size
+// Run the multiline reader only if three consecutive quotes occurred.
+let read_text : bytes -> u32 -> bool -> (u32, bool) :=
+  | b i quoted -> match read 0 with
+    | 0          -> (i, quoted)
+    | 4294967295 -> (i, quoted)
+    | _ when i = source_size - 1 -> (source_size, false)
     | x -> (
-      let _ := put (b, i, x);
-      read_text b (i + 1)
+      let _    := put (b, i, x);
+      let seen := match x with
+        | 34 when 1 < i -> triple b i quoted
+        | _             -> quoted;
+      read_text b (i + 1) seen
     )
+
+let triple : bytes -> u32 -> bool -> bool :=
+  | b i seen -> match seen with
+    | true  -> true
+    | false -> match get (b, i - 1) with
+      | 34 -> get (b, i - 2) = 34
+      | _  -> false
 
 let skip : () -> u32 :=
   | () -> match read 0 with
