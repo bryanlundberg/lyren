@@ -56,7 +56,10 @@ harness arguments and the expected first line. Keep the answer independent
 of the iteration count. For example, CD runs 250 iterations and expects
 `CD 10830`. The report requires twelve rows and a final LF.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_programs.lyr`
-to check the field boundaries and rejection of malformed rows.
+to check field boundaries and rejection of malformed rows. The same reader
+checks the end after 12 AWFY or 22 library programs. A missing row is
+invalid. Any bytes before the host's trailing NUL after the last row
+mean an extra program.
 
 Both reports [compare the first line](core/answers.lyr) after stopping
 the timer. The comparison ends at LF, NUL or the end of the buffer.

@@ -94,6 +94,6 @@ The reports tell what changed it for
 The default report reads [programs.txt](programs.txt) in order. Explicit
 names bypass the list and keep their order, including repeats. To add a
 program, write it here, append its lowercase source stem followed by LF
-to the list and update `program_count` in [report.lyr](report.lyr).
+to the list and update the count in [library_entry](../core/programs.lyr).
 Check the [reader](../core/programs.lyr) from the root after boot with
 `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_programs.lyr`.
