@@ -403,10 +403,16 @@ source starts `lyr` twice in the first scan and the checker once, and in
 the second a `t` or `b` variant starts both one more time. Each `lyr`
 starts its filter.
 
-The runner's arena is never freed and its fuel is one budget, so each
-scan runs in a child of the runner and forks a child of its own for each
-source, which judges it and exits with its verdict. When both scans kept
-every source in the runner itself, the corpus of 1,124 laid-out sources
+The fixtures and the two scans run in order. Each starts in a child with a
+fresh record file. Finish the fixtures first, since they build the checker
+and the rewriter. Pass the tools by path, since a handle means something
+only in the file that gave it out. The runner waits for each child and
+stops on the first failure.
+
+Each scan forks a child for each source, which judges it and exits with
+its verdict. The arena is never freed and its fuel is one budget.
+When both scans kept every source in the runner itself, the corpus of
+1,124 laid-out sources
 stopped the runner without a word in the second scan, and with one child
 per scan two variants scans in one process stopped the same way. At 2,230 sources
 the list of the paths and what a scan keeps for each child filled the one MiB of the
@@ -421,5 +427,8 @@ counts the verdict of child n − 4 before it forks child n, so no two
 running children share a file and the tally is the same as one child at
 a time. A forked child also shares the runner's record file and its
 offset, so each child first takes a fresh copy of the records as its own.
+A scan must start without the records of the fixtures. Otherwise it copies
+the large limit examples for every source. In a sample on Apple silicon,
+the first scan copied 6.10 MB per source before the split and 0.24 MB after.
 On Apple silicon both scans over 1,308 sources took 62 s one child at a
 time and 23 to 27 s with four.
