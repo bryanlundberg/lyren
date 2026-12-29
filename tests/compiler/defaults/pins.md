@@ -119,6 +119,15 @@ falls through to the next byte clause. The log identifies each body.
 The [guard purity rule](../../../lyren/.x/spec/06-guards.md) still
 applies to the numeric clause when the only call supplies unit.
 
+The `target` pins repeat the failure in [unwind_gap](#case-list) with
+a fresh literal. The [expected record type](../../../lyren/.x/spec/07-defaults.md#expected-record-type)
+comes from a parameter, a binding or a result. In each case the explicit
+fields acquire `early` and `late` before the initializer acquires
+`middle`. Request D must show the reverse order on failure. No log
+marks a call, completed binding or return. With the final field supplied,
+the callee logs once and returns the whole packet. Its fields then drop
+in reverse declaration order.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -211,3 +220,7 @@ applies to the numeric clause when the only call supplies unit.
 | [gate_low](pins/gate_low.lyr) | literal | The guard selects the low clause. |
 | [gate_high](pins/gate_high.lyr) | literal | The guard fails at the boundary. |
 | [gate_effect](pins/gate_effect.lyr) | guard | A skipped guard must still be pure. |
+| [target_call](pins/target_call.lyr) | failure | Fail before entering the callee. |
+| [target_bound](pins/target_bound.lyr) | failure | Fail before the binding completes. |
+| [target_result](pins/target_result.lyr) | failure | Fail before returning. |
+| [target_complete](pins/target_complete.lyr) | override | Drop a complete packet. |
