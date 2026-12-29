@@ -21,13 +21,15 @@ See the [WebAssembly profiles in the specification](../.x/spec/35-abi.md#webasse
 Use [`lyr build --wasm-core`](web/core.md) when your application owns the
 loop. Instantiate the module once and call public functions synchronously.
 With `--js`, pass slices as arrays and read tuples and records in source order.
+Use [`withSlice`](web/core.md#reuse-a-numeric-slice) to reuse numeric inputs.
 In a custom host, call `host_buffer()` for the offset and length in the exported memory.
 Use [`--host-buffer BYTES`](web/core.md#choose-a-buffer-size) to change the 1 MiB default.
 Add [`--import-memory`](web/core.md#supply-memory-at-instantiation) to
 supply a `WebAssembly.Memory` at instantiation.
 Add [`--abi`](web/core.md#read-the-source-field-map) to locate fields in memory
 and read a fallible function's results in source order. The version in
-the JSON identifies the map format only.
+the JSON identifies the map format only. Compare `buildId` with the
+[`lyren.build` custom section](web/core.md#compatibility) before calling.
 
 Use [`lyr build --wasm-poll`](web/poll.md) for async programs
 in the full dialect. It emits a core module, optionally with JavaScript and

@@ -1,46 +1,57 @@
-// Requests A and G append JSON to the text arena after Wire has fixed the names,
-// signatures and bodies. Nothing reaches stdout until the whole map fits.
+// Requests A and G reuse the tail of the text arena for each export after
+// Wire has fixed the names. Nothing reaches stdout until all exports pass.
 // Only the source declarations have fields. The final host_buffer is synthetic.
-let env.core.bool.(bool, false, true)
+let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(alloc, bytes)
 
-let core_abi : bytes -> bytes -> bytes -> bytes -> bool -> u32 :=
-  | b e o f js -> (
-    let _ := store_word o out_abi_off (out_text_base + load_word o out_used_off);
+let core_abi : bytes -> bytes -> bytes -> bytes -> [bytes] :=
+  | b e o f -> (
+    let _ := store_word o out_abi_off (load_word o out_used_off);
     // Version the map format only. A new lowering can change any column.
     let _ := out_say o "{\"version\":1,\"scope\":\"same-build\",\"exports\":{";
-    let _ := abi_exports b e o f 0 (load_word o out_export_off);
-    let _ := out_say o "}}\n";
-    let _ := match js with
-      | true  -> js_declarations b e o f
-      | false -> 0;
-    match load_word o out_used_off = out_text_limit with
-      | true  -> exhausted e limit_steps 0
-      | false -> 0
+    abi_exports b e o f 0 (load_word o out_export_off)
   )
 
-let abi_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+let abi_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> [bytes] :=
   | b e o f i count -> match true with
-    | _ when i = count          -> 0
-    | _ when elaborate_failed e -> 0
+    | _ when elaborate_failed e -> []
+    | _ when i = count          -> ["}}\n"]
     | _ -> (
       // Read the signature from the export and the fields from its source.
       let entry := load_word o (w2_exp_base + 4 * i);
       let row   := w2_row_of o entry;
       let id    := abi_source entry;
       let (start, inputs, results) := p2_signature f (w2_func o row 3);
-      let _ := abi_comma o i;
-      let _ := out_put o 34;
-      let _ := out_spelling b e o id;
-      let _ := out_say o "\":{\"params\":[";
-      let _ := abi_words o f start 0 inputs;
-      let _ := out_say o "],\"results\":[";
-      let _ := abi_words o f (start + inputs) 0 results;
-      let _ := out_say o "],\"inputs\":[";
-      let _ := abi_function b e o f id inputs results;
-      let _ := out_put o 125;
-      abi_exports b e o f (i + 1) count
+      let _     := abi_comma o i;
+      let _     := out_put o 34;
+      let _     := out_spelling b e o id;
+      let _     := out_say o "\":{\"params\":[";
+      let _     := abi_words o f start 0 inputs;
+      let _     := out_say o "],\"results\":[";
+      let _     := abi_words o f (start + inputs) 0 results;
+      let _     := out_say o "],\"inputs\":[";
+      let _     := abi_function b e o f id inputs results;
+      let _     := out_put o 125;
+      let piece := abi_piece e o;
+      let rest  := abi_exports b e o f (i + 1) count;
+      [piece, ..rest]
+    )
+
+// Preserve Wire's prefix. A long list of small signatures need not fit
+// the same scratch space all at once, for either JSON or TypeScript.
+let abi_piece : bytes -> bytes -> bytes :=
+  | e o -> match load_word o out_used_off with
+    | end when end = out_text_limit -> (
+      let _ := exhausted e limit_steps 0;
+      ""
+    )
+    | end -> (
+      let start := load_word o out_abi_off;
+      let text  := alloc (end - start);
+      let _     := out_copy text o (out_text_base + start) 0 (end - start);
+      let _     := store_word o out_used_off start;
+      text
     )
 
 // A wrapper that reclaims the heap keeps the source function's signature.

@@ -44,6 +44,80 @@ test('the module hides raw exports and copies slices into the buffer', async () 
   assert.equal(api.first([23]), 23)
 })
 
+test('a scoped numeric slice reuses the entire buffer across calls', async () => {
+  const api = await library('reuse', fixtures + 'step.lyr', '--host-buffer', '12')
+  const { instantiate, withSlice } = await import(pathToFileURL(dir + '/reuse.js'))
+  const other = await instantiate({ wasm: readFileSync(dir + '/reuse.wasm') })
+  let expired
+  const first = withSlice(api, 'u32', 3, xs => {
+    expired = xs
+    assert.equal(xs.length, 3)
+    assert.equal(xs.buffer, undefined)
+    xs.copyFrom(new Uint32Array([1, 0xffffffff, 3, 4]).subarray(1))
+    // No room for a second copy, even of one word.
+    assert.throws(() => api.first([0]), RangeError)
+    assert.throws(() => other.first(xs), /instance/)
+    assert.equal(api.count(xs), 3)
+    assert.equal(api.first(xs), 0xffffffff)
+    xs.set(0, 17)
+    assert.equal(xs.get(0), 17)
+    assert.throws(() => xs.set(3, 1), RangeError)
+    assert.throws(() => xs.set(0, -1), RangeError)
+    assert.throws(() => xs.copyFrom([1, 2], 2), RangeError)
+    return api.first(xs)
+  })
+  assert.equal(first, 17)
+  assert.throws(() => api.first(expired), /expired/)
+  assert.throws(() => expired.set(0, 1), /expired/)
+  assert.throws(() => withSlice(api, 'u32', 4, () => {}), RangeError)
+  assert.throws(() => withSlice(api, 'u32', 3, xs => {
+    assert.equal(api.first(xs), 0)
+    throw new Error('exit')
+  }), /exit/)
+  assert.equal(api.first([3, 2, 1]), 3)
+  withSlice(api, 'i32', 3, xs => assert.throws(() => api.first(xs), TypeError))
+  const late = withSlice(api, 'u32', 3, async xs => {
+    await Promise.resolve()
+    return api.first(xs)
+  })
+  await assert.rejects(late, /expired/)
+})
+
+test('all numeric element types agree on typed arrays and scoped storage', async () => {
+  const cases = [
+    ['i8', Int8Array, -128], ['u8', Uint8Array, 255],
+    ['i16', Int16Array, -32768], ['u16', Uint16Array, 65535],
+    ['i32', Int32Array, -2147483648], ['u32', Uint32Array, 0xffffffff],
+    ['i64', BigInt64Array, -(1n << 63n)], ['u64', BigUint64Array, (1n << 64n) - 1n],
+    ['f32', Float32Array, 0.125], ['f64', Float64Array, -0.5],
+  ]
+  const src = dir + '/numeric.lyr'
+  const types = cases.map(([kind]) => kind)
+  writeFileSync(src, `let env.core.num.(${types.join(', ')})
+let env.core.(array.(slice), effect.(fail), failure.(bounds))
+` + types.map(t => `
+let {pub} read_${t} : slice ${t} -> ${t} / fail bounds := | xs -> xs[0]
+`).join(''))
+  const app = await library('numeric', src, '--host-buffer', '8')
+  const { withSlice } = await import(pathToFileURL(dir + '/numeric.js'))
+  for (const [kind, Type, value] of cases) {
+    const read = app['read_' + kind]
+    const input = new Type([value])
+    const expected = { ok: true, value }
+    assert.deepEqual(read(input), expected)
+    withSlice(app, kind, 1, xs => {
+      xs.copyFrom(input)
+      assert.equal(xs.get(0), value)
+      assert.deepEqual(read(xs), expected)
+      xs.set(0, value)
+      assert.deepEqual(read(xs), expected)
+    })
+    withSlice(app, kind, 0, xs => {
+      assert.deepEqual(read(xs), { ok: false, error: { type: 'bounds' } })
+    })
+  }
+})
+
 test('success and each active failure recover source fields', async () => {
   const api = await library('fields', fixtures + 'fields.lyr', '--abi')
   assert.equal(existsSync(dir + '/fields.abi.json'), true)
@@ -65,7 +139,8 @@ test('the loader checks both code and source layout before instantiation', async
     ['other', 'f64, u32', 'xs[0], 8', [1.25, 8]],
   ]
   for (const [name, pair, body, value] of variants) {
-    writeFileSync(src, `let env.core.(num.(f64, u32), array.(slice), effect.(fail), failure.(bounds))
+    writeFileSync(src, `let env.core.(num.(f64, u32), array.(slice))
+let env.core.(effect.(fail), failure.(bounds))
 
 let {pub} sample : slice f64 -> (${pair}) / fail bounds :=
   | xs -> (${body})
@@ -94,6 +169,25 @@ let {pub} sample : slice f64 -> (${pair}) / fail bounds :=
   await assert.rejects(instantiate({ wasm: duplicate }), /build/i)
 })
 
+test('a large field map does not crowd out code or declarations', async () => {
+  const src = dir + '/many.lyr'
+  const labels = Array.from({ length: 16 },
+    (_, i) => 'field_' + String(i).padStart(60, '0'))
+  const record = labels.map(name => name + ' : u32').join(', ')
+  const functions = Array.from({ length: 80 }, (_, i) =>
+    'let {pub} thing_' + i + ' : point -> point := | x -> x')
+  writeFileSync(src, 'let env.core.num.(u32)\n\nlet {pub} point := (' + record +
+    ')\n\n' + functions.join('\n\n') + '\n')
+  const plain = build('many_plain', src)
+  assert.equal(plain.status, 0, plain.stderr)
+  const app = await library('many', src, '--abi')
+  const raw = readFileSync(dir + '/many_plain.wasm')
+  assert.deepEqual(raw, readFileSync(dir + '/many.wasm'))
+  assert.match(readFileSync(dir + '/many.d.ts', 'utf8'), /thing_79/)
+  const value = Object.fromEntries(labels.map((key, i) => [key, i]))
+  assert.deepEqual(app.thing_79(value), value)
+})
+
 test('aligned slices, named failures and a log callback', async () => {
   const src = dir + '/extra.lyr'
   writeFileSync(src, `let env.core.(num.(u8, f64), array.(slice))
@@ -111,7 +205,7 @@ let {pub} record := | () -> log "start"
 `)
   const built = build('extra', src, '--host-buffer', '17', '--js')
   assert.equal(built.status, 0, built.stderr)
-  const { instantiate } = await import(pathToFileURL(dir + '/extra.js'))
+  const { instantiate, withSlice } = await import(pathToFileURL(dir + '/extra.js'))
   const wasm = readFileSync(dir + '/extra.wasm')
   const bytes = []
   const api = await instantiate({ wasm, write: byte => bytes.push(byte) })
@@ -121,6 +215,19 @@ let {pub} record := | () -> log "start"
   assert.throws(() => api.sample(new Uint8Array(9), [0.25]), RangeError)
   assert.deepEqual(api.sample(new Uint8Array(17), []),
     { ok: false, error: { type: 'bounds' } })
+  withSlice(api, 'u8', 1, xs => {
+    xs.set(0, 9)
+    withSlice(api, 'f64', 1, ys => {
+      ys.set(0, 0.5)
+      assert.deepEqual(api.sample(xs, ys), { ok: true, value: [9, 0.5] })
+      assert.deepEqual(api.sample([6], ys), { ok: true, value: [6, 0.5] })
+      assert.throws(() => api.sample({ length: 1, get 0() { return xs.get(0) } }, ys),
+        /active/)
+      assert.throws(() => api.sample([1, 2], ys), RangeError)
+      assert.equal(xs.get(0), 9)
+    })
+    assert.deepEqual(api.sample(xs, [1.5]), { ok: true, value: [9, 1.5] })
+  })
   const value = { code: 255, n: 1.25 }
   assert.deepEqual(api.reject(value), { ok: false, error: { type: 'problem', value } })
 })
@@ -147,7 +254,7 @@ let {pub} empty : () -> () :=
   await library('typed', fixtures + 'fields.lyr')
   const host = dir + '/host.mts'
   writeFileSync(host, `import { instantiate } from './echo.js'
-import { instantiate as fields } from './typed.js'
+import { instantiate as fields, withSlice } from './typed.js'
 
 const api = await instantiate()
 const p = api.echo({ visible: true, xy: [5n, -1] })
@@ -158,6 +265,27 @@ api.echo({ visible: false, xy: [5, 1] })
 // @ts-expect-error Applications do not see the guest heap.
 api.memory
 const core = await fields({ wasm: new Uint8Array() })
+// @ts-expect-error The callback must finish before suspension.
+withSlice(core, 'f64', 1, async xs => xs.get(0))
+const price: number = withSlice(core, 'f64', 1, xs => {
+  xs.set(0, 5.5)
+  xs.copyFrom(new Float64Array([7]))
+  core.sample(xs)
+  // @ts-expect-error No view of the whole memory.
+  xs.buffer
+  return xs.get(0)
+})
+withSlice(core, 'u64', 1, xs => {
+  xs.set(0, 1n)
+  // @ts-expect-error Different element type.
+  core.sample(xs)
+  // @ts-expect-error This slice takes bigint values.
+  xs.set(0, 1)
+})
+withSlice(core, 'u32', 1, xs => {
+  // @ts-expect-error Both use numbers, but their element layouts differ.
+  core.sample(xs)
+})
 const result = core.choice(new Float64Array([2]), 0)
 if (result.ok) {
   const tuple: [number, number, number] = result.value

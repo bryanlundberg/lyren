@@ -34,6 +34,114 @@ const setters = {
   u64: 'setBigUint64', i64: 'setBigInt64', f32: 'setFloat32', f64: 'setFloat64',
 }
 
+const arrays = {
+  u8: Uint8Array, u16: Uint16Array, u32: Uint32Array, u64: BigUint64Array,
+  i8: Int8Array, i16: Int16Array, i32: Int32Array, i64: BigInt64Array,
+  f32: Float32Array, f64: Float64Array,
+}
+const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
+const hosts = new WeakMap()
+const slices = new WeakMap()
+
+// Scoped storage occupies the prefix. Each call uses the remaining bytes
+// for its temporary copies, regardless of the order of the arguments.
+function reserve(arena, count, stride, alignment) {
+  if (!Number.isSafeInteger(count) || count < 0 || count > 0xffffffff) {
+    throw new RangeError('Invalid slice length')
+  }
+  if (!count || !stride) return 0
+  const base = arena.buffer.byteOffset
+  const start = Math.ceil((base + arena.cursor) / alignment) * alignment - base
+  const end = start + count * stride
+  if (end > arena.buffer.byteLength) {
+    throw new RangeError('Insufficient --host-buffer for slice')
+  }
+  arena.cursor = end
+  return start
+}
+
+function copy(arena, start, stride, type, store, values, count) {
+  const ArrayType = arrays[type]
+  if (littleEndian && ArrayType && ArrayBuffer.isView(values) &&
+      Object.getPrototypeOf(values) === ArrayType.prototype &&
+      !Object.hasOwn(values, 'length')) {
+    const { buffer, byteOffset } = arena.buffer
+    new ArrayType(buffer, byteOffset + start, count).set(values)
+    return
+  }
+  for (let i = 0; i < count; i++) store(arena, values[i], start + i * stride)
+}
+
+// An actual typed array would expose the guest heap through its buffer.
+// Keep the view private and revoke the handle on every exit, including throws.
+export function withSlice(app, kind, length, use) {
+  const host = hosts.get(app)
+  if (!host) throw new TypeError('Expected an instance from this module')
+  if (host.busy) throw new Error('Cannot reserve a slice during an active call')
+  if (typeof kind !== 'string' || !Object.hasOwn(arrays, kind)) {
+    throw new TypeError('Unknown numeric slice type')
+  }
+  const stride = arrays[kind].BYTES_PER_ELEMENT
+  const previous = host.cursor
+  const slice = Object.freeze(new Slice())
+  const start = reserve(host, length, stride, stride)
+  try {
+    const { buffer, byteOffset } = host.buffer
+    new Uint8Array(buffer, byteOffset + start, length * stride).fill(0)
+    const store = input({ type: kind })
+    slices.set(slice, { host, kind, length, start, stride, store })
+    return use(slice)
+  } finally {
+    slices.set(slice, null)
+    host.cursor = previous
+  }
+}
+
+function live(slice) {
+  const data = slices.get(slice)
+  if (!data) throw new TypeError('Slice has expired')
+  if (data.host.busy) throw new Error('Slice belongs to an active call')
+  return data
+}
+
+function elementAt(slice, index) {
+  const data = live(slice)
+  if (!Number.isInteger(index) || index < 0 || index >= data.length) {
+    throw new RangeError('Slice index out of range')
+  }
+  return data
+}
+
+class Slice {
+  get length() { return live(this).length }
+
+  get(index) {
+    const { host, kind, start, stride } = elementAt(this, index)
+    const read = 'get' + setters[kind].slice(3)
+    return host.buffer[read](start + index * stride, true)
+  }
+
+  set(index, value) {
+    const { host, start, stride, store } = elementAt(this, index)
+    store(host, value, start + index * stride)
+  }
+
+  copyFrom(values, offset = 0) {
+    const { host, kind, length, start, stride, store } = live(this)
+    host.busy = true
+    try {
+      const n = values.length
+      if (!Number.isInteger(offset) || offset < 0 ||
+          !Number.isInteger(n) || n < 0 || offset + n > length) {
+        throw new RangeError('Copy outside slice')
+      }
+      copy(host, start + offset * stride, stride, kind, store, values, n)
+    } finally {
+      host.busy = false
+    }
+  }
+}
+
 function input({ type, fields, columns, element, stride, alignment }) {
   if (type === 'unit') return (_, value) => {
     if (value !== undefined) throw new TypeError('Expected undefined')
@@ -61,24 +169,22 @@ function input({ type, fields, columns, element, stride, alignment }) {
     const store = input(element)
     return (call, value) => {
       if (!value || typeof value !== 'object') throw new TypeError('Expected a slice')
-      const n = value.length
-      if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) {
-        throw new RangeError('Invalid slice length')
-      }
-      call.words[columns[1]] = n
-      // A slice without storage consumes no space, even for padding.
-      const base = call.buffer.byteOffset
-      if (!n || !stride) {
-        call.words[columns[0]] = base
+      const loan = slices.get(value)
+      if (loan === null) throw new TypeError('Slice has expired')
+      if (loan) {
+        if (loan.host.buffer !== call.buffer) {
+          throw new TypeError('Slice belongs to another instance')
+        }
+        if (loan.kind !== element.type) throw new TypeError('Wrong slice element type')
+        call.words[columns[0]] = call.buffer.byteOffset + loan.start
+        call.words[columns[1]] = loan.length
         return
       }
-      const start = Math.ceil((base + call.cursor) / alignment) * alignment - base
-      call.cursor = start + n * stride
-      if (call.cursor > call.buffer.byteLength) {
-        throw new RangeError('Insufficient --host-buffer for slice')
-      }
-      call.words[columns[0]] = base + start
-      for (let i = 0; i < n; i++) store(call, value[i], start + i * stride)
+      const n = value.length
+      const start = reserve(call, n, stride, alignment)
+      call.words[columns[0]] = call.buffer.byteOffset + start
+      call.words[columns[1]] = n
+      if (stride) copy(call, start, stride, element.type, store, value, n)
     }
   }
   const check = scalar(type)
@@ -132,23 +238,25 @@ export async function instantiate({ wasm, write } = {}) {
   const guest = instance.exports
   const [base, size] = guest.host_buffer().map(n => n >>> 0)
   const buffer = new DataView(guest.memory.buffer, base, size)
-  let busy = false
-  return Object.fromEntries(Object.entries(layout.exports).map(([name, fn]) => {
+  const host = { buffer, cursor: 0, busy: false }
+  const app = Object.fromEntries(Object.entries(layout.exports).map(([name, fn]) => {
     const unit = fn.inputs.length === 1 && fn.inputs[0].type === 'unit' &&
       !fn.inputs[0].loan
     const inputs = unit ? [] : fn.inputs.map(input)
     return [name, (...args) => {
       if (args.length !== inputs.length) throw new TypeError('Wrong arity for ' + name)
       // Getters and log callbacks must not overwrite a live call's input.
-      if (busy) throw new Error('Cannot reenter this Wasm instance')
-      busy = true
+      if (host.busy) throw new Error('Cannot reenter this Wasm instance')
+      host.busy = true
       try {
-        const call = { buffer, cursor: 0, words: [] }
+        const call = { buffer, cursor: host.cursor, words: [] }
         for (let i = 0; i < inputs.length; i++) inputs[i](call, args[i], 0)
         return result(fn, guest[name](...call.words))
       } finally {
-        busy = false
+        host.busy = false
       }
     }]
   }))
+  hosts.set(app, host)
+  return app
 }

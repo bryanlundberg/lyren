@@ -113,6 +113,48 @@ and a public function named `then` (reserved for Promise resolution) give
 N38 with `--js`. Choose either `--js` or `--types`. Add `--abi` to either
 build to inspect the field map. The generated JS needs no separate map file.
 
+## Reuse a numeric slice
+
+For repeated calls, reserve space in the instance with `withSlice`. The
+following example uses [the generated module](#use-the-generated-module)
+in the same shell. The whole host buffer fits exactly three `u32` values.
+
+```bash
+"$lyr" build --dialect full --wasm-core --js --host-buffer 12 "$src" \
+  --out "$out/small.wasm"
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+import { instantiate, withSlice } from './small.js'
+
+const app = await instantiate({ wasm: await readFile('./small.wasm') })
+withSlice(app, 'u32', 3, xs => {
+  xs.copyFrom(new Uint32Array([10, 20, 30]))
+  console.log(app.count(xs), app.first(xs))
+  xs.set(0, xs.get(0) + 1)
+  console.log(app.first(xs))
+})
+JS
+)
+```
+
+Expect `3 10` and `11`. `copyFrom(values, offset = 0)` copies the input once.
+The offset counts elements. To produce data directly in the zeroed buffer,
+use `set(index, value)`. Calls that take the handle read those bytes in place.
+Passing an ordinary array or typed array still copies it on each call.
+
+- The [declarations](core.d.ts) give the element type, for example
+  `Slice<'u32'>`. Choose the exact integer width and signedness or use
+  `f32` or `f64`. A `u64` or `i64` slice takes `bigint` values.
+- The handle is valid only inside the synchronous callback and only on
+  its instance. It expires on return or throw, including the first
+  suspension of an async callback. Do not keep it across `await`. Access
+  from a log callback or getter during an active call throws.
+- Nested reservations and copied arguments share the remaining space,
+  including alignment padding. They cannot overwrite a live slice.
+  Reserve a [larger buffer](#choose-a-buffer-size) if the inputs do not fit.
+
 ## Reuse the instance and the buffer
 
 ```bash
@@ -392,7 +434,9 @@ a zero byte and the Wire v2 module. Request `A` prefixes this with
 [the JSON map](../../coda/core_abi.lyr) and a zero byte. Request `G` keeps
 this prefix and [writes source types](../../coda/core_js.lyr). The CLI
 uses the map for the build ID even when no sidecars are requested.
-With `--js` it embeds the map in the [JS adapter](core.js). The map uses
+With `--js` it embeds the map in the [JS adapter](core.js). Each export
+uses the same scratch space for its fields and declarations, and all
+exports are checked before the compiler writes them. The map uses
 [the failure order](../../coda/failures.lyr) and the same column indices
 as [the payload reader](../../coda/columns.lyr). The `host_buffer` function goes through
 the same signature and export tables as user functions.

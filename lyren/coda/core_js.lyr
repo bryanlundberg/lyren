@@ -4,21 +4,16 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let js_declarations : bytes -> bytes -> bytes -> bytes -> u32 :=
+let js_declarations : bytes -> bytes -> bytes -> bytes -> [bytes] :=
   | b e o f -> (
-    let _ := out_put o 0;
     let _ := out_say o "export type Core = {\n";
-    let _ := js_exports b e o f 0 (load_word o out_export_off);
-    let _ := out_say o "}\n\nexport function instantiate(options?: {\n";
-    let _ := out_say o "  wasm?: ArrayBuffer | Uint8Array\n";
-    let _ := out_say o "  write?: (byte: number) => void\n";
-    out_say o "}): Promise<Core>\n"
+    js_exports b e o f 0 (load_word o out_export_off)
   )
 
-let js_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+let js_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> [bytes] :=
   | b e o f i count -> match true with
-    | _ when i = count          -> 0
-    | _ when elaborate_failed e -> 0
+    | _ when elaborate_failed e -> []
+    | _ when i = count          -> ["}\n\n"]
     | _ -> (
       let id   := abi_source (load_word o (w2_exp_base + 4 * i));
       let name := declaration_name e id;
@@ -42,8 +37,10 @@ let js_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
           let _ := out_say o " }";
           js_errors b e o f 0 n at
         );
-      let _ := out_put o 10;
-      js_exports b e o f (i + 1) count
+      let _     := out_put o 10;
+      let piece := abi_piece e o;
+      let rest  := js_exports b e o f (i + 1) count;
+      [piece, ..rest]
     )
 
 let js_inputs :
@@ -124,11 +121,7 @@ let js_shape : bytes -> bytes -> bytes -> u32 -> js_place -> u32 -> u32 :=
     | 1  -> out_say o "boolean"
     | 4  -> out_say o "undefined"
     | 28 -> match place with
-      | js_input -> (
-        let _ := out_say o "ArrayLike<";
-        let _ := js_type b e o (type_first e t) js_element at;
-        out_put o 62
-      )
+      | js_input -> js_slice b e o (resolve e (type_first e t)) at
       | _        -> unsupported e missing_js_type at
     | 36 -> unsupported e missing_js_type at
     | 38 -> out_say o "number"
@@ -160,6 +153,26 @@ let js_shape : bytes -> bytes -> bytes -> u32 -> js_place -> u32 -> u32 :=
         let _ := js_fields b e o first true place at;
         out_say o " }"
       )
+
+// Only numeric elements with a matching typed array have a direct path.
+// Keep the exact width and signedness even when both inputs use number.
+let js_slice : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o t at -> (
+    let _       := out_say o "ArrayLike<";
+    let _       := js_type b e o t js_element at;
+    let _       := out_put o 62;
+    let numeric := match type_kind e t with
+      | 38 -> true
+      | 39 -> true
+      | _  -> coda_is_int e t;
+    match numeric with
+      | false -> 0
+      | true  -> (
+        let _ := out_say o " | Slice<'";
+        let _ := abi_type e o t;
+        out_say o "'>"
+      )
+  )
 
 let js_packed_element : bytes -> u32 -> js_place -> bool :=
   | e t place -> match place with

@@ -76,9 +76,12 @@ for (const engine of [chromium, firefox, webkit]) {
     page.on('worker', worker => children.push(new URL(worker.url()).pathname))
     await page.goto('http://127.0.0.1:' + server.address().port)
     const step = await page.evaluate(async () => {
-      const { instantiate } = await import('/step.js')
+      const { instantiate, withSlice } = await import('/step.js')
       const app = await instantiate()
-      return [app.advance(0.125, 0.5), app.first(new Uint32Array([0xffffffff]))]
+      return withSlice(app, 'u32', 1, xs => {
+        xs.copyFrom(new Uint32Array([0xffffffff]))
+        return [app.advance(0.125, 0.5), app.first(xs)]
+      })
     })
     assert.deepEqual(step, [[1, 0.625], 0xffffffff])
     const frames = await page.evaluate(async () => {
