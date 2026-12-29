@@ -146,7 +146,12 @@ evaluator's run, as a scenario row shows it.
 [controls.lyr](controls.lyr) runs the comparator as a child through
 [`env.std.process`](../../../lyren/std/next/process.md). The suite builds
 both programs with the same tools. Each control checks the exit status
-and the entire output, and the driver requires empty error output.
+and the entire output, and the driver requires empty error output on success.
+With just the comparator path, the program stops after the controls.
+Suite 39 also passes the replay input path. Once the controls pass, the
+program feeds that file to the comparator. It writes the listing to stdout
+on success or sends the partial listing to stderr on failure, so the log
+includes the failing row and reason.
 The inputs distinguish a pending row from a missing verdict and a
 checked neighbor from a scenario with a missing or completed run.
 
@@ -236,4 +241,6 @@ cmp "$d/rows.txt" "$w/rows"
 cmp "$d/pins.txt" "$w/pins"
 "$lyr" build --dialect full "$d/controls.lyr" --out "$w/controls"
 "$w/controls" "$w/compare"
+"$w/controls" "$w/compare" "$w/input" > "$w/listing"
+cmp "$d/rows.txt" "$w/listing"
 ```

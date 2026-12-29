@@ -10,7 +10,10 @@ let env.core.(
 )
 
 let env.std.(
-  host.(argument, exit, failure, print_error, program, success, with_input),
+  host.(
+    argument, exit, failure, print, print_error, program, success, with_input,
+    with_input_from
+  ),
   process,
 )
 
@@ -18,11 +21,33 @@ let main : () -> exit / async, io, process :=
   | () -> match argument 0 with
     | none -> failure 1
     | some path -> match with attempt (controls (string.view path)) with
-      | ok ()   -> success
+      | ok ()   -> (
+        match argument 1 with
+          | none       -> success
+          | some input -> replay (string.view path) input
+      )
       | err why -> (
         let _ := print_error "defaults control failed: ${why}\n";
         failure 1
       )
+
+// Run the real listing with the same command as the controls. Send every
+// completed row and the failing id to the error stream on failure.
+let replay : str -> string -> exit / async, io, process :=
+  | path input -> (
+    let command := program "${path}" |> with_input_from input;
+    match process.output command with
+      | err _ -> failure 1
+      | ok ended when ended.status = 0 -> (
+        match print ended.text with
+          | ok () -> success
+          | err _ -> failure 1
+      )
+      | ok ended -> (
+        let _ := print_error ended.text;
+        failure 1
+      )
+  )
 
 let controls : str -> () / async, fail str, process :=
   | path -> (
