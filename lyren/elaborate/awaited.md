@@ -43,8 +43,16 @@ its type as well, so a pattern takes a rule apart in
 `none`, `ok` and `err` of the prelude. Each argument after the first tells its type
 that way, so `olds` tells the first input of `f` in `zip_with f olds news`, and
 `u32 0` the accumulator of `fold f (u32 0) rules`, see
-[INF.APP.114–126 and 138](../.x/tests/inference/application/constructions.lyr). A call of a
-function whose check has ended gives its result from what its arguments tell, so for
+[INF.APP.114–126 and 138](../.x/tests/inference/application/constructions.lyr).
+
+The same rule holds when the last argument was checked first. In
+`apply_two (| x y -> (x, y)) false (u8 255)`, that argument tells only
+the type of `y`. Before binding the callback, [meet_middle](applied_inputs.lyr)
+reads the intervening argument types up to the one already checked.
+Here `false` tells `x` its type. Only the ordinary check takes a value
+or lends it. See [INF.APP.490–506](../.x/tests/inference/application/domains.lyr).
+
+A call of a function whose check has ended gives its result from what its arguments tell, so for
 `rules : list rule` the pattern takes a rule apart in
 `map (| (id := _, level := l) -> l) (keep p rules)`, and so does a call of a local
 function without type parameters of its own, as `pick rules` for `pick := keep p`. A
