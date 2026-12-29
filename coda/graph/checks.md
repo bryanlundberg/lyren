@@ -225,11 +225,11 @@ And the numbers have to fit:
 A program that hashes or decodes often reads a word one byte after the other, as
 `load8 a or load8 (a + 1) shl 8 or ...`, or as two adjacent 32-bit halves
 `extend_u (load32 a) + (extend_u (load32 (a + 4)) shl 32)`. [`gather`](gather.lyr) reads it
-with one `load32` or `load64`, since a word has its lowest byte first and an address needs
-no alignment. The parts may be joined with `or`, `add` or `xor` in any order, moved with
-`shl` or multiplied by a power of two, and come from two halves of 32 bits.
+with one `load16`, `load32` or `load64`, lowest byte first, at any alignment.
+Join bytes or halves with `or`, `add` or `xor` in any order, using `shl` or multiplication
+by a power of two. A larger complete word takes the place of its smaller parts.
 
-The word is read where its last part is added:
+The word is read where its last part is added. The note gives both address and width.
 
 - Every contributing load dominates that place, so it has run, and the memory has the same
   [state](#what-a-load-knows) there as at each of them. So the word cannot trap, and the
