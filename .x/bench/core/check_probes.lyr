@@ -4,7 +4,7 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(u8),
+  num.(u8, u32),
   option.(none, some),
 )
 let env.samples.(
@@ -25,9 +25,9 @@ let main : () -> exit / alloc, fail oom, state, diverge :=
 let commands : () -> bool / alloc, fail oom, state, diverge :=
   | () -> (
     let data : vec u8 := mut (vec.empty_in storage ());
-    fill data;
+    fill data 180;
     match vec.len data with
-      | 144 -> (
+      | 180 -> (
         let args    := ((1, 2, 3, 4, 5), (6, 7, 8));
         let more    := ((1, 2, 9, 6, 5), (6, 16909060, 8));
         let a       := remember_probe (mut data[0..144]) 1 11 args;
@@ -37,17 +37,33 @@ let commands : () -> bool / alloc, fail oom, state, diverge :=
         let past    := remember_probe (mut data[0..144]) 5 11 args;
         let missing := remember_probe (mut data[0..144]) 2 0  args;
         let stored  := a ∧ d ∧ ¬cut ∧ ¬zero ∧ ¬past ∧ ¬missing;
-        stored ∧ selected data[0..144] ∧ rotated data[0..144]
+        let extra   := outside (mut data[0..180]);
+        stored ∧ extra ∧ selected data[0..144] ∧ rotated data[0..144]
       )
       | _   -> false
   )
 
-let fill : mut (vec u8) -> () / alloc, fail oom, state, diverge :=
-  | data when vec.len data < 144 -> (
+let fill : mut (vec u8) -> u32 -> () / alloc, fail oom, state, diverge :=
+  | data end when vec.len data < end -> (
     vec.push 0 data;
-    fill data
+    fill data end
   )
-  | _                            -> ()
+  | _ _ -> ()
+
+// A fifth row can fit in a larger allocation. Seed it through a shifted
+// view, then check both directions from the original base. Multiplying
+// the wrapped cursor by 36 would land inside the first two rows.
+let outside : mut (slice u8) -> bool / state :=
+  | data when 180 ≤ slice.len data -> (
+    let args    := ((1, 2, 3, 4, 5), (6, 7, 8));
+    let seeded  := remember_probe (mut data[36..180]) 4         55 args;
+    let fifth   := remember_probe (mut data[0..180])  5         55 args;
+    let wrapped := remember_probe (mut data[0..180])  119304649 55 args;
+    match probe_at data[0..180] 144 55 with
+      | none -> seeded ∧ ¬fifth ∧ ¬wrapped
+      | _    -> false
+  )
+  | _                              -> false
 
 let selected : ref (slice u8) -> bool :=
   | rows when 144 ≤ slice.len rows -> (
@@ -73,7 +89,7 @@ let selected : ref (slice u8) -> bool :=
 let rotated : ref (slice u8) -> bool / alloc, fail oom, state, diverge :=
   | plans -> (
     let times : vec u8 := mut (vec.empty_in storage ());
-    fill times;
+    fill times 144;
     match vec.len times with
       | 144 -> (
         let ok    := native_slots (mut times[0..144]) (11, 0, 0, 44);
