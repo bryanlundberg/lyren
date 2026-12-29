@@ -119,7 +119,7 @@ let index_rows : bytes -> u32 -> u32 -> u32 :=
         | _ -> after;
       let count  := check (get (b, delimiter) = 10) malformed;
       let active := match t with
-        | 4 -> locate b 0 name
+        | 4 -> variants.inherit b name
         | 2 -> 0
         | _ -> scope;
       let known := match t with
@@ -127,7 +127,7 @@ let index_rows : bytes -> u32 -> u32 -> u32 :=
         | _            -> check (0 < active) malformed;
       let _ := match t with
         | 3  -> add_profile b i name
-        | 4  -> variants.inherit b active name
+        | 4  -> 0
         | 7  -> 0
         | 8  -> variants.add b active i
         | 10 -> 0
@@ -192,34 +192,36 @@ let stop : bytes -> u32 -> u32 :=
 let tool_version : bytes -> u32 -> u32 :=
   | b p -> field b (field b p)
 
-let locate : bytes -> u32 -> u32 -> u32 :=
-  | b scope name -> (
-    let found := named b scope name;
-    let known := check (0 < found) malformed;
-    found
+// Byte 1 starts a request, never a member. Root a separate profile trie
+// there until DFS reuses the child table. Keep the first row for lookup,
+// mark duplicates on that row and list all rows in order for no_profile.
+let add_profile : bytes -> u32 -> u32 -> u32 :=
+  | b i name -> (
+    let slot := place_slot (name_node b 1 name true);
+    let _    := match load b slot with
+      | 0     -> store b slot i
+      | first -> store b (place_slot first) i;
+    let last := load b last_profile;
+    let _    := store b (link_slot last) i;
+    store b last_profile i
   )
 
-// The row with a name in a scope, or 0.
-let named : bytes -> u32 -> u32 -> u32 :=
-  | b scope name -> load b (place_slot (name_node b scope name false))
-
 // Each sibling list contains at most one node per printable byte.
-let {super} name_node : bytes -> u32 -> u32 -> bool -> u32 :=
+let name_node : bytes -> u32 -> u32 -> bool -> u32 :=
   | b node p insert -> match p with
       | _ when get (b, p) < 32 -> node
-      | _ -> (
-        let slot  := result_table + node * 4;
-        let first := load b slot;
-        let child := sibling b first (get (b, p));
-        match child with
+      | _ -> match name_child b node (get (b, p)) with
           | 0 when insert -> (
-            let next  := store b (link_slot p) first;
+            let slot  := result_table + node * 4;
+            let next  := store b (link_slot p) (load b slot);
             let added := store b slot p;
             name_node b p (p + 1) insert
           )
-          | 0 -> 0
-          | _ -> name_node b child (p + 1) insert
-      )
+          | 0     -> 0
+          | child -> name_node b child (p + 1) insert
+
+let {super} name_child : bytes -> u32 -> u32 -> u32 :=
+  | b node x -> sibling b (load b (result_table + node * 4)) x
 
 // The next sibling of a node, or the next row in the chain of a row.
 let {super} link_slot : u32 -> u32 :=
@@ -247,20 +249,6 @@ let {super} store : bytes -> u32 -> u32 -> u32 :=
   | b p n -> (
     let _ := put4 (b, p, n);
     n
-  )
-
-// Byte 1 starts a request, never a member. Root a separate profile trie
-// there until DFS reuses the child table. Keep the first row for lookup,
-// mark duplicates on that row and list all rows in order for no_profile.
-let add_profile : bytes -> u32 -> u32 -> u32 :=
-  | b i name -> (
-    let slot := place_slot (name_node b 1 name true);
-    let _    := match load b slot with
-      | 0     -> store b slot i
-      | first -> store b (place_slot first) i;
-    let last := load b last_profile;
-    let _    := store b (link_slot last) i;
-    store b last_profile i
   )
 
 // A standalone package is the one member of a root in its own directory.
@@ -328,6 +316,17 @@ let outermost : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _ when get (b, i) < 32 -> row
     | _                      -> outermost b row name (i + 1)
+
+let locate : bytes -> u32 -> u32 -> u32 :=
+  | b scope name -> (
+    let found := named b scope name;
+    let known := check (0 < found) malformed;
+    found
+  )
+
+// The row with a name in a scope, or 0.
+let named : bytes -> u32 -> u32 -> u32 :=
+  | b scope name -> load b (place_slot (name_node b scope name false))
 
 // A request keeps the place of its mode where a row keeps a link, or 0 if it
 // names no profile.

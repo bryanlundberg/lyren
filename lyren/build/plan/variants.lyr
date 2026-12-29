@@ -4,8 +4,8 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(bytes, get, put)
-let env.package.plan.(field, fields, link_slot, load, name_node, output, owner)
+let env.s0.mem.(bytes, get)
+let env.package.plan.(field, fields, link_slot, load, name_child, output, owner)
 let env.package.plan.(path, place_slot, store)
 let env.package.plan.reports.(nested_variants)
 
@@ -25,36 +25,40 @@ let {super} add : bytes -> u32 -> u32 -> u32 :=
 let inherited : u32 -> u32 :=
   | member -> member + 1
 
-// The row of a nested package comes after all rows of the packages around it.
-let {super} inherit : bytes -> u32 -> u32 -> u32 :=
-  | b member name -> (
-    let outer := around b name name 0;
-    match outer with
-      | 0 -> 0
+// Resolve the package and inherit the directories of its nearest enclosing
+// member. A zero result is a missing package, checked by index_rows.
+let {super} inherit : bytes -> u32 -> u32 :=
+  | b name -> (
+    let (member, outer) := around b 0 name 0;
+    let _ := match outer with
+      | 0                 -> 0
+      | _ when member = 0 -> 0
       | _ -> (
         let first := fields (b, outer);
         let _     := store b (link_slot (inherited member)) first;
         store b (link_slot member) first
-      )
+      );
+    member
   )
 
-// The row of the next member around the package with a name, or 0.
-let around : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b name i found -> match get (b, i) with
-    | 47 -> (
-      let _    := put (b, i, 0);
-      let node := name_node b 0 name false;
-      let _    := put (b, i, 47);
-      let row  := match node with
-        | 0 -> 0
-        | _ -> load b (place_slot node);
-      let next := match row with
-        | 0 -> found
-        | _ -> row;
-      around b name (i + 1) next
-    )
-    | _ when get (b, i) < 32 -> found
-    | _                      -> around b name (i + 1) found
+// Remember the last complete member before a slash. Some directory
+// prefixes have no member of their own.
+let around : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b node i found -> match get (b, i) with
+    | x when x < 32 -> (load b (place_slot node), found)
+    | x -> match name_child b node x with
+      | 0     -> (0, 0)
+      | child -> (
+        let next := match x with
+          | 47 -> enclosing b node found
+          | _  -> found;
+        around b child (i + 1) next
+      )
+
+let enclosing : bytes -> u32 -> u32 -> u32 :=
+  | b node found -> match load b (place_slot node) with
+    | 0   -> found
+    | row -> row
 
 // A file has one variant at most, so none of these directories lies in another one.
 let outside_all : bytes -> u32 -> u32 -> u32 -> u32 :=

@@ -91,6 +91,10 @@ Each row adds tab-separated fields to the path of a unit:
 | `@1` | A dependency by its place, which is always an earlier one |
 | `%app:main.lyr` | The outermost package and the path below it |
 
+A nested package inherits variant directories from the nearest enclosing
+member, including those that member inherited. Only a complete member name
+before a slash counts. Intervening directories need no member rows.
+
 No field depends on a target outside of the plan. So a change in the
 configuration of one package leaves the products of all targets that do not
 reach it alone.
