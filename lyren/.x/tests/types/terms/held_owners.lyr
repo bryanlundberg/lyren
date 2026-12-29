@@ -1,0 +1,621 @@
+// TYP.TERM - 10, From source to an explicit term, and 21, Usage and lifetime: a tuple may
+// keep a clause that takes an owner. The tuple moves with it, so the owner goes once: with
+// the call, or with whatever holds the clause last. Each token says when it goes. The last
+// cases put two inputs of a kept clause one after the other, as in | m -> (| n -> e).
+
+// Nothing takes the clauses out, so the tuple drops them, the last one first.
+let kept_unused := (
+  id := "TYP.TERM.153",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let shut : rc token -> u32 / log :=
+      | _ -> (
+        log "shut";
+        1
+      )
+
+    let main :=
+      | () -> (
+        let a  := rc.new (token 1);
+        let b  := rc.new (token 2);
+        let fs := ((| (n : u32) -> n + shut a), (| (n : u32) -> n + shut b), u32 5);
+        log "end";
+        u32 3
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("end", "closed 2", "closed 1"),
+    drops := ("drop", "main", "drop", "main"),
+    destroys := ("token", "rc", "token", "rc"),
+    native := pass,
+  ),
+)
+
+// The call ends one owner, and the end of the scope the other.
+let kept_one_called := (
+  id := "TYP.TERM.154",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let shut : rc token -> u32 / log :=
+      | _ -> (
+        log "shut";
+        1
+      )
+
+    let main :=
+      | () -> (
+        let a  := rc.new (token 1);
+        let b  := rc.new (token 2);
+        let fs := ((| (n : u32) -> n + shut a), (| (n : u32) -> n + shut b), u32 5);
+        let (f, g, x) := fs;
+        log "open";
+        let r := f x;
+        log "called";
+        r
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("open", "shut", "closed 1", "called", "closed 2"),
+    drops := ("drop", "shut", "drop", "main"),
+    destroys := ("token", "rc", "token", "rc"),
+    native := pass,
+  ),
+)
+
+// The pattern gives the clause no name.
+let kept_wildcard := (
+  id := "TYP.TERM.155",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let shut : rc token -> u32 / log :=
+      | _ -> (
+        log "shut";
+        1
+      )
+
+    let main :=
+      | () -> (
+        let a  := rc.new (token 1);
+        let fs := ((| (n : u32) -> n + shut a), rc.new (token 2), u32 4);
+        let (_, t, x) := fs;
+        log "open";
+        x
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("open", "closed 2", "closed 1"),
+    drops := ("drop", "main", "drop", "main"),
+    destroys := ("token", "rc", "token", "rc"),
+    native := pass,
+  ),
+)
+
+// A clause that nobody calls drops what it holds, what its body names first last.
+let kept_several := (
+  id := "TYP.TERM.156",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let shut : rc token -> u32 / log :=
+      | _ -> (
+        log "shut";
+        1
+      )
+
+    let main :=
+      | () -> (
+        let a  := rc.new (token 1);
+        let b  := rc.new (token 2);
+        let c  := rc.new (token 3);
+        let fs := ((| (n : u32) -> n + shut b + shut c + shut a), rc.new (token 4));
+        log "end";
+        u32 1
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("end", "closed 4", "closed 1", "closed 3", "closed 2"),
+    drops := ("drop", "main", "drop", "main", "drop", "main", "drop", "main"),
+    destroys := ("token", "rc", "token", "rc", "token", "rc", "token", "rc"),
+    native := pass,
+  ),
+)
+
+// The last part fails, so no tuple comes to be, and the clauses before it go.
+let sibling_fails := (
+  id := "TYP.TERM.157",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let shut : rc token -> u32 / log :=
+      | _ -> (
+        log "shut";
+        1
+      )
+
+    let refuse : u32 -> u32 / fail u8 :=
+      | n -> fail (u8 7)
+
+    let main :=
+      | () -> (
+        let r := with attempt u8
+          let a  := rc.new (token 1)
+          let b  := rc.new (token 2)
+          let fs := ((| (n : u32) -> n + shut a), (| (n : u32) -> n + shut b), refuse 5)
+          let (f, g, x) := fs
+          f (g x);
+        log "after";
+        match r with
+          | ok n  -> n
+          | err e -> u32 e
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "closed 1", "after"),
+    drops := ("drop", "main", "drop", "main"),
+    destroys := ("token", "rc", "token", "rc"),
+    native := pass,
+  ),
+)
+
+// g has run and gave its owner away. The argument of f fails, so f drops its own.
+let argument_fails := (
+  id := "TYP.TERM.158",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let shut : rc token -> u32 / log :=
+      | _ -> (
+        log "shut";
+        1
+      )
+
+    let refuse : u32 -> u32 / fail u8 :=
+      | n -> fail (u8 7)
+
+    let main :=
+      | () -> (
+        let r := with attempt u8
+          let a  := rc.new (token 1)
+          let b  := rc.new (token 2)
+          let fs := ((| (n : u32) -> n + shut a), (| (n : u32) -> n + shut b))
+          let (f, g) := fs
+          let x := g 5
+          f (refuse x);
+        log "after";
+        match r with
+          | ok n  -> n
+          | err e -> u32 e
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("shut", "closed 2", "closed 1", "after"),
+    drops := ("drop", "shut", "drop", "main"),
+    destroys := ("token", "rc", "token", "rc"),
+    native := pass,
+  ),
+)
+
+// The clause has taken a, and its own body fails before the use.
+let body_fails := (
+  id := "TYP.TERM.159",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let shut : rc token -> u32 / log :=
+      | _ -> (
+        log "shut";
+        1
+      )
+
+    let refuse : u32 -> u32 / fail u8 :=
+      | n -> fail (u8 7)
+
+    let main :=
+      | () -> (
+        let r := with attempt u8
+          let a  := rc.new (token 1)
+          let fs := ((| (n : u32) -> refuse n + shut a), u32 5)
+          let (f, x) := fs
+          f x;
+        log "after";
+        match r with
+          | ok n  -> n
+          | err e -> u32 e
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "after"),
+    drops := ("drop", "main"),
+    destroys := ("token", "rc"),
+    native := pass,
+  ),
+)
+
+// One arm takes the tuple apart, and the other one leaves it to the end of pick.
+let one_arm_takes := (
+  id := "TYP.TERM.160",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let shut : rc token -> u32 / log :=
+      | _ -> (
+        log "shut";
+        1
+      )
+
+    let pick : bool -> u32 / alloc, fail oom, log :=
+      | c -> (
+        let a  := rc.new (token 1);
+        let fs := ((| (n : u32) -> n + shut a), rc.new (token 2));
+        let r  := match c with
+          | true  -> (
+            let (f, t) := fs;
+            f 1
+          )
+          | false -> 9;
+        log "end";
+        r
+      )
+
+    let main :=
+      | () -> pick true + pick false
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("shut", "closed 1", "closed 2", "end", "end", "closed 2", "closed 1"),
+    drops := ("drop", "shut", "drop", "pick", "drop", "pick", "drop", "pick"),
+    destroys := ("token", "rc", "token", "rc", "token", "rc", "token", "rc"),
+    native := pass,
+  ),
+)
+
+// The arena has two slots, so the third part of the tuple fails.
+let storage_fails := (
+  id := "TYP.TERM.161",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let main :=
+      | () -> (
+        let r := arena 2;
+        let n := with attempt oom
+          with alloc r
+            let j  := first (box 1)
+            let k  := first (box 2)
+            let fs := (
+              (| (n : u32) -> n + end j),
+              (| (n : u32) -> n + end k),
+              first (box 3)
+            )
+            let (f, g, _) := fs
+            f (g 1);
+        match n with
+          | ok n  -> n
+          | err _ -> 9
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("main", "main", "main", "main"),
+    destroys := ("first", "box", "first", "box"),
+    native := pass,
+  ),
+)
+
+// A box holds the tuple, and nothing opens it.
+let boxed_tuple := (
+  id := "TYP.TERM.162",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let k := first (box 1);
+        let b := box ((| (n : u32) -> n + end k), u32 5);
+        u32 4
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "4",
+    drops := ("main", "main", "main"),
+    destroys := ("first", "box", "box"),
+    native := pass,
+  ),
+)
+
+// A generic function gives the tuple back, and its clause still runs once.
+let passed_whole := (
+  id := "TYP.TERM.163",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let same : a -> a :=
+      | x -> x
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let k  := first (box 1);
+        let fs := ((| (n : u32) -> n + end k), u32 5);
+        let (f, x) := same fs;
+        f x
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "10",
+    drops := ("end", "end"),
+    destroys := ("first", "box"),
+    native := pass,
+  ),
+)
+
+// The clause reads j and takes k, and j stays with main until its own end.
+let loan_beside_owner := (
+  id := "TYP.TERM.164",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let look : ref first -> u32 :=
+      | _ -> 2
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let j  := first (box 1);
+        let k  := first (box 2);
+        let fs := ((| (n : u32) -> n + look j + end k), u32 5);
+        let (f, x) := fs;
+        f x + end j
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "17",
+    drops := ("end", "end", "end", "end"),
+    destroys := ("first", "box", "first", "box"),
+    native := pass,
+  ),
+)
+
+let opened_twice := (
+  id := "TYP.TERM.165",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let k  := first (box 1);
+        let fs := ((| (n : u32) -> n + end k), u32 5);
+        let (f, x) := fs;
+        let (g, y) := fs;
+        f x + g y
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 11, text := "fs"),
+    message := "The first pattern took the clause out of fs, which does not copy.",
+  ),
+)
+
+let taken_before := (
+  id := "TYP.TERM.166",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let k  := first (box 1);
+        let fs := ((| (n : u32) -> n + end k), u32 5);
+        end k
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 10, text := "k"),
+    message := "The clause in fs took k.",
+  ),
+)
+
+// fs still holds a loan of j when end takes j.
+let loan_outlived := (
+  id := "TYP.TERM.167",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let look : ref first -> u32 :=
+      | _ -> 2
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let j  := first (box 1);
+        let k  := first (box 2);
+        let fs := ((| (n : u32) -> n + look j + end k), u32 5);
+        let e  := end j;
+        let (f, x) := fs;
+        f x + e
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 14, text := "j"),
+    message := "The clause in fs reads j, and its call comes later.",
+  ),
+)
+
+// Both inputs have a type, and the clause also holds a local.
+let curried_part := (
+  id := "TYP.TERM.168",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (
+        let c  := u32 100;
+        let fs := ((| (m : u32) -> (| (n : u32) -> n * m + c)), u32 5);
+        let (f, x) := fs;
+        f x 2 + f 1 x
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "215",
+    native := pass,
+  ),
+)
+
+// The uses fix all three inputs.
+let curried_three := (
+  id := "TYP.TERM.169",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (
+        let fs := ((| a -> (| b -> (| c -> a * b + c))), u32 5);
+        let (f, x) := fs;
+        f x 2 1
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "11",
+    native := pass,
+  ),
+)
+
+// Each call takes a token as its first input and ends it once.
+let curried_owner := (
+  id := "TYP.TERM.170",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let shut : rc token -> u32 / log :=
+      | _ -> (
+        log "shut";
+        1
+      )
+
+    let main :=
+      | () -> (
+        let fs := ((| (t : rc token) -> (| (n : u32) -> n + shut t)), u32 5);
+        let (f, x) := fs;
+        let r := f (rc.new (token 1)) x + f (rc.new (token 2)) x;
+        log "end";
+        r
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("shut", "closed 1", "shut", "closed 2", "end"),
+    drops := ("drop", "shut", "drop", "shut"),
+    destroys := ("token", "rc", "token", "rc"),
+    native := pass,
+  ),
+)
+
+// The inner clause takes k, so the tuple moves.
+let curried_taken := (
+  id := "TYP.TERM.171",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let k  := first (box 1);
+        let fs := ((| (m : u32) -> (| (n : u32) -> n * m + end k)), u32 5);
+        let (f, x) := fs;
+        f x 2
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "15",
+    drops := ("end", "end"),
+    destroys := ("first", "box"),
+    native := pass,
+  ),
+)

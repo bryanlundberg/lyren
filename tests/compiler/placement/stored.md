@@ -45,6 +45,12 @@ evaluator say of them.
 | stored_shown | main gives a function. | unsupported result at `main` |
 | stored_once | The function takes a captured box. | unsupported expression at the function |
 | stored_many | 129 functions in places. | `value 8385` |
+| stored_moves | A tuple keeps functions that take captured boxes. One runs, the scope ends the rest. | `heap-7 heap-3 heap-8 heap-9`, then `value 8` |
+| stored_moves_failure | The last part of such a tuple fails. | `heap-9 heap-7`, then `fail 8` |
+| stored_moves_arrays | The function there takes a captured array and copies at each use. | unsupported expression at the function |
+| stored_moves_lent | A function out of a loan of the tuple gets another name. | unsupported expression at that use |
+| stored_nested | A record, an option and arms hold clauses that give another clause at once. | `value (112, 21, 15, 8)` |
+| stored_steps | The clause runs a step before it gives another one. | unsupported expression at the function |
 | stored_beside_request | Functions out of an option and a pair where a handler answers a request. | `value 16` |
 | chosen_arms | Arms of a match that give different functions, also in an arm, and a call that takes one. | `value ([8, 6, 5, 11, 10], 7, 10)` |
 | chosen_turn | A function that calls itself 50,000 times gives one of two, and a loop chooses in each turn. | `value (32, 6, 19501)` |
@@ -62,5 +68,6 @@ and stored_sum unsupported `generic`, and `let last := passes[1]` of stored_reco
 takes a record with a text out of the array, unsupported `expression`. For those that
 pass the evaluator gives the same values and drops, but it runs neither the calls with
 too few arguments of stored_wider and stored_partial nor the name in stored_named. It
-gives 10 for stored_inside, 32 for stored_short, 4 for stored_untold, 6 for
-stored_once, 2 for chosen_owner and 1 for chosen_open.
+gives 10 for stored_inside, 32 for stored_short, 4 for stored_untold, 14 for
+stored_moves_arrays, 5 for stored_moves_lent, 24 for stored_steps, 6 for stored_once, 2
+for chosen_owner and 1 for chosen_open.
