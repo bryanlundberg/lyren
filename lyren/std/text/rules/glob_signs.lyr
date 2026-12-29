@@ -47,6 +47,48 @@ let {pub} retry_character : ref (slice u8) -> u32 -> u32 -> option u32 :=
   )
   | _ _ _ -> none
 
+// Between stars a leading literal must match at the start of each
+// attempt. An ASCII byte is never inside a multibyte scalar. Other
+// literals need the same damaged-byte boundaries as the matcher.
+// The exclusive stop means no candidate remains in this name.
+let {pub} next_literal : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | _ stop at _ when stop ≤ at -> stop
+  | text stop at code when code < 128 ∧ (stop = slice.len text) -> until code text at
+  | text stop at code when code < 128 -> ascii_start text stop at code
+  | text stop at code                 -> seek (stop - at) text stop at code
+
+let ascii_start : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | text stop at code when at < stop ∧ at < slice.len text -> (
+    match u32 text[at] with
+      | c when c = code -> at
+      | _               -> ascii_start text stop (at + 1) code
+  )
+  | _ stop _ _ -> stop
+
+let seek : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | left text stop at code when 0 < left ∧ at < stop -> (
+    let start := past_ascii text stop at;
+    match read_character text start with
+      | some (c, next) when next ≤ stop -> (
+        match c with
+          | n when n = code -> start
+          | _               -> seek (left - 1) text stop next code
+      )
+      | _                               -> stop
+  )
+  | _ _ stop _ _ -> stop
+
+// For a non-ASCII literal skip complete ASCII runs before decoding.
+// At the component boundary return the end of the slice so the
+// decoder cannot inspect a byte of the next name.
+let past_ascii : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | text stop at when at < stop ∧ at < slice.len text -> (
+    match text[at] with
+      | b when b < 128 -> past_ascii text stop (at + 1)
+      | _              -> at
+  )
+  | text _ _ -> slice.len text
+
 // A double star takes a whole name. The final name may be empty,
 // so its successor lies one byte beyond the end of the path.
 let {pub} retry_name : ref (slice u8) -> u32 -> option u32 :=
