@@ -189,8 +189,19 @@ the range can round to infinity and still give a finite direction. For example,
 by the smallest positive number gives the same direction as scaling it by
 7 * 2^1019. In the second case the two legs fit and the length overflows.
 
-For parts zero or between 2^-400 and 2^400, an inner product and each part of
-`cross` round once, also where their terms nearly cancel.
+For finite parts, `dot` and each part of `cross` round once. In the
+[work done by a force](../../../tests/next/vector/areas.lyr), the first
+two products are 2^1800 and its negative. Their sum leaves the third
+term, three. Likewise two products of half the smallest subnormal can
+add up to that subnormal.
+
+For parts zero or between 2^-400 and 2^400, split all three coordinates
+together and keep each product as a pair. Outside this range, keep the
+exponents separate and sum signed blocks of 54 bits from the top down.
+Three tails together change a block by less than three units. Read on
+through cancellation and whenever those units can reach a midpoint.
+The [integer products](num/columns.lyr) also decide close calls for
+complex multiplication and division.
 
 `between` scales the two vectors independently before taking those products.
 The [angle of a corner](../../../tests/next/vector/corner.lyr) stays the same

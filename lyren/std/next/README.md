@@ -54,6 +54,7 @@ the module header that gives its import path.
 | [math.lyr](math.lyr), [math/angle.lyr](math/angle.lyr), [math/single.lyr](math/single.lyr) and [math/wave.lyr](math/wave.lyr) | `env.std.math` and `env.std.math.angle`, see [mathematics](math.md), and below them `env.std.math.single` and `env.std.math.wave`, which [answer in single numbers](math.md#single-numbers-first) where they are sure |
 | [num/rational.lyr](num/rational.lyr), [num/interval.lyr](num/interval.lyr) and [num/decimal.lyr](num/decimal.lyr) | `env.std.num.rational`, `env.std.num.interval` and `env.std.num.decimal`, see [exact numbers](exact.md) |
 | [num/big.lyr](num/big.lyr), [num/limbs.lyr](num/limbs.lyr), [num/rows.lyr](num/rows.lyr), [num/numerals.lyr](num/numerals.lyr) and [num/u128.lyr](num/u128.lyr) | `env.std.num.big`, see [whole numbers of any length](big.md), and below it its digits, the loops over them, their texts and sizes of 128 bits, which exact numbers take too |
+| [num/columns.lyr](num/columns.lyr) | Shared integer products for final rounding of complex and vector results |
 | [num/complex.lyr](num/complex.lyr) | `env.std.num.complex`, see [complex numbers](math.md#complex-numbers) |
 | [num/vector.lyr](num/vector.lyr) and [num/matrix.lyr](num/matrix.lyr) | `env.std.num.vector`, see [vectors](math.md#vectors), and `env.std.num.matrix`, see [matrices](math.md#matrices) |
 | [num/dual.lyr](num/dual.lyr) and [math/term.lyr](math/term.lyr) | `env.std.num.dual` and `env.std.math.term`, see [slopes](math.md#slopes) |

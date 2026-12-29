@@ -1,9 +1,8 @@
 // env.std.num.vector: arrows in space with three parts, each an f64.
 //
-// Sizes and directions accept all finite parts. Inner and outer products round
-// once for parts zero or between 2^-400 and 2^400. Beyond that a product can be
-// infinite or a NaN, as with f64. Nothing owns, allocates or fails, and only a
-// zero vector has no direction.
+// Sizes, directions and products accept all finite parts. Inner and outer
+// products round once even when the individual products would overflow.
+// Nothing owns, allocates or fails, and only a zero vector has no direction.
 // Vectors of any other length are not here, since a type of an array has no name yet.
 let env.core.(
   arith.(bits, ieee),
@@ -13,7 +12,7 @@ let env.core.(
   option.(none, option, some),
   simd.(simd),
 )
-let env.std.(math.angle, num.f64, num.wide)
+let env.std.(math.angle, num.columns, num.f64, num.wide)
 
 let {pub} vector := (
   x : f64,
@@ -46,6 +45,8 @@ let split := (
 
 // The inner product, which is 0 for two vectors at a right angle.
 let {pub} dot : ref vector -> ref vector -> f64 :=
+  | a b when ordinary a ∧ ordinary b -> inner (halves (lanes a)) (halves (lanes b))
+  | a b when finite   a ∧ finite   b -> columns.dot (a.x, b.x) (a.y, b.y) (a.z, b.z)
   | a b -> inner (halves (lanes a)) (halves (lanes b))
 
 let inner : split -> split -> f64 :=
@@ -142,6 +143,13 @@ let lanes : ref vector -> parts :=
 // The vector at a right angle to a and b, in this order after the right hand. Its
 // size is the area between them.
 let {pub} cross : ref vector -> ref vector -> vector :=
+  | a b when ordinary a ∧ ordinary b -> outer (halves (lanes a)) (halves (lanes b))
+  | a b when finite   a ∧ finite   b -> (
+    let x := columns.dot (a.y, b.z) (0 - a.z, b.y) (0, 0);
+    let y := columns.dot (a.z, b.x) (0 - a.x, b.z) (0, 0);
+    let z := columns.dot (a.x, b.y) (0 - a.y, b.x) (0, 0);
+    of x y z
+  )
   | a b -> outer (halves (lanes a)) (halves (lanes b))
 
 // Form the areas in z, x, y order so only the result needs rotating back.
@@ -195,11 +203,12 @@ let fits : f64 -> bool :=
       | _                                                     -> false
   )
 
+let finite : ref vector -> bool :=
+  | a -> (magnitude a.x < 1e999) ∧ (magnitude a.y < 1e999) ∧ (magnitude a.z < 1e999)
+
 let largest : ref vector -> f64 :=
-  | a
-    when (magnitude a.x < 1e999) ∧ (magnitude a.y < 1e999) ∧ (magnitude a.z < 1e999) ->
-      greater (magnitude a.x) (greater (magnitude a.y) (magnitude a.z))
-  | _ -> 0
+  | a when finite a -> greater (magnitude a.x) (greater (magnitude a.y) (magnitude a.z))
+  | _               -> 0
 
 let greater : f64 -> f64 -> f64 :=
   | x y when x < y -> y

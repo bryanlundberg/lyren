@@ -1,0 +1,217 @@
+// Shared integer arithmetic for final rounding in complex and vector.
+// The inputs to the product sums are finite. The signs and exponents
+// stay separate from the digits until all cancellation has taken place.
+let env.core.(
+  arith.(bits),
+  bool.(bool, true, false),
+  mem.(ref),
+  num.(f64, i32, i64, u32, u64),
+  option.(some),
+)
+let env.std.(num.f64, num.u64)
+
+// Compare a*c + b*d with midpoint * (p^2 + q^2).
+// For a negative result the caller has reversed (a,b), so only magnitudes
+// reach this point. A third term far below a pair can still break a tie.
+let {pub} decided : (f64, f64) -> (f64, f64) -> (f64, f64) -> f64 -> f64 -> f64 :=
+  | (a, b) (c, d) (p, q) low high -> (
+    let (m, e) := midpoint low;
+    let x := exact a c 1 0;
+    let y := exact b d 1 0;
+    let u := exact p p m e;
+    let v := exact q q m e;
+    let n := greater (greater x.power y.power) (greater u.power v.power);
+    match compare 128 (n + 108) 0 x y u v with
+      | z when 0 < z -> high
+      | z when z < 0 -> low
+      | _ when (bits.u64 low & 1) = 0 -> low
+      | _                             -> high
+  )
+
+let midpoint : f64 -> (u64, i32) :=
+  | x when x < 0x1p-1022 -> (2 * bits.u64 x + 1, -1075)
+  | x -> (2 * digits x + 1, i32 (bits.u64 x >> 52 & 2047) - 1076)
+
+let digits : f64 -> u64 :=
+  | x -> (bits.u64 x & 0xfffffffffffff) + 0x10000000000000
+
+// Three 54-bit limbs hold a 53 by 53 by 54 bit product. The exponent
+// is that of the last bit. For addition take the limbs in signed blocks.
+let triple := (
+  top    : u64,
+  middle : u64,
+  last   : u64,
+  power  : i32,
+  sign   : i64,
+)
+
+let exact : f64 -> f64 -> u64 -> i32 -> triple :=
+  | x y m e -> match (f64.split x, f64.split y) with
+    | (some (a, n), some (b, k)) ->
+      multiplied (digits a) (digits b) m (n + k + e - 104) (side a b)
+    | _ -> triple (top := 0, middle := 0, last := 0, power := 0, sign := 0)
+
+let side : f64 -> f64 -> i64 :=
+  | a b when a * b < 0 -> -1
+  | _ _                -> 1
+
+// Split the factors into digits of 27 bits. Each column has at most
+// two products and a carry, so one word suffices.
+let multiplied : u64 -> u64 -> u64 -> i32 -> i64 -> triple :=
+  | x y m e s -> (
+    let a := x & mask;
+    let b := x >> 27;
+    let c := y & mask;
+    let d := y >> 27;
+    let p := a * c;
+    let q := a * d + b * c + (p >> 27);
+    let r := b * d + (q >> 27);
+    last_factor (p & mask) (q & mask) (r & mask) (r >> 27) m e s
+  )
+
+let mask : u64 := 0x7ffffff
+
+let last_factor : u64 -> u64 -> u64 -> u64 -> u64 -> i32 -> i64 -> triple :=
+  | a b c d m e s -> (
+    let x := m & mask;
+    let y := m >> 27;
+    let p := a * x;
+    let q := b * x + a * y + (p >> 27);
+    let r := c * x + b * y + (q >> 27);
+    let t := d * x + c * y + (r >> 27);
+    let u := d * y + (t >> 27);
+    triple (
+      top    := u,
+      middle := joined_digits r t,
+      last   := joined_digits p q,
+      power  := e,
+      sign   := s
+    )
+  )
+
+let joined_digits : u64 -> u64 -> u64 :=
+  | a b -> (a & mask) + ((b & mask) << 27)
+
+let greater : i32 -> i32 -> i32 :=
+  | x y when x < y -> y
+  | x _            -> x
+
+// The four tails together have magnitude below four units. Scan
+// 54 places at a time, from at most 3073 down through -3327.
+let compare :
+  u32 -> i32 -> i64 -> ref triple -> ref triple -> ref triple -> ref triple -> i64 :=
+  | 0 _ carry _ _ _ _    -> carry
+  | left n carry a b c d -> (
+    let value := carry * 0x40000000000000 + blocks n a b - blocks n c d;
+    match value with
+      | _ when value ≤ -4 ∨ 4 ≤ value -> value
+      | _ when n ≤ a.power ∧ n ≤ b.power ∧ n ≤ c.power ∧ n ≤ d.power -> value
+      | _ -> compare (left - 1) (n - 54) value a b c d
+  )
+
+let blocks : i32 -> ref triple -> ref triple -> i64 :=
+  | n a b -> block n a + block n b
+
+let block : i32 -> ref triple -> i64 :=
+  | n x -> (
+    let k := n - x.power;
+    x.sign * (chunk k x.last + chunk (k - 54) x.middle + chunk (k - 108) x.top)
+  )
+
+let chunk : i32 -> u64 -> i64 :=
+  | n _ when n ≤ -54 ∨ 54 ≤ n -> 0
+  | n x when n < 0 -> (
+    let k := u32 ((0 - n) & 63);
+    i64 ((x << (k & 63)) & 0x3fffffffffffff)
+  )
+  | n x -> (
+    let k := u32 (n & 63);
+    i64 ((x >> (k & 63)) & 0x3fffffffffffff)
+  )
+
+// The sum of three products, rounded once. Each has at most 106
+// significant bits, with its last place between -2252 and 1942.
+// Eighty blocks of 54 bits cover that span including both end products.
+let {pub} dot : (f64, f64) -> (f64, f64) -> (f64, f64) -> f64 :=
+  | (x, u) (y, v) (z, w) -> (
+    let a     := exact x u 1 0;
+    let b     := exact y v 1 0;
+    let c     := exact z w 1 0;
+    let start := greater (start_at a) (greater (start_at b) (start_at c)) + 54;
+    let (n, h) := leading 80 start 0 a b c;
+    match h with
+      | _ when h ≤ -8 -> f64.signed f64.minus (rounded n (-1) (0 - h) a b c)
+      | _ when 8 ≤ h  -> rounded n 1 h a b c
+      | _             -> f64.scale n (f64.of_i64 h)
+  )
+
+// An absent product contributes no leading or trailing blocks.
+let start_at : ref triple -> i32 :=
+  | x when x.sign = 0 -> -2252
+  | x                 -> x.power
+
+let done : i32 -> ref triple -> bool :=
+  | n x when (x.sign = 0) ∨ n ≤ x.power -> true
+  | _ _ -> false
+
+// Each tail has magnitude below one unit. Once eight units survive,
+// even three opposing tails cannot cancel the leading four units.
+// The carry into a block is at most seven in magnitude.
+let leading :
+  u32 -> i32 -> i64 -> ref triple -> ref triple -> ref triple -> (i32, i64) :=
+  | 0 n h _ _ _    -> (n + 54, h)
+  | left n h a b c -> (
+    let sum := h * 0x40000000000000 + blocks n a b + block n c;
+    match sum with
+      | _ when sum ≤ -8 ∨ 8 ≤ sum             -> (n, sum)
+      | _ when done n a ∧ done n b ∧ done n c -> (n, sum)
+      | _                                     -> leading (left - 1) (n - 54) sum a b c
+  )
+
+// Bring the prefix to 58 bits, taking at most 54 more places from each
+// term. Including these bits leaves the head in [2^56, 2^59), with
+// uncertainty below three units. The closest spacing is at least 16.
+// Even if a tail crosses a power of two, both sides round to that power.
+let rounded : i32 -> i64 -> i64 -> ref triple -> ref triple -> ref triple -> f64 :=
+  | n s h a b c -> (
+    let k     := 58 - u64.width (u64 (h & 0x7fffffffffffffff));
+    let unit  := i64 ((u64 1 << (k & 63)) & 0x7fffffffffffffff);
+    let at    := n - i32 (k & 63);
+    let m     := unit - 1;
+    let extra := piece at m a + piece at m b + piece at m c;
+    let head  := h * unit + s * extra;
+    let width := i32 (u64.width (u64 (head & 0x7fffffffffffffff)) & 127);
+    let cut   := greater (width - 53) (-1074 - at);
+    match cut with
+      // At cut = width + 1 the tails can still carry across half
+      // the least subnormal, even when the retained head falls short.
+      | _ when width + 1 < cut -> 0
+      | _                      -> nearest at s head (u32 (cut & 63)) a b c
+  )
+
+let piece : i32 -> i64 -> ref triple -> i64 :=
+  | n m x -> x.sign * ((x.sign * block n x) & m)
+
+// Compare with the midpoint at the new spacing. For a close call use
+// the same signed columns again, starting just below the retained bits.
+let nearest :
+  i32 -> i64 -> i64 -> u32 -> ref triple -> ref triple -> ref triple -> f64 :=
+  | at s head cut a b c -> (
+    let u        := u64 (head & 0x7fffffffffffffff);
+    let step     := u64 1 << (cut & 63);
+    let q        := i64 ((u >> (cut & 63)) & 0x7fffffffffffffff);
+    let distance := i64 (u & (step - 1) & 0x7fffffffffffffff) - i64 (step >> 1);
+    let delta    := match distance with
+      | d when d ≤ -3 ∨ 3 ≤ d -> d
+      | d -> (
+        let (_, t) := leading 80 (at - 54) (s * d) a b c;
+        s * t
+      );
+    let result := match delta with
+      | d when d < 0 -> q
+      | 0            -> q + (q & 1)
+      | _            -> q + 1;
+    f64.scale (at + i32 (cut & 63)) (f64.of_i64 result)
+  )
+
+let env.module := env.std.num.columns
