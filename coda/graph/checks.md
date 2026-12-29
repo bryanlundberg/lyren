@@ -200,14 +200,16 @@ them if nobody can [tell](../.x/spec/semantics.md#joined-checks):
 | Between them | Joined |
 | --- | --- |
 | Operations that cannot trap, `leave` and `room` | Yes |
-| A load or a store that is inside of the memory for each word that the first check lets pass | Yes |
+| A [covered access](#scaled-accesses) in a module without threads | Yes |
+| A memory access in a module with threads | No, since it may race |
 | Any other load or store, or a division by a word that may be 0 | No, since it may trap first |
 | A call, `spend`, `enter`, `read`, `write`, `send`, `stop`, `copy`, `fill` or an atomic form | No |
 
 And the numbers have to fit:
 
-- Both compare by `lt_u` with a literal, in 32 bits, and both addresses are the same value
-  times the same literal plus a literal. Both `checks` and `gather` use up to four
+- Both compare by `lt_u` with a literal, in 32 bits. Both addresses use the
+  same index and scale after [removing fixed bits](#masked-fields).
+  Both `checks` and `gather` use up to four
   steps of the [affine walk](bounds.md#scalar-evolution). An item of a list has
   the address `4 * (x + 3)`, which is `(x << 2) + 12`, also where they wrap.
 - The second address is not below the first one. A check of `x + 4` in front of one of `x`
@@ -310,6 +312,30 @@ such a load.
 
 A load behind a call stays if only a check in front of the call covers its address, since the
 pass does not look back over one for that.
+
+### Scaled accesses
+
+For w bytes at y, the last valid start is memory size minus w. Ask
+[the field test](#scaled-fields) whether every index allowed by the
+open check gives a y below the next byte. With 65,536 pages and w = 1
+this exclusive limit is 2^32, so every address fits. An unread load
+can use the bound even if the comparison has another reader. Only a
+check with a private comparison can take on a tighter limit.
+
+In [scaled_loads](../../tests/compiler/coda/graph/modules/scaled_loads.coda),
+`i < 16384` covers a four-byte load at `4*i`. Adding one byte to that
+address makes the last load trap. In `aliases`, `4*i < 40` still
+admits i = 2^30. In `pair`, a live load stays and the first bound
+tightens to 16383. Compare the
+[result](../../tests/compiler/coda/graph/modules/scaled_loads_less.coda),
+[calls](../../tests/compiler/coda/graph/access_actions.txt) and
+[steps](../../tests/compiler/coda/graph/steps.txt).
+
+In [thread_loads](../../tests/compiler/coda/graph/modules/thread_loads.coda)
+an unused load races with a store at byte 64. Erasing the load in
+`direct` would leave a normal return. Moving a later failure ahead of it
+in `scaled` would give a trap. Both [runs](../../tests/compiler/coda/graph/threads.txt)
+must still report the race.
 
 ## Checks in front of a loop
 

@@ -209,8 +209,9 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
 let closed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at last v found -> instructions b at last v 0 0 0 0 0 found
 
-// `asks` is the comparison of the open check, or 0. It says that `base + far` is below
-// `limit`.
+// The open check bounds times*i + far below limit, where i is the index
+// of base after removing its fixed low bits. Only a nonzero asks names
+// a comparison that may be tightened.
 let instructions :
   bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at last v asks base times far limit found -> match at with
@@ -311,22 +312,23 @@ let acts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
       | words.copying   -> false
       | words.filling   -> false
 
-// Whether each of so many bytes is in the memory if the open check holds. The last address
-// with so many bytes behind it is not below any that the access can have.
+// Keep a possible race visible even when a load has no readers. Moving
+// a later trap ahead of the access can hide the same race.
+// For ordinary memory, the last valid start is memory size minus width.
+// Only a one-byte access to 65536 pages has an exclusive limit of 2^32.
 let is_inside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at width asks base times far limit -> (
-    let last := cells.load4 b places.memory * 65536 - width;
-    let (from, scale, there) := affine.address b (operand b (at + 2));
-    let more := there - far;
-    match from with
-      | 0               -> there < last + 1
-      | _ when asks = 0 -> false
-      | _ when differs from base scale times -> false
-      | _ -> match more with
-        | _ when last < more             -> false
-        | _ when last - more < limit - 1 -> false
-        | _                              -> true
-  )
+  | b at width asks base times far limit -> match get (b, places.threads) with
+    | 0 -> (
+      let next := cells.load4 b places.memory * 65536 - width + 1;
+      let (from, scale, there) := affine.field b (operand b (at + 2));
+      match next with
+        | 0                -> true
+        | _ when scale = 0 -> there < next
+        | _ when asks = 0  -> false
+        | _ when from = base -> affine_gaps.covers times far limit scale there next
+        | _                  -> false
+    )
+    | _ -> false
 
 // Let the open check ask for this one too, or open this one.
 let join :
@@ -340,7 +342,7 @@ let join :
         | false -> closed b next last v found
         | true  -> (
           let most := cells.load b (this + 4) |> constant_low b;
-          let (from, scale, there) := affine.address b (operand b (this + 2));
+          let (from, scale, there) := affine.field b (operand b (this + 2));
           let more := there - far;
           match can_join asks (differs from base scale times) limit most more with
             | true  -> (

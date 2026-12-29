@@ -434,10 +434,10 @@ product just once. With only one place left, `coefficients_full` moves neither.
 These answers were checked by hand. Three comparisons of runs look for wrong
 numbers. The first and the last use the longest order of all passes:
 
-- Each run of runs.txt, arithmetic.txt, brief.txt, actions.txt, remaining_actions.txt,
-  sends.txt, flat.txt, rewrites.txt, data.txt, floats.txt, references.txt, atomics.txt,
-  threads.txt, vectors.txt and features.txt that ends must keep its output and units.
-  So `fold` has to agree with all 532 results of numbers.json.
+- Each completed run of runs.txt, arithmetic.txt, brief.txt, actions.txt,
+  remaining_actions.txt, access_actions.txt, sends.txt, flat.txt, rewrites.txt,
+  data.txt, floats.txt, references.txt, atomics.txt, threads.txt, vectors.txt
+  or features.txt keeps its output and units, including all 532 results in numbers.json.
 - [sweep.lyr](sweep.lyr) writes a function for each operation. It compares the operation
   on a literal, which a rule can change, with the operation on an input of the same
   value. It goes through all 8-bit numbers x, with eight numbers on either side, for
@@ -650,7 +650,7 @@ modules](../../../../coda/graph/halves.md) to the module that it reads. A line o
 
 - [split](modules/split.coda) has an `i64` in every place where one can stand, and
   [split_halves](modules/split_halves.coda) is what has to become of it, checked by hand.
-- Runs of both pure tables, both action tables, sends.txt, both flat tables and data.txt
+- Runs of both pure tables, the action tables, sends.txt, both flat tables and data.txt
   that end must keep their output and units. All 532 results of numbers.json count.
 - 40 modules of [each kind](generated.md) run in the interpreter, and once more after
   the passes. The tame and the wild ones also run in the engine. A crowded one is more than
