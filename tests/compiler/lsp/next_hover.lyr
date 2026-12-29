@@ -124,8 +124,8 @@ let long_hover :=
 
 // A query reads the tree image that the diagnostics of its snapshot kept,
 // also after the host compacts its store. Each version of another source
-// of 60,000 bytes leaves its text and tree behind, so sixteen of them pass
-// the compaction threshold, and the hover of the first source then still
+// of 60,000 bytes leaves its text behind even when it shares a tree.
+// Send 26 copies to pass the threshold. The hover of the first source still
 // shows its literal over its whole range. Closing that source moves the
 // other one into its place with the tree of its own last version.
 let kept_tree :=
@@ -138,8 +138,8 @@ let kept_tree :=
     let _       := receive c;
     let _       := open_document c "y" "1" (literal "let t := 0");
     let _       := receive c;
-    let _       := refill c 2 18 source;
-    let _       := change c "y" 18 (replacement "let t := \\\"bb\\\"");
+    let _       := refill c 2 28 source;
+    let _       := change c "y" 28 (replacement "let t := \\\"bb\\\"");
     let _       := receive c;
     let reply   := hover_at c "1" (point (0, 12));
     let _     := contains reply "\"value\":\"Contents: the first 4096 bytes\\n\\\"aaaa";
@@ -149,6 +149,36 @@ let kept_tree :=
     let two   := "\"value\":\"Contents: 2 bytes, 2 scalars\\n\\\"bb\\\"\"";
     let _     := contains short two;
     let _     := shared_suffix c;
+    finish c 0
+  )
+
+// The version must advance even if only an intermediate edit changed
+// the text. A byte in a second comparison window then changes the hover
+// without changing the length, the first bytes or the last bytes.
+let unchanged_tree : bytes -> u32 :=
+  | path -> (
+    let c      := next_client path;
+    let pad    := append (literal "//") (next_repeat "a" 16384);
+    let source := append pad (literal "\\r\\nlet t := \\\"aa\\\"");
+    let _      := open_document c "x" "1" source;
+    let _      := exact (receive c) (next_published "x" 1 0);
+    let _      := change c "x" 2 (next_text source);
+    let _      := exact (receive c) (next_published "x" 2 0);
+    let at     := point (1, 10);
+    let end    := point (1, 11);
+    let insert := patch at at  "b";
+    let remove := patch at end "";
+    let _      := change c "x" 3 (batch (insert, remove));
+    let _      := exact (receive c) (next_published "x" 3 0);
+    let _      := change c "x" 3 (replacement "stale");
+    let _      := contains (hover_at c "7" at) "\\\"aa\\\"";
+    let _      := change c "x" 4 (patch at end "b");
+    let _      := exact (receive c) (next_published "x" 4 0);
+    let _      := contains (hover_at c "8" at) "\\\"ba\\\"";
+    let _      := close_document c "x";
+    let _      := open_document c "x" "1" (literal "let t := \\\"cc\\\"");
+    let _      := exact (receive c) (next_published "x" 1 0);
+    let _      := contains (hover_at c "9" (point (0, 10))) "\\\"cc\\\"";
     finish c 0
   )
 

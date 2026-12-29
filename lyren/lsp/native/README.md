@@ -330,7 +330,11 @@ that parsed, the tree image that `lsp_parse` wrote for its diagnostics. Outline,
 requests send that image to `lsp_syntax`, hover requests to `lsp_hover`,
 those about a name to `lsp_names` and those about a type to the checker and `lsp_types`, instead of parsing the same snapshot again,
 and only a snapshot without one, as after a parse limit, parses per request.
-A new snapshot drops the image of the old one.
+A full-dialect edit that leaves every source byte unchanged keeps the image
+and replaces the versioned snapshot. This includes a batch whose later edits
+undo its earlier ones. The host compares the entire text after the version
+word. It runs diagnostics again, since an imported file may have changed.
+An edit that changes the text drops the image, even at the same length.
 
 Each slot also has a one-byte mark in a separate 32 KiB table. Lookup
 combines the URI length and up to its last 64 bytes into a mark. It scans

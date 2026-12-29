@@ -3,7 +3,7 @@
 // the trees, the current dialect, a byte per URI and four handles per document.
 // The URI marks must stay outside the index. During compaction copy_live
 // treats every non-zero word in it as a record handle.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
@@ -62,15 +62,6 @@ let uri_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when i = end -> mark % 256
     | _              -> uri_bytes b (i + 1) end (mark * 31 + get (b, i))
 
-// The tree image that lsp_parse wrote for the snapshot in slot, or 0.
-let tree_of : u32 -> u32 :=
-  | slot -> (
-    let b := scratch 0;
-    match slot with
-      | _ when slot < load_word b 4 -> load_word b (slot + 8)
-      | _                           -> 0
-  )
-
 // A document that is not open yet has no slot, and remember fills it.
 let note_dialect : u32 -> u32 -> u32 -> u32 :=
   | slot doc told -> (
@@ -103,8 +94,39 @@ let forget_dialects : u32 -> u32 :=
       forget_dialects (slot + entry_size)
     )
 
-// A new snapshot drops the tree of the one it replaces.
-let remember : u32 -> u32 -> u32 -> u32 -> u32 :=
+// An accepted batch can change only the version. The URI already matched
+// in lookup. Replace the snapshot handle so stale edits are still rejected.
+// Neither live size changes, and a kept parse still belongs to this text.
+let remember : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | op slot uri previous snapshot -> match reusable op slot previous snapshot with
+    | true  ->
+      store_word (scratch 0) (slot + 4) snapshot
+    | false -> install_snapshot slot uri previous snapshot
+
+// Only full-dialect snapshots can use the image. Compare every byte after
+// the version word, including bytes outside the first transfer window.
+let reusable : u32 -> u32 -> u32 -> u32 -> bool :=
+  | op slot previous snapshot -> match tree_of slot with
+    | 0 -> false
+    | _ when length previous = length snapshot -> match op with
+      | 15 -> same_source previous snapshot
+      | 18 -> same_source previous snapshot
+      | _  -> false
+    | _                                        -> false
+
+// The tree image that lsp_parse wrote for the snapshot in slot, or 0.
+let tree_of : u32 -> u32 :=
+  | slot -> (
+    let b := scratch 0;
+    match slot with
+      | _ when slot < load_word b 4 -> load_word b (slot + 8)
+      | _                           -> 0
+  )
+
+let same_source : u32 -> u32 -> bool :=
+  | a b -> equal_data (a + 8) (b + 8) (length a - 4)
+
+let install_snapshot : u32 -> u32 -> u32 -> u32 -> u32 :=
   | slot uri previous snapshot -> (
     let b    := scratch 0;
     let tree := match previous with
