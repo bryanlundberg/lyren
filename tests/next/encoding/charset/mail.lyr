@@ -1,0 +1,59 @@
+// Take the first attachment through framing, transfer decoding and
+// character conversion before sending its text to a report.
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  encoding.charset, encoding.mime.content, encoding.mime.multipart,
+  encoding.mime.transfer,
+  list.(cons),
+  testing.(expect, it, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "converts only after decoding quoted-printable or Base64"
+      expect (first latin "quoted-printable" "caf=E9") "café"
+      expect (first latin "base64" "Y2Fm6Q==") "café"
+      expect (first "text/plain; charset=UTF-16LE" "base64" "QQA=") "A"
+      expect (first "text/plain; charset=utf-8"    "8bit"   "茶")   "茶"
+    with it "uses the explicit default only when there is no label"
+      expect (first "text/plain" "8bit" "茶")   "text 0"
+      expect (first "text/plain" "7bit" "milk") "milk"
+      expect (first "text/plain;charset=\"\""  "7bit" "a") "unknown "
+      expect (first "text/plain;charset=Other" "7bit" "a") "unknown Other"
+      expect (first "text/plain;broken"        "7bit" "a") "field 17"
+      expect (first "text/plain;charset=utf-8; charset=US-ASCII" "8bit" "茶") "茶"
+    with it "distinguishes field, transfer and decoded byte offsets"
+      expect (first latin "quoted-printable" "a=QZ") "damaged"
+      expect (first latin "custom" "ok") "transfer custom"
+      expect (first "text/plain" "quoted-printable" "=41=E9") "text 1"
+      expect (first "text/plain;charset=UTF-8" "base64" "Y2Fm6Q==") "text 3"
+      expect (first "text/plain;charset=UTF-8; X" "base64" "??") "field 27"
+
+let latin := "text/plain; ChArSeT=\"iso-8859-1\""
+
+let first : str -> str -> str -> string / alloc, fail oom, fail multipart.problem :=
+  | kind way source -> (
+    let start := "--mail\r\nContent-Type: ${kind}\r\n";
+    let more  := "Content-Transfer-Encoding: ${way}\r\n\r\n";
+    let wire  := "${start}${more}${source}\r\n--mail--\r\n";
+    match multipart.parse "mail" (str.bytes (string.view wire)) with
+      | cons (part, _) -> (
+        match content.read charset.us_ascii part with
+          | ok text -> text
+          | err why -> explain why
+      )
+      | _              -> "empty"
+  )
+
+let explain : content.problem -> string :=
+  | content.malformed_type  at            -> "field ${at}"
+  | content.unknown_charset name          -> "unknown ${name}"
+  | content.bad_text        why           -> "text ${why.at}"
+  | content.bad_transfer transfer.damaged -> "damaged"
+  | content.bad_transfer (transfer.unknown name) -> "transfer ${name}"

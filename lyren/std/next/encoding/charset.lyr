@@ -1,0 +1,137 @@
+// Convert a whole byte field to and from text. Treat the label as
+// authoritative. In particular Latin-1 never means Windows-1252.
+let env.core.(
+  array.(slice, vec),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(encoding.binary, encoding.utf16, text.ascii, text.normal, text.utf8)
+
+let {pub} kind := (
+  | us_ascii
+  | latin1
+  | unicode8
+  | marked16
+  | big16
+  | little16
+)
+
+let {pub} name : kind -> str :=
+  | us_ascii -> "US-ASCII"
+  | latin1   -> "ISO-8859-1"
+  | unicode8 -> "UTF-8"
+  | marked16 -> "UTF-16"
+  | big16    -> "UTF-16BE"
+  | little16 -> "UTF-16LE"
+
+let {pub} lookup : str -> option kind :=
+  | s when ascii.same s (name us_ascii) -> some us_ascii
+  | s when ascii.same s (name latin1)   -> some latin1
+  | s when ascii.same s (name unicode8) -> some unicode8
+  | s when ascii.same s (name marked16) -> some marked16
+  | s when ascii.same s (name big16)    -> some big16
+  | s when ascii.same s (name little16) -> some little16
+  | _                                   -> none
+
+let {pub} flaw := (
+  | non_ascii
+  | bad_utf8
+  | bad_utf16       utf16.flaw
+  | unrepresentable u32
+)
+
+// The byte index always refers to the input, including the mark if
+// there is one. For an unrepresentable scalar it is its UTF-8 start.
+let {pub} problem := (
+  at   : u32,
+  what : flaw
+)
+
+let {pub} decode : kind -> bytes -> string / alloc, fail oom, fail problem :=
+  | us_ascii data -> (
+    check_ascii 0 data;
+    checked data
+  )
+  | latin1 data   -> (
+    let out := mut (vec.empty_in page ());
+    expand 0 data out;
+    normal.text_of out
+  )
+  | unicode8 data -> checked data
+  | way data -> match with (attempt utf16.problem) (wide way data) with
+    | ok text -> text
+    | err why -> fail (problem (at := why.at, what := bad_utf16 why.what))
+
+let page := arena 4294967295
+
+let check_ascii : u32 -> bytes -> () / fail problem :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | b when b < 128 -> check_ascii (at + 1) data
+      | _              -> fail (problem (at := at, what := non_ascii))
+  )
+  | _ _ -> ()
+
+let checked : bytes -> string / fail problem :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err at  -> fail (problem (at := at, what := bad_utf8))
+
+let expand : u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | at data out when at < slice.len data -> (
+    normal.put_char (u32 data[at]) out;
+    expand (at + 1) data out
+  )
+  | _ _ _ -> ()
+
+let wide : kind -> bytes -> string / alloc, fail oom, fail utf16.problem :=
+  | big16 data    -> utf16.decode binary.big    data
+  | little16 data -> utf16.decode binary.little data
+  | _ data -> (
+    let (_, text) := utf16.decode_file data;
+    text
+  )
+
+// A generic UTF-16 label produces a big-endian file with a signature.
+// Explicit byte orders carry no implicit signature in either direction.
+let {pub} encode : kind -> str -> vec u8 / alloc, fail oom, fail problem :=
+  | marked16 source -> utf16.encode_file binary.big    source
+  | big16 source    -> utf16.encode      binary.big    source
+  | little16 source -> utf16.encode      binary.little source
+  | unicode8 source -> (
+    let out := mut (vec.empty_in page ());
+    match vec.append (str.bytes source) out with
+      | ok _  -> out
+      | err _ -> fail (oom ())
+  )
+  | way source -> (
+    let limit := match way with
+      | latin1 -> 256
+      | _      -> 128;
+    let out := mut (vec.empty_in page ());
+    narrow (str.len source) 0 limit (str.bytes source) out;
+    out
+  )
+
+let narrow :
+  u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail problem, state r :=
+  | left at limit data out when 0 < left ∧ at < slice.len data -> (
+    let first := data[at];
+    let code  := utf8.code first at data;
+    match code with
+      | c when c < 256 ∧ c < limit -> (
+        match vec.push (u8 c) out with
+          | err _ -> fail (oom ())
+          | ok _  -> narrow (left - 1) (at + utf8.width first) limit data out
+      )
+      | _ -> fail (problem (at := at, what := unrepresentable code))
+  )
+  | _ _ _ _ _ -> ()
+
+let env.module := env.std.encoding.charset

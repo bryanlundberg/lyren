@@ -1,0 +1,53 @@
+// Convert a part the caller has selected as text. Transfer encoding
+// applies to octets, so a charset error refers to the decoded payload.
+let env.core.(
+  array.(vec),
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(
+  encoding.charset, encoding.mime.fields, encoding.mime.media,
+  encoding.mime.multipart.(part),
+  encoding.mime.transfer,
+)
+
+let {pub} problem := (
+  | malformed_type  u32
+  | unknown_charset string
+  | bad_transfer    transfer.problem
+  | bad_text        charset.problem
+)
+
+// Apply the default only to an absent label, never to a broken field.
+let {pub} read : charset.kind -> ref part -> result string problem / alloc, fail oom :=
+  | fallback it -> match choose fallback it with
+    | err why -> err why
+    | ok way  -> match with (attempt transfer.problem) (transfer.content it) with
+      | err why -> err (bad_transfer why)
+      | ok data -> (
+        match with (attempt charset.problem) (charset.decode way (vec.view data)) with
+          | ok text -> ok text
+          | err why -> err (bad_text why)
+      )
+
+let choose :
+  charset.kind -> ref part -> result charset.kind problem / alloc, fail oom :=
+  | fallback it -> match fields.value_of "Content-Type" it.fields with
+    | none     -> ok fallback
+    | some raw -> match media.parse (string.view raw) with
+      | err at   -> err (malformed_type at)
+      | ok value -> selected fallback value
+
+let selected : charset.kind -> ref media.media -> result charset.kind problem :=
+  | fallback value -> match media.parameter "charset" value with
+    | none -> ok fallback
+    | some label -> match charset.lookup (string.view label) with
+      | none     -> err (unknown_charset label)
+      | some way -> ok way
+
+let env.module := env.std.encoding.mime.content

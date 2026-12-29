@@ -239,7 +239,7 @@ A function on a type of numbers belongs into the module of that type, as
 | `encoding.mime` | Go `mime`, `mime/multipart`, `mime/quotedprintable`, `net/mail` | Library: [fields, media types, quoted-printable and parts](encoding/mime/README.md), without addresses and encoded words | `views`, `net.line` module | none | medium |
 | `encoding.pem` | Go `encoding/pem` | Next dialect: [blocks of RFC 7468](next/encoding.md#blocks-with-a-label), without the headers of RFC 1421 | `encoding.base64` module | none | small |
 | `encoding.asn1` | Go `encoding/asn1` | None | `integers`, `storage` | none | medium |
-| `encoding.charset` | `iconv.h`, multibyte part of `wchar.h` and `stdlib.h` | None | `storage`, `views` | alloc | large |
+| `encoding.charset` | `iconv.h`, multibyte part of `wchar.h` and `stdlib.h` | Next dialect: [ASCII, Latin-1, UTF-8, UTF-16 and MIME text](next/charset.md) | `storage`, `views` | alloc | large |
 
 ### Checksums, compression and archives
 

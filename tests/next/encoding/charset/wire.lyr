@@ -1,0 +1,94 @@
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u8, u32),
+  option.(some, none),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(encoding.charset, encoding.hex, testing.(expect, it, suite))
+
+let main :=
+  | () -> with suite
+    with it "reads Latin-1 as scalar values without remapping C1 bytes"
+      expect (read charset.latin1 (bytes "caf\xe9")) "café"
+      expect (read charset.latin1 (bytes "\x00\x80\xff")) "\u{0}\u{80}ÿ"
+      expect (write charset.latin1 "café") "636166e9"
+      expect (write charset.latin1 "\0\u{80}ÿ") "0080ff"
+      expect "${verify 256}" "256"
+    with it "counts input bytes before an unrepresentable character"
+      expect (write charset.latin1   "éÿĀ")    "4/256"
+      expect (write charset.latin1   "a€")     "1/8364"
+      expect (write charset.us_ascii "A\0é")   "2/233"
+      expect (write charset.us_ascii "\u{7f}") "7f"
+      expect (write charset.us_ascii "")       ""
+    with it "checks every ASCII byte even in valid UTF-8"
+      expect (read charset.us_ascii (bytes "A\0\x7f"))    "A\0\u{7f}"
+      expect (read charset.us_ascii (bytes "ab\xc3\xa9")) "ascii 2"
+      expect (read charset.us_ascii (bytes "\xff"))       "ascii 0"
+      expect (read charset.latin1 (bytes "")) ""
+    with it "preserves the UTF-8 mark and reports malformed starts"
+      expect (read charset.unicode8 (bytes "\xef\xbb\xbf"))   "\u{feff}"
+      expect (read charset.unicode8 (bytes "A\xf0\x9f"))      "utf8 1"
+      expect (read charset.unicode8 (bytes "ab\xed\xa0\x80")) "utf8 2"
+      expect (write charset.unicode8 "café") "636166c3a9"
+    with it "distinguishes marked and ordered UTF-16"
+      expect (write charset.marked16 "😀") "feffd83dde00"
+      expect (write charset.big16    "😀") "d83dde00"
+      expect (write charset.little16 "😀") "3dd800de"
+      expect (read charset.marked16 (bytes "\xff\xfeA\0")) "A"
+      expect (read charset.little16 (bytes "\xff\xfeA\0")) "\u{feff}A"
+      expect (read charset.big16 (bytes "a")) "utf16 0"
+      expect (read charset.marked16 (bytes "\xfe\xff\xd8\0")) "utf16 2"
+    with it "recognizes labels exactly apart from ASCII case"
+      expect "${canonical "us-ascii"}"     "US-ASCII"
+      expect "${canonical "ISO-8859-1"}"   "ISO-8859-1"
+      expect "${canonical "utf-8"}"        "UTF-8"
+      expect "${canonical "UTF-16"}"       "UTF-16"
+      expect "${canonical "utf-16Be"}"     "UTF-16BE"
+      expect "${canonical "utf-16le"}"     "UTF-16LE"
+      expect "${canonical "UTF-8 "}"       "?"
+      expect "${canonical "windows-1252"}" "?"
+      expect "${canonical ""}" "?"
+
+let read : charset.kind -> bytes -> string / alloc, fail oom :=
+  | way bytes -> match with (attempt charset.problem) (charset.decode way bytes) with
+    | ok words -> words
+    | err why  -> match why.what with
+      | charset.bad_utf8  -> "utf8 ${why.at}"
+      | charset.non_ascii -> "ascii ${why.at}"
+      | _                 -> "utf16 ${why.at}"
+
+let write : charset.kind -> str -> string / alloc, fail oom :=
+  | way words -> match with (attempt charset.problem) (charset.encode way words) with
+    | ok bytes -> hex.encode hex.lower (vec.view bytes)
+    | err why  -> match why.what with
+      | charset.unrepresentable c -> "${why.at}/${c}"
+      | _                         -> "unexpected"
+
+let verify : u32 -> u32 / alloc, fail oom, fail charset.problem :=
+  | 0 -> 256
+  | n when n ≤ 256 -> (
+    match round_trip (u8 (n - 1)) with
+      | true  -> verify (n - 1)
+      | false -> n - 1
+  )
+  | _              -> 0
+
+let round_trip : u8 -> bool / alloc, fail oom, fail charset.problem :=
+  | b -> (
+    let one  := [b];
+    let s    := charset.decode charset.latin1 one[0..1];
+    let back := charset.encode charset.latin1 (string.view s);
+    match vec.view back with
+      | data when (slice.len data = 1) ∧ (data[0] = b) -> true
+      | _                                              -> false
+  )
+
+let canonical : str -> str :=
+  | label -> match charset.lookup label with
+    | some how -> charset.name how
+    | none     -> "?"
