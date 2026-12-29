@@ -23,11 +23,9 @@ let means : bytes -> quote.decoded -> u32 :=
 let quoted_between : u32 -> u32 -> bytes -> bytes -> u32 :=
   | start stop data wanted -> (
     let row := alloc (size wanted);
-    let _   := octets.frame row start stop;
+    let _   := octets.fill row start stop;
     let end := quote.into row data start;
-    match end with
-      | _ when end = stop -> is wanted row
-      | _                 -> 0
+    octets.spans start stop end (quote.width data) * is wanted row
   )
 
 let adjacent : u32 -> u32 :=
@@ -35,10 +33,11 @@ let adjacent : u32 -> u32 :=
     let row   := alloc 14;
     let _     := octets.frame row 2 12;
     let at    := quote.into row "" 2;
-    let first := is "<<\"\"????????>>" row;
-    match quote.into row "\x00\n" at with
-      | 12 when at = 4 -> first * is "<<\"\"\"\\x00\\n\">>" row
-      | _              -> 0
+    let first := octets.spans 2 4 at (quote.width "");
+    let saved := is "<<\"\"????????>>" row;
+    let stop  := quote.into row "\x00\n" at;
+    let last  := octets.spans at 12 stop (quote.width "\x00\n");
+    first * saved * last * is "<<\"\"\"\\x00\\n\">>" row
   )
 
 let undone : bytes -> bytes :=
@@ -103,6 +102,8 @@ env.test (
     | expect (quoted_between 3 5  ""        "<<<\"\">>")       to_be 1
     | expect (quoted_between 2 7  "abc"     "<<\"abc\"")       to_be 1
     | expect (quoted_between 0 4  "\t"      "\"\\t\">>>")      to_be 1
+    | expect (quoted_between 1 4  "?"       "<\"?\">")         to_be 1
+    | expect (quoted_between 1 7  "\xff"    "<\"\\xff\">")     to_be 1
     | expect (adjacent 0) to_be 1
 
   | it "counts the quotes and spells the edges of printable ASCII"
