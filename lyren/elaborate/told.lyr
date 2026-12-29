@@ -35,7 +35,7 @@ let told_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | _ -> prim type_string
       | _ when node_is b given tree_name  -> told_name b e given
-      | _ when node_is b given tree_apply -> told_application b e given (depth - 1)
+      | _ when node_is b given tree_apply -> told_application b e given 0 (depth - 1)
       | _ when node_is b given tree_match ->
         told_match b e given (depth - 1)
       | _ when node_is b given tree_tuple ->
@@ -106,16 +106,44 @@ let length_head : bytes -> bytes -> u32 -> bool :=
         | _                                       -> vec_head b e head
     )
 
-let told_application : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e call depth -> (
-    // Parentheses own the arguments. Look up the name inside them,
-    // keeping the local binding ahead of a declaration of the same name.
+// In (| n -> n + 1) ((| p -> p.age) person), read the type of age
+// from person. In apply (| p -> p.age) person, the first round has
+// already given that type to the domain of the callback.
+// In neither case install p or look up an outer p of the same name.
+let return_source := (
+  | returned_arguments (u32, u32)
+  | returned_domains   u32
+)
+
+// Read a prefix with its later groups. In (apply (| x -> x)) byte
+// the argument byte tells the input before the callback tells its result.
+let told_application : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e call groups depth -> (
     let written := first_child b call;
     let head    := forwarded_name b written;
-    let local   := match node_is b head tree_name with
+    match true with
+      | _ when node_with b head tree_apply 0 -> (
+        let arg := next_sibling b written;
+        match true with
+          | _ when depth = 0            -> 0
+          | _ when 0 < node_fact b head -> 0
+          | _ when arg = 0              -> 0
+          | _ when braced b arg         -> 0
+          | _ when opposite (elaborate_step e (node_start b head)) -> 0
+          | _ -> told_application b e head (told_group b e arg groups) (depth - 1)
+      )
+      | _                                    -> told_head b e written head groups depth
+  )
+
+let told_head : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e written head groups depth -> (
+    // Parentheses own the arguments. Look up the name inside them,
+    // keeping the local binding ahead of a declaration of the same name.
+    let named := node_is b head tree_name;
+    let local := match named with
       | true  -> find_local b e head
       | false -> 0;
-    let global := match node_is b head tree_name with
+    let global := match named with
       | true  -> local = 0
       | false -> false;
     let declared := match global with
@@ -130,17 +158,16 @@ let told_application : bytes -> bytes -> u32 -> u32 -> u32 :=
       // A field or element can hold a function. Read its type without
       // taking the receiver or checking the index ahead of the call.
       | _ when projects b head -> applied_argument b e head depth
-      // The prefix in (pair x) y can give the remaining arrow. Keep
-      // its instance and read only types, leaving both calls in place.
-      | _ when node_with b head tree_apply 0 -> match node_fact b head with
-        | 0 -> told_part b e head depth
-        | _ -> 0
-      | _ when declared = 0 -> 0
-      | _                   -> told_function b e (declared - 1) (node_start b head);
+      | _ when declared = 0    -> 0
+      | _                      -> told_function b e (declared - 1) (node_start b head);
     match true with
+      | _ when node_is b head tree_clauses ->
+        told_return b e head (returned_arguments (next_sibling b written, groups)) depth
       | _ when type_kind e called = type_candidate ->
-        told_overload b e called (first_argument b written) depth
-      | _ when 0 < called -> told_result b e called (first_argument b written) depth
+        told_overload b e called (first_argument b written) groups depth
+      | _ when 0 < called ->
+        told_result b e called (first_argument b written) groups depth
+      | _ when 0 < groups -> 0
       // Leave the loan and operand check to the call itself.
       | _ when length_head b e written -> match next_sibling b written with
         | 0 -> 0
@@ -156,8 +183,8 @@ let told_application : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Only an independent input can choose an overload. A numeral gives
 // no width, so all numeric candidates remain, regardless of its range.
 // Leave the actual argument, effects and selection mark to apply_candidate.
-let told_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e list argument depth -> match argument with
+let told_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e list argument groups depth -> match argument with
     | 0 -> 0
     | _ -> (
       let (chosen, count) := match numeral_node b (unwrapped b argument) with
@@ -168,7 +195,8 @@ let told_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       match count with
         | 1 when 0 < chosen -> (
           let arrow := renewed e (type_first e chosen) (node_start b argument);
-          told_result b e (type_second e arrow) (next_sibling b argument) depth
+          let (later, tail) := next_told b e argument groups;
+          told_result b e (type_second e arrow) later tail depth
         )
         | _                 -> 0
     )
@@ -219,16 +247,16 @@ let told_round := (
 // compose same rule_of, same meets b -> c once rule_of has told b. A name reads no
 // argument of its own, and any other argument tells once, so the work stays that of
 // one walk for each round.
-let told_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e f argument depth -> (
-    let _ := tell_round b e f argument depth other_inputs;
-    let _ := tell_round b e f argument depth function_inputs;
-    tell_round b e f argument depth named_functions
+let told_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f argument groups depth -> (
+    let _ := tell_round b e f argument groups depth other_inputs;
+    let _ := tell_round b e f argument groups depth function_inputs;
+    tell_round b e f argument groups depth named_functions
   )
 
 // The arguments of one round tell. What the call gives follows the last argument.
-let tell_round : bytes -> bytes -> u32 -> u32 -> u32 -> told_round -> u32 :=
-  | b e f argument depth round -> (
+let tell_round : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> told_round -> u32 :=
+  | b e f argument groups depth round -> (
     let t := resolve e f;
     match true with
       | _ when argument = 0 -> t
@@ -238,7 +266,8 @@ let tell_round : bytes -> bytes -> u32 -> u32 -> u32 -> told_round -> u32 :=
         let _     := match in_round b e input argument round with
           | true  -> tell_input b e input argument depth
           | false -> false;
-        tell_round b e (type_second e t) (next_sibling b argument) depth round
+        let (later, tail) := next_told b e argument groups;
+        tell_round b e (type_second e t) later tail depth round
       )
   )
 
@@ -260,7 +289,7 @@ let tell_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e input argument depth -> (
     let given := unwrapped b argument;
     match node_is b given tree_clauses with
-      | true  -> tell_result b e input given
+      | true  -> tell_result b e input given depth
       | false -> match applied_argument b e argument depth with
         | 0  -> false
         | ty -> meet_quietly e input ty
@@ -272,10 +301,11 @@ let tell_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
 //
 // gives a scored. That meets the result of the function that the clause value fills,
 // after one input for each of its patterns, so neither an input nor an effect is told.
-// The body is read no further, so no name that the patterns bind meets a local outside,
-// and a pattern that binds the name of the record itself tells nothing.
-let tell_result : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e input clauses -> (
+// A returned input can tell the result from the callback's own domains.
+// Leave other bodies alone. A new binder can hide a name outside the clause,
+// even that of the record itself.
+let tell_result : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e input clauses depth -> (
     let clause := first_child b clauses;
     let first  := first_child b (first_child b clause);
     let body   := unwrapped b (clause_body b clause);
@@ -293,8 +323,9 @@ let tell_result : bytes -> bytes -> u32 -> u32 -> bool :=
     let made := match true with
       | _ when 0 < next_sibling b clause -> 0
       | _ when arms -> 0
-      | _ when node_is_not b given tree_apply       -> 0
-      | _ when node_is_not b head tree_name         -> 0
+      | _ when node_is_not b given tree_apply ->
+        returned_domain b e clauses input depth
+      | _ when node_is_not b head tree_name   -> 0
       | _ when 0 < find_local b e head              -> 0
       | _ when hides_head b e head clause first arm -> 0
       | _                                           -> record_named b e head;
@@ -403,7 +434,13 @@ let applied_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
 let told_selection : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node depth -> (
     let base := first_child b node;
-    let held := lent_type e (applied_argument b e base depth);
+    told_selected_type b e node (applied_argument b e base depth)
+  )
+
+let told_selected_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node ty -> (
+    let base := first_child b node;
+    let held := lent_type e ty;
     match true with
       | _ when held = 0 -> 0
       | _ when node_is b node tree_index -> match true with

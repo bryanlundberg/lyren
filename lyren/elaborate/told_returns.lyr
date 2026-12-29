@@ -1,0 +1,78 @@
+// A clause can return an input or a part of it.
+let env.core.bool.(true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let told_return : bytes -> bytes -> u32 -> return_source -> u32 -> u32 :=
+  | b e head source depth -> (
+    let clause := first_child b head;
+    let inputs := first_child b clause;
+    let body   := next_sibling b inputs;
+    match true with
+      | _ when 0 < next_sibling b clause  -> 0
+      | _ when node_is b body tree_guard  -> 0
+      | _ when node_is b body tree_result -> 0
+      | _ -> returned_part b e (first_child b inputs) source body depth
+  )
+
+// Do not read the index here. The argument still checks the clause,
+// the projection, the effects and the move.
+let returned_part : bytes -> bytes -> u32 -> return_source -> u32 -> u32 -> u32 :=
+  | b e pattern source body depth -> (
+    let node := unwrapped b body;
+    match true with
+      | _ when depth = 0 -> 0
+      | _ when projects b node -> (
+        let base := first_child b node;
+        let ty   := returned_part b e pattern source base (depth - 1);
+        told_selected_type b e node ty
+      )
+      | _ when node_is_not b node tree_name -> 0
+      | _ -> returned_input b e pattern source node depth 0
+  )
+
+// Require plain names and a unique binder. A partial call returns an
+// arrow, even when the body returns a byte. Read the argument only
+// after the last pattern, once the application is known to be complete.
+let returned_input :
+  bytes -> bytes -> u32 -> return_source -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern source name depth found -> match true with
+    | _ when pattern = 0 -> match source with
+      | returned_domains _ -> match found with
+        | 0 -> 0
+        | _ -> resolve e found
+      | returned_arguments (arg, _) -> match true with
+        | _ when 0 < arg   -> 0
+        | _ when found = 0 -> 0
+        | _                -> applied_argument b e found depth
+    | _ when node_is_not b pattern tree_name -> 0
+    | _ when opposite (elaborate_step e (node_start b pattern)) -> 0
+    | _ -> (
+      let (item, more) := match source with
+        | returned_arguments (arg, groups) -> match true with
+          | _ when arg = 0      -> (0, source)
+          | _ when braced b arg -> (0, source)
+          | _                   -> (arg, returned_arguments (next_told b e arg groups))
+        | returned_domains arrow -> (
+          let (ty, rest) := arrow_parts e (resolve e arrow);
+          (ty, returned_domains rest)
+        );
+      let next := next_sibling b pattern;
+      match true with
+        | _ when item = 0 -> 0
+        | _ when opposite (same_name b pattern name) ->
+          returned_input b e next more name depth found
+        | _ when 0 < found          -> 0
+        | _ when wildcard b pattern -> 0
+        | _                         -> returned_input b e next more name depth item
+    )
+
+// Only a whole result may solve the callback's result letter.
+let returned_domain : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e clauses input depth -> (
+    let source := returned_domains input;
+    match told_return b e clauses source depth with
+      | 0 -> 0
+      | ty when told_whole e ty -> ty
+      | _                       -> 0
+  )

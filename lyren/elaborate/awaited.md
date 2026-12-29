@@ -57,7 +57,20 @@ for a function input tells after the others: `same : a -> a` in `map same rules`
 `rule -> b` once `rules` has told `a`. Such a name tells once more at the end, so in
 `compose same rule_of` it meets `b -> c` once `rule_of` has told `b`, see
 [INF.APP.143–147 and 157–158](../.x/tests/inference/application/functions.lyr). Only those
-calls, constructors and type names are read, and the clause body no further.
+calls, constructors and type names need a lookup outside the clause.
+
+A clause that returns an input can also tell its result type. In
+`(| n -> n + 1) ((| p -> p.age) person)`, the field of `person` tells
+the type of `n`. In `apply (| p -> p.age) person`, the other argument
+has already given the callback its domain. Read the field from that domain.
+A local named `p` outside the clause has no say. Only a single unguarded
+clause with plain names can tell this way. All arguments of a direct
+call must be present, including those in later groups. Each round
+reads across the groups, so `(apply (| p -> p.age)) person` can tell
+the same result. Reading the type of a field or
+element does not check an index, run a call or move an owner. See
+[returned inputs](told_returns.lyr) and
+[the selection cases](../.x/tests/inference/application/selections.lyr).
 
 An argument can be the first use of a later function. In
 `(| n -> n + 1) (f 3)`, the checker visits the declaration of
