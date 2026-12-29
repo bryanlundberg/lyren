@@ -226,10 +226,18 @@ is unsupported.
 
 Before the last field arrives, the live fields end in reverse order of acquisition.
 When two owners can be live before then, a private cell follows the records of the
-place. Its digits name the fields, newest first. A move removes a digit. A direct
-write or exchange puts it first once the new value arrives. Writing a field inside
-that value keeps the outer field in its place. Writing the last field retires the
-order for good. A whole replacement drops the saved words in their previous order.
+place. Its digits name the fields, newest first. A move removes a digit. A write
+or exchange puts it first once the new value arrives. Writing the last field retires
+the order for good. A whole replacement drops the saved words in their previous order.
+
+A callee that borrows a field sees just the records of that field. The first record
+of an owning field points back to the private cell and gives the field number.
+The private cell names the form of the enclosing record. That tells the type of
+the field, so a write to the first word can distinguish a whole replacement from
+a write to a child that starts at the same word. Only the replacement changes
+the order. Both links occupy the state words of live places, which own nothing
+themselves. Neither the loan nor the place takes an extra word.
+
 The [placement programs](../../tests/compiler/placement/pointers.md) compare the
 same two boxes before and after the write that completes the record.
 

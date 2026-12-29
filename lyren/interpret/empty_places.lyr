@@ -119,7 +119,7 @@ let record_write : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let i    := field_number v (value_first v record) field 0;
         let next := match missing_field v made with
-          | true  -> 8 * without_field order i + i
+          | true  -> acquired_field order i
           | false -> 0;
         let _ := store_word v (changed + 12) next;
         changed
@@ -137,11 +137,73 @@ let missing_field : bytes -> u32 -> bool :=
     | _ when value_first v link = 0 -> true
     | _                             -> missing_field v (value_second v link)
 
+let acquired_field : u32 -> u32 -> u32 :=
+  | order i -> match order with
+    | 0 -> 0
+    | _ -> 8 * without_field order i + i
+
 let without_field : u32 -> u32 -> u32 :=
   | order i -> match order with
     | 1 -> 1
     | _ when order % 8 = i -> order / 8
     | _                    -> 8 * without_field (order / 8) i + order % 8
+
+// Remember the root and field on the loan, even when the field holds none.
+// It may own a box by the time the loan ends. Writing a sibling may replace
+// the chain of fields, so the link has to name the root. A node in the
+// pointer chain uses the last word for an address. Keep links above those.
+let lend_record_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v place value at -> (
+    let loan := exclusive_node v value at;
+    let atom := first_child b place;
+    let name := inside_parentheses b atom;
+    let held := match run_halted v with
+      | true  -> 0
+      | false -> bound_place b v name;
+    match true with
+      | _ when held = 0 -> loan
+      | _ when opposite (value_kind v held = value_nominal) -> loan
+      | _ when opposite (unfinished_record v held)          -> loan
+      | _ -> match field_link b v held (next_sibling b atom) with
+        | 0    -> loan
+        | link -> (
+          let head := value_first v (value_second v held);
+          let i    := field_number v head link 0;
+          let _    := store_word v (loan + 12) (run_live_end + held * 8 + i);
+          loan
+        )
+  )
+
+let bound_place : bytes -> bytes -> u32 -> u32 :=
+  | b v name -> match node_kind b name = tree_name with
+    | false -> 0
+    | true  -> match local_use b v name with
+      | 0 -> 0
+      | n -> run_binding_value v (n - 1)
+
+// Only replacing the whole value through the loan acquires a field. A
+// write to one of its children keeps the parent where it was.
+let renewed_field : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v place row -> match true with
+    | _ when opposite (run_marked v mark_lent)    -> 0
+    | _ when opposite (run_marked v mark_updates) -> 0
+    | _ when node_kind b place = tree_select      -> 0
+    | _ -> (
+      let loan := match row with
+        | 0 -> bound_place b v place
+        | _ -> row;
+      match true with
+        | _ when loan = 0 -> 0
+        | _ when opposite (loan_node v loan) -> 0
+        | _ -> match value_third v loan with
+          | word when word < run_live_end -> 0
+          | word -> (
+            let link   := word - run_live_end;
+            let record := value_second v (link / 8);
+            let order  := value_third v record;
+            store_word v (record + 12) (acquired_field order (link % 8))
+          )
+    )
 
 // Before publication there is no whole owner. A moved field holds zero,
 // so it contributes no drop when walking the acquisitions backwards.

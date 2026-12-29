@@ -28,6 +28,14 @@ record owns its fields in declaration order, even across a later field move.
 [MEM.PLACE.211 and 212](../.x/tests/ownership/places/empty_fields.lyr)
 distinguish the two orders.
 
+A `mut` loan of a field keeps the root and the field number. The root stays
+put even when a write to another field makes a new chain. Replacing the
+borrowed field acquires it again, including when both values hold no box.
+For example, in [MEM.PLACE.310](../.x/tests/ownership/places/empty_paths.lyr)
+a call gives `y` a new item holding `none`, then gives that item a box.
+The item ends first because the call replaced it after `x` arrived.
+Writing just the box would have left `x` first to drop.
+
 ## Uses beside a loan
 
 The record that such a loan names stays in the root, so in `take a.x a` the second
