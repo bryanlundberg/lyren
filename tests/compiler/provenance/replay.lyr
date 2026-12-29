@@ -10,7 +10,7 @@ let env.memory := 4
 
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(alloc, bytes, size)
 let env.deps.compiler.backends.native.host_process.(host_close)
 let env.deps.compiler.backends.native.process.(argc, select_output)
 let env.deps.driver.native.host.(append_bytes, host_error, open_file, read_file)
@@ -21,7 +21,9 @@ let env.package.compiler.native.checks.(digits, expect, identical, path_arg, sav
 let env.package.compiler.native.run.(build, run)
 let env.package.compiler.native.texts.(list_entry_at, no_entry, one_entry, slice)
 let env.package.compiler.native.units.(join_unit, source_path, write_part)
-let env.package.compiler.provenance.scan.(after_key, byte_at_or_stop, starts_with)
+let env.package.compiler.provenance.scan.(
+  after_key, byte_at_or_stop, field_is, starts_with
+)
 let env.package.compiler.provenance.scan.diagnostic.(decimal_offset, place_at)
 
 let main : u32 -> u32 :=
@@ -30,6 +32,7 @@ let main : u32 -> u32 :=
     let _       := require (argc 0 = 3) "usage: provenance LOWER0 DIR";
     let dir     := append_bytes (path_arg 2) "/";
     let _       := save (append_bytes dir "empty") (alloc 0);
+    let _       := check_boolean 0;
     let rows    := alloc 8192;
     let jsonl   := "lyren/.x/tests/provenance.jsonl";
     let length  := checked (read_file jsonl rows) jsonl;
@@ -40,6 +43,18 @@ let main : u32 -> u32 :=
     let _       := checked (host_close fd) listing;
     let _       := identical "tests/compiler/provenance/rows.txt" listing;
     show "provenance rows passed through the pointer library\n"
+  )
+
+// A prefix is not a boolean. A delimiter past the row end does not count.
+let check_boolean : u32 -> u32 :=
+  | _ -> (
+    let _ := require (field_is "true }" "true" 0 6) "provenance: spaced value";
+    let _ := match field_is "truex}" "true" 0 6 with
+      | false -> 0
+      | true  -> fail "provenance: accepted a prefix";
+    match field_is "false}" "false" 0 5 with
+      | false -> 0
+      | true  -> fail "provenance: read past the row"
   )
 
 let replay_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -57,9 +72,13 @@ let replay_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let scenario := string_field rows "\"scenario\": \"" start stop;
     let allow_at := after_key rows "\"allow\": " start stop;
     let _        := require (allow_at < stop) "provenance: row without allow";
-    let access   := match get (rows, allow_at) with
-      | 116 -> allowed_access
-      | _   -> refused_access;
+    let access   := match field_is rows "true" allow_at stop with
+      | true  -> allowed_access
+      | false -> (
+        let _ := require (field_is rows "false" allow_at stop)
+          "provenance: invalid allow value";
+        refused_access
+      );
     let _ := write_text fd id;
     let _ := write_text fd " ";
     match program_of (fixture_path id) with
