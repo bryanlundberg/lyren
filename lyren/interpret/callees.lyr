@@ -69,21 +69,46 @@ let bound_input_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :
   )
 
 // Walk from at to head inside node. Return 0 if no pattern in scope binds head, 1 if an
-// unreadable pattern binds it, or the right-hand side of the latest let head := e.
+// unreadable pattern binds it, or the source of the nearest alias.
 // At the depth limit a closer binding could still hide the one found so far.
 let inner_binding : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at head bound depth -> match true with
     | _ when at = 0     -> bound
     | _ when at = head  -> bound
     | _ when depth = 32 -> 1
-    | _ when encloses_node b at head -> match node_kind b at = tree_binding with
-      | true  -> inner_binding b (next_sibling b (first_child b at)) head bound
-        (depth + 1)
-      | false -> inner_binding b (first_child b at) head bound (depth + 1)
+    | _ when encloses_node b at head -> (
+      let first := first_child b at;
+      let body  := match node_kind b at with
+        | 17 -> matching_alias b at head
+        | _  -> 0;
+      match true with
+        | _ when 0 < body -> inner_binding b body head first (depth + 1)
+        | _ when node_kind b at = tree_binding ->
+          inner_binding b (next_sibling b first) head bound (depth + 1)
+        | _ -> inner_binding b first head bound (depth + 1)
+    )
     | _ -> (
       let next := bound_step b at head bound;
       inner_binding b (next_sibling b at) head next depth
     )
+
+// In match use with | f -> f h, f denotes the whole subject within
+// the arm body. Resume there so a closer binding can still hide f.
+// A pattern on a part of the subject gives no such alias.
+let matching_alias : bytes -> u32 -> u32 -> u32 :=
+  | b node name -> (
+    let arm    := first_arm   b node;
+    let binder := first_input b arm;
+    let body   := arm_value b arm;
+    match true with
+      | _ when 0 < next_sibling b arm    -> 0
+      | _ when 0 < next_sibling b binder -> 0
+      | _ when opposite (node_kind b (first_child b node) = tree_name) -> 0
+      | _ when opposite (node_kind b binder = tree_name)               -> 0
+      | _ when opposite (same_name b binder name) -> 0
+      | _ when encloses_node b body name          -> body
+      | _                                         -> 0
+  )
 
 let encloses_node : bytes -> u32 -> u32 -> bool :=
   | b outer inner -> match node_start b outer < node_start b inner + 1 with

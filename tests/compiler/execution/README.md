@@ -241,7 +241,9 @@ Each case changes one thing next to a row or another case.
 | [lend_escape](cases/lend_escape.lyr) | capture_lend | A returned lending clause reads the handle its maker's frame dropped: `invalid 5`. The checker rejects it. |
 | [lend_shadow](cases/lend_shadow.lyr) | capture_lend | The callback's written type consumes the handle, which drops in `use`. |
 | [lend_untyped](cases/lend_untyped.lyr) | lend_shadow | Without that type the callback hides the declaration but leaves the use untold. |
-| [lend_match](cases/lend_match.lyr) | capture_lend | An arm's pattern inside the body binds the callee, so it stays `unsupported 5`. |
+| [lend_match](cases/lend_match.lyr) | capture_lend | An arm binds the consuming function as `probe`. The drop belongs to `use`. |
+| [lend_match_read](cases/lend_match_read.lyr) | lend_match | The same alias of a reader leaves the owner in `check`. |
+| [lend_match_part](cases/lend_match_part.lyr) | lend_match | A component binding does not name the entire subject. The capture remains `unsupported 5`. |
 | [lend_cell](cases/lend_cell.lyr) | cell_view | A clause writes an owner's cell through `cell.set`, which only lends it. |
 | [future_lend](cases/future_lend.lyr) | future_view | A future that only lends an owner's handle is awaited while the handle lives. |
 | [lend_nested](cases/lend_nested.lyr) | capture_lend | Six nested sequences lend in the final expression. The owner still drops the handle. |

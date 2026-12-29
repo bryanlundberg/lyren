@@ -120,8 +120,10 @@ Each of these changes made the replay fail when its cases were added.
   value 1`, where the checker moved the handle into the clause.
   Guessing a move when the callback writes no type also makes lend_untyped
   complete despite the missing evidence.
-- Walking past patterns without asking whether one binds the callee. Case
-  lend_match then completes the same way.
+- Ignoring a match binder lets the declared reader in lend_match keep the
+  handle in check. Stopping at every binder leaves both lend_match and
+  lend_match_read unsupported. A component of a pair still needs that
+  refusal in lend_match_part.
 - Retaining a frame for every final group or sequence. Cases lend_nested
   and lend_prior_move then stop as `unsupported 5`. Forgetting earlier
   uses on descent loses the move to `use` in lend_prior_move.

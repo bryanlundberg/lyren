@@ -99,7 +99,13 @@ on a vec lend it.
 Any other use of a part leaves the use untold. That callee
 must be the one the body calls at run time: no local or capture of the
 maker, no input of the clause value and no pattern of the body before that use
-may spell it. A direct call through a single typed callback input is
+may spell it. When a single arm names the whole subject, the walk can
+follow a named function through that binding. In
+[the consuming case](../../tests/compiler/execution/cases/lend_match.lyr)
+the call uses the subject's mode even though the arm hides a reader.
+The binding is visible in the arm body. A closer local can hide it,
+and a pattern on a component gives no such alias.
+A direct call through a single typed callback input is
 also known when its first argument has a named nominal type. In
 [`(| (probe : handle -> u32) -> probe h)`](../../tests/compiler/execution/cases/lend_shadow.lyr)
 the callback consumes the handle, even if a declaration named `probe` would
