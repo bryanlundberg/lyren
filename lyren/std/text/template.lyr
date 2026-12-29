@@ -236,26 +236,35 @@ let {pub} filling := (
 // and then into the values around it. Where a name comes twice, the first one counts.
 // Values without a hole are not used.
 let {pub} fill : [(bytes, value)] -> template -> filling :=
-  | values (template (parts := all, ..)) -> fill_from [stretch (all, [values])] []
+  | values (template (parts := all, ..)) -> fill_from all [values] [] []
 
-// Parts to write and the values that they see, the nearest ones first.
-let stretch := new ([part], [[(bytes, value)]])
+// Save work only at a repeat. The pending rows share the outer scope,
+// so the next row never sees the bindings of the previous one.
+let pending := new ([part], [[(bytes, value)]], [part], [[(bytes, value)]])
 
-let fill_from : [stretch] -> [bytes] -> filling :=
-  | todo done -> match todo with
-    | [] -> filled (list.reversed done |> copy.concat)
-    | [first, ..rest] ->
-      let stretch (parts, scope) := first
-      match parts with
-        | [] -> fill_from rest done
-        | [next, ..more] ->
-          let later := [stretch (more, scope), ..rest]
-          match written_part next scope with
-            | puts some -> fill_from later [some, ..done]
-            | repeats (inner, all) ->
-              let each := all_turned [] all |> stretches scope inner later
-              fill_from each done
-            | lacks (name, kind)   -> no_value (hole := name, sort := kind)
+let fill_from :
+  [part] -> [[(bytes, value)]] -> [pending] -> [bytes] -> filling :=
+  | parts scope stack done -> match parts with
+    | [] -> match stack with
+      | [] -> filled (list.reversed done |> copy.concat)
+      | [next, ..rest] ->
+        let pending (inner, rows_left, more, outer) := next
+        fill_rows inner rows_left more outer rest done
+    | [next, ..more] -> match written_part next scope with
+      | puts some -> fill_from more scope stack [some, ..done]
+      | repeats (inner, all) -> match inner with
+        | []       -> fill_from more scope stack done
+        | [_, .._] -> fill_rows inner all more scope stack done
+      | lacks (name, kind)   -> no_value (hole := name, sort := kind)
+
+let fill_rows :
+  [part] -> [[(bytes, value)]] -> [part] -> [[(bytes, value)]] ->
+  [pending] -> [bytes] -> filling :=
+  | inner all more scope stack done -> match all with
+    | [] -> fill_from more scope stack done
+    | [row, ..rest] ->
+      let next := pending (inner, rest, more, scope)
+      fill_from inner [row, ..scope] [next, ..stack] done
 
 let written := (
   | puts    bytes
@@ -278,28 +287,13 @@ let written_part : part -> [[(bytes, value)]] -> written :=
 
 let in_hole : bytes -> sort -> value -> written :=
   | name kind some -> match some with
-    | words text   -> match kind with
-      | wants_words  -> puts text
-      | wants_number -> lacks (name, kind)
-      | wants_rows   -> lacks (name, kind)
-    | number count -> match kind with
-      | wants_words  -> lacks (name, kind)
-      | wants_number -> puts (digits.decimal count)
-      | wants_rows   -> lacks (name, kind)
+    | words text   -> match same_sort kind wants_words with
+      | true  -> puts text
+      | false -> lacks (name, kind)
+    | number count -> match same_sort kind wants_number with
+      | true  -> puts (digits.decimal count)
+      | false -> lacks (name, kind)
     | rows _ -> lacks (name, kind)
-
-let stretches :
-  [[(bytes, value)]] -> [part] -> [stretch] -> [[(bytes, value)]] -> [stretch] :=
-  | scope inner later last_first -> match last_first with
-    | [] -> later
-    | [row, ..more] ->
-      let one := stretch (inner, [row, ..scope])
-      stretches scope inner [one, ..later] more
-
-let all_turned : [[(bytes, value)]] -> [[(bytes, value)]] -> [[(bytes, value)]] :=
-  | later done -> match done with
-    | []              -> later
-    | [first, ..rest] -> all_turned [first, ..later] rest
 
 let finding := (
   | given value

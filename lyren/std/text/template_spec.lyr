@@ -90,6 +90,8 @@ let two_sorts  := "this hole had another sort before"
 
 let nested     := "{teams:rows}{team}:{list:rows}{item}{name}{end};{end}"
 
+let resumed    := copy.append nested "{list:rows}{item}{end}"
+
 let doubled    := "{yes:rows}\n* first\n{end}\n* {name}\n{yes:rows}\n* third\n{end}\n"
 
 let alone      := "| This Is\n{yes:rows}\n|\n{end}\n| A Line\n"
@@ -110,6 +112,22 @@ let deep       := copy.concat [copy.repeat 500 "{yes:rows}", copy.repeat 500 "{e
 
 let prefixes   := "[end2 words][end_ number]"
 
+// The first row lacks a value. No later row should need its own scope.
+let first_missing : u32 -> bytes -> u32 :=
+  | count wanted -> match template.parse "{all:rows}{first}{end}{last}" with
+    | template.wrong  _  -> 0
+    | template.parsed it ->
+      let all := template.rows (empty_rows count [])
+      match template.fill [("all", all)] it with
+        | template.filled _ -> 0
+        | template.no_value (hole := name, sort := kind) ->
+          is wanted (copy.concat [name, " wants ", sort_name kind])
+
+let empty_rows : u32 -> [[(bytes, template.value)]] -> [[(bytes, template.value)]] :=
+  | count rows -> match count with
+    | 0 -> rows
+    | _ -> empty_rows (count - 1) [[], ..rows]
+
 env.test (
   let env.test.(expect, to_be);
 
@@ -125,6 +143,7 @@ env.test (
   | it "repeats what stands between rows and end"
     | expect (gives "123" "{list:rows}{item}{end}") to_be 1
     | expect (gives "<>"  "<{no:rows}{item}{end}>") to_be 1
+    | expect (gives "A:yMioxMio;B:;C:zMio;123"  resumed) to_be 1
     | expect (gives "A:yMioxMio;B:;C:zMio;"     nested)  to_be 1
     | expect (gives "* first\n* Mio\n* third\n" doubled) to_be 1
 
@@ -215,4 +234,8 @@ env.test (
   | it "goes through long and deep templates"
     | expect (filled many |> size) to_be 12000
     | expect (gives "" deep) to_be 1
+
+  | it "stops at the first missing value without scheduling later rows"
+    | expect (first_missing 24000 "first wants words") to_be 1
+    | expect (first_missing 0     "last wants words")  to_be 1
 )
