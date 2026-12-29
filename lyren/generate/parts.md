@@ -69,6 +69,14 @@ The first number is the one of the function among the declarations.
   part that begins right behind a call fetches the words of the result itself. An
   element of an array is read in the call too, and a field of it alone has names.
   Nothing may run between the two, so `f b (g b)` needs the names if `g` may write `b`.
+  When a full call passes a named mutable place directly to a non-storage `ref` input,
+  the checker keeps that place unchanged while the remaining arguments run, so a retry
+  run reads its cells directly at the call (`alias_lent`) even after intervening
+  arguments and reclaims trailing `alias_lent` rows once the call completes. Before a
+  tail call ends local places, `end_places` materializes any ending `alias_lent` words
+  that fit so small local places still end with a frameless tail call, and otherwise
+  keeps local places alive until those reads run, see
+  [rows_lent](../../tests/compiler/placement/values/rows_lent.lyr).
   Each argument that waits for a read makes the frame larger, by up to 16 bytes. See
   [late.lyr](late.lyr).
 - **Owned results.** The next call can also read the kept words of an

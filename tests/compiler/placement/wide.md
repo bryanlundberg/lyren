@@ -21,6 +21,7 @@ evaluator say of them. tuple_long, record_long and option_wider there have one w
 | rows_order | The same with 16 words, where they fit: a call, a call in a call, an arm and an index behind the copy. | `value ((103225, 1619), (206340, 1619), (103116, 1619), ok 103121, err bounds)` |
 | rows_escape | The last word of a 31-word result is a box. Naming it in the next part preserves its local arena. | rejected region at `a` |
 | rows_intervening | A pipeline part returns 31 words before another argument overwrites the kept words or fails. | `pass` before `later` and one box dropped on each path, then `value (123, err 42)` |
+| rows_lent | Two 20-field mutable records (39 and 40 words) pass as `ref` across repeated, nested, piped, mutated and tail calls without spending caller frame words, while 2,500-turn recursive `ref` tail calls over local, returned-field, selected, 21-place and split-part prefix-input scopes stay frameless and zero-word call results survive loop and part splits. | balanced vec allocations, then `value (ok (59, 59, 61, 23, 29), (ok 140, ok 64), (5000, 2502, 3770, 2500, 820, 18))` |
 | rows_both | Two records of 20 words, each in cells made from what a call gave. | `value (103203, 110203, 2085)` |
 | rows_picked | A call takes one such record from a local and one from another call, and the function goes on in a part before the result has names. | `value (2190, 103)` |
 | rows_read | One expression reads five elements of 20 words and a field of a sixth. | `value 10223` |

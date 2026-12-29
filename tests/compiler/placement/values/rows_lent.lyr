@@ -1,0 +1,371 @@
+// Wide mutable records passed as `ref` read their cells inline at the call on
+// a retry run without taking caller frame words, even when later arguments run
+// before the call or the call is a tail call over a local place.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  mem.(mut, ref),
+  num.(u32, u64),
+  result.(err, ok),
+)
+
+let small := (
+  a : u32,
+  b : u32,
+)
+
+let frame := (
+  area  : u32,
+  inner : small,
+)
+
+let six := (
+  head : small,
+  c    : u32,
+  d    : u32,
+  e    : u32,
+  f    : u32,
+)
+
+let oops := (
+  | wild u32
+)
+
+let store := (
+  w   : vec u64,
+  f0  : u64,
+  f1  : u64,
+  f2  : u64,
+  f3  : u64,
+  f4  : u64,
+  f5  : u64,
+  f6  : u64,
+  f7  : u64,
+  f8  : u64,
+  f9  : u64,
+  f10 : u64,
+  f11 : u64,
+  f12 : u64,
+  f13 : u64,
+  f14 : u64,
+  f15 : u64,
+  f16 : u64,
+  f17 : u64,
+  f18 : u64,
+)
+
+let plain := (
+  f0  : u64,
+  f1  : u64,
+  f2  : u64,
+  f3  : u64,
+  f4  : u64,
+  f5  : u64,
+  f6  : u64,
+  f7  : u64,
+  f8  : u64,
+  f9  : u64,
+  f10 : u64,
+  f11 : u64,
+  f12 : u64,
+  f13 : u64,
+  f14 : u64,
+  f15 : u64,
+  f16 : u64,
+  f17 : u64,
+  f18 : u64,
+  f19 : u64,
+)
+
+let make_plain : u64 -> plain :=
+  | k ->
+    plain (
+      f0  := k,
+      f1  := 1,
+      f2  := 2,
+      f3  := 3,
+      f4  := 4,
+      f5  := 5,
+      f6  := 6,
+      f7  := 7,
+      f8  := 8,
+      f9  := 9,
+      f10 := 10,
+      f11 := 11,
+      f12 := 12,
+      f13 := 13,
+      f14 := 14,
+      f15 := 15,
+      f16 := 16,
+      f17 := 17,
+      f18 := 18,
+      f19 := 19,
+    )
+
+let idx : ref store -> u32 -> u32 / fail oops :=
+  | s i when i < vec.len s.w -> i + 1
+  | _ i -> fail (wild i)
+
+let get : ref store -> u32 -> u64 / fail oops :=
+  | s i when i < vec.len s.w -> s.w[i] + s.f18 + u64 i
+  | _ i -> fail (wild i)
+
+let get_last : u32 -> ref store -> u64 / fail oops :=
+  | i s when i < vec.len s.w -> s.w[i] + s.f0 + u64 i
+  | i _ -> fail (wild i)
+
+let get_plain : ref plain -> u32 -> u64 / fail oops :=
+  | p i when i < 8 -> p.f0 + p.f19 + u64 i
+  | _ i            -> fail (wild i)
+
+let both : mut store -> u32 -> u64 / fail oops :=
+  | s i -> get s i + get s (i + 1)
+
+let seq : mut store -> u32 -> u64 / fail oops :=
+  | s i -> (
+    let x := get s i;
+    let y := get s (i + 1);
+    x + y
+  )
+
+let nested : mut store -> u32 -> u64 / fail oops :=
+  | s i -> get s (idx s i) + get s (idx s (i + 1))
+
+let piped : mut store -> u32 -> u64 / fail oops :=
+  | s i -> (s |> get_last i) + (s |> get_last (i + 1))
+
+let mutate_between : mut plain -> u32 -> u64 / state, fail oops :=
+  | p i -> (
+    let a := get_plain p i;
+    p.f0 := 100;
+    let b := get_plain p (i + 1);
+    a + b
+  )
+
+let tail_local : u32 -> u64 / fail oops :=
+  | i -> (
+    let p := mut (make_plain 42);
+    p.f0 := 42;
+    get_plain p (i + 1)
+  )
+
+// Small local mutable place passed as `ref` in tail position must stay a
+// frameless tail call even on a retry run (runs well past ~1,900 frames).
+let walk : ref small -> u32 -> u32 / diverge :=
+  | r 0 -> r.a + r.b
+  | r n -> (
+    let q := mut (small (a := r.a + 1, b := r.b));
+    q.b := q.a;
+    walk q (n - 1)
+  )
+
+let inside : mut frame -> mut small :=
+  | f -> f.inner
+
+// Returned `mut` field loan passed as `ref` in tail position must read before
+// the owning local `f` is freed and stay frameless.
+let walk_inside : ref small -> u32 -> u32 / diverge :=
+  | r 0 -> r.a + r.b
+  | r n -> (
+    let f := mut (frame (area := 1, inner := small (a := r.a + 1, b := 2)));
+    let q := inside f;
+    walk_inside q (n - 1)
+  )
+
+let either : mut small -> mut small -> bool -> mut small :=
+  | x y pick -> match pick with
+    | true  -> x
+    | false -> y
+
+// Returned `mut` loan selected between two locals must read before both locals
+// are freed and stay frameless.
+let walk_either : ref small -> u32 -> u32 / diverge :=
+  | r 0 -> r.a + r.b
+  | r n -> (
+    let x := mut (small (a := r.a + 1, b := 10));
+    let y := mut (small (a := r.a + 2, b := 20));
+    let q := either x y (decide_bool (n & 1 = 0));
+    walk_either q (n - 1)
+  )
+
+// More than 8 live local places (21 mutable u32s) collapse into one drop line
+// (`undo_words`), so a tail `ref` call over one stays frameless past 1,900 turns.
+let touch : mut u32 -> u32 / state :=
+  | p -> (
+    p := p + 1;
+    p + 0
+  )
+
+let walk_many : ref u32 -> u32 -> u32 / state, diverge :=
+  | x 0 -> x + 0
+  | x n -> (
+    let p0  := mut (x + 1);
+    let p1  := mut (u32 1);
+    let p2  := mut (u32 2);
+    let p3  := mut (u32 3);
+    let p4  := mut (u32 4);
+    let p5  := mut (u32 5);
+    let p6  := mut (u32 6);
+    let p7  := mut (u32 7);
+    let p8  := mut (u32 8);
+    let p9  := mut (u32 9);
+    let p10 := mut (u32 10);
+    let p11 := mut (u32 11);
+    let p12 := mut (u32 12);
+    let p13 := mut (u32 13);
+    let p14 := mut (u32 14);
+    let p15 := mut (u32 15);
+    let p16 := mut (u32 16);
+    let p17 := mut (u32 17);
+    let p18 := mut (u32 18);
+    let p19 := mut (u32 19);
+    let p20 := mut (u32 20);
+    let _   := touch p0  + touch p1  + touch p2  + touch p3  + touch p4  + touch p5;
+    let _   := touch p6  + touch p7  + touch p8  + touch p9  + touch p10 + touch p11;
+    let _   := touch p12 + touch p13 + touch p14 + touch p15 + touch p16 + touch p17;
+    let _   := touch p18 + touch p19 + touch p20;
+    p0 := p0 - 1;
+    walk_many p0 (n - 1)
+  )
+
+// Unrelated local place ending beside a `mut` input's `ref` tail call.
+let walk_input : mut store -> u32 -> u64 / fail oops, diverge :=
+  | s 0 -> (
+    let tmp := mut (u32 1);
+    tmp := 0;
+    get s tmp
+  )
+  | s n -> (
+    let tmp := mut (u32 0);
+    tmp := n;
+    walk_input s (tmp - 1)
+  )
+
+let all_store : mut store -> (u64, u64, u64, u64, u64) / fail oops, diverge :=
+  | s -> (
+    let a := both s 0;
+    let b := seq s 0;
+    let c := nested s 0;
+    let d := piped s 0;
+    let e := walk_input s 2500;
+    (a, b, c, d, e)
+  )
+
+let run_store :=
+  | () -> (
+    let s := mut (
+      store (
+        w   := vec.empty (),
+        f0  := 1,
+        f1  := 2,
+        f2  := 3,
+        f3  := 4,
+        f4  := 5,
+        f5  := 6,
+        f6  := 7,
+        f7  := 8,
+        f8  := 9,
+        f9  := 10,
+        f10 := 11,
+        f11 := 12,
+        f12 := 13,
+        f13 := 14,
+        f14 := 15,
+        f15 := 16,
+        f16 := 17,
+        f17 := 18,
+        f18 := 19,
+      )
+    );
+    let _ := with attempt
+      vec.push (u64 10) s.w;
+    let _ := with attempt
+      vec.push (u64 10) s.w;
+    let _ := with attempt
+      vec.push (u64 10) s.w;
+    with attempt
+      all_store s
+  )
+
+let take_small : ref small -> u32 -> u32 :=
+  | r n -> r.a * 100 + r.b + n
+
+// Part split carrying only a prefix (`h : mut small`) of input `s : mut six`
+// must invalidate `s`'s stale multi-word range so `p`'s cells are read before
+// `place_free` drops `p`.
+let hit : mut six -> u32 -> u32 / state :=
+  | s n -> match s with
+    | six (head := (h : mut small), c := 0, d := _, e := _, f := _) -> (
+      let p  := mut (small (a := n, b := n + 1));
+      let t0 := n + 1;
+      let t1 := t0 + 1;
+      let t2 := t1 + 1;
+      let t3 := t2 + 1;
+      let t4 := t3 + 1;
+      let t5 := t4 + 1;
+      let t6 := t5 + 1;
+      let t7 := t6 + 1;
+      let t8 := t7 + 1;
+      let t9 := t8 + 1;
+      h.a := 5 + t9 - t9;
+      p.a := p.a + 1;
+      take_small p n
+    )
+    | _                                                             -> 0
+
+// Zero-word call results carried across a loop or part boundary keep their
+// variable via `kept_words` in `rename_locals`.
+let pick : () -> (u32 -> u32) :=
+  | () -> (| (x : u32) -> x + 1)
+
+let loop_zero : u32 -> u32 / diverge :=
+  | n -> (
+    let f := pick ();
+    loop (n, u32 0) with
+      | (0, a) -> a
+      | (k, a) -> next (k - 1, f a)
+  )
+
+let done : () -> () :=
+  | () -> ()
+
+let use_unit : () -> u32 -> u32 :=
+  | () n -> n
+
+let part_zero : u32 -> u32 :=
+  | n -> (
+    let u  := done ();
+    let t0 := n + 1;
+    let t1 := t0 + 1;
+    let t2 := t1 + 1;
+    let t3 := t2 + 1;
+    let t4 := t3 + 1;
+    let t5 := t4 + 1;
+    let t6 := t5 + 1;
+    let t7 := t6 + 1;
+    let t8 := t7 + 1;
+    let t9 := t8 + 1;
+    use_unit u t9
+  )
+
+let run_walks :=
+  | () -> (
+    let w0 := walk (small (a := 0, b := 0)) 2500;
+    let w1 := walk_inside (small (a := 0, b := 0)) 2500;
+    let w2 := walk_either (small (a := 0, b := 0)) 2500;
+    let w3 := walk_many 0 2500;
+    let x := mut (six (head := small (a := 1, b := 2), c := 0, d := 3, e := 4, f := 5));
+    let w4 := hit x 7;
+    let w5 := loop_zero 5 + part_zero 3;
+    (w0, w1, w2, w3, w4 + x.head.a, w5)
+  )
+
+let run_plain :=
+  | () -> (
+    let p := mut (make_plain 1);
+    (with attempt (mutate_between p 0), with attempt (tail_local 2))
+  )
+
+let main :=
+  | () -> (run_store (), run_plain (), run_walks ())

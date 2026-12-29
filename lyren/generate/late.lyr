@@ -52,6 +52,114 @@ let alias_kept := 4294967035
 // what the place counts from, the place and the type.
 let alias_element := 4294967034
 
+// A word of a cell lent as a `ref` argument to a full call. The checker keeps
+// that place unchanged while the call's remaining arguments run, so the call
+// reads the cell directly without taking caller frame words.
+let alias_lent := 4294967032
+
+// 1 while lowering arguments of a full call (no missing inputs), else 0.
+let generate_lent_call := 58984
+
+// 1 while lowering a named storage place passed directly to a non-storage `ref`
+// input of a full call in a retry run, else 0.
+let generate_lent_node := 58988
+
+let is_cell_read : u32 -> bool :=
+  | word -> match word = alias_read with
+    | true  -> true
+    | false -> word = alias_lent
+
+let enter_lent_call : bytes -> u32 -> u32 :=
+  | g active -> (
+    let saved :=
+      aliases_used g * 4
+        + load_word g generate_lent_call * 2
+        + load_word g generate_lent_node;
+    let _ := store_word g generate_lent_call active;
+    let _ := store_word g generate_lent_node 0;
+    saved
+  )
+
+let leave_lent_call : bytes -> u32 -> u32 :=
+  | g saved -> (
+    let _ := store_word g generate_lent_call (saved / 2 % 2);
+    store_word g generate_lent_node (saved % 2)
+  )
+
+// Reclaim trailing alias_lent entries created for a completed call, stopping at
+// the saved alias mark or any non-alias_lent entry.
+let trim_lent_aliases : bytes -> u32 -> u32 :=
+  | g saved -> trim_lent_from g (saved / 4)
+
+let trim_lent_from : bytes -> u32 -> u32 :=
+  | g floor -> (
+    let used := aliases_used g;
+    let last := alias_first + used - 1;
+    match true with
+      | _ when opposite (floor < used) -> 0
+      | _ when opposite (load_word g (alias_record last) = alias_lent) -> 0
+      | _ -> (
+        let _ := store_word g generate_alias_base (used - 1);
+        trim_lent_from g floor
+      )
+  )
+
+let enter_lent_arg : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | g b argument expected shared -> (
+    let saved := load_word g generate_lent_node;
+    let next  := match lent_place_arg g b argument expected shared with
+      | true  -> 1
+      | false -> 0;
+    let _ := store_word g generate_lent_node next;
+    saved
+  )
+
+// Whether argument is a named storage place passed directly to a non-storage
+// `ref` input of a full call during a retry run.
+let lent_place_arg : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | g b argument expected shared -> match true with
+    | _ when opposite (parts_early g) -> false
+    | _ when opposite shared          -> false
+    | _ when is_storage expected      -> false
+    | _ when load_word g generate_lent_call = 0 -> false
+    | _ -> (
+      let (ty, _) := named_place g b argument;
+      match is_storage ty with
+        | false -> false
+        | true  -> opposite (is_slice (owned_in ty))
+    )
+
+let read_place_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty record at -> (
+    let count := words_of (owned_in ty);
+    match true with
+      | _ when count = 0 -> 0
+      | _ when load_word g generate_lent_node = 1 -> lent_reads g record count at
+      | _ -> (
+        let (_, first) := read_stored g ty record at;
+        first
+      )
+  )
+
+// The words of the count cells from record on, read directly at the full call
+// that lends them as `ref`. Unlike late_reads, these survive later arguments.
+let lent_reads : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g record count at -> (
+    let first := make_aliases g count at;
+    let _     := match first with
+      | 0 -> 0
+      | _ -> read_lent g first record count;
+    first
+  )
+
+let read_lent : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g number record count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := set_alias g number alias_lent record (region_of g record);
+      read_lent g (number + 1) (record + 1) (count - 1)
+    )
+
 // Whether names for so many words on so many levels would end this run.
 let comes_late : bytes -> u32 -> u32 -> bool :=
   | g words levels -> match true with
@@ -201,6 +309,7 @@ let emit_reads : bytes -> bytes -> u32 -> u32 :=
   | g b operand -> (
     let (word, literal) := aliased_word g b operand;
     match true with
+      | _ when word = alias_lent       -> emit_late g b alias_read literal
       | _ when opposite (is_late word) -> emit_named g word literal
       | _ when late_word g 12 = 0      -> late_limit g
       | _                              -> emit_late g b word literal
