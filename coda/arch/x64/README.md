@@ -390,8 +390,11 @@ callers know. One with a [reference](#references) to it returns with none.
 
 The subtraction branches to the handler if the result is negative. Where a short
 `jl` reaches an earlier `jl` to that handler, it can go there instead. Neither jump
-changes the flags. Only a direct branch serves as a target, so even the last payment
-in a long run of them takes at most two jumps to leave the program.
+changes the flags. The first payment can also use a short branch if there are
+five bytes to spare before the function. [The lowerer](lower.lyr) aligns each
+function to 32 bytes. It puts a jump to the handler in those last five bytes
+of padding for a module that counts units. Only a direct branch serves as a
+target, so it takes at most two jumps to leave the program.
 
 Nobody can see the difference. Output waits for the payment. A trap with an open
 debt goes over a stub that pays first, and if the units are not there, the run had
