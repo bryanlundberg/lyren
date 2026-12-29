@@ -13,8 +13,8 @@
 // A shifted add takes any count below the word width. A power of two has its
 // only bit within that width, and constants.count reduces a shift modulo it.
 // The low bit of the type byte keeps the width and the next six hold k, up to
-// 63. The top bit selects logical right instead of left. Neither operand is
-// a literal, so only operations.lyr asks for this type.
+// 63. The top bit selects logical right instead of left. The only literal
+// allowed with a shift is a low mask for a bit field, see extract below.
 //
 // The same count of readers lets a signed comparison take the place of a sum
 // and an unsigned comparison, see compare below.
@@ -32,6 +32,8 @@ let env.package.graph.flow
 let env.package.machine.tables
 
 let env.package.machine.constants
+
+let env.package.arch.forms
 
 // Two bytes for each value: how many read it, up to 2. Nobody has a wish yet. needs.lyr
 // takes the same room next, and wishes.lyr clears it before the first wish.
@@ -112,9 +114,11 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
       blocks b reached (k + 1)
     )
 
-// add, and, or and xor can shift their second operand.
+// add, and, or and xor can shift their second operand. A remainder by a
+// power of two can extract a bit field from its first operand.
 let {pub} can_scale : u32 -> bool :=
   | 1  -> true
+  | 5  -> true
   | op -> op - 8 < 3
 
 let combine : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -158,8 +162,8 @@ let {pub} asks : bytes -> u32 -> u32 :=
       | k -> k
     | k -> k
 
-// The encoded shift of the operand at a place, or 0. The other operand is no
-// literal, and neither is the word to shift.
+// The encoded shift of the operand at a place, or 0. The word to shift
+// must not be a literal.
 let shift : bytes -> u32 -> u32 -> u32 :=
   | b at place -> (
     let from := cells.load b place |> constants.definition b;
@@ -184,9 +188,25 @@ let right : u32 -> u32 :=
 let allowed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at place from k -> match k with
     | 0 -> 0
-    | _ when is_literal b (2 * at + 6 - place) -> 0
-    | _ when code.type b from = code.type b at -> k
+    | _ when code.type b from = code.type b at -> (
+      let other := 2 * at + 6 - place;
+      match code.operation b at with
+        | 5 -> extract b at other k
+        | _ when is_literal b other -> extract b at other k
+        | _                         -> k
+    )
     | _                                        -> 0
+
+// A mask takes the lowest n bits of x >> r. The generator also spells it
+// as a remainder by 2^n. forms.of accepts that literal only on the right.
+let extract : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at other k -> match k with
+    | _ when 64 < k -> match forms.of b at other with
+      | forms.lowest n -> match k - 64 + n with
+        | end when end < 33 + 32 * code.type b at -> k
+        | _                                       -> 0
+      | _              -> 0
+    | _             -> 0
 
 let counted : bytes -> u32 -> u32 :=
   | b from -> match literal_of b from - from with
@@ -213,13 +233,18 @@ let power : bytes -> u32 -> u32 :=
       | constants.other     -> 0
       | constants.exactly k -> k
 
-// The word to shift goes behind the other operand.
+// The word to shift goes behind the other operand, except in a remainder
+// where the divisor must stay on the right.
 let scale : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at place k -> (
     let from := cells.load b place |> constants.definition b;
     let y    := 2 * from + 6 - literal_of b from;
-    let _    := cells.load b (2 * at + 6 - place) |> cells.store b (at + 2);
-    let _    := cells.load b y |> cells.store b (at + 4);
+    let _    := match code.operation b at with
+      | 5 -> cells.load b y |> cells.store b (at + 2)
+      | _ -> (
+        let _ := cells.load b (2 * at + 6 - place) |> cells.store b (at + 2);
+        cells.load b y |> cells.store b (at + 4)
+      );
     put (b, at + 1, code.type b at + 2 * k)
   )
 

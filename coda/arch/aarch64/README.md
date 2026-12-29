@@ -80,7 +80,7 @@ operation on 64 bits this way is never below zero.
 [scales.lyr](scales.lyr) folds a logical shift by a literal into `add`, `and`, `orr`
 or `eor`. Multiplication or unsigned division by a power of two works too. The
 shift must have the same width, stand in this block and have no other reader.
-For example, `add x (div_u y 4)` becomes `add x, y, lsr #2`.
+A low mask after a logical right shift selects a field within the word with `ubfx`.
 
 The [generator](../../../lyren/generate/lowering.md) adds 2^31 to both sides of
 a signed comparison of 32 bits so S0 can compare them as unsigned words. This
