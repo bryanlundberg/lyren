@@ -5,7 +5,8 @@
 **Accepted direction for the next dialect.** This contract resolves the
 definition and free-name choices in [#223](https://github.com/ubugeeei-prod/lyren/issues/223)
 and [#66](https://github.com/ubugeeei-prod/lyren/issues/66). The [dependent
-checker](../../compiler/dependent/) inserts only one-letter levels. The
+checker](../../compiler/dependent/) inserts [one-letter levels and type parameters
+in unnamed arrows](../../compiler/dependent/implicits.md#levels-without-a-binder). The
 [next-dialect checker](../../elaborate/) implements more of this contract. See
 the [cases](../tests/README.md). No edition number or release date is implied.
 

@@ -612,7 +612,8 @@ for its cache. The [level replay](../../../tests/compiler/levels/README.md) pins
 Write the level after `type`. The checker
 [inserts binders](implicits.md#levels-without-a-binder) for unbound one-letter
 level names in a signature or in the typed inputs and result of a declaration's
-only clause. It also generalizes free type letters in signatures like `a -> a`.
+only clause. It also generalizes free type letters in unnamed arrows, including
+callback types such as the two inputs of `(b -> c) -> (a -> b) -> a -> c`.
 It omits bare `type` inference, usage inference beyond zero, eta for
 paths, local lets, patterns, tactics, recursive functions, arithmetic on values
 and code for more than

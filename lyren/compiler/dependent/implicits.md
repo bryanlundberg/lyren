@@ -291,9 +291,16 @@ Each use can choose a different level, also when passing `{a := type 0}`.
 The [cases](../../.x/tests/types/levels/constraints.lyr)
 check the shared parameter, independent uses and errors at a fixed type.
 
-The search follows the outer arrows up to a named binder. It does not infer
-a type constructor, turn a value argument into a binder or solve constraints
-on bare `type`. Names already in scope keep their meaning.
+The search visits the input before the result, including both sides of
+an arrow inside a callback type. In `(b -> c) -> (a -> b) -> a -> c` the
+parameters come in the order `b`, `c`, `a`. Both callbacks share the same
+`b`. The [specialization example](../../../tests/dependent/specialize/polymorphic.lyr)
+uses this signature to compose two functions.
+
+The search stops at a named binder. Names already in scope keep their
+meaning and a later binder still reserves its name. The checker does not
+infer a type constructor, turn a value argument into a binder or solve
+constraints on bare `type` here.
 
 ## Named arguments
 
