@@ -62,34 +62,39 @@ let net_register      := 2756
 
 let names_register    := 2788
 
-let emit_loops_point : bytes -> u32 :=
-  | g -> match waits_for_times g with
-    | false -> 0
-    | true  -> emit_text g "\n        | 65537 -> loop_poll m f w"
-
 let waits_for_times : bytes -> bool :=
   | g -> 0 < pause_register g loops_register
 
 let emit_loops_runtime : bytes -> u32 :=
-  | g -> match waits_for_times g with
-    | false -> 0
-    | true  -> (
-      let _ := emit_clock_runtime    g;
-      let _ := emit_request_runtime  g;
-      let _ := emit_deadline_runtime g;
-      let _ := match pause_register g commands_register with
-        | 0 -> 0
-        | _ -> emit_command_runtime g;
-      let _ := match pause_register g files_register with
-        | 0 -> 0
-        | _ -> emit_file_runtime g;
-      let _ := match pause_register g net_register with
-        | 0 when pause_register g names_register = 0 -> 0
-        | _                                          -> emit_net_runtime g;
-      match rests g with
-        | false -> emit_wait_runtime g
-        | true  -> emit_rest g
-    )
+  | g -> (
+    let _ := emit_clock_runtime    g;
+    let _ := emit_request_runtime  g;
+    let _ := emit_deadline_runtime g;
+    let _ := match pause_register g commands_register with
+      | 0 -> 0
+      | _ -> emit_section g
+        "\nlet loop_command :=\n  | (m : bytes) (how count text : u32) : u32 -> (\n"
+        "    let request := loop_submit m 0 0;\n    let _ := block_put m request "
+        "5 1;\n    let _ := driver_command m request how count text;\n"
+        "    request\n  )\n";
+    let _ := match pause_register g files_register with
+      | 0 -> 0
+      | _ -> (
+        let _ := emit_section g
+          "\nlet loop_file :=\n  | (m : bytes) (kind path : u32) : u32 -> (\n"
+          "    let request := loop_submit m 0 0;\n    let _ := block_put m request "
+          "5 kind;\n    let _ := driver_file m request path;\n    request\n  )\n"
+          "\nlet loop_pour :=\n  | (m : bytes) (path vec : u32) : u32 -> (\n";
+        let _ := emit_text g "    let request := loop_file m 2 path;\n";
+        emit_text g "    let _ := block_put m request 10 vec;\n    request\n  )\n"
+      );
+    let _ := match pause_register g net_register with
+      | 0 when pause_register g names_register = 0 -> 0
+      | _                                          -> emit_net_runtime g;
+    match rests g with
+      | false -> emit_wait_runtime g
+      | true  -> emit_rest g
+  )
 
 let emit_clock_runtime : bytes -> u32 :=
   | g -> (
@@ -151,27 +156,6 @@ let emit_request_runtime : bytes -> u32 :=
       "prior with\n      | 0 -> loop_put m 0 after\n      | _ -> block_put m prior "
       "4 after;\n    let _ := match after with\n      | 0 -> 0\n      | _ -> ";
     emit_text g "block_put m after 11 prior;\n    block_drop m request\n  )\n"
-  )
-
-let emit_command_runtime : bytes -> u32 :=
-  | g -> (
-    let _ := emit_text g
-      "\nlet loop_command :=\n  | (m : bytes) (how count text : u32) : u32 -> (\n";
-    let _ := emit_text g
-      "    let request := loop_submit m 0 0;\n    let _ := block_put m request 5 1;\n";
-    let _ := emit_text g "    let _ := driver_command m request how count text;\n";
-    emit_text g "    request\n  )\n"
-  )
-
-let emit_file_runtime : bytes -> u32 :=
-  | g -> (
-    let _ := emit_section g
-      "\nlet loop_file :=\n  | (m : bytes) (kind path : u32) : u32 -> (\n"
-      "    let request := loop_submit m 0 0;\n    let _ := block_put m request "
-      "5 kind;\n    let _ := driver_file m request path;\n    request\n  )\n"
-      "\nlet loop_pour :=\n  | (m : bytes) (path vec : u32) : u32 -> (\n";
-    let _ := emit_text g "    let request := loop_file m 2 path;\n";
-    emit_text g "    let _ := block_put m request 10 vec;\n    request\n  )\n"
   )
 
 // A connection can be ready without an answer, as when another task took it, and what
