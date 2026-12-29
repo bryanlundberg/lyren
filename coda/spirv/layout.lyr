@@ -4,6 +4,8 @@
 let env.core.bool.(true, false)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.places
+
 let env.package.graph.cells
 
 let env.package.graph.code
@@ -25,8 +27,20 @@ let env.package.spirv.functions
 let env.package.spirv.dispatch
 
 // Each label has room for a case constant, a comparison and a continue
-// or unreachable merge label. Each value can require
-// two temporary IDs. ID 33 names the floating point buffer element.
+// or unreachable merge label. Each value gets two temporary IDs. Only
+// signed division and remainder need four more to handle a dynamic -1.
+let cursor := places.own + 8 * places.value_room
+
+let reserve : bytes -> u32 -> u32 :=
+  | b op -> (
+    let extra := match op with
+      | _ when op - 6 < 2 -> 4
+      | _ -> 0;
+    let next := cells.load4 b cursor + 3 + extra;
+    let _ := cells.store4 b cursor next;
+    next - 1
+  )
+
 let {pub} label : u32 -> u32 -> u32 :=
   | base n -> base + 4 * n
 
@@ -40,16 +54,16 @@ let {pub} prepare : bytes -> u32 -> u32 -> (u32, u32) :=
     let fn      := names.code b f;
     let reached := regions.arrange b fn;
     let count   := cells.load b (code.blocks b fn);
-    let first   := label base count;
-    let values  := blocks b 0 count 0 first;
-    let next := first + 3 * values;
+    let _       := cells.store4 b cursor (label base count);
+    let values  := blocks b 0 count 0;
+    let next    := cells.load4 b cursor;
     match regions.dispatched b with
       | true  -> (reached, dispatch.plan b reached values next)
       | false -> (reached, next)
   )
 
-let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n count v first -> match n with
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count v -> match n with
     | _ when n = count -> v
     | _ -> (
       let at    := flow.start b n;
@@ -59,10 +73,10 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let next  := match flow.order b n with
         | 0 -> skip b begin (flow.ending b n) after
         | _ -> (
-          let _ := params b (at + 2) begin v first;
-          assign b begin (flow.ending b n) after first
+          let _ := params b (at + 2) begin v;
+          assign b begin (flow.ending b n) after
         );
-      blocks b (n + 1) count next first
+      blocks b (n + 1) count next
     )
 
 let skip : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -73,17 +87,17 @@ let skip : bytes -> u32 -> u32 -> u32 -> u32 :=
       skip b next last after
     )
 
-let params : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop v first -> match at with
+let params : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match at with
     | _ when at = stop -> 0
     | _ -> (
       let _ := functions.check_type (cells.load b at);
-      let _ := scalar.assign b v (first + 3 * v + 2) 0;
-      params b (at + 2) stop (v + 1) first
+      let _ := scalar.assign b v (reserve b 0) 0;
+      params b (at + 2) stop (v + 1)
     )
 
-let assign : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at last v first -> match at with
+let assign : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v -> match at with
     | _ when at = last -> v
     | _ -> (
       let bits := match code.operation b at with
@@ -103,9 +117,12 @@ let assign : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | op when op - 56 < 2 -> match code.type b at with
           | 32 -> functions.need b op // i32 to f32
           | _  -> text.stop "unsupported type"
+        | op when op - 60 < 2 -> match code.type b at with
+          | 2 -> functions.need b op // f32 to i32, checked at the use
+          | _ -> text.stop "unsupported type"
         | _                   -> text.stop "unsupported instruction";
-      let _ := scalar.assign b v (first + 3 * v + 2) bits;
-      assign b (code.after b at) last (v + 1) first
+      let _ := scalar.assign b v (reserve b (code.operation b at)) bits;
+      assign b (code.after b at) last (v + 1)
     )
 
 let {pub} first : bytes -> u32 -> u32 :=

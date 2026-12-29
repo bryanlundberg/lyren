@@ -73,8 +73,12 @@ unsigned division and remainder, bitwise and, or and xor, all three shifts
 and the four [integer comparisons](../graph/README.md#instructions). A shift
 uses the low five bits of its distance. A comparison gives a word containing
 zero or one. Division by −1 uses subtraction from zero, including at the
-smallest signed word. Integer division and remainder require a nonzero literal
-divisor. Signed remainder subtracts the product of quotient and divisor
+smallest signed word. Integer division and remainder require a divisor proven nonzero.
+[Value facts](facts.lyr) combine Coda's [bounds](../graph/bounds.md) and
+[bit masks](../graph/bit_facts.lyr) at instructions and forward joins.
+A dominating switch can exclude zero directly or through a comparison.
+Dynamic signed division selects a safe numerator and denominator before
+executing the divide, even for the pair INT_MIN and −1. Signed remainder subtracts the product of quotient and divisor
 from the dividend. Even an unused result must pass these checks since
 a [Coda trap](../.x/spec/semantics.md#traps-and-order) would end the run.
 
@@ -85,7 +89,12 @@ The compiler accepts `+.`, `-.`, `×.`, `÷.`, `√`, `=.`, `<.` and `≤.` on
 [Lyren example](../../lyren/std/shader/compute.md#floating-point-inputs)
 maps the square of a mean. Division accepts any floating divisor, including
 zero. The 32-bit interface excludes `f64`. Conversions from floats to words
-(`f2u`, `f2s`) can trap and remain unsupported.
+(`f2u`, `f2s`) require a proof that truncating toward zero gives a word.
+The compiler orders the binary32 encodings and intersects the range with
+true ordered guards. A false comparison alone cannot exclude NaNs.
+An integer converted to binary32 may round up to the first excluded value.
+See [tests](../../tests/compiler/coda/graph/modules/gpu_facts.coda) for both
+outcomes. A proven conversion shifts the significand and restores the sign.
 
 [Coda](../graph/floats.md) rounds each arithmetic result once to nearest,
 ties to even. It preserves subnormals and signed zeros. Arithmetic gives
@@ -214,7 +223,7 @@ a refusal or an instruction trace after `ops` or `run`.
 The trace reads instruction word counts and keeps NonWritable
 and NonReadable (`r`, `w`), calls (`F`), loads and stores (`R`, `S`), bitcasts
 (`B`), phis (`P`), loop and selection merges (`L`, `?`) and unconditional
-branches (`J`). [Nested loops](../../tests/compiler/coda/graph/modules/gpu_loops.coda)
+branches (`J`) and switches (`W`). [Nested loops](../../tests/compiler/coda/graph/modules/gpu_loops.coda)
 need a separate continue block when the body ends at another construct's merge. The
 dispatch case also checks the eight words preceding the shader and the
 request from the [Lyren example](../../lyren/std/shader/dispatch.lyr).

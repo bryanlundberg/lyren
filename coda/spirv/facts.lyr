@@ -1,0 +1,267 @@
+// Prove trap freedom at each use before writing the module. Keep unsigned
+// intervals and known bits separately. Float facts describe the raw word,
+// so a bits/fbits round trip loses neither. The dominator walk can add
+// facts about a particular edge without changing a sibling's summary.
+let env.core.bool.(bool, true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.words
+
+let env.package.graph.text
+
+let env.package.graph.bounds
+
+let env.package.graph.bit_facts
+
+let env.package.graph.floats.(compute)
+
+let env.package.spirv.regions
+
+let most := 4294967295
+
+let sign := 2147483648
+
+// After dispatch's operand list. Twenty bytes per value, up to 16384.
+let row : u32 -> u32 :=
+  | v -> places.other_code + 1120000 + 20 * v
+
+let low : bytes -> u32 -> u32 :=
+  | b v -> cells.load4 b (row v)
+
+let high : bytes -> u32 -> u32 :=
+  | b v -> cells.load4 b (row v + 4)
+
+let bits : bytes -> u32 -> (u32, u32) :=
+  | b v -> (cells.load4 b (row v + 8), cells.load4 b (row v + 12))
+
+let definition : bytes -> u32 -> u32 :=
+  | b v -> cells.load4 b (row v + 16)
+
+let record : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b v at l h mask -> (
+    let (must, may) := mask;
+    let _ := cells.store4 b (row v) (bounds.greater l must);
+    let _ := cells.store4 b (row v + 4) (bounds.lesser h may);
+    let _ := cells.store4 b (row v + 8) must;
+    let _ := cells.store4 b (row v + 12) may;
+    cells.store4 b (row v + 16) at
+  )
+
+let unknown : bytes -> u32 -> u32 -> u32 :=
+  | b v at -> record b v at 0 most (0, most)
+
+// Loop parameters and dispatch cases can refer to later blocks. Only
+// meet facts when every source has already been processed.
+let {pub} parameter : bytes -> u32 -> u32 -> u32 :=
+  | b n i -> (
+    let v := flow.first_value b n + i;
+    match n with
+      | 0 -> unknown b v 0
+      | _ when regions.dispatched b -> unknown b v 0
+      | _ when 0 < regions.loop b n -> unknown b v 0
+      | _ -> join b v (regions.incoming b n) (4 + 2 * i) most 0 (most, 0)
+  )
+
+let join : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b v p offset l h mask -> match p with
+    | 0 -> record b v 0 l h mask
+    | _ -> (
+      let x := cells.load b (regions.edge b p + offset);
+      join b v (regions.next b p) offset (bounds.lesser l (low b x))
+        (bounds.greater h (high b x)) (bit_facts.join mask (bits b x))
+    )
+
+let {pub} learn : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v -> match code.operation b at with
+    | 0 -> (
+      let k := cells.load4 b (at + 2);
+      record b v at k k (k, k)
+    )
+    | op when op < 18 -> (
+      let x := cells.load b (at + 2);
+      let y := cells.load b (at + 4);
+      let _ := match op with
+        | _ when op - 4 < 4 -> match nonzero b n y with
+          | true  -> 0
+          | false -> text.stop "unsupported divisor"
+        | _ -> 0;
+      let (l, h) := bounds.result op (low b x) (high b x) (low b y) (high b y);
+      let mask := match op with
+        | 8  -> bit_facts.and_bits (bits b x) (bits b y)
+        | 9  -> bit_facts.or_bits  (bits b x) (bits b y)
+        | 10 -> bit_facts.xor_bits (bits b x) (bits b y)
+        | _ when op - 11 < 3 -> bit_facts.shift op (bits b x) (bits b y)
+        | _ -> bit_facts.between l h;
+      record b v at l h mask
+    )
+    | op when op - 51 < 3 -> record b v at 0 1 (0, 1)
+    | op when op - 54 < 2 -> (
+      let x := cells.load b (at + 2);
+      record b v at (low b x) (high b x) (bits b x)
+    )
+    | op when op - 56 < 2 -> (
+      let x := cells.load b (at + 2);
+      let l := low b x;
+      let h := high b x;
+      match op with
+        | 57 when l < sign -> match h < sign with
+          | false -> unknown b v at
+          | true  -> rounded b v at op l h
+        | 57 -> rounded b v at op h l
+        | _  -> rounded b v at op l h
+    )
+    | op when op - 60 < 2 -> (
+      let x := cells.load b (at + 2);
+      match convertible b n op x with
+        | true  -> unknown b v at
+        | false -> text.stop "unsupported conversion"
+    )
+    | _ -> unknown b v at
+
+// Round each endpoint just as the interpreter does. In particular, the
+// largest i32 rounds UP to a value outside the target integer range.
+let rounded : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at op a z -> (
+    let (_, l, _) := compute (words.floating_of op) 0 2 a 0 0 0;
+    let (_, h, _) := compute (words.floating_of op) 0 2 z 0 0 0;
+    record b v at l h (bit_facts.between l h)
+  )
+
+// A unique incoming branch to a dominator is necessary on every path
+// to this use. Its selector either equals or excludes the one case.
+let guard : bytes -> u32 -> (u32, u32, u32) :=
+  | b n -> match regions.degree b n with
+    | 1 -> (
+      let p := regions.incoming b n;
+      let at := flow.ending b (regions.source b p);
+      match code.operation b at with
+        | 24 when cells.load b (at + 4) = 1 -> (
+          let equal := match regions.edge b p = at + 10 with
+            | true  -> 1
+            | false -> 0;
+          (cells.load b (at + 2), cells.load4 b (at + 6), equal)
+        )
+        | _ -> (65535, 0, 0)
+    )
+    | _ -> (65535, 0, 0)
+
+let nonzero : bytes -> u32 -> u32 -> bool :=
+  | b n y -> match n with
+    | _ when 0 < low b y -> true
+    | 0 -> false
+    | _ -> (
+      let (v, k, equal) := guard b n;
+      match v with
+        | 65535 -> nonzero b (flow.parent b n) y
+        | _ when v = y -> match k with
+          | 0 when equal = 0 -> true
+          | _ when 0 < k -> match equal with
+            | 1 -> true
+            | _ -> nonzero b (flow.parent b n) y
+          | _ -> nonzero b (flow.parent b n) y
+        | _ when compare b (definition b v) k equal y -> true
+        | _ -> nonzero b (flow.parent b n) y
+    )
+
+// Try the comparison with y = 0. A branch contradicting that outcome
+// proves y nonzero even for a signed comparison.
+let compare : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at k equal y -> match at with
+    | 0 -> false
+    | _ -> match code.operation b at with
+      | op when op - 14 < 4 -> (
+        let x := cells.load b (at + 2);
+        let z := cells.load b (at + 4);
+        let (xl, xh) := assuming_zero b x y;
+        let (zl, zh) := assuming_zero b z y;
+        let (l, h) := bounds.result op xl xh zl zh;
+        match equal with
+          | 1 when k < l -> true
+          | 1 -> h < k
+          | _ when l = k -> h = k
+          | _ -> false
+      )
+      | _ -> false
+
+let assuming_zero : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x y -> match x = y with
+    | true  -> (0, 0)
+    | false -> (low b x, high b x)
+
+// Order binary32 words by reversing the negative half. Unsigned
+// truncation requires -1 < x < 2^32, signed requires -2^31 <= x < 2^31
+// (there is no binary32 strictly between -2^31-1 and -2^31).
+let key : u32 -> u32 :=
+  | x -> match x < sign with
+    | true  -> x + sign
+    | false -> most - x
+
+let convertible : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n op x -> (
+    let a := low b x;
+    let z := high b x;
+    let (l, h) := match z with
+      | _ when z < sign -> (key a, key z)
+      | _ when a < sign -> (0, most)
+      | _ -> (key z, key a);
+    let (lo, hi) := limits b n x l h;
+    match op with
+      | 60 when key 3212836864 < lo -> hi < key 1333788672
+      | 61 when key 3472883712 < lo -> hi < key 1325400064
+      | 61 when key 3472883712 = lo -> hi < key 1325400064
+      | _ -> false
+  )
+
+// Only the true side of an ordered comparison excludes NaNs. Widen
+// inclusive comparisons against either zero to include both encodings.
+let limits : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n x l h -> match n with
+    | 0 -> (l, h)
+    | _ -> (
+      let (v, k, equal) := guard b n;
+      let (lo, hi) := match v with
+        | 65535 -> (l, h)
+        | _ when equal = 1 -> match k with
+          | 1 -> ordered b (definition b v) x l h
+          | _ -> (l, h)
+        | _ when k = 0 -> ordered b (definition b v) x l h
+        | _ -> (l, h);
+      limits b (flow.parent b n) x lo hi
+    )
+
+let ordered : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at x l h -> match at with
+    | 0 -> (l, h)
+    | _ -> match code.operation b at with
+      | op when op - 52 < 2 -> (
+        let a := cells.load b (at + 2);
+        let z := cells.load b (at + 4);
+        let strict := 53 - op;
+        match x with
+          | _ when x = a -> match low b z = high b z with
+            | true  -> (l, bounds.lesser h (upper (low b z) - strict))
+            | false -> (l, h)
+          | _ when x = z -> match low b a = high b a with
+            | true  -> (bounds.greater l (lower (low b a) + strict), h)
+            | false -> (l, h)
+          | _ -> (l, h)
+      )
+      | _ -> (l, h)
+
+let upper : u32 -> u32 :=
+  | x -> match x % sign with
+    | 0 -> sign
+    | _ -> key x
+
+let lower : u32 -> u32 :=
+  | x -> match x % sign with
+    | 0 -> sign - 1
+    | _ -> key x
