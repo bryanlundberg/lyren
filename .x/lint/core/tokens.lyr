@@ -211,6 +211,31 @@ let probe :
   )
   | _ data _ _ _ _ _ _ _ -> slice.len data
 
+// The reachability pass has marked every row the helper can call.
+// Its first caller often decides the finding by itself. A caller inside
+// the cycle does not rule out a later caller outside it.
+let {pub} has_stranger :
+  ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | data row first calls pairs marks stride ->
+    match offset data (marks + stride * first) with
+      | mark when mark = row -> outside calls data row pairs marks stride
+      | _                    -> true
+
+// Each call stores two little-endian words, caller then callee.
+let outside : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | 0 _ _ _ _ _ -> false
+  | left data row pair marks stride -> (
+    let target := offset data (pair + 4);
+    match target with
+      | _ when target = row -> (
+        let caller := offset data pair;
+        match offset data (marks + stride * caller) with
+          | mark when mark = row -> outside (left - 1) data row (pair + 8) marks stride
+          | _                    -> true
+      )
+      | _                   -> outside (left - 1) data row (pair + 8) marks stride
+  )
+
 let offset : ref (slice u8) -> u32 -> u32 :=
   | data at when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
     let low  := u32 data[at] + 256 * u32 data[at + 1];
