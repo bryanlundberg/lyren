@@ -2,7 +2,7 @@
 //
 // A letter with an accent has two spellings, one character or a letter and a mark. NFC
 // is the form with one where there is one, and with the marks in the order of their
-// classes. Only nfc makes a text, and only of one that is not in NFC. All others read
+// classes. nfc and nfd build a text only when its spelling changes. All others read
 // the text where it stands. They find what a character is in the sorted tables of
 // normal/forms.lyr, and no ASCII character needs a look.
 //
@@ -60,6 +60,61 @@ let {pub} is_nfc : str -> bool :=
     let start := first_change (str.len text) 0 0 0 (str.bytes text);
     decide_bool (start = str.len text)
   )
+
+// A decomposition carries no evidence of NFC. Its two representations
+// have the same borrowing and ownership choices as the result of nfc.
+let {pub} decomposed := (
+  | kept_nfd str
+  | made_nfd string
+)
+
+let {pub} nfd_view : ref decomposed -> str :=
+  | kept_nfd text -> text
+  | made_nfd text -> string.view text
+
+// Canonical decomposition uses the same ordered piece reader as NFC,
+// but leaves the pieces apart. Copy only up to the first affected run.
+let {pub} nfd : str -> decomposed / alloc, fail oom :=
+  | text -> (
+    let data := str.bytes text;
+    match first_apart (slice.len data) 0 0 0 data with
+      | start when start < slice.len data -> (
+        let room := arena 4294967295;
+        let page := mut (vec.empty_in room ());
+        put data[0..start] page;
+        let reader := outside_run start 0;
+        write_apart (u64 (slice.len data - start) * 2) reader data page;
+        made_nfd (text_of page)
+      )
+      | _                                 -> kept_nfd text
+  )
+
+let {pub} is_nfd : str -> bool :=
+  | text -> (
+    let at := first_apart (str.len text) 0 0 0 (str.bytes text);
+    decide_bool (at = str.len text)
+  )
+
+// The run begins immediately after the last unchanged starter. A later
+// mark of a lower class can move before every mark in that run.
+let first_apart : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | left run last at data when 0 < left ∧ at < slice.len data -> (
+    match data[at] with
+      | first when first < 128 -> (
+        let end := plain_blocks left (at + 1) data;
+        first_apart (left - 1) end 0 end data
+      )
+      | first -> (
+        let next := at + utf8.width first;
+        let fact := fact_of (utf8.code first at data);
+        match fact & 63 with
+          | _ when 256 ≤ fact -> run
+          | 0                 -> first_apart (left - 1) next 0 next data
+          | class when class < last -> run
+          | class -> first_apart (left - 1) run class next data
+      )
+  )
+  | _ _ _ _ data -> slice.len data
 
 // Whether two texts are canonically equivalent, which is what a reader cannot tell
 // apart. Both are taken apart to letters and marks, and the marks behind a letter are
@@ -164,6 +219,19 @@ let outside_run : u32 -> u32 -> mark_reader :=
 
 // This stands for the end of a text. It is no character.
 let no_scalar : u32 := 1114112
+
+let write_apart :
+  u64 -> mark_reader -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left state data page when 0 < left -> (
+    let (scalar, next) := next_piece state data;
+    match scalar with
+      | 1114112 -> ()
+      | _ -> (
+        put_char scalar page;
+        write_apart (left - 1) next data page
+      )
+  )
+  | _ _ _ _ -> ()
 
 // Put a text behind the page in NFC, from a letter or from a mark in front of all
 // letters. marks has those that stay behind it. Their last class is last, or 0, and

@@ -37,6 +37,9 @@ value "[width: 88][title: 1 + 1 = 2]"
 | `is_nfc` | Whether each letter has its accents in one character where there is one |
 | `nfc` | The text [in that spelling](#one-spelling-for-each-text), as a `normalized` |
 | `as_str` | The text of a `normalized` |
+| `is_nfd` | Whether the text is already canonically decomposed |
+| `nfd` | The [decomposed spelling](#canonical-decomposition), as a `decomposed` |
+| `nfd_view` | The text of a `decomposed` |
 | `starts x`, `ends x`, `has x` | Whether `x` stands at the start, at the end or anywhere |
 | `matches pattern` | Whether all of the text follows a pattern such as `*.lyr` |
 | `find x`, `find_last x` | The first or the last offset of `x`, or `none` |
@@ -108,6 +111,9 @@ one from 9 to 13.
 | text.is_nfc | str | bool |
 | text.nfc | str | normalized |
 | text.as_str | ref normalized | str |
+| text.is_nfd | str | bool |
+| text.nfd | str | decomposed |
+| text.nfd_view | ref decomposed | str |
 | text.find, find_last | str, str | option u32 |
 | text.count | str, str | u32 |
 | text.cut, cut_last | str, str | option (str, str) |
@@ -433,10 +439,29 @@ value ()
   the three has nothing of them.
 
 The tables come from those of the [S0 package](../text/unicode/README.md#make-a-table-again),
-which has the `nfd` of a text too. The
+which uses the same canonical decompositions. The
 [programs](../../../tests/next/text/normal/) try rows of the official test, every scalar
 and every pair that can join. For these two functions, the numbers in their
 [transcript](../../../tests/next/text/normal/transcript.txt) are what that package gives.
+
+### Canonical decomposition
+
+`text.nfd "é"` gives the two scalars U+0065 and U+0301. `nfd` recursively
+expands canonical mappings and Hangul syllables. Combining marks follow
+their canonical order, retaining the original order at equal combining
+classes. Compatibility characters such as ﬁ keep their spelling.
+
+`is_nfd` checks the original text without allocating. An input in NFD
+gives `kept_nfd` with the original view. A changed spelling gives
+`made_nfd` with an owned string and can fail with `oom`. Use `nfd_view`
+to borrow either spelling. The loan ends with the result. The distinct
+`decomposed` type keeps the [NFC evidence](../../.x/spec/49-unicode.md#normalized-views)
+of `normalized` separate.
+
+The [short examples](../../../tests/next/text/normal/nfd.lyr) check both
+representations and ordering across earlier marks. The
+[reference rows](../../../tests/next/text/normal/rows.lyr) compare the
+NFD of each input, its NFC and its NFD with the same expected bytes.
 
 ### One spelling for each text
 
