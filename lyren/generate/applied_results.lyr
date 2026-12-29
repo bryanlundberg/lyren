@@ -1,0 +1,65 @@
+// A call of a generic function whose result is an arrow may be applied at once, as
+// compose f g is in (compose f g) (u32 2) and in compose f g (u32 2), for compose :
+// (a -> b) -> (b -> c) -> (a -> c). The argument that the result takes tells the
+// parameter of the arrow's input before the arguments of the call run, as shown_domain
+// reads it without running it, so the clause values among them learn their inputs. See
+// call_defined in applications.lyr and apply_value in closures.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The two words name the call that the head of an application makes and the argument
+// after that head.
+let generate_applied_head := 58968
+
+// Lower the head of an application while the call that it makes knows the argument
+// after it.
+let lower_applied_head : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b head -> (
+    let noted := load_word g generate_applied_head;
+    let after := load_word g (generate_applied_head + 4);
+    let _     := store_word g generate_applied_head (unwrapped b head);
+    let _     := store_word g (generate_applied_head + 4) (next_sibling b head);
+    let (ty, operand) := lower g b head;
+    let _ := store_word g generate_applied_head noted;
+    let _ := store_word g (generate_applied_head + 4) after;
+    (ty, operand)
+  )
+
+// rest is the argument that the result of the call node takes, or zero where the call
+// may be the head of an application.
+let tell_applied : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b row code node rest -> (
+    let applied := match rest with
+      | 0 -> argument_after_head g node
+      | _ -> rest;
+    let domain := arrow_domain b (result_node g b code);
+    let shown  := match true with
+      | _ when applied = 0 -> 0
+      | _ when domain = 0  -> 0
+      | _ when opposite (free_letter g b domain) -> 0
+      | _ when 0 < known_type g b row domain     -> 0
+      | _ -> shown_domain g b (unwrapped b applied);
+    match true with
+      | _ when shown = 0               -> 0
+      | _ when function_or_arrow shown -> 0
+      | _ when opposite (stands_for_letter shown) -> 0
+      | _ -> (
+        let _ := match_type g b row domain 0 shown 0 (node_start b node);
+        0
+      )
+  )
+
+let argument_after_head : bytes -> u32 -> u32 :=
+  | g node -> match load_word g generate_applied_head = node with
+    | true  -> load_word g (generate_applied_head + 4)
+    | false -> 0
+
+// The input of a written arrow, as a of (a -> c), or zero.
+let arrow_domain : bytes -> u32 -> u32 :=
+  | b written -> (
+    let arrow := unwrapped b written;
+    match node_with b arrow tree_infix 10 with
+      | true  -> first_child b arrow
+      | false -> 0
+  )

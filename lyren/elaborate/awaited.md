@@ -78,10 +78,9 @@ calls still run separately. See
 domain selects an overload in `(id_fn pick) (u32 7)` and in
 [`(f pick) (u32 7) true`](../../tests/compiler/inference/cases/prefix_trailing.lyr).
 The trailing boolean supplies no information about the input of `pick`.
-The generator still needs a written callback input when the call returns
-the function to apply. See the
-[two recorded instances](../../tests/compiler/soundness/evaluated.txt)
-and [INF.APP.279–282](../.x/tests/inference/application/nested.lyr).
+The generator lowers these calls without a written callback input as well, as in
+[`(apply pick) (u32 7)`](../../tests/compiler/inference/cases/prefix_curried.lyr),
+see [INF.APP.279–282](../.x/tests/inference/application/nested.lyr).
 In the [nested call](../../tests/compiler/inference/cases/prefix_argument.lyr)
 `run (apply pick) (u32 7)`,
 the last argument fixes the domain that `run` expects of `apply pick`. That
