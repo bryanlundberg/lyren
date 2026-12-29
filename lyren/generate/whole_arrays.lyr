@@ -7,52 +7,193 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// A call borrowing a box from a temporary array keeps the block until it returns.
+// An element of an array that no place holds, as [x, y][i] or (make ())[i][j].
+let selects_made : bytes -> u32 -> bool :=
+  | b node -> match selects_element b node with
+    | false -> false
+    | true  -> (
+      let source := unwrapped b (first_child b (unwrapped b node));
+      match true with
+        | _ when node_kind b source = tree_array -> true
+        | _ when node_kind b source = tree_apply -> true
+        | _                                      -> selects_made b source
+    )
+
+// Whether a literal may have elements of the type. One of vecs only runs where an index
+// selects from it at once, so it needs no place, copy or type that a program writes.
+let fills_literal : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node ty -> match is_vec (innermost g ty) with
+    | false -> array_accepts g ty
+    | true  -> indexes_literal b node (node + 20)
+
+// Whether a node from around on, which the parser made later, is an index of the literal
+// or of one that has it for an element.
+let indexes_literal : bytes -> u32 -> u32 -> bool :=
+  | b node around -> match true with
+    | _ when opposite (around < load_word b 20) -> false
+    | _ when node_kind b around = tree_index    ->
+      match unwrapped b (first_child b around) = node with
+        | true  -> true
+        | false -> indexes_literal b node (around + 20)
+    | _ when opposite (node_kind b around = tree_array) ->
+      indexes_literal b node (around + 20)
+    | _ when has_element b (array_items b around) node  ->
+      indexes_literal b around (around + 20)
+    | _ -> indexes_literal b node (around + 20)
+
+let has_element : bytes -> u32 -> u32 -> bool :=
+  | b element node -> match element with
+    | 0 -> false
+    | _ when unwrapped b element = node -> true
+    | _                                 -> has_element b (next_sibling b element) node
+
+// An element of an array that no place holds is read, and then the array ends. What
+// leads into the array cannot leave it.
+let read_index : bytes -> bytes -> u32 -> (u32, u32) :=
+  | g b node -> (
+    let base := unwind_count g;
+    let (ty, value) := read_made g b node;
+    match true with
+      | _ when generation_failed g           -> (0, 0)
+      | _ when unwind_count g = base         -> (ty, value)
+      | _ when opposite (leads_nowhere g ty) -> not_lowered g (node_start b node)
+      | _ -> (
+        let _ := drop_above g base (node_start b node);
+        (ty, value)
+      )
+  )
+
+// The loan of an element of an array whose block owns boxes or vecs. The array itself
+// waits on the unwind stack in two entries, its block and its type, until the caller has
+// used the loan. A row lies in the block of the array around it, so it adds none.
+let select_made :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node index found place at -> (
+    let _ := match is_array found with
+      | false -> 0
+      | true  -> (
+        let _ := push_unwind g unwind_boxes place at;
+        push_unwind g 0 found at
+      );
+    let (_, element, extent, start) := viewed g found place;
+    let picked := match node_with b index tree_infix operator_range with
+      | true  -> lacking g lacking_expression at
+      | false -> lower_proved g b node index (length_from extent place);
+    match true with
+      | _ when generation_failed g -> (0, 0)
+      | _ when is_array element    -> (
+        let first := fresh_variable g at;
+        let _     := emit_binding g first;
+        let _     := emit_first_word g b start picked (array_length g element);
+        let _     := emit_byte g 59;
+        (loan_of element, loan_from g b place first at)
+      )
+      | _ -> (
+        let words := words_of element;
+        let first := begin_words g words at;
+        let _     := read_words g b (place, start, picked) element 0 words 0;
+        let _     := reach_words g first words (region_of g place);
+        (loan_of element, first)
+      )
+  )
+
+// A call borrowing a box or a vec from a temporary array keeps the block until it returns.
 // Treat the block and the borrowed words as a pair. The call takes the second
-// field and the caller releases the first, as for a field of a temporary record.
+// field and the caller releases the first, as for a field of a temporary record. A
+// function that waits for more inputs holds the pair instead, see hold_words.
+let lender_owner := 65528
+
 let borrows_box_item : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | g b argument expected early -> match true with
     | _ when opposite (takes_loan expected) -> false
     | _ when is_exclusive expected          -> false
-    | _ when opposite (boxed_item g (owner_of expected)) -> false
-    | _ when opposite (selects_element b argument)       -> false
     | _ when 0 < early -> false
-    | _ -> (
-      let source := unwrapped b (first_child b (unwrapped b argument));
-      match node_kind b source = tree_array with
-        | true  -> true
-        | false -> node_kind b source = tree_apply
-    )
+    | _ when opposite (selects_made b argument) -> false
+    | _ when is_vec (owner_of expected)         -> true
+    | _                                         -> boxed_item g (owner_of expected)
 
 let pass_box_item :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b row pattern argument expected count at -> (
-    let node   := unwrapped b argument;
-    let source := first_child b node;
-    let index  := child_of b (next_sibling b source);
-    let (found, block) := lend_holder g b source;
+    let base := unwind_count g;
+    let (lent, first) := read_made g b (unwrapped b argument);
+    let taken := match generation_failed g with
+      | true  -> 0
+      | false -> fit_argument g b row pattern argument lent expected;
     match true with
-      | _ when generation_failed g            -> 0
-      | _ when opposite (boxed_array g found) -> lacking g lacking_expression at
+      | _ when generation_failed g   -> 0
+      | _ when owned lent            -> lacking g lacking_expression at
+      | _ when unwind_count g = base -> push_words g taken first 0 0 at
       | _ -> (
-        let _     := push_unwind g unwind_block block at;
-        let place := lower_proved g b node index (fixed_limit (array_length g found));
-        let _     := pop_unwind g 1;
-        let item  := array_element g found;
-        let taken := fit_argument g b row pattern argument (loan_of item) expected;
-        let kept  := fresh_variable g at;
-        let _     := emit_binding  g kept;
-        let _     := emit_variable g block;
-        let _     := emit_byte     g 59;
-        let first := begin_words g (words_of item) at;
-        let _     := read_words g b (block, 0, place) item 0 (words_of item) 0;
-        let _     := reach_words g first (words_of item) (region_of g block);
+        let block := unwind_operand g (base + 1);
+        let found := unwind_operand g (base + 2);
+        let _     := pop_unwind g 2;
+        let _     := push_unwind g 0 block at;
+        let words := 1 + push_words g lent first 0 0 at;
+        let whole := gather_words g b words at;
         let _     := wait_part g found at;
-        let _     := wait_part g (loan_of item) at;
-        let pair  := close_product g 0 2 lacking_expression at;
-        push_call_field g pair kept 1 taken expected count (node_start b node) at
+        let _     := wait_part g lent  at;
+        let pair  := close_product g lender_owner 2 lacking_expression at;
+        push_call_field g pair whole 1 taken expected count (node_start b argument) at
       )
   )
+
+// The words that a waiting function holds go on top of the unwind stack once more, from
+// value i on. An element of an array made for the loan brings the block of the array
+// along, see pass_box_item, so the function owns it and ends it once.
+let hold_words : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g draft i entry at -> match i = load_word g (draft + 16) with
+    | true  -> 0
+    | false -> (
+      let pair   := draft + 24 + i * 8;
+      let count  := words_of (load_word g pair);
+      let action := match count with
+        | 0 -> 0
+        | _ -> unwind_action g entry;
+      let owner := match shows_product action with
+        | true  -> lent_owner action
+        | false -> 0;
+      let words := match true with
+        | _ when keeps_lender g owner -> (
+          let _ := store_word g pair owner;
+          let _ := push_unwind g 0 (unwind_operand g entry - 1) at;
+          words_of owner - 1
+        )
+        | _ when count = 0 -> 0
+        | _ when lends_made g (entry - 1) entry -> lacking g lacking_input at
+        | _                                     -> count;
+      let _ := repeat_entries g entry words at;
+      hold_words g draft (i + 1) (entry + words) at
+    )
+
+let repeat_entries : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g entry count at -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := push_unwind g 0 (unwind_operand g entry) at;
+      repeat_entries g (entry + 1) (count - 1) at
+    )
+
+let keeps_lender : bytes -> u32 -> bool :=
+  | g ty -> match is_product ty with
+    | true  -> record_owner g ty = lender_owner
+    | false -> false
+
+// The words of a function value go to its call. The callee gets no block that the value
+// owns for a loan, which the caller ends after the call.
+let push_function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g ty operand i count at -> match i = part_count g ty with
+    | true  -> count
+    | false -> (
+      let part  := part_type g ty i;
+      let words := match keeps_lender g part with
+        | true  -> (
+          let lent := part_type g part 1;
+          push_call_field g part operand 1 lent lent count at at
+        )
+        | false -> push_words g part operand (held_action g part) 0 at;
+      push_function g ty (operand + words_of part) (i + 1) (count + words) at
+    )
 
 // The name of a mutable array always denotes the same block. Transferring
 // its elements leaves the name empty until the next whole assignment. The slots of a

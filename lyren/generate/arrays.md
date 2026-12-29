@@ -65,9 +65,9 @@ the unwind stack until the entire literal succeeds. Failure or cancellation drop
 those elements, last first. The evaluator restores the same prefix when a
 [task resumes](../interpret/ownership.md#turns-of-tasks).
 The block header records the drop kind: stride one for a box, stride two with an option
-tag or the word in front of the box, or kind 3 for a cell. `block_drop` walks back
-through the block, skipping empty entries, and drops boxes with `slot_drop` or cells
-through the per-unit `drop_cell_word` hook. See [runtime_elements.lyr](runtime_elements.lyr)
+tag or the word in front of the box, kind 3 for a cell or kind 4 for a vec. `block_drop`
+walks back through the block, skipping empty entries, and drops boxes with `slot_drop`,
+vecs with `vec_drop` or cells through the per-unit `drop_cell_word` hook. See [runtime_elements.lyr](runtime_elements.lyr)
 and the [event order tests](../../tests/compiler/placement/lists/array.txt).
 
 - **Literals.** `[x, y, z]` runs its elements from left to right. They wait
@@ -135,14 +135,20 @@ and the [event order tests](../../tests/compiler/placement/lists/array.txt).
   the local stays where it is and may not move while the later arguments run, and an
   array made for the call is dropped after it.
 - **Elements.** `xs[i]` lends `xs`, runs `i` and reads the element. Boxes and optional
-  boxes stay on loan, including through `slice.get` and `slice.at`. A call borrowing
-  a box from a temporary array keeps the block until the call ends, even on failure.
-  For an element that copies, the array that a call gives, as in `(make ())[0]`,
-  drops just after the read. A local array of records with boxes keeps each box while
-  `xs[i].n` copies the word beside it, see
-  [owners.lyr](../.x/tests/types/arrays/owners.lyr). An array in a record, as in
-  `p.xs[i]`, stays there while its element is read. The array keeps the texts of an
-  element, so `xs[i]` and `xs[i].name` with a `string` are loans, see `lent_texts`.
+  boxes stay on loan, including through `slice.get` and `slice.at`. A call borrowing a
+  box from a temporary array, at any depth as in `peek [[box 1], [box 2]][1][0]` or from
+  an array that a call gives, keeps the block until the call ends, even on failure. If
+  it lacks inputs, its [function value](closures.lyr) owns the block with the loan, and
+  its call or its end drops both, see [`hold_words`](whole_arrays.lyr) and
+  [RUN.UNIT.359, 364, 619 and 620](../.x/tests/evaluation/units/lent_parts.lyr). An
+  index can select at once from a literal of [vecs](vecs.md), as in
+  `[row 1, row 2][1][0]` or `vec.len [row 1, row 2][0]`. The vecs end after the read,
+  see [vec_array_items](../../tests/compiler/placement/values/vec_array_items.lyr). For
+  an element that copies, an array from a call, as in `(make ())[0]`, drops just after
+  the read. A local array of records with boxes keeps each box while `xs[i].n` copies
+  the word beside it, see [owners.lyr](../.x/tests/types/arrays/owners.lyr). An array in
+  a record, as in `p.xs[i]`, stays there during the read. The array keeps the texts of
+  an element, so `xs[i]` and `xs[i].name` with a `string` are loans, see `lent_texts`.
 
 ## Slices
 
@@ -640,9 +646,11 @@ limit 14.
   array is as deep as it has turns.
 - An index in hex.
 - An array in an option, a result or a sum that `main` gives.
-- An array of boxes in a record that is an element, returning one from `main`, an index
-  into a row of a temporary array of owners, as `(make ())[0][1]`, a field of an
-  element of a temporary array of owners, as `[mk 1, mk 2][0].n`, and other owning
+- A literal of vecs that no index selects from at once, as `let xs := [row 1, row 2];`.
+- A loan of an element of a temporary array behind an owned argument of the same call, or
+  one that a waiting function in a tuple holds.
+- An array of boxes in a record that is an element, returning one from `main`, a field of
+  an element of a temporary array of owners, as `[mk 1, mk 2][0].n`, and other owning
   element layouts beyond the generated scalar cleanup above, as `(box u32, u32)`,
   `(box u32, box u32)` or a word of 64 bits in front of the box.
 - `mem.swap` and `mem.replace` of an array in an element, as `cs[i].xs`, and an array of

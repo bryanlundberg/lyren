@@ -25,7 +25,8 @@ let lower_array : bytes -> bytes -> u32 -> (u32, u32) :=
       | _ when written = 0 -> infer_elements g b node first count at
       | _ when opposite (array_length g written = count) ->
         failed_pair (refuse g violated_type at)
-      | _ when opposite (array_accepts g (array_element g written)) -> not_lowered g at
+      | _ when opposite (fills_literal g b node (array_element g written)) ->
+        not_lowered g at
       | _ -> fill_array g b first (array_element g written) count at
   )
 
@@ -38,14 +39,14 @@ let infer_elements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node first count at -> (
     let told := listed_type g b node 0 at;
     match true with
-      | _ when generation_failed g  -> (0, 0)
-      | _ when told = 0             -> guess_elements g b first count at
-      | _ when array_accepts g told -> fill_array g b first told count at
-      | _                           -> guess_elements g b first count at
+      | _ when generation_failed g -> (0, 0)
+      | _ when told = 0            -> guess_elements g b node first count at
+      | _ when fills_literal g b node told -> fill_array g b first told count at
+      | _                                  -> guess_elements g b node first count at
   )
 
-let guess_elements : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b first count at -> (
+let guess_elements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node first count at -> (
     let typed := typed_element g b first 0;
     match typed with
       | _ when first = 0 -> not_lowered g at
@@ -58,8 +59,9 @@ let guess_elements : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let (found, value) := lower g b typed;
         let (ty, operand)  := kept_value g b typed found value;
         match true with
-          | _ when generation_failed g           -> (0, 0)
-          | _ when opposite (array_accepts g ty) -> not_lowered g (node_start b typed)
+          | _ when generation_failed g -> (0, 0)
+          | _ when opposite (fills_literal g b node ty) ->
+            not_lowered g (node_start b typed)
           | _ -> (
             let _ := match ty = type_string with
               | true  -> guess_type g ty
@@ -295,16 +297,11 @@ let lower_array_slot : bytes -> bytes -> u32 -> (u32, u32) :=
       | _ -> (element, read_element g b place first (constant_operand index) element at)
   )
 
-// Whether a node is xs[i][j] or xs[i].y[j], where the place of the inner array needs one
-// name instead of the three of a slice.
-let reads_item : bytes -> bytes -> u32 -> bool :=
-  | g b node -> match selects_element b node with
-    | false -> false
-    | true  -> 0 < inner_type g b (first_child b (unwrapped b node))
-
 // A clause that reads a row by value may outlive the array. One that writes
 // the array borrows it instead.
-let read_index : bytes -> bytes -> u32 -> (u32, u32) :=
+// An array of owners that no place holds stays on the unwind stack above what was there,
+// and the caller ends it once it has used the element, as read_index does.
+let read_made : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
     let operand := first_child b node;
     let index   := child_of b (next_sibling b operand);
@@ -312,10 +309,15 @@ let read_index : bytes -> bytes -> u32 -> (u32, u32) :=
     let copied  := match index with
       | 0 -> false
       | _ -> outlives_path g b node;
-    let (found, place) := match copied with
-      | true  -> capture_element g b node
-      | false -> lend_holder g b operand;
+    let made := selects_made b operand;
+    let (found, place) := match true with
+      | _ when copied -> capture_element g b node
+      | _ when made   -> read_made g b (unwrapped b operand)
+      | _             -> lend_holder g b operand;
     let (ty, _, _, _) := viewed g found place;
+    let owners := match made with
+      | true  -> boxed_array g ty
+      | false -> boxed_array g found;
     match true with
       | _ when generation_failed g      -> (0, 0)
       | _ when index = 0                -> not_lowered g at
@@ -323,6 +325,7 @@ let read_index : bytes -> bytes -> u32 -> (u32, u32) :=
       | _ when found = type_bytes       -> lower_octets g b node index place at
       | _ when is_vec (unlent found)    -> select_vec g b node index found place at
       | _ when ty = 0 -> unindexed g found (node_start b index)
+      | _ when owners -> select_made g b node index found place at
       | _ when owned_element_array g found -> not_lowered g at
       | _ when node_with b index tree_infix operator_range ->
         lower_range g b node index found place at
