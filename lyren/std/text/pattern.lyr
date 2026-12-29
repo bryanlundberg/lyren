@@ -12,13 +12,12 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, size)
 let env.package.text.characters
 
-let env.package.text.find
-
 let env.package.text.list.(reversed)
 
 let env.package.text.rules.glob_signs.(
-  character_next, class_start, ending, escaped_size, has_end, literal_at,
-  name_next, nothing, sign_at, write_literal,
+  character_next, class_open, class_start, ending, escaped_size, has_end,
+  item_at, items_end, literal, literal_at, name_next, nothing, question,
+  recursive_name, sign_at, star, write_literal,
 )
 let env.package.text.scan
 
@@ -79,24 +78,16 @@ let {pub} for_path : bytes -> reading :=
 let read_names : bytes -> u32 -> [name] -> reading :=
   | text at done ->
     let stop := scan.until 47 text at
-    let next := match find.is_slice "**" text at stop with
-      | true  -> listed []
-      | false -> read_items text stop at []
-    match next with
-      | stops problem -> wrong problem
-      | listed items  ->
-        let names := [name_of items (stop - at), ..done]
-        match stop with
-          | _ when stop = size text -> parsed (path (names_ahead names []))
-          | _                       -> read_names text (stop + 1) names
+    match recursive_name text at stop with
+      | true  -> next_name text stop [several, ..done]
+      | false -> match read_items text stop at [] with
+        | stops problem -> wrong problem
+        | listed items  -> next_name text stop [single items, ..done]
 
-// Only ** gives no items for a name with characters.
-let name_of : [item] -> u32 -> name :=
-  | items length -> match items with
-    | [] -> match length with
-      | 0 -> single []
-      | _ -> several
-    | [_, .._] -> single items
+let next_name : bytes -> u32 -> [name] -> reading :=
+  | text stop names -> match stop with
+    | _ when stop = size text -> parsed (path (names_ahead names []))
+    | _                       -> read_names text (stop + 1) names
 
 // The items were read from left to right, so the last one came first.
 let names_ahead : [name] -> [name] -> [name] :=
@@ -110,21 +101,20 @@ let list := (
 )
 
 let read_items : bytes -> u32 -> u32 -> [item] -> list :=
-  | text stop at done -> match at with
-    | _ when at = stop -> listed (items_ahead done [])
-    | _ -> match get (text, at) with
-      | 42 -> read_items text stop (at + 1) [run, ..done]
-      | 63 -> read_items text stop (at + 1) [one characters.any, ..done]
-      | 91 ->
-        let start := class_start text stop at
-        match read_class text stop at start [] with
-          | flawed problem -> stops problem
-          | closed (ranges := ranges, after := after) ->
-            read_items text stop after [one (set_of ranges at start), ..done]
-      | _  -> match character text stop at with
-        | missing -> stops (at := at, flaw := lone_escape)
-        | stands (code, after) ->
-          read_items text stop after [one (characters.only code), ..done]
+  | text stop at done -> match item_at text stop at with
+    | items_end -> listed (items_ahead done [])
+    | star      -> read_items text stop (at + 1) [run, ..done]
+    | question  -> read_items text stop (at + 1) [one characters.any, ..done]
+    | class_open ->
+      let start := class_start text stop at
+      match read_class text stop at start [] with
+        | flawed problem -> stops problem
+        | closed (ranges := ranges, after := after) ->
+          read_items text stop after [one (set_of ranges at start), ..done]
+    | literal    -> match character text stop at with
+      | missing -> stops (at := at, flaw := lone_escape)
+      | stands (code, after) ->
+        read_items text stop after [one (characters.only code), ..done]
 
 let items_ahead : [item] -> [item] -> [item] :=
   | items later -> match items with
