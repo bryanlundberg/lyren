@@ -1,19 +1,104 @@
 // Suite 39. Read the construction rows and select the part of each verdict
 // to print. Span ends are exclusive.
 let env.core.(
-  array.(slice),
+  array.(slice, vec),
   bool.(bool, decide_bool, false, true),
-  effect.(diverge),
-  num.(u32),
-  text.(bytes),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str),
 )
 
-let {pub} verdict_result := (
-  | wrong_status
-  | wrong_rule
-  | incomplete_run
-  | show_until u32
-)
+let env.std.host.(exit, failure, print, read_input_into, success, write_output)
+
+let room := arena 1048576
+
+let limit : u32 := 196608
+
+let main : () -> exit / alloc, fail oom, io, state, diverge :=
+  | () -> (
+    let data := mut (vec.empty_in room ());
+    read_rows data
+  )
+
+// At the limit, ask for one more byte to distinguish EOF from overflow.
+let read_rows : mut (vec u8) -> exit / alloc, fail oom, io, state, diverge :=
+  | data when limit < vec.len data -> refused "input: longer than 196608 bytes"
+  | data -> match read_input_into ((limit + 1) - vec.len data) data with
+    | err _ -> refused "input: read failed"
+    | ok 0  -> (
+      match with attempt (replay (vec.view data)) with
+        | ok ()   -> success
+        | err why -> refused why
+    )
+    | ok _  -> read_rows data
+
+let refused : str -> exit / io :=
+  | why -> (
+    let _ := print "replay FAIL ";
+    let _ := write_output (str.bytes why);
+    let _ := print "\n";
+    failure 1
+  )
+
+let replay : bytes -> () / io, fail str, diverge :=
+  | input -> (
+    let (rows, fixtures, count) := sections input (slice.len input);
+    let matched := check_rows input rows rows fixtures 0;
+    match count - matched with
+      | 0 -> emit (bytes "defaults: every fixture checked against its row\n")
+      | _ -> fail "fixtures: a fixture has no row or two rows"
+  )
+
+let check_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 / io, fail str, diverge :=
+  | input i rows fixtures matched when i < fixtures -> (
+    let stop := row_end input i fixtures;
+    let used := match stop - i with
+      | 0 -> 0
+      | _ -> check_row input i stop rows fixtures;
+    check_rows input (stop + 1) rows fixtures (matched + used)
+  )
+  | _ _ _ _ matched -> matched
+
+let check_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 / io, fail str, diverge :=
+  | input start stop rows fixtures -> (
+    let id := row_field input (bytes "\"id\"") start stop;
+    span input id;
+    emit (bytes " ");
+    let n := slice.len input;
+    match source_of input fixtures n id with
+      | found when found = n -> (
+        emit (bytes "pending\n");
+        0
+      )
+      | _ -> check_fixture input start stop (verdict_of input 0 rows id)
+  )
+
+let check_fixture : bytes -> u32 -> u32 -> (u32, u32) -> u32 / io, fail str, diverge :=
+  | _ _ _ (said, end) when said = end -> fail "verdict: missing for a fixture"
+  | input start stop (said, end) -> (
+    let status := row_field input (bytes "\"status\"") start stop;
+    let (named, last) := row_field input (bytes "\"rule\"") start stop;
+    let rule := match last - named with
+      | 0 -> row_field input (bytes "\"feature\"") start stop
+      | _ -> (named, last);
+    let (other, finish) := row_field input (bytes "\"neighbor\"") start stop;
+    let shown := compare_verdict input (said, end) status rule (other < finish);
+    span input (said, shown);
+    emit (bytes "\n");
+    1
+  )
+
+let span : bytes -> (u32, u32) -> () / io, fail str :=
+  | input (i, end) when i ≤ end ∧ end ≤ slice.len input -> emit input[i..end]
+  | _ _ -> fail "output: invalid span"
+
+let emit : bytes -> () / io, fail str :=
+  | data -> match write_output data with
+    | ok () -> ()
+    | err _ -> fail "output: write failed"
 
 // The line, the fixture id and the verdict word have different delimiters.
 let part := (
@@ -58,13 +143,6 @@ let bytes_match : bytes -> u32 -> bytes -> u32 -> u32 -> bool / diverge :=
 
 // The suite reads quoted fields, not arbitrary JSON. A missing key has an
 // empty span at stop. Keep malformed values separate from missing fields.
-let {pub} field_result := (
-  | field_span (u32, u32)
-  | expected_string
-  | escaped_string
-  | open_string
-)
-
 let spaces_end : bytes -> u32 -> u32 -> u32 / diverge :=
   | input i stop when i < stop ∧ i < slice.len input -> (
     match input[i] with
@@ -73,26 +151,26 @@ let spaces_end : bytes -> u32 -> u32 -> u32 / diverge :=
   )
   | _ _ stop -> stop
 
-let string_end : bytes -> u32 -> u32 -> u32 -> field_result / diverge :=
+let string_end : bytes -> u32 -> u32 -> u32 -> (u32, u32) / fail str, diverge :=
   | input start i stop when i < stop ∧ i < slice.len input -> (
     match input[i] with
-      | 34 -> field_span (start, i)
-      | 92 -> escaped_string
+      | 34 -> (start, i)
+      | 92 -> fail "rows: escapes are not used in guard rows"
       | _  -> string_end input start (i + 1) stop
   )
-  | _ _ _ _ -> open_string
+  | _ _ _ _ -> fail "rows: unterminated string"
 
-let string_at : bytes -> u32 -> u32 -> field_result / diverge :=
+let string_at : bytes -> u32 -> u32 -> (u32, u32) / fail str, diverge :=
   | input i stop when i < stop ∧ i < slice.len input -> (
     match input[i] with
       | 34 -> string_end input (i + 1) (i + 1) stop
-      | _  -> expected_string
+      | _  -> fail "rows: expected a string"
   )
-  | _ _ _ -> expected_string
+  | _ _ _ -> fail "rows: expected a string"
 
 // A quoted word used as a value is not a key. Look for the colon before
 // committing to a match, even if the same word appears twice on the line.
-let {pub} row_field : bytes -> bytes -> u32 -> u32 -> field_result / diverge :=
+let row_field : bytes -> bytes -> u32 -> u32 -> (u32, u32) / fail str, diverge :=
   | input key i stop when i < stop ∧ slice.len key ≤ stop - i -> (
     match bytes_match input i key 0 (slice.len key) with
       | false -> row_field input key (i + 1) stop
@@ -104,7 +182,7 @@ let {pub} row_field : bytes -> bytes -> u32 -> u32 -> field_result / diverge :=
           | _                           -> row_field input key (i + 1) stop
       )
   )
-  | _ _ _ stop -> field_span (stop, stop)
+  | _ _ _ stop -> (stop, stop)
 
 let same_part : bytes -> u32 -> u32 -> (u32, u32) -> bool / diverge :=
   | input i stop (start, end) when stop - i = end - start ->
@@ -113,48 +191,49 @@ let same_part : bytes -> u32 -> u32 -> (u32, u32) -> bool / diverge :=
 
 // The two cut points delimit verdicts, rows and fixtures. Count the
 // headers independently of the rows so an extra fixture fails the replay.
-let {pub} sections : bytes -> bytes -> u32 -> (u32, u32, u32) / diverge :=
-  | input marker n -> (
-    let rows     := first_row input 0 n;
-    let fixtures := first_source input marker rows n;
-    (rows, fixtures, source_count input marker fixtures n 0)
+let sections : bytes -> u32 -> (u32, u32, u32) / diverge :=
+  | input n -> (
+    let rows     := first_row    input 0    n;
+    let fixtures := first_source input rows n;
+    (rows, fixtures, source_count input fixtures n 0)
   )
 
-// The fixture section begins at a line headed by "// row " and at least
-// one more byte. A prefix in the middle of a source line is ordinary text.
-let first_source : bytes -> bytes -> u32 -> u32 -> u32 / diverge :=
-  | input marker i n when i < n ∧ slice.len marker < n - i -> (
+let marker : bytes := bytes "// row "
+
+// A header starts a line and has at least one byte after the marker.
+let first_source : bytes -> u32 -> u32 -> u32 / diverge :=
+  | input i n when i < n ∧ slice.len marker < n - i -> (
     match bytes_match input i marker 0 (slice.len marker) with
       | true  -> i
-      | false -> first_source input marker (row_end input i n + 1) n
+      | false -> first_source input (row_end input i n + 1) n
   )
-  | _ _ _ n -> n
+  | _ _ n -> n
 
-let {pub} row_end : bytes -> u32 -> u32 -> u32 / diverge :=
+let row_end : bytes -> u32 -> u32 -> u32 / diverge :=
   | input start stop -> part_end input whole_line start stop
 
-let next_source : bytes -> bytes -> u32 -> u32 -> u32 / diverge :=
-  | input marker i n -> first_source input marker (row_end input i n + 1) n
+let next_source : bytes -> u32 -> u32 -> u32 / diverge :=
+  | input i n -> first_source input (row_end input i n + 1) n
 
-let source_count : bytes -> bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
-  | input marker i n count when i < n ->
-    source_count input marker (next_source input marker i n) n (count + 1)
-  | _ _ _ _ count -> count
+let source_count : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | input i n count when i < n ->
+    source_count input (next_source input i n) n (count + 1)
+  | _ _ _ count -> count
 
 // Fixture order need not match row order. Compare the complete id, as on
 // verdict lines, so that a longer id with the same prefix cannot stand in.
-let {pub} source_of : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 / diverge :=
-  | input marker i n id when i < n -> (
+let source_of : bytes -> u32 -> u32 -> (u32, u32) -> u32 / diverge :=
+  | input i n id when i < n -> (
     let start := i + slice.len marker;
     let stop  := part_end input row_id start n;
     match same_part input start stop id with
       | true  -> i
-      | false -> source_of input marker (next_source input marker i n) n id
+      | false -> source_of input (next_source input i n) n id
   )
-  | _ _ _ n _ -> n
+  | _ _ n _ -> n
 
 // Stop at the end of the id's own line even if the verdict is missing.
-let {pub} verdict_of : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) / diverge :=
+let verdict_of : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) / diverge :=
   | input i stop id when i < stop -> (
     let finish  := part_end input whole_line i stop;
     let spelled := part_end input row_id     i finish;
@@ -166,14 +245,15 @@ let {pub} verdict_of : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) / diverge
 
 // Keep the rule or feature but drop the offset. An accepted scenario must
 // have a completed run, and the listing keeps that entire observation.
-let {pub} compare_verdict :
-  bytes -> (u32, u32) -> (u32, u32) -> (u32, u32) -> bool -> bytes -> bytes ->
-    verdict_result / diverge :=
+let compare_verdict :
+  bytes -> (u32, u32) -> (u32, u32) -> (u32, u32) -> bool -> u32 / fail str, diverge :=
   // A bare id has no separator. Reject it before subtracting span ends.
-  | _ (said, stop) _ _ _ _ _ when stop < said -> wrong_status
-  | input (said, stop) status rule adjacent accepted entries -> (
-    let verb := part_end input verdict_word said stop;
-    let noun := match stop - verb with
+  | _ (said, stop) _ _ _ when stop < said   -> fail "verdict: differs from the status"
+  | input (said, stop) status rule adjacent -> (
+    let accepted := bytes "accepted";
+    let entries  := bytes " entries ";
+    let verb     := part_end input verdict_word said stop;
+    let noun     := match stop - verb with
       | 0 -> verb
       | _ -> part_end input verdict_word (verb + 1) stop;
     let (start, end) := rule;
@@ -185,13 +265,13 @@ let {pub} compare_verdict :
       | true  -> bytes_match input said accepted 0 (slice.len accepted)
       | false -> false;
     match status_ok with
-      | false           -> wrong_status
-      | _ when ¬rule_ok -> wrong_rule
-      | _ when adjacent -> show_until noun
+      | false           -> fail "verdict: differs from the status"
+      | _ when ¬rule_ok -> fail "verdict: names another rule"
+      | _ when adjacent -> noun
       | _ when runs -> (
         match bytes_match input verb entries 0 (slice.len entries) with
-          | true  -> show_until stop
-          | false -> incomplete_run
+          | true  -> stop
+          | false -> fail "run: did not complete"
       )
-      | _           -> show_until noun
+      | _           -> noun
   )

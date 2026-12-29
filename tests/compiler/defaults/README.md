@@ -16,13 +16,15 @@ separate comparator reads those verdicts and runs, the rows, the adjacent
 match [rows.txt](rows.txt). The [pinned programs](#pinned-cases) are
 listed the same way and must match [pins.txt](pins.txt).
 
-For [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409), the suite
-lowers [check.lyr](check.lyr) from full Lyren with
-[`next_module`](../../../lyren/modules/README.md). It reads quoted fields
-as spans within a single row and finds verdicts by id. It checks the status,
-rule and run and selects the span to print. The S0 [entry](entry.lyr)
-supplies the quoted keys and the fixture marker. Only stream I/O and error
-reporting still use the shared [rows.lyr](../guards/rows.lyr).
+For [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409), the entire
+[comparator](check.lyr) runs as a full Lyren program. It reads from
+[standard input](../../../lyren/std/next/host.md) up to 196608 bytes,
+probing for one more byte at the limit. It prints the listing as it goes,
+including the id before a failing verdict, and exits with status 1 on a
+comparison failure. The S0 suite driver builds it from the same parser and
+checker as the fixtures, [generator request P](../../../lyren/generate/program.md),
+the host runtime, a wide binder and the process linker. The comparator no
+longer links the parser or the shared guard reader.
 
 The replay never chooses a program or an answer by id. For each row it
 reads `expect`, finds the program whose first line names that id and
@@ -206,17 +208,9 @@ root using the packed driver and its adjacent tools.
 ```bash
 set -eo pipefail
 lyr=${LYREN:-$(cat .work/boot-path)}
-t=$(dirname "$lyr")/workspace-tools
 d=tests/compiler/defaults
 "$lyr" check --dialect full "$d/check.lyr"
-bash .x/join.sh --lower-full "$t" "$d/check.lyr" > "$w/verdicts.lyr"
-bash .x/join.sh --tools "$t" lyren/syntax/parser.files \
-  lyren/elaborate/{words,print}.lyr tests/compiler/guards/rows.lyr \
-  "$w/verdicts.lyr" "$d/entry.lyr" > "$w/compare.lyr"
-"$t/c0_wide" < "$w/compare.lyr" > "$w/compare.b0"
-"$t/darwin_arm64" < "$w/compare.b0" > "$w/compare.o"
-/usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
-  -syslibroot "$(xcrun --show-sdk-path)" -lSystem -o "$w/compare" "$w/compare.o"
+"$lyr" build --dialect full "$d/check.lyr" --out "$w/compare"
 "$w/compare" < "$w/input" > "$w/rows"
 cmp "$d/rows.txt" "$w/rows"
 cmp "$d/pins.txt" "$w/pins"

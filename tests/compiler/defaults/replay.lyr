@@ -48,34 +48,71 @@ let default_pins : u32 -> bytes :=
     append_bytes effects (append_bytes derived open)
   )
 
-// Lower just the comparator. The row reader and its entry still use S0 I/O.
-let lower_comparator : bytes -> bytes :=
-  | dir -> (
-    let out   := append_bytes dir "defaults-verdicts.lyr";
-    let error := append_bytes dir "defaults-verdicts.err";
-    let file  := arg ("tests/compiler/defaults/check.lyr", no_args);
-    let args  := arg (".x/join.sh", arg ("--lower-full", arg (dir, file)));
-    let shell := arg ("/bin/bash", args);
-    let _     := expect_exit (spawn shell "/dev/null" out error false) 0 out;
-    let _     := expect ".x/join.sh" error (alloc 0);
-    out
+// A full program can read stdin and return an exit status. Use the same
+// parser and checker as the fixtures. The three modules that the host
+// needs already carry their closing headers.
+let build_comparator : bytes -> bytes -> u32 :=
+  | dir buffer -> (
+    let input   := append_bytes dir "defaults-source";
+    let fd      := checked (open_file input 577 384) input;
+    let _       := write_part fd "I" 0 1;
+    let _       := source_parts fd buffer "lyren/std/next/" "cmp list host" 0;
+    let _       := source_part fd buffer "tests/compiler/defaults/check.lyr";
+    let _       := checked (host_close fd) input;
+    let image   := append_bytes dir "defaults-tree";
+    let _       := run dir (append_bytes dir "defaults-parse") input image 0;
+    let reply   := append_bytes dir "defaults-checked";
+    let _       := check_image dir buffer "defaults" image reply;
+    let _       := expect "defaults comparator" reply "accepted\n";
+    let solved  := append_bytes dir "defaults-solved";
+    let _       := settle_image dir buffer "defaults" "E" image solved;
+    let program := generate_comparator dir buffer image solved;
+    link_comparator dir buffer program
   )
 
-// The parser, the shared part, the row reading and the comparison.
-let comparator_sources : bytes -> bytes -> bytes -> bytes -> bytes :=
-  | dir buffer parser shared -> (
-    let tests := append_bytes dir "defaults-compare-tests.lyr";
-    let rows  := "tests/compiler/guards/rows.lyr";
-    let check := lower_comparator dir;
-    let _     := join buffer tests shared rows check;
-    let full  := append_bytes dir "defaults-compare-full.lyr";
-    let _     := join buffer full parser tests "tests/compiler/defaults/entry.lyr";
-    full
+// Request P takes a memory exponent, the tree, its declarations and
+// the checker's solutions. 24 gives the program 16 MiB.
+let generate_comparator : bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir buffer image solved -> (
+    let source   := next_filter dir "defaults-collect.lyr" "generate/collect";
+    let collect  := compile_wide dir source "defaults-collect";
+    let table    := append_bytes dir "defaults-table";
+    let _        := run dir collect image table 0;
+    let request  := append_bytes dir "defaults-generate.in";
+    let fd       := checked (open_file request 577 384) request;
+    let _        := write_part fd "P\x18" 0 2;
+    let _        := source_part fd buffer image;
+    let _        := source_part fd buffer table;
+    let _        := source_part fd buffer solved;
+    let _        := checked (host_close fd) request;
+    let unit     := next_filter dir "defaults-generate.lyr" "generate/generate";
+    let generate := compile_wide dir unit "defaults-generate";
+    let program  := append_bytes dir "defaults-program.lyr";
+    let _        := run dir generate request program 0;
+    program
+  )
+
+// The program with the host runtime exceeds the first binder's source limit.
+let link_comparator : bytes -> bytes -> bytes -> u32 :=
+  | dir buffer program -> (
+    let parts   := "layout_wide lexer modules image signatures expressions variants ";
+    let names   := append_bytes parts "emit clauses";
+    let core    := source_paths "lyren/bootstrap/c0/core/" names;
+    let entry   := "lyren/compiler/backends/native/process_entry.lyr";
+    let source  := append_bytes dir "defaults-bind.lyr";
+    let _       := join_unit (append_bytes core entry) source;
+    let binder  := compile_wide dir source "defaults-bind";
+    let runtime := next_filter dir "defaults-runtime.lyr" "generate/program";
+    let full    := append_bytes dir "defaults-full.lyr";
+    let _       := append_files buffer full runtime program;
+    let table   := append_bytes dir "defaults.lrp";
+    let _       := run dir binder full table 0;
+    make_program dir "./link" table (append_bytes dir "defaults-compare")
   )
 
 // Build every tool in a child so its buffers stay out of this arena.
 let build_tools : bytes -> bytes -> (bytes, bytes) -> bytes -> bytes -> bytes -> u32 :=
-  | dir parse checkers evaluator observer comparator -> (
+  | dir parse checkers evaluator observer buffer -> (
     let pid := checked (host_fork 0) "tools fork";
     match pid with
       | 0 -> (
@@ -83,7 +120,7 @@ let build_tools : bytes -> bytes -> (bytes, bytes) -> bytes -> bytes -> bytes ->
         let _ := joined_checkers dir "defaults" checkers;
         let _ := joined_tool     dir evaluator  "defaults-evaluate";
         let _ := joined_tool     dir observer   "defaults-observe";
-        let _ := joined_tool     dir comparator "defaults-compare";
+        let _ := build_comparator dir buffer;
         process_exit 0
       )
       | _ -> expect_exit pid 0 "defaults tools"
@@ -240,16 +277,14 @@ let main : u32 -> u32 :=
     let _      := require (argc 0 = 3) "usage: defaults LOWER0 DIR";
     let dir    := append_bytes (path_arg 2) "/";
     let buffer := alloc 65536;
-    let shared := next_shared dir;
     let (parse, checkers, evaluator, observer) := next_filters dir;
-    let comparator := comparator_sources dir buffer next_parser shared;
-    let _          := build_tools dir parse checkers evaluator observer comparator;
-    let input      := comparator_input dir buffer;
-    let rows       := append_bytes dir "defaults-rows.out";
-    let compare    := append_bytes dir "defaults-compare";
-    let _          := compare_or_report dir compare input rows;
-    let _          := identical "tests/compiler/defaults/rows.txt" rows;
-    let _          := bare_id_refused dir compare;
-    let _          := check_pins dir buffer;
+    let _       := build_tools dir parse checkers evaluator observer buffer;
+    let input   := comparator_input dir buffer;
+    let rows    := append_bytes dir "defaults-rows.out";
+    let compare := append_bytes dir "defaults-compare";
+    let _       := compare_or_report dir compare input rows;
+    let _       := identical "tests/compiler/defaults/rows.txt" rows;
+    let _       := bare_id_refused dir compare;
+    let _       := check_pins dir buffer;
     show "construction rows and pins passed against the checker and the evaluator\n"
   )
