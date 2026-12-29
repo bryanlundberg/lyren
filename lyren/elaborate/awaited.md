@@ -313,6 +313,11 @@ numerals leave the width open. A field or array element can set the width
 too, as in `1 + p.x`. Index checks still run at the argument. See
 [INF.APP.206–210](../.x/tests/inference/application/constraints.lyr) and
 [INF.APP.229–234](../.x/tests/inference/application/boundaries.lyr).
+The same holds through a loan of a record or array and for elements of
+a slice or vec. In `(| n -> n + 1) xs[0]` for `xs : ref (vec u8)`, the input
+is a byte. Reading it can still fail with `bounds`. A range names a view
+and cannot supply the element type this way. See
+[INF.APP.356–372](../.x/tests/inference/application/loans.lyr).
 Bitwise `&`, `|` and `^` take the width in the same way. For `<<` and `>>` only
 the left operand sets it. The shift count must still fit the width, see
 [INF.APP.235–242](../.x/tests/inference/application/boundaries.lyr).
