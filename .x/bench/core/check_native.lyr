@@ -9,6 +9,8 @@ let env.core.(
 let env.samples.(
   keep_native_sample, keep_native_time, keep_peak, keep_scale_sample, keep_scale_time,
   keep_time, native_launch, native_readings, next_native_row, scale_readings,
+  broken_schedule, measure_executable, native_complete, native_input, next_probe,
+  verify_seed, warm_executable,
 )
 let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
 
@@ -23,7 +25,8 @@ let main : () -> exit / alloc, fail problem, state, diverge :=
     slot 0        0     data;
     match vec.len data with
       | 144 -> (
-        let schedule := rotation data[0..144] ∧ report data[0..144] ∧ pairs ();
+        let order    := rotation data[0..144] ∧ steps data[0..144];
+        let schedule := order ∧ report data[0..144] ∧ pairs ();
         let rows     := data[0..108];
         let skip     := native_readings rows 0;
         let na       := native_readings rows 36;
@@ -58,6 +61,32 @@ let rotation : ref (slice u8) -> bool / diverge :=
       | (some (2, 1, 2, 72, 23), some (2, 4, 1, 36, 16909060), none, none) -> warm
       | _                                                                  -> false
   )
+
+// The first timed input is zero. A missing last tool must move to the
+// next seed before returning any more executables.
+let steps : ref (slice u8) -> bool / diverge :=
+  | rows when 144 ≤ slice.len rows -> (
+    let begin := native_input 0;
+    let first := next_probe rows 0 0;
+    let next  := next_probe rows 0 3;
+    let timed := next_probe rows 1 0;
+    let order := match (begin, first, next, timed) with
+      | (
+        verify_seed (0, 42),
+        warm_executable (2, 16909060),
+        verify_seed (1, 0),
+        measure_executable (1, 1, 36, 16909060)
+      ) -> true
+      | _ -> false;
+    let last  := next_probe rows 7 4;
+    let short := next_probe rows[0..143] 0 0;
+    let past  := next_probe rows 2 5;
+    let extra := native_input 9;
+    match (last, short, past, extra) with
+      | (native_complete, broken_schedule, broken_schedule, broken_schedule) -> order
+      | _                                                                    -> false
+  )
+  | _                              -> false
 
 // The first two words are a spare word and a peak of 16384 KiB. Starting
 // at byte four makes the peak the untouched header of the timing row.

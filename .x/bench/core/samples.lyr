@@ -136,6 +136,33 @@ let {pub} mix_seed : u32 -> option u8 :=
   | 7 -> some 255
   | _ -> none
 
+// The host verifies the three reference outputs before using each seed.
+// Keep a completed round distinct from the end of the eight inputs.
+let {pub} native_step := (
+  | verify_seed        (u32, u32)
+  | warm_executable    (u32, u32)
+  | measure_executable (u32, u32, u32, u32)
+  | native_complete
+  | broken_schedule
+)
+
+let {pub} native_input : u32 -> native_step :=
+  | round -> (
+    match mix_seed round with
+      | some seed           -> verify_seed (round, u32 seed)
+      | none when round = 8 -> native_complete
+      | none                -> broken_schedule
+  )
+
+let {pub} next_probe : ref (slice u8) -> u32 -> u32 -> native_step / diverge :=
+  | table round cursor when 144 ≤ slice.len table ∧ round < 8 ∧ cursor ≤ 4 -> (
+    match native_launch table round cursor with
+      | some (0, next, _, _,    exe) -> warm_executable (next, exe)
+      | some (i, next, _, slot, exe) -> measure_executable (i, next, slot, exe)
+      | none -> native_input (round + 1)
+  )
+  | _ _ _ -> broken_schedule
+
 // Every row needs one word for the executable plus one per measured
 // round. A wrapped stride would silently select fewer rounds.
 let {pub} table_size : u32 -> u32 -> option (u32, u32) :=
