@@ -65,9 +65,11 @@ to find prerequisites and reads the history once to fill in their estimates.
 For fewer than four steps it looks up each estimate directly instead.
 For repeated names the first row supplies the initial numbers. Keep names in
 strictly increasing byte order for faster learning. The learner reads those
-rows once, then updates each measured task in place. An out-of-order name or
-a duplicate makes it look up initial numbers from the start for the remaining
-rows.
+rows once and puts them in a balanced tree. Measurements update the numbers
+in place. A new task copies only the search path. An out-of-order name or
+a duplicate makes the learner look up initial numbers from the start for
+the remaining rows. An update still stops at the first equal or greater
+name. Rows hidden behind a greater or equal name keep their positions.
 
 The [filter](ci.lyr) gives each step two numbers, and a lane takes the step with
 the largest one that can start:

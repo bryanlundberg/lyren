@@ -46,7 +46,7 @@ let learn : bytes -> u32 :=
     let rows := rows_from text 0 [] true;
     let _    := print.text heading;
     let _    := print.text advice;
-    show_rows (read_log region rows)
+    show_tree (read_log region (initial_rows rows))
   )
 
 let heading : bytes := (
@@ -125,6 +125,71 @@ let follows : [row] -> bytes -> bool :=
       | less -> true
       | _    -> false
 
+// A lookup stops at the first name at least as large as the one sought.
+// Thus only a new maximum can receive a measurement. Keep later smaller
+// or equal rows behind it, in order, even in a hand-edited history.
+let series := new (first : row, others : [row])
+
+let tree   := (
+  | empty
+  | branch (u32, tree, series, tree)
+)
+
+let initial_rows : [row] -> tree :=
+  | rows -> match rows with
+    | []              -> empty
+    | [first, ..rest] -> group_rows rest first [] [] 1
+
+let group_rows : [row] -> row -> [row] -> [series] -> u32 -> tree :=
+  | rows first others groups n -> match rows with
+    | [] -> (
+      let one := series (first := first, others := in_order others []);
+      let (root, _) := build_rows [one, ..groups] n;
+      root
+    )
+    | [next, ..rest] -> (
+      let row (name := a, ..) := first;
+      let row (name := b, ..) := next;
+      match texts a b with
+        | less -> (
+          let one := series (first := first, others := in_order others []);
+          group_rows rest next [] [one, ..groups] (n + 1)
+        )
+        | _    -> group_rows rest first [next, ..others] groups n
+    )
+
+// The groups arrive largest first. Build a balanced tree in one pass.
+let build_rows : [series] -> u32 -> (tree, [series]) :=
+  | groups n -> match n with
+    | 0 -> (empty, groups)
+    | _ -> (
+      let (right, after) := build_rows groups (n / 2);
+      match after with
+        | [] -> (empty, [])
+        | [one, ..rest] -> (
+          let (left, tail) := build_rows rest (n - 1 - n / 2);
+          (join_rows left one right, tail)
+        )
+    )
+
+let join_rows : tree -> series -> tree -> tree :=
+  | left one right ->
+    branch (1 + larger (height left) (height right), left, one, right)
+
+let height : tree -> u32 :=
+  | rows -> match rows with
+    | empty               -> 0
+    | branch (h, _, _, _) -> h
+
+let show_tree : tree -> u32 :=
+  | rows -> match rows with
+    | empty -> 0
+    | branch (_, left, series (first := first, others := others), right) -> (
+      let _ := show_tree left;
+      let _ := show_rows [first, ..others];
+      show_tree right
+    )
+
 let show_rows : [row] -> u32 :=
   | rows -> match rows with
     | [] -> 0
@@ -139,7 +204,7 @@ let show_rows : [row] -> u32 :=
       show_rows rest
     )
 
-let read_log : bytes -> [row] -> [row] :=
+let read_log : bytes -> tree -> tree :=
   | region rows -> match input.next_line region with
     | input.line n -> read_log region (taught region n rows)
     | input.rest n -> taught region n rows
@@ -157,7 +222,7 @@ let skip_line : u32 -> u32 :=
 // A line says "  Passed  NAME in 812 ms" or "  Failed  NAME in 25 ms". CI may put the
 // time in front of it. What stands in the region behind the line is that of an older
 // one.
-let taught : bytes -> u32 -> [row] -> [row] :=
+let taught : bytes -> u32 -> tree -> tree :=
   | region n rows -> (
     let at := said_at region n;
     match true with
@@ -191,7 +256,7 @@ let after_zone : bytes -> u32 -> u32 -> u32 :=
     | _                           -> after_zone region n (i + 1)
 
 // A log is a text of the branch that CI ran, so a line that does not fit says nothing.
-let moved_by : bool -> bytes -> [row] -> [row] :=
+let moved_by : bool -> bytes -> tree -> tree :=
   | passed said rows -> match find.last " in " said with
     | find.missing  -> rows
     | find.found at -> (
@@ -199,7 +264,7 @@ let moved_by : bool -> bytes -> [row] -> [row] :=
       let time := milliseconds said (at + 4);
       match true with
         | _ when time = history.number_limit -> rows
-        | _ when can_be_name name            -> moved_in rows rows name passed time
+        | _ when can_be_name name            -> moved_in rows name passed time
         | _                                  -> rows
     )
 
@@ -218,32 +283,59 @@ let can_be_name : bytes -> bool :=
     | _ when get (name, 0) = 35 -> false
     | _                         -> scan.until 9 name 0 = size name
 
-// Stop at the first equal or greater name, including for a hand-edited
-// history. Only a new name needs another pass to rebuild the prefix.
-let moved_in : [row] -> [row] -> bytes -> bool -> u32 -> [row] :=
-  | all rows name passed time -> match rows with
-    | [] -> insert all [] (first_row name passed time)
-    | [one, ..rest] -> (
+// An existing name changes only its numbers. Insert a new one by
+// copying the search path, never the entire prefix of the history.
+let moved_in : tree -> bytes -> bool -> u32 -> tree :=
+  | rows name passed time -> match revise rows name passed time with
+    | true  -> rows
+    | false -> add_row rows name (first_row name passed time)
+
+let revise : tree -> bytes -> bool -> u32 -> bool :=
+  | rows name passed time -> match rows with
+    | empty -> false
+    | branch (_, left, series (first := one, ..), right) -> (
       let row (name := other, numbers := values) := one;
       match texts name other with
-        | equal   -> (
-          let _ := move values passed time;
-          all
-        )
-        | less    -> insert all [] (first_row name passed time)
-        | greater -> moved_in all rest name passed time
+        | less    -> revise left  name passed time
+        | greater -> revise right name passed time
+        | equal   -> (let _ := move values passed time; true)
     )
 
-let insert : [row] -> [row] -> row -> [row] :=
-  | rows before one -> match rows with
-    | [] -> in_order before [one]
-    | [head, ..rest] -> (
-      let row (name := name, ..) := one;
-      let row (name := other, ..) := head;
+let add_row : tree -> bytes -> row -> tree :=
+  | rows name added -> match rows with
+    | empty -> join_rows empty (series (first := added, others := [])) empty
+    | branch (_, left, group, right) -> (
+      let series (first := row (name := other, ..), ..) := group;
       match texts name other with
-        | greater -> insert rest [head, ..before] one
-        | _       -> in_order before [one, ..rows]
+        | less -> balanced (add_row left name added) group right
+        | _    -> balanced left group (add_row right name added)
     )
+
+// An insertion grows one side by at most one level. Rotate once for
+// an outside insertion, twice for an inside one.
+let balanced : tree -> series -> tree -> tree :=
+  | left one right -> match true with
+    | _ when height right + 1 < height left -> lean_right left one right
+    | _ when height left + 1 < height right -> lean_left  left one right
+    | _                                     -> join_rows left one right
+
+let lean_right : tree -> series -> tree -> tree :=
+  | left one right -> match left with
+    | empty -> join_rows left one right
+    | branch (_, a, x, middle) -> match middle with
+      | empty -> join_rows a x (join_rows middle one right)
+      | branch (h, b, y, c) -> match height a < h with
+        | true  -> join_rows (join_rows a x b) y (join_rows c one right)
+        | false -> join_rows a x (join_rows middle one right)
+
+let lean_left : tree -> series -> tree -> tree :=
+  | left one right -> match right with
+    | empty -> join_rows left one right
+    | branch (_, middle, z, d) -> match middle with
+      | empty -> join_rows (join_rows left one middle) z d
+      | branch (h, b, y, c) -> match height d < h with
+        | true  -> join_rows (join_rows left one b) y (join_rows c z d)
+        | false -> join_rows (join_rows left one middle) z d
 
 let first_row : bytes -> bool -> u32 -> row :=
   | name passed time -> (
