@@ -11,7 +11,8 @@ the module.
 Both execution modes run the named imports of `fixed`, `try_push`, `pop`,
 `view`, `push`, `reserve`, `spare`, `write`, `put` and `finish`. See the
 [element and ownership rules](../../elaborate/vecs.md#fixed-storage-and-tail-guards),
-[fixed slots](../../../tests/next/vecs/storage/published.lyr) and
+[fixed slots](../../../tests/next/vecs/storage/published.lyr),
+[moving a tail](../../../tests/next/vecs/storage/moved.lyr) and
 [two writes after reservation](../../../tests/next/vecs/storage/reserved.lyr).
 Write the element type when reserving before the first insertion.
 

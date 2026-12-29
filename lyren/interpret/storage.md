@@ -92,6 +92,7 @@ A box is a level of a value, and a value has at most 16, as
 
 - **Fixed storage.** [vec_storage.lyr](vec_storage.lyr) gives `fixed` the
   ordinary slots with their element type and capacity, without a provider.
+  The capacity counts slots even for [unit](../../tests/next/vecs/storage/units.lyr).
   `try_push` and `write` return the element on refusal. Neither grows a buffer.
 - **Private writes.** A tail holds the slots and a private end, initially the
   published length. The row table can grow while that length stays put.

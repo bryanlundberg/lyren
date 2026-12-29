@@ -355,8 +355,9 @@ time. It forgets the rest, whose accesses then need `fail bounds`.
 
 The [storage checker](vec_storage.lyr) reads direct calls of the names imported
 from `env.std.vec` in [chapter 43](../.x/spec/43-operations.md#collection-storage).
-`fixed` takes a named integer type of 8, 16, 32 or 64 bits, a literal extent
-up to 65535 and `()`. The extent is part of the type. A fixed owner supports
+`fixed` takes an element type, a literal extent up to 65535 and `()`. The
+element may be an 8, 16, 32 or 64 bit integer, `bool`, `char`, `f32`, `f64`
+or `unit` (also written `()`). The extent is part of the type. A fixed owner supports
 `try_push`, `pop`, `view` and `spare`. Only a growable vec supports `push` and
 `reserve`. These calls take a named owner whose elements can copy without
 keeping a loan or another owner.
@@ -366,6 +367,13 @@ keeping a loan or another owner.
 [settling filter](vec_room.lyr) to prove there is a free slot. It follows
 bindings back to a fresh fixed owner or to a literal reservation on the
 same owner propagated with `?` immediately before `spare`.
+
+Direct [moves](../.x/tests/operations/storage/moves.lyr) carry the loan and
+the remaining slots. To move a mutable guard, write `let held := tail` and
+then `let rest := mut held`. A direct `mut tail` would reborrow the mutable
+place under [chapter 21](../.x/spec/21-resources.md). The checker counts
+writes back through the earlier names for `put` and follows the moves
+forward to see whether a later `finish` published them.
 
 Each possible insertion or private write spends one slot, even if its result
 is ignored. A completed earlier guard on a fixed owner spends its writes.

@@ -280,7 +280,9 @@ value (2, 2, 7, 11)
 
 [vec_storage.lyr](vec_storage.lyr) lowers the named imports of
 [chapter 43](../.x/spec/43-operations.md#collection-storage).
-`fixed` puts the integer slots behind the header in one block. The checked
+`fixed` puts the [scalar slots](../../tests/next/vecs/storage/scalars.lyr)
+behind the header in one block. A [unit](../../tests/next/vecs/storage/units.lyr)
+occupies no bytes but spends one slot of the declared capacity. The checked
 machine uses a separate buffer handle to check its extent. Neither asks
 a provider for slots. A tail has a header of its own, the same buffer and
 capacity as its owner, and a length that only `finish` publishes.
