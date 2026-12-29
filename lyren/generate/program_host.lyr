@@ -401,10 +401,7 @@ let open_streams : bytes -> u32 -> (u32, u32) -> u32 -> u32 -> (u32, u32, u32) :
     let answer := match true with
       | _ when host_failed input  -> (1, 0 - input,  0)
       | _ when host_failed target -> (1, 0 - target, 0)
-      | _ -> (
-        let rest := copy_behind m words (stop - words) (stop - words);
-        run_words m how rest (input, target)
-      );
+      | _ -> run_words m how (0, words, stop - words) (input, target);
     let _ := match how / 4 % 4 with
       | 0 -> 0
       | _ -> close_file input;
@@ -447,7 +444,9 @@ let input_file : bytes -> u32 -> u32 -> u32 :=
 let open_first : bytes -> u32 -> u32 -> (u32, u32) :=
   | m from flags -> (
     let length := first_zero m from - from;
-    let path   := copy_behind m from (length + 1) (length + 1);
+    let path   := name_room m (length + 1);
+    let _      := copy_out m path from 0 (length + 1);
+    let _      := put (path, size path - 1, 0);
     (host_open (flags, 438, path), from + length + 1)
   )
 
@@ -461,10 +460,13 @@ let close_file : u32 -> u32 :=
     | true  -> 0
     | false -> close_pipe file 0
 
-let run_words : bytes -> u32 -> bytes -> (u32, u32) -> (u32, u32, u32) :=
+let run_words :
+  bytes -> u32 -> (u32, u32, u32) -> (u32, u32) -> (u32, u32, u32) :=
   | m how words streams -> (
     let (input, target) := streams;
+    let (_, _, count)   := words;
     match how / 2 % 2 with
+      | _ when 32768 < count -> (1, 7, 0)
       | _ when how / runs_later = 1 -> run_beside m how words streams
       | 0 -> run_child m how words (input, 0, target)
       | _ -> (
@@ -477,7 +479,8 @@ let run_words : bytes -> u32 -> bytes -> (u32, u32) -> (u32, u32, u32) :=
 
 // The streams are the file of the input, the reading end of a pipe if the output is the
 // answer, and what the output goes to, or zeros for those of this program.
-let run_child : bytes -> u32 -> bytes -> (u32, u32, u32) -> (u32, u32, u32) :=
+let run_child :
+  bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32) :=
   | m how arguments streams -> (
     let (input, source, target) := streams;
     let (tag, child) := begin_child m how arguments (input, target, 0);
@@ -498,7 +501,8 @@ let run_child : bytes -> u32 -> bytes -> (u32, u32, u32) -> (u32, u32, u32) :=
 // program starts, and has the error if it does not, so no status of the program can be
 // taken for an error. The streams are those for its input and its output and one that
 // it holds until it ends, or zeros.
-let begin_child : bytes -> u32 -> bytes -> (u32, u32, u32) -> (u32, u32) :=
+let begin_child :
+  bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32) :=
   | m how arguments streams -> (
     let (reader, writer) := host_pipe 0;
     match host_failed reader with
@@ -506,10 +510,13 @@ let begin_child : bytes -> u32 -> bytes -> (u32, u32, u32) -> (u32, u32) :=
       | false -> (
         let child := host_fork 0;
         match child with
-          | 0 -> (start_child writer how arguments streams, 0)
+          | 0 -> (
+            let words := child_words m arguments;
+            (start_child writer how words streams, 0)
+          )
           | _ -> (
             let _     := host_close writer;
-            let told  := name_bytes m 4;
+            let told  := waiting_records 1;
             let count := host_read (reader, 0, 4, told);
             let _     := host_close reader;
             match true with

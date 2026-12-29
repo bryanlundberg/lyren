@@ -1,0 +1,38 @@
+// The parent has room for 355,000 bytes of persistent names. Both
+// 8,000 missing redirections and 22 launches with 16 KiB each used
+// to exhaust it. Empty words in the middle must survive the copy.
+let run_program : u32 -> ref string -> result u32 u32 / process
+
+let run_command : u32 -> u32 -> string -> result (u32, string) u32 / async, process
+
+let main :=
+  | () -> (
+    let missed := absent 8000 0;
+    let large  := double 14 "a";
+    let check  := "test \"$#\" = 2 && test -z \"$1\" && test -n \"$2\"";
+    let prefix := "/bin/sh\u{0}-c\u{0}${check}\u{0}sh\u{0}\u{0}";
+    let visits := repeat 22 "${prefix}${large}\u{0}" 0;
+    let longer := run_program 2 "/bin/true\u{0}${large}${large}\u{0}";
+    let answer := run_command 2 6 "${prefix}${large}\u{0}";
+    let failed := run_command 2 1 "/bin/absent\u{0}";
+    (missed, visits, longer, answer, failed)
+  )
+
+let absent : u32 -> u32 -> u32 / async, process, diverge :=
+  | 0 count -> count
+  | n count -> (
+    let path := ".work/command-missing-redirection";
+    match run_command 8 1 "${path}\u{0}/bin/true\u{0}" with
+      | err 2 -> absent (n - 1) (count + 1)
+      | _     -> count
+  )
+
+let double : u32 -> string -> string / diverge :=
+  | 0 text -> text
+  | n text -> double (n - 1) "${text}${text}"
+
+let repeat : u32 -> ref string -> u32 -> u32 / process, diverge :=
+  | 0 _     count -> count
+  | n words count -> match run_program 6 words with
+    | ok 0 -> repeat (n - 1) words (count + 1)
+    | _    -> count

@@ -171,16 +171,23 @@ the job keeps those bytes until the system answers.
 [async_paths](../../tests/compiler/program/async_paths.lyr) asks for a missing
 file 8,000 times before reading a shorter path.
 
-The machine leaves 355,000 bytes for names that have to stay, including the words
-of a command and a path too long for a ring job's buffer. Each allocation takes
+The machine leaves 355,000 bytes for names that have to stay, including paths
+too long for a ring job's buffer. Each allocation takes
 16 more bytes than its length. A longer path or a pair that needs more than 8 KiB also uses
 this space. After a wait above 32 KiB, calls that take the whole region as a
 path need a smaller copy. Calls with room for an answer still reuse that region.
 A copy and the removal of a tree go through the free end of the built texts.
 
-A program is started as `host_run` does it: a child process gets the streams and
-calls `host_exec`, or `host_command` to pass the environment on. A pipe between the two
-closes when that succeeds and carries the error if not, so an error is no status. An input for the program lies in a
+The parent opens each redirection with the same path space as above. Only
+after the fork does the child copy the argument vector. The exact size
+matters because each zero ends a word, even an empty one. Above 32 KiB
+the parent returns error 7 before the native call. The child gets the
+streams and calls `host_exec`, or `host_command` to pass the environment
+on. A pipe closes when that succeeds and carries the error if it fails.
+The parent reads it into the room of a wait. See the repeated launches in
+[command_paths.lyr](../../tests/compiler/program/command_paths.lyr).
+
+An input for the program lies in a
 `host_memfd` before the program starts. The labels of these files, of the output
 and of a ring job's copy use the room of a wait only during the call.
 Random bytes come from `/dev/urandom`, see

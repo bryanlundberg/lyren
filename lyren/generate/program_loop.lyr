@@ -115,7 +115,8 @@ let take_output : bytes -> u32 -> u32 :=
 // that it started have ended. Its output goes to a file without a name, which takes
 // any length while nobody reads, or through another pipe to the next command. Return two
 // more than the reading end, the number of the program and where to read its output.
-let run_beside : bytes -> u32 -> bytes -> (u32, u32) -> (u32, u32, u32) :=
+let run_beside :
+  bytes -> u32 -> (u32, u32, u32) -> (u32, u32) -> (u32, u32, u32) :=
   | m how words streams -> (
     let (input, target)  := streams;
     let (reader, writer) := host_pipe 0;
@@ -212,9 +213,7 @@ let driver_cancel : bytes -> u32 -> u32 :=
 // Until the wait the number belongs to this program and to no later one.
 let end_program : bytes -> u32 -> u32 :=
   | m child -> (
-    let words := "/bin/sh\x00-c\x00kill -s KILL           \x00";
-    let _     := put_digits words (size words - 2) child;
-    let (tag, one) := begin_child m 0 words (0, 0, 0);
+    let (tag, one) := begin_child m 0 (2, child, 0) (0, 0, 0);
     match tag with
       | 0 when host_wait one = 0 -> host_wait child
       | _                        -> 0
@@ -509,12 +508,27 @@ let note_ready : bytes -> bytes -> u32 -> u32 -> u32 :=
         )
     )
 
-// Keep the native behavior of env.std.host.variable. The seven words spell
-// /usr/bin/env, --, printenv and --, each followed by a zero octet. The last
-// argument is the name. As for other commands, the arguments stay until exec.
-let read_environment : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m start length -> (
-    let words := name_bytes m (29 + length);
+// Only the child needs an exact-sized argument vector. Until the fork, keep
+// a span of the command or the variable name, or the number to signal.
+let child_words : bytes -> (u32, u32, u32) -> bytes :=
+  | m (kind, start, count) -> match kind with
+    | 0 -> (
+      let words := alloc count;
+      let _     := copy_out m words start 0 count;
+      words
+    )
+    | 1 -> environment_words m start count
+    | _ -> (
+      let words := "/bin/sh\x00-c\x00kill -s KILL           \x00";
+      let _     := put_digits words (size words - 2) start;
+      words
+    )
+
+// The seven words spell /usr/bin/env, --, printenv and -- with a zero
+// after each. The last argument is the name.
+let environment_words : bytes -> u32 -> u32 -> bytes :=
+  | m start count -> (
+    let words := alloc count;
     let _     := set_word words 0  1920169263;
     let _     := set_word words 4  1852400175;
     let _     := set_word words 8  1986946351;
@@ -522,8 +536,13 @@ let read_environment : bytes -> u32 -> u32 -> (u32, u32) :=
     let _     := set_word words 16 1852404336;
     let _     := set_word words 20 1986946420;
     let _     := set_word words 24 2960640;
-    let _     := copy_name m words start 28 length;
-    let (tag, status, output) := run_words m 3 words (0, 0);
+    let _     := copy_name m words start 28 (count - 29);
+    words
+  )
+
+let read_environment : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m start length -> (
+    let (tag, status, output) := run_words m 3 (1, start, length + 29) (0, 0);
     match tag with
       | 1 -> (1, status)
       | _ -> (
