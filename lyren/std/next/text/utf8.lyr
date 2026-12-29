@@ -28,9 +28,20 @@ let {pub} next : str -> option (u32, str) :=
 let {pub} fold : (b -> u32 -> b / e) -> b -> str -> b / e :=
   | step made text -> fold_on (str.len text) 0 step made (str.bytes text)
 
-// How many characters a text has.
+// How many characters a text has. Each has one leading byte, so subtract
+// continuation bytes from the length. A block can end inside a character.
+// Only the start of the whole text is known to need no subtraction.
 let {pub} count : str -> u32 :=
-  | text -> heads 0 0 (str.bytes text)
+  | text when str.len text < 2 -> str.len text
+  | text -> (
+    let n    := str.len   text;
+    let data := str.bytes text;
+    let (at, total) := match n < 4 with
+      | true         -> (1, 0)
+      | _ when n < 8 -> (4, in_four data)
+      | _            -> (n & 0xfffffffc, continuations n 0 data);
+    n - finish_count at total data
+  )
 
 // The first n characters and the rest. A text with fewer goes to the first part whole.
 let {pub} cut : u32 -> str -> (str, str) :=
@@ -55,12 +66,43 @@ let fold_on : u32 -> u32 -> (b -> u32 -> b / e) -> b -> bytes -> b / e :=
   )
   | _ _ _ made _ -> made
 
-// Each character has one byte outside of 128 to 191, its first one.
-let heads : u32 -> u32 -> bytes -> u32 :=
+// Put the top two bits of each byte in a separate nibble. A 10 prefix sets
+// the low bit of that nibble. Multiplying by ones sums these bits in the top
+// nibble without a carry, since at most eight of them are set.
+let continuations : u32 -> u32 -> bytes -> u32 :=
+  | left sum data when 7 < left ∧ 7 < slice.len data -> (
+    let low  := pack data[0] data[1] data[2] data[3];
+    let high := pack data[4] data[5] data[6] data[7];
+    let mask : u32 := 0xc0c0c0c0;
+    let word := (low & mask) | ((high & mask) >> 4);
+    let ones : u32 := 0x11111111;
+    let tails := (word >> 3) & ((word >> 2) ^ ones) & ones;
+    let found := (tails * ones) >> 28;
+    continuations (left - 8) (sum + found) data[8..slice.len data]
+  )
+  | _ sum data -> sum + in_four data
+
+// Four more bytes fit a word without packing the prefixes together.
+// Leave the final one to three bytes for finish_count.
+let in_four : bytes -> u32 :=
+  | data when 3 < slice.len data -> (
+    let low := pack data[0] data[1] data[2] data[3];
+    let ones : u32 := 0x01010101;
+    let tails := (low >> 7) & ((low >> 6) ^ ones) & ones;
+    (tails * ones) >> 24
+  )
+  | _                            -> 0
+
+let pack : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+let finish_count : u32 -> u32 -> bytes -> u32 :=
   | at sum data when at < slice.len data -> (
-    match data[at] & 192 with
-      | 128 -> heads (at + 1) sum data
-      | _   -> heads (at + 1) (sum + 1) data
+    finish_count (at + 1) (
+      match data[at] & 192 with
+        | 128 -> sum + 1
+        | _   -> sum
+    ) data
   )
   | _ sum _ -> sum
 
