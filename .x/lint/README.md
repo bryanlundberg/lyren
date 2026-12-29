@@ -285,16 +285,19 @@ done | "$lyr" exec .x/lint/order.lyr | cmp - <(
 
 Paths of six bytes or fewer only need the short prefixes. A scan of
 all remaining prefixes stopped after 42,244 empty files named `x.lyr`.
-Check the last decision with a source that must report a finding.
+The [full path reader](core/paths.lyr) now returns a policy group only
+for a source path. Compare its selection with L8 and the generic suffix
+reader in [check_paths](core/check_paths.lyr). Check the last decision
+with a source that must report a finding after 100,000 empty files.
 
 ```bash
 set -eo pipefail
 lyr=$(cat .work/boot-path)
 {
-  printf 'x.lyr\0\0aa.lyr\0\0%.0s' {1..40000}
+  printf 'x.lyr\0\0aa.lyr\0\0%.0s' {1..50000}
   printf 'x.lyr\0let f := | x -> x\nlet m := | x -> f x\n\0'
 } | "$lyr" exec .x/lint/order.lyr | cmp - <(
-  printf '\0%.0s' {1..80000}
+  printf '\0%.0s' {1..100000}
   printf 'L9@1:1 Function above its first caller\t'
   printf 'Move it below m, which calls it first.\n\0'
 )
