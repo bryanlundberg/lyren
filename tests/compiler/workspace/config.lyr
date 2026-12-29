@@ -33,10 +33,53 @@ let task_order : bytes -> u32 :=
     let names   := append_bytes (check_steps "") "check\n";
     let _       := observe dir tasks (append_bytes "\n" rows) 0 names;
     let _       := task_errors dir tasks plan;
+    let _       := many_tasks dir tasks;
+    let _       := task_collisions dir tasks;
     let printed := "show\texec\tprintf\t%s\tone argument\t$HOME\t\n";
     let quoted  := concat "show\n" rows (append_bytes "task\t" printed);
     let _       := observe dir tasks quoted 0 printed;
     observe dir tasks (append_bytes "?" quoted) 0 (case_data "explain_argv")
+  )
+
+// The CI reader checks the whole plan, then emits it with every edge.
+// Forward references used to rescan the section from the start per edge.
+let many_tasks : bytes -> bytes -> u32 :=
+  | dir tasks -> (
+    let root    := "!ci\n\ntask\tci\tgroup\n";
+    let waits   := numbered_tasks "after\tci\tmod" "#test\n";
+    let leaves  := numbered_tasks "task\tmod" "#test\ttest\t//app:spec\n";
+    let targets := numbered_tasks "mod"   "#test\ttest\t//app:spec\n";
+    let edges   := numbered_tasks "\tmod" "#test\n";
+    let want    := concat targets "ci\tgroup\n" edges;
+    observe dir tasks (concat root waits leaves) 0 want
+  )
+
+let numbered_tasks : bytes -> bytes -> bytes :=
+  | prefix suffix -> (
+    let rows := alloc (512 * (size prefix + 4 + size suffix));
+    task_batch rows prefix suffix 0 1000
+  )
+
+let task_batch : bytes -> bytes -> bytes -> u32 -> u32 -> bytes :=
+  | rows prefix suffix at n -> match n with
+    | 1512 -> rows
+    | _    -> (
+      let start := copy_into rows at prefix 0;
+      let end   := copy_into rows start (digits n) 0;
+      let next  := copy_into rows end suffix 0;
+      task_batch rows prefix suffix next (n + 1)
+    )
+
+// unit108 and unit1040 share a bucket. A missing edge must still fail
+// before printing anything about its valid sibling.
+let task_collisions : bytes -> bytes -> u32 :=
+  | dir tasks -> (
+    let plan   := "ci\n\ntask\tci\tgroup\nafter\tci\tunit108\nafter\tci\tunit1040\n";
+    let first  := "task\tunit108\tlint\n";
+    let second := "task\tunit1040\tbuild\t//app:main\n";
+    let want   := "unit108\tlint\nunit1040\tbuild\t//app:main\nci\tgroup\n";
+    let _      := observe dir tasks (concat plan first second) 0 want;
+    observe dir tasks (append_bytes plan first) 1 "Malformed task rows."
   )
 
 let case_data : bytes -> bytes :=

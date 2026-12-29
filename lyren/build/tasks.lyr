@@ -1,7 +1,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
 
 // A plan is checked first. Then it prints its rows, or a line about each of
 // its tasks. So a refusal prints nothing else.
@@ -138,6 +138,7 @@ let row_end : bytes -> u32 -> u32 :=
 
 let planned : bytes -> view -> u32 -> u32 :=
   | b shown start -> (
+    let _   := index_tasks b 1;
     let row := selected_row b 1 start;
     match row with
       | 0 -> unlisted b start
@@ -146,6 +147,32 @@ let planned : bytes -> view -> u32 -> u32 :=
         let _ := plan_header b shown start;
         selected b shown start row
       )
+  )
+
+// A bucket holds a row offset, or zero. The 16,384 words fit between
+// the request and the visit states. Each task starts with at least the
+// four letters and a separator, so the word after its state is free for
+// a link. Only the first byte of that row ever has a visit state.
+let index_tasks : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 0 -> 0
+    | _ -> (
+      let _ := match is b i "task" with
+        | false -> 0
+        | true  -> (
+          let slot := task_slot b (i + 5) 0;
+          let _    := put4 (b, 200001 + i, get4 (b, slot));
+          put4 (b, slot, i)
+        );
+      index_tasks b (row_end b i)
+    )
+
+let task_slot : bytes -> u32 -> u32 -> u32 :=
+  | b i hash -> (
+    let x := get (b, i);
+    match task_byte x with
+      | true  -> task_slot b (i + 1) (hash * 37 + x)
+      | false -> 120000 + hash % 16384 * 4
   )
 
 // The first row from i on that the request selects, or 0.
@@ -191,17 +218,20 @@ let same_task_name : bytes -> u32 -> u32 -> bool :=
         | _                             -> true
   )
 
-// The first row from i on of the task with the name at offset name, or 0.
+// Buckets list rows backwards. Keep the earliest exact match at or
+// after i, so collisions and repeated names preserve declaration order.
 let task_row : bytes -> u32 -> u32 -> u32 :=
-  | b i name -> match get (b, i) with
-    | 0 -> 0
-    | _ when named_row b i name -> i
-    | _                         -> task_row b (row_end b i) name
+  | b i name -> find_row b i name (get4 (b, task_slot b name 0)) 0
 
-let named_row : bytes -> u32 -> u32 -> bool :=
-  | b i name -> match i with
-    | _ when is b i "task" -> same_task_name b (i + 5) name
-    | _                    -> false
+let find_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i name row found -> match row < i with
+    | true  -> found
+    | false -> (
+      let next := match same_task_name b (row + 5) name with
+        | true  -> row
+        | false -> found;
+      find_row b i name (get4 (b, 200001 + row)) next
+    )
 
 // The command line asks for a task that nothing lists. That is no error of
 // the configuration, so the reply has neither a code nor a place. Commands
