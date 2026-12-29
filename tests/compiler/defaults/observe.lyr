@@ -5,7 +5,7 @@ let env.core.(
   failure.(oom),
   mem.(alloc),
   num.(u8, u32),
-  option.(some),
+  option.(none, some),
   result.(err, ok, result),
   task.(async),
   text.(str, string),
@@ -28,32 +28,41 @@ let env.std.(
 )
 
 let main : () -> exit / alloc, async, diverge, fail oom, io, process :=
-  | () -> match (argument 0, argument 1) with
-    | (some first, some second) -> (
+  | () -> match (argument 0, argument 1, argument 3) with
+    | (some first, some second, none) -> (
+      let dir := string.view second;
       match string.view first with
-        | "--scenario" -> (
-          match argument 2 with
-            | some id -> fixture (string.view second) (string.view id) run_if_accepted
-            | _       -> failure 1
-        )
-        | "--adjacent" -> (
-          match argument 2 with
-            | some id -> fixture (string.view second) (string.view id) only_checked
-            | _       -> failure 1
-        )
+        | "--scenario" -> named dir run_if_accepted
+        | "--adjacent" -> named dir only_checked
         | "--generate" -> (
           match argument 2 with
-            | some name -> generate (string.view second) name
-            | _         -> failure 1
+            | some name -> generate dir name
+            | none      -> failure 1
         )
-        | "--bind"     -> bind (string.view second)
-        | "--trace"    -> trace (string.view second)
-        | "--check"    -> checked (check (string.view second))
-        | "--run"     -> run (string.view second) "L"
-        | "--destroy" -> run (string.view second) "D"
+        | _            -> pair first second
+    )
+    | _                               -> failure 1
+
+let named : str -> fixture_use -> exit / alloc, async, diverge, fail oom, io, process :=
+  | dir use -> match argument 2 with
+    | some id -> fixture dir (string.view id) use
+    | none    -> failure 1
+
+// Reject surplus operands before starting either filter or changing
+// the saved image used by a later run.
+let pair : string -> string -> exit / alloc, async, diverge, fail oom, io, process :=
+  | first second -> match argument 2 with
+    | some _ -> failure 1
+    | none   -> (
+      let dir := string.view second;
+      match string.view first with
+        | "--bind"    -> bind dir
+        | "--trace"   -> trace dir
+        | "--check"   -> checked (check dir)
+        | "--run"     -> run dir "L"
+        | "--destroy" -> run dir "D"
         | _           -> pipe (program first) (program second)
     )
-    | _                         -> failure 1
 
 // Keep the tree and the checker's image for solving an accepted fixture.
 // The directory passed by the driver ends with a slash.

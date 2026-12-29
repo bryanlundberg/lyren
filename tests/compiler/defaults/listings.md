@@ -242,3 +242,18 @@ the buffer after every write. The [generator controls](probes/probes.lyr)
 use a 65538-byte tree, a three-byte table and 65538 bytes of solutions.
 Both long parts end with NUL and LF. Including the header, the complete
 request must contain exactly 131081 bytes in order.
+
+## Observer arguments
+
+The [observer](observe.lyr) accepts a directory and one name after
+`--scenario`, `--adjacent` or `--generate`. Each of `--bind`, `--check`,
+`--trace`, `--run` and `--destroy` takes just the directory. The direct
+pipeline form takes exactly two program paths. An extra argument must
+return 1 with empty stdout before any filter starts.
+
+The [group controls](groups.lyr) try to check other sources between a
+successful check of `pure_lent` and a standalone destruction run. They
+compare the staged C request against a copy from before the refusals,
+reassemble it from the saved images, then require the original trace.
+Running two copies of the request filter with no extra path must still
+add two parser headers.

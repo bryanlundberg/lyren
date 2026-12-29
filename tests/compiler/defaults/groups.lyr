@@ -9,7 +9,9 @@ let env.core.(
   text.(str, string),
 )
 
-let env.probes.(copies, double, expect_output, repeated_fields, sample, staged_request)
+let env.probes.(
+  copies, double, expect_output, repeated_fields, sample, staged_request, verify_request
+)
 
 let env.std.(
   host.(
@@ -323,11 +325,7 @@ let check_staging : str -> () / async, fail str, process :=
   | dir -> (
     staged_request dir "E";
     standalone_trace dir;
-    let check :=
-      program "${dir}defaults-run"
-        |> with_argument "--check"
-        |> with_argument "${dir}"
-        |> with_input_from "tests/compiler/defaults/cases/other_path.lyr";
+    let check := check_file dir "cases/other_path";
     expect_output check "early settler exit" 0 "unsupported import@77\n";
     staged_request dir "C";
     refused_trace dir
@@ -336,14 +334,41 @@ let check_staging : str -> () / async, fail str, process :=
 // Keep the separate commands covered on the same saved image.
 let standalone_trace : str -> () / async, fail str, process :=
   | dir -> (
-    let check :=
-      program "${dir}defaults-run"
-        |> with_argument "--check"
-        |> with_argument "${dir}"
-        |> with_input_from "tests/compiler/defaults/pins/pure_lent.lyr";
+    let check := check_file dir "pins/pure_lent";
     expect_output check "standalone check" 0 "accepted\n";
+    staged_request dir "C";
+    observer_arguments dir;
     destroy_saved dir
   )
+
+// A stray argument must not replace pure_lent with a different image.
+let observer_arguments : str -> () / async, fail str, process :=
+  | dir -> (
+    let base := "tests/compiler/defaults/cases/";
+    surplus (check_file dir "cases/other_path") "extra check argument";
+    surplus (for_id dir base "--adjacent" "other_path") "extra fixture argument";
+    surplus (filters dir) "extra filter argument";
+    expect_output (filters dir) "two filters" 0 "IIpipe";
+    verify_request dir;
+    staged_request dir "C"
+  )
+
+let check_file : str -> str -> command :=
+  | dir file ->
+    program "${dir}defaults-run"
+      |> with_argument "--check"
+      |> with_argument "${dir}"
+      |> with_input_from "tests/compiler/defaults/${file}.lyr"
+
+let surplus : command -> str -> () / async, fail str, process :=
+  | child name -> expect_output (with_argument "x" child) name 1 ""
+
+let filters : str -> command :=
+  | dir ->
+    program "${dir}defaults-run"
+      |> with_argument "${dir}defaults-prefix"
+      |> with_argument "${dir}defaults-prefix"
+      |> with_input "pipe"
 
 let destroy_saved : str -> () / async, fail str, process :=
   | dir -> (
