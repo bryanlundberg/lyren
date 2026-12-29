@@ -434,9 +434,9 @@ product just once. With only one place left, `coefficients_full` moves neither.
 These answers were checked by hand. Three comparisons of runs look for wrong
 numbers. The first and the last use the longest order of all passes:
 
-- Each run of runs.txt, brief.txt, actions.txt, sends.txt, flat.txt, data.txt, floats.txt,
-  references.txt, atomics.txt, threads.txt, vectors.txt and features.txt that ends has to
-  give the same output again, and to spend the same units.
+- Each run of runs.txt, brief.txt, actions.txt, remaining_actions.txt, sends.txt, flat.txt,
+  data.txt, floats.txt, references.txt, atomics.txt, threads.txt, vectors.txt and features.txt
+  that ends has to give the same output again and spend the same units.
   So `fold` has to agree with all 532 results of numbers.json.
 - [sweep.lyr](sweep.lyr) writes a function for each operation. It compares the operation
   on a literal, which a rule can change, with the operation on an input of the same
@@ -650,8 +650,8 @@ modules](../../../../coda/graph/halves.md) to the module that it reads. A line o
 
 - [split](modules/split.coda) has an `i64` in every place where one can stand, and
   [split_halves](modules/split_halves.coda) is what has to become of it, checked by hand.
-- Each run of runs.txt, actions.txt, sends.txt, flat.txt and data.txt that ends has to give the
-  same output and to spend the same units with the new module. So all 532 results of numbers.json count here too.
+- Each run of runs.txt, actions.txt, remaining_actions.txt, sends.txt, flat.txt and data.txt that ends must
+  keep its output and units. All 532 results of numbers.json count here too.
 - 40 modules of [each kind](generated.md) run in the interpreter, and once more after
   the passes. The tame and the wild ones also run in the engine. A crowded one is more than
   the engine takes, with or without an `i64`.
