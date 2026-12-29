@@ -356,8 +356,8 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | generic_cell | A parameter that stands for a cell, and one for the contents of a cell or a loan. | `log a`, then `value 8` |
 | generic_loan | A loan for a parameter alone. | unsupported instance at `c` |
 | generic_plain | An instance at a bool calls a plain function of a `tree a`. | `value 4` |
-| arena_hex | `arena 0x2` as a declaration. | `value 3` |
-| arena_hex_local | `arena 0x2` as a local. | `value 3` |
+| arena_hex, arena_hex_local | `arena 0x2` as a declaration and as a local. | `value 3` |
+| arena_named_argument | Two calls pass `arena slots` to a reader. Each box expires before the next call. | `arena+7 arena-7` twice, then `value (7, 7)` |
 | arena_scope | `with (alloc (arena n))`, one inside another and twice in a row. | `arena+N` before each `arena-N`, then `value 12` |
 | arena_handler | `let h := alloc (arena 2);` serves two scopes. | `h+1 h-1 h+2 h-2`, then `value 8` |
 | arena_computed | A local as the capacity. | `value 3` |
