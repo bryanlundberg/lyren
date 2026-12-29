@@ -199,7 +199,7 @@ declaration, and its argument or its result fixes the number. So does a number t
 the result has, as in `let one := | x -> 1`. No declaration gives such a number its
 default, and a numeral that meets it, as `3` in `dbl 3 true`, stays open with it. Once
 the unit was read, close_held checks the digits of every numeral against the type found.
-See [INF.NAME.206–216](../.x/tests/inference/names/numbers.lyr).
+See [INF.NAME.209–219](../.x/tests/inference/names/numbers.lyr).
 
 | Uses of `dbl` | Verdict |
 | --- | --- |
