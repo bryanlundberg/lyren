@@ -7,6 +7,8 @@ let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, put)
 
 let env.x.lint.core.coordinates.(first_place, next_digit)
+let env.x.lint.core.width.(source_start, end_file, line_break, padding)
+let env.x.lint.core.width.(finishes_pair)
 let env.x.lint.core.width.(consume, content, fence_start, indent, literal_byte)
 let env.x.lint.core.width.(foreign, foreign_block, open_fence, prose_line, read_tag)
 let env.x.lint.core.width.(markdown, other, program, rule_input)
@@ -65,20 +67,30 @@ let skip : u32 -> u32 :=
   | 0 -> 0
   | _ -> skip (next 0)
 
-// Skip empty lines without entering the scanner. A bare CR can be
-// followed by the first byte of the next line, which tail preserves.
+// A run of breaks advances the line number. A run of spaces or tabs
+// advances the column instead. Keep the first different byte in both cases.
 let source : warning -> u32 -> u32 -> u32 :=
-  | notice x line -> match x with
-    | 0  -> 0
-    | 10 -> source notice (next 0) (line + 1)
-    | 13 -> source notice (tail x) (line + 1)
-    | _  -> (
-      let (below, column) := scan code x 1 0;
-      let _ := match column with
-        | 0 -> 0
-        | _ -> report notice line column;
-      source notice below (line + 1)
-    )
+  | notice x line -> (
+    let step := source_start x;
+    match step with
+      | end_file   -> 0
+      | line_break -> (
+        let (after, count) := run x (next 0) 1;
+        match finishes_pair x after with
+          | true  -> source notice (next 0) (line + count)
+          | false -> source notice after (line + count)
+      )
+      | _ -> (
+        let (first, col) := match step with
+          | padding -> run x (next 0) 2
+          | _       -> (x, 1);
+        let (below, column) := scan code first col (col - 1);
+        let _ := match column with
+          | 0 -> 0
+          | _ -> report notice line column;
+        source notice below (line + 1)
+      )
+  )
 
 // Skip ordinary prose without a second decision on every line.
 // Only read_tag consumes the first byte after the marks here.

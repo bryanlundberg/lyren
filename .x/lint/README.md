@@ -48,6 +48,30 @@ lyr=$(cat .work/boot-path)
 )
 ```
 
+## Replay long source prefixes
+
+Check 100 files of 65,535 spaces, tabs or carriage returns. Scanning
+each byte separately used to stop after 45 files for spaces and tabs,
+and 70 for carriage returns. The last source starts with two bare CRs,
+a CRLF and an LF. The first code byte then follows 88 columns of mixed
+indentation. Check the line number, byte column and terminators in Bash.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+for byte in ' ' $'\t' $'\r'; do
+  printf -v prefix "$byte%.0s" {1..65535}
+  {
+    for i in {1..100}; do printf 'x.lyr\0%s\0' "$prefix"; done
+    printf 'after.lyr\0\r\r\r\n\n%87s\tx\0' ''
+  } | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
+    printf '\0%.0s' {1..100}
+    printf 'L8@5:89 Code exceeds 88 columns\t'
+    printf 'Break the expression at an argument boundary.\n\0'
+  )
+done
+```
+
 ## Replay long comment batches
 
 After a comment or the first finding, L8 only needs to find the next
