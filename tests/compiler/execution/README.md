@@ -522,6 +522,8 @@ Each case changes one thing next to a row or another case.
 | [ptr_child_parts](cases/ptr_child_parts.lyr) | ptr_child_part | Each task holds what its pointer names a field or an element of, and both write after a turn. |
 | [ptr_child_addresses](cases/ptr_child_addresses.lyr) | ptr_child_stale | Both places live while the tasks pause, so their addresses differ. |
 | [slice_owner](cases/slice_owner.lyr) | sequence_complete | The option lends an element with a box in it, so the vec alone drops each box. The run ended as `invalid 2` where the option held the element itself. |
+| [ptr_pattern](cases/ptr_pattern.lyr) | ptr_live_input | With pointer origins, a mutable payload needs a loan the evaluator cannot represent. |
+| [ptr_pattern_stage](cases/ptr_pattern_stage.lyr) | ptr_pattern | The same limit applies when computing a constant. |
 
 ## Controls
 

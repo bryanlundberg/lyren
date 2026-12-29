@@ -93,8 +93,12 @@ a pointer names something in it, `mem.replace` and `mem.swap`, and a captured pl
 is read where it runs after a pointer to it was made: the run cannot tell when the
 capture lent it.
 
-Only a unit that names `ptr` or `ptr_mut` keeps origins. In any other unit all
-uses of a number share one record, as before.
+A pointer name in an unused import disappears from the linked tree. It does
+not select origin tracking, so [mutable patterns](lent_patterns.lyr) can
+still lend a part of a value in place. The scan keeps origin tracking if it
+cannot finish. With tracking on, a pattern that needs a mutable part is
+unsupported (loan, detail 3), including during constant evaluation. A copy
+would lose the write when the arm ends.
 
 ## Tasks
 

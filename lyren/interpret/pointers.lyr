@@ -465,15 +465,32 @@ let write_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// Whether the unit names ptr or ptr_mut, from node on.
-let names_pointers : bytes -> bytes -> u32 -> bool :=
-  | b v node -> (
-    let word := match node_kind b node with
-      | 1 -> word_code b node
-      | _ -> 0;
-    match true with
-      | _ when node = load_word b 20 -> false
-      | _ when word = word_ptr       -> true
-      | _ when word = word_ptr_mut   -> true
-      | _                            -> names_pointers b v (node + 20)
-  )
+// An import leaves its words in the image after linking removes it from
+// the tree. Only pay for a tree walk if the flat scan sees a pointer name.
+let names_pointers : bytes -> u32 -> u32 -> bool :=
+  | b root node -> match true with
+    | _ when node = load_word b 20 -> false
+    | _ when pointer_name b node   ->
+      without_pointers b root run_depth_limit (syntax_node_limit + 1) = 0
+    | _                            -> names_pointers b root (node + 20)
+
+let pointer_name : bytes -> u32 -> bool :=
+  | b node -> match word_code b node with
+    | word when word = word_ptr -> true
+    | word -> word = word_ptr_mut
+
+// Return the remaining visits, or zero to keep tracking origins. Stop
+// conservatively at either limit. A linked name's child gives its spelling,
+// which word_code already reads. Its siblings belong to another scope.
+let without_pointers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node depth left -> match true with
+    | _ when node = 0  -> left
+    | _ when left = 0  -> 0
+    | _ when depth = 0 -> 0
+    | _ -> (
+      let more := match true with
+        | _ when pointer_name b node          -> 0
+        | _ when node_kind b node = tree_name -> left - 1
+        | _ -> without_pointers b (first_child b node) (depth - 1) (left - 1);
+      without_pointers b (next_sibling b node) depth more
+    )
