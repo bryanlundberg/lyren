@@ -1,0 +1,137 @@
+// Build a bounded, nonrecursive call graph rooted at the selected
+// exports. Number callees before callers so their dependency summaries
+// and SPIR-V function declarations are available at every call.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.spirv.request
+
+// One row per name in the unused second code area, followed by the
+// postorder list and flags for the shared function types.
+let row : u32 -> u32 :=
+  | f -> places.other_code + f * 32
+
+let order := places.other_code + 131072
+
+let {pub} count : bytes -> u32 :=
+  | b -> cells.load b order
+
+let {pub} at : bytes -> u32 -> u32 :=
+  | b i -> cells.load b (order + 4 + 2 * i)
+
+let {pub} id : bytes -> u32 -> u32 :=
+  | b f -> cells.load b (row f)
+
+let {pub} base : bytes -> u32 -> u32 :=
+  | b f -> cells.load4 b (row f + 4)
+
+let {pub} set_base : bytes -> u32 -> u32 -> u32 :=
+  | b f next -> cells.store4 b (row f + 4) next
+
+let {pub} result_mask : bytes -> u32 -> u32 :=
+  | b f -> cells.load b (row f + 8)
+
+let {pub} branch_mask : bytes -> u32 -> u32 :=
+  | b f -> cells.load b (row f + 10)
+
+let {pub} summarize : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f result control -> (
+    let _ := cells.store b (row f + 8) result;
+    cells.store b (row f + 10) control
+  )
+
+// A leading one separates arities. An i32 appends zero, an f32 one.
+// IDs 40..71 name signatures, 80..111 name functions.
+let {pub} signature : bytes -> u32 -> u32 :=
+  | b f -> cells.load b (row f + 12)
+
+let {pub} input : bytes -> u32 -> u32 -> u32 :=
+  | b fn i -> cells.load b (code.inputs b fn + 2 + 2 * i)
+
+let {pub} result : bytes -> u32 -> u32 :=
+  | b fn -> cells.load b (code.results b fn + 2)
+
+let {pub} check_type : u32 -> u32 :=
+  | t -> match t with
+    | 0 -> 0
+    | 2 -> 1
+    | _ -> text.stop "unsupported type"
+
+let key : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b fn i k -> match i with
+    | _ when i = cells.load b (code.inputs b fn) ->
+      40 + k * 2 + check_type (result b fn)
+    | _ -> key b fn (i + 1) (k * 2 + check_type (input b fn i))
+
+let {pub} collect : bytes -> u32 :=
+  | b -> (
+    let _ := cells.clear b places.other_code (order + 512);
+    stages b 0 0
+  )
+
+let stages : bytes -> u32 -> u32 -> u32 :=
+  | b i previous -> match i with
+    | _ when i = request.stages b -> 0
+    | _ -> (
+      let f  := request.stage b i;
+      let fn := names.code b f;
+      let _  := visit b f 0;
+      let _  := match cells.load b (code.inputs b fn) with
+        | n when i = 0 -> match n = request.inputs b with
+          | true  -> 0
+          | false -> text.stop "unsupported buffers"
+        | 1 when input b fn 0 = previous -> 0
+        | _                              -> text.stop "unsupported fusion";
+      stages b (i + 1) (result b fn)
+    )
+
+let visit : bytes -> u32 -> u32 -> u32 :=
+  | b f depth -> match id b f with
+    | 1 -> text.stop "unsupported recursion"
+    | 0 -> (
+      let _ := match depth + count b with
+        | n when n < 32 -> 0
+        | _             -> text.stop "unsupported functions";
+      let fn := names.code b f;
+      let _  := match cells.load b (code.results b fn) with
+        | 1 when cells.load b (code.inputs b fn) - 1 < 3 -> 0
+        | _ -> text.stop "unsupported signature";
+      let _ := cells.store b (row f + 12) (key b fn 0 1);
+      let _ := cells.store b (row f) 1;
+      let _ := blocks b (code.inputs b fn)
+        (cells.load b (code.blocks b fn)) (depth + 1);
+      let i := count b;
+      let _ := cells.store b (order + 4 + 2 * i) f;
+      let _ := cells.store b order (i + 1);
+      cells.store b (row f) (80 + i)
+    )
+    | _ -> 0
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pos left depth -> match left with
+    | 0 -> 0
+    | _ -> (
+      let last := calls b (code.after_list b pos) depth;
+      blocks b (code.after_ending b last) (left - 1) depth
+    )
+
+let calls : bytes -> u32 -> u32 -> u32 :=
+  | b pos depth -> (
+    let site := code.next_open b pos;
+    match code.operation b site with
+      | 21 -> (
+        let _ := visit b (cells.load b (site + 2)) depth;
+        calls b (code.after_list b (site + 4)) depth
+      )
+      | _  -> code.ending b site
+  )

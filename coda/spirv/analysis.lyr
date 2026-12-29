@@ -1,0 +1,171 @@
+// Each bit in a summary stands for a formal parameter. A branch can
+// diverge only if its mask contains a varying argument. The same summary
+// serves every call site, including successive stages of a fused map.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.number
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.spirv.scalar
+
+let env.package.spirv.request
+
+let env.package.spirv.functions
+
+let env.package.spirv.regions
+
+let env.package.spirv.layout
+
+let masks := places.other_code + 140000
+
+let union : u32 -> u32 -> u32 :=
+  | x y -> x + y - number.common x y
+
+let argument : u32 -> u32 :=
+  | i -> match i with
+    | 0 -> 1
+    | 1 -> 2
+    | _ -> 4
+
+let operand : bytes -> u32 -> u32 :=
+  | b at -> get (b, masks + cells.load b at)
+
+// Each invocation writes only its own index. Aliasing that binding is
+// safe exactly for an identity read. A broadcast or a reversal can see a
+// different invocation's write. Other bindings must be disjoint on host.
+let conflict : bytes -> u32 :=
+  | b -> match request.output b with
+    | i when i = request.inputs b -> 0
+    | i -> (
+      let x := functions.input b (request.first b) i;
+      match x = functions.result b (request.last b) with
+        | false -> text.stop "unsupported alias type"
+        | true  -> request.access b i
+    )
+
+let {pub} plan : bytes -> u32 :=
+  | b -> (
+    let _     := functions.collect b;
+    let bound := visit b 0 512;
+    match conflict b with
+      | 0 -> bound
+      | _ when request.mode b = 65 -> 0
+      | _                          -> text.stop "unsupported cross-lane dependence"
+  )
+
+let visit : bytes -> u32 -> u32 -> u32 :=
+  | b i base -> match i with
+    | _ when i = functions.count b -> base
+    | _ -> (
+      let f := functions.at b i;
+      let _ := functions.set_base b f base;
+      let (reached, next) := layout.prepare b f base;
+      let _ := match next with
+        | _ when 200000 < next -> text.stop "unsupported size"
+        | _                    -> 0;
+      let (result, control) := blocks b 0 reached 0 0;
+      let _ := functions.summarize b f (union result control) control;
+      visit b (i + 1) next
+    )
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i reached result control -> match i with
+    | _ when i = reached -> (result, control)
+    | _ -> (
+      let n    := regions.block b i;
+      let _    := arguments b n 0 control;
+      let last := flow.ending b n;
+      let used := body b (layout.begin b n) last (layout.first b n) control;
+      match code.operation b last with
+        | 22 -> blocks b (i + 1) reached (union result (operand b (last + 4))) used
+        | 23 -> blocks b (i + 1) reached result used
+        | _  -> blocks b (i + 1) reached result (union used (operand b (last + 2)))
+    )
+
+// A loop parameter can depend on any input through the back edge. At
+// a join include control dependence even for two literal arguments.
+let arguments : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n i control -> match i with
+    | _ when i = cells.load b (flow.start b n) -> 0
+    | _ -> (
+      let offset := 4 + 2 * i;
+      let mask   := match n with
+        | 0 -> argument i
+        | _ when 0 < regions.loop b n ->
+          2 * argument (cells.load b (flow.start b 0) - 1) - 1
+        | _ -> (
+          let left := operand b (regions.incoming b n 0 + offset);
+          match regions.incoming b n 1 with
+            | 0    -> left
+            | edge -> union control (union left (operand b (edge + offset)))
+        );
+      let _ := put (b, masks + flow.first_value b n + i, mask);
+      arguments b n (i + 1) control
+    )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v control -> match at with
+    | _ when at = last -> control
+    | _ -> (
+      let (mask, next) := match code.operation b at with
+        | 0  -> (0, control)
+        | 21 -> (
+          let f      := cells.load b (at + 2);
+          let result := apply b (at + 6) (functions.result_mask b f) 0;
+          let test   := apply b (at + 6) (functions.branch_mask b f) 0;
+          (result, union control test)
+        )
+        | op when op < 18 -> (
+          let _ := scalar.extra b at op;
+          (union (operand b (at + 2)) (operand b (at + 4)), control)
+        )
+        | _               -> (operand b (at + 2), control);
+      let _ := put (b, masks + v, mask);
+      body b (code.after b at) last (v + 1) next
+    )
+
+let apply : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at mask used -> match mask with
+    | 0 -> used
+    | _ when mask % 2 = 0 -> apply b (at + 2) (mask / 2) used
+    | _                   -> apply b (at + 2) (mask / 2) (union used (operand b at))
+
+let variation : bytes -> u32 -> u32 -> u32 :=
+  | b i set -> match i with
+    | _ when i = request.inputs b   -> set
+    | _ when request.access b i = 1 -> variation b (i + 1) set
+    | _                             -> variation b (i + 1) (set + argument i)
+
+let {pub} report : bytes -> u32 -> u32 :=
+  | b bound -> match bound with
+    | 0 -> text.show "serial: cross-lane dependence\n"
+    | _ -> report_stages b 0 (variation b 0 0) 0
+
+let report_stages : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i varying control -> match i with
+    | _ when i = request.stages b -> (
+      let _ := match control with
+        | 0 -> text.show "parallel control=uniform"
+        | _ -> text.show "parallel control=may-diverge";
+      match varying with
+        | 0 -> text.show " result=uniform\n"
+        | _ -> text.show " result=may-vary\n"
+    )
+    | _ -> (
+      let f    := request.stage b i;
+      let more := number.common varying (functions.branch_mask b f);
+      let next := match number.common varying (functions.result_mask b f) with
+        | 0 -> 0
+        | _ -> 1;
+      report_stages b (i + 1) next (control + more)
+    )

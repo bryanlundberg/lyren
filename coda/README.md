@@ -17,8 +17,8 @@
 
 **Coda is the intermediate representation behind Lyren.** A program is a graph of
 blocks over words and bytes. Check it, run it, optimize it, and turn it into
-WebAssembly or a native program for one of seven processors. A single function
-on 32-bit words can also become a [Vulkan compute shader](spirv/README.md).
+WebAssembly or a native program for one of seven processors. Pure functions
+on 32-bit values can also become a [Vulkan compute shader](spirv/README.md).
 The tools are written in Lyren and need no LLVM.
 
 For a first module, write [Wire v2 text](.x/spec/wire-v2-text.md) (`.coda`).
@@ -233,7 +233,7 @@ On the matching host, run `"$D/letters"`. It prints `ABC` without a newline.
 | [Processors](arch/README.md) | The instructions of each processor, and measurements |
 | [Systems](system/README.md) | How programs start, end and ask for something |
 | [Components](component/README.md) | A module as a component of the Component Model, with what its world reaches and no more |
-| [SPIR-V](spirv/README.md) | A Vulkan compute shader that maps a function over a buffer |
+| [SPIR-V](spirv/README.md) | Map or fuse functions over typed buffers in a Vulkan compute shader |
 | [Owned memory](ownership/README.md) | The lowerer of F2, and an older verifier |
 | [Proofs of rules](rules/README.md) | Which rewrites have a proof, and how to check it |
 | [Optimizations](optimizations.md) | What exists, what is missing and in which order it comes |

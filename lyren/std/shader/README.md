@@ -1,4 +1,9 @@
-# Paired shader stages
+# Shaders
+
+For Vulkan, [dispatch a compute kernel](compute.md) over typed buffers.
+The example fuses two checked Lyren functions into a single shader.
+
+## Paired shader stages
 
 Define a shared interface once. Pass the same list of varying types to
 both stages. [glsl.lyr](glsl.lyr) emits GLSL ES 3.00 with explicit float

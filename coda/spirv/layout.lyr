@@ -1,0 +1,104 @@
+// Plan all labels and values before emitting any bytes. Coda numbers
+// values in source order. The order needed in SPIR-V can be different,
+// including for a divisor defined in a later block.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.names
+
+let env.package.graph.text
+
+let env.package.spirv.kernel
+
+let env.package.spirv.scalar
+
+let env.package.spirv.regions
+
+let env.package.spirv.functions
+
+// Each label has room for a case constant, a comparison and a continue
+// or unreachable merge label. Each value can require
+// two temporary IDs. ID 33 names the floating point buffer element.
+let {pub} label : u32 -> u32 -> u32 :=
+  | base n -> base + 4 * n
+
+let {pub} kind : u32 -> u32 :=
+  | t -> match t with
+    | 0 -> kernel.uint
+    | _ -> 33
+
+let {pub} prepare : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b f base -> (
+    let fn      := names.code b f;
+    let reached := regions.arrange b fn;
+    let count   := cells.load b (code.blocks b fn);
+    let first   := label base count;
+    let values  := blocks b 0 count 0 first;
+    (reached, first + 3 * values)
+  )
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n count v first -> match n with
+    | _ when n = count -> v
+    | _ -> (
+      let at    := flow.start b n;
+      let begin := code.after_list b at;
+      let _     := flow.set_first_value b n v;
+      let after := v + cells.load b at;
+      let next  := match flow.order b n with
+        | 0 -> skip b begin (flow.ending b n) after
+        | _ -> (
+          let _ := params b (at + 2) begin v first;
+          assign b begin (flow.ending b n) after first
+        );
+      blocks b (n + 1) count next first
+    )
+
+let skip : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v -> match at with
+    | _ when at = last -> v
+    | _ -> (
+      let (next, after) := code.step b at v;
+      skip b next last after
+    )
+
+let params : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v first -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := functions.check_type (cells.load b at);
+      let _ := scalar.assign b v (first + 3 * v + 2) 0;
+      params b (at + 2) stop (v + 1) first
+    )
+
+let assign : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v first -> match at with
+    | _ when at = last -> v
+    | _ -> (
+      let bits := match code.operation b at with
+        | 0 -> (
+          let _ := functions.check_type (code.type b at);
+          cells.load4 b (at + 2)
+        )
+        | op when op < 18 -> match code.type b at with
+          | 0 -> 0
+          | _ -> text.stop "unsupported type"
+        | 21 when 1 < functions.id b (cells.load b (at + 2)) -> 0
+        | 54 when code.input_type b at = 2 -> 0
+        | 55 when code.input_type b at = 0 -> 0
+        | _                                -> text.stop "unsupported instruction";
+      let _ := scalar.assign b v (first + 3 * v + 2) bits;
+      assign b (code.after b at) last (v + 1) first
+    )
+
+let {pub} first : bytes -> u32 -> u32 :=
+  | b n -> flow.first_value b n + cells.load b (flow.start b n)
+
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b n -> code.after_list b (flow.start b n)

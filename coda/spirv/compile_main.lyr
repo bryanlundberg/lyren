@@ -3,12 +3,12 @@
 let env.memory := 13
 
 let env.core.num.(u32)
-let env.s0.mem.(alloc)
+let env.s0.mem.(alloc, bytes)
 let env.package.graph.places
 
 let env.package.graph.cells
 
-let env.package.graph.reader
+let env.package.graph.code
 
 let env.package.graph.work
 
@@ -18,11 +18,11 @@ let env.package.graph.check
 
 let env.package.graph.imports
 
-let env.package.graph.names
-
-let env.package.graph.text
+let env.package.spirv.request
 
 let env.package.spirv.scalar
+
+let env.package.spirv.device
 
 // Charge start data as the verifier does. Leave room in the budget for
 // writing the shader even when a function fills the value table.
@@ -31,11 +31,27 @@ let most_work := 1600000
 let main : u32 -> u32 :=
   | _ -> (
     let b := alloc places.extent;
-    let _ := reader.module b;
+    let _ := request.read_module b;
     let _ := work.within b (most_work - segments.total b / 25);
     let _ := check.module b;
     let _ := imports.must_be_none b;
-    match cells.load b places.export_count with
-      | 1 -> names.exported b 0 |> names.code b |> scalar.compile b
-      | _ -> text.stop "unsupported exports"
+    let _ := request.select b;
+    match request.mode b with
+      | 0 when request.inputs b = 1 -> single b (request.first b)
+      | _                           -> device.compile b
   )
+
+// Keep the compact inlined mapping for plain unary integer expressions.
+let single : bytes -> u32 -> u32 :=
+  | b f -> match cells.load b (code.blocks b f) with
+    | 1 when cells.load b (code.inputs b f + 2) = 0 ->
+      plain b f (code.after_list b (code.inputs b f))
+    | _                                             -> device.compile b
+
+let plain : bytes -> u32 -> u32 -> u32 :=
+  | b f at -> match code.operation b at with
+    | 22 -> scalar.compile b f
+    | op when op < 18 -> match code.type b at with
+      | 0 -> plain b f (at + 6)
+      | _ -> device.compile b
+    | _               -> device.compile b

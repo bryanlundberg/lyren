@@ -6,7 +6,7 @@ with one case in a line, so most new cases need no code.
 | Suite | Program | What it compares |
 | --- | --- | --- |
 | 2 | [wire/assembled.lyr](wire/assembled.lyr) | What the assembler of the [text of Wire v2](wire/README.md#the-text) makes of texts, or says about them |
-| 3 | [graph/verify.lyr](graph/verify.lyr) | The verifier, refusals of the Wasm and SPIR-V compilers and the bytes of a [compute shader](../../../coda/spirv/README.md#tests) |
+| 3 | [graph/verify.lyr](graph/verify.lyr) | The verifier, refusals of the Wasm and SPIR-V compilers, shader bytes and [kernel requests](graph/kernels.txt) |
 | 51 | [graph/runs.lyr](graph/runs.lyr) | Runs in the interpreter and in the [engine of the Wasm suite](../wasm/README.md#execution-in-the-reference-engine) with stated answers |
 | 52 | [graph/passes.lyr](graph/passes.lyr) | Modules before and after the passes |
 | 55 | [machine/replay.lyr](machine/replay.lyr) | The registers, instructions, object files and runs of the lowerer for aarch64 |

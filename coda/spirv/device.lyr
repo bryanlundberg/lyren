@@ -1,0 +1,199 @@
+// Descriptor set zero has one storage buffer per input and, for a
+// separate output, one more. IDs 33..37 describe f32 storage, 72..75
+// are bindings. The wrapper and its constants fit below function bodies.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.spirv.request
+
+let env.package.spirv.functions
+
+let env.package.spirv.analysis
+
+let env.package.spirv.layout
+
+let env.package.spirv.emit
+
+let env.package.spirv.kernel
+
+let env.package.spirv.body
+
+let buffers : bytes -> u32 :=
+  | b -> match request.output b with
+    | i when i = request.inputs b -> i + 1
+    | _                           -> request.inputs b
+
+let kind : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | _ when i = request.inputs b -> functions.result b (request.last b)
+    | _                           -> functions.input b (request.first b) i
+
+let {pub} compile : bytes -> u32 :=
+  | b -> (
+    let bound := analysis.plan b;
+    match request.mode b with
+      | 65 -> analysis.report b bound
+      | _  -> (
+        let _ := match request.mode b with
+          | 68 -> dispatch b
+          | _  -> 0;
+        let _ := declare b bound;
+        let _ := body.write_all b 0;
+        let _ := emit.three 59 kernel.input_pointer kernel.global_id 1;
+        let _ := variables b 0;
+        let _ := kernel.launch 0;
+        let _ := tiles b;
+        let _ := emit.none 253;
+        let _ := emit.none 56;
+        body.write_all b 1
+      )
+  )
+
+// The optional host record is eight little-endian words before the shader.
+// Keep the descriptor layout and the dispatch geometry in one place.
+let dispatch : bytes -> u32 :=
+  | b -> (
+    let _ := emit.word 827344716; // LGP1
+    let _ := emit.word (request.count  b);
+    let _ := emit.word (request.tile   b);
+    let _ := emit.word (request.inputs b);
+    let _ := emit.word (request.output b);
+    modes b 0
+  )
+
+let modes : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 3 -> 0
+    | _ -> (
+      let _ := emit.word (request.access b i);
+      modes b (i + 1)
+    )
+
+let declare : bytes -> u32 -> u32 :=
+  | b bound -> (
+    let _ := kernel.preamble bound;
+    let _ := emit.three 71 34 6 4;
+    let _ := kernel.block 35;
+    let _ := bindings b 0;
+    let _ := kernel.types 0;
+    let _ := emit.two 22 33 32;
+    let _ := emit.two 29 34 33;
+    let _ := emit.two 30 35 34;
+    let _ := emit.three 32 36 12 35;
+    let _ := emit.three 32 37 12 33;
+    match request.tile b with
+      | 1 -> 0
+      | t -> (
+        let _ := emit.three 43 kernel.uint 76 63;
+        let _ := emit.three 43 kernel.uint 77 t;
+        emit.three 43 kernel.uint 78 64
+      )
+  )
+
+let bindings : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | _ when i = buffers b -> 0
+    | _ -> (
+      let mode := match i with
+        | _ when i = request.inputs b -> 25
+        | _ when i = request.output b -> 0
+        | _                           -> 24;
+      let _ := kernel.binding (72 + i) i mode;
+      bindings b (i + 1)
+    )
+
+let variables : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | _ when i = buffers b -> 0
+    | _ -> (
+      let ptr := match kind b i with
+        | 0 -> kernel.buffer_pointer
+        | _ -> 36;
+      let _ := emit.three 59 ptr (72 + i) 12;
+      variables b (i + 1)
+    )
+
+// Strip-mine in rows of 64. At each load and store adjacent lanes touch
+// adjacent elements even when a lane handles several rows. This also
+// keeps the last partial row under its own unsigned bounds check.
+let tiles : bytes -> u32 :=
+  | b -> match request.tile b with
+    | 1 -> tile b 128 kernel.index 1
+    | t -> (
+      let _ := emit.four 199 kernel.uint 112 kernel.index 76;
+      let _ := emit.four 130 kernel.uint 113 kernel.index 112;
+      let _ := emit.four 132 kernel.uint 114 113 77;
+      let _ := emit.four 128 kernel.uint 115 114 112;
+      tile b 128 115 t
+    )
+
+let tile : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b base index left -> (
+    let _     := emit.four 176 kernel.boolean base index kernel.length;
+    let _     := emit.two 247 (base + 2) 0;
+    let _     := emit.three 250 base (base + 1) (base + 2);
+    let _     := emit.one 248 (base + 1);
+    let _     := load b base index 0;
+    let value := fused b base 0 0;
+    let _     := pointer b (request.output b) (base + 3) index;
+    let _     := emit.two 62 (base + 3) value;
+    let _     := emit.one 249 (base + 2);
+    let _     := emit.one 248 (base + 2);
+    match left with
+      | 1 -> 0
+      | _ -> (
+        let _ := emit.four 128 kernel.uint (base + 4) index 78;
+        tile b (base + 64) (base + 4) (left - 1)
+      )
+  )
+
+let pointer : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i id index -> (
+    let ptr := match kind b i with
+      | 0 -> kernel.element
+      | _ -> 37;
+    emit.five 65 ptr id (72 + i) kernel.zero index
+  )
+
+let load : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b base index i -> match i with
+    | _ when i = request.inputs b -> 0
+    | _ -> (
+      let id := base + 8 + i * 4;
+      let at := match request.access b i with
+        | 0 -> index
+        | 1 -> kernel.zero
+        | _ -> (
+          let _ := emit.four 130 kernel.uint id kernel.length kernel.unit;
+          let _ := emit.four 130 kernel.uint (id + 1) id index;
+          id + 1
+        );
+      let _ := pointer b i (id + 2) at;
+      let _ := emit.three 61 (layout.kind (kind b i)) (id + 3) (id + 2);
+      load b base index (i + 1)
+    )
+
+// A fused chain passes each result directly as an SSA operand. No
+// intermediate buffer, host synchronization or extra dispatch is needed.
+let fused : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b base i previous -> match i with
+    | _ when i = request.stages b -> previous
+    | _ -> (
+      let id := base + 20 + i;
+      let f  := request.stage b i;
+      let _  := match i with
+        | 0 -> (
+          let n := request.inputs b;
+          let _ := body.call_start b f id n;
+          arguments (base + 11) n
+        )
+        | _ -> (
+          let _ := body.call_start b f id 1;
+          emit.word previous
+        );
+      fused b base (i + 1) id
+    )
+
+let arguments : u32 -> u32 -> u32 :=
+  | id left -> match left with
+    | 0 -> 0
+    | _ -> (let _ := emit.word id; arguments (id + 4) (left - 1))

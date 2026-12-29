@@ -1,0 +1,158 @@
+// A bare module selects its only export. An optional line selects up to
+// eight exports, in application order. The first takes one to three
+// buffers and every later stage takes the preceding result.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.io.(read)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.names
+
+let env.package.graph.reader
+
+let env.package.graph.code
+
+let start := places.asked
+
+let {pub} mode : bytes -> u32 :=
+  | b -> get (b, start)
+
+let {pub} tile : bytes -> u32 :=
+  | b -> get (b, start + 1)
+
+let {pub} count : bytes -> u32 :=
+  | b -> cells.load4 b (start + 4)
+
+let {pub} stages : bytes -> u32 :=
+  | b -> get (b, start + 8)
+
+let {pub} inputs : bytes -> u32 :=
+  | b -> get (b, start + 9)
+
+// 0 is element i, 1 broadcasts element 0, 2 reads n - 1 - i.
+let {pub} access : bytes -> u32 -> u32 :=
+  | b i -> get (b, start + 10 + i)
+
+let {pub} output : bytes -> u32 :=
+  | b -> get (b, start + 13)
+
+let name : u32 -> u32 :=
+  | i -> start + 32 + 100 * i
+
+let {pub} stage : bytes -> u32 -> u32 :=
+  | b i -> cells.load b (name i + 98)
+
+let {pub} first : bytes -> u32 :=
+  | b -> stage b 0 |> names.code b
+
+let {pub} last : bytes -> u32 :=
+  | b -> stage b (stages b - 1) |> names.code b
+
+let bad : u32 -> u32 :=
+  | _ -> text.stop "unsupported request"
+
+let {pub} read_module : bytes -> u32 :=
+  | b -> match read 0 with
+    | 75 -> options b 75 // K emits SPIR-V
+    | 65 -> options b 65 // A explains the access and control analysis
+    | 68 -> options b 68 // D also emits a host dispatch record
+    | x  -> reader.module_from b x
+
+let options : bytes -> u32 -> u32 :=
+  | b kind -> (
+    let _     := put (b, start, kind);
+    let width := match read 0 with
+      | 49 -> 1
+      | 50 -> 2
+      | 52 -> 4
+      | _  -> bad 0;
+    let _    := put (b, start + 1, width);
+    let _    := space (read 0);
+    let next := match kind with
+      | 68 -> (
+        let _ := text.stand  b;
+        let n := text.amount b;
+        let _ := cells.store4 b (start + 4) n;
+        text.peek b
+      )
+      | _  -> read 0;
+    let n  := modes b 0 next;
+    let _  := put (b, start + 9, n);
+    let to := match read 0 with
+      | 43                -> n
+      | x when x - 48 < n -> x - 48
+      | _                 -> bad 0;
+    let _ := put (b, start + 13, to);
+    let _ := space (read 0);
+    let _ := letters b 0 0;
+    reader.module b
+  )
+
+let space : u32 -> u32 :=
+  | x -> match x with
+    | 32 -> 0
+    | _  -> bad 0
+
+let modes : bytes -> u32 -> u32 -> u32 :=
+  | b i x -> match x with
+    | 32 when 0 < i -> i
+    | _ when i = 3  -> bad 0
+    | _ -> (
+      let mode := match x with
+        | 101 -> 0
+        | 98  -> 1
+        | 114 -> 2
+        | _   -> bad 0;
+      let _ := put (b, start + 10 + i, mode);
+      modes b (i + 1) (read 0)
+    )
+
+let letters : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match read 0 with
+    | 10 when 0 < n -> put (b, start + 8, i + 1)
+    | 32 when 0 < n -> match i with
+      | 7 -> bad 0
+      | _ -> letters b (i + 1) 0
+    | _ when 96 = n -> bad 0
+    | x when x - 33 < 94 -> (
+      let _ := put (b, name i + n, x);
+      letters b i (n + 1)
+    )
+    | _                  -> bad 0
+
+let {pub} select : bytes -> u32 :=
+  | b -> match mode b with
+    | 0 -> match cells.load b places.export_count with
+      | 1 -> (
+        let f := names.exported b 0;
+        let n := names.code b f |> code.inputs b |> cells.load b;
+        let _ := match n - 1 < 3 with
+          | true  -> 0
+          | false -> text.stop "unsupported signature";
+        let _ := put (b, start + 1,  1);
+        let _ := put (b, start + 8,  1);
+        let _ := put (b, start + 9,  n);
+        let _ := put (b, start + 13, n);
+        cells.store b (name 0 + 98) f
+      )
+      | _ -> text.stop "unsupported exports"
+    | _ -> resolve b 0 0
+
+let resolve : bytes -> u32 -> u32 -> u32 :=
+  | b i k -> match i with
+    | _ when i = stages b -> 0
+    | _ when k = cells.load b places.export_count -> text.stop "unsupported export"
+    | _ -> (
+      let f := names.exported b k;
+      match cells.is_same b (name i) (names.spelling b f) with
+        | false -> resolve b i (k + 1)
+        | true  -> (
+          let _ := cells.store b (name i + 98) f;
+          resolve b (i + 1) 0
+        )
+    )

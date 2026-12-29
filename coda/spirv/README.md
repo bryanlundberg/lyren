@@ -1,10 +1,11 @@
 # Map a Coda function with Vulkan
 
 `compile_spirv` reads a [Wire v2](../graph/wire.md) module on standard input and
-writes a little-endian SPIR-V 1.3 compute shader for Vulkan 1.1. Each invocation
-reads one word, evaluates the exported function and writes one word at the same
-index in another buffer. The caller chooses the dispatch. Compiling the module
-needs only Lyren.
+writes a little-endian SPIR-V 1.3 compute shader for Vulkan 1.1. The default
+maps one export over one to three arrays. A
+[Lyren kernel and dispatch](../../lyren/std/shader/compute.md) can select
+exports, fuse stages, choose the tile size and reuse an input for the result.
+Compiling the module needs only Lyren.
 
 ## Try it
 
@@ -56,51 +57,111 @@ introduces a wrapper for the host. A helper call can disappear in
 ## Contract
 
 The [reader and verifier](compile_main.lyr) check the module, including private
-functions, before selecting the export. The work limit is 1,600,000 units,
-counting 25 bytes of start data as one unit.
-The [scalar writer](scalar.lyr) checks the entire body and assigns IDs before
-the [binary writer](emit.lyr) sends even the first word. Only the selected
-function contributes instructions.
+functions. The work limit is 1,600,000 units, counting 25 bytes of start data
+as one unit. A bare module must have exactly one export. A [request](#requests)
+can select several. No import, owned memory or recursion is supported.
 
-| Refusal | What this version takes |
-| --- | --- |
-| `unsupported imports` | No imports |
-| `unsupported exports` | Exactly one export, with any name |
-| `unsupported signature` | One `i32` in and one `i32` out |
-| `unsupported control flow` | A single block |
-| `unsupported type` | Literals and arithmetic on 32-bit words |
-| `unsupported instruction` | The operations below and a return |
-| `unsupported divisor` | A nonzero literal as divisor, including for remainder |
+The [scalar writer](scalar.lyr) inlines a plain unary integer expression
+directly in the original wrapper. For other kernels, [functions.lyr](functions.lyr)
+collects direct callees in postorder. Each function takes one to three values
+and returns one. Each value is an `i32` or `f32`. A float can travel through
+a buffer, literal, edge, call, `bits` or `fbits`. Floating arithmetic is refused
+until the target can meet [Coda's rounding and NaN rules](../graph/floats.md).
+Calls with another signature, indirect or tail calls, effects, memory operations
+on the Coda heap, traps and unproved divisors are refused before emission.
 
 The graph can contain addition, subtraction, multiplication, signed and
 unsigned division and remainder, bitwise and, or and xor, all three shifts
 and the four [integer comparisons](../graph/README.md#instructions). A shift
 uses the low five bits of its distance. A comparison gives a word containing
 zero or one. Division by −1 uses subtraction from zero, including at the
-smallest signed word. Signed remainder subtracts the product of quotient and
-divisor from the dividend. Even an unused result must pass these checks since
+smallest signed word. Division and remainder require a nonzero literal
+divisor. Signed remainder subtracts the product of quotient and divisor
+from the dividend. Even an unused result must pass these checks since
 a [Coda trap](../.x/spec/semantics.md#traps-and-order) would end the run.
+
+## Structured control flow
+
+[Regions](regions.lyr) use the graph's dominators and reachable predecessors.
+A conditional tests a single case against a default, with distinct targets.
+Both arms must reach a common join or both return. A loop has one conditional
+header, a dedicated exit, and one unconditional back edge. A block can have
+at most two incoming edges. The compiler refuses other shapes. Only launch
+kernels known to terminate on the supplied inputs. The compiler does not
+prove a trip bound.
+
+[Layout](layout.lyr) assigns IDs in source order before [emission](body.lyr)
+in dominance order. Each block input becomes an `OpPhi` with a pair of value
+and source label per edge. The back edge goes through a fresh continue block,
+so that the merge of a nested loop or selection stays inside the outer loop.
+This block is also the predecessor named by the loop's phis. There is room for
+32 functions, 128 blocks per function and an ID bound of 200,000. Layout runs
+again when writing module constants and the function bodies, so scratch
+space stays bounded by one function.
+
+## Requests
+
+A single optional ASCII line precedes the Wire bytes. Use this
+[graph fixture](../../tests/compiler/coda/graph/modules/gpu_map.coda) to
+compare the report and the shader for the same pair of stages.
+
+```bash
+"$D/coda_asm" < tests/compiler/coda/graph/modules/gpu_map.coda > "$D/map.cw"
+{ echo 'A2 eb + mix square'; cat "$D/map.cw"; } | "$D/compile_spirv"
+{ echo 'K2 eb + mix square'; cat "$D/map.cw"; } | "$D/compile_spirv" > "$D/map.spv"
+spirv-val --target-env vulkan1.1 "$D/map.spv"
+```
+
+The first command with `A` reports `parallel control=may-diverge result=may-vary`.
+Change `eb` to `be` and the condition depends only on the broadcast word.
+Change `+` to `1` with `eb` and a lane can overwrite another lane's input.
+
+| Field | Meaning |
+| --- | --- |
+| Mode and rows | `K` shader, `A` analysis, `D` dispatch, then `1`, `2` or `4` rows |
+| Count, only for `D` | Decimal number of elements from 0 through 2,147,483,647 |
+| Inputs | One letter per binding. `e` reads i, `b` reads 0, `r` reads n − 1 − i |
+| Output | `+` for a fresh binding or the zero-based index of a reused input |
+| Stages | One to eight export names separated by spaces, followed by LF |
+
+Each stage after the first must take the previous result as its sole input.
+The [dependence analysis](analysis.lyr) checks element types and rejects
+reusing any but an `e` input of the result type. An `A` request reports
+`serial: cross-lane dependence` for a possible race. Both `K` and `D`
+refuse that plan. The test is conservative even for zero and one element.
+It assumes different bindings do not alias.
+
+Each function summary tracks which parameters affect the result and
+which can change a branch. A call substitutes its actual argument masks.
+A join includes control dependence. Loop-carried values conservatively
+depend on all parameters. Uniformity refers to the scalar computation on
+active lanes, excluding the wrapper's bounds guard. A varying branch is
+legal here because no kernel has a barrier or shared-memory operation.
 
 ## Compute interface
 
-The [wrapper](kernel.lyr) uses `GLCompute`, logical addressing, the GLSL450
-memory model and entry point `main`. The only built-in input is
-`GlobalInvocationId`. Its x coordinate indexes both arrays.
+The [wrapper](device.lyr) uses `GLCompute`, logical addressing, the GLSL450
+memory model and entry point `main`. The only built-in is `GlobalInvocationId`.
+Each descriptor in set zero holds an array at offset zero with stride four.
+Read-only inputs come first. A fresh write-only output follows them. A reused
+binding is read-write. The push constant at offset zero is the unsigned
+32-bit element count. Bind at least four bytes for a broadcast and `4*n`
+bytes for each full array, checking sizes without wrapping.
 
-| Resource | Layout |
-| --- | --- |
-| Set 0, binding 0 | Read-only storage buffer, array of words at offset 0, stride 4 |
-| Set 0, binding 1 | Write-only storage buffer with the same layout |
-| Push constant | Unsigned 32-bit element count at offset 0 |
-| Local size | 64 × 1 × 1 |
+A workgroup of 64 × 1 × 1 covers a tile with T rows of 64 elements. For
+`n > 0` dispatch `1 + (n - 1) / (64*T)` groups in x and one each in y and z.
+The bare module uses T = 1. Respect the device limits and skip zero work.
+Lane j in group g handles `64*(g*T + row) + j`. Neighboring lanes visit
+neighboring elements at each step for forward and reverse reads. The
+selection on `i < n` guards each row separately. A fused stage consumes an
+SSA value without an intermediate array or another dispatch. No automatic
+loop extraction, shared-memory staging or device-specific tuning is assumed.
 
-Bind disjoint ranges covering at least `4*n` bytes each. Check the byte count
-without wrapping and respect the device's buffer and workgroup limits. For
-`n > 0` dispatch `1 + (n - 1) / 64` groups in x and one each in y and z. For
-zero elements the host can skip the dispatch. The selection on `i < n` guards
-both accesses. Synchronize writes before the dispatch and make the results
-visible before reading them back. Coda flat memory stays separate from these
-buffers. No loop or shared memory access is inferred from the scalar function.
+A `D` request prepends eight little-endian words to the same shader as `K`.
+The first four bytes are `LGP1`, then come the element count, rows, number
+of inputs, output binding and three access codes (0 for each or unused,
+1 for broadcast, 2 for reverse). The [host](../../lyren/std/shader/vulkan.c)
+allocates distinct buffers. Synchronize shader writes before host readback.
 
 See the [Vulkan compute guide](https://docs.vulkan.org/guide/latest/compute_shaders.html)
 and the [SPIR-V specification](https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html).
@@ -112,6 +173,17 @@ and the [SPIR-V specification](https://registry.khronos.org/SPIR-V/specs/unified
 checks refusals, including verifier errors. The reference uses the instruction
 encodings of `spirv-as --target-env vulkan1.1 --preserve-numeric-ids` with the
 generator word set to zero. An unused private function must leave it unchanged.
+
+[kernels.txt](../../tests/compiler/coda/graph/kernels.txt) gives a name,
+module, request line (or `-`) and answer. The answer is an analysis report,
+a refusal or an instruction trace
+after `ops`. The trace reads instruction word counts and keeps NonWritable
+and NonReadable (`r`, `w`), calls (`F`), loads and stores (`R`, `S`), bitcasts
+(`B`), phis (`P`), loop and selection merges (`L`, `?`) and unconditional
+branches (`J`). [Nested loops](../../tests/compiler/coda/graph/modules/gpu_loops.coda)
+need a separate continue block when the body ends at another construct's merge. The
+dispatch case also checks the eight words preceding the shader and the
+request from the [Lyren example](../../lyren/std/shader/dispatch.lyr).
 
 To replay the optional [Vulkan caller](../../tests/compiler/coda/spirv/map.c),
 continue after **Try it** with a Vulkan 1.1 device, headers, loader and
