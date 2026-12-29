@@ -3,12 +3,21 @@
 let env.core.(
   effect.(attempt, fail, log),
   failure.(oom),
-  mem.(alloc),
-  option.(none, some),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+  option.(none, option, some),
   result.(err, ok),
   text.(str, string),
 )
-let env.std.(host.(success), encoding.html, io.(println), net.url, text, text.ascii)
+let env.std.(
+  host.(success),
+  encoding.html,
+  io.(println),
+  net.url,
+  num.(hexadecimal),
+  parse, text, text.ascii, text.builder,
+  text.builder.(builder),
+)
 
 let feed := """
   <?xml version="1.0"?>
@@ -77,8 +86,8 @@ let inside : str -> str -> str -> str :=
       | none           -> ""
       | some (body, _) -> body
 
-// CDATA is already literal. Decode ampersands last so &amp;lt; stays &lt;.
-let value : str -> str -> str -> string :=
+// CDATA is already literal. Only decode references in ordinary text.
+let value : str -> str -> str -> string / alloc, fail oom :=
   | start stop source -> (
     let body := inside start stop source;
     match text.drop_start "<![CDATA[" body with
@@ -88,11 +97,61 @@ let value : str -> str -> str -> string :=
         | none         -> ""
   )
 
-let decoded : str -> string :=
-  | source -> (
-    let lt         := text.replace "&lt;" "<" source;
-    let gt         := text.replace "&gt;"   ">"  (string.view lt);
-    let quote      := text.replace "&quot;" "\"" (string.view gt);
-    let apostrophe := text.replace "&apos;" "'"  (string.view quote);
-    text.replace "&amp;" "&" (string.view apostrophe)
+let decoded : str -> string / alloc, fail oom :=
+  | source -> match text.cut "&" source with
+    | none -> "${source}"
+    | some (first, rest) -> (
+      let room := arena 4294967295;
+      let out  := mut (builder.empty_in room);
+      builder.add first out;
+      let made := text.split "&" reference out rest;
+      builder.text (ref made)
+    )
+
+// Each part starts after an original ampersand. Never read the decoded text
+// again, so &amp;lt; stays &lt;.
+let reference : builder -> str -> builder / alloc, fail oom :=
+  | before part -> (
+    let out := mut before;
+    let (code, tail) := match text.cut ";" part with
+      | some (name, rest) -> (character name, rest)
+      | none              -> (none, "");
+    match code with
+      | some n -> (
+        builder.add_char n out;
+        builder.add tail out
+      )
+      | none   -> (
+        builder.add "&"  out;
+        builder.add part out
+      );
+    out
   )
+
+let character : str -> option u32 :=
+  | "lt"   -> some 60
+  | "gt"   -> some 62
+  | "quot" -> some 34
+  | "apos" -> some 39
+  | "amp"  -> some 38
+  | name   -> match text.drop_start "#" name with
+    | none -> none
+    | some digits -> (
+      let code := match text.drop_start "x" digits with
+        | some hex -> parse.based hexadecimal 1114111 hex
+        | none     -> parse.natural 1114111 digits;
+      match code with
+        | ok n when n ≤ 1114111 -> legal (u32 n)
+        | _                     -> none
+    )
+
+// XML admits three controls and excludes the surrogates, U+FFFE and U+FFFF.
+let legal : u32 -> option u32 :=
+  | 9             -> some 9
+  | 10            -> some 10
+  | 13            -> some 13
+  | n when n < 32 -> none
+  | n when n - 55296 < 2048 -> none
+  | 65534 -> none
+  | 65535 -> none
+  | n     -> some n
