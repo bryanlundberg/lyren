@@ -81,6 +81,7 @@ second check. The write between them stays where it was.
 
 Keep the last comparison for each base. Require dominance. Fields can
 have different scales and lie in different groups, even across a wrap.
+Use [fixed low bits](../../tests/compiler/coda/graph/forward.md#field-residues) before comparing them.
 
 ### Shifted fields
 

@@ -190,3 +190,30 @@ so flipping bit 28 gives B + q. The upper end in `flip` is 7q + 6.
 - At scale B + 1 the lower end is (q − 7)B + q modulo 2^32, since
   B² vanishes. At q = 7 the loop runs from 7 up to 55, giving 48
   iterations. Keep the vector copy.
+
+## Field residues
+
+The [affine query](../../../../coda/graph/affine.lyr) writes a base with
+fixed low bits as `r + step*j`. Compare both addresses using the same j.
+For a difference of two forms on one base, subtract their scales before
+applying the step. With distinct bases their indices stay independent.
+
+In [residue_checks](modules/residue_checks.coda) clearing the low three
+bits, then shifting right by one gives a multiple b of four. This also
+holds with a signed shift by 33, since the count is taken modulo 32.
+In `twice`, let a be `5*b` modulo 2^32. If a is below 64 it is at most
+60. Then `10*b + 7` is at most 127, even if the first product wrapped.
+In `past`, input 24 gives b = 12 and adding eight reaches 128.
+In `third`, unsigned division by three takes 184 to 61. In `odd`,
+312 modulo 255 gives 57. Neither operation preserves the needed bits.
+
+In [residue_reads](modules/residue_reads.coda), a byte store succeeds at
+a multiple of four. With a page boundary at 65536 the last such start
+is 65532. A read three bytes later is safe. Four bytes later it can trap.
+In `half`, setting bit 2 before unsigned division by two makes the start
+two modulo four. One more byte is safe, but a halfword there might cross
+the end. The original store can still trap, so retain it.
+
+Compare the [checks](modules/residue_checks_less.coda) and
+[reads](modules/residue_reads_less.coda) with the [edits](forwarding.txt),
+[calls](field_actions.txt) and [counts](steps.txt).

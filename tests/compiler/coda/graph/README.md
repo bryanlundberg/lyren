@@ -293,7 +293,6 @@ returns 0. The original traps for `zero` and returns 1 for `overflow`. See
 [Suite 52](passes.lyr) asks the [optimizer](../../../../coda/graph/README.md#optimize-a-module)
 to replay [passes](passes.txt), [bounds](bounds.txt), [remaining](remaining.txt)
 and [forwarding](forwarding.txt). The [audit](runs.lyr) reuses the action rows.
-It scans runs, actions and [pass requests](modules.lyr) without joining the three.
 Each row is `NAME | MODULE | EDIT | REQUEST | ANSWER`, with MODULE and EDIT as in
 cases.txt. For `stretched`, `d` gives the length of a chain whose blocks read values
 of the first block. With `p`, a loop scales a sum near the value limit.
@@ -435,9 +434,10 @@ These answers were checked by hand. Three comparisons of runs look for wrong
 numbers. The first and the last use the longest order of all passes:
 
 - Each completed run of runs.txt, arithmetic.txt, brief.txt, actions.txt,
-  remaining_actions.txt, access_actions.txt, loop_actions.txt, sends.txt, flat.txt,
-  rewrites.txt, data.txt, floats.txt, references.txt, atomics.txt, threads.txt, vectors.txt
-  or features.txt keeps its output and units, including all 532 results in numbers.json.
+  remaining_actions.txt, access_actions.txt, loop_actions.txt, field_actions.txt,
+  sends.txt, flat.txt, rewrites.txt, data.txt, floats.txt, references.txt, atomics.txt,
+  threads.txt, vectors.txt or features.txt keeps its output and units, as do the 532
+  results in numbers.json.
 - [sweep.lyr](sweep.lyr) writes a function for each operation. It compares the operation
   on a literal, which a rule can change, with the operation on an input of the same
   value. It goes through all 8-bit numbers x, with eight numbers on either side, for
