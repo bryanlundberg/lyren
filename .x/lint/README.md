@@ -206,6 +206,34 @@ done | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
 )
 ```
 
+## Check non-closing marks in Markdown
+
+A run of backticks or tildes can be code. A matching closing fence
+ends the block before L8 checks the line. Otherwise, the marks already
+read while testing the fence count exactly as they do in a source file.
+Report the first excess mark even before a comment or the end of a file.
+A run starting after 89 spaces first reports at column 90.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+printf -v marks '~%.0s' {1..89}
+printf -v close '`%.0s' {1..89}
+{
+  printf 'in.md\0```lyren\n%87s~~\n%s//ok\r\n' '' "$marks"
+  printf '%89s~x\r%sx\n%s\n%s\n\0' '' "$marks" "$close" "$marks"
+  printf 'other.md\0```sh\n%s\n%s\n\0' "$marks" "$close"
+  printf 'last.md\0~~~lyren\n%87s~~\0' ''
+} | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
+  for at in 2:89 3:89 4:90 5:89 end 2:89; do
+    if test "$at" = end; then printf '\0\0'; continue; fi
+    printf 'L8@%s Code exceeds 88 columns\t' "$at"
+    printf 'Break the expression at an argument boundary.\n'
+  done
+  printf '\0'
+)
+```
+
 ## Replay long Markdown batches
 
 The [width rule](code_width.lyr) must finish a batch in one process.
