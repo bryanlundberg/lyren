@@ -253,3 +253,21 @@ the first can trap before that charge. With only one unit left, the
 run must trap on input -1 and exhaust its budget on input zero. See
 the [result](modules/covered_bytes_less.coda), [calls](data.txt),
 [edits](remaining.txt) and [instruction counts](steps.txt).
+
+## Tagged products
+
+In [tagged_products](modules/tagged_products.coda) the two factors of
+`odd` are `4*(x | 0x40000000) + 1` and `4*x + 3`. The tag vanishes
+when multiplied by four. The product is `16*x*(x+1) + 3` modulo 2^32.
+One of x and x+1 is even, so the low five bits give 3. The sixth
+bit differs at zero and one in `more`. In `joined` both inputs give
+2 modulo four and those six bits give 35.
+
+[Align](../../../../coda/graph/affine.lyr) the forms before looking up
+the [fixed bits](../../../../coda/graph/bounds.md#products-of-affine-forms)
+of the common base. In `pair` both bases need projection. In `low`
+the mask also clears the bottom bit, and in `distinct` the two inputs
+are independent. Either change lets the product end in 4. In `divide`
+the result is always zero on return but the division can still trap.
+See the [result](modules/tagged_products_less.coda), [calls](arithmetic.txt),
+[edits](remaining.txt) and [instruction counts](steps.txt).

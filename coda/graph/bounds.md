@@ -334,9 +334,9 @@ be 8 or 0. The remainder by 8 would be 1 but the divisor can still trap.
 
 ## Products of affine forms
 
-The factors of a product can vary together. Use [affine forms](affine.lyr)
-only when both lead to the same SSA base. Write that base as `r + d*k`
-from its fixed low bits, then substitute in both forms. For example
+Align both [affine forms](affine.lyr) to find a common SSA base even for
+[tagged products](../../tests/compiler/coda/graph/runs.md#tagged-products).
+Write that base as `r + d*k` from its fixed low bits. For example
 `4*x + 3` becomes `(4*r + 3) + 4*d*k`. A free low bit gives r = 0 and d = 1.
 
 For the resulting factors `p + m*k` and `q + n*k`, the first product is

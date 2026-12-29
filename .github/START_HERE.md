@@ -443,7 +443,7 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation. Suite 89 checks [short records](../tests/compiler/coda/graph/remembered.md#short-records) in the shared log.
 
 `fold` shares [product bits](../coda/graph/bounds.md#bits-of-a-word) and [repeated operands](../tests/compiler/coda/graph/modules/repeated_bits.coda) with `ranges` and [nested masks](../tests/compiler/coda/graph/dependences.md#nested-masks) with `affine`.
-`ranges` uses [doubled indices](../coda/graph/bounds.md#scalar-evolution), [affine products](../coda/graph/bounds.md#products-of-affine-forms),
+`ranges` uses [doubled indices](../coda/graph/bounds.md#scalar-evolution), [affine products](../coda/graph/bounds.md#products-of-affine-forms) with [tagged factors](../tests/compiler/coda/graph/runs.md#tagged-products),
 [scaled tags](../tests/compiler/coda/graph/dependences.md#scaled-tags) and [slices](../coda/graph/bounds.md#bit-slices) in [loops](../tests/compiler/coda/graph/loops.md).
 It recovers [indices from tagged sums](../coda/graph/bounds.md#aligned-addresses) and [scattered fields](../coda/graph/bounds.md#separated-bits). It bounds [differences](../tests/compiler/coda/graph/loops.md#path-differences) on each path.
 Suite 52 checks [unsigned order](../tests/compiler/coda/graph/loops.md#unsigned-order) and [minimum trip counts](../tests/compiler/coda/graph/loops.md#minimum-trip-counts) at wraps, including [stepped inputs](../tests/compiler/coda/graph/loops.md#stepped-inputs) and [tagged operands](../coda/graph/checks.md#tagged-operands).
