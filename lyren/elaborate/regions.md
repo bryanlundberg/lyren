@@ -428,9 +428,11 @@ unsupported `region`, also in some correct programs:
   providers, gives back a box that it was given, requests from the scope
   around it, or gives a result, an option or a sum of a box.
 - A result both of whose sides may keep storage, as `result (box u32) (box u32)`,
-  or whose error type is not known yet, as that of an `ok` without a signature. Which
-  side the value holds is open, see
-  [MEM.ALLOC.790](../.x/tests/ownership/allocation/results.lyr).
+  where it meets a written type or comes from the arms of a match: those only may keep
+  what they bring, and the checker rebuilds a result around one stored side alone, see
+  [MEM.ALLOC.790](../.x/tests/ownership/allocation/results.lyr). Built in place, as an
+  `ok` whose error type no signature tells, it has the region of the side that ends
+  first (`held_region`), so MEM.ALLOC.802 is rejected.
 - A function with a written result type gives a tree of a local arena. The type that
   its sequence is checked against notes no arena, so behind
   `make : () -> result tree oom / alloc` the result of MEM.ALLOC.786 is unsupported,
