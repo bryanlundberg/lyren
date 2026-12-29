@@ -215,6 +215,15 @@ the loop.
   Keeping only undecided pairs leaves room for more streams within
   the limits of 40 tests and 16 addresses.
 
+  A test can also fail on every entry. Check the arc of the difference
+  and the two individual arcs separately. If either proof puts every
+  shifted gap in 0..cap, keep the scalar loop alone. For two orders
+  require the residue to rule out zero first. To test containment,
+  subtract cap from the shifted gaps. The complement becomes
+  1..(2^32 - 1 - cap), so [confined](bounds.lyr) can use the same
+  distance query as above. For a reverse order, negate the relative
+  arc and exchange its endpoints. See [unavoidable dependences](../../tests/compiler/coda/graph/loops.md#unavoidable-dependences).
+
   Two remaining pairs can need the same test. For loads from `x`
   and `x + 64` followed by stores to `y` and `y + 64`, four pairs
   give just three distances, `y - x` and that word plus or minus 64.

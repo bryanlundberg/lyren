@@ -459,9 +459,9 @@ let each_pair : bytes -> u32 -> u32 -> bool :=
         | false -> false
         | true  -> at_risk b k i;
       let fine := match true with
-        | _ when both there back -> asks b x y i k both_orders
-        | _ when there           -> asks b x y i k 0
-        | _ when back            -> asks b y x k i 0
+        | _ when both there back -> asks b i k both_orders low high
+        | _ when there           -> asks b i k 0 low high
+        | _ when back            -> asks b k i 0 (0 - high) (0 - low)
         | _                      -> true;
       match fine with
         | false -> false
@@ -497,29 +497,46 @@ let {pub} window : u32 -> (u32, u32) :=
     | false -> (15, 30)
 
 let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b x y i k ways -> (
+  | b i k ways first last -> (
     let (bias, most) := window ways;
-    let left  := saved b y;
-    let right := saved b x;
+    let left  := saved b (stream k);
+    let right := saved b (stream i);
     let (low, high) := affine.residues b left right bias;
+    // Equal starts shift to all ones for a single order. With both
+    // orders they shift to 15, reachable from a lower minimum exactly
+    // when all fixed bits are ones. Remember this for a later pair.
+    let key := match high with
+      | 4294967295 -> ways + 1
+      | _          -> ways;
     match true with
       | _ when most < low      -> true
       // A minimum of 15 leaves only equal starts inside the window.
       // The next possible distance is at least 16 bytes away.
       | _ when low = 15        -> true
       | _ when high < most + 1 -> false
-      | _ -> (
-        // Equal starts shift to all ones for a single order. With both
-        // orders they shift to 15, reachable from a lower minimum exactly
-        // when all fixed bits are ones. Remember this for a later pair.
-        let key := match high with
-          | 4294967295 -> ways + 1
-          | _          -> ways;
-        match cells.load b stream_count with
-          | 2 -> note_test b i k key 0
-          | _ -> share_test b i k key (affine.gap left right)
-      )
+      | _ when forced b i k key first last -> false
+      | _ -> match cells.load b stream_count with
+        | 2 -> note_test b i k key 0
+        | _ -> share_test b i k key (affine.gap left right)
   )
+
+// Either bound alone can force every distance into the unsafe window.
+// With both orders, equal starts are a hole in that window. Keep the
+// copy if the residue still allows equality.
+let forced : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b i k key first last -> match key with
+    | _ when key = allow_equal -> false
+    | _ -> (
+      let (bias, most) := window key;
+      match bounds.confined 0 0 first last bias most with
+        | true  -> true
+        | false -> (
+          let x := starts + 8 * i;
+          let y := starts + 8 * k;
+          bounds.confined (cells.load4 b x) (cells.load4 b (x + 4))
+            (cells.load4 b y) (cells.load4 b (y + 4)) bias most
+        )
+    )
 
 let saved : bytes -> u32 -> (u32, u32, u32) :=
   | b row -> (

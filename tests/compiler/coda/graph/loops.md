@@ -216,7 +216,9 @@ from 1 to 17 and checks intersection on the circle.
 - In `forward` the gap can be 0..14. Even with both orders only
   the forward test remains. In `reverse` keep the other direction.
   In `wrap` the first address can approach 2^32 from below and the
-  second from above zero. Keep a test across this boundary.
+  second from above zero. The gap is always in 1..15, so keep only
+  the scalar loop. Starting at −22 admits 15 through 29 and needs a
+  test. Starting at −23 admits 16 through 30 and needs none.
 - For `unknown` with inputs 19 and 0, the addresses are 18 and 23.
   The byte 9 moves five bytes per overlapping copy and reaches byte
   58. The load at 55 reads 9 in its high byte.
@@ -353,3 +355,24 @@ two variables can differ. See [calls](remaining_actions.txt) and
 of sampled intervals with steps 1 through 17. Use a short arc containing
 the actual gap. Check the overshoot and turn count by quotient and
 remainder, including zero when the loop skips its body.
+
+## Unavoidable dependences
+
+In [tight](modules/blocked_pairs.coda) the starts are `8*x` and `10*x + 1`
+with x between 0 and 7. Their gap is always in 1..15. Even though the
+individual intervals overlap, the vector test always fails. Moving the
+second start by one in either direction admits 0 or 16. Keep both
+copies in `alias` and `edge`.
+
+In `odd`, both orders matter. The gap `2*x - 7` crosses zero but is
+always odd. Adding one makes equality possible in `equal`. In `reverse`
+the gap is in −15..−1. In `bands`, two independent inputs give 0..7 and
+8..15. Moving the second interval up by one admits 16 in `loose`.
+Compare [the four remaining copies](modules/blocked_pairs_less.coda)
+and [the edits](remaining.txt). Run the [original](remaining_actions.txt)
+and [rewritten](vectors.txt) functions with the same overlapping words.
+
+[distances.lyr](distances.lyr) checks both shifted windows for four
+orientations of 3,025 pairs of sample intervals. In each of the 24,200
+cases, walk the two arcs until a difference lies outside the window
+or every pair of words has been checked.
