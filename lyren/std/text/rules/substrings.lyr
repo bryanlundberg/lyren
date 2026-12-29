@@ -1,7 +1,7 @@
 // Byte offsets in arbitrary input, including malformed UTF-8 and zero bytes.
 let env.core.(
   array.(slice),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   mem.(ref),
   num.(u8, u32),
   option.(none, option, some),
@@ -14,8 +14,8 @@ let {pub} place := (
 
 // Even an empty part needs an offset in the text or at its end.
 let {pub} is_at : ref (slice u8) -> ref (slice u8) -> u32 -> bool :=
-  | part text at when at ≤ slice.len text -> same_from part text 0 at
-  | _ _ _ -> false
+  | _ text at when slice.len text < at -> false
+  | part text at -> same_from part text 0 at
 
 let same_from : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> bool :=
   | part _ done _ when done = slice.len part -> true
@@ -38,9 +38,9 @@ let {pub} first : ref (slice u8) -> ref (slice u8) -> place :=
   | part text -> next part text 0
 
 let {pub} next : ref (slice u8) -> ref (slice u8) -> u32 -> place :=
+  | _ text at when slice.len text < at   -> missing
   | part text at when 0 < slice.len part -> seek part text part[0] at
-  | _ text at when at ≤ slice.len text   -> found at
-  | _ _ _ -> missing
+  | _ _ at -> found at
 
 // A single split accepts an empty match. Callers that repeat a search
 // exclude the empty separator before resuming at the exclusive end.
@@ -53,24 +53,23 @@ let {pub} next_span : ref (slice u8) -> ref (slice u8) -> u32 -> option (u32, u3
 let seek : ref (slice u8) -> ref (slice u8) -> u8 -> u32 -> place :=
   | part text lead at when at < slice.len text -> (
     match text[at] with
-      | c when c = lead -> (
-        match same_from part text 1 (at + 1) with
-          | true  -> found at
-          | false -> seek part text lead (at + 1)
-      )
-      | _               -> seek part text lead (at + 1)
+      | c when decide_bool (c = lead) ∧ same_from part text 1 (at + 1) -> found at
+      | _ -> seek part text lead (at + 1)
   )
   | _ _ _ _ -> missing
 
 let {pub} last : ref (slice u8) -> ref (slice u8) -> place :=
-  | part text when slice.len part ≤ slice.len text ->
-    last_from part text (slice.len text - slice.len part)
-  | _ _ -> missing
+  | part text -> last_before part text (slice.len text)
 
-let last_from : ref (slice u8) -> ref (slice u8) -> u32 -> place :=
-  | part text at when is_at part text at -> found at
-  | _ _ 0        -> missing
-  | part text at -> last_from part text (at - 1)
+// The separator must fit entirely before the exclusive end. Empty
+// separators still match there, including at the start of a text.
+let {pub} last_before : ref (slice u8) -> ref (slice u8) -> u32 -> place :=
+  | _ text stop when slice.len text < stop -> missing
+  | part _ stop when stop < slice.len part -> missing
+  | part text stop when is_at part text (stop - slice.len part) ->
+    found (stop - slice.len part)
+  | _ _ 0          -> missing
+  | part text stop -> last_before part text (stop - 1)
 
 // Each nonoverlapping match consumes at least one byte.
 let {pub} count : ref (slice u8) -> ref (slice u8) -> u32 :=
