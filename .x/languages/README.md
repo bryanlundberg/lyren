@@ -56,7 +56,9 @@ compare stdout byte for byte. Empty input to `languages` gives just the header
 and separator. Inputs `2`, `3` and `4` to `cases` produce a missing NUL, a
 bad size and too many bytes. Each must make `languages` exit 1 silently.
 Input `5` adds shell files under new names. `languages` must exit 1 and print
-exactly [unlisted.txt][unlisted].
+exactly [unlisted.txt][unlisted]. Input `6` checks the two decimal digits
+of each share against [shares.txt](../../tests/compiler/languages/shares.txt),
+including leading zeros and the change from 0.09 to 0.10 percent.
 
 [mixed]: ../../tests/compiler/languages/mixed.txt
 [limit]: ../../tests/compiler/languages/limit.txt
