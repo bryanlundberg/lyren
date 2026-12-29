@@ -216,6 +216,22 @@ by returning its input proof. The
 [same argument for any map](../../../tests/dependent/library/not_fixed.lyr)
 fails with E37.
 
+Both constructions use `preserves_inclusion f` from [subset.lyr](subset.lyr).
+The existing name `fixed.monotone f` denotes this same proposition.
+
+[coinduction.lyr](coinduction.lyr) forms `greatest r f` by taking the union
+of the subsets `s` with `within s (f s)`. The witness names a subset, so
+membership is truncated and resized. Use `coinduct` to put such a subset
+inside the union. If `f` preserves inclusions, `unfold` proves the union
+itself satisfies this condition and `coinduction.fixed` gives the equation.
+
+For [two streams](../../../tests/dependent/library/streams.lyr), one step
+compares their current bits and advances the position. A proof of agreement
+at every position gives membership at zero. Conversely, unfolding from zero
+gives agreement at every position and hence equality of streams. A
+[candidate containing only zero](../../../tests/dependent/library/not_invariant.lyr)
+fails the successor condition.
+
 ## Power sets
 
 [power.lyr](power.lyr) proves `propositions u`, that the propositions
