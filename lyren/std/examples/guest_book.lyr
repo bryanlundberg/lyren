@@ -1,0 +1,88 @@
+// Answer a form over HTTP without opening a connection. The cookie and the form
+// supply text for the page, so escape both before putting them into HTML.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt, fail),
+  mem.(alloc, ref),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  encoding.hex, encoding.html, encoding.percent,
+  host.(success),
+  http,
+  http.(field, post, reply, request),
+  io.(print),
+  option, text, text.ascii,
+)
+
+let main :=
+  | () -> (
+    let line  := "POST /guests?lang=en HTTP/1.1\r\nHost: tea.example\r\n";
+    let guest := "Cookie: name=Mio; theme=dark\r\n";
+    let kind  := "Content-Type: application/x-www-form-urlencoded; charset=utf-8\r\n";
+    let form  := "Content-Length: 27\r\n\r\nwords=I+%3C3+tea&stars=5%21";
+    let sent  := "${line}${guest}${kind}${form}";
+    let (answer, _) := http.talk respond () (str.bytes (string.view sent));
+    text.replace "\r\n" "\n" (string.view answer) |> print;
+    success
+  )
+
+let respond : request -> ref s -> reply s / field, alloc :=
+  | (post ("/guests", body)) _ -> (
+    let kind := field "Content-Type" |> option.or_value "";
+    match is_form (string.view kind) with
+      | false -> http.text "Send a form.\n" |> http.status 415
+      | true  -> (
+        let cookie := field "Cookie" |> option.or_value "";
+        let guest  := text.split ";" name none (string.view cookie)
+          |> option.or_value "";
+        match with (
+          attempt hex.problem
+        ) (text.split "&" words none (string.view body)) with
+          | err _    -> http.text "Bad form.\n" |> http.status 400
+          | ok entry -> page guest (entry |> option.or_value "")
+      )
+  )
+  | _ _ -> http.text "Nothing is here.\n" |> http.status 404
+
+let is_form : str -> bool :=
+  | source -> (
+    let kind := match text.cut ";" source with
+      | some (first, _) -> first
+      | none            -> source;
+    ascii.same "application/x-www-form-urlencoded" (text.trim kind)
+  )
+
+let name : option string -> str -> option string :=
+  | (some found) _ -> some found
+  | none part -> match text.cut "=" (text.trim part) with
+    | some ("name", value) -> some "${value}"
+    | _                    -> none
+
+// Split before decoding so an escaped ampersand stays in the message.
+let words : option string -> str -> option string / alloc, fail hex.problem :=
+  | (some found) _ -> some found
+  | none part -> match text.cut "=" part with
+    | some (key, value) -> (
+      let decoded := decode key;
+      match string.view decoded with
+        | "words" -> some (decode value)
+        | _       -> none
+    )
+    | _                 -> none
+
+let decode : str -> string / alloc, fail hex.problem :=
+  | part -> (
+    let spaced := text.replace "+" " " part;
+    percent.text (string.view spaced)
+  )
+
+let page : string -> string -> reply s :=
+  | guest entry -> (
+    let who     := html.encode (string.view guest);
+    let message := html.encode (string.view entry);
+    http.html "<p>${who} says: ${message}</p>\n"
+      |> http.with_field "Set-Cookie" "seen=1; Max-Age=3600"
+  )

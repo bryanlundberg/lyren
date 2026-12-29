@@ -10,7 +10,7 @@ lyr run lyren/std/examples/photos.lyr
 | Program | What it does | Modules |
 | --- | --- | --- |
 | [feed](s0/feed.lyr) | Turns an RSS feed into a page, with whole links and without the ones that run a script | [xml](../encoding/README.md#xml), [html](../encoding/README.md#texts-inside-of-other-texts), [url](../net/README.md#urls), [template](../text/README.md#templates) |
-| [guest_book](s0/guest_book.lyr) | Answers a request of HTTP that brings a form and a cookie | [http](../net/http/README.md), [cookie](../net/http/README.md#cookies), [query](../net/README.md#urls), [media](../encoding/mime/README.md), [template](../text/README.md#templates) |
+| [guest_book](guest_book.lyr) | Answers an HTTP form using a cookie and escapes both inputs for HTML | [http](../next/http.md), [percent](../next/encoding.md#texts-inside-of-a-url), [html](../next/encoding.md#texts-inside-of-html) |
 | [login](s0/login.lyr) | Follows the answer of a server: the next request has the right target, host and cookie | [http](../net/http/README.md), [cookie](../net/http/README.md#cookies), [url](../net/README.md#urls) |
 | [letter](s0/letter.lyr) | Lists the parts of a mail with their names, types and sizes | [multipart](../encoding/mime/README.md), [table](../text/README.md#tables) |
 | [strangers](strangers.lyr) | Finds the addresses in a log that are in no allowed network | [regex](../regex/README.md), [address and block](../next/address.md) |
@@ -19,6 +19,12 @@ lyr run lyren/std/examples/photos.lyr
 | [photos](photos.lyr) | Gives files a name that starts with their date, and tells of dates that do not exist | [regex](../regex/README.md), [calendar](../time/README.md#the-calendar), [path](../fs/path.md) |
 | [ignored](ignored.lyr) | Applies the last matching ignore rule, as in the [S0 example](s0/ignored.lyr) | [pattern](../next/text.md#globs), [text](../next/text.md) |
 | [setting](setting.lyr) | Changes the first matching setting or adds it, then shows a unified diff with one line of context | [diff](../next/diff.md), [text](../next/text.md) |
+
+[guest_book](guest_book.lyr) passes the same request bytes as the
+[S0 guest book](s0/guest_book.lyr) to `http.talk`. The example reads a simple
+name cookie and splits the form before decoding it, so `%26` in a message stays
+part of the message. The HTTP writer counts the escaped body, including its
+last newline. The two versions print the same 137 bytes.
 
 The programs in [s0](s0) read an empty input, as in
 `lyr run lyren/std/examples/s0/feed.lyr < /dev/null`. The [S0 version of
