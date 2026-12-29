@@ -12,8 +12,10 @@
 // Several clauses with one type for their input become the arms of a match, as those
 // under a signature do, see lyren/elaborate/arms.lyr. The first arm whose guard holds
 // is the first clause whose guard holds. A clause for () is a function of its own,
-// which a call with () takes. Any other set is unsupported, since the checker alone
-// knows which clause an argument meets.
+// which a call with () takes. Clauses whose inputs write several types of the prelude,
+// as (t : str) and (t : string), are a function for each type, and a call takes the
+// one that its argument chooses, as for an overload set, see chosen_seals. Any other
+// set is unsupported, since the checker alone knows which clause an argument meets.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -22,13 +24,17 @@ let seals_word := 1
 
 let seals_unit := 2
 
+// The clauses that take the type t of the prelude have seals_typed + t. The codes of
+// those types are below type_primitive_end, so the detail of a node holds them.
+let seals_typed := 32
+
 // The checker takes at most this many clauses. Each one nests a call of the reader.
 let sealing_limit := 32
 
 let call_sealed : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node index argument -> (
     let ty       := record_type g b index;
-    let seals    := seals_of b argument;
+    let seals    := argument_seals g b (declared_value g index) argument;
     let function := sealing_function g b index seals 0;
     match generation_failed g with
       | true  -> (0, 0)
@@ -44,17 +50,95 @@ let call_sealed : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
-let seals_of : bytes -> u32 -> u32 :=
-  | b input -> match unit_group b input with
-    | true  -> seals_unit
-    | false -> seals_word
+// What an argument meets: the clause for () if it is (), the clauses of the type that
+// it chooses where they take several, and else the clauses that take a value.
+let argument_seals : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b value argument -> (
+    let clauses := sealing_clauses b value;
+    match true with
+      | _ when unit_group b argument    -> seals_unit
+      | _ when mixed_inputs g b clauses -> chosen_seals g b clauses argument
+      | _                               -> seals_word
+  )
+
+// The clauses of the type that an argument chooses, as literal_overload reads it: a
+// numeral those of the only number type, true and false those of bool, a text literal
+// those of str if it has no hole and a clause takes a str, else those of string, and
+// any other argument those of the type that it shows before it runs, as a local or a
+// full call does, see shown_domain.
+let chosen_seals : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b clauses argument -> (
+    let value := unwrapped b argument;
+    let ty    := match true with
+      | _ when numeral_node b value -> unique_number g b clauses 0
+      | _ when true_word b value    -> type_bool
+      | _ when false_word b value   -> type_bool
+      | _ when opposite (node_kind b value = tree_string) -> shown_domain g b value
+      | _ when 0 < first_child b value             -> type_string
+      | _ when 0 < first_word g b clauses type_str -> type_str
+      | _                                          -> type_string;
+    match first_word g b clauses ty with
+      | 0 -> lacking g lacking_input (node_start b argument)
+      | _ -> seals_typed + ty
+  )
+
+// Whether the clauses that take a value write types of the prelude for it, and not all
+// the same one, as (t : str) and (t : string) do.
+let mixed_inputs : bytes -> bytes -> u32 -> bool :=
+  | g b clauses -> match all_prelude g b clauses with
+    | true  -> differs g b clauses 0
+    | false -> false
+
+let all_prelude : bytes -> bytes -> u32 -> bool :=
+  | g b clause -> match clause with
+    | 0 -> true
+    | _ when for_unit b clause            -> all_prelude g b (next_sibling b clause)
+    | _ when prelude_first g b clause = 0 -> false
+    | _                                   -> all_prelude g b (next_sibling b clause)
+
+// Whether a clause that takes a value takes another type than found, the first one's.
+let differs : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b clause found -> match clause with
+    | 0 -> false
+    | _ when for_unit b clause -> differs g b (next_sibling b clause) found
+    | _ -> (
+      let ty := prelude_first g b clause;
+      match true with
+        | _ when found = 0  -> differs g b (next_sibling b clause) ty
+        | _ when ty = found -> differs g b (next_sibling b clause) found
+        | _                 -> true
+    )
+
+// Whether a clause runs for (), as | () -> e does.
+let for_unit : bytes -> u32 -> bool :=
+  | b clause -> unit_group b (clause_input b clause)
+
+// The type of the prelude that the input of a clause writes, as takes_word in
+// callbacks.lyr reads it, or zero.
+let prelude_first : bytes -> bytes -> u32 -> u32 :=
+  | g b clause -> (
+    let written := written_first g b clause;
+    match true with
+      | _ when written = 0               -> 0
+      | _ when bool_word b written       -> type_bool
+      | _ when 0 < number_word b written -> number_word b written
+      | _                                -> text_type b written
+  )
+
+// What a clause runs for: (), or a value, of its own type where the clauses take
+// several.
+let clause_seals : bytes -> bytes -> u32 -> bool -> u32 :=
+  | g b clause mixed -> match true with
+    | _ when for_unit b clause -> seals_unit
+    | _ when mixed             -> seals_typed + prelude_first g b clause
+    | _                        -> seals_word
 
 // An argument that is () only by its type meets the clause for (), and nothing here
 // knows that before the argument is lowered. So a wrong type is only what is not read
 // yet.
 let doubt_clause : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b value argument -> (
-    let units := clauses_that b (sealing_clauses b value) seals_unit 0;
+    let units := clauses_that g b (sealing_clauses b value) seals_unit false 0;
     match true with
       | _ when units = 0 -> 0
       | _ when generation_verdict g = generation_rejected -> (
@@ -74,12 +158,12 @@ let sealing_set : bytes -> u32 -> u32 :=
 let sealed_carrier : bytes -> u32 -> u32 :=
   | b value -> next_sibling b (first_child b value)
 
-let clauses_that : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b clause seals count -> match clause with
+let clauses_that : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | g b clause seals mixed count -> match clause with
     | 0 -> count
-    | _ when seals_of b (clause_input b clause) = seals ->
-      clauses_that b (next_sibling b clause) seals (count + 1)
-    | _ -> clauses_that b (next_sibling b clause) seals count
+    | _ when clause_seals g b clause mixed = seals ->
+      clauses_that g b (next_sibling b clause) seals mixed (count + 1)
+    | _ -> clauses_that g b (next_sibling b clause) seals mixed count
 
 let clause_input : bytes -> u32 -> u32 :=
   | b clause -> first_child b (first_child b clause)
@@ -98,10 +182,35 @@ let runs_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | true  -> node_with b (declared_value g place) tree_clauses seals
       | false -> false
 
-// Whether a function runs the clause of a type for (). The other function of the type
-// has its name.
-let seals_nothing : bytes -> bytes -> u32 -> bool :=
-  | g b place -> node_with b (declared_value g place) tree_clauses seals_unit
+// Whether a function runs the clause of a type for () or the clauses of one type among
+// several. Each such function has a name of its own, see instances.lyr, since the
+// function of the other clauses has the name of the type. The parse filter gives
+// other groups of clauses details too, as that of an operator in (_ + _), so a detail
+// of seals_typed or more counts only where declare_sealing made the function.
+let sealed_apart : bytes -> bytes -> u32 -> bool :=
+  | g b place -> (
+    let value  := declared_value g place;
+    let detail := node_detail b value;
+    match true with
+      | _ when opposite (node_kind b value = tree_clauses) -> false
+      | _ when detail = seals_unit  -> true
+      | _ when detail < seals_typed -> false
+      | _                           -> runs_sealing g b place
+  )
+
+// Whether declare_sealing made a function: it has the name of a type of the unit with
+// constructor clauses, and the group that it runs starts where they do.
+let runs_sealing : bytes -> bytes -> u32 -> bool :=
+  | g b place -> match find_declared g b (declared_name g place) with
+    | 0 -> false
+    | owner when owner = place + 1 -> false
+    | owner when opposite (declared_kind g (owner - 1) = kind_nominal) -> false
+    | owner -> (
+      let set := sealing_set b (declared_value g (owner - 1));
+      match set with
+        | 0 -> false
+        | _ -> node_start b (declared_value g place) = node_start b set
+    )
 
 let declare_sealing : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b index seals -> (
@@ -127,23 +236,24 @@ let declare_sealing : bytes -> bytes -> u32 -> u32 -> u32 :=
 let sealing_group : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b value seals -> (
     let clauses := sealing_clauses b value;
-    let first   := first_that b clauses seals;
+    let mixed   := mixed_inputs g b clauses;
+    let first   := first_that g b clauses seals mixed;
     let whole   := sealing_set b value;
-    let count   := clauses_that b clauses seals 0;
+    let count   := clauses_that g b clauses seals mixed 0;
     let clause  := match true with
       | _ when count = 0 -> lacking g lacking_input (node_start b whole)
       | _ when arm_guard b first + count = 1 -> lone_sealing g b value first
       | _ when seals = seals_unit    -> lacking g lacking_input (node_start b first)
       | _ when sealing_limit < count -> lacking g lacking_input (node_start b first)
-      | _                            -> joined_sealing g b value clauses first;
+      | _                            -> joined_sealing g b value first seals mixed;
     node_like g b whole seals clause 0
   )
 
-let first_that : bytes -> u32 -> u32 -> u32 :=
-  | b clause seals -> match clause with
+let first_that : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | g b clause seals mixed -> match clause with
     | 0 -> 0
-    | _ when seals_of b (clause_input b clause) = seals -> clause
-    | _ -> first_that b (next_sibling b clause) seals
+    | _ when clause_seals g b clause mixed = seals -> clause
+    | _ -> first_that g b (next_sibling b clause) seals mixed
 
 // One clause keeps its input and its body. A result that it writes stays as well.
 let lone_sealing : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -169,22 +279,23 @@ let carrier_result : bytes -> bytes -> u32 -> u32 -> u32 :=
 // | v : r -> match v with | x when c -> e | y -> f. The name v is the source from the
 // first input to the first body, as in arms.lyr. That text holds an arrow, so no unit
 // spells it and it hides nothing.
-let joined_sealing : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b value clauses first -> (
+let joined_sealing : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b value first seals mixed -> (
     let whole := sealing_set b value;
-    let body  := joined_match g b whole clauses first;
+    let body  := joined_match g b whole first seals mixed;
     joined_clause g b whole first (carrier_result g b value body)
   )
 
-// match v with | x when c -> e | y -> f for the clauses of whole from first on.
-let joined_match : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b whole clauses first -> (
+// match v with | x when c -> e | y -> f for the clauses of whole from first on that run
+// for seals.
+let joined_match : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b whole first seals mixed -> (
     let bar   := node_start b whole;
     let end   := node_end   b whole;
     let input := clause_input b first;
     let start := node_start b input;
     let stop  := node_start b (last_sibling b (first_child b first));
-    let arms  := sealing_arms g b (input_type b input) clauses;
+    let arms  := sealing_arms g b (input_type b input) first seals mixed;
     let inner := make_node g b tree_clauses 0  bar   end  arms  0;
     let named := make_node g b tree_name    1  start stop 0     0;
     let group := make_node g b tree_group   40 bar   bar  named inner;
@@ -203,18 +314,18 @@ let joined_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     make_node g b tree_clause 0 bar (node_end b whole) head 0
   )
 
-// The clauses from this one on that take an input of the type ty, as arms whose pattern
-// is the input without its type.
-let sealing_arms : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b ty clause -> match clause with
+// The clauses from this one on that run for seals and take an input of the type ty, as
+// arms whose pattern is the input without its type.
+let sealing_arms : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b ty clause seals mixed -> match clause with
     | 0 -> 0
     | _ when generation_failed g -> 0
-    | _ when unit_group b (clause_input b clause) ->
-      sealing_arms g b ty (next_sibling b clause)
+    | _ when opposite (clause_seals g b clause mixed = seals) ->
+      sealing_arms g b ty (next_sibling b clause) seals mixed
     | _ -> (
       let patterns := first_child b clause;
       let pattern  := arm_pattern g b ty clause;
-      let rest     := sealing_arms g b ty (next_sibling b clause);
+      let rest     := sealing_arms g b ty (next_sibling b clause) seals mixed;
       let head     := node_like g b patterns 0 pattern (next_sibling b patterns);
       node_like g b clause 0 head rest
     )
