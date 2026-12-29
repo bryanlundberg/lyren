@@ -21,11 +21,19 @@ Both precede i. Every node reaches zero through its first input.
 
 Each node stores two 16-bit indices and four bytes for local revision,
 cached revision, cached value and a reference value. The full program
-keeps records in a growing vector. The [S0 probe](scale.lyr) packs these
-fields into 800000 bytes for the 100000-node graph.
-Its largest index stored in an edge is 49999. Each edit gets a globally
-increasing revision. A node reuses its cached result exactly when the
-maximum revision across itself and its dependencies is unchanged.
+uses two 32-bit words per vector element. The first stores the left
+index in the low half and the right index in the high half. The second
+stores the four bytes in the order above, starting at the low end.
+This matches the [S0 probe](scale.lyr)'s eight bytes per node. The
+largest index stored in an edge is 49999.
+
+The incremental pass reads each parent's second word once. A missing
+parent contributes zero for both revision and payload. A cache update
+preserves the local and reference bytes. The reference pass derives
+its own indices from the node number and replaces only the high byte.
+Each edit gets a globally increasing revision. A node reuses its cached
+result exactly when the maximum revision across itself and its dependencies
+is unchanged.
 
 The program counts recomputed nodes during four successive passes.
 
@@ -56,6 +64,8 @@ for n in 1000 10000 100000; do
   printf 'nodes=%s unchanged=0 leaf=1 shared=%s\n' "$n" "$n" > "$dir/want"
   printf '00%s\n' "$n" | "$lyr" exec --dialect full .x/bench/scale_full.lyr > "$dir/got"
   cmp "$dir/want" "$dir/got"
+  printf '00%s\n' "$n" | "$lyr" exec --dialect s0 .x/bench/scale.lyr > "$dir/s0"
+  cmp "$dir/s0" "$dir/got"
 done
 for bad in '' '1000' '1000\nx' '1001\n'; do
   status=0
@@ -66,6 +76,18 @@ for bad in '' '1000' '1000\nx' '1001\n'; do
   printf 'lyr: The tool stopped early.\n' | cmp - "$dir/err"
 done
 ```
+
+For a negative control, use a scratch copy of the full program. Replace
+the left index in `construct` with zero, or change the leaf edit from
+2 to 1. With `1000` and LF the first change must fail the independent
+payload check and the second must fail the recomputation count. Both
+must exit 1 without a summary.
+
+Check both index widths at 100000 nodes. Node 99999 reads 49999 and
+33332. Masking either index to 15 bits in `update` must fail the payload
+check at this size, although 1000 nodes still pass. For an independent
+check, summing the fresh payload bytes after each pass at 100000 nodes
+gives 12484308, 12484308, 12484309 and 12507477 in that order.
 
 A timed invocation includes construction, all four topological scans,
 their full reference rebuilds and reporting. A cache hit still costs a
