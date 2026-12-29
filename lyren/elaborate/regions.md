@@ -140,6 +140,12 @@ that leaves the local arena:
   one region. So `pick old new` for `pick : f a -> f a -> f a` gives a box of the
   arena that ends first, see [higher kinds](declarations.md#higher-kinds).
 
+Parentheses around a call's head leave the checks on writes and failures
+in force. In `(cell.set) c b` and `(fail) b` the name inside the parentheses
+identifies the operation. Its arguments follow the closing parenthesis.
+See [MEM.ALLOC.850–854](../.x/tests/ownership/allocation/values.lyr) and
+[EFF.FAIL.410–412](../.x/tests/effects/failure/named.lyr).
+
 ## A write that surely escapes
 
 The type of a record, or of a vec that a write filled, does not name the region of

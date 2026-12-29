@@ -276,17 +276,6 @@ let forget_cells : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// cell.set. cell.replace, which stores too, has its check in cells.lyr.
-let sets_cell : bytes -> bytes -> u32 -> bool :=
-  | b e head -> match selects b head with
-    | false -> false
-    | true  -> (
-      let atom := first_child b head;
-      match word_code b (next_sibling b atom) with
-        | 23 -> prelude_head b e atom word_cell
-        | _  -> false
-    )
-
 // A write moves a value into a cell or a vec, which may outlast the arena that
 // the value keeps. The word that the target brings is one that it outlasts already.
 // value is the node of what moves, or zero for a part of the target itself.
@@ -581,21 +570,19 @@ let application_of : bytes -> u32 -> u32 :=
     | 11 when elaborate_type_base < type_second e t + 1 -> type_second e t
     | _                                                 -> 0
 
-let place_call : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e head ty -> (
+let place_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e head ty raised -> (
     let given  := load_word e region_given;
     let making := making_word b e head;
     let at     := node_start b head;
     match true with
       | _ when prelude_head b e head word_alloc -> mark_handler e ty
-      | _ when prelude_head b e head word_fail  -> (
+      | _ when 0 < raised -> (
         // fail x raises what x brought. An arena that the payload owns goes with it.
-        let payload := type_first e (resolve e (load_word e region_callee));
-        let word    := load_word e region_given;
-        let _       := raise_kept e payload word (load_word e region_from) at;
+        let _ := raise_kept e raised given (load_word e region_from) at;
         ty
       )
-      | _ when sets_cell b e head  -> (
+      | _ when cell_setter b e (unwrapped b head) -> (
         // cell.set moves its value into the cell once it has one.
         let target := next_sibling b head;
         let _      := match next_sibling b target with
@@ -605,7 +592,7 @@ let place_call : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
       | _ when reads_cell b e head -> place_contents  b e head ty at
       | _ when exchanges b e head  -> place_exchanged b e head ty at
-      | _ when locks b e head -> place_lock b e head ty given at
+      | _ when locks b e head      -> place_lock b e head ty given at
       | _ when counts_owners b e head ->
         match borrows_handle (counted_member_of b (first_child b head)) with
           | true  -> marked b e ty given at
@@ -646,12 +633,12 @@ let slot_result : bytes -> bytes -> u32 -> u32 -> u32 :=
 let leave_call :
   bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32, u32, u32) -> u32 :=
   | b e head result around -> (
-    let _  := count_failure b e head;
-    let _  := hold_lock e result (node_start b head);
-    let ty := match load_word e region_seen with
+    let raised := count_failure b e head;
+    let _      := hold_lock e result (node_start b head);
+    let ty     := match load_word e region_seen with
       | 0 -> result
       | _ when elaborate_failed e -> result
-      | _                         -> place_call b e head result;
+      | _                         -> place_call b e head result raised;
     let _ := close_call e around;
     bring_type e ty
   )
