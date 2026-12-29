@@ -449,7 +449,7 @@ and [slices](../coda/graph/bounds.md#bit-slices) in [loops](../tests/compiler/co
 It recovers even [scattered fields](../coda/graph/bounds.md#separated-bits).
 [Suite 52](../tests/compiler/coda/graph/README.md#passes) reads `bounds.txt`.
 `share` and `checks` [count readers](../coda/graph/use_counts.lyr) on each edge.
-[Loop copies](../coda/graph/vectors.md#loops-in-lanes) reuse block value ranges.
+[Loop copies](../coda/graph/vectors.md#loops-in-lanes) reuse block value ranges and [entry distances](../coda/graph/checks.md#short-loops).
 `abreast` checks [masked addresses](../tests/compiler/coda/graph/loops.md#masked-addresses) and [shares tests](../tests/compiler/coda/graph/loops.md#shared-tests) up to sign.
 
 The [lifter](../coda/lift/README.md) indexes function heads and marks

@@ -250,18 +250,27 @@ rounds. For `i < 3` there are at most three, even starting at zero. For
 `4294967292 < i` there are at most three, even starting at the greatest word.
 Neither loop can run the fast copy for four rounds. The pass leaves both alone.
 
-When the switch tests a count down to zero directly, one jump into the loop
-can supply a literal for that input. This also keeps the bound available when
-[`hoist`](reduction.md#a-counter-that-only-stops-the-loop) removes the comparison.
-With several ways in, a switch on entry or a computed count, the pass assumes
-the loop can run long enough.
+Use [affine forms](affine.lyr) for both ends at entry. Substitute the
+incoming arguments only on a unique direct jump. Two constant ends
+give the exact number of rounds, zero if the upper end is smaller.
+When the variable terms agree, the unsigned difference of the offsets
+bounds the number of rounds. If the test succeeds at entry, subtracting
+the ends gives that difference without wrapping. Otherwise there are
+zero rounds. In particular, starting at x with limit `x + 7` can take
+seven rounds or none. Reversing the ends can give almost 2^32 rounds.
+
+For a countdown take zero as the lower end. This keeps the bound
+available when [`hoist`](reduction.md#a-counter-that-only-stops-the-loop)
+removes the comparison. If the ends have different variable terms and
+neither is constant, assume the loop can run long enough.
 
 For four to seven possible rounds, the wide tests in front of the loop can
 cost more than the checks they save. The pass leaves checks to
 [`assured`](assured.md), which can ask a simpler question about a fixed limit.
 If the copy can also remove a switch, it remains worth trying from four
 rounds on, since `assured` cannot remove it. With eight or more possible
-rounds, or no such literal, the choice and both tests stay as before.
+rounds the choice and both tests stay as before. The vector pass
+uses the same bound with [its own threshold](vectors.md#loops-in-lanes).
 
 ### Reusing a loop bound
 

@@ -127,6 +127,24 @@ is unknown. A gap of 8 instead lets them meet after one turn in `catch`.
 Keep the checks for unsigned order in `ordered` and distinct inputs in
 `independent`.
 
+## Short copies
+
+Compare [short_copies](modules/short_copies.coda) with
+[the result](modules/short_copies_less.coda) of `ahead abreast`.
+The [pass requests](remaining.txt) move each count across its
+[threshold](../../../../coda/graph/checks.md#short-loops).
+Check the original in [remaining_actions.txt](remaining_actions.txt)
+and the rewritten loops in [vectors.txt](vectors.txt).
+
+In `seven` the first index and the limit share a base. At -8 the
+loop stores seven words. At -7 the limit wraps to zero and it stores
+none. Neither needs a vector copy. The same bound holds in `down`.
+Keep vectorization in `eight`, in `reversed` where wrapping can give
+a long loop and in `fork` where the switch supplies two starts.
+In `early` the extra exit can save at most three comparisons. Four
+are enough in `keep`. A check alone needs eight rounds, so `checked`
+keeps its check and can still trap on the seventh round.
+
 ## Masked addresses
 
 Compare [masked_lanes](modules/masked_lanes.coda) and the

@@ -136,17 +136,18 @@ let {pub} looks : bytes -> u32 -> u32 -> bool :=
       | _ when misses (rings.first_way b h |> is_simple b h 0) -> false
       | _ when misses (flow.ending b h |> counts b)            -> false
       | _ when each_member b h total most_steps = 0            -> false
-      | _ -> pays b (cells.load b even.test_count)
+      | _ -> pays b h (cells.load b even.test_count)
   )
 
 // With only a few rounds, leave checks to assured. Its tests for a fixed limit
 // take fewer instructions. It cannot remove a switch, so keep that chance here.
-let pays : bytes -> u32 -> bool :=
-  | b count -> match count with
+let pays : bytes -> u32 -> u32 -> bool :=
+  | b h count -> match count with
     | 0 -> false
-    | _ when can_reach b (2 * fewest)    -> true
-    | _ when misses (can_reach b fewest) -> false
-    | _                                  -> has_switch b count
+    | _ -> match most_rounds b h with
+      | n when n < fewest     -> false
+      | n when n < 2 * fewest -> has_switch b count
+      | _                     -> true
 
 let has_switch : bytes -> u32 -> bool :=
   | b left -> match left with
@@ -155,33 +156,41 @@ let has_switch : bytes -> u32 -> bool :=
       | 31 -> has_switch b (left - 1)
       | _  -> true
 
-// A literal in the comparison or at the start of a countdown can bound the rounds.
-// The switch can read a header input directly, including after remaining.lyr.
-// Only a single jump in gives one starting value for that input.
-let {pub} can_reach : bytes -> u32 -> bool :=
-  | b n -> (
-    let from := cells.load b even.from;
-    let to   := cells.load b even.to;
-    match from with
-      | _ when from = even.nothing -> (
-        let last  := cells.load b even.latch |> flow.ending b;
-        let h     := cells.load b (last + 2);
-        let slot  := to - flow.first_value b h;
-        let bound := match affine.entry b h (rings.way_in b h) with
-          | 0 -> false
-          | _ when misses (slot < cells.load b (flow.start b h)) -> false
-          | edge -> (
-            let start := cells.load b (edge + 4 + 2 * slot);
-            match stand.is_i32_literal b start with
-              | false -> false
-              | true  -> stand.word_of b start < n
-          );
-        misses bound
-      )
-      | _ when stand.is_i32_literal b to   -> misses (stand.word_of b to < n)
-      | _ when stand.is_i32_literal b from ->
-        misses (4294967295 - stand.word_of b from < n)
-      | _                                  -> true
+// The unsigned distance at entry bounds all the rounds. If the
+// upper end is below the lower, there are no rounds even though
+// subtraction wraps. A countdown has a lower end of zero.
+let {pub} most_rounds : bytes -> u32 -> u32 :=
+  | b h -> (
+    let edge  := affine.entry b h (rings.way_in b h);
+    let from  := cells.load b even.from;
+    let lower := match from = even.nothing with
+      | true  -> (0, 0, 0)
+      | false -> initial b edge from;
+    let upper := cells.load b even.to |> initial b edge;
+    let (_, m, p) := lower;
+    let (_, n, q) := upper;
+    match m with
+      | 0 when n = 0 -> match q < p with
+        | true  -> 0
+        | false -> q - p
+      | 0            -> 4294967295 - p
+      | _ when n = 0 -> q
+      | _ -> match affine.difference upper lower with
+        | affine.fixed k -> k
+        | affine.unknown -> 4294967295
+  )
+
+// Only a direct jump can supply a header input. A literal can still
+// have its original value number when the literal table is full.
+let initial : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b edge v -> (
+    let form := affine.form b v |> affine.incoming b edge;
+    let (base, m, p) := form;
+    match base with
+      | 0 -> form
+      | _ when stand.is_i32_literal b (base - 1) ->
+        (0, 0, p + m * stand.word_of b (base - 1))
+      | _                                        -> form
   )
 
 // One jump leads back to the first block. If more than two edges come from outside, the
