@@ -39,6 +39,7 @@ let main : u32 -> u32 :=
     let _      := inlay_hints dir path;
     let _      := atomic_changes path;
     let _      := independent_documents path;
+    let _      := unfinished_groups path;
     let _      := live_records path;
     let dotted := tool (dir, "./lsp");
     let _      := finish (launch dotted) 1;
@@ -76,6 +77,63 @@ let escaped_lines : u32 -> u32 :=
     match n % 2 with
       | 0 -> pair
       | _ -> append pair (literal "\\n")
+  )
+
+// The last name of an open group gets the same candidates as after the close.
+// A trial parse cannot supply a tree for definitions on the open document.
+let unfinished_groups : bytes -> u32 :=
+  | path -> (
+    let c      := launch path;
+    let init   := literal "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"";
+    let opts   := literal ",\"params\":{\"initializationOptions\":";
+    let _      := submit c (cat init opts (literal "{\"dialect\":\"full\"}}}"));
+    let _      := receive c;
+    let prefix := literal "let counter := 0\\r\\nlet main := | () -> ";
+    let body   := literal "(let count := 1; coun";
+    let _      := open_document c "x" "1" (append prefix body);
+    let _      := contains (receive c) "\"severity\":1";
+    let both   := group_candidates c 41;
+    let _      := contains both "\"label\":\"count\"";
+    let _      := contains both "\"label\":\"counter\"";
+    let _      := submit c (definition_json (point (1, 26)));
+    let _      := exact (receive c) (no_definition 0);
+    let at     := point (1, 41);
+    let _      := change c "x" 2 (patch at at ")");
+    let _      := receive c;
+    let _      := exact (group_candidates c 41) both;
+
+    let nested := "([counTER // keep the suffix\\r\\n";
+    let _      := group_change c prefix 3 nested;
+    let item   := group_candidates c 26;
+    let _      := contains item "\"newText\":\"counter\"";
+    let _      := contains item "\"end\":{\"line\":1,\"character\":29}";
+    let _      := group_change c prefix 4 "([counTER]) // keep the suffix\\r\\n";
+    let _      := exact (group_candidates c 26) item;
+
+    let none := literal "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":null}";
+    let _    := group_change c prefix 5 "(coun]";
+    let _    := exact (group_candidates c 25) none;
+    let _    := group_change c prefix 6 "(coun\\nlet other := (counter";
+    let _    := exact (group_candidates c 25) none;
+    let _    := group_change c prefix 7 "(coun +";
+    let _    := exact (group_candidates c 25) none;
+    finish c 0
+  )
+
+let group_candidates : client -> u32 -> u32 :=
+  | c column -> (
+    let head := document ("completion", "x", "\"id\":7,");
+    let args := append head (literal "},\"position\":");
+    let _    := submit c (cat args (point (1, column)) (literal "}}"));
+    receive c
+  )
+
+let group_change : client -> u32 -> u32 -> bytes -> u32 :=
+  | c prefix version body -> (
+    let text := append prefix (literal body);
+    let edit := cat (literal "{\"text\":\"") text (literal "\"}");
+    let _    := change c "x" version edit;
+    receive c
   )
 
 // Eleven full replacements cross the reclamation threshold. A rejected

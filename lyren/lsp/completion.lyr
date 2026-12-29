@@ -11,7 +11,7 @@
 // means the same whether it was whole or not.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.io.(write)
+let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, size)
 
 // Behind the occurrence rows stand the offset of the cursor, or zero if nobody
@@ -386,3 +386,112 @@ let candidate_kind : u32 -> (bytes, u32) :=
     | 5   -> ("type", 7)
     | 6   -> ("type", 7)
     | _   -> ("value", 21)
+
+// X reads the same request as C. Only a name that ends where the parser
+// wants each missing close can gain completions. The cursor may be inside
+// it, so its suffix still counts in the edit.
+let completion_source : bytes -> u32 :=
+  | b -> (
+    let left := after_completion_id (read_image_word 0);
+    let (cursor, rest) := read_number left 0;
+    let _    := drain rest;
+    let root := load_tree b;
+    match true with
+      | _ when root = 0           -> 0
+      | _ when cursor = 0         -> 0
+      | _ when 63 < repairs b - 1 -> 0
+      | _ when syntax_source_limit < node_end b root + repairs b -> 0
+      | _ -> (
+        let at := completing_word b cursor syntax_node_base;
+        match at with
+          | 0 -> 0
+          | _ when node_end b root < at -> 0
+          | _ -> (
+            let groups := alloc (repairs b * 4);
+            let used   := open_groups b at groups syntax_node_base 0;
+            match used = size groups with
+              | false -> 0
+              | true  -> trial_source b groups at (node_end b root)
+          )
+      )
+  )
+
+let after_completion_id : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 0
+    | _ -> match read 0 with
+      | 9 -> n - 1
+      | _ -> after_completion_id (n - 1)
+
+let completing_word : bytes -> u32 -> u32 -> u32 :=
+  | b cursor node -> match true with
+    | _ when node = load_word b 20 -> 0
+    | _ when opposite (node_kind b node = tree_name) ->
+      completing_word b cursor (node + 20)
+    | _ when cursor - node_start b node - 1 < node_end b node - node_start b node ->
+      node_end b node
+    | _ -> completing_word b cursor (node + 20)
+
+// The parse precedes the transformations of a complete tree. Each missing
+// close is the last child of the group or array that needs it. A different
+// repair, a mismatch or another insertion site leaves the count short.
+let open_groups : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b at groups node used -> match node = load_word b 20 with
+    | true  -> used
+    | false -> (
+      let group := match node_kind b node with
+        | 8  -> true
+        | 29 -> true
+        | _  -> false;
+      let next := match true with
+        | _ when opposite group         -> used
+        | _ when first_child b node = 0 -> used
+        | _ when opposite (node_end b node = at) -> used
+        | _ -> (
+          let last := last_sibling b (first_child b node);
+          match true with
+            | _ when opposite (node_with b last 5 5)   -> used
+            | _ when opposite (node_start b last = at) -> used
+            | _ when used = size groups                -> used
+            | _ -> (
+              let _ := order_group b groups node used;
+              used + 4
+            )
+        );
+      open_groups b at groups (node + 20) next
+    )
+
+// Innermost first, independent of the order of records in the image.
+let order_group : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b groups node i -> match i with
+    | 0 -> store_word groups 0 node
+    | _ -> (
+      let prior := load_word groups (i - 4);
+      match node_start b prior < node_start b node with
+        | false -> store_word groups i node
+        | true  -> (
+          let _ := store_word groups i prior;
+          order_group b groups node (i - 4)
+        )
+    )
+
+// A scratch snapshot starts with a version word, just like a live one.
+let trial_source : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b groups at end -> (
+    let _ := write_word 0;
+    let _ := write_arena_bytes b syntax_source_base (syntax_source_base + at);
+    let _ := trial_closes b groups 0;
+    write_arena_bytes b (syntax_source_base + at) (syntax_source_base + end)
+  )
+
+let trial_closes : bytes -> bytes -> u32 -> u32 :=
+  | b groups i -> match size groups - i with
+    | 0 -> 0
+    | _ -> (
+      let _ := match node_detail b (load_word groups i) with
+        | 40  -> write 41
+        | 91  -> write 93
+        | 123 -> write 125
+        | _   -> write 256;
+      trial_closes b groups (i + 4)
+    )

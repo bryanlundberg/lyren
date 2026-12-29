@@ -12,10 +12,18 @@ let counter := (start : u32, step : u32)
 let main := | () -> (let count := 1; coun
 ```
 
-It has no answer, since the parenthesis is open: an answer needs a source that parses, as
-those about [a name](README.md#sources-in-the-full-dialect) do. With `)` behind the cursor the list
-is `count` and `counter`. A name that introduces something has no list, and neither has
-the label or the member of a record.
+The editor offers `count` and `counter`, just as it would with a closing
+parenthesis behind the cursor. A name that introduces something has no
+list, and neither has the label or the member of a record.
+
+When the parser reports only missing closing delimiters at the end of the
+name under the cursor, the host asks `lsp_names` for a trial source with X.
+The request has the same packet as C. The filter takes up to 64 groups
+or arrays, inserts their closing signs from innermost to outermost and
+preserves the remaining source. This also works before a line comment.
+The host passes the new parse to C for that request alone. A parse that
+still needs repairs gives no candidates. The editor receives no edits for
+the closing signs. Diagnostics and navigation keep using the original tree.
 
 Inside a name, only the letters before the cursor select the candidates. Each
 item has a `textEdit` replacing the whole name, with both columns in UTF-16
@@ -32,9 +40,10 @@ An answer looks at 1,024 names at most. If there are more, it has `isIncomplete`
 editor asks again behind the next letter. An answer that lacks names changes nothing else:
 the checker, the formatter and a build do not read it.
 
-`lyr complete [--steps N] LINE COLUMN FILE` prints the same list, with N in place of
-1,024. LINE and COLUMN count from 1, as in an error message, and the column is that of
-the first byte behind the name:
+For a file that parses, `lyr complete [--steps N] LINE COLUMN FILE` prints the
+same list, with N in place of 1,024. Close the group in the example first.
+LINE and COLUMN count from 1, as in an error message. The column gives the
+first byte behind the name.
 
 ```console
 $ lyr complete 3 42 FILE

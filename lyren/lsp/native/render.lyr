@@ -32,10 +32,13 @@ let outline_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ when kind = 69 ->
         (24, typed_input server label request query uri snapshot 0)
       | _ -> (
-        let fd := io_result (host_memfd label);
-        let _  := send_byte fd request;
-        let _  := packet fd query;
-        let _  := emit_data fd image;
+        let fd       := io_result (host_memfd label);
+        let _        := send_byte fd request;
+        let _        := packet fd query;
+        let selected := match request with
+          | 67 -> completion_tree server label query image
+          | _  -> image;
+        let _ := emit_data fd selected;
         (query_mode request, fd)
       )
   )
@@ -159,6 +162,24 @@ let repair_count : u32 -> u32 :=
       let _ := position_fd (data_fd 0) (image + 51);
       let _ := read_all (data_fd 0) b 12 4;
       load_word b 12
+    )
+
+// Try only the closes at the name being completed. The proposal goes to
+// the parser before C, which still requires a complete tree. Keep neither
+// the source nor the new parse in the document index.
+let completion_tree : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | server label query image -> match repair_count image with
+    | 0             -> image
+    | n when 64 < n -> image
+    | _ -> (
+      let fd    := io_result (host_memfd label);
+      let _     := send_byte fd 88;
+      let _     := packet fd query;
+      let _     := emit_data fd image;
+      let trial := output_of (invoke_next server label next_names_tool fd);
+      match length trial < 5 with
+        | true  -> image
+        | false -> output_of (next_on_text server label next_parse_tool 73 trial)
     )
 
 // The checker reads a tree image and writes a checked image, which the
