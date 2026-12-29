@@ -407,3 +407,113 @@ let shadow_block_row := (
   ),
   execute := (status := pass, value := "(0, 0, none, none)", native := pass),
 )
+
+// The initializer of tmp sees the outer vec. The index sees the later rows.
+let replace_reborrowed_row := (
+  id := "MEM.ALLOC.834",
+  source := raw """
+    let r := arena 9
+
+    let add : a -> mut (vec a) -> () / alloc, state :=
+      | x xs -> (
+        vec.push x xs;
+      )
+
+    let main : () -> (u32, option u32) / alloc, fail bounds, state :=
+      | () -> (
+        let rows := mut (vec.empty_in r ());
+        add (vec.empty_in r ()) rows;
+        let empty : vec u32 := vec.empty_in r ();
+        let old := mem.replace (
+          let tmp  := mut rows;
+          let rows := u32 0;
+          tmp[rows]
+        ) empty;
+        (vec.len old, vec.pop rows[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(0, none)", native := pass),
+)
+
+// Both reborrows use the same name. The saved call takes the row once.
+let save_reborrowed_row := (
+  id := "MEM.ALLOC.835",
+  source := raw """
+    let r := arena 9
+
+    let add : a -> mut (vec a) -> () / alloc, state :=
+      | x xs -> (
+        vec.push x xs;
+      )
+
+    let put : mut a -> a -> a / state :=
+      | slot x -> mem.replace slot x
+
+    let main : () -> (u32, u32, option u64) / alloc, fail bounds, state :=
+      | () -> (
+        let rows := mut (vec.empty_in r ());
+        add (vec.empty_in r ()) rows;
+        let n    := mut (u32 0);
+        let save := put (
+          let rows := mut rows;
+          let i    := n;
+          n := n + 1;
+          (
+            let rows := mut rows;
+            rows[i]
+          )
+        );
+        let empty : vec u64 := vec.empty_in r ();
+        let old := save empty;
+        (n, vec.len old, vec.pop rows[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(1, 0, none)", native := pass),
+)
+
+// The block returns the function holding the row. Its local tmp is gone
+// when the saved call learns the element type.
+let return_reborrowed_row := (
+  id := "MEM.ALLOC.836",
+  source := raw """
+    let r := arena 9
+
+    let add : a -> mut (vec a) -> () / alloc, state :=
+      | x xs -> (
+        vec.push x xs;
+      )
+
+    let put : mut a -> a -> a / state :=
+      | slot x -> mem.replace slot x
+
+    let main : () -> (u32, option u32) / alloc, fail bounds, state :=
+      | () -> (
+        let rows := mut (vec.empty_in r ());
+        add (vec.empty_in r ()) rows;
+        let save := (
+          let tmp := mut rows;
+          put tmp[0]
+        );
+        let empty : vec u32 := vec.empty_in r ();
+        let old := save empty;
+        add (u32 7) rows[0];
+        (vec.len old, vec.pop rows[0])
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(0, some 7)", native := pass),
+)

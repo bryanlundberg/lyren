@@ -103,8 +103,10 @@ value (2, 2, 7, 11)
   marks the element as lent. This also holds for a saved partial application.
   In `put (let i := step n; rows[i]) empty`, the block forwards the
   [exclusive loan](../.x/spec/21-resources.md#exclusive-arguments-and-explicit-mut)
-  to its final expression. Follow the marked row back to the outer vec
-  only if the block did not rebind its name. The index runs once.
+  to its final expression. In `let tmp := mut rows; tmp[i]`, follow the
+  checked loan to the binding of `rows` visible in the initializer of
+  `tmp`. Each reborrow refers to an earlier binding, even when both
+  names are `rows`. A fresh local hides the outer vec. The index runs once.
 - **Growing.** A push takes the element, then lends the vec. A full vec of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena

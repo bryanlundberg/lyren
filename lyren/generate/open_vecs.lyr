@@ -13,35 +13,74 @@ let meet_vec : bytes -> bytes -> u32 -> u32 -> u32 :=
     | true  -> meet_through g b (unwrapped b node) ty
     | false -> meet_local g b node ty
 
-// The local behind rows[i], without running the index. Only a vec
-// already known to hold vecs can learn their element type here.
-let row_owner : bytes -> bytes -> u32 -> u32 :=
+// Follow a block-local reborrow back to the name in its initializer.
+// Each step goes to an earlier use, even in let rows := mut rows.
+// A fresh local hides the outer name without lending it.
+let row_source : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b block name -> match block_row_binding b block name 0 with
+    | 0 -> name
+    | binding -> (
+      let patterns := first_child b binding;
+      let value    := unwrapped b (final_child b patterns);
+      match true with
+        | _ when opposite (node_kind b (first_child b patterns) = tree_name) -> 0
+        | _ when opposite (lends_exclusively g b value) -> 0
+        | _ -> (
+          let head := first_child b value;
+          let from := unwrapped b (next_sibling b head);
+          match true with
+            | _ when 0 < block_row_binding b block head 0    -> 0
+            | _ when opposite (node_kind b from = tree_name) -> 0
+            | _ when passes_loan g b from -> row_source g b block from
+            | _                           -> 0
+        )
+    )
+
+// Only the final expression of a block can lend the row. Check the mark
+// on the indexed name before following its initializer.
+let row_root : bytes -> bytes -> u32 -> u32 :=
   | g b node -> match true with
     | _ when node = 0 -> 0
-    // Only the result can lend a row. A block-local name must not
-    // select a different vec of the same spelling after the block ends.
     | _ when node_with b (unwrapped b node) tree_sequence 0 -> (
       let steps := first_child b (unwrapped b node);
-      match row_owner g b (last_sibling b steps) with
+      match row_root g b (last_sibling b steps) with
         | 0 -> 0
-        | rows when 0 < block_row_binding b steps rows 0 -> 0
-        | rows when passes_loan g b rows                 -> rows
-        | _                                              -> 0
+        | rows when passes_loan g b rows -> rows
+        | _                              -> 0
     )
     // Only the checker's loan mark lets mut rows[i] stand for the slot.
     | _ when lends_exclusively g b (unwrapped b node) -> (
       let head  := first_child b (unwrapped b node);
       let place := unwrapped b (next_sibling b head);
       match lends_named_place g b place with
-        | true  -> row_owner g b place
+        | true  -> row_root g b place
         | false -> 0
     )
     | _ when opposite (selects_element b node) -> 0
     | _ -> (
-      let rows := unwrapped b (first_child b (unwrapped b node));
-      let row  := match node_kind b rows = tree_name with
+      let root := unwrapped b (first_child b (unwrapped b node));
+      match node_kind b root = tree_name with
         | false -> 0
-        | true  -> named_element g b rows;
+        | true  -> root
+    )
+
+// The local behind rows[i], without running the index. Resolve block
+// bindings before looking for a live vec that can learn the row type.
+let row_owner : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> row_in_block g b node 0
+
+// A saved application can supply a wider scope than the argument itself.
+let row_in_block : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b node block -> match row_root g b node with
+    | 0    -> 0
+    | root -> (
+      let scope := match block with
+        | 0 -> node
+        | _ -> block;
+      let rows := row_source g b scope root;
+      let row  := match rows with
+        | 0 -> 0
+        | _ -> named_element g b rows;
       match true with
         | _ when opposite (is_vec row) -> 0
         | _ when takes_vec g row row   -> rows
@@ -74,11 +113,10 @@ let meet_row_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when argument = 0        -> pattern
     | _ when generation_failed g -> 0
     | _ -> (
-      let _ := match row_owner g b argument with
+      let _ := match row_in_block g b argument block with
         | 0 -> 0
         | _ when takes_erased b pattern     -> 0
         | _ when dictionary_input b pattern -> 0
-        | rows when 0 < block_row_binding b block rows 0 -> 0
         | rows -> (
           let expected := expected_input g b row pattern;
           match is_storage expected with
