@@ -8,7 +8,7 @@
 // and all lines of a file take the memory of the longest.
 let env.core.(
   array.(slice, vec),
-  bool.(bool, false, true),
+  bool.(false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut, provider),
@@ -19,6 +19,7 @@ let env.core.(
 )
 let env.std.host.(io_error, named)
 
+// A scanner expects from <= vec.len data; empty_in creates one that holds this.
 let {pub} scanner := (
   data : vec u8,
   from : u32,
@@ -35,10 +36,43 @@ let {pub} line :
   (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
     mut scanner ->
     result (option str) io_error / (alloc, fail oom, state, diverge, e) :=
-  | more s -> match until 10 more s with
-    | err cause        -> err cause
-    | ok none          -> ok none
-    | ok (some octets) -> as_text (without_return octets)
+  | more s -> match line_from more s.from s with
+    | err cause -> err cause
+    | ok stop   -> match taken stop s with
+      | none        -> ok none
+      | some octets -> as_text (without_return octets)
+
+// The first line feed from at on, or the length if the end comes first. Keep chunk as a
+// local immutable binding (not a module constant) so the generator's filler pass sees a
+// plain local argument at the callback call alongside s.data.
+let line_from :
+  (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) -> u32 ->
+    mut scanner -> result u32 io_error / (alloc, fail oom, state, diverge, e) :=
+  | more at s -> match found_nl at (vec.view s.data) with
+    | some stop -> ok stop
+    | none -> (
+      let rest := kept s.from s.data;
+      s.from := 0;
+      let chunk := 65536;
+      match more chunk s.data with
+        | err cause -> err cause
+        | ok 0      -> ok rest
+        | ok _ -> (
+          let next := match vec.len s.data < rest with
+            | true  -> 0
+            | false -> rest;
+          line_from more next s
+        )
+    )
+
+// Compare with an equality guard so Coda's byte-seek pass can scan eight bytes at a time.
+let found_nl : u32 -> bytes -> option u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | octet when octet = 10 -> some at
+      | _                     -> found_nl (at + 1) data
+  )
+  | _ _ -> none
 
 let as_text : bytes -> result (option str) io_error :=
   | octets -> match str.from_utf8 octets with
@@ -60,9 +94,38 @@ let {pub} until :
   u8 -> (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
     mut scanner ->
     result (option bytes) io_error / (alloc, fail oom, state, diverge, e) :=
-  | mark more s -> match filled (found mark) more s.from s with
+  | mark more s -> match until_from mark more s.from s with
     | err cause -> err cause
     | ok stop   -> ok (taken stop s)
+
+// Same read-size local binding and shrink rescan as line_from above.
+let until_from :
+  u8 -> (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
+    u32 -> mut scanner -> result u32 io_error / (alloc, fail oom, state, diverge, e) :=
+  | mark more at s -> match found mark at (vec.view s.data) with
+    | some stop -> ok stop
+    | none -> (
+      let rest := kept s.from s.data;
+      s.from := 0;
+      let chunk := 65536;
+      match more chunk s.data with
+        | err cause -> err cause
+        | ok 0      -> ok rest
+        | ok _ -> (
+          let next := match vec.len s.data < rest with
+            | true  -> 0
+            | false -> rest;
+          until_from mark more next s
+        )
+    )
+
+let found : u8 -> u32 -> bytes -> option u32 :=
+  | mark at data when at < slice.len data -> (
+    match data[at] with
+      | octet when octet = mark -> some at
+      | _                       -> found mark (at + 1) data
+  )
+  | _ _ _ -> none
 
 // The next word, which has no blank and stands between blanks, or none at the end. The
 // blanks are those of env.std.text, so an end of a line is one. If the bytes of a word are
@@ -71,34 +134,96 @@ let {pub} word :
   (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
     mut scanner ->
     result (option str) io_error / (alloc, fail oom, state, diverge, e) :=
-  | more s -> match solid more s with
-    | err cause -> err cause
-    | ok none   -> ok none
-    | ok (some start) -> (
-      s.from := start;
-      match filled blank_from more start s with
-        | err cause -> err cause
-        | ok stop   -> match taken stop s with
-          | none        -> ok none
-          | some octets -> as_text octets
-    )
+  | more s -> (
+    let size  := vec.len s.data;
+    let start := next_solid s.from (vec.view s.data);
+    match start < size with
+      | false -> word_more more s
+      | true  -> (
+        let stop := next_blank (start + 1) (vec.view s.data);
+        match stop < size with
+          | true  -> (
+            s.from := stop + 1;
+            as_text (part start stop (vec.view s.data))
+          )
+          | false -> (
+            s.from := start;
+            word_rest more s
+          )
+      )
+  )
 
-// The place of the next byte that is no blank, or none at the end. No blank before it is
-// kept.
-let solid :
+let word_more :
   (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
     mut scanner ->
-    result (option u32) io_error / (alloc, fail oom, state, diverge, e) :=
-  | more s -> match solid_from s.from (vec.view s.data) with
-    | some start -> ok (some start)
-    | none -> (
-      vec.truncate 0 s.data;
-      s.from := 0;
-      match more 65536 s.data with
-        | err cause -> err cause
-        | ok 0      -> ok none
-        | ok _      -> solid more s
-    )
+    result (option str) io_error / (alloc, fail oom, state, diverge, e) :=
+  | more s -> (
+    vec.truncate 0 s.data;
+    s.from := 0;
+    let chunk := 65536;
+    match more chunk s.data with
+      | err cause -> err cause
+      | ok 0      -> ok none
+      | ok _      -> word more s
+  )
+
+let word_rest :
+  (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
+    mut scanner ->
+    result (option str) io_error / (alloc, fail oom, state, diverge, e) :=
+  | more s -> (
+    let rest := kept s.from s.data;
+    s.from := 0;
+    let chunk := 65536;
+    match more chunk s.data with
+      | err cause -> err cause
+      | ok 0      -> word_end rest s
+      | ok _ -> match vec.len s.data < rest with
+        | true  -> word_shrunk more s
+        | false -> word_from more rest s
+  )
+
+// Cold path when a reader shrinks the buffer below the retained prefix: skip any
+// leading blanks in the replacement without coupling word_rest back into word.
+let word_shrunk :
+  (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) ->
+    mut scanner ->
+    result (option str) io_error / (alloc, fail oom, state, diverge, e) :=
+  | more s -> (
+    let size  := vec.len s.data;
+    let start := next_solid 0 (vec.view s.data);
+    match start < size with
+      | true  -> (
+        s.from := start;
+        word_from more (start + 1) s
+      )
+      | false -> (
+        vec.truncate 0 s.data;
+        s.from := 0;
+        let chunk := 65536;
+        match more chunk s.data with
+          | err cause -> err cause
+          | ok 0      -> ok none
+          | ok _      -> word_shrunk more s
+      )
+  )
+
+let word_from :
+  (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) -> u32 ->
+    mut scanner ->
+    result (option str) io_error / (alloc, fail oom, state, diverge, e) :=
+  | more at s -> (
+    let size := vec.len s.data;
+    let stop := next_blank at (vec.view s.data);
+    match stop < size with
+      | true  -> word_end  stop s
+      | false -> word_rest more s
+  )
+
+let word_end : u32 -> mut scanner -> result (option str) io_error / state :=
+  | stop s -> match taken stop s with
+    | none        -> ok none
+    | some octets -> as_text octets
 
 // The bytes from s.from to stop, or none if nothing is left. The one at stop goes too.
 let taken : u32 -> mut scanner -> option bytes / state :=
@@ -119,61 +244,35 @@ let part : u32 -> u32 -> bytes -> bytes :=
   | from to data when from ≤ to ∧ to ≤ slice.len data -> data[from..to]
   | _ _ data -> data
 
-// The first place that seek finds, or the length if the end comes first. It has been
-// there from s.from to at. If it finds none, what is left goes to the front and the next
-// bytes go behind it. Once a line starts at the front it stays there across short reads.
-let filled :
-  (u32 -> bytes -> option u32) ->
-    (u32 -> mut (vec u8) -> result u32 io_error / (alloc, fail oom, state, e)) -> u32 ->
-    mut scanner -> result u32 io_error / (alloc, fail oom, state, diverge, e) :=
-  | seek more at s -> match seek at (vec.view s.data) with
-    | some stop -> ok stop
-    | none -> (
-      let rest := kept s.from s.data;
-      s.from := 0;
-      match more 65536 s.data with
-        | err cause -> err cause
-        | ok 0      -> ok rest
-        | ok _      -> filled seek more rest s
-    )
-
-// The next place from at on of a byte with this value, of one that is no blank and of a
-// blank.
-let found : u8 -> u32 -> bytes -> option u32 :=
-  | mark at data when at < slice.len data -> (
+// The next place from at on of a non-blank byte or a blank, or at when the end comes
+// first. Most bytes stand behind the space, so that test comes first.
+let next_solid : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
     match data[at] with
-      | octet when octet = mark -> some at
-      | _                       -> found mark (at + 1) data
+      | octet when 32 < octet -> at
+      | 32 -> next_solid (at + 1) data
+      | octet when 9 ≤ octet ∧ octet ≤ 13 -> next_solid (at + 1) data
+      | _                                 -> at
   )
-  | _ _ _ -> none
+  | at _ -> at
 
-let solid_from : u32 -> bytes -> option u32 :=
+let next_blank : u32 -> bytes -> u32 :=
   | at data when at < slice.len data -> (
-    match blank data[at] with
-      | true  -> solid_from (at + 1) data
-      | false -> some at
+    match data[at] with
+      | octet when 32 < octet -> next_blank (at + 1) data
+      | 32 -> at
+      | octet when 9 ≤ octet ∧ octet ≤ 13 -> at
+      | _                                 -> next_blank (at + 1) data
   )
-  | _ _ -> none
+  | at _ -> at
 
-let blank_from : u32 -> bytes -> option u32 :=
-  | at data when at < slice.len data -> (
-    match blank data[at] with
-      | true  -> some at
-      | false -> blank_from (at + 1) data
-  )
-  | _ _ -> none
-
-// Most bytes stand behind the space, so that test comes first.
-let blank : u8 -> bool :=
-  | octet when 32 < octet -> false
-  | 32 -> true
-  | octet when 9 ≤ octet ∧ octet ≤ 13 -> true
-  | _                                 -> false
-
+// Keep the two-clause shape so Coda preserves byte-seek recognition in callers.
 let kept : u32 -> mut (vec u8) -> u32 / state :=
   | 0 data    -> vec.len data
   | from data -> (
-    let rest := vec.len data - from;
+    let rest := match from < vec.len data with
+      | true  -> vec.len data - from
+      | false -> 0;
     moved from 0 rest data;
     vec.truncate rest data;
     rest
