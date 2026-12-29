@@ -34,7 +34,7 @@ the parser request for each other full program with `--unit NAME`.
 All four start with `I` and the comparison, list and host modules.
 `check` needs only these modules. `controls`, `groups` and `observe`
 also use time and process. The observer and controls import the
-observation plan. Only `controls` imports the
+observation plan. Both `controls` and `groups` import the
 [binary request checks](probes/probes.lyr) as `env.probes`.
 The filter closes each package source with its module header. An unknown
 name fails before the first byte. A failed read stops the build before
@@ -257,7 +257,11 @@ Two empty files leave the two header bytes and the entire tree.
 The controls also check the single-input parser and checker requests
 `I` and `C` with a NUL inside the input.
 
-After collecting the input, `--suite` also stages a sample through
+After collecting the input, `--suite` runs `groups DIR/ --copies` and
+requires a quiet zero exit before checking the rows. Keeping the copy
+checks in the group runner keeps the two generated programs below
+the [generator limit](../../../lyren/generate/arena.lyr).
+The group runner stages a sample through
 `request --copy` in `DIR/defaults-sample`. A NUL and LF follow the
 first 65536 bytes. Copying this file twice with an empty file between
 must return two complete copies. Joining it to a program containing a
@@ -268,6 +272,13 @@ The controls stage a second, shorter sample containing a different NUL
 sequence. Paired `C`, `E`, `L` and `D` requests must place it after the
 input. For `P` the long table goes between the input and the shorter
 solutions. Exchanging the files keeps the total byte count unchanged.
+A path below the regular sample file cannot open. The controls require
+exit 1 and the exact file diagnostic on stderr. A failed table read
+leaves only the generator header and tree. A failed solutions read also
+leaves the table. A failed batch copy stops before its last file, and a
+missing runtime leaves no output at all. The [stream checks](listings.md)
+keep stderr separate from these binary prefixes.
+
 The standalone controls need no writable directory.
 
 Once the controls pass, the program feeds the input file to the comparator.
@@ -445,7 +456,7 @@ cmp "$w/run-input" "$w/evaluation"
 cmp "$w/reference" "$w/actual"
 ```
 
-Run both group commands with the same tools in a fresh directory. The
+Run the group commands with the same tools in a fresh directory. The
 trailing slash separates the directory from each tool name.
 
 ```bash
@@ -459,6 +470,7 @@ for pair in lsp_parse:parse lsp_check:check lsp_settle:settle \
             next_run:evaluate next_observe:observe; do
   ln -s "$(cd "$tools" && pwd)/${pair%:*}" "$dir/defaults-${pair#*:}"
 done
+"$w/groups" "$dir/" --copies
 "$w/groups" "$dir/" --input > "$dir/input"
 cmp "$w/input" "$dir/input"
 ln -s "$(cd "$w" && pwd)/groups" "$dir/defaults-groups"

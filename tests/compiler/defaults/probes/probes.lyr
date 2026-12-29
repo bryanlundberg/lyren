@@ -61,28 +61,29 @@ let same_listing : string -> string -> string -> () / async, fail str, process :
 let mismatch : string -> string -> string -> str -> () / async, fail str, process :=
   | path file data why -> (
     let output := "${file}.out";
-    let child  := redirected "${output}" "${path}" "${file}";
+    let child  :=
+      redirected "${output}" "${path}"
+        |> with_argument "--verify"
+        |> with_argument "${file}";
     expect_output (child |> with_input data) why 1 "listing differs from ${file}\n";
-    quiet_output path output
+    expect_file path output "mismatch stdout" ""
   )
 
-let redirected : string -> string -> string -> command :=
-  | output path file ->
+let redirected : string -> string -> command :=
+  | output path ->
     program "/bin/sh"
       |> with_argument "-c"
       |> with_argument "exec \"$@\" 2>&1 >\"$0\""
       |> with_argument output
       |> with_argument path
-      |> with_argument "--verify"
-      |> with_argument file
 
-let quiet_output : string -> string -> () / async, fail str, process :=
-  | path file -> (
+let expect_file : string -> string -> str -> string -> () / async, fail str, process :=
+  | path file name expected -> (
     let child :=
       program path
         |> with_argument "--copy"
         |> with_argument file;
-    expect_output child "mismatch stdout" 0 ""
+    expect_output child name 0 expected
   )
 
 // Empty tail files cannot reveal a swap. Keep the input, table and
@@ -96,7 +97,8 @@ let ordered_parts : str -> string -> string -> () / async, fail str, process :=
     paired "${path}" "E" "${tail}";
     paired "${path}" "L" "${tail}";
     paired "${path}" "D" "${tail}";
-    generator_order path file tail data
+    generator_order "${path}" "${file}" "${tail}" "${data}";
+    partial_copies path tail
   )
 
 let paired : string -> str -> string -> () / async, fail str, process :=
@@ -119,6 +121,63 @@ let generator_order :
         |> with_argument solutions
         |> with_input "a\u{0}b";
     expect_output child "generator order" 0 "P\u{18}a\u{0}b${data}s\u{0}d"
+  )
+
+// A path below the regular sample file cannot open, even if the
+// directory is reused. A later valid part must never follow the error.
+let partial_copies : string -> string -> () / async, fail str, process :=
+  | path part -> (
+    let bad := "${part}/absent";
+    let out := "${part}.partial";
+    partial_requests "${path}" "${part}" "${bad}" "${out}";
+    partial_batch "${path}" part "${bad}" "${out}";
+    partial_runtime path bad out
+  )
+
+let partial_requests :
+  string -> string -> string -> string -> () / async, fail str, process :=
+  | path part bad out -> (
+    let tree  := "P\u{18}i\u{0}m";
+    let first := generator "${path}" "${out}" "${bad}" "${part}";
+    refused_copy first "missing table" "${path}" "${bad}" "${out}" "${tree}";
+    let last := generator "${path}" "${out}" part "${bad}";
+    refused_copy last "missing solutions" path bad out "${tree}s\u{0}d"
+  )
+
+let generator : string -> string -> string -> string -> command :=
+  | path out table solutions ->
+    redirected out path
+      |> with_argument "P"
+      |> with_argument table
+      |> with_argument solutions
+
+let partial_batch :
+  string -> string -> string -> string -> () / async, fail str, process :=
+  | path part bad out -> (
+    let child :=
+      redirected "${out}" "${path}"
+        |> with_argument "--copy"
+        |> with_argument "${part}"
+        |> with_argument "${bad}"
+        |> with_argument part;
+    refused_copy child "partial batch" path bad out "s\u{0}d"
+  )
+
+let partial_runtime : string -> string -> string -> () / async, fail str, process :=
+  | path bad out -> (
+    let child :=
+      redirected "${out}" "${path}"
+        |> with_argument "--runtime"
+        |> with_argument "${bad}";
+    refused_copy child "missing runtime" path bad out ""
+  )
+
+let refused_copy :
+  command -> str -> string -> string -> string -> string ->
+    () / async, fail str, process :=
+  | child name path bad out expected -> (
+    expect_output (child |> with_input "i\u{0}m") name 1 "cannot copy ${bad}\n";
+    expect_file path out name expected
   )
 
 let sample : string -> string -> string -> () / async, fail str, process :=
