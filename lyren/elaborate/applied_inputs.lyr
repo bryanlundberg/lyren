@@ -27,7 +27,7 @@ let synth_applied : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0 -> (0, 0)
       | _ when clauses = inner -> (
         let first := first_pattern b inner;
-        let told  := told_domains b e first argument groups told_depth;
+        let told  := told_domains b e inner first argument groups told_depth;
         (applied_by e inner told, told)
       )
       | _                      -> (clauses, told_group b e argument groups);
@@ -56,11 +56,21 @@ let immediate_clauses : bytes -> u32 -> u32 -> u32 :=
 // Only whole types tell. Leave an unknown for a written input or for
 // one that the clause may prove once it knows the later domains.
 // Each argument is still checked once in its original place.
-let told_domains : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e pattern argument groups room -> match true with
-    | _ when pattern = 0  -> 0
+let told_domains : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e clauses pattern argument groups room -> match true with
     | _ when argument = 0 -> 0
     | _ when room = 0     -> 0
+    | _ when pattern = 0  -> (
+      // Only an unguarded clause whose entire body is another clause
+      // value can use the remaining arguments as its inputs.
+      let clause := first_child b clauses;
+      let body   := unwrapped b (next_sibling b (first_child b clause));
+      match true with
+        | _ when 0 < next_sibling b clause               -> 0
+        | _ when node_is_not b body tree_clauses         -> 0
+        | _ when 0 < next_sibling b (first_child b body) -> 0
+        | _ -> told_domains b e body (first_pattern b body) argument groups (room - 1)
+    )
     | _ -> (
       let at := node_start b pattern;
       let (later, tail) := next_told b e argument groups;
@@ -77,7 +87,7 @@ let told_domains : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0  -> 0
         | ty -> (
           let next := next_sibling b pattern;
-          let rest := match told_domains b e next later tail (room - 1) with
+          let rest := match told_domains b e clauses next later tail (room - 1) with
             | 0     -> fresh_meta e at
             | inner -> inner;
           new_type e type_arrow ty rest 0 at
@@ -129,6 +139,22 @@ let tells_input : bytes -> u32 -> bool :=
     | true  -> match stands_free e (resolve e (type_first e arrow)) with
       | false -> true
       | true  -> tells_input e (type_second e arrow)
+
+// A remaining arrow in goal_inputs holds the inputs of the returned
+// clause, not an expected result type. A function goal here would forbid
+// the inner clause from logging. Its key lasts until applied_goal reads
+// it or synth_applied restores the enclosing call.
+let applied_result : bytes -> bytes -> u32 -> clause_goal -> u32 -> u32 :=
+  | b e body goal remaining -> match goal with
+    | goal_inputs _ -> match is_arrow e remaining with
+      | false -> remaining
+      | true  -> (
+        let key := applied_by e (unwrapped b body) remaining;
+        let _   := store_word e applied_head key;
+        let _   := store_word e applied_hint remaining;
+        0
+      )
+    | _             -> remaining
 
 // What a call that applies this clause value where it stands tells of its inputs, see
 // synth_applied, or nothing.

@@ -412,6 +412,15 @@ and its arguments run in source order. A choice among clauses still
 needs a matching head. See
 [later domains](../.x/tests/inference/application/domains.lyr).
 
+The same argument can tell an input of a returned clause. In
+`((| n -> (| m -> n + m)) 255) (u8 1)`, the inner clause takes a byte.
+Its body relates that byte to the captured input, so the sum wraps to zero.
+The checker follows a single unguarded clause that returns another clause
+directly. It reads the arguments in the caller's scope. It gives the
+remaining input types to the returned clause, leaving its result and effects
+open until the body is checked. See
+[INF.APP.507–523](../.x/tests/inference/application/domains.lyr).
+
 For fixed-width addition, subtraction and multiplication, the operand that
 sets the width gives the input its type. In `(| n -> n + 1) (1 + u8 254)`
 the right operand sets it to `u8`. The result wraps to zero. Two bare
