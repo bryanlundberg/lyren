@@ -23,17 +23,8 @@ let called_member : bytes -> bytes -> u32 -> vec_member :=
 
 let calls_vec : bytes -> bytes -> u32 -> bool :=
   | g b head -> match called_member g b head with
-    | makes_empty    -> true
-    | gives_length   -> true
-    | gives_capacity -> true
-    | pushes         -> true
-    | appends        -> true
-    | pops           -> true
-    | cuts           -> true
-    | trades_parts   -> true
-    | moves_parts    -> true
-    | gives_view     -> true
-    | no_member      -> false
+    | no_member -> storage_head g b head
+    | _         -> true
 
 // A member takes all of its arguments, see lyren/elaborate/vecs.lyr.
 let lower_vec : bytes -> bytes -> u32 -> (u32, u32) :=
@@ -74,7 +65,7 @@ let lower_vec : bytes -> bytes -> u32 -> (u32, u32) :=
       | gives_capacity -> match count with
         | 1 -> measure_vec g b "vec_capacity m " first at
         | _ -> failed_pair (lacking g lacking_input at)
-      | no_member -> not_lowered g at
+      | no_member -> lower_vec_storage g b node first second count at
   )
 
 // vec.empty_in r () keeps the provider and requests nothing. What it holds is open
@@ -204,9 +195,14 @@ let count_through : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 // gives ok () or, where the provider refuses the slots, err (x, oom).
 let push_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node written target at -> (
-    let unused := discarded_node g = node;
-    let known  := named_element g b target;
-    let _      := match known with
+    let code := match prelude_code b (first_child b node) with
+      | operation when no_growth operation -> operation
+      | _                                  -> 0;
+    let unused := match code with
+      | 117 -> true
+      | _   -> discarded_node g = node;
+    let known := named_element g b target;
+    let _     := match known with
       | 0 -> note_guess g b written
       | _ -> expect g b written known;
     let (ty, value) := match runs_in_order g b node written target with
@@ -218,8 +214,9 @@ let push_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ when ty = type_never     -> ty
       | _                          -> checked_type g b written ty known;
     let fits := match element with
-      | 0 -> false
-      | _ -> vec_contents g element;
+      | 0               -> false
+      | _ when 0 < code -> plain_storage g element
+      | _               -> vec_contents g element;
     let owns := owned_count element;
     match true with
       | _ when generation_failed g -> (0, 0)
@@ -244,7 +241,7 @@ let push_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
               | _ -> 1 < stored_words g element;
             let (result, tag) := match lent_away plain unused with
               | true  -> push_owned g b element vec word at
-              | false -> push_kept g b element vec value word unused at;
+              | false -> push_kept g b element vec value word unused code at;
             let _ := end_vec g found vec at;
             let _ := pop_unwind g owns;
             (result, tag)
@@ -313,12 +310,13 @@ let reach_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The first variable is the tag of the result, and those after it hold the element
 // again where the push was refused. An owner is then in the vec or in the result.
 let push_kept :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
-  | g b element vec value word unused at -> (
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
+  | g b element vec value word unused code at -> (
     let width := stored_words g element;
     let whole := is_whole g element;
     let tag   := fresh_variable g at;
     let _     := emit_binding g tag;
+    let _     := emit_room_test g vec code;
     let _     := match width with
       | 0 -> emit_text g "vec_count m "
       | 1 -> match stored_octets g element with
@@ -347,7 +345,9 @@ let push_kept :
       | false -> (
         let _ := emit_refused g b tag value 0 (words_of element) at;
         let _ := set_region g tag (value_region g element value);
-        push_result g element at
+        match code with
+          | 0 -> push_result g element at
+          | _ -> outcome_type g type_unit element lacking_expression at
       );
     let _ := match has_block g element with
       | false -> 0

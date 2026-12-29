@@ -4,9 +4,10 @@
 //   0   the block of its elements, or zero before the first growth
 //   1   how many elements it has
 //   2   its capacity
-//   3   the provider that empty_in fixed
+//   3   the provider, or for private storage the owner of a tail or 0
 //   4   what an element owns: nothing, a slot, a cell, a block, a text, a vec,
-//       a two-word boxed_item (6), or, from 256 on, the texts among its words, see
+//       a two-word boxed_item (6), private storage (7), or, from 256 on,
+//       the texts among its words, see
 //       text_layout in vec_sizes.lyr
 //
 // The elements stand one after another, as in an array. The runtime of a test and that
@@ -54,11 +55,53 @@ let vec_new : bytes -> u32 -> u32 :=
     vec
   )
 
+// A fixed owner holds its elements in the same block as its header. The
+// checked machine needs a separate handle to check the buffer's extent.
+// Neither form requests slots from a provider.
+let vec_private := 7
+
+let vec_fixed : bytes -> u32 -> u32 -> u32 :=
+  | m extent count -> (
+    let size := extent * count;
+    let (vec, buffer) := match machine_checks with
+      | true  -> (block_new m 5, bytes_new m size)
+      | false -> (
+        let base := bytes_new m (20 + size);
+        (base, base + 5)
+      );
+    let _ := block_put m vec 0 buffer;
+    let _ := block_put m vec 1 0;
+    let _ := block_put m vec 2 count;
+    let _ := block_put m vec 3 0;
+    let _ := block_put m vec 4 vec_private;
+    vec
+  )
+
+// A tail lends the buffer with its own length. Only finish copies that
+// length back. The elements have no destructor, so every other exit just
+// releases the header, including an exit through propagation.
+let vec_spare : bytes -> u32 -> u32 :=
+  | m vec -> (
+    let tail := block_new m 5;
+    let _    := block_put m tail 0 (vec_buffer   m vec);
+    let _    := block_put m tail 1 (vec_length   m vec);
+    let _    := block_put m tail 2 (vec_capacity m vec);
+    let _    := block_put m tail 3 vec;
+    let _    := block_put m tail 4 vec_private;
+    tail
+  )
+
+let vec_publish : bytes -> u32 -> u32 :=
+  | m tail -> block_put m (block_word m tail 3) 1 (vec_length m tail)
+
+let vec_available : bytes -> u32 -> bool :=
+  | m vec -> vec_length m vec < vec_capacity m vec
+
 // Make room for one more element of size bytes. The answer is the tag of the result
 // that a push gives: 0 for ok and 1 for a provider that refused, which leaves the
 // vec as it was.
 let vec_room : bytes -> u32 -> u32 -> u32 :=
-  | m vec extent -> match vec_length m vec < vec_capacity m vec with
+  | m vec extent -> match vec_available m vec with
     | true  -> 0
     | false -> vec_widen m vec extent
 
@@ -103,8 +146,19 @@ let vec_reserve : bytes -> u32 -> u32 -> u32 -> u32 :=
           let _ := block_put m vec 2 4294967295;
           0
         )
-        | _ when need < capacity * 2 -> grow_vec m vec extent (capacity * 2)
-        | _                          -> grow_vec m vec extent need
+        | _                    -> reserve_buffer m vec extent need capacity
+  )
+
+// Check the byte extent before asking for slots. Doubling saturates at
+// the greatest number of elements addressable with a word of bytes.
+let reserve_buffer : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m vec extent need capacity -> (
+    let limit := 4294967295 / extent;
+    match true with
+      | _ when limit < need         -> 1
+      | _ when limit / 2 < capacity -> grow_vec m vec extent limit
+      | _ when need < capacity * 2  -> grow_vec m vec extent (capacity * 2)
+      | _                           -> grow_vec m vec extent need
   )
 
 // Copy count elements of extent bytes, which stand one after another from an address
@@ -327,9 +381,15 @@ let vec_swap : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Drop the elements, the last one first, then the buffer and the vec. A place whose
 // vec moved away holds none, see vacate_place in pointers.lyr.
 let vec_drop : bytes -> u32 -> u32 :=
-  | m vec -> match immediate vec with
-    | true  -> 0
-    | false -> (
+  | m vec -> match true with
+    | _ when immediate vec -> 0
+    | _ when block_word m vec 4 = vec_private -> (
+      let _ := match block_word m vec 3 with
+        | 0 -> buffer_drop m vec (vec_buffer m vec)
+        | _ -> 0;
+      block_drop m vec
+    )
+    | _ -> (
       let _ := vec_cut m vec 0;
       let _ := end_buffer m vec;
       let _ := vec_closed m (block_word m vec 3);

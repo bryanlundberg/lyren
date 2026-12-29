@@ -90,6 +90,18 @@ A box is a level of a value, and a value has at most 16, as
 [view](../.x/tests/evaluation/units/vec_views.lyr) and an
 [append](../.x/tests/evaluation/units/vec_appends.lyr) observe it.
 
+- **Fixed storage.** [vec_storage.lyr](vec_storage.lyr) gives `fixed` the
+  ordinary slots with their element type and capacity, without a provider.
+  `try_push` and `write` return the element on refusal. Neither grows a buffer.
+- **Private writes.** A tail holds the slots and a private end, initially the
+  published length. The row table can grow while that length stays put.
+  Only `finish` publishes the private end. The elements copy and have no
+  destructor, so an unfinished tail leaves the rows free for reuse. See
+  [rollback through propagation](../../tests/next/vecs/storage/rollback.lyr).
+- **Reservation.** `reserve` checks the slot count and byte extent before
+  requesting storage. A zero stride needs no provider. For the first growth
+  write the element type on the vec or its parameter. An inferred integer
+  stride survives a pop. A layout the evaluator cannot determine is unsupported.
 - **Construction.** `vec.empty_in r ()` requests no slot. The vec keeps
   `r`, and each later request goes there, also inside `with (alloc q) (e)` and
   in a function that is only lent the vec.

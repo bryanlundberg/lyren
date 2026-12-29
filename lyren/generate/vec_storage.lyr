@@ -1,0 +1,141 @@
+// Chapter 43. The parser gives the imports of env.std.vec and its two
+// subsets the same word codes, even after renaming. A local can hide one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let storage_head : bytes -> bytes -> u32 -> bool :=
+  | g b head -> match prelude_code b head with
+    | code when code - 109 < 10 -> stands_for g b head code
+    | _                         -> false
+
+let lower_vec_storage :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node first second count at -> (
+    let code := prelude_code b (first_child b node);
+    match code with
+      | 109 when count = 3          -> make_fixed g b first second at
+      | 111 when count = 1          -> pop_element g b node first at
+      | 112 when count = 1          -> view_vec g b first at false
+      | 114 when count = 2          -> reserve_vec g b node first second at
+      | 115 when count = 1          -> tail_header g b first false at
+      | 118 when count = 1          -> tail_header g b first true  at
+      | 113 when count = 2          -> push_element g b node first second at
+      | _ when opposite (count = 2) -> not_lowered g at
+      | _ when no_growth code       -> push_element g b node first second at
+      | _                           -> not_lowered g at
+  )
+
+let make_fixed : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b first second at -> (
+    let element := written_type g b first lacking_expression;
+    let (status, count) := numeral_word b second;
+    let (unit, _) := lower g b (next_sibling b second);
+    match true with
+      | _ when generation_failed g              -> (0, 0)
+      | _ when opposite (integer_type element)  -> not_lowered g at
+      | _ when opposite (unit = type_unit)      -> not_lowered g at
+      | _ when opposite (status = literal_fits) -> not_lowered g at
+      | _ when 65535 < count -> not_lowered g at
+      | _ -> (
+        let vec := fresh_variable g at;
+        let _   := note_effect g;
+        let _   := emit_binding g vec;
+        let _   := emit_text    g "vec_fixed m ";
+        let _   := emit_decimal g (stored_bytes g element);
+        let _   := emit_byte    g 32;
+        let _   := emit_decimal g count;
+        let _   := emit_byte    g 59;
+        (vec_type g element at, vec)
+      )
+  )
+
+// reserve uses the same single transaction as append, without a copy.
+let reserve_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node written target at -> (
+    let element := named_element g b target;
+    let _       := expect g b written type_word;
+    let (ty, count) := match runs_in_order g b node written target with
+      | true  -> lower g b written
+      | false -> not_lowered g at;
+    match true with
+      | _ when generation_failed g -> (0, 0)
+      | _ when ty = type_never     -> (type_never, 0)
+      | _ when element = 0         -> not_lowered g at
+      | _ -> (
+        let _ := checked_type g b written ty type_word;
+        let (found, vec) := lend_changing g b target element;
+        let _   := note_effect g;
+        let _   := note_first g 72 at;
+        let tag := fresh_variable g at;
+        let _   := emit_binding  g tag;
+        let _   := emit_text     g "vec_reserve m ";
+        let _   := emit_variable g vec;
+        let _   := emit_byte     g 32;
+        let _   := emit_decimal g (stored_bytes g element);
+        let _   := emit_byte g 32;
+        let _   := emit_operand g b count;
+        let _   := emit_byte g 59;
+        let _   := end_vec g found vec at;
+        (outcome_type g type_unit type_oom lacking_expression at, tag)
+      )
+  )
+
+// Both owners and guards use the ordinary vec unwind action. Finishing
+// publishes the length once. Releasing a guard never touches the buffer.
+let tail_header : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | g b target finish at -> (
+    let element := named_element g b target;
+    let (found, vec) := match finish with
+      | true  -> lend_vec g b target
+      | false -> lend_changing g b target element;
+    match true with
+      | _ when generation_failed g                -> (0, 0)
+      | _ when opposite (plain_storage g element) -> not_lowered g at
+      | _ -> (
+        let _      := note_effect g;
+        let result := match finish with
+          | true  -> (
+            let _ := reserve_wildcard g at;
+            let _ := emit_on_line g 0 "let _ := vec_publish m ";
+            let _ := emit_variable g vec;
+            let _ := emit_byte     g 59;
+            (type_unit, 0)
+          )
+          | false -> (
+            let tail := count_through g b "vec_spare m " vec at;
+            let _    := set_region g tail (region_of g vec);
+            (vec_type g element at, tail)
+          );
+        let _ := end_vec g found vec at;
+        result
+      )
+  )
+
+let no_growth : u32 -> bool :=
+  | code -> match code with
+    | 110 -> true
+    | 116 -> true
+    | 117 -> true
+    | _   -> false
+
+let plain_storage : bytes -> u32 -> bool :=
+  | g element -> match true with
+    | _ when owned element       -> false
+    | _ when has_block g element -> false
+    | _                          -> vec_contents g element
+
+// Reuse the stores of a successful push, including the packed integer
+// layouts. A full buffer must never reach the branch that would grow it.
+let emit_room_test : bytes -> u32 -> u32 -> u32 :=
+  | g vec code -> match code with
+    | 0 -> 0
+    | _ -> (
+      let _ := emit_text     g "match vec_available m ";
+      let _ := emit_variable g vec;
+      let _ := emit_text     g " with | false -> ";
+      let _ := match code with
+        | 117 -> emit_text g "machine_fault m \"no room for put\""
+        | _   -> emit_byte g 49;
+      emit_text g " | true -> "
+    )

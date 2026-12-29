@@ -115,8 +115,8 @@ filter, then join these files in this order.
     [mutexes.lyr](mutexes.lyr) those on a mutex and its guard, and
     [counts.lyr](counts.lyr) those on [strong and weak
     handles](../elaborate/sharing.md#strong-and-weak-handles).
-32. [vecs.lyr](vecs.lyr) runs [growable vecs](storage.md#vecs),
-    [appends.lyr](appends.lyr) puts a slice behind one,
+32. [vecs.lyr](vecs.lyr) and [vec_storage.lyr](vec_storage.lyr) run
+    [vecs](storage.md#vecs) and tail guards, [appends.lyr](appends.lyr) appends a slice,
     [vec_turns.lyr](vec_turns.lyr) moves elements within one and to another, and
     [general.lyr](general.lyr) runs the general `len`. [features.lyr](features.lyr) answers a
     test for a [feature of the processor](../elaborate/features.md) with `none`.

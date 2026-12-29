@@ -376,7 +376,9 @@ See [INF.VEC](../.x/tests/operations/storage/room.lyr).
 
 ## Not yet
 
-The evaluator and generator have no lowering for these named calls.
+`reserve` needs a known element layout in the
+[evaluator](../interpret/storage.md#vecs) and the
+[generator](../generate/vecs.md#fixed-storage-and-tail-guards).
 `collect_in`, `empty` with the default provider and a member with fewer
 arguments or as a value are unsupported. No
 chapter lists the alternatives of `alloc_error` or says whether it copies, so

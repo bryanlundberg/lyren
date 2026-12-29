@@ -8,11 +8,12 @@ prelude, `vec.push`, `vec.append`, `vec.pop`, `vec.truncate`, `vec.len`,
 `vec.view` and `vec.empty_in`, keep their names beside these once a program imports
 the module.
 
-`lyr check` also reads named imports of `fixed`, `try_push`, `pop`, `view`,
-`push`, `reserve`, `spare`, `write`, `put` and `finish`.
-These [storage calls](../../elaborate/vecs.md#fixed-storage-and-tail-guards)
-are available for type checking only. See the
-[two writes after reservation](../../../tests/next/vecs/storage/tail_pair.lyr).
+Both execution modes run the named imports of `fixed`, `try_push`, `pop`,
+`view`, `push`, `reserve`, `spare`, `write`, `put` and `finish`. See the
+[element and ownership rules](../../elaborate/vecs.md#fixed-storage-and-tail-guards),
+[fixed slots](../../../tests/next/vecs/storage/published.lyr) and
+[two writes after reservation](../../../tests/next/vecs/storage/reserved.lyr).
+Write the element type when reserving before the first insertion.
 
 ```text
 $ cat guests.lyr
@@ -227,8 +228,8 @@ array a line of its own. The provider does not see what it sees from `grow`:
   `k` items behind `n` others [asks once](../../generate/vecs.md) for `max(n + k, 2c)`
   slots, where `c` is the capacity. Into an empty vec 10,000,001 items take 21
   requests, from 16 slots to 16,777,216, and `grow` takes 25, from 1 slot on.
-- It cannot ask for all slots at once. `vec.reserve` is not supported yet, and an
-  append asks for no more than its slice holds, or twice the capacity.
+- `fill` uses no explicit reservation. An append asks for no more than its
+  slice holds behind the existing items, or twice the capacity.
 
 So the capacities may differ from those of `grow`, and a provider with little room may
 grant one and refuse the other. An arena of 255 slots grants `grow 100` behind one item

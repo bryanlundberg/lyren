@@ -1,0 +1,154 @@
+// Chapter 43. The checker only lends a named owner here, with elements
+// that copy and have no cleanup duty. A tail keeps the owner's slots and
+// a private end. Dropping it leaves the published length untouched.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let value_vec_tail := 71
+
+let run_vec_storage : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v code first at -> match code with
+    | 109 -> new_vec v 0 first (place_given b v (next_sibling b first)) at
+    | 111 -> pop_element b v first at
+    | 112 -> view_vec b v first at
+    | 113 -> push_argument b v first at
+    | 114 -> reserve_vec b v first at
+    | 115 -> lend_tail b v first at
+    | 118 -> publish_tail b v first at
+    | _   -> offer_element b v code first at
+
+let new_vec : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v provider written capacity at -> (
+    let slots    := new_value v value_array 0 0 0 at;
+    let _        := new_value v value_element written capacity 0 at;
+    let resource := make_resource v at;
+    let _        := count_box v provider 1;
+    new_value v value_vec slots provider resource at
+  )
+
+let reserve_vec : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v first at -> (
+    let count := place_given b v first;
+    match run_halted v with
+      | true  -> 0
+      | false -> (
+        let (vec, _) := changed_vec b v (next_sibling b first);
+        match true with
+          | _ when run_halted v -> 0
+          | _ -> match find_slots b v vec 0 count at with
+            | slot_granted -> made_result b v word_ok (shared_value shared_unit) at
+            | slot_refused -> made_result b v word_err (plain_value v value_oom 0 at) at
+      )
+  )
+
+// Unlike append there is no first element. Check the byte extent before
+// asking the provider, even if the number of slots fits in an index.
+let reserve_slots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> grant :=
+  | b v vec need capacity at -> match slots_type v (value_first v vec) with
+    | 0 -> match get (v, value_first v vec + 17) with
+      | 0     -> (
+        let _ := lacking v lacking_expression at;
+        slot_refused
+      )
+      | width -> reserve_bytes v vec need capacity width at
+    | ty when unit_group b ty            -> grow_to v (value_first v vec) most_slots
+    | ty when word_code b ty = word_unit -> grow_to v (value_first v vec) most_slots
+    | ty -> match value_first v (evaluate_query b v 1 ty at) with
+      | _ when run_halted v -> slot_refused
+      | 0     -> grow_to v (value_first v vec) most_slots
+      | width -> reserve_bytes v vec need capacity width at
+
+// The second byte of the slots metadata keeps the inferred integer
+// stride, even after the last element was popped. Zero means unknown.
+let remember_stride : bytes -> u32 -> u32 -> u32 :=
+  | v slots element -> match true with
+    | _ when 0 < get (v, slots + 17) -> 0
+    | _ when value_kind v element = value_u32 -> (
+      let bits := word_bits (value_second v element);
+      match bits with
+        | 8  -> put (v, slots + 17, 1)
+        | 16 -> put (v, slots + 17, 2)
+        | 32 -> put (v, slots + 17, 4)
+        | 64 -> put (v, slots + 17, 8)
+        | _  -> 0
+    )
+    | _                                       -> 0
+
+let reserve_bytes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> grant :=
+  | v vec need capacity width at -> (
+    let limit := most_slots / width;
+    let count := larger_room need capacity;
+    match true with
+      | _ when limit < need  -> slot_refused
+      | _ when limit < count -> request_slots v vec limit at
+      | _                    -> request_slots v vec count at
+  )
+
+let lend_tail : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v first at -> (
+    let (vec, _) := changed_vec b v first;
+    let slots := value_first v vec;
+    match run_halted v with
+      | true  -> 0
+      | false -> new_value v value_vec_tail slots (value_second v slots) 0 at
+  )
+
+let publish_tail : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v first at -> (
+    let tail := evaluate b v first take_consume;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when value_kind v tail = value_vec_tail -> (
+        let _ := store_word v (value_first v tail + 8) (value_second v tail);
+        shared_value shared_unit
+      )
+      | _                                         -> lacking v lacking_call at
+  )
+
+// try_push writes through the published end. write and put advance the
+// guard's end instead. All three skip growth, even for a growable owner.
+let offer_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v code first at -> (
+    let element := placed_value v (kept_element b v first) at;
+    let target  := next_sibling b first;
+    let held    := match true with
+      | _ when run_halted v -> 0
+      | _ when code = 110   -> (
+        let (vec, _) := changed_vec b v target;
+        vec
+      )
+      | _                   -> lent_value v (evaluate b v target take_loan);
+    let slots  := value_first v held;
+    let cursor := match code with
+      | 110 -> slots
+      | _   -> held;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when code = 110   -> write_slot b v slots cursor element code at
+      | _ when value_kind v held = value_vec_tail ->
+        write_slot b v slots cursor element code at
+      | _                                         -> lacking v lacking_call at
+  )
+
+let write_slot : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v slots cursor element code at -> (
+    let end := value_second v cursor;
+    let _   := admit_element b v slots element at;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when end < slots_capacity v slots -> (
+        let row := row_after v slots end at;
+        match run_halted v with
+          | true  -> 0
+          | false -> (
+            let _ := store_word v (row + 4) element;
+            let _ := store_word v (cursor + 8) (end + 1);
+            match code = word_put with
+              | true  -> shared_value shared_unit
+              | false -> made_result b v word_ok (shared_value shared_unit) at
+          )
+      )
+      | _ when code = word_put -> broken v broken_range at
+      | _                      -> made_result b v word_err element at
+  )

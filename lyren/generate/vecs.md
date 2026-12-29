@@ -276,6 +276,25 @@ value (2, 2, 7, 11)
   `add (vec.empty_in r ()) rows`, another argument, the result or the inputs of a
   function beside it tell them, see `bind_letter` in [instances.lyr](instances.lyr).
 
+## Fixed storage and tail guards
+
+[vec_storage.lyr](vec_storage.lyr) lowers the named imports of
+[chapter 43](../.x/spec/43-operations.md#collection-storage).
+`fixed` puts the integer slots behind the header in one block. The checked
+machine uses a separate buffer handle to check its extent. Neither asks
+a provider for slots. A tail has a header of its own, the same buffer and
+capacity as its owner, and a length that only `finish` publishes.
+
+The last word of either header is 7. Word 3 is zero for a fixed owner and
+the owner handle for a tail. Dropping the tail releases only its header,
+also on a [failed write](../../tests/next/vecs/storage/rollback.lyr).
+The non-growing insertions check room before using the stores of a push.
+Their elements must copy and fit the buffer without a separate block.
+
+`reserve` uses the growth transaction of `vec.append` with a known element
+size. It checks the [slot and byte limits](../../tests/next/vecs/storage/limits.lyr)
+before contacting the provider. A refused request preserves the old buffer.
+
 ## Runtime
 
 A vec is a block of five words beside the [arrays](arrays.md#runtime): the block of
@@ -335,7 +354,6 @@ local provider is a fault while a vec that it serves lives, see
 - `main` cannot give a vec.
 - A generic function takes no vec whose elements nothing tells, as
   `count (vec.empty_in r ())`.
-- `collect_in` and the [named storage calls](../elaborate/vecs.md#fixed-storage-and-tail-guards)
-  for fixed storage, growth and tail initialization.
+- `collect_in`.
 
 [Programs of vecs](../../tests/compiler/placement/vecs.md) show each point.

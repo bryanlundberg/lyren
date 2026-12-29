@@ -5,7 +5,8 @@
 // selected_row reads both: the first of the element records, which stand one
 // after another, the length and the greatest height of an element. The record
 // after it holds the type that was written for the elements, or zero, the
-// capacity and how many element records there are.
+// capacity and how many element records there are. Without a written type
+// its second byte can hold the integer stride for reserve (vec_storage.lyr).
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -98,13 +99,7 @@ let empty_vec : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when opposite (value_kind v provider = value_provider) ->
         lacking v lacking_call at
       | _ when arena_closed v provider -> broken v broken_dangling at
-      | _ -> (
-        let slots    := new_value v value_array   0 0 0 at;
-        let _        := new_value v value_element 0 0 0 at;
-        let resource := make_resource v at;
-        let _        := count_box v provider 1;
-        new_value v value_vec slots provider resource at
-      )
+      | _                              -> new_vec v provider 0 0 at
   )
 
 // Whether the call that lends a value to an operation also made it. Then it drops
@@ -303,7 +298,9 @@ let refuse_element : bytes -> bytes -> u32 -> u32 -> u32 :=
 // elements, and note its height.
 let admit_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v slots element at -> (
-    let _      := written_as b v (slots_type v slots) element;
+    let _ := match slots_type v slots with
+      | 0  -> remember_stride v slots element
+      | ty -> written_as b v ty element;
     let height := value_height v element;
     match true with
       | _ when run_halted v                 -> 0
@@ -366,9 +363,11 @@ let grow_to : bytes -> u32 -> u32 -> grant :=
 // take their place. The elements move in order, and nothing of the program
 // runs.
 let next_row : bytes -> u32 -> u32 -> u32 :=
-  | v slots at -> (
-    let length := value_second v slots;
-    let _      := match length = slots_records v slots with
+  | v slots at -> row_after v slots (value_second v slots) at
+
+let row_after : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v slots length at -> (
+    let _ := match length = slots_records v slots with
       | false -> 0
       | true  -> (
         let first := load_word v 12;
