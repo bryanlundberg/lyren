@@ -9,6 +9,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.cmp.(larger, smaller)
+let env.package.text.rules.page_runs.(read_run)
 
 let index := 17
 
@@ -53,30 +54,17 @@ let fact_into : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | table row left again i start -> match i < size row with
     | false -> start
     | true  -> (
-      let (count, number, times, part, next) := run_at row left again i 0 0;
+      let (count, number, times, part, next) := run_at row left again i;
       fill table number start (start + count) |> fact_into table row times part next
     )
 
-// The run at an index of a row, as its count and its number, and how the row goes
-// on: how many times a part in parentheses still comes, where that part starts,
-// and the index of the next run.
-let run_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
-  | row left again i count base -> (
-    let mark := get (row, i);
-    match mark with
-      | 40               -> run_at row count (i + 1) (i + 1) 0 base
-      | 126              -> run_at row left again (i + 1) count (base + 68)
-      | _ when mark < 58 -> run_at row left again (i + 1) (count * 10 + mark - 48) base
-      | _ when closes row (i + 1) -> match left with
-        | 1 -> (larger count 1, base + mark - 58, 0, 0, i + 2)
-        | _ -> (larger count 1, base + mark - 58, left - 1, again, again)
-      | _ -> (larger count 1, base + mark - 58, left, again, i + 1)
-  )
-
-let closes : bytes -> u32 -> bool :=
-  | row i -> match i < size row with
-    | true  -> get (row, i) = 41
-    | false -> false
+// Preserve the bounds failure on an incomplete run in a generated row.
+let run_at : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
+  | row left again i ->
+    let (complete, run) := read_run row left again i
+    match complete with
+      | true  -> run
+      | false -> (get (row, size row), 0, 0, 0, 0)
 
 // The shared page of each number, or 0 before the first 256 code points that
 // need it, is in shared. The pages from free on are not in use yet.
@@ -93,7 +81,7 @@ let row_into :
   | table shared row left again i code free -> match i < size row with
       | false -> (code, free)
       | true  -> (
-        let (count, number, times, part, next) := run_at row left again i 0 0;
+        let (count, number, times, part, next) := run_at row left again i;
         run_into table shared number code (code + count) free
           |> row_into table shared row times part next (code + count)
       )
