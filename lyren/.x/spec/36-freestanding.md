@@ -4,7 +4,8 @@
 
 ## One foreign contract
 
-Each public binding has a checked [ABI entry](35-abi.md). Generate matching
+Each explicit foreign binding has a [contract](35-abi.md#native-signature-agreement).
+Module visibility alone never exports a symbol. Generate matching
 declarations, layout assertions and a versioned manifest from one
 resolved signature. Import only the supported declarative subset of a
 header. Require preprocessed declarations with pinned macros and target

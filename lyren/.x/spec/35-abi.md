@@ -45,6 +45,103 @@ an output slot only on success. Catch permitted failures in the adapter.
 No exception, unwind, suspension or cancellation crosses the boundary.
 Reject exports whose reachable effects cannot meet that contract.
 
+### Native signature agreement
+
+Use one resolved contract for declaration checking, object generation,
+peer declarations and the linker. Keep two projections of that contract.
+
+1. The call layout describes how to move the bits. Expand the arguments
+   in source order, including spans and callbacks as specified below.
+   Add the status output parameter last when required. Only then apply
+   the target ABI, including its own rules for indirect record returns.
+   A hidden result pointer is never a source parameter.
+2. The interface describes what each party may do with those bits.
+   Compare expanded slots in order. Resolve transparent aliases. Keep signedness,
+   pointer depth, pointee identity, access mode, address space, nullability,
+   lifetime, transfer and release duties. Keep the unit of a span length
+   and the callback convention and lifetime. Local names, source offsets
+   and the spelling of a transparent alias do not identify slots.
+
+Require both projections to agree for a known import and export. A peer may
+spell a span as a matching pointer and target-sized unsigned element
+count. Carry the span obligations to those slots in either direction.
+A raw signature supplies no evidence that the range is valid. Require
+an unsafe assumption or checked adapter for that fact. Reject conflicting
+units or permissions even when the registers match. Compare contracts
+before erasure, across packages and under LTO. Changing either projection
+invalidates the binding fingerprint. Emit no descriptor or runtime type
+test for this comparison. An unsafe declaration can supply missing facts
+for an untyped peer. It cannot override a known contradiction.
+
+### Pointers and records
+
+A raw data pointer to a closed, sized object occupies one address slot.
+The object need not have C layout. In particular, `ptr str` addresses an
+opaque text object. It does not point to its first byte.
+Expose a private representation through an incomplete C object type with
+a stable identity in the interface. A peer can round-trip the address.
+It cannot infer a stride, inspect the object, free it or keep it beyond
+the loan. Use an explicit byte span for text access. Reject a pointer that
+requires unrepresented metadata.
+
+Thus `ptr u8` and `ptr u32` have the same call layout and distinct
+contracts. So do `ptr u8` and `ptr_mut u8`. To change the contract, name
+a separate adapter and establish the new range, alignment, validity and
+authority. Casting an address supplies none of these facts.
+
+By value, require an explicit [C layout](24-layout.md) at each record
+boundary, including nested records. Resolve any package layout evidence
+before the final verdict. A standalone plain record with no such evidence
+fails even if the current compiler happens to choose matching offsets.
+Reconstruct the fields in an explicit C record to adapt a private layout.
+
+### Borrowed results
+
+A borrowed span input grants access for this call. Returning a view needs
+a distinct result loan in the resolved interface. It must identify a live
+origin, its extent, access and expiry. An input origin must outlive every
+use of the result. Check that the returned subrange lies within that
+origin and carries no stronger authority. Keep any conflicting owner
+access suspended until the result loan ends. A zero-length view grants
+no access. Neither a successful status nor an equal address extends a loan.
+
+Reject a bare `slice u8 -> slice u8` export in profile 1. Even the identity
+body cannot supply an absent interface contract. Do not infer a longer
+loan from the body or from there being only one input. Until a binding
+can express the result loan, return checked offsets into caller-held
+storage or fill a caller-provided buffer. Returning an owned resource
+requires its own explicit transfer and release contract.
+
+### Admission and completion
+
+Check a foreign call in three steps.
+
+1. Before entry establish every input obligation, including exclusivity
+   between writable ranges, the output slot and callback captures.
+   Check lengths in elements before multiplying by stride. A numeric
+   bounds check cannot establish liveness or provenance. Require the
+   remaining facts from a checked owner or an explicit unsafe obligation.
+2. During the call keep the backing owners alive and stationary. Preserve
+   the call even when its result is unused. An imported function cannot
+   contribute a proof by evaluation. Keep ABI assumptions visible in the
+   trust report. Stop an exception or panic inside the originating peer.
+3. On status zero, validate the initialized payload before exposing it as
+   a safe value. Finish each agreed transfer exactly once at the success
+   edge. On nonzero status leave the output untouched, never read or
+   destroy it, and leave ownership with the sender. Ordinary writes through
+   other mutable inputs are not rolled back. A malformed success violates
+   the peer contract. Do not retry the call or transfer ownership twice.
+
+For a registered callback, revocation closes admission before waiting for
+in-flight calls. Retain the context through the last exit. A callback
+cannot synchronously wait for its own exit. Defer release to the owner
+in that case. A borrowed callback cannot be promoted to a registration.
+
+See the [signature cases](../tests/abi/link/gaps.lyr) and
+[peer requirements](36-freestanding.md#one-foreign-contract). These are
+requirements for conformance. Peer behavior and the unsafe assumptions
+of an adapter need independent review and replay before a safety claim.
+
 ## WebAssembly
 
 Select profiles explicitly. Core32 uses memory 0, 32-bit offsets, i32
@@ -108,7 +205,8 @@ literals.
    requests, which a [handler](28-computation.md#handlers-by-clauses) or the host
    answers, and a foreign function asks nobody. One that reads or writes by itself
    names `unsafe`.
-3. Nobody checks the symbol against the signature. The word `foreign` is the explicit
+3. Check known contracts as described in [native agreement](#native-signature-agreement).
+   A symbol alone proves no signature. The word `foreign` is the explicit
    unsafe declaration: its author vouches that the symbol keeps the signature and the
    rules of memory. So all that a program trusts outside of itself stands behind one
    word.
