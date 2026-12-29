@@ -21,7 +21,7 @@ let collect : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0 when first = 0 -> 0
     | 0                -> refuse_beside b "E66" other (load b (first + 12))
     | _ -> (
-      let _     := store b (path_slot b (load b (p + 15)) 0) p;
+      let _     := store b (path_slot b (load b (p + 15)) 0) 0;
       let prior := match variant_of b p with
         | 0 -> 0
         | v -> mixed_with b p v;
@@ -32,12 +32,11 @@ let collect : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _                    -> collect b (load b p) first other
     )
 
-// After ingest the unit numbers have served their purpose. Remember the
-// last file for each hash of a normalized module path in their table.
-// Every slot that check_paths reads is written here, even on a collision.
+// After ingest the unit numbers have served their purpose. Clear each used
+// slot in collect. In release it holds the latest file for that path hash.
 // Stop as input.stop does. An unnamed file such as -.lyr can point to
 // the zero byte behind the last path instead of a name followed by LF.
-let {super} path_slot : bytes -> u32 -> u32 -> u32 :=
+let path_slot : bytes -> u32 -> u32 -> u32 :=
   | b i h -> match get (b, i) with
     | x when x < 32 -> unit_rows + h % 65536 * 3
     | x             -> path_slot b (i + 1) (h * 31 + x)
@@ -81,6 +80,8 @@ let find_directory : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _            -> find_directory b start n next
     )
 
+// After a directory link is cleared, offset 18 is free for the next file
+// with the same path hash. Append in input order for the E59 check.
 let release : bytes -> u32 -> u32 :=
   | b p -> match p with
     | 0 -> 0
@@ -93,6 +94,11 @@ let release : bytes -> u32 -> u32 :=
           let _     := store b (p + 18) 0;
           store b (p + 21) 0
         );
+      let slot := path_slot b (load b (p + 15)) 0;
+      let _    := match load b slot with
+        | 0 -> 0
+        | q -> store b (q + 18) p;
+      let _ := store b slot p;
       release b (load b p)
     )
 

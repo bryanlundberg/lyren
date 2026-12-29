@@ -33,6 +33,7 @@ let env.package.interfaces.directories
 let env.package.interfaces.input.(
   at_code, at_names, emit, has_edge, load, number, require, stop, store
 )
+let env.package.interfaces.input.(path_hint, at_paths)
 let env.package.interfaces.scan
 let env.package.interfaces.scan.(common_prefix, equal, finish, hash, initial, part)
 let env.package.interfaces.scan.(nested, quoted, skip, starts)
@@ -75,6 +76,7 @@ let check_modules : bytes -> u32 -> u32 :=
     let _ := name_files b 12 module_paths;
     let _ := directories.check b 12;
     let _ := check_paths b 12;
+    let _ := store b at_paths 1;
     let _ := enter_files b 12;
     check_files b 12 root
   )
@@ -139,19 +141,20 @@ let write_bytes : bytes -> u32 -> bytes -> u32 -> u32 :=
     )
 
 // A unit has one file for each module. So it holds one variant of a module,
-// and not both text.lyr and text/text.lyr. The last file to fill its slot
-// cannot have a later match. Check the others in input order as before.
+// and not both text.lyr and text/text.lyr. Follow only later files with the
+// same hash, then clear the links before enter_files chains public names.
 let check_paths : bytes -> u32 -> u32 :=
   | b p -> match p with
     | 0 -> 0
     | _ -> (
       let path  := load b (p + 15);
-      let other := match load b (directories.path_slot b path 0) with
-        | q when q = p -> 0
-        | _            -> file_of b path (stop b path) (load b p);
+      let other := match load b (p + 18) with
+        | 0 -> 0
+        | q -> file_of b path (stop b path) q;
       let _ := match other with
         | 0 -> 0
         | _ -> scan.refuse_beside b "E59" other (load b (p + 12));
+      let _ := store b (p + 18) 0;
       check_paths b (load b p)
     )
 
@@ -160,7 +163,7 @@ let file_of : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> match q with
       | _ when same_path b path end (load b (q + 15)) -> q
-      | _                                             -> file_of b path end (load b q)
+      | _ -> file_of b path end (load b (q + 18))
 
 let enter_files : bytes -> u32 -> u32 :=
   | b p -> match p with
@@ -432,8 +435,11 @@ let file_inside : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match hit with
       | true  -> p
       | false -> (
-        let found := seek_file b own n i end 12;
-        let _     := store b slot found;
+        let found := match path_hint b key with
+          | 0 -> seek_file b own n i end 12
+          | q when names_file b own (load b (q + 15)) n i end -> q
+          | _ -> seek_file b own n i end 12;
+        let _ := store b slot found;
         found
       )
   )
