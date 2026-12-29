@@ -158,6 +158,12 @@ expected answers.
 
 ## Pinned cases
 
+The `config` pins exercise the
+[expected record type](../../../lyren/.x/spec/07-defaults.md#expected-record-type)
+at a call or a binding. The typed and anonymous bindings have the same
+initializer. Only the typed binding supplies a target for construction.
+Returning the record makes both fields visible in each successful run.
+
 cases.jsonl takes no new rows, since new test data stays out of JSONL.
 A pinned program in [pins/](pins/) has no expect field. Its line in
 pins.txt states the whole observation instead: the checker's verdict
@@ -181,6 +187,11 @@ evaluator's run, as a scenario row shows it.
 | [self_mutual](pins/self_mutual.lyr) | self | Two entries take each other's default: unsupported. |
 | [self_mention](pins/self_mention.lyr) | self | The entry only names a type whose own entry takes the default: unsupported, never rejected. |
 | [self_field](pins/self_field.lyr) | self | The default stands in an initializer that the entry leaves out: unsupported, never rejected. |
+| [config_literal](pins/config_literal.lyr) | order | The parameter fixes the fresh literal's type. |
+| [config_typed](pins/config_typed.lyr) | order | The binding fixes the target before the call. |
+| [config_anonymous](pins/config_anonymous.lyr) | order | A bound product stays anonymous. |
+| [config_defaults](pins/config_defaults.lyr) | order | Explicit construction fills both fields. |
+| [config_unit](pins/config_unit.lyr) | order | Bare unit cannot stand for a record. |
 
 ## Controls
 
