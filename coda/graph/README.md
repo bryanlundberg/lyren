@@ -605,6 +605,7 @@ These passes change how functions call each other.
 | `spare` | The same as `embed` for a module that [has to stay short](embed.md#a-module-that-stays-short) | [I1](../optimizations/program.md) |
 | `absorb` | Does what `embed` does, with [higher limits for a small module](embed.md#small-modules) | [I1](../optimizations/program.md) |
 | `move` | Writes a function in the place of the only call or [tail call](tails.md) to it, if nothing else needs it, or of each tail call if it only returns what it gets | [C9](../optimizations/values.md) |
+| `bring` | The same as `move`, but a function [with a loop](webassembly.md#a-loop-that-stays-a-function) can stay a function | [C9](../optimizations/values.md) |
 | `jumps`, `loop` | `jumps` replaces a [triangular sum](reduction.md#triangular-sum) with its closed form and other self tail calls with jumps. `loop` makes a jump where [that pays in WebAssembly](tails.md#loops) | [C9](../optimizations/values.md) |
 | `wholes` | Passes and returns [a word of 64 bits in one piece](wholes.md) where a function gets or gives its halves, and as an f64 where everybody wants a float | [I5](../optimizations/program.md) |
 | `answers` | Puts a number behind each call of a function [that always returns it](answers.md), if the function itself has to keep the result | [I3](../optimizations/program.md) |
@@ -648,8 +649,8 @@ the rest of its code, and `ranges` knows more behind the test in front of it. Th
 literal 0 has to stand in the block of the check. So `ranges` comes first, since it
 writes one there for a test that always fails.
 
-In the report `inline`, `embed`, `spare`, `absorb`, `move`, `jumps` and `loop` count calls, `thread` counts
-edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the inputs that
+In the report `inline`, `embed`, `spare`, `absorb`, `move`, `bring`, `jumps` and `loop` count
+calls, `thread` counts edges, `once` loops, and `halt` the blocks that end earlier. `given` counts the inputs that
 a function loses, its calls that give less and the load, and `unread` the same for results.
 `answers` counts the numbers behind calls. `uncalled` reports 1 per function removed.
 `too large` means a function would exceed 131,072 bytes of cells or 4,096 blocks,

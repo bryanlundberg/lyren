@@ -1,0 +1,198 @@
+// Which functions `bring` leaves where they are, since an engine makes them fast only then.
+//
+// An engine of WebAssembly first compiles all of a module quickly, and a function well once
+// it has run for long. Many engines, V8 among them, take the good code at the next call and
+// never in the middle of a loop. The code of a program that starts once and calls its work
+// in a loop would lose that call to `move`: all of it would be one function, and nobody
+// calls that again.
+//
+// So a function stays if its only call stands in a loop, the function around it starts only
+// once, and it has a loop itself, or one of those that move into it does. The call is then
+// dear for no turn, since each one goes through a loop. A function starts once if it is
+// exported or if its only call stands in no loop of a function that starts once.
+//
+// Blocks come in the order of flow.lyr, so an edge that closes a loop leads to an earlier
+// block or to the same one. All blocks between the two count as a part of the loop.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.starts
+
+// Behind the tables of move.lyr: whether the pass asks for this, the function and the block
+// at hand, and how many calls of this function are open.
+let asked := places.notes + 24000
+
+let host  := asked + 2
+
+let block := asked + 4
+
+let open  := asked + 6
+
+// For each function 1 more than the number of the only one that calls it, or `several`. A
+// call of itself does not count.
+let caller : u32 -> u32 :=
+  | f -> asked + 8 + 2 * f
+
+let several := 65535
+
+// Whether its only call stands in a loop, 2 more if it has a loop, and 4 more if it calls
+// itself at its end.
+let facts : u32 -> u32 :=
+  | f -> caller places.name_room + f
+
+// The function that an open call names and the block of the call. The last one is on top.
+let call_at : u32 -> u32 :=
+  | i -> facts places.name_room + 4 * i
+
+let {pub} forget : bytes -> bool -> u32 :=
+  | b asks -> match asks with
+    | false -> cells.store b asked 0
+    | true  -> (
+      let _ := cells.clear b asked (call_at 0);
+      cells.store b asked 1
+    )
+
+let is_asked : bytes -> bool :=
+  | b -> cells.load b asked = 1
+
+let {pub} enter : bytes -> u32 -> u32 -> u32 :=
+  | b f n -> (
+    let _ := cells.store b host f;
+    cells.store b block n
+  )
+
+// The block at hand calls f.
+let {pub} call : bytes -> u32 -> u32 :=
+  | b f -> match is_asked b with
+    | false -> 0
+    | true  -> (
+      let from := cells.load b host;
+      match cells.load b (caller f) with
+        | _ when f = from -> add b f 2 + add b f 4
+        | 0 -> (
+          let i := cells.load b open;
+          let _ := cells.store b (call_at i) f;
+          let _ := cells.load b block |> cells.store b (call_at i + 2);
+          let _ := cells.store b open (i + 1);
+          cells.store b (caller f) (from + 1)
+        )
+        | _ -> cells.store b (caller f) several
+    )
+
+// The facts are 1, 2 and 4.
+let add : bytes -> u32 -> u32 -> u32 :=
+  | b f fact -> match has b f fact with
+    | true  -> 0
+    | false -> put (b, facts f, get (b, facts f) + fact)
+
+let has : bytes -> u32 -> u32 -> bool :=
+  | b f fact -> get (b, facts f) / fact % 2 = 1
+
+// The block at hand ends here. Look for edges that close a loop.
+let {pub} leave : bytes -> u32 -> u32 :=
+  | b last -> match is_asked b with
+    | false -> 0
+    | true  -> (
+      let (at, left) := code.first_edge b last;
+      leave_by b at left
+    )
+
+let leave_by : bytes -> u32 -> u32 -> u32 :=
+  | b at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let to := cells.load b at;
+      let _  := match cells.load b block < to with
+        | true  -> 0
+        | false -> (
+          let _ := add b (cells.load b host) 2;
+          close b to
+        );
+      let (next, rest) := code.next_edge b at left;
+      leave_by b next rest
+    )
+
+// The open calls from block n on stand in a loop.
+let close : bytes -> u32 -> u32 :=
+  | b n -> match cells.load b open with
+    | 0 -> 0
+    | i -> (
+      let at := call_at (i - 1);
+      match cells.load b (at + 2) < n with
+        | true  -> 0
+        | false -> (
+          let _ := add b (cells.load b at) 1;
+          let _ := cells.store b open (i - 1);
+          close b n
+        )
+    )
+
+// The function at hand is done. If it calls itself at its end, all of it is a loop.
+let {pub} exit : bytes -> u32 -> u32 :=
+  | b f -> match is_asked b with
+    | false -> 0
+    | true  -> (
+      let _ := match has b f 4 with
+        | true  -> close b 0
+        | false -> 0;
+      cells.store b open 0
+    )
+
+// A function has the loops of those that move into it.
+let {pub} spread : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ when is_asked b -> (
+      let f := starts.at b (left - 1) |> cells.load b;
+      let _ := match has b f 2 with
+        | true  -> climb b f
+        | false -> 0;
+      spread b (left - 1)
+    )
+    | _                 -> 0
+
+let climb : bytes -> u32 -> u32 :=
+  | b f -> match only_caller b f with
+    | 0 -> 0
+    | from when has b (from - 1) 2 -> 0
+    | from -> (
+      let _ := add b (from - 1) 2;
+      climb b (from - 1)
+    )
+
+// 1 more than the number of the function with the only call, or 0.
+let only_caller : bytes -> u32 -> u32 :=
+  | b f -> match cells.load b (caller f) with
+    | _ when names.is_exported b f -> 0
+    | from when from = several     -> 0
+    | from -> from
+
+let {pub} holds : bytes -> u32 -> bool :=
+  | b f -> match true with
+    | _ when opposite (is_asked b) -> false
+    | _ when opposite (has b f 1)  -> false
+    | _ when opposite (has b f 2)  -> false
+    | _                            -> starts_once b (only_caller b f) most_steps
+
+let opposite : bool -> bool :=
+  | true  -> false
+  | false -> true
+
+// A chain of calls is looked at this far.
+let most_steps := 16
+
+let starts_once : bytes -> u32 -> u32 -> bool :=
+  | b named left -> match named with
+    | 0 -> false
+    | _ when names.is_exported b (named - 1) -> true
+    | _ when left = 0            -> false
+    | _ when has b (named - 1) 1 -> false
+    | _                          -> starts_once b (only_caller b (named - 1)) (left - 1)

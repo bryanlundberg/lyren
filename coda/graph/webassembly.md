@@ -339,6 +339,7 @@ passes are those of `small` in place of [`all`](README.md#optimize-a-module):
 - `spare` stands in the place of `embed`. It [copies less](embed.md#a-module-that-stays-short).
 - `unread` leaves out the results of a function that no call reads.
 - `given` also leaves out inputs that nobody reads.
+- `bring` stands in the place of `move`, see [below](#a-loop-that-stays-a-function).
 - The order is the result of a search over many orders. It kept a change only if the programs and
   the physics engines ran as fast as before.
 
@@ -346,6 +347,24 @@ The [lifter](../lift/README.md) puts the first allocation of a program at the en
 memory, so that the [engine checks](#checks-that-the-engine-makes) its indices. It also leaves out
 the units that a program spends, which took more code than all the rest of a small one. So a
 program that does not end [runs until its host stops it](../../lyren/build/wasm.md).
+
+## A loop that stays a function
+
+Many engines first compile a module quickly, and a function well once it has run for long. V8
+takes the good code at the next call and never in the middle of a loop. A program often starts
+once and calls its work in a loop. After `move` all of that is one function that nobody calls
+again, so it runs to its end in the first code.
+
+`bring` leaves a function where it is if all of this holds, see [stays.lyr](stays.lyr):
+
+- Its only call stands in a loop.
+- The function around that call starts once: it is exported, or its only call stands in no loop
+  of a function that starts once.
+- It has a loop itself, or one of those that move into it does.
+
+Each such call goes through a loop, so what the call costs does not count. On 2026-12-29 five
+of eleven benchmarks got faster in V8 by this, a sieve from 73 ms to 25, and together they have
+1.1 percent more bytes.
 
 ## What it brings
 

@@ -26,6 +26,8 @@ let env.package.graph.guest_marks
 
 let env.package.graph.starts
 
+let env.package.graph.stays
+
 let env.package.graph.graft
 
 // The most blocks of a function that another one becomes a part of, as in embed.lyr.
@@ -67,16 +69,18 @@ let width : u32 -> u32 :=
   | f -> needs + places.name_room + 4 * f
 
 // So much of the request is left for this pass and those behind it.
-let {pub} choose : bytes -> u32 -> u32 :=
-  | b left -> (
+let {pub} choose : bytes -> u32 -> bool -> u32 :=
+  | b left stays_some -> (
     let count := starts.count b;
     let work  := starts.total b;
     let _     := forget b count;
+    let _     := stays.forget b stays_some;
     let all   := measure b count 0;
     let own   := own_by_work * work + minus all (paid_by_work * work);
     let _     := minus left own |> cells.store4 b units_left;
     let _     := minus left own |> cells.store4 b units_first;
     let _     := cells.store4 b units_before left;
+    let _     := stays.spread b count;
     mark b count
   )
 
@@ -115,24 +119,26 @@ let measure : bytes -> u32 -> u32 -> u32 :=
       let k    := left - 1;
       let at   := starts.at b k;
       let list := code.blocks b at;
-      let (count, values) := measure_blocks b (list + 2) (cells.load b list) 0 0;
       let f    := cells.load b at;
+      let (count, values) := measure_blocks b f (list + 2) (cells.load b list) 0 0 0;
+      let _    := stays.exit b f;
       let _    := cells.store4 b (width f) values;
       let cost := by_instruction * count + by_work * starts.effort b k + by_function;
       let _    := names.set_values b f cost;
       measure b k (sum + cost)
     )
 
-let measure_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b at left count v -> match left with
+let measure_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b f at left n count v -> match left with
     | 0 -> (count, v)
     | _ -> (
+      let _     := stays.enter b f n;
       let first := v + cells.load b at;
       let (last, more, next) := measure_body b (code.after_list b at) count first;
       let _ := match code.operation b last with
-        | 25 -> need b (cells.load b (last + 2)) 1
-        | _  -> 0;
-      measure_blocks b (code.after_ending b last) (left - 1) more next
+        | 25 -> called b (last + 2) 1
+        | _  -> stays.leave b last;
+      measure_blocks b f (code.after_ending b last) (left - 1) (n + 1) more next
     )
 
 // Return where the ending is, counting both instructions and values on the way.
@@ -150,12 +156,19 @@ let measure_other : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | _ when next = at -> (at, count, v)
       | _ -> (
         let _ := match code.operation b at with
-          | 21 -> need b (cells.load b (at + 2)) 3
+          | 21 -> called b (at + 2) 3
           | 62 -> need b (cells.load b (at + 2)) 2
           | 70 -> need b (cells.load b (at + 2)) 2
           | _  -> 0;
         measure_body b next (count + 1) more
       )
+  )
+
+// A call or a tail call names a function at this place.
+let called : bytes -> u32 -> u32 -> u32 :=
+  | b place count -> (
+    let f := cells.load b place;
+    need b f count + stays.call b f
   )
 
 // The mark of a function that moves is more than its number of blocks.
@@ -168,6 +181,7 @@ let mark : bytes -> u32 -> u32 :=
       let count := cells.load b list;
       let f     := cells.load b at;
       let goes  := match get (b, needs + f) with
+        | _ when stays.holds b f -> false
         | 1 -> true
         | 3 -> comes_back b (list + 2) count
         | _ -> code.after_list b (list + 2) |> only_returns b;
