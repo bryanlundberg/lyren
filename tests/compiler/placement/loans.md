@@ -8,6 +8,7 @@ evaluator say of them.
 | --- | --- | --- |
 | lent_owner | Calls borrow a list and a tree of boxes, and pass them on. | Each drops once at the end of `main`, then `value 18` |
 | lent_cell | A shared cell passes through concrete and generic calls and a pipeline. A temporary cell holds a wider option. | `value (some 37, none, some 0, some 41, some 4294967297)` |
+| lent_cell_return | A write through a returned cell loan drops the old tree. The caller drops the new one. | `heap-2`, `log written`, `heap-3`, then `value 6` |
 | lent_cell_shape | A cell of `u32` cannot supply a loan of a cell of `option a`. | unsupported instance at `c` |
 | lent_unit | A shared loan of unit takes no word. Its argument still runs once. | `log middle`, then `value 7` |
 | lent_whole | A `mut` input of a word and of a list, read through a `ref` input. | `value 66` |
