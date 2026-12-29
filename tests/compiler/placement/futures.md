@@ -23,8 +23,9 @@ and the evaluator say of them.
 | task_order | Tasks that an await runs, and one that the end of the scope does. | `log start`, `log spawned`, `log a`, `log b`, `log body`, `log c`, then `value 34` |
 | task_held | Tasks that hold a number and a text, one with a scope of its own, and an inner scope that awaits a task of the outer one. | `value (71, ("k", 5))` |
 | task_failed | A task that fails, so the next one never starts. | `log body`, `log a`, `log b`, then `value err 7` |
-| task_arm | An await in an arm. | unsupported expression at `a.await` |
-| task_owned | A task that gives a list. | unsupported expression at `future` |
+| task_arm | An arm awaits a pending task. | `value 3` |
+| task_owned | An await takes the list owned by its task. | `heap+N heap-N`, then `value 3` |
+| task_moved | An await takes the list a second time. | rejected ownership at the second `made.await` |
 | task_outlives | A task as the value of its scope. | rejected region at `with` |
 | task_alone | A spawn without a scope. | unsupported handler at `spawn` |
 | turn_arms | Tasks that pause in the arms of a match. | `log a`, `log c`, `log b`, `log a`, `log b`, `log x`, then `value (12, 7, 10)` |
@@ -58,11 +59,11 @@ The checker accepts every future program. The evaluator gives the same values an
 logs. It reaches limit 7 at
 future_tail and leaves future_open unsupported.
 
-It accepts task_order, task_held, task_failed, join_order, join_tasks, join_failed,
-join_owned and race_first, whose runs give the same values and logs. It also accepts
-task_arm, task_owned, race_numeral, join_arm and join_returned, whose verdicts are
-the generator's own. It rejects task_outlives at the same offset and leaves
-task_alone unsupported.
+It accepts task_order, task_held, task_failed, task_arm, task_owned, join_order,
+join_tasks, join_failed, join_owned and race_first, whose runs give the same
+values and logs. It also accepts race_numeral, join_arm and join_returned,
+whose verdicts are the generator's own. It rejects task_moved and task_outlives at
+the same offsets and leaves task_alone unsupported.
 
 It accepts every turn program. It gives the same values and logs for turn_arms,
 turn_words, turn_scopes, turn_table, turn_times, turn_race, turn_join,

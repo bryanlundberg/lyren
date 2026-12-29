@@ -17,8 +17,7 @@ let emit_variable : bytes -> u32 -> u32 :=
       emit_named g word literal
     )
 
-// A comment line names the constructor that the next binding builds, as
-// in // leaf, so a reader of the program needs no layout or tag codes.
+// Name the constructor so the reader needs no layout or tag codes.
 let emit_note : bytes -> bytes -> u32 -> u32 :=
   | g b name -> (
     let _ := emit_on_line g 0 "// ";
@@ -72,6 +71,7 @@ let emit_undoing : bytes -> u32 -> u32 -> u32 :=
         | 15 -> emit_text      g "tasks_drop m "
         | 16 -> emit_text      g "text_drop m "
         | 17 -> emit_text      g "text_drop m "
+        | 26 -> emit_text      g "leave_task_result m "
         | _ when action - unwind_mutex < 4 -> emit_lock_drop g action
         | _                                -> emit_text      g "slot_drop m ";
       emit_variable g operand
@@ -317,11 +317,10 @@ let emit_statement : bytes -> u32 -> u32 -> u32 -> u32 :=
       emit_action g action operand
     )
 
-// A value nobody keeps. An owned one is dropped at once, and one inside a
-// handler's result only when the handled computation succeeded.
+// Drop a discarded owner, including the payload of a successful handler.
 let discard : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g ty operand at -> match true with
-    | _ when owned ty     -> emit_statement g (drop_action g ty) operand at
+    | _ when owns_value ty operand -> emit_statement g (drop_action g ty) operand at
     | _ when is_result ty -> discard_result g (ty - type_result_base) operand at
     | _                   -> 0
 
@@ -457,8 +456,9 @@ let move_local : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when keeps_part g b ty name   -> copy_local g b index at
       | _ when places_owner ty          -> use_place g b index at
       | _ when is_storage ty            -> read_place g ty (local_operand g index) at
-      | _ when opposite (owned ty)      -> (ty, local_operand g index)
-      | _ when entry = 0                -> failed_pair (moved_away g b ty at)
+      | _ when opposite (owns_value ty (local_operand g index)) ->
+        (ty, local_operand g index)
+      | _ when entry = 0 -> failed_pair (moved_away g b ty at)
       | _ when moves_box_contents g ty index ->
         (ty, take_boxes g b ty (local_operand g index, 0, 0) at)
       | _ when copies_array g b ty name -> copy_array g ty (local_operand g index) at

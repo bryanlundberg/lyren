@@ -85,17 +85,20 @@ let meet_queue : bytes -> bytes -> bool -> bool -> u32 -> u32 -> u32 -> u32 :=
       | _             -> queue_point g b narrow status value at
   )
 
-// All participants are task handles of one reachable scope. The list
-// keeps their input order while the queue keeps spawn order.
+// Check each scope at the await. A failure belongs to the scope that
+// spawned the child, even when a closer attempt encloses another child.
+let reach_submitted : bytes -> u32 -> u32 -> u32 :=
+  | g scope at -> match true with
+    | _ when opposite (keeps_tasks g) -> lacking g lacking_expression at
+    | _ when reaches_scope g scope    -> 0
+    | _ when attempt_reaches g scope  -> note_awaited_scope g scope at
+    | _                               -> lacking g lacking_expression at
+
+// The list keeps input order while each queue keeps spawn order.
 // A terminal report stops the losers before the result can be taken.
 let race_queue : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b task count at -> (
-    let scope := load_word g (task_record task);
-    let ty    := race_type g b task count at;
-    let _     := match true with
-      | _ when reaches_scope g scope   -> 0
-      | _ when attempt_reaches g scope -> note_awaited_scope g scope at
-      | _                              -> lacking g lacking_expression at;
+    let ty := race_type g b task count at;
     match generation_failed g with
       | true  -> (0, 0)
       | false -> (
@@ -107,7 +110,7 @@ let race_queue : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let _    := match nested_queue g with
           | true  -> emit_text g " 1;"
           | false -> emit_text g " 0;";
-        let _ := queue_inputs g list scope (task + 1) count 0 at;
+        let _ := queue_inputs g list (task + 1) count 0 at;
         let _ := unbind g list;
         let (status, value) := begin_step g at;
         let _ := emit_text     g "race_poll m ";
@@ -121,18 +124,17 @@ let race_queue : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
-let queue_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g list scope first count i at -> match true with
+let queue_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g list first count i at -> match true with
     | _ when generation_failed g -> 0
     | _ when i = count           -> 0
     | _ -> (
-      // queue_members checked the task types. The group must also
-      // belong to a single scope for its handler and failure path.
       let ty     := load_word g (task_record (first + i) + 8);
       let record := task_record (ty - type_task_base);
-      match load_word g record = scope with
-        | false -> lacking g lacking_expression at
-        | true  -> (
+      let _      := reach_submitted g (load_word g record) at;
+      match generation_failed g with
+        | true  -> 0
+        | false -> (
           let _ := reserve_wildcard g at;
           let _ := emit_on_line g 0 "let _ := block_put m ";
           let _ := emit_variable g list;
@@ -141,7 +143,7 @@ let queue_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let _ := emit_byte g 32;
           let _ := emit_variable g (load_word g (record + 12));
           let _ := emit_byte g 59;
-          queue_inputs g list scope first count (i + 1) at
+          queue_inputs g list first count (i + 1) at
         )
     )
 
@@ -265,19 +267,22 @@ let emit_task_list : bytes -> u32 :=
     let _ := emit_text g "    )\n\n";
     let _ := emit_text g "let race_close :=\n";
     let _ := emit_text g "  | (m : bytes) (list won : u32) : (u32, u32, u32) -> (\n";
-    let _ := emit_text g "    let _ := race_cancel m list 3;\n";
+    let _ := emit_text g "    let _ := race_cancel m list won 3;\n";
     let _ := emit_text g "    let _ := block_drop m list;\n";
     let _ := emit_text g "    match won with\n";
     let _ := emit_text g "      | 0 -> (1, 0, 0)\n";
     let _ := emit_text g "      | _ -> task_pair m won\n";
     let _ := emit_text g "  )\n\n";
     let _ := emit_text g "let race_cancel :=\n";
-    let _ := emit_text g "  | (m : bytes) (list i : u32) : u32 -> match i = ";
+    let _ := emit_text g "  | (m : bytes) (list won i : u32) : u32 -> match i = ";
     let _ := emit_text g "block_word m list 1 with\n";
     let _ := emit_text g "    | true -> 0\n";
     let _ := emit_text g "    | false -> (\n";
-    let _ := emit_text g "      let _ := task_cancel m (block_word m list i);\n";
-    let _ := emit_text g "      race_cancel m list (i + 1)\n";
+    let _ := emit_text g "      let task := block_word m list i;\n";
+    let _ := emit_text g "      let _ := match task = won with\n";
+    let _ := emit_text g "        | true -> 0\n";
+    let _ := emit_text g "        | false -> task_cancel m task;\n";
+    let _ := emit_text g "      race_cancel m list won (i + 1)\n";
     emit_text g "    )\n"
   )
 

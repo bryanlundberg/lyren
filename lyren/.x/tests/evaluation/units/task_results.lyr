@@ -1,0 +1,321 @@
+// RUN.UNIT - Chapter 29. Taking a result from its original scope.
+
+// The inner task wins on the second round. The unrelated task waits.
+let nested_race := (
+  id := "RUN.UNIT.512",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let _ := spawn (future (log "last"))
+        let a := spawn (
+          future (
+            log "outer";
+            give_turn ();
+            log "never";
+            u32 1
+          )
+        )
+        with scope
+          let b := spawn (
+            future (
+              log "inner";
+              give_turn ();
+              u32 2
+            )
+          )
+          let x := (race (b, a)).await
+          log "won ${x}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("inner", "outer", "won 2", "last"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An attempt inside the failed task's scope cannot catch that failure.
+let outer_failure := (
+  id := "RUN.UNIT.513",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let a := spawn (future (need 0))
+          let _ := with attempt u32
+            with scope
+              let b := spawn (future (u32 2))
+              (race (a, b)).await
+          u32 9
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err 7",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Both arms may take the same handle. Only the selected one takes a turn.
+let choose_await := (
+  id := "RUN.UNIT.514",
+  law := "R022",
+  source := raw """
+    let pick : bool -> u32 / async :=
+      | more -> with scope
+        let a := spawn (future (u32 3))
+        match more with
+          | true  -> a.await
+          | false -> a.await + 1
+
+    let main :=
+      | () -> (pick true, pick false)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(3, 4)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A winning task transfers its list. The other task already reported too.
+let ready_owners := (
+  id := "RUN.UNIT.515",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let list := (
+      | nil
+      | cons (u32, list)
+    )
+
+    let main :=
+      | () -> with scope
+        let a := spawn (future (cons (1, nil)))
+        give_turn ()
+        with scope
+          let b := spawn (future (cons (2, nil)))
+          give_turn ()
+          match (race (b, a)).await with
+            | nil         -> 0
+            | cons (x, _) -> x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "2",
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// An abandoned result drops at completion. A later child observes the drop.
+let nobody_waits := (
+  id := "RUN.UNIT.516",
+  law := "R022",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> with scope
+        let _ := spawn (future (arc.new (token 1), arc.new (token 2)))
+        let b := spawn (future (log "next"))
+        b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "closed 1", "next"),
+    drops := ("drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The first result waits in its task when the sibling fails.
+let failed_queue := (
+  id := "RUN.UNIT.517",
+  law := "R022",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> (
+        let answer := with attempt
+          with scope
+            let a := spawn (future (arc.new (token 1)))
+            let b := spawn (future (refuse 7))
+            let n := b.await
+            let _ := a.await
+            n;
+        log "after";
+        answer
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "after"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The branch without an await leaves the task to run after the body.
+let skip_await := (
+  id := "RUN.UNIT.518",
+  law := "R022",
+  source := raw """
+    let pick : bool -> u32 / async, log :=
+      | more -> with scope
+        let a := spawn (
+          future (
+            log "child";
+            u32 3
+          )
+        )
+        let value := match more with
+          | true  -> a.await
+          | false -> 0
+        log "body ${value}"
+        value
+
+    let main :=
+      | () -> (pick false, pick true)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("body 0", "child", "child", "body 3"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The loser releases its completed result before the winner changes hands.
+let close_before_publication := (
+  id := "RUN.UNIT.519",
+  law := "R022",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let a := spawn (future (arc.new (token 1)))
+        give_turn ()
+        with scope
+          let b := spawn (future (arc.new (token 2)))
+          give_turn ()
+          let winner := (race (a, b)).await
+          log "won"
+          winner
+          log "after"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "won", "closed 1", "after"),
+    drops := ("drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The unselected arm leaves the owner with the task until its handle ends.
+let arm_owner := (
+  id := "RUN.UNIT.520",
+  law := "R022",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let give_turn : () -> () / async
+
+    let pick : bool -> () / async, log, alloc, fail oom :=
+      | more -> with scope
+        let a := spawn (future (arc.new (token 1)))
+        give_turn ()
+        match more with
+          | true  -> (
+            a.await;
+            log "taken"
+          )
+          | false -> log "skipped"
+        log "body"
+
+    let main :=
+      | () -> (
+        pick false;
+        pick true
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("skipped", "body", "closed 1", "closed 1", "taken", "body"),
+    drops := ("drop", "pick", "drop", "pick"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// An unused handle still lets the task run after the body.
+let named_result := (
+  id := "RUN.UNIT.521",
+  law := "R022",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> with scope
+        let a := spawn (future (arc.new (token 1)))
+        let _ := spawn (future (log "next"))
+        log "body"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("body", "closed 1", "next"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)

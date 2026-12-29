@@ -64,6 +64,33 @@ let call_drop_row : bytes -> u32 -> u32 :=
     block_drop m saved
   )
 
+// A submitted task keeps its queue links even after losing a race.
+// Clear the last word before transferring or destroying the result.
+let take_task_result : bytes -> u32 -> u32 :=
+  | m task -> block_put m task (9 + block_word m task 8) 0
+
+let leave_task_result : bytes -> u32 -> u32 :=
+  | m task -> match block_word m task 1 with
+    | 2 -> drop_task_result m task
+    | _ -> block_put m task 6 4
+
+let drop_task_result : bytes -> u32 -> u32 :=
+  | m task -> (
+    let further := block_word m task 8;
+    match block_word m task (9 + further) with
+      | 0 -> 0
+      | _ when block_word m task 6 = 1 -> 0
+      | cleanup -> (
+        let _     := take_task_result m task;
+        let block := block_new m (2 + further);
+        let _     := block_put m block 0 (cleanup - 1);
+        let _     := block_put m block 1 (block_word m task 7);
+        let _     := copy_words m (block_start m task + 36) (block_start m block + 8)
+          further;
+        destroy_row m block
+      )
+  )
+
 // A completed child that the caller did not take will never be resumed.
 // Reuse its block for the ordinary drop row, followed by the first result
 // word and the further words. Save the header before copying over it.

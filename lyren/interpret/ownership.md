@@ -349,11 +349,12 @@ child was queued before it. Ordinary handle drop still lets the task run.
 [RUN.UNIT.443–452](../.x/tests/evaluation/units/child_turns.lyr) check these
 paths in the evaluator and in [native code](../generate/turns.md#children-that-pause).
 
-For a race of tasks from one scope, first check for completed results
-in input order. Otherwise poll just those tasks in place, once per round
-in input order, stopping at the first report. Cancel unfinished losers
-and drop unused results before delivering the winner. See
-[RUN.UNIT.453–461](../.x/tests/evaluation/units/task_races.lyr).
+For a race of tasks, first check for completed results in input order.
+Otherwise poll just those tasks in place, once per round in input order,
+stopping at the first report. Each poll installs the provider and handlers
+of the task's own scope. Cancel unfinished losers and drop unused results
+before delivering the winner. See [races](../.x/tests/evaluation/units/task_races.lyr)
+and [tasks from nested scopes](../.x/tests/evaluation/units/task_results.lyr).
 
 When the [protected rest of a cleanup](../elaborate/results.md#delayed-cleanup)
 pauses, its first binding keeps the paused evaluation. A normal resumption

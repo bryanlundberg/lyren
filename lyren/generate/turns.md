@@ -50,8 +50,10 @@ See [MEM.PLACE.298 and 299](../.x/tests/ownership/places/iteration_parts.lyr).
 
 ## Tasks that pause
 
-Where a task or the body of a scope may pause, the order of the tasks is known only at
-run time. So the tasks of all scopes of that function lie in the machine, and
+Where a task or the body of a scope may pause, or a match arm can await
+a pending task, the order is known only at run time. Lowering one arm
+leaves the task pending for the other arms. The tasks of all scopes of
+that function lie in the machine, and
 [tasks.lyr](tasks.lyr) writes the queue that runs them. A `spawn` makes a frame that
 starts the task. While a task runs, it has the provider that it selected and the handler
 around the scope. Unlike any other task, it may take an owner.
@@ -122,6 +124,16 @@ A race polls its first task in place, so an earlier spawn cannot start a
 loser. An ordinary await still runs the queue. Dropping a handle alone
 still lets the task run.
 
+A [spawned result](../.x/tests/evaluation/units/task_results.lyr) can own
+storage that fits a product field. Such tasks use the queue even without
+pauses. Their last word holds one plus the drop row, or zero once taken.
+An await transfers that row's values to the caller. A completed loser
+drops its result before publication. Its queue links must stay intact,
+so [drop_task_result](runtime_counts.lyr) copies just the result to a
+temporary row. If the handle goes away before completion, word 6 marks
+it abandoned and the task drops its own result on success. Failure and
+cancellation of a pending frame have no result to drop.
+
 [RUN.UNIT.443–452](../.x/tests/evaluation/units/child_turns.lyr) compare
 these exits with the evaluator. The
 [worker test](../../tests/compiler/program/count_submitted.lyr) checks
@@ -130,8 +142,10 @@ last strong handle and delivers its log before the caller continues,
 including when that turn sent it to another worker.
 
 A [race of tasks](../.x/tests/evaluation/units/task_races.lyr) keeps the
-task numbers in input order in a frame. It checks for completed results
-before polling any task. Each poll stops at a pause or a terminal report
+task numbers in input order in a frame. The tasks can belong to different
+open scopes. Each poll uses the provider and handler of the task's own
+scope, and a failure passes any attempt inside that scope. The race
+checks for completed results before polling any task. Each poll stops at a pause or a terminal report
 without adding a second queue entry. The first report closes the race.
 An unfinished round of a race inside a task yields to the enclosing queue.
 
@@ -508,9 +522,10 @@ the events that the evaluator has.
 
 ## What is unsupported
 
-Local children can return owners that fit a product field, including
-nested tuples. Spawned tasks still require results whose only owners are
-texts.
+Local children and spawned tasks can return owners that fit a product
+field, including nested tuples. Returning a list or a counted handle
+keeps a spawned task on the worker of its scope. The [worker result
+format](#tasks-on-other-workers) transfers only plain words and texts.
 
 When [a later argument fails](../.x/tests/ownership/sharing/attempts.lyr)
 while assembling the group, earlier futures drop their captures. An outer
@@ -520,7 +535,5 @@ handle that the next future would have taken stays with the caller. See
 A pause is an unsupported `expression` in the code of a handler or while the
 function has a handler of its own open, since its record nests in the machine.
 
-A race of submitted tasks currently requires a single source scope.
-
-An await in an arm, an `attempt` or a handler of a task that no earlier await took is
-unsupported too, also where a queue without pauses would have run the task by then.
+A pending task cannot be awaited across a handler boundary. An arm or
+attempt can wait for an outer task but cannot spawn into that outer scope.

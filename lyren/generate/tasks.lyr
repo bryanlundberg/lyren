@@ -15,8 +15,9 @@
 //   1   0 before it starts, 1 after a pause, 2 after completion or cancellation
 //   2   the next task that waits and 3 the next one in spawn order
 //   4   its scope and 5 the provider that it selected
-//   6   the status and 7 the first word of its result
+//   6   the status (4 if abandoned while waiting) and 7 the first result word
 //   8   how many further words the result has, and then each
+//   9 + further   one plus the drop row until transfer, or zero for none
 //
 // Once the awaited task is done, the tasks up to the next one that paused still start,
 // as in the reference evaluator. tasks_free ends the remaining tasks in spawn order.
@@ -74,12 +75,14 @@ let emit_queue_runtime : bytes -> u32 :=
     let _ := emit_text g "    | 0 -> task\n";
     let _ := emit_text g "    | _ -> task_last m (block_word m task 3)\n\n";
     let _ := emit_text g "let task_spawn :=\n";
-    let _ := emit_text g "  | (m : bytes) (scope frame further : u32) : u32 -> (\n";
-    let _ := emit_text g "    let task := block_zeros m (further + 9);\n";
+    let _ := emit_text g "  | (m : bytes) (scope frame further cleanup : u32) ";
+    let _ := emit_text g ": u32 -> (\n";
+    let _ := emit_text g "    let task := block_zeros m (further + 10);\n";
     let _ := emit_text g "    let _    := block_put m task 0 frame;\n";
     let _ := emit_text g "    let _    := block_put m task 4 scope;\n";
     let _ := emit_text g "    let _    := block_put m task 5 (block_word m scope 3);\n";
     let _ := emit_text g "    let _    := block_put m task 8 further;\n";
+    let _ := emit_text g "    let _    := block_put m task (9 + further) cleanup;\n";
     let _ := emit_text g "    let _    := match block_word m scope 2 with\n";
     let _ := emit_text g "      | 0 -> block_put m scope 2 task\n";
     let _ := emit_text g "      | _ -> block_put m (task_last m (block_word m ";
@@ -104,6 +107,7 @@ let emit_result_runtime : bytes -> u32 :=
     let _ := emit_text g "\nlet task_end :=\n";
     let _ := emit_text g "  | (m : bytes) (task status value second : u32) : ";
     let _ := emit_text g "u32 -> (\n";
+    let _ := emit_text g "    let left := block_word m task 6;\n";
     let _ := emit_text g "    let _ := block_put m task 1 2;\n";
     let _ := emit_text g "    let _ := block_put m task 6 status;\n";
     let _ := emit_text g "    let _ := block_put m task 7 value;\n";
@@ -114,7 +118,10 @@ let emit_result_runtime : bytes -> u32 :=
     let _ := emit_text g "          | _ -> block_put m scope 6 1;\n        1\n";
     let _ := emit_text g "      )\n";
     let _ := emit_text g "      | _ -> (\n        let _ := keep m 0 second;\n";
-    emit_text g "        task_keep m task 0\n      )\n  )\n"
+    let _ := emit_text g "        let _ := task_keep m task 0;\n";
+    let _ := emit_text g "        match left with\n";
+    let _ := emit_text g "          | 4 -> drop_task_result m task\n";
+    emit_text g "          | _ -> 0\n      )\n  )\n"
   )
 
 let emit_turn_runtime : bytes -> u32 :=
@@ -184,6 +191,8 @@ let emit_scope_runtime : bytes -> u32 :=
   | g -> (
     let _ := emit_text g "\nlet task_pair :=\n";
     let _ := emit_text g "  | (m : bytes) (task : u32) : (u32, u32, u32) -> (\n";
+    let _ := emit_text g "    let _      := match block_word m task 4 with\n";
+    let _ := emit_text g "      | 0 -> 0\n      | _ -> take_task_result m task;\n";
     let _ := emit_text g "    let _      := task_kept m task 0;\n";
     let _ := emit_text g "    let second := match block_word m task 8 with\n";
     let _ := emit_text g "      | 0 -> 0\n      | _ -> kept m 0;\n";
@@ -212,7 +221,9 @@ let emit_task_await_runtime : bytes -> u32 :=
   | g -> (
     let _ := emit_text g "let task_cancel :=\n";
     let _ := emit_text g "  | (m : bytes) (task : u32) : u32 -> match ";
-    let _ := emit_text g "block_word m task 1 with\n    | 2 -> 0\n    | _ -> (\n";
+    let _ := emit_text g "block_word m task 1 with\n";
+    let _ := emit_text g "    | 2 -> drop_task_result m task\n    | _ -> (\n";
+    let _ := emit_text g "      let _ := take_task_result m task;\n";
     let _ := emit_text g "      let _ := block_put m task 1 2;\n";
     let _ := emit_text g "      let (_, _, _) := task_run m (block_word m task 4) ";
     let _ := emit_text g "task 1;\n      0\n    )\n\n";
@@ -298,10 +309,19 @@ let finish_tasks : bytes -> bytes -> u32 -> u32 -> u32 :=
     end_step g status at
   )
 
-// The task owns the frame from here on. Return its variable.
-let start_task : bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
+// A local handle with an owned result carries the task variable as its
+// unwind operand. Dropping it gives up the result but lets the task run.
+let unwind_task_result := 26
+
+let owns_value : u32 -> u32 -> bool :=
+  | ty operand -> match is_task ty with
+    | true  -> 0 < operand
+    | false -> owned ty
+
+let start_task :
+  bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> (u32, u32) :=
   | g b known operand leaves once at -> (
-    let (frame, given) := start_frame g b known operand false at;
+    let (frame, given) := start_frame g b known operand at;
     let task := fresh_variable g at;
     let _    := emit_binding g task;
     let _    := emit_text    g "task_spawn m ";
@@ -312,25 +332,31 @@ let start_task : bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
       | false -> emit_variable g frame;
     let _ := emit_byte g 32;
     let _ := emit_decimal g (further_words given);
+    let _ := emit_byte g 32;
+    let _ := emit_result_cleanup g given at;
     let _ := emit_byte g 59;
-    task
+    match owned given with
+      | true  -> (task, task)
+      | false -> (task, 0)
   )
+
+let emit_result_cleanup : bytes -> u32 -> u32 -> u32 :=
+  | g given at -> match owned given with
+    | true  -> emit_decimal g (kept_row g given at + 1)
+    | false -> emit_byte g 48
 
 // A frame that starts the code of a future holds the words of the future. Return its
 // variable and the type of the result.
-let start_frame : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
-  | g b known operand in_group at -> (
+let start_frame : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b known operand at -> (
     let index := shape_code g known - 1;
     let given := function_type g b index at;
     let _     := note_call g index at;
     let _     := mark_callee g index;
-    // Only local groups have a drop row for an unclaimed result.
-    let _ := match true with
+    let _     := match true with
       | _ when copies_result g given -> 0
-      | _ when in_group -> match holdable given with
-        | true  -> 0
-        | false -> lacking g lacking_expression at
-      | _               -> lacking g lacking_expression at;
+      | _ when holdable given        -> 0
+      | _                            -> lacking g lacking_expression at;
     let _     := add_flag g index pause_started;
     let _     := set_pause_register g 32 1;
     let count := push_words g known operand 0 0 at;
@@ -370,8 +396,8 @@ let emit_future_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // The result of a task comes like that of a call. The await that has it run may fail.
-let await_kept : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
-  | g b record racing at -> (
+let await_kept : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | g b record ty racing at -> (
     let ran := load_word g (record + 4);
     let (status, value) := begin_step g at;
     let _ := match ran with
@@ -394,5 +420,5 @@ let await_kept : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
     let _ := match ran with
       | 0 -> end_step g status at
       | _ -> emit_byte g 59;
-    landed_value g (load_word g (record + 8)) status value false at
+    landed_value g ty status value false at
   )

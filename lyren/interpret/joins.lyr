@@ -135,10 +135,7 @@ let run_submitted : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when get (v, task + 1) = task_done -> served
       | _ when served = reports_wait         -> served
       | _ when served = separate_slots -> (
-        let turns := load_word v run_turns;
-        let _     := store_word v run_turns turns_race;
-        let _     := wait_for_tasks b v scope task at;
-        let _     := store_word v run_turns turns;
+        let _ := poll_submitted b v task at;
         served
       )
       | _ when served = scope -> served
@@ -260,21 +257,6 @@ let join_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // Inspect all deposited results in input order before running more work.
 // Poll only these tasks, in input order, stopping on the first report.
-let race_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v children open at -> (
-    let scope := value_second v (value_first v children);
-    match same_queue v children scope with
-      | false -> lacking v lacking_call at
-      | true  -> poll_race b v children scope open at
-  )
-
-let same_queue : bytes -> u32 -> u32 -> bool :=
-  | v part scope -> match part with
-    | 0 -> true
-    | _ when value_second v (value_first v part) = scope ->
-      same_queue v (value_second v part) scope
-    | _                                                  -> false
-
 let ready_task : bytes -> u32 -> u32 :=
   | v part -> match part with
     | 0 -> 0
@@ -283,10 +265,10 @@ let ready_task : bytes -> u32 -> u32 :=
     | _ when get (v, value_first v part + 1) = task_done -> value_first v part
     | _ -> ready_task v (value_second v part)
 
-let poll_race : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v children scope open at -> (
+let race_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v children open at -> (
     let _ := match ready_task v children with
-      | 0 -> wait_for_tasks b v scope children at
+      | 0 -> race_round b v children at
       | _ -> 0;
     match true with
       | _ when run_halted v -> release_children b v children at
@@ -294,7 +276,7 @@ let poll_race : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 when load_word v run_turns = turns_nested -> match open with
           | 0 -> lacking v lacking_call at
           | _ -> pause_step v step_race children 0 at
-        | 0   -> poll_race b v children scope open at
+        | 0   -> race_tasks b v children open at
         | won -> (
           let result := await_task b v won 0 at;
           let _      := release_children b v children at;
@@ -302,16 +284,17 @@ let poll_race : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
   )
 
-let race_round : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v scope part at -> match part with
+// Each poll installs the provider and handlers of the task's own scope.
+let race_round : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v part at -> match part with
     | 0 -> 0
     | _ -> (
       let task := value_first v part;
-      let _    := poll_in_place b v scope task at;
+      let _    := poll_submitted b v task at;
       match true with
         | _ when run_halted v -> 0
         | _ when get (v, task + 1) = task_done -> 0
-        | _ -> race_round b v scope (value_second v part) at
+        | _ -> race_round b v (value_second v part) at
     )
 
 let only_tasks : bytes -> u32 -> bool :=

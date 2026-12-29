@@ -79,13 +79,10 @@ let run_code : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 // those that are left run once e has given its value. A failure of e or of a task
 // ends the scope, so those that wait never start.
 //
-// Which tasks wait is known where each step is written. A task's type is its number,
-// and its value holds no word: its record tells the future and, once it ran, the
-// result. What an arm, an attempt or a handler inside the scope runs may not run at
-// all, fail apart from the scope or have another provider. So no task is spawned
-// there and none that waits runs there. Where a task or the body may pause, the order is
-// known only once the program runs. Then the tasks lie in the machine and the value of
-// a task is its place there, see tasks.lyr.
+// A task's type is its number. Its record holds the future or the result.
+// An arm or attempt can await an outer task conditionally. In this case,
+// as for pauses and owned results, the queue lives in the machine. Only
+// the selected path can take the result, see tasks.lyr.
 //
 // The registers and the records start at generate_task_base:
 //
@@ -109,7 +106,7 @@ let task_ran   := 1
 let child_held := 2
 
 // Registers for awaits inside an attempt that reach an outer scope, in the free
-// range from 26,120 on: the wall set by matches, providers and functions, how many
+// range from 26,120 on: the wall set by providers and functions, how many
 // outer scopes were awaited inside open attempts, those scope numbers, and the
 // machine variable of each open scope.
 let task_attempt_wall  := 26120
@@ -197,13 +194,13 @@ let spawn_future : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         failed_pair (lacking g lacking_expression at)
       | _ when lost -> failed_pair (lacking g lacking_expression at)
       | _ -> (
-        let held := match keeps_tasks g with
+        let (held, handle) := match keeps_tasks g with
           | true  -> start_task g b known operand leaves (talks b argument) at
-          | false -> operand;
+          | false -> (operand, 0);
         let _ := store_word g record scope;
         let _ := keep_record g task task_waits known held argument at;
         let _ := set_task_register g 12 (task + 1);
-        (type_task_base + task, 0)
+        (type_task_base + task, handle)
       )
   )
 
@@ -361,7 +358,7 @@ let hold_children : bytes -> bytes -> u32 -> u32 -> u32 :=
 let reaches_scope : bytes -> u32 -> bool :=
   | g scope -> task_register g 8 < scope
 
-// Whether only attempts stand between the step and the scope.
+// Whether only arms and attempts stand between the step and the scope.
 let attempt_reaches : bytes -> u32 -> bool :=
   | g scope -> load_word g task_attempt_wall < scope
 
@@ -411,8 +408,7 @@ let await_task : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
       | _ when ends_draft g -> match attempt_reaches g scope with
         | false -> failed_pair (lacking g lacking_expression at)
         | true  -> (
-          let _ := add_flag g (load_word g 92 - 1) pause_keeps;
-          let _ := set_pause_register g 32 1;
+          let _ := keep_tasks g;
           (child_type g b (load_word g (record + 8)) at, 0)
         )
       | _                   -> failed_pair (lacking g lacking_expression at)
@@ -420,20 +416,21 @@ let await_task : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
 
 let await_in_machine : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | g b record outer racing at -> (
-    let ty := child_type g b (load_word g (record + 8)) at;
-    let _  := store_word g (record + 8) ty;
-    let (given, value) := await_kept g b record racing at;
-    let _ := store_word g (record + 4) task_ran;
-    let _ := match outer with
-      | 0 -> 0
+    let ty     := child_type g b (load_word g (record + 8)) at;
+    let result := await_kept g b record ty racing at;
+    let _      := match outer with
+      | 0 -> (
+        let _ := store_word g (record + 8) ty;
+        store_word g (record + 4) task_ran
+      )
       | _ -> note_awaited_scope g outer at;
-    (given, value)
+    result
   )
 
 let task_result : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b record at -> match true with
     | _ when generation_failed g -> (0, 0)
-    | _ when keeps_tasks g       -> await_kept g b record false at
+    | _ when keeps_tasks g -> await_kept g b record (load_word g (record + 8)) false at
     | _ ->
       (load_word g (record + 8), load_word g (record + 12))
 
@@ -556,15 +553,21 @@ let waits_in : bytes -> u32 -> u32 -> bool :=
     | 0 -> load_word g record = scope
     | _ -> false
 
-// A result that owns something would need a drop wherever nothing awaits it.
+// A result that may need dropping must survive in a queue slot until taken.
+// The typing pass discovers it even if no path awaits this task.
 let run_task : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b record at -> (
     let (ty, operand) := run_alone g b record at;
-    match true with
+    let _ := match true with
       | _ when generation_failed g -> 0
-      | _ when opposite (copies_result g ty) ->
-        lacking g lacking_expression (node_start b (load_word g (record + 16)))
-      | _ -> (
+      | _ when copies_result g ty  -> 0
+      | _ when owned ty -> match ends_draft g with
+        | true  -> keep_tasks g
+        | false -> lacking g lacking_expression at
+      | _ -> lacking g lacking_expression (node_start b (load_word g (record + 16)));
+    match generation_failed g with
+      | true  -> 0
+      | false -> (
         let _ := store_word g (record + 4) task_ran;
         let _ := store_word g (record + 8) ty;
         store_word g (record + 12) operand
