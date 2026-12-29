@@ -179,6 +179,14 @@ leaves only the second read and gives 5 plus 8. Both completed packets
 still contain the original handle. In a pure call, both reads must be
 overridden. Supplying just the count leaves the log effect on the total.
 
+The `clause` pins combine [argument order](../../../lyren/.x/spec/07-defaults.md#products)
+with [constructor selection](../../../lyren/.x/spec/07-defaults.md#direct-construction).
+All three successful calls return the same batch. When size is omitted,
+the tag and size initializers log before the unit clause. An explicit
+`alias ()` logs before the tag and skips the size initializer. A pure
+caller can supply both fields with `alias 3` for size. Replacing that
+call with `alias ()` still needs the log effect.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -305,3 +313,7 @@ overridden. Supplying just the count leaves the log effect on the total.
 | [reread_once](pins/reread_once.lyr) | depend | Add the supplied count to one read. |
 | [reread_skip](pins/reread_skip.lyr) | override | Skip both reads. |
 | [reread_bound](pins/reread_bound.lyr) | effects | The second read needs log. |
+| [clause_fill](pins/clause_fill.lyr) | order | Run the unit clause after both fields log. |
+| [clause_given](pins/clause_given.lyr) | order | Run the unit clause before the tag. |
+| [clause_pure](pins/clause_pure.lyr) | override | Select the pure clause. |
+| [clause_bound](pins/clause_bound.lyr) | effects | Attribute the explicit log to the caller. |
