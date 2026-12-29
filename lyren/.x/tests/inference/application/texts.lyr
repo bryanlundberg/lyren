@@ -219,8 +219,8 @@ let numeral_result := (
   ),
 )
 
-// Only a body that is the text itself tells, since the body is read no further. One
-// that ends in a text behind a let still waits.
+// A body whose sequence ends in the text tells the same. The locals before it name no
+// type of the text.
 let text_behind_let := (
   id := "INF.APP.626",
   source := raw """
@@ -250,8 +250,8 @@ let text_behind_let := (
         ) "rules:" rules
       )
     """,
-  check := (status := pending, verdict := accept),
-  execute := (status := pending, value := "\"rules: R1\""),
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "\"rules: R1\"", native := pass),
 )
 
 // What the fold gives is the string that the clause gives, which adds no number.
@@ -288,4 +288,222 @@ let numeric_use := (
     at := (line := 20, text := "page"),
     message := "The fold gives a string, and addition takes numbers.",
   ),
+)
+
+// A rule renderer names the parts of an item before the multiline text.
+let named_item := (
+  id := "INF.APP.628",
+  source := raw """"
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let main :=
+      | () -> (
+        let first  := rule (id := "R001", level := 2);
+        let second := rule (id := "R002", level := 5);
+        let page   := fold (
+          | page r -> (
+            let anchor := "#${r.id}";
+            let count  := r.level;
+            """
+            ${page}
+              <li>${anchor}: ${count}</li>
+            """
+          )
+        ) "<ul>" (cons (first, cons (second, nil)));
+        "${page}\n</ul>"
+      )
+    """",
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "\"<ul>\\n  <li>#R001: 2</li>\\n  <li>#R002: 5</li>\\n</ul>\"",
+    native := pass,
+  ),
+)
+
+// A sequence inside the sequence ends in the text too.
+let nested_sequence := (
+  id := "INF.APP.629",
+  source := raw """
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let main :=
+      | () -> (
+        let rules := cons (rule (id := "R1", level := 1), nil);
+        fold (
+          | line r -> (
+            let id := r.id;
+            (
+              let n := r.level;
+              "${line} ${id}=${n}"
+            )
+          )
+        ) "rules:" rules
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "\"rules: R1=1\"", native := pass),
+)
+
+// The fold behind the locals still gives a string, which adds no number.
+let numeric_use_behind_let := (
+  id := "INF.APP.630",
+  source := raw """
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let main :=
+      | () -> (
+        let rules := cons (rule (id := "R1", level := 1), nil);
+        let page  := fold (
+          | line r -> (
+            let id := r.id;
+            "${line} ${id}"
+          )
+        ) "rules:" rules;
+        page + 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := operand_type,
+    at := (line := 25, text := "page"),
+    message := "The fold gives a string, and addition takes numbers.",
+  ),
+)
+
+// Only the end of a sequence is read. A match whose arms give texts still waits.
+let match_of_texts := (
+  id := "INF.APP.631",
+  source := raw """
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let main :=
+      | () -> (
+        let rules := cons (rule (id := "R1", level := 1), nil);
+        fold (
+          | line r -> (
+            let id := r.id;
+            match r.level with
+              | 0 -> "${line}"
+              | _ -> "${line} ${id}"
+          )
+        ) "rules:" rules
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "\"rules: R1\""),
+)
+
+// let _ := with attempt; hands the rest of the sequence to attempt, so the clause gives
+// a result, not the string at its end.
+let attempt_before_text := (
+  id := "INF.APP.632",
+  source := raw """
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b / e) -> list a -> list b / e, alloc, fail :=
+      | _ nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let main :=
+      | () -> (
+        let rules := cons (rule (id := "R1", level := 1), nil);
+        let shown := map (
+          | r -> (
+            let _ := with attempt;
+            "${r.id}"
+          )
+        ) rules;
+        match shown with
+          | cons (ok s, _) -> s
+          | _              -> "none"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "\"R1\"", native := pass),
+)
+
+// The same for a callback whose input the argument after it tells.
+let attempt_in_apply := (
+  id := "INF.APP.633",
+  source := raw """
+    let apply : (a -> b / e) -> a -> b / e :=
+      | f x -> f x
+
+    let main :=
+      | () -> (
+        let got := apply (
+          | n -> (
+            let _ := with attempt;
+            "${n}"
+          )
+        ) (u32 5);
+        got
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok \"5\"", native := pass),
 )

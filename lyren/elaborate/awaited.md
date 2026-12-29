@@ -86,9 +86,12 @@ is checked against the function type that it fills, if its first input is a name
 tuple of names. So
 `line` is a `string` in `fold (| line name -> "${line} ${name}") "voters:" names` for
 `fold : (b -> a -> b) -> b -> list a -> b`, though the literal `"voters:"` could be a
-`str`, and `(u32 0)` in its place is a type error. A request of a handler takes no such
-step, and a body that ends in a text behind a `let` tells nothing, see
-[INF.APP.620–627](../.x/tests/inference/application/texts.lyr).
+`str`, and `(u32 0)` in its place is a type error. A body whose sequence ends in such a
+text tells the same, as `(let id := r.id; "${line} ${id}")` does, since the locals
+before it name no type of the text. A `let _ := with attempt;` before the end hands the
+rest to its handler, so that sequence gives a result and tells nothing. Neither does a
+match whose arms give texts, and a request of a handler takes no such step, see
+[INF.APP.620–633](../.x/tests/inference/application/texts.lyr).
 
 An argument can be the first use of a later function. In
 `(| n -> n + 1) (f 3)`, the checker visits the declaration of
