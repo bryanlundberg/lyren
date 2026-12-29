@@ -1,0 +1,589 @@
+// RUN.PROG - 26, Destruction and 21, Resources. Nominal owners carried in
+// heap storage, generic calls, closures, nominal patterns and destructor
+// bodies preserve their destructor effects, order and termination rules.
+
+// Boxed holders drop their inner nominal owners on scope exit in reverse order.
+let boxed_holder_drops := (
+  id := "RUN.PROG.765",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let main :=
+      | () -> (
+        let a := box (open 5);
+        let b := box (open 1, some (file 2));
+        log "b";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "closed 2", "closed 1", "closed 5"),
+    drops := ("drop", "drop", "main", "drop", "main"),
+    destroys := ("file", "file", "box", "file", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// Recursive sums carrying wrapped nominal owners drop inner nodes first.
+let recursive_sum_holder_drops := (
+  id := "RUN.PROG.766",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let chain := (
+      | nil
+      | cons (result file u32, chain)
+    )
+
+    let main :=
+      | () -> (
+        let c := cons (open 5, cons (open 6, nil));
+        log "b";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "closed 6", "closed 5"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// Declared sums carrying either wrapped or bare nominal owners drop them once.
+let declared_sum_holder_drops := (
+  id := "RUN.PROG.767",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let wrap := (
+      | good (result file u32)
+      | bad  u32
+    )
+
+    let bare := (
+      | hold      file
+      | none_file u32
+    )
+
+    let main :=
+      | () -> (
+        let w := good (open 5);
+        let h := match open 6 with
+          | ok f  -> hold f
+          | err c -> none_file c;
+        log "b";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "closed 6", "closed 5"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Cells and arrays of boxed holders drop every owned payload in reverse order.
+let cell_and_boxed_array_drops := (
+  id := "RUN.PROG.768",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let main :=
+      | () -> (
+        let c  := cell (open 5);
+        let xs := [box (open 1), box (open 2)];
+        log "b";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "closed 2", "closed 1", "closed 5"),
+    drops := ("drop", "main", "drop", "main", "drop"),
+    destroys := ("file", "box", "file", "box", "file"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// A vec of wrapped nominal owners drops every pushed element on scope exit.
+let vec_holder_drops := (
+  id := "RUN.PROG.769",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let r := arena 128
+
+    let main :=
+      | () -> (
+        let xs : vec (result file u32) := mut (vec.empty_in r ());
+        let _ := vec.push (open 1) xs;
+        let _ := vec.push (open 2) xs;
+        log "b";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "closed 2", "closed 1"),
+    drops := ("drop", "drop", "main"),
+    destroys := ("file", "file", "vec"),
+    native := pass,
+  ),
+)
+
+// A reference-counted holder drops its inner nominal owner on last release.
+let rc_holder_drops := (
+  id := "RUN.PROG.770",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let main :=
+      | () -> (
+        let x := rc.new (open 5);
+        log "b";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "closed 5"),
+    drops := ("drop", "main"),
+    destroys := ("file", "rc"),
+    native := pass,
+  ),
+)
+
+// An array literal of wrapped nominal owners drops each element in the evaluator.
+let array_of_holders_eval := (
+  id := "RUN.PROG.771",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let main :=
+      | () -> (
+        let xs := [open 1, open 2];
+        log "b";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "closed 2", "closed 1"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pending,
+  ),
+)
+
+// A generic function dropping an instantiated nominal owner charges its destructor effect.
+let generic_ignore_requires_effect := (
+  id := "RUN.PROG.772",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let ignore : a -> u32 :=
+      | _ -> u32 1
+
+    let bad : () -> u32 :=
+      | () -> ignore (open 5)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 13, text := ":"),
+    message := "Dropping the generic input requires log.",
+  ),
+)
+
+// A generic call with / log runs the destructor, while a borrowing generic stays pure.
+let generic_ignore_and_pure_ref := (
+  id := "RUN.PROG.773",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let ignore : a -> u32 :=
+      | _ -> u32 1
+
+    let peek : ref a -> u32 :=
+      | _ -> u32 4
+
+    let pure_read : ref (result file u32) -> u32 :=
+      | r -> peek r
+
+    let main :=
+      | () -> (
+        let n := ignore (open 5);
+        let r := open 6;
+        let p := pure_read r;
+        log "b";
+        n + p
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed 5", "b", "closed 6"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A local closure that captures a nominal holder charges its destructor effect.
+let local_closure_capture_requires_effect := (
+  id := "RUN.PROG.774",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let bad : () -> u32 :=
+      | () -> (
+        let r := open 5;
+        let g :=
+          | (_ : u32) -> r;
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 10, text := ":"),
+    message := "Dropping the capturing closure requires log.",
+  ),
+)
+
+// Dropping a returned closure whose effect row carries log requires log in the caller.
+let returned_closure_drop_requires_effect := (
+  id := "RUN.PROG.775",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let make : () -> (u32 -> result file u32 / log) :=
+      | () -> (
+        let r := open 5;
+        | (_ : u32) -> r
+      )
+
+    let bad : () -> u32 :=
+      | () -> (
+        let g := make ();
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 16, text := ":"),
+    message := "Dropping the returned closure requires log.",
+  ),
+)
+
+// Dropping a returned closure with / log runs the captured owner's destructor.
+let returned_closure_drop_runs := (
+  id := "RUN.PROG.776",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let make : () -> (u32 -> result file u32 / log) :=
+      | () -> (
+        let r := open 5;
+        | (_ : u32) -> r
+      )
+
+    let main :=
+      | () -> (
+        let g := make ();
+        log "b";
+        u32 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "closed 5"),
+    drops := ("drop",),
+    destroys := ("file",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Destructuring an owned nominal value in a pattern charges its destructor effect.
+let pattern_unwrap_requires_effect := (
+  id := "RUN.PROG.777",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let bad : () -> u32 :=
+      | () -> match open 5 with
+        | ok (file n) -> n
+        | err c       -> c
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 10, text := ":"),
+    message := "Unwrapping an owned file still runs drop.",
+  ),
+)
+
+// Destructuring an owned nominal value with / log runs drop in both runtimes, while ref stays pure.
+let pattern_unwrap_runs_destructor := (
+  id := "RUN.PROG.778",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let take_id : file -> u32 / log :=
+      | (file n) -> n
+
+    let peek_id : ref file -> u32 :=
+      | (file n) -> n
+
+    let main :=
+      | () -> (
+        let a := match open 5 with
+          | ok (file n) -> n
+          | err c       -> c;
+        let b := match open 6 with
+          | ok f  -> peek_id f + take_id f
+          | err c -> c;
+        log "after";
+        a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed 5", "closed 6", "after"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A helper called by drop that constructs a wrapped owner of the same type fails termination.
+let destructor_helper_holder_cycle := (
+  id := "RUN.PROG.779",
+  law := "R043",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> note n
+
+    let note : u32 -> () / log :=
+      | n -> (
+        let r : result file u32 := ok (file n);
+        log "note ${n}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := termination,
+    at := (line := 8, text := "file n"),
+    message := "Constructing ok (file n) reaches drop again.",
+  ),
+)
+
+// A destructor that constructs a wrapped owner of its own type fails termination.
+let destructor_self_holder_cycle := (
+  id := "RUN.PROG.780",
+  law := "R043",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file 0) -> log "zero"
+      | (file n) -> (
+        let r : result file u32 := ok (file (n - 1));
+        log "drop ${n}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := termination,
+    at := (line := 6, text := "file (n - 1)"),
+    message := "Constructing ok (file (n - 1)) reaches drop again.",
+  ),
+)
