@@ -164,9 +164,10 @@ The full copy is `DIR/tree`. The [emulated targets](../coda/linux/README.md)
 and the [board](../coda/board/README.md) each build and run in `DIR/tree-N`
 for suite N. Its key hashes that same directory. It has only that processor
 under `coda/arch` and only the wrapper and stack size tables from the machine
-tests. Suite 83 reads the component tests in the full copy. Processor
-trees omit those tests before collecting graph module names, so a fixture
-used only there stays out of the processor keys and working directories.
+tests. Processor trees keep the wire writers `builder.lyr` and `literals.lyr`.
+They omit the other wire tests and the ownership and component tests before
+collecting graph module names. Fixtures used only there stay out of the processor
+keys and working directories. The suites that read them use the full copy.
 These views share files by hard link inside DIR. Keep the inputs
 read-only in the suites and write outputs in the suite directories.
 
@@ -188,7 +189,8 @@ with suite 52. Changing the writer keeps both passes until its S0 changes. Then 
 suite 52 loses its pass. The probe also changes an AArch64 source and adds a
 fixture named only by the machine tests. Suites 74 and 88 lose their passes
 and RISC-V suite 76 keeps its pass. A change of the shared S0 invalidates
-the RISC-V pass too. Editing the shared graph fixture `basics.coda`
+the RISC-V pass too. Changes to the ownership and wire tables invalidate suite 2
+while the processor and board passes survive. Editing the shared graph fixture `basics.coda`
 invalidates all three processor passes.
 
 Only the jobs of a pull request reuse passes, those of main. Main runs every suite. If one
