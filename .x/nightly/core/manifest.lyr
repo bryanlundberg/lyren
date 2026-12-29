@@ -3,7 +3,7 @@
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  effect.(diverge, state),
+  effect.(state),
   mem.(mut, ref),
   num.(u8, u32),
   option.(none, option, some),
@@ -19,14 +19,15 @@ let {pub} marker := (
 // The boot marker names an absolute path ending in the driver and LF.
 // Measure the suffix against the bytes read, not the buffer capacity.
 let {pub} boot_path : ref (slice u8) -> u32 -> ref (slice u8) -> marker :=
-  | data n suffix when 0 < n ∧ n ≤ slice.len data ∧ 0 < slice.len data -> (
-    match data[0] with
-      | 47 when slice.len suffix ≤ n ∧ is_at suffix data (n - slice.len suffix) ->
-        directory_end (n - slice.len suffix)
-      | 47 -> missing_driver
-      | _  -> relative_path
-  )
-  | _ _ _ -> relative_path
+  | data n suffix -> match n with
+    | 0 -> relative_path
+    | _ when slice.len data < n -> relative_path
+    | _ when 0 < slice.len data ∧ decide_bool (data[0] = 47) -> (
+      match n < slice.len suffix ∨ ¬is_at suffix data (n - slice.len suffix) with
+        | true  -> missing_driver
+        | false -> directory_end (n - slice.len suffix)
+    )
+    | _                                                      -> relative_path
 
 let {pub} record := (
   | unterminated
@@ -36,67 +37,76 @@ let {pub} record := (
   | selected (u32, u32)
 )
 
-// Skip unrelated files without returning to the bundler. Here ignored
-// means the whole remaining range contained no tools, including at EOF.
-// Stop at the first error even when a later record would match.
+// Skip unrelated files without constructing a result for each one.
+// Here ignored means the entire remainder contained no tools.
 let {pub} next_tool :
-  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) ->
-    record / diverge :=
-  | data n start _ _ when decide_bool (start = n) ∧ n ≤ slice.len data -> ignored n
-  | data n start prefix forbidden -> (
-    match read_record data n start prefix forbidden with
-      | ignored next -> next_tool data n next prefix forbidden
-      | result       -> result
-  )
+  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> record :=
+  | data n start prefix forbidden -> scan n data n start prefix forbidden true
 
 // Both successful cases carry the start of the next record. A selected
 // range includes the LF so that the next path stays on a separate line.
 let {pub} read_record :
   ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> record :=
-  | data n start prefix forbidden when start < n ∧ n ≤ slice.len data -> (
-    let end := line_end (n - start) data start n;
-    match end with
-      | _ when end = n          -> unterminated
-      | _ when end - start < 67 -> short_record
-      | _ when slice.len prefix ≤ end - start - 64 ∧ is_at prefix data (start + 64) -> (
-        let path := start + 66;
-        match contains data path end forbidden with
-          | true  -> invalid_path
-          | false -> selected (path, end + 1)
-      )
-      | _ -> ignored (end + 1)
-  )
-  | _ _ _ _ _ -> unterminated
+  | data n start prefix forbidden -> scan 1 data n start prefix forbidden false
+
+// Every skipped line consumes its LF. The number of bytes read bounds
+// the number of skips even if the manifest fills the whole buffer.
+let scan :
+  u32 -> ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> bool ->
+    record :=
+  | left data n start prefix forbidden skip -> match start with
+    | _ when slice.len data < n             -> unterminated
+    | _ when skip ∧ decide_bool (start = n) -> ignored n
+    | _ when start < n ∧ 0 < left -> (
+      let end := line_end (n - start) data start;
+      match end with
+        | _ when end = n          -> unterminated
+        | _ when end - start < 67 -> short_record
+        | _
+          when end - start - 64 < slice.len prefix
+            ∨ ¬is_at prefix data (start + 64) -> (
+              match skip with
+                | true  -> scan (left - 1) data n (end + 1) prefix forbidden true
+                | false -> ignored (end + 1)
+            )
+        | _ -> (
+          let path := start + 66;
+          match contains data path (end - path) forbidden with
+            | true  -> invalid_path
+            | false -> selected (path, end + 1)
+        )
+    )
+    | _                           -> unterminated
 
 // Inspect adjacent bytes without crossing the read limit.
-let line_end : u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
-  | left data at n when 0 < left ∧ at < n ∧ at < slice.len data -> (
-    match data[at] with
-      | 10 -> at
-      | _ when at + 1 < n ∧ at + 1 < slice.len data -> (
-        match data[at + 1] with
+let line_end : u32 -> ref (slice u8) -> u32 -> u32 :=
+  | left data at -> match left with
+    | _ when 1 < left ∧ at < slice.len data ∧ at + 1 < slice.len data -> (
+      match data[at] with
+        | 10 -> at
+        | _  -> match data[at + 1] with
           | 10 -> at + 1
-          | _  -> line_end (left - 1) data (at + 2) n
-      )
-      | _                                           -> at + 1
-  )
-  | _ _ at _ -> at
+          | _  -> line_end (left - 2) data (at + 2)
+    )
+    | 1 when at < slice.len data ∧ ¬decide_bool (data[at] = 10) -> at + 1
+    | _                                                         -> at
 
-// Most positions disagree with the first two bytes of /../.
-// Keep the exact comparison for candidates and shorter markers.
+// If the shared byte cannot be the third or the second byte of
+// the marker, neither of the two adjacent starts can match.
 let contains : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
-  | data at end part when at < end ∧ slice.len part ≤ end - at -> (
-    match at with
-      | _
-        when 1 < slice.len part
-          ∧ at + 1 < slice.len data
-          ∧ ¬decide_bool ((part[0] = data[at]) ∧ (part[1] = data[at + 1])) ->
-            contains data (at + 1) end part
-      | _ -> match is_at part data at with
-        | true  -> true
-        | false -> contains data (at + 1) end part
-  )
-  | _ _ _ _ -> false
+  | data at left part -> match left with
+    | 0 -> false
+    | _ when left < slice.len part -> false
+    | _
+      when 2 < left
+        ∧ 2 < slice.len part
+        ∧ at < slice.len data
+        ∧ at + 1 < slice.len data
+        ∧ at + 2 < slice.len data
+        ∧ ¬decide_bool ((data[at + 2] = part[2]) ∨ (data[at + 2] = part[1])) ->
+          contains data (at + 2) (left - 2) part
+    | _ when is_at part data at -> true
+    | _                         -> contains data (at + 1) (left - 1) part
 
 // Keep both cursors on the full-dialect side of the copy. An error
 // or the end of the list leaves the output length alone. Never count a
@@ -113,10 +123,10 @@ let {pub} compact_tool : mut (slice u8) -> record -> u32 -> (record, u32) / stat
 // The output cursor never overtakes the path. Copy forward in the same
 // buffer, including when the source and destination overlap.
 let {pub} copy_path : mut (slice u8) -> u32 -> u32 -> u32 -> option u32 / state :=
-  | data at stop out
-    when at < stop ∧ at < slice.len data ∧ out ≤ at ∧ out < slice.len data -> (
+  | data at stop out -> match at with
+    | _ when at = stop -> some out
+    | _ when at < stop ∧ at < slice.len data ∧ out ≤ at ∧ out < slice.len data -> (
       data[out] := data[at];
       copy_path data (at + 1) stop (out + 1)
     )
-  | _ at stop out when at = stop -> some out
-  | _ _ _ _ -> none
+    | _                                                                        -> none

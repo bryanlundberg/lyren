@@ -84,7 +84,9 @@ an inconclusive lookup stops publication. A failed run can leave a gap.
 
 The [bundler](bundle.lyr) reads one selected record at a time with
 `next_tool`. The [packing step](core/packing.lyr) calls `compact_tool` in
-the [manifest reader](core/manifest.lyr) after the read ends. The two
+the [manifest reader](core/manifest.lyr) after the read ends. Each skipped
+record consumes at least its LF, so the number of bytes read bounds the
+scan. The reader constructs one result for the entire skipped run. The two
 operations borrow the same buffer. A successful copy includes the LF.
 Only a selection with more input returns both cursors for the next read.
 An error after a successful copy still stops the entire bundle.
@@ -92,7 +94,7 @@ The offline suite checks an overlapping copy followed by a skipped record.
 
 Join the publisher-only packing step to the reader for the full Lyren
 tests. They check the last selection, skipped tail, empty list, failed
-copy, bad records and a line feed just past the read limit.
+copy, adjacent marker positions, bad records and the read limit.
 
 ```bash
 {

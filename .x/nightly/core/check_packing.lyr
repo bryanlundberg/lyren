@@ -1,7 +1,7 @@
 // Join the reader and packing modules as shown in the nightly guide.
 let env.core.(
   array.(vec),
-  effect.(diverge, fail, state),
+  effect.(fail, state),
   mem.(alloc, arena, mut),
   num.(u8, u32),
   text.(str),
@@ -9,7 +9,8 @@ let env.core.(
 
 let env.x.(
   nightly.core.manifest.(
-    ignored, invalid_path, next_tool, read_record, selected, short_record, unterminated
+    boot_path, directory_end, ignored, invalid_path, missing_driver, next_tool,
+    read_record, relative_path, selected, short_record, unterminated
   ),
   nightly.core.packing.(
     bad_path, missing_lf, no_tools, pack_record, packed, resume, too_short
@@ -27,7 +28,7 @@ let rows    := arena 512
 
 // Copy "a\n" and then "b\n" from successive ranges. The last
 // selected range needs no final read or extra append.
-let main : () -> exit / alloc, diverge, fail problem, state :=
+let main : () -> exit / alloc, fail problem, state :=
   | () -> (
     let b : vec u8 := mut (vec.empty_in storage ());
     put_u32 little 0 b;
@@ -45,7 +46,7 @@ let main : () -> exit / alloc, diverge, fail problem, state :=
       | _ -> failure 2
   )
 
-let errors : mut (vec u8) -> exit / alloc, diverge, fail problem, state :=
+let errors : mut (vec u8) -> exit / alloc, fail problem, state :=
   | b when vec.len b = 8 -> (
     let empty := pack_record (mut b[0..8]) (ignored 8) 0 8;
     let short := pack_record (mut b[0..8]) short_record 4 8;
@@ -60,7 +61,7 @@ let errors : mut (vec u8) -> exit / alloc, diverge, fail problem, state :=
 
 // The LF at 69 sits just past the first read. Exercise a one-byte
 // marker and a two-byte prefix that does not match in full.
-let limits : () -> exit / alloc, diverge, fail problem, state :=
+let limits : () -> exit / alloc, fail problem, state :=
   | () -> (
     let row :=
       "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  a/b\n";
@@ -77,7 +78,7 @@ let limits : () -> exit / alloc, diverge, fail problem, state :=
 
 // A valid tool followed by a short row must resume, then fail. With
 // the same bytes in storage but a shorter read, that tool is final.
-let replay : () -> exit / alloc, diverge, fail problem, state :=
+let replay : () -> exit / alloc, fail problem, state :=
   | () -> (
     let b : vec u8 := mut (vec.empty_in rows ());
     digest 16 b;
@@ -95,10 +96,64 @@ let replay : () -> exit / alloc, diverge, fail problem, state :=
         let stop   := pack_record (mut b[0..70]) tail 2 70;
         let last   := pack_record (mut b[0..70]) only 0 68;
         match (step, stop, last, u32 b[0], u32 b[1]) with
-          | (resume (68, 2), too_short, packed 2, 97, 10) -> success
+          | (resume (68, 2), too_short, packed 2, 97, 10) -> adjacent ()
           | _                                             -> failure 6
       )
       | _  -> failure 7
+  )
+
+// Excluding two adjacent starts must test both possible positions of
+// the shared byte. The two markers have different middle and last bytes.
+let adjacent : () -> exit :=
+  | () -> (
+    let data :=
+      str.bytes
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  abcde\n";
+    let prefix := str.bytes "  ";
+    let a      := read_record data 72 0 prefix (str.bytes "abc");
+    let b      := read_record data 72 0 prefix (str.bytes "bcd");
+    let c      := read_record data 72 0 prefix (str.bytes "cde");
+    let d      := read_record data 72 0 prefix (str.bytes "de\n");
+    match (a, b, c, d) with
+      | (invalid_path, invalid_path, invalid_path, selected (66, 72)) -> skip_one ()
+      | _                                                             -> failure 8
+  )
+
+// Only the multi-record reader skips the unrelated first row. A
+// malformed tail must win over reaching the end of the buffer.
+let skip_one : () -> exit :=
+  | () -> (
+    let data :=
+      str.bytes
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  x\ny";
+    let prefix := str.bytes "  z";
+    let part   := str.bytes "/../";
+    let one    := read_record data 69 0 prefix part;
+    let all    := next_tool data 69 0  prefix part;
+    let stop   := next_tool data 68 0  prefix part;
+    let past   := next_tool data 70 70 prefix part;
+    let empty  := read_record data 68 68 prefix part;
+    let end    := next_tool data 68 68 prefix part;
+    match (one, all, stop) with
+      | (ignored 68, unterminated, ignored 68) -> (
+        match (past, empty, end) with
+          | (unterminated, unterminated, ignored 68) -> marker ()
+          | _                                        -> failure 10
+      )
+      | _                                      -> failure 9
+  )
+
+let marker : () -> exit :=
+  | () -> (
+    let input  := str.bytes "/boot/lyr\n!";
+    let suffix := str.bytes "/lyr\n";
+    let a      := boot_path input 10 suffix;
+    let b      := boot_path input 1  suffix;
+    let c      := boot_path input 0  suffix;
+    let d      := boot_path input 12 suffix;
+    match (a, b, c, d) with
+      | (directory_end 5, missing_driver, relative_path, relative_path) -> success
+      | _                                                               -> failure 11
   )
 
 let digest : u32 -> mut (vec u8) -> () / alloc, fail problem, state :=
