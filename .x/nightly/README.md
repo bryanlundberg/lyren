@@ -43,6 +43,14 @@ that limit by reusing the full [substring reader](../../lyren/std/text/rules/sub
 for byte comparisons and the [word routines](../../lyren/std/num/words/words.lyr)
 for both parsing and writing serial numbers.
 
+The [mock CLI](mock.lyr) handles `release` first. For API calls the
+[endpoint reader](core/records.lyr) matches the entire second argument.
+The selected handler still checks every argument before recording the
+call. Run the prefix and trailing-slash cases separately with
+`lyr exec --dialect full .x/nightly/core/check_endpoints.lyr`.
+Keep imports from each reader together. The joined source includes the
+import lists and has little room left in the first-stage binder.
+
 Only the final job for a push to the upstream main branch has write access.
 Its last step supplies the job token to the [publisher](publish.lyr).
 The [host](host.lyr) passes explicit arguments to programs. Only the

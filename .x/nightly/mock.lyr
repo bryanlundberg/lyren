@@ -4,18 +4,22 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.deps.compiler.backends.native.process.(argc, arg_is, process_exit)
-let env.deps.driver.native.host.(transfer)
+let env.deps.driver.native.host.(argument, host_error, transfer)
 let env.std.text.copy.(concat)
-let env.x.nightly.core.records.(read_trace, read_upload)
-let env.x.nightly.core.records.(read_release, release_reply, ordinary, missing_release)
-let env.x.nightly.core.records.(successful_404, short_status, conflict, forbidden)
-let env.x.nightly.core.records.(trailing_lf, draft_release, stable_release)
-let env.x.nightly.core.records.(read_reservation, reservation_reply, created, collision)
-let env.x.nightly.core.records.(same_commit, stale, absent, reserve_denied, offline)
-let env.x.nightly.core.records.(read_listing, listing_reply, lookup_denied, malformed)
-let env.x.nightly.core.records.(own_tag, no_tags, other_tag)
-let env.x.nightly.core.records.(read_workflow, push, different_commit, different_branch)
-let env.x.nightly.core.records.(different_event, different_zone, short_run, missing_run)
+let env.x.nightly.core.records.(
+  read_endpoint, workflow, listing, reservation,
+  inspection, unexpected,
+  read_trace, read_upload,
+  read_release, release_reply, ordinary, missing_release,
+  successful_404, short_status, conflict, forbidden,
+  trailing_lf, draft_release, stable_release,
+  read_reservation, reservation_reply, created, collision,
+  same_commit, stale, absent, reserve_denied, offline,
+  read_listing, listing_reply, lookup_denied, malformed,
+  own_tag, no_tags, other_tag,
+  read_workflow, push, different_commit, different_branch,
+  different_event, different_zone, short_run, missing_run
+)
 let env.x.nightly.fixture.(load, record, stop)
 
 let {pub} mock_github : () -> u32 :=
@@ -27,15 +31,23 @@ let {pub} mock_github : () -> u32 :=
     let name := match second with
       | true  -> "nightly-2026-12-27.2"
       | false -> "nightly-2026-12-27.1";
-    let listing := "git/matching-refs/tags/nightly-2026-12-27.";
+    let tags    := "git/matching-refs/tags/nightly-2026-12-27.";
     let release := arg_is (1, "release");
     match release with
-      | _ when release -> upload sha name test
-      | _ when arg_is (2, path "actions/runs/42") -> run sha test
-      | _ when arg_is (2, path listing)           -> refs sha test listing first
-      | _ when arg_is (2, path "git/refs")        -> reserve sha name test retry
-      | _ when arg_is (2, path "releases/tags/nightly-2026-12-27.1") -> inspect test
-      | _ -> stop "unexpected command"
+      | true  -> upload sha name test
+      | false -> (
+        let (n, value) := argument 2;
+        let target := match host_error n with
+          | true  -> unexpected
+          | false -> read_endpoint value (path "actions/runs/42") (path tags)
+            (path "git/refs") (path "releases/tags/nightly-2026-12-27.1");
+        match target with
+          | workflow    -> run sha test
+          | listing     -> refs sha test tags first
+          | reservation -> reserve sha name test retry
+          | inspection  -> inspect test
+          | unexpected  -> stop "unexpected command"
+      )
   )
 
 let path : bytes -> bytes :=
@@ -79,9 +91,9 @@ let {pub} listing_case : bytes -> bool -> listing_reply :=
   )
 
 let refs : bytes -> bytes -> bytes -> bool -> u32 :=
-  | sha test listing first -> (
+  | sha test tags first -> (
     let _ := verify "refs" [
-      "api", path listing, "--paginate", "--template",
+      "api", path tags, "--paginate", "--template",
       "{{range .}}{{.ref}} {{.object.sha}}{{\"\\n\"}}{{end}}",
     ];
     let prefix := "refs/tags/nightly-2026-12-27.1 ";
