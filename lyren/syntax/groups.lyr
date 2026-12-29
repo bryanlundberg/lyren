@@ -86,15 +86,22 @@ let parse_items : bytes -> group_form -> (u32, u32) :=
   | b form -> (
     let start := cursor_start b;
     let (junk, ahead) := element_junk b 0 0;
-    let first := parse_range b form (parse_first b form);
-    let _     := link_after b ahead first;
-    let (content, last) := match cursor_kind b with
+    let first     := parse_range b form (parse_first b form);
+    let _         := link_after b ahead first;
+    let separator := match cursor_kind b with
+      | 44 when node_kind b first = tree_binding -> match form with
+        | parentheses -> 59
+        | _           -> 44
+      | 44 -> 44
+      | 26 -> 59
+      | 59 -> 59
+      | _ when split_field b first      -> 44
+      | _ when steps_apart b form first -> 59
+      | _                               -> 0;
+    let (content, last) := match separator with
       | 44 -> parse_product b start first form
-      | 26 -> parse_sequence b start first
       | 59 -> parse_sequence b start first
-      | _ when split_field b first      -> parse_product b start first form
-      | _ when steps_apart b form first -> parse_sequence b start first
-      | _                               -> parse_single   b first form;
+      | _  -> parse_single   b first form;
     (junk_first b junk first content, last)
   )
 
@@ -230,7 +237,12 @@ let parse_elements : bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when closer kind -> (last, 0)
       | _ when step b (cursor_start b) -> (
         let (before, next) := match kind with
-          | _ when kind = separator -> element_after b separator last
+          | _ when kind = separator -> (
+            let _ := cursor_skip b;
+            element_after b separator last
+          )
+          | 44 when separator = 59  ->
+            element_after b separator (link_after b last (error_leaf b))
           | 26 -> (last, error_leaf  b)
           | 27 -> (last, parse_split b)
           | _  -> (last, parse_junk b mode_arrows);
@@ -259,13 +271,12 @@ let step : bytes -> u32 -> bool :=
       | _                      -> true
   )
 
-// Consume a separator and read the element after it, behind the junk of comments
+// Read the element after a separator, behind the junk of comments
 // that element_junk links after last, and give the last node before it. Zero
 // means the list ends after the separator, including at a let that starts the
 // next declaration.
 let element_after : bytes -> u32 -> u32 -> (u32, u32) :=
   | b separator last -> (
-    let _ := cursor_skip b;
     let (_, before) := element_junk b 0 last;
     let kind := cursor_kind b;
     let next := match kind with
@@ -281,13 +292,13 @@ let element_ends : u32 -> bool :=
     | 5 -> false
     | _ -> closer kind
 
-let parse_element : bytes -> u32 :=
-  | b -> (
+let parse_element : bytes -> u32 -> u32 :=
+  | b separator -> (
     let kind := cursor_kind b;
     match true with
-      | _ when kind = token_let    -> parse_binding b
-      | _ when kind = token_spread -> parse_spread  b
-      | _                          -> parse_typed   b
+      | _ when kind = token_let    -> parse_binding b separator
+      | _ when kind = token_spread -> parse_spread b
+      | _                          -> parse_typed  b
   )
 
 // Two leading dots on a component spread a value into the product, as in

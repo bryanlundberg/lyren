@@ -489,6 +489,7 @@ InvalidParams. A parse limit or a configuration gives `null`.
 A fix inserts `->`, `:=`, a field or product comma, `;` after a step or a missing close.
 In `([1` it inserts `])` together. In `([1)` it inserts only `]`. In `(1 ]` it replaces
 `]` with `)`, keeping spaces and comments. At a binding it replaces `=` with `:=`.
+In `(let x := 1, x)` it replaces only the comma between steps with `;` (N13).
 It deletes a lone final closer in `1]` and a trailing `;`, leaving a space in `1;let`.
 It moves a prefix quantity across spaces or tabs, as in `(0 x : a)` to `(x @ 0 : a)`.
 The author supplies headers, bodies, operands, values and `with` if a subject took a bar.

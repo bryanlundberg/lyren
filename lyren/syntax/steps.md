@@ -37,6 +37,13 @@ recovered
   `let x := g (1 + )` above `h x;`. Without that `;` the first reading also lacks what the
   `let` scopes over, and the second one stays.
 
+A local binding first in parentheses starts a sequence even if a comma
+follows it. In `(let x := 1, let y := 2; x + y)` both bindings keep
+their scope. A comma between steps stays as an error on that sign, so
+the editor can replace it with a semicolon. A product already started
+with a comma, as in `(x, let y := 2, y)`, keeps its ordinary reading.
+The commas in a pattern or value belong to their own group.
+
 Steps with errors that stand in each other are read again more often with each level.
 So a unit may read about twice its own size again, and a small one some more. Behind
 that each step keeps its first reading, so the work stays linear. The size counts bytes
