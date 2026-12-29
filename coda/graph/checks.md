@@ -22,11 +22,11 @@ y = load32 q
 
 ## What a load knows
 
-The memory has a state, and each state has a number. A store, a `copy`, a `fill`, a call and
-an atomic form give a new one. Two places with the same state have the same bytes. So a load
-takes the value of an earlier one, or of a store, if
+A store, a `copy`, a `fill`, a call or an atomic form gives memory a new numbered
+state. A load can take the value of an earlier load or store if
 
-- both have the same address and the same width,
+- both have [equal addresses](../../tests/compiler/coda/graph/forward.md#equal-fields)
+  and the same width,
 - the earlier one dominates it,
 - and both have the same state.
 

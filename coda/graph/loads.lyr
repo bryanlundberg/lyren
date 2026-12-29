@@ -408,7 +408,10 @@ let load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
     let addr  := operand b (at + 2);
     let next  := code.after b at;
     let known := list_of b addr |> cells.load b |> lookup b width addr state most_seen;
-    match known with
+    let value := match known with
+      | 0 -> other_address b addr width state count
+      | _ -> known;
+    match value with
       | 0 -> (
         let more := record b count width addr v state;
         let gone := match joined.asked b n with
@@ -417,11 +420,33 @@ let load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
         instructions b n next last (v + 1) state more (found + gone)
       )
       | _ -> (
-        let _ := stand.set b v (known - 1);
+        let _ := stand.set b v (value - 1);
         let _ := stand.settle b at;
         instructions b n next last (v + 1) state count (found + 1)
       )
   )
+
+// On a miss, the last fact can refer to the same bytes with a different
+// expression. Demand a known zero difference. A missing proof of
+// separation alone says nothing about equality.
+let other_address : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b addr width state count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let slot := fact (count - 1);
+      match width - cells.load b slot with
+        | 0 when cells.load b (slot + 6) = state -> (
+          let old  := cells.load b (slot + 2);
+          let a    := affine.address b addr;
+          let same := match affine.difference b a (affine.address b old) with
+            | affine.fixed d -> d = 0
+            | affine.unknown -> false;
+          match same with
+            | true  -> cells.load b (slot + 4) + 1
+            | false -> 0
+        )
+        | _                                      -> 0
+    )
 
 let read_all : bytes -> u32 :=
   | b -> cells.clear b unread (unread_next + 4)

@@ -102,3 +102,22 @@ original word. In `beside`, the fourth lane survives a store at
 x+16. At x+15 the last byte of the vector may change. See the
 [result](modules/vector_loads_less.coda), [calls](vector_loops.txt)
 and [edits](forwarding.txt).
+
+## Equal fields
+
+On a miss in the address list, try the latest fact on the dominator
+path. Its memory state and width must match. Ask [affine](../../../../coda/graph/affine.lyr)
+for a constant difference of zero modulo 2^32. An unknown difference
+cannot prove equality. The cache for disjoint stores uses zero for
+both answers, so it cannot decide this question.
+
+In [equal_fields](modules/equal_fields.coda), clearing the top two
+bits of x before multiplying by four gives the same address as 4x.
+In `low`, clearing bit zero as well changes the address for odd x.
+In `dominates` both paths retain the fact. In `split` a byte store
+on just one path prevents reuse. See the [result](modules/equal_fields_less.coda),
+[edits](forwarding.txt), [calls](loop_actions.txt) and [steps](steps.txt).
+
+In [tagged_bytes](modules/tagged_bytes.coda), `halves` reuses the high
+word after a pair of stores. Computing it from the i64 instead of
+reloading it takes one more Wasm instruction in the full sequence.
