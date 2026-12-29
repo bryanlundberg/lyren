@@ -192,6 +192,19 @@ membership in the small union.
 [Dropping the witness](../../../tests/dependent/library/unbounded.lyr)
 gives E38.
 
+[image.lyr](image.lyr) uses the same [truncation](truncation.lyr) as
+`indexed` to form the direct image of a subset. For `f : a -> b` at one
+level, `image f s y` says that some `x` in `s` maps to `y`. Use
+`include_image` to supply a witness. The inverse image `inverse f t`
+tests membership in `t` after applying `f`.
+
+`image_least` takes a proof that `s` lies in `inverse f t` to one that
+`image f s` lies in `t`. The converse is `image_bound`. Together they
+give `image_indexed`, which says that taking a direct image commutes with
+forming an indexed union. The [example](../../../tests/dependent/library/images.lyr)
+squares a family of sets of roots and checks that the bound returns the
+original equation on a witness.
+
 [fixed.lyr](fixed.lyr) uses the same resizing hypothesis to form `least r f`,
 the intersection of all subsets `s` with `within (f s) s`. The proof
 `leastness` puts the intersection inside each such subset. When `f` is
