@@ -142,7 +142,9 @@
     comparison, logical and checked conversion operations. [products.lyr](products.lyr) has
     the upper half of a product and the division by a power of two,
     [long_ints.lyr](long_ints.lyr) `u128` and `i128`, and [long_divide.lyr](long_divide.lyr)
-    the division of a `u128`.
+    division of both. Negating a pair of words wraps, so the least signed value
+    has a representable unsigned magnitude. Only a nonzero remainder and different
+    signs take the extra step from truncating to floor division.
 23. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`, whose text [spelled.lyr](spelled.lyr) spells.
 24. [adts.lyr](adts.lyr) lowers zero fillers, options, results, sums, records

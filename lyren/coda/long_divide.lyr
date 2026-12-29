@@ -1,24 +1,20 @@
-// The division of a `u128`, its numerals, and a pattern that is one. A value is two i64
-// words, see long_ints.lyr.
-//
-// The division of an `i128` is refused.
+// Division, numerals and patterns for u128 and i128. Each value is two
+// i64 words, low first. See long_ints.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 let rt_long_divide := 59
 
-// Lower a division of u128, where `divides` is that of lower_division.
+// Lower a division, where `divides` is that of lower_division.
 let lower_long_division :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node divides left at -> (
     let right := next_sibling b left;
-    let known := match right with
-      | 0 -> false
-      | _ -> opposite (long_is_signed e (coda_node_type b e node));
-    match known with
-      | false -> (unsupported e missing_expression at, 0)
-      | true  -> (
+    match right with
+      | 0 -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let signed := long_is_signed e (coda_node_type b e node);
         let (first, second) := match node_detail b node = call_piped with
           | false -> lower_long_pair b e f left right at
           | true  -> (
@@ -27,14 +23,13 @@ let lower_long_division :
           );
         match ir_goes_on e f with
           | false -> (0, 0)
-          | true  -> long_divided e f divides first second at
+          | true  -> long_divided e f divides signed first second at
       )
   )
 
 let long_divided :
-  bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 -> (u32, u32) :=
-  | e f divides first second at -> (
-    let (a, b) := first;
+  bytes -> bytes -> u32 -> bool -> (u32, u32) -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e f divides signed first second at -> (
     let (c, d) := second;
     let _ := match eff_has_handler e f (fixed_failure failure_zero_divisor) with
       | false -> 0
@@ -43,13 +38,63 @@ let long_divided :
         let good := emit_binary e f op_ne some (emit_const64 e f 0 0 at) at;
         eff_guard_failure e f good (fixed_failure failure_zero_divisor) at
       );
-    let args := command_pair e f a b;
-    let _    := ir_vlist_push e f c at;
-    let _    := ir_vlist_push e f d at;
-    let both := emit_rt_call_n e f rt_long_divide args 4 4 at;
-    match divides % 2 with
-      | 1 -> coda_two_i32 e f both (both + 1) at
-      | _ -> coda_two_i32 e f (both + 2) (both + 3) at
+    match signed with
+      | true  -> long_signed_division e f divides first second at
+      | false -> (
+        let args := long_four e f first second;
+        let both := emit_rt_call_n e f rt_long_divide args 4 4 at;
+        match divides % 2 with
+          | 1 -> coda_two_i32 e f both (both + 1) at
+          | _ -> coda_two_i32 e f (both + 2) (both + 3) at
+      )
+  )
+
+// Divide magnitudes, including 2^127. Restore signs in wrapping arithmetic
+// so even the least signed value divided by -1 needs no special case.
+let long_signed_division :
+  bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e f divides first second at -> (
+    let (_, x) := first;
+    let (_, y) := second;
+    let by     := emit_const64 e f 63 0 at;
+    let sx     := emit_binary e f op_shr_s x by at;
+    let sy     := emit_binary e f op_shr_s y by at;
+    let a      := long_signed_by e f first  sx at;
+    let b      := long_signed_by e f second sy at;
+    let args   := long_four e f a b;
+    let both   := emit_rt_call_n e f rt_long_divide args 4 4 at;
+    let q      := (both, both + 1);
+    let r      := (both + 2, both + 3);
+    let unlike := emit_binary e f op_xor sx sy at;
+    match divides with
+      | 3 -> long_two e f (long_signed_by e f q unlike at) at
+      | 4 -> long_two e f (long_signed_by e f r sx     at) at
+      | _ -> (
+        // A floor quotient needs one less exactly when the signs differ
+        // and there is a remainder. In that case add the divisor to it.
+        let bits   := emit_binary e f op_or (both + 2) (both + 3) at;
+        let zero   := emit_const64 e f 0 0 at;
+        let more   := emit_binary e f op_ne bits zero at;
+        let one    := emit_unary e f op_extend_u more at;
+        let neg    := emit_binary e f op_sub zero   one at;
+        let mask   := emit_binary e f op_and unlike neg at;
+        let step   := (mask, mask);
+        let answer := match divides with
+          | 1 -> long_sum e f (long_signed_by e f q unlike at) step at
+          | _ -> (
+            let add := long_halves e f op_and second step at;
+            long_sum e f (long_signed_by e f r sx at) add at
+          );
+        long_two e f answer at
+      )
+  )
+
+// A sign mask of all ones complements both words, then adds one with carry.
+let long_signed_by :
+  bytes -> bytes -> (u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | e f value sign at -> (
+    let mask := (sign, sign);
+    long_rest e f (long_halves e f op_xor value mask at) mask at
   )
 
 let long_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=

@@ -124,7 +124,7 @@ among those that `next_coda` refuses.
   writes for its own effects.
 - A closure that owns something, and a lambda that captures the name of a [function that can
   fail](#functions-that-can-fail).
-- `div` and `rem` of `i128`, and the checked operations of `u128` and `i128`.
+- The checked operations of `u128` and `i128`.
   [long_ints.lyr](long_ints.lyr) has the other ones.
 - A name with `mut` in an arm of a sum without nodes. In `some (n : mut u32)` it is fine, and
   so is `element (_, (later : mut list))`.

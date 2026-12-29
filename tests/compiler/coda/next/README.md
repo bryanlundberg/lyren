@@ -406,7 +406,10 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    status. In either order, adding three twice to one and then five gives 12.
    [long_programs.txt](long_programs.txt) divides numbers of 128 bits. `long_quotients`
    has divisors of one word and of two on both sides of a number, and `long_numbers`
-   numerals and patterns that take more than 64 bits.
+   numerals and patterns that take more than 64 bits. `signed_quotients` checks
+   both rounding rules, a remainder with only a high word and a piped zero divisor.
+   [`long_signed_quotient`](failure_programs.txt) also exports the operations for
+   the [word-level cases](cases.txt), including the least signed value over -1.
    [clause_programs.txt](clause_programs.txt) has functions with several clauses whose
    inputs are loans. A guard makes the first of these the subject of a match. Clauses
    write through the place in `clause_places`, `clause_literals` and `clause_uses`, and
