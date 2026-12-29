@@ -20,13 +20,15 @@ let build_full : native_room -> u32 -> u32 :=
     let files := unit_files at;
     let place := output_path at at;
     let _     := check_place place files;
-    let (_, program, state) := native_program 0 room files;
+    let book  := file_ledger 0;
+    let (path, program, state) := native_program 0 room files;
     // A new file replaces an old one, which must not happen to a device.
     let _ := match place with
       | _ when is place "/dev/null"          -> 0
       | _ when same (optional place) program -> 0
       | _                                    -> publish_file place program 448;
-    report_build place (length program) state
+    let _ := report_build place (length program) state;
+    settle_file book path place
   )
 
 // The program of a target whose source is in the full dialect. Its imports lead to its
@@ -110,8 +112,21 @@ let spare_sources : u32 -> bytes -> u32 -> u32 :=
 // environment, which it may pass on to the programs that it starts.
 let exec_native : native_room -> u32 -> u32 :=
   | room at -> (
-    let (path, _, _) := unit_files at |> native_program 0 room;
-    start_program path (behind_files at + 1)
+    let files := unit_files at;
+    let book  := file_ledger 0;
+    let (path, program, _) := native_program 0 room files;
+    let _ := settle_file book path path;
+    // Promotion to an exclusive lock can drop the shared lock. Another
+    // command may have evicted this pair, even if promotion failed.
+    let ledger (lock := lock, ..) := book;
+    let _     := host_lock (lock, 1);
+    let ready := match same program (optional path) with
+      | true  -> path
+      | false -> (
+        let (again, _, _) := native_program 0 room files;
+        again
+      );
+    start_program ready (behind_files at + 1)
   )
 
 let start_program : u32 -> u32 -> u32 :=

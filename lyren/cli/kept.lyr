@@ -3,6 +3,65 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 
+// A file command keeps its cache in the current directory, even for a
+// source elsewhere. Dialect discovery remembers the source folder and
+// its root, but may skip intermediate directories such as the current one.
+let file_ledger : u32 -> ledger :=
+  | _ -> (
+    let dir := current_path 0;
+    open_ledger dir (known_budget_rows dir)
+  )
+
+// Consult only known rows. An explicit dialect skips discovery and
+// must not start reading configurations on the way up.
+let known_budget_rows : u32 -> u32 :=
+  | dir -> match dir with
+    | 0 -> standalone_root 0
+    | _ -> match root_row_of dir root_table known_folders with
+      | 0   -> known_budget_rows (parent_dir dir)
+      | row -> (
+        let (root, _, rows, _) := kept_root row;
+        match root with
+          | 0 -> standalone_root 0
+          | _ -> rows
+      )
+
+// The use belongs to the program that was built. A different pair may own
+// the output that has to survive eviction, even at zero budget.
+let settle_file : ledger -> u32 -> u32 -> u32 :=
+  | book path output -> (
+    let name := slice path 6 (length path);
+    let _    := note_use book [name];
+    let keep := match output with
+      | 0 -> 0
+      | _ when output = path -> name
+      | _                    -> cache_output output;
+    let graph := match keep with
+      | 0 -> 0
+      | _ -> cat (literal "running\t") keep (lf 0);
+    settle (current_path 0) graph book
+  )
+
+// Only a single cache leaf can name a pair. Keep arbitrary paths and
+// separators out of the row sent to the evictor.
+let cache_output : u32 -> u32 :=
+  | output -> (
+    let full := whole_path output;
+    let dir  := whole_path (literal ".work/next/.cache");
+    match same (parent_dir full) dir with
+      | false -> 0
+      | true  -> (
+        let leaf := basename full;
+        let stem := match length leaf with
+          | n when n < 5 -> leaf
+          | n when is (slice leaf (n - 4) n) ".key" -> slice leaf 0 (n - 4)
+          | _                                       -> leaf;
+        match name_chars (buffer stem) 0 with
+          | true  -> append (literal "next/.cache/") stem
+          | false -> 0
+      )
+  )
+
 let digest_of : [u32] -> u32 -> u32 :=
   | input key -> match input with
     | []              -> key

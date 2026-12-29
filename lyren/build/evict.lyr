@@ -34,14 +34,15 @@ let env.memory := 15
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(alloc, bytes, size)
+let env.s0.mem.(alloc, bytes, get, size)
 let env.package.capacity.entries.(
   active_target, count_start, defer_key, delimiter, entry_mark, entry_word,
   file_action, flatten_package, foreign,
   keep_file, key_last, key_start, kib_sum, listed_in,
   lookup, mark_note, mark_present, may_go,
-  next_entry, next_use, print_now, products, products_of, record_file,
-  root_rows, row_span, save_index, settled, stays, table_until,
+  name_size, name_start, next_entry, next_use, prefix_in, print_now, products,
+  products_of, record_file,
+  root_rows, row_span, save_index, settled, standing, stays, table_until,
   use_number, view, whole_graph,
 )
 let env.package.capacity.weights.(
@@ -81,6 +82,7 @@ let answer : bytes -> u32 -> bytes -> u32 :=
     let limit   := add_notes entries (end + 1) last 1;
     let tags    := ("profile", "package", "library", "binary", "suite");
     let seen    := add_graph entries rows end [] (0, "") root_rows tags;
+    let _       := protect_program entries rows end;
     let (pending, tally) := weigh entries budget seen;
     let current := start_release tally;
     let mode    := order_for tally budget;
@@ -260,29 +262,41 @@ let add_targets : table -> [output] -> (u32, bytes) -> bytes -> bool -> u32 :=
       add_targets entries rest package target library
     )
 
+// A FILE command has no package graph. Its optional running TAB PATH row
+// protects the pair about to run, or the one that owns the requested
+// output path. The latter can differ from the program just built.
+let protect_program : table -> u32 -> u32 -> u32 :=
+  | entries rows end -> (
+    let table (input := input, ..) := entries;
+    let tag := "running\t";
+    match prefix_in tag input rows end with
+      | false -> 0
+      | true  -> (
+        let (stop, _) := row_span input rows;
+        mark entries active_target (copy_range input (rows + size tag) stop)
+      )
+  )
+
 // The entries that may go, and what all of them take.
 let weigh : table -> u32 -> view -> (u32, totals) :=
   | entries budget seen -> (
-    let names := ("lint.key", "lint.", "linked", ".config", ".suites");
+    let names := ("lint.key", "lint.", "linked", ".config", ".suites", "next/.cache/");
     let keys  := ("use.log", "root.key", "plans.key", "plan.");
     weighed entries budget seen names keys 0 0 empty
   )
 
 let weighed :
-  table -> u32 -> view -> (bytes, bytes, bytes, bytes, bytes) ->
+  table -> u32 -> view -> (bytes, bytes, bytes, bytes, bytes, bytes) ->
     (bytes, bytes, bytes, bytes) -> u32 -> u32 -> totals -> (u32, totals) :=
   | entries budget seen names keys cursor open tally -> (
-    let table (input := input, cells := cells, rows := rows) := entries;
+    let table (cells := cells, rows := rows, ..) := entries;
     let row := next_entry cells cursor;
     match row with
       | _ when row = rows -> (open, tally)
       | _ -> (
-        let (stamp, lint, linked, config, suites) := names;
-        let (log, root, plans, plan) := keys;
-        let status := standing_of input cells budget seen row
-          stamp lint linked config suites log root plans plan;
-        let next := row + 1;
-        let kib  := entry_word cells row kib_sum;
+        let status := classify entries budget seen names keys row;
+        let next   := row + 1;
+        let kib    := entry_word cells row kib_sum;
         match status with
           | foreign -> weighed entries budget seen names keys next open tally
           | stays   -> weighed entries budget seen names keys next open
@@ -293,6 +307,42 @@ let weighed :
               (include_size tally kib false)
       )
   )
+
+let classify :
+  table -> u32 -> view -> (bytes, bytes, bytes, bytes, bytes, bytes) ->
+    (bytes, bytes, bytes, bytes) -> u32 -> standing :=
+  | entries budget seen names keys row -> (
+    let table (input := input, cells := cells, ..) := entries;
+    let (stamp, lint, linked, config, suites, programs) := names;
+    let (log, root, plans, plan) := keys;
+    // No package owns the keyed pairs in this private directory.
+    // Other products still need the complete graph before they can go.
+    let at    := entry_word cells row name_start;
+    let end   := at + entry_word cells row name_size;
+    let scope := match prefix_in programs input at end with
+      | false -> seen
+      | true  -> match program_name input (at + size programs) end 0 with
+        | true  -> whole_graph
+        | false -> seen;
+    standing_of input cells budget scope row
+      stamp lint linked config suites log root plans plan
+  )
+
+// Exactly the names of kept.lyr, including collision suffixes. A key
+// is still required. Never promote a nested path to a known product.
+let program_name : bytes -> u32 -> u32 -> u32 -> bool :=
+  | input at end i -> match at with
+    | _ when at = end -> 15 < i
+    | _ -> (
+      let c := get (input, at);
+      match i with
+        | _ when 15 < i -> match c with
+          | 43 -> program_name input (at + 1) end (i + 1)
+          | _  -> false
+        | _ when c - 48 < 10 -> program_name input (at + 1) end (i + 1)
+        | _ when c - 97 < 6  -> program_name input (at + 1) end (i + 1)
+        | _                  -> false
+    )
 
 // The full module can read both buffers or update just the table.
 // Finish each comparison before writing the selected row.

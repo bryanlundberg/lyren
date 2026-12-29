@@ -453,6 +453,19 @@ let {pub} step : u32 -> u32 :=
   assert.deepEqual(readFileSync(file(base + '.js')), readFileSync(file('app.js')))
   assert.deepEqual(readFileSync(file(base + '.d.ts')), readFileSync(file('app.d.ts')))
 
+  const limited = spawnSync(lyr, ['--cache', '0KiB', 'build', '--wasm-poll', 'main.lyr'], {
+    cwd: dir, encoding: 'utf8',
+  })
+  assert.equal(limited.status, 0, limited.stderr)
+  assert.match(limited.stderr, /Reused/)
+  assert.deepEqual(bytes(base), first)
+  const cached = readdirSync(file('.work/next/.cache'))
+  assert.equal(cached.some(name => name.endsWith('.key')), false)
+  const rebuilt = invoke('main.lyr')
+  assert.equal(rebuilt.status, 0, rebuilt.stderr)
+  assert.match(rebuilt.stderr, /Built/)
+  assert.deepEqual(bytes(base), first)
+
   step(2)
   const changed = invoke('--js', 'main.lyr')
   assert.equal(changed.status, 0, changed.stderr)
