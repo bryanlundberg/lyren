@@ -11,6 +11,62 @@ let env.core.(
 )
 let env.std.text.rules.substrings.(is_at, next_span)
 
+// A duplicated form control before the menu can claim the id that
+// the script uses to find an editor or one of its actions.
+let {pub} menu_start :
+  bytes -> bytes -> (bytes, bytes, bytes, bytes) -> option u32 / diverge :=
+  | html menu controls -> (
+    match next_span menu html 0 with
+      | some (at, end) when clear_before html controls at 0 -> some end
+      | _                                                   -> none
+  )
+
+let clear_before : bytes -> (bytes, bytes, bytes, bytes) -> u32 -> u32 -> bool :=
+  | html controls end i when i < end ∧ i < slice.len html -> (
+    let (select, input, area, button) := controls;
+    match html[i] with
+      | 60 when is_at select html i -> false
+      | 60 when is_at input  html i -> false
+      | 60 when is_at area   html i -> false
+      | 60 when is_at button html i -> false
+      | _                           -> clear_before html controls end (i + 1)
+  )
+  | _ _ _ _ -> true
+
+// Continue exactly where the sharing controls ended. A later editor
+// or disabled button cannot compensate for an earlier extra control.
+let {pub} editor_end :
+  bytes -> u32 -> (bytes, bytes) -> (bytes, bytes) -> bytes -> (bytes, bytes, bytes) ->
+    option u32 / diverge :=
+  | html start program input close actions -> (
+    match textarea_end html start program close with
+      | none    -> none
+      | some at -> match textarea_end html at input close with
+        | none      -> none
+        | some next -> action_end html next actions
+  )
+
+let textarea_end : bytes -> u32 -> (bytes, bytes) -> bytes -> option u32 / diverge :=
+  | html at (opening, text) close when is_at opening html at -> (
+    let start := at + slice.len opening;
+    match next_span close html start with
+      | none -> none
+      | some (end, next) -> match escaped_matches html text start end with
+        | true  -> some next
+        | false -> none
+  )
+  | _ _ _ _ -> none
+
+let action_end : bytes -> u32 -> (bytes, bytes, bytes) -> option u32 :=
+  | html at (before, middle, after) when is_at before html at -> (
+    let i := at + slice.len before;
+    let j := i + slice.len middle;
+    match is_at middle html i with
+      | true when is_at after html j -> some (j + slice.len after)
+      | _                            -> none
+  )
+  | _ _ _ -> none
+
 let {pub} escaped_matches : bytes -> bytes -> u32 -> u32 -> bool / diverge :=
   | html text start end -> walk html text start end 0 (slice.len text)
 

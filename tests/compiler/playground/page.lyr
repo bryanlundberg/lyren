@@ -1,5 +1,5 @@
 // Read generated pages with checks that share no code with the generator.
-let env.core.bool.(true)
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 let env.deps.compiler.backends.native.host_process.(host_close)
@@ -10,13 +10,15 @@ let env.package.compiler.native.checks.(checked, digits, fail, require)
 let env.package.compiler.playground.blocks.(
   compare_block, different, matched, truncated
 )
-let env.package.compiler.playground.escaped.(escaped_matches, reference_matches)
+let env.package.compiler.playground.escaped.(
+  editor_end, escaped_matches, menu_start, reference_matches
+)
 let env.package.compiler.playground.locate.(concat)
 let env.package.compiler.playground.programs
 
 // Every element the scripts use and every example come before the first
-// module. With nine examples that is 21,220 bytes, so the head leaves room
-// for one more short example.
+// module. With nine examples that is 23,418 bytes, so the head leaves room
+// for the opening tag of the first module.
 let {super} page_prefix : bytes -> bytes :=
   | path -> (
     let fd   := checked (open_file path 0 0) path;
@@ -31,16 +33,9 @@ let {super} page_prefix : bytes -> bytes :=
 // modules. The examples and then the modules follow the main element.
 let {super} check_markup : bytes -> bytes -> bytes -> u32 :=
   | head chunk table -> (
-    let doctype := "<!doctype html>\n<html lang=\"en\">";
-    let _       := require (prefix_at head doctype 0 0) "page start";
-    let editor  := check_editor head;
-    let check   := find_text head (control "check" "\" disabled>") editor;
-    let lint    := find_text head (control "lint" "\" disabled>Lint</button>") check;
-    let format  := find_text head (control "format" "\" disabled>Format</button>") lint;
-    let undo    := find_text head (control "undo" "\" hidden>Undo format") format;
-    let action  := find_text head (control "run"  "\" disabled>") undo;
-    let stop    := find_text head (control "stop" "\" disabled>") action;
-    let status  := find_text head "<p id=\"status\" role=\"status\">"   stop;
+    let doctype   := "<!doctype html>\n<html lang=\"en\">";
+    let _         := require (prefix_at head doctype 0 0) "page start";
+    let status    := check_editor head;
     let warnings  := find_text head "</p>\n<pre id=\"warnings\"></pre>\n" status;
     let location  := find_text head (control "goto" "\" hidden>") warnings;
     let output    := find_text head "<pre id=\"output\"" location;
@@ -60,12 +55,43 @@ let {super} check_markup : bytes -> bytes -> bytes -> u32 :=
 
 let check_editor : bytes -> u32 :=
   | head -> (
-    let menu    := find_text head "<select id=\"example\">\n" 0 + 22;
-    let options := check_sharing head (check_options head 0 menu);
-    let source  := whole_file (programs.file 0);
-    let area    := "\" autocomplete=\"off\">\n";
-    let program := element_text head area "</textarea>" source options;
-    element_text head area "</textarea>" (programs.stdin 0) program
+    let start   := editor_start head;
+    let area    := "<p><textarea id=\"source\" rows=\"20\"";
+    let input   := "<p><textarea id=\"stdin\" rows=\"4\"";
+    let flags   := " cols=\"80\" spellcheck=\"false\" autocapitalize=\"off\"";
+    let attrs   := append_bytes flags " autocomplete=\"off\">\n";
+    let title   := "<p><label for=\"source\">Program</label></p>\n";
+    let stdin   := "<p><label for=\"stdin\">Standard input</label></p>\n";
+    let program := (concat title area attrs, whole_file (programs.file 0));
+    let data    := (concat stdin input attrs, programs.stdin 0);
+    let check   := control "check"  "\" disabled>Check</button>\n";
+    let lint    := control "lint"   "\" disabled>Lint</button>\n";
+    let format  := control "format" "\" disabled>Format</button>\n";
+    let undo    := control "undo"   "\" hidden>Undo format</button>\n";
+    let run     := control "run"    "\" disabled>Run</button>\n";
+    let stop    := control "stop"   "\" disabled>Stop</button></p>\n";
+    let tools   := append_bytes "<p>" (concat check lint format);
+    let result  := "<h2>Result</h2>\n<p id=\"status\" role=\"status\">";
+    let actions := (tools, concat undo run stop, result);
+    let close   := "</textarea></p>\n";
+    let (valid, end) := editor_end head start program data close actions;
+    let _ := require valid "Playground editor and initial actions";
+    end
+  )
+
+let editor_start : bytes -> u32 :=
+  | head -> (
+    let label := "<p><label for=\"example\">Example</label>\n";
+    let menu  := append_bytes label "<select id=\"example\">\n";
+    let tags  := ("<select", "<input", "<textarea", "<button");
+    let (found, first) := menu_start head menu tags;
+    let _     := require found "First playground control";
+    let stray := append_bytes "<textarea id=\"source\"></textarea>" menu;
+    let (accepted, _) := menu_start stray menu tags;
+    let _ := match accepted with
+      | true  -> fail "Accepted a textarea before the menu"
+      | false -> 0;
+    check_sharing head (check_options head 0 first)
   )
 
 // A shared program has its own menu entry, which the menu never offers.
@@ -79,8 +105,9 @@ let check_sharing : bytes -> u32 -> u32 :=
     let area   := "<p id=\"share-area\" hidden><label for=\"share-link\">";
     let field  := "Address of this program</label>\n<input id=\"share-link\" readonly";
     let menu   := concat shared reset share;
-    let _      := require (prefix_at head (concat menu area field) at 0) "sharing";
-    at + size menu
+    let link   := concat area   field " size=\"80\"></p>\n";
+    let _      := require (prefix_at head (append_bytes menu link) at 0) "sharing";
+    at + size menu + size link
   )
 
 let control : bytes -> bytes -> bytes :=
@@ -95,16 +122,6 @@ let check_options : bytes -> u32 -> u32 -> u32 :=
       let _      := require (prefix_at html option at 0) option;
       check_options html (i + 1) (at + size option)
     )
-
-// Check the text between the next opening tag and its closing tag.
-// Return the offset after the closing tag.
-let element_text : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
-  | html opening closing text from -> (
-    let first := find_text html opening from + size opening;
-    let last  := find_text html closing first;
-    let _     := require (escaped_matches html text first last) opening;
-    last + size closing
-  )
 
 // One row per code that C0 reports, E1 to E29, E46, E50 to E57, E64 and E65, then L1
 // to L6 for the lint. The rows carry the lyr titles and hints, escaped as
@@ -151,6 +168,16 @@ let check_templates : bytes -> bytes -> u32 -> u32 -> u32 :=
       let input   := element_text html stdin closing (programs.stdin i) program;
       check_templates html chunk (i + 1) input
     )
+
+// Check the text between the next opening tag and its closing tag.
+// Return the offset after the closing tag.
+let element_text : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | html opening closing text from -> (
+    let first := find_text html opening from + size opening;
+    let last  := find_text html closing first;
+    let _     := require (escaped_matches html text first last) opening;
+    last + size closing
+  )
 
 // Every block of a page built around one small module decodes to it.
 let {super} check_small_page : bytes -> bytes -> u32 :=
