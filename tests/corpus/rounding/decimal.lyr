@@ -1,0 +1,48 @@
+// Decimal spans in the adapter's decoded source. A sign on the value
+// and a sign on the exponent have different grammars.
+let env.core.(
+  array.(slice),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+let {pub} scan_digits : ref (slice u8) -> u32 -> u32 :=
+  | s i when i < slice.len s ∧ s[i] - 48 < 10 -> scan_digits s (i + 1)
+  | _ i -> i
+
+let {pub} skip_minus : ref (slice u8) -> u32 -> u32 :=
+  | s i when i < slice.len s ∧ (s[i] = 45) -> i + 1
+  | _ i -> i
+
+// Leave a marker without digits unconsumed, as lex_exponent_end does.
+// The adapter then fails to match the type annotation at that position.
+let {pub} scale_at : ref (slice u8) -> u32 -> (u32, u32) :=
+  | s i when i < slice.len s -> (
+    match s[i] with
+      | 101 -> exponent_at s i
+      | 69  -> exponent_at s i
+      | _   -> (i, 10000)
+  )
+  | _ i -> (i, 10000)
+
+let exponent_at : ref (slice u8) -> u32 -> (u32, u32) :=
+  | s i -> (
+    let start := i + 1;
+    let first := match start with
+      | _ when start < slice.len s ∧ (s[start] = 43) -> start + 1
+      | _                                            -> skip_minus s start;
+    let (stop, n) := decimal_power s first 0;
+    match stop with
+      | _ when stop = first -> (i, 10000)
+      | _ when start < slice.len s ∧ (s[start] = 45) -> (stop, 10000 - n)
+      | _                                            -> (stop, 10000 + n)
+  )
+
+// At most 4096 source bytes can move the decimal point. Beyond ±5000
+// the answer is settled for both widths. Saturate before multiplying,
+// and keep 10000 - power large enough to subtract every leading zero.
+let decimal_power : ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
+  | s i n when 5000 ≤ n -> (scan_digits s i, 5000)
+  | s i n when i < slice.len s ∧ s[i] - 48 < 10 ->
+    decimal_power s (i + 1) (n * 10 + u32 s[i] - 48)
+  | _ i n -> (i, n)

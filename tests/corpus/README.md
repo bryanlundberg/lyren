@@ -25,7 +25,14 @@ of 1. The [process contract](../README.md) describes the other fields.
 The [report](../../.x/coverage.md#rules-and-their-evidence) reads it and
 fails if a full run passes other ones.
 
-Integer operations use decimal digit arrays. Floating-point conversion
+Integer operations use decimal digit arrays. The [decimal scanner](rounding/decimal.lyr)
+takes either `e` or `E` followed by an optional sign and at least one digit,
+as in [the lexer](../../lyren/syntax/names.lyr). An incomplete exponent
+is unsupported. The scanner caps its magnitude at 5,000. Even a 4,096-byte
+source cannot move the point far enough to change the result beyond that
+limit, and the biased position stays positive after skipping leading zeroes.
+
+Floating-point conversion
 normalizes a decimal ratio, rounds to binary64 with ties to even, and
 rounds that result to binary32 when requested. This preserves the
 two conversions of the initial adapter. [The full Lyren module](rounding/binary.lyr)
