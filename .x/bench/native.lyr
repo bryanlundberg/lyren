@@ -60,7 +60,7 @@ let compare_native : u32 -> u32 -> u32 :=
     let times  := literal "language,bytes,median_wall_ns,min_wall_ns,max_wall_ns,";
     let header := append times (literal "peak_rss_kib,samples\n");
     let _      := extend "compare.log" header;
-    let _      := csv_results t 0;
+    let _      := csv_results t 0 (alloc 58);
     let report := file (probe_path "compare.log");
     let _      := out report;
     report
@@ -172,27 +172,20 @@ let measurement_value : probe_unit -> u32 -> u32 :=
     | too_large    -> fail "Measurement exceeds u32.\n"
     | missing_time -> fail "Missing wall time.\n"
 
-let csv_results : bytes -> u32 -> u32 :=
-  | t slot -> (
-    let (valid, (next, exe, median, low, high, peak)) := next_native_row t slot;
-    let _ := ensure valid "Incomplete native sample slot.\n";
-    match exe with
-      | 0 -> 0
-      | _ -> (
-        let _ := csv_row exe (median, low, high, peak);
-        csv_results t next
-      )
-  )
-
-let csv_row : u32 -> (u32, u32, u32, u32) -> u32 :=
-  | exe (middle, first, last, rss) -> (
-    let data   := alloc 58;
-    let fields := (bytes_at exe, middle, first, last, rss);
-    let end    := native_fields fields data;
-    let _      := ensure (0 < end) "Incomplete native CSV row.\n";
-    let tail   := record_bytes data 0 end;
-    extend "compare.log" (append (basename exe) tail)
-  )
+// record_bytes copies the written prefix before the next row reuses it.
+let csv_results : bytes -> u32 -> bytes -> u32 :=
+  | t slot data -> match csv_step t slot with
+    | csv_complete -> 0
+    | clipped_slot -> fail "Incomplete native sample slot.\n"
+    | emit_row row -> (
+      let (next, exe, (middle, first, last, rss)) := row;
+      let fields := (bytes_at exe, middle, first, last, rss);
+      let end    := native_fields fields data;
+      let _      := ensure (0 < end) "Incomplete native CSV row.\n";
+      let tail   := record_bytes data 0 end;
+      let _      := extend "compare.log" (append (basename exe) tail);
+      csv_results t next data
+    )
 
 let native_header : u32 -> u32 :=
   | _ -> (

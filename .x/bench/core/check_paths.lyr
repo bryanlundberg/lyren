@@ -8,7 +8,7 @@ let env.core.(
   num.(u8, u32),
   option.(some),
 )
-let env.samples.(native_slots)
+let env.samples.(clipped_slot, csv_complete, csv_step, emit_row, native_slots)
 let env.std.(encoding.binary.(little, u32_at), host.(exit, failure, success))
 
 let storage := arena 2048
@@ -49,13 +49,37 @@ let unchanged : ref (slice u8) -> u32 -> bool -> bool / diverge :=
   )
   | _ _ _ -> true
 
-let paths : slice u8 -> exit :=
+let paths : slice u8 -> exit / diverge :=
   | data -> (
     let lyren := u32_at little 0   data;
     let rust  := u32_at little 36  data;
     let go    := u32_at little 72  data;
     let zig   := u32_at little 108 data;
     match (lyren, rust, go, zig) with
-      | (some 16909060, some 0, some 78, some 4294967295) -> success
+      | (some 16909060, some 0, some 78, some 4294967295) -> csv_actions data
       | _                                                 -> failure 1
   )
+
+// The skipped slot still needs all 36 bytes. Its sample words contain
+// the same guard as the live rows and must never become an extra row.
+let csv_actions : ref (slice u8) -> exit / diverge :=
+  | data when 144 ≤ slice.len data -> (
+    let first := csv_step data 0;
+    let next  := csv_step data 36;
+    let last  := csv_step data 108;
+    let rows  := match (first, next, last) with
+      | (
+        emit_row (36, 16909060, _),
+        emit_row (108, 78, (0x58585858, 0x58585858, 0x58585858, 0x58585858)),
+        emit_row (144, 4294967295, _)
+      ) -> true
+      | _ -> false;
+    let end   := csv_step data 144;
+    let short := csv_step data[0..71] 36;
+    let odd   := csv_step data 1;
+    let past  := csv_step data 4294967295;
+    match (rows, end, short, odd, past) with
+      | (true, csv_complete, clipped_slot, clipped_slot, clipped_slot) -> success
+      | _                                                              -> failure 1
+  )
+  | _                              -> failure 1

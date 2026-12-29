@@ -208,20 +208,31 @@ let {pub} report_layout : report_kind -> u32 -> option row_layout :=
       | none      -> some oversized_table
   )
 
-// Walk the four CSV rows in tool order. Skip absent handles, reserving
-// zero in the result for a complete table with no more rows to emit.
-// A short slot must still fail even if its handle would be zero.
+// Keep the tuple reader for consumers that use the zero handle at EOF.
 let {pub} next_native_row :
   ref (slice u8) -> u32 -> option (u32, u32, u32, u32, u32, u32) / diverge :=
-  | table 144 when 144 ≤ slice.len table -> some (144, 0, 0, 0, 0, 0)
-  | table slot when slot < 144 ∧ (rem slot 36 = 0) -> (
-    match native_readings table slot with
-      | some (0, _, _, _, _) -> next_native_row table (slot + 36)
-      | some (handle, median, first, last, peak) ->
-        some (slot + 36, handle, median, first, last, peak)
-      | none -> none
+  | table slot -> match csv_step table slot with
+    | csv_complete -> some (144, 0, 0, 0, 0, 0)
+    | clipped_slot -> none
+    | emit_row (next, handle, (median, first, last, peak)) ->
+      some (next, handle, median, first, last, peak)
+
+let {pub} csv_action := (
+  | csv_complete
+  | clipped_slot
+  | emit_row (u32, u32, (u32, u32, u32, u32))
+)
+
+// Check each complete slot before skipping it, including the last.
+// Absent tools have no timings to decode.
+let {pub} csv_step : ref (slice u8) -> u32 -> csv_action / diverge :=
+  | table 144 when 144 ≤ slice.len table -> csv_complete
+  | table slot when slot < 144 ∧ (rem slot 36 = 0) ∧ slot + 36 ≤ slice.len table -> (
+    match word table slot with
+      | 0      -> csv_step table (slot + 36)
+      | handle -> emit_row (slot + 36, handle, probe_times table slot 7)
   )
-  | _ _ -> none
+  | _ _ -> clipped_slot
 
 // The native probe reserves one handle and one peak RSS word before
 // seven sorted timings. Return handle, median, minimum, maximum and RSS.
