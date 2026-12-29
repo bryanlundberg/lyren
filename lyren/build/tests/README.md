@@ -308,6 +308,13 @@ the retained note must be `linked/23499`. Expect 376,012 bytes. Keeping
 a separate list of copied notes exhausted the filter before it could
 print even the first line.
 
+For 40,000 notes and files, add `1 /w/.config/use.log` before the file
+listing, after its empty separator. The log stays and fills the budget.
+Both counts are `40000`. Expect `1`, an empty line, then 40,000 paths
+from `/w/linked/39999` down to `/w/linked/00000`, each with a zero byte.
+The reply has 640,015 bytes. Ordering these entries exhausted the filter
+even though none of them could fit.
+
 ### Rebuild the eviction filter after edits
 
 The packed driver could build `//driver:evict` from scratch and reuse it, yet
@@ -325,8 +332,10 @@ a disposable checkout with a packed `lyr` and an empty build directory.
    Build again and compare with `cmp`. The image must differ. Undo the edit
    and rebuild. The image must match the saved copy byte for byte.
 3. Repeat with the slash code 47 changed to 46 in `place_in` in
-   [entries.lyr](../capacity/entries.lyr). Repeat both edits and restorations
-   once more. Leave the product and its key in place throughout.
+   [entries.lyr](../capacity/entries.lyr). Also change the initial minimum
+   in [weights.lyr](../capacity/weights.lyr) from `4294967295` to `4294967294`.
+   Repeat all three edits and restorations once more. Leave the product
+   and its key in place throughout.
 4. Expect reuse on the next unchanged build. Build `//driver/capacity:rows`
    as well to check the original import of `field_ends`.
 

@@ -39,12 +39,13 @@ let env.package.capacity.entries.(
   active_target, b0_files, below, count_start, deep, delimiter, direction, entry_mark,
   entry_word, file_action, flatten_package, foreign, graph_end, graph_row, has_key,
   header_span, in_graph, keep_file, kept, key_last, kib_sum, listed_file, listed_row,
-  lookup, mark_note, mark_present, may_go, may_stop_early, name_size, name_start, named,
+  lookup, mark_note, mark_present, may_go, name_size, name_start, named,
   native_files, needs_order, next_entry, next_use, note_in, notes_end, oldest_first,
   opposite, owner_in, path_note, place_in, precedes, prefix_in, print_now, product_note,
   products, products_of, record_file, release_entry, retained_note, root_rows, row_span,
   settled, standing, stays, table_space, top, use_number, view, wasm_files, whole_graph,
 )
+let env.package.capacity.weights.(empty, include_size, may_fit, totals)
 let env.std.io.input.(all, fill, more)
 let env.std.io.print
 let env.std.num.words.(decimal_at, decimal_span)
@@ -73,7 +74,9 @@ let answer : bytes -> u32 :=
     let _       := add_files entries root width files;
     let limit   := add_notes entries (end + 1) last 1;
     let seen    := add_graph entries rows end [] "" root_rows;
-    let (open, sum, rank) := weighed entries budget seen 0 [] 0 false;
+    let (open, tally) := weighed entries budget seen 0 [] empty;
+    let totals (used := sum, ..) := tally;
+    let rank       := may_fit tally budget;
     let candidates := match needs_order budget sum rank with
       | true  -> sorted entries oldest_first open
       | false -> open;
@@ -252,21 +255,20 @@ let add_programs : table -> [output] -> bytes -> bytes -> u32 :=
 
 // The entries that may go, and what all of them take.
 let weighed :
-  table -> u32 -> view -> u32 -> [u32] -> u32 -> bool -> ([u32], u32, bool) :=
-  | entries budget seen cursor open sum rank -> (
+  table -> u32 -> view -> u32 -> [u32] -> totals -> ([u32], totals) :=
+  | entries budget seen cursor open tally -> (
     let table (cells := cells, rows := rows, ..) := entries;
     let row := next_entry cells cursor;
     match row with
-      | _ when row = rows -> (open, sum, rank)
+      | _ when row = rows -> (open, tally)
       | _ -> (
-        let next  := row + 1;
-        let kib   := entry_word cells row kib_sum;
-        let total := sum + kib;
-        let order := may_stop_early budget total kib rank;
+        let next := row + 1;
+        let kib  := entry_word cells row kib_sum;
         match standing_of entries budget seen row with
-          | foreign -> weighed entries budget seen next open sum   rank
-          | stays   -> weighed entries budget seen next open total order
-          | may_go  -> weighed entries budget seen next [row, ..open] total order
+          | foreign -> weighed entries budget seen next open tally
+          | stays -> weighed entries budget seen next open (include_size tally kib true)
+          | may_go -> weighed entries budget seen next [row, ..open]
+            (include_size tally kib false)
       )
   )
 
