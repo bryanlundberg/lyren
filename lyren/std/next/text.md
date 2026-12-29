@@ -188,7 +188,10 @@ Both readers use the [same signs as S0](../text/README.md#patterns).
   gives a glob matching only `t`. The same holds for `escape_in` and `text_bytes`
   on arbitrary bytes. The caller supplies the storage provider for the vec.
 
-Matching allocates nothing. At each level only the last star needs a retry.
+Matching allocates nothing. A final star takes the rest of the text or the
+current name without decoding it. In a path it stops at the next slash.
+For `before_run`, the set must first accept one character. At each level
+only the latest star needs a retry.
 Each retry advances by a character or a name, bounding the work by the product
 of the pattern and input lengths, counting their ends. The checker still needs
 `diverge` for the loops. The [glob cases](../../../tests/next/text/globs.lyr)
