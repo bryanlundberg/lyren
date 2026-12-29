@@ -11,6 +11,11 @@ The replay also sends an unfinished `expect` string on a pending row
 followed by a valid row. The closing quote must belong to the same line.
 The probe must exit 1 with both streams empty before printing either id.
 
+The probes use the [standard decimal writer](../../../lyren/std/num/digits.lyr)
+for numeric observations. A control gives `layout_two` an extra leading
+zero in `some (some 0253)`. The probe must report `some (some 253)` and
+exit 1, since the spelling is part of the expectation.
+
 With [layout.jsonl](../../../lyren/.x/tests/layout.jsonl) on stdin, the
 probes print each row's id followed by checked or pending. A checked row
 spells what the engine observes in the words of its row. A size reads
