@@ -64,7 +64,10 @@ let specialization_scale : u32 -> u32 -> u32 :=
     let pass    := scale_tool dir build "scale-pass" unit;
     let sources := prepare_sources dir;
     let _       := scale_failures dir build gen pass sources;
-    let _       := scale_depths (dir, build, gen, pass, sources) 0;
+    // All depths overwrite the same file before running the pass.
+    // Prepare only immutable command records before the first fork.
+    let args := timing_commands pass (join dir (literal "source.lyr"));
+    let _    := scale_depths (dir, build, gen, pass, sources, args) 0;
     out (file (probe_path "specialization.csv"))
   )
 
@@ -193,7 +196,7 @@ let scale_payload : u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let scale_depths :
-  (u32, u32, u32, u32, scale_sources) -> u32 -> u32 :=
+  (u32, u32, u32, u32, scale_sources, probe_commands) -> u32 -> u32 :=
   | tools i -> match next_depth i with
     | schedule_end     -> 0
     | invalid_position -> fail "Incomplete specialization schedule.\n"
@@ -214,7 +217,7 @@ let scale_depths :
 
 // Each case copies its label into a record before the next column reuses it.
 let scale_modes :
-  (u32, u32, u32, u32, scale_sources) -> u32 -> u32 -> u32 ->
+  (u32, u32, u32, u32, scale_sources, probe_commands) -> u32 -> u32 -> u32 ->
     (bytes, bytes) -> u32 :=
   | tools depth column twin (id, data) -> match next_case column depth twin id with
     | depth_complete -> 0
@@ -229,13 +232,13 @@ let scale_modes :
 // Keep the two-byte label for the export index. A copy through buffer
 // would include the host's trailing NUL.
 let scale_case :
-  (u32, u32, u32, u32, scale_sources) -> (bytes, bytes) -> u32 -> u32 :=
-  | (dir, build, gen, pass, sources) (bytes_id, data) twin -> (
+  (u32, u32, u32, u32, scale_sources, probe_commands) -> (bytes, bytes) -> u32 -> u32 :=
+  | (dir, build, gen, pass, sources, args) (bytes_id, data) twin -> (
     let id       := record_bytes bytes_id 0 2;
     let request  := append id (lf 0);
     let _        := out request;
     let selector := stage_file dir "case.in" request;
-    let src      := join dir (literal "source.lyr");
+    let src      := probe_input args;
     let input    := scale_construct id gen selector src source_generation;
     let body     := run pass input;
     let _        := match twin with
@@ -246,7 +249,7 @@ let scale_case :
     let (stats, size, blocks) := scale_check units request (file input) body;
     let disk := scale_disk output;
     let _    := ensure (fits_body_disk disk) "Emitted S0 exceeded 64 KiB on disk.\n";
-    match scale_measure pass input body bytes_id data with
+    match scale_measure args body bytes_id data with
       | incomplete_times -> fail "Incomplete specialization timing row.\n"
       | peak_exceeded    -> fail "Specializer peak exceeded 16 MiB.\n"
       | report_times samples -> (
@@ -286,10 +289,9 @@ let scale_program : u32 -> u32 -> scale_sources -> u32 -> (u32, u32, u32) :=
     (sample, bytes_used, scale_disk exe)
   )
 
-let scale_measure : u32 -> u32 -> u32 -> bytes -> bytes -> timing_result :=
-  | pass input body id t -> (
-    let args := timing_commands pass input;
-    let _    := scale_samples t args body (begin_samples id 0);
+let scale_measure : probe_commands -> u32 -> bytes -> bytes -> timing_result :=
+  | args body id t -> (
+    let _ := scale_samples t args body (begin_samples id 0);
     finish_times (scale_readings t)
   )
 

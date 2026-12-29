@@ -115,7 +115,13 @@ of benchmark sources except for the pass, which uses repository paths.
 | checked | Joined `case.lyr` and `operations.lyr`, then `body.lyr`, `verify.lyr` |
 
 The [report](report.lyr) reads the fixed sources once before forking
-the depth workers. The [unit plans](core/budget.lyr) put each emitted body
+the depth workers. It also prepares the pass commands once. Each worker
+writes the next source at the [input path](../core/csv.lyr) shared by
+Hyperfine and the RSS probe. The parent waits for that worker before
+starting the next one. All 21 cases still generate their own source and
+check both outputs for each of five distinct exports.
+
+The [unit plans](core/budget.lyr) put each emitted body
 between the two records for its executable. Only the measured program
 counts toward the native byte limit.
 
