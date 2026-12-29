@@ -68,6 +68,10 @@ signature and in the clause of the function:
 - It has one clause, whose inputs are names and whose body is an input, as in `| x -> x`,
   or a complete call of an input with inputs alone, as in `| f y x -> f x y`.
 - Each input of type `a` stands once in that body, where an `a` is taken.
+  Plain parentheses around a name leave the count unchanged. In
+  [the grouped calls](../.x/tests/inference/usage/contracts.lyr), `(f) ((x))`
+  hands on `x` once. The call `f x (x)`
+  [uses it twice](../../tests/soundness/ownership/grouped_linear.lyr).
 - `a` stands nowhere else but in what a function takes or gives. `option a`, `ref a` and
   the entry of a row do not count.
 
