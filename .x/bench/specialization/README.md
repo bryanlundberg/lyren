@@ -76,6 +76,9 @@ Run `"$lyr" exec --dialect full .x/bench/specialization/core/check_statistics.ly
 The [report writer](../core/csv.lyr) appends four setup fields after
 the label and seven result fields after the verifier counts. These
 suffixes take at most 45 and 78 bytes respectively, including the LF.
+Each depth reuses its 78 bytes for the timing row and then the CSV suffix.
+The first measurement replaces the previous peak. The report copies the
+suffix into a record before the next case starts.
 Run `"$lyr" exec --dialect full .x/bench/core/check_csv.lyr` to check
 both layouts, missing RSS and the exact buffer limits.
 

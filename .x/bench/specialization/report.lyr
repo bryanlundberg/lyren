@@ -191,7 +191,7 @@ let scale_depths :
       let pid := io_result (host_fork 0);
       match pid with
         | 0 -> (
-          let _ := scale_modes tools digit 0 0 (alloc 2);
+          let _ := scale_modes tools digit 0 0 (alloc 2, alloc 78);
           process_exit 0
         )
         | _ -> (
@@ -203,22 +203,23 @@ let scale_depths :
 
 // Each case copies its label into a record before the next column reuses it.
 let scale_modes :
-  (u32, u32, u32, u32, scale_sources) -> u32 -> u32 -> u32 -> bytes -> u32 :=
-  | tools depth column twin label -> match next_case column depth twin label with
+  (u32, u32, u32, u32, scale_sources) -> u32 -> u32 -> u32 ->
+    (bytes, bytes) -> u32 :=
+  | tools depth column twin (id, data) -> match next_case column depth twin id with
     | depth_complete -> 0
     | invalid_case   -> fail "Invalid specialization case.\n"
     | missing_twin   -> fail "Missing concrete specialization body.\n"
     | run_case plan  -> (
       let (next, target) := plan;
-      let body := scale_case tools label target;
-      scale_modes tools depth next (retained_body target body) label
+      let body := scale_case tools (id, data) target;
+      scale_modes tools depth next (retained_body target body) (id, data)
     )
 
 // Keep the two-byte label for the export index. A copy through buffer
 // would include the host's trailing NUL.
 let scale_case :
-  (u32, u32, u32, u32, scale_sources) -> bytes -> u32 -> u32 :=
-  | (dir, build, gen, pass, sources) bytes_id twin -> (
+  (u32, u32, u32, u32, scale_sources) -> (bytes, bytes) -> u32 -> u32 :=
+  | (dir, build, gen, pass, sources) (bytes_id, data) twin -> (
     let id       := record_bytes bytes_id 0 2;
     let request  := append id (lf 0);
     let _        := out request;
@@ -234,9 +235,8 @@ let scale_case :
     let (stats, size, blocks) := scale_check units request (file input) body;
     let disk    := scale_disk output;
     let _       := ensure (fits_body_disk disk) "Emitted S0 exceeded 64 KiB on disk.\n";
-    let samples := scale_measure pass input body bytes_id;
+    let samples := scale_measure pass input body bytes_id data;
     let prefix  := cat id (literal ",") stats;
-    let data    := alloc 78;
     let len     := case_fields (size, blocks, disk) samples data;
     let _       := ensure (0 < len) "Incomplete specialization row.\n";
     let _ := extend "specialization.csv" (append prefix (record_bytes data 0 len));
@@ -270,9 +270,8 @@ let scale_program : u32 -> u32 -> scale_sources -> u32 -> (u32, u32, u32) :=
     (sample, bytes_used, scale_disk exe)
   )
 
-let scale_measure : u32 -> u32 -> u32 -> bytes -> (u32, u32, u32, u32) :=
-  | pass input body id -> (
-    let t := alloc 28;
+let scale_measure : u32 -> u32 -> u32 -> bytes -> bytes -> (u32, u32, u32, u32) :=
+  | pass input body id t -> (
     let _ := scale_samples t pass input body id 0;
     let (valid, (middle, first, last, peak)) := scale_readings t;
     let _ := ensure valid "Incomplete specialization timing row.\n";
@@ -289,7 +288,7 @@ let scale_samples : bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 :=
     | scheduled plan   -> (
       let (next, index) := plan;
       let sample := timed_run pass input body index;
-      let stored := keep_scale_sample t i sample;
+      let stored := record_scale_sample t i sample;
       let _      := ensure stored "Missing specialization sample.\n";
       scale_samples t pass input body id next
     )
