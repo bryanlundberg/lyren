@@ -134,6 +134,12 @@ let deep := [
   row ("a/*/z", "a/\xe2/x", misses),
   row ("a/**/b/**/c", "a/x/b/b/y/z/c", fits),
   row ("a/**/b/**/c", "a/x/c/y/b", misses),
+  row ("a/**/a/b", "a/b", misses),
+  row ("a/**/a/b", "a/a/b", fits),
+  row ("**///?", "a///b", fits),
+  row ("**///?", "a//b", misses),
+  row ("**/x/*/b", "x//b", fits),
+  row ("**/x/*/b", "x/b", misses),
   row ("**/a*/b", "ab/a/ab/b", fits),
   row ("**/**/a", "a", fits),
   row ("a**/b", "ax/b", fits),
@@ -174,6 +180,12 @@ let damaged := [
   row ("?", "\xef\xbf\xbd", fits),
   row ("?", "\xe2\x82", misses),
   row ("??", "\xe2\x82", fits),
+  row ("a*?x", "ax", misses),
+  row ("a*?x", "a\xf0\x90\x80\x80x", fits),
+  row ("a*??x", "a\xf0\x90\x80\x80x", misses),
+  row ("a*??x", "a\xe2\x82x", fits),
+  row ("*\x80x", "\xf0\x90\x80\x80x", misses),
+  row ("*\x80x", "\xf0\x90\x80\x80\x80x", fits),
   row ("*\xffx", "\xef\xbf\xbd\xffx", fits),
 ]
 
@@ -247,9 +259,12 @@ let hard : u32 -> u32 :=
 // Reading the pattern may allocate. Matching it repeatedly, including
 // retries at the same star, must fit in the original one MiB arena.
 let reused : pattern.reading -> bytes -> u32 :=
-  | reading text -> match reading with
+  | reading text -> repeated 32768 reading text
+
+let repeated : u32 -> pattern.reading -> bytes -> u32 :=
+  | count reading text -> match reading with
     | pattern.wrong  _    -> 0
-    | pattern.parsed glob -> match_again glob text 32768
+    | pattern.parsed glob -> match_again glob text count
 
 let match_again : pattern.glob -> bytes -> u32 -> u32 :=
   | glob text left -> match left with
@@ -268,6 +283,8 @@ let read_again : bytes -> u32 -> u32 :=
       | pattern.parsed glob -> match pattern.matches glob "n" with
         | false -> 0
         | true  -> read_again source (left - 1)
+
+let long_path := copy.repeat 2000 "a/\xff/"
 
 env.test (
   let env.test.(expect, to_be);
@@ -380,9 +397,17 @@ env.test (
     | expect (reused (pattern.for_text "*ab") "\xff\xc3\xa9ab") to_be 1
     | expect (reused (pattern.for_path "**/x") "a//b/x") to_be 1
 
+  | it "still retries a wildcard when a later wildcard can change the width"
+    | expect (repeated 500 (pattern.for_text "*a*b") "cab") to_be 1
+    | expect (repeated 500 (pattern.for_path "**/a/**/b") "c/a/b") to_be 1
+
   | it "stops retrying once a wildcard owns the entire suffix"
     | expect (reused (pattern.for_text "a*")   (copy.repeat 64 "a/\xff/")) to_be 1
     | expect (reused (pattern.for_path "a/**") (copy.repeat 64 "a/\xff/")) to_be 1
+
+  | it "checks fixed suffixes after long wildcard matches"
+    | expect (repeated 500 (pattern.for_text "a*?/")    long_path) to_be 1
+    | expect (repeated 500 (pattern.for_path "a/**/?/") long_path) to_be 1
 
   | it "takes no longer for a pattern with many stars"
     | expect (hard 40) to_be 0

@@ -19,7 +19,7 @@ let env.package.text.rules.glob_signs.(
   character_next, class_open, class_start, ending, escaped_size, escape_tail,
   item_at, items_end, literal, literal_fields, range_fields, incomplete_escape,
   descending, ordered, name_next, nothing, question, recursive_name, retry_character,
-  component_end, retry_name, sign_at, star,
+  component_end, last_characters, last_names, retry_name, sign_at, star,
 )
 
 // The sign * or one character of a set.
@@ -186,11 +186,30 @@ let covers : bytes -> u32 -> [item] -> u32 -> [item] -> u32 -> bool :=
       | true  -> true
       | false -> try_character text stop back from
     | [first, ..rest] -> match first with
-      // The last star can take every remaining byte up to stop.
-      | run     -> match rest with
-        | []       -> true
-        | [_, .._] -> covers text stop rest at rest at
+      | run     -> run_from text stop rest at
       | one set -> cover_one text stop set rest at back from
+
+// A final star can take every remaining byte. If only single
+// characters follow, try them once at their only possible start.
+let run_from : bytes -> u32 -> [item] -> u32 -> bool :=
+  | text stop rest at -> match rest with
+    | [] -> true
+    | [_, .._] -> match suffix_width rest 0 with
+      | 0     -> covers text stop rest at rest at
+      | width ->
+        let (fits, start) := last_characters text at stop width
+        match fits with
+          | false -> false
+          | true  -> covers text stop rest start [] stop
+
+// The caller has a nonempty suffix. Zero means a later star can
+// change its width, so keep the usual retry point.
+let suffix_width : [item] -> u32 -> u32 :=
+  | items count -> match items with
+    | [] -> count
+    | [first, ..rest] -> match first with
+      | run   -> 0
+      | one _ -> suffix_width rest (count + 1)
 
 let cover_one :
   bytes -> u32 -> characters.set -> [item] -> u32 -> [item] -> u32 -> bool :=
@@ -227,8 +246,22 @@ let leads : bytes -> [name] -> u32 -> [name] -> u32 -> bool :=
 // double star takes all of them without advancing one name at a time.
 let several_from : bytes -> [name] -> u32 -> bool :=
   | text rest at -> match rest with
-    | []       -> true
-    | [_, .._] -> leads text rest at rest at
+    | [] -> true
+    | [_, .._] -> match suffix_names rest 0 with
+      | 0     -> leads text rest at rest at
+      | count ->
+        let (fits, start) := last_names text at (size text) count
+        match fits with
+          | false -> false
+          | true  -> leads text rest start [] (size text + 1)
+
+// A star within a single name never changes the number of names.
+let suffix_names : [name] -> u32 -> u32 :=
+  | names count -> match names with
+    | [] -> count
+    | [first, ..rest] -> match first with
+      | several  -> 0
+      | single _ -> suffix_names rest (count + 1)
 
 let enter_name : bytes -> [item] -> [name] -> u32 -> [name] -> u32 -> bool :=
   | text items rest at back from ->
