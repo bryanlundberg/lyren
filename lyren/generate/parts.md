@@ -83,6 +83,8 @@ That call is the last word of the arm. An arena that the arm opened is
 closed before it and [not once more](../.x/tests/ownership/places/iteration_arenas.lyr)
 where its scope ends.
 A nested loop has its own part and its own boundary for drops.
+A [text view](../.x/tests/ownership/places/iterations.lyr) passes both
+words of the view. Its owner must live across the turn.
 
 An outer mutable place keeps its cell even when the arm moves its box.
 The next turn can refill the cell before the move runs again. When an

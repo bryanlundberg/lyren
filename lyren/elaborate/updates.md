@@ -177,9 +177,9 @@ path from the header to a read of `p.x` must restore it first. The
 [initialization and loan cases](../.x/tests/ownership/places/iterations.lyr)
 include a write that conflicts with a read in a later iteration.
 
-The state may be a `ref`, a `mut`, a value free of loans or a product
-of such states. Each `next` checks that the new state can outlive the
-arm. It sets the loans aside until all arms have been checked. The next
+The state may be a `ref`, a `mut`, a `str` view, a value free of loans or
+a product of such states. Each `next` checks that the new state can outlive
+the arm. It sets the loans aside until all arms have been checked. The next
 pass includes every new loan in the part of the state that received it.
 For example, starting from `(n, ref x, ref x)`, the transition
 `(k, _, b) -> next (k - 1, b, ref y)` can put a loan of `y` in the
