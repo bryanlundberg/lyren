@@ -122,8 +122,11 @@ the next seed against all three reference programs before another launch.
 Each timed run uses Hyperfine
 without a shell, with a file for stdin and a fresh empty output file.
 The driver checks the four bytes after every run. A separate checked
-launch under GNU time records peak RSS for each seed. NA means that the
-OS reported zero for every sample. Compilation is outside the timer.
+launch under GNU time records peak RSS for each seed. The native and
+specialization probes store the time and peak together after both
+launches return the expected bytes. An invalid timing slot cannot raise
+the peak. NA means that the OS reported zero for every sample.
+Compilation is outside the timer.
 
 The native and specialization probes [read decimal measurements](core/timing.lyr)
 from GNU time, jq and du. A byte below 33 ends the number. Any other

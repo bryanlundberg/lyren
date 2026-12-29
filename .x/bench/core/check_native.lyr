@@ -7,8 +7,8 @@ let env.core.(
   option.(none, some),
 )
 let env.samples.(
-  keep_native_time, keep_peak, keep_scale_time, keep_time, native_launch,
-  native_readings, next_native_row, scale_readings,
+  keep_native_sample, keep_native_time, keep_peak, keep_scale_sample, keep_scale_time,
+  keep_time, native_launch, native_readings, next_native_row, scale_readings,
 )
 let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
 
@@ -23,7 +23,7 @@ let main : () -> exit / alloc, fail problem, state, diverge :=
     slot 0        0     data;
     match vec.len data with
       | 144 -> (
-        let schedule := rotation data[0..144] ∧ report data[0..144];
+        let schedule := rotation data[0..144] ∧ report data[0..144] ∧ pairs ();
         let rows     := data[0..108];
         let skip     := native_readings rows 0;
         let na       := native_readings rows 36;
@@ -184,3 +184,40 @@ let report : ref (slice u8) -> bool / diverge :=
       | _ -> false
   )
   | _                              -> false
+
+// Compare the old two writes with the paired update byte for byte.
+// A rejected timing must leave the peak alone, even for a larger RSS.
+let pairs : () -> bool / alloc, fail problem, state, diverge :=
+  | () -> (
+    let data : vec u8 := mut (vec.empty_in storage ());
+    slot 29 11 data;
+    slot 29 11 data;
+    match vec.len data with
+      | 72 -> (
+        let time     := keep_native_time (mut data[0..72]) 0 7 17;
+        let rss      := keep_peak (mut data[0..72]) 0 97;
+        let ok       := keep_native_sample (mut data[0..72]) 36 7 (17, 97);
+        let warm     := keep_native_sample (mut data[0..72]) 36 0 (1,  101);
+        let past     := keep_native_sample (mut data[0..72]) 36 8 (1,  102);
+        let cut      := keep_native_sample (mut data[0..71]) 36 7 (1,  103);
+        let same     := equal_slots data[0..72] 0;
+        let old      := keep_scale_time (mut data[0..28]) 4 6;
+        let peak     := keep_peak (mut data[0..28]) 0 151;
+        let new_pair := keep_scale_sample (mut data[36..64]) 4 (6, 151);
+        let short    := keep_scale_sample (mut data[36..63]) 4 (2, 152);
+        let late     := keep_scale_sample (mut data[36..64]) 5 (2, 153);
+        let native   := time ∧ rss ∧ ok ∧ same ∧ ¬warm ∧ ¬past ∧ ¬cut;
+        let scale    := old ∧ peak ∧ new_pair ∧ ¬short ∧ ¬late;
+        native ∧ scale ∧ equal_slots data[0..72] 0
+      )
+      | _  -> false
+  )
+
+let equal_slots : ref (slice u8) -> u32 -> bool / diverge :=
+  | _ 36 -> true
+  | data i when i < 36 ∧ 72 ≤ slice.len data -> (
+    match data[i] with
+      | c when c = data[i + 36] -> equal_slots data (i + 1)
+      | _                       -> false
+  )
+  | _ _ -> false
