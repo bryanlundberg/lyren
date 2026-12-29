@@ -169,18 +169,67 @@ let rotate : split -> split :=
 
 let zero := simd.splat 3 (f64 0)
 
-// The length.
+// A pair normally settles the length. Keep the square terms until both
+// ends of the rounding interval agree. With three positive squares the
+// two pair sums and the root cost far less than 2^-96 of the length.
 let {pub} size : ref vector -> f64 :=
-  | a -> wide.near (length (lanes a))
+  | a -> (
+    let terms := squares (lanes a);
+    let (h, l) := wide.root (total terms);
+    let error := h * 0x1p-96;
+    let low   := h + (l - error);
+    let high  := h + (l + error);
+    match low with
+      | _ when ieee.equal low high             -> low
+      | _ when 0x1p-400 ≤ low ∧ high ≤ 0x1p401 -> nearest terms low high
+      | _                                      -> h + l
+  )
+
+// Compare the sum of squares with the exact square of low + half.
+// The cross term and the last square are scalings by powers of two.
+let nearest : (parts, parts) -> f64 -> f64 -> f64 :=
+  | (p, e) low high -> (
+    let half := (high - low) * 0.5;
+    let (a, b) := wide.product low low;
+    let middle := lanes (of a b (low * (high - low)));
+    let scale  := bits.f64 (bits.u64 a & 0x7ff0000000000000) * 32;
+    match compare 40 scale 0 (half * half) p e middle with
+      | r when 0 < r -> high
+      | r when r < 0 -> low
+      | _ when (bits.u64 low & 1) = 0 -> low
+      | _                             -> high
+  )
+
+// At each step round the ten terms to multiples of scale * 2^-52.
+// Each has magnitude below scale / 8, so their sum and the carry fit
+// exactly. The ten tails can change it by at most five such units.
+// Each turn removes 43 places. In the documented range the highest bit
+// is at most 802 and no product has a bit below -906.
+let compare : u32 -> f64 -> f64 -> f64 -> parts -> parts -> parts -> f64 :=
+  | 0 _ carry _ _ _ _ -> carry
+  | n scale carry small p e m -> (
+    let offset := simd.splat 3 (1.5 * scale);
+    let x      := offset + p - offset;
+    let y      := offset + e - offset;
+    let z      := offset + m - offset;
+    let last   := 1.5 * scale + small - 1.5 * scale;
+    let s      := x + y - z;
+    let head   := carry - last + simd.lane 0 s + simd.lane 1 s + simd.lane 2 s;
+    match scale with
+      | _ when scale ≤ 0x1p-854 -> head
+      | _ when scale * 0x1.4p-50 < magnitude head -> head
+      | _ ->
+        compare (n - 1) (scale * 0x1p-43) head (small - last) (p - x) (e - y) (m - z)
+  )
 
 // Reuse the mixed product, but keep both subtractions of wide.product.
-let length : parts -> (f64, f64) :=
+let squares : parts -> (parts, parts) :=
   | x -> (
     let a := halves x;
     let p := x * x;
     let m := a.low * a.high;
     let l := a.low * a.low - (p - a.high * a.high - m - m);
-    wide.root (total (p, l))
+    (p, l)
   )
 
 // The squares in a length cannot cancel. Keep their sum as a pair for the root.
@@ -211,6 +260,9 @@ let {pub} unit : ref vector -> option vector :=
       | (r, _) when r ≤ 0 -> none
       | r                 -> some (unpack (divide x r))
   )
+
+let length : parts -> (f64, f64) :=
+  | x -> wide.root (total (squares x))
 
 let unpack : parts -> vector :=
   | v -> of (simd.lane 0 v) (simd.lane 1 v) (simd.lane 2 v)
