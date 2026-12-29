@@ -2,7 +2,8 @@
 // without taking a turn. Its ID cannot be a block handle. See build/web/promises.md.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put, size)
+let env.s0.io.(read, write)
+let env.s0.mem.(bytes, get, put, put4, size)
 
 let direct_read := 4294967295
 
@@ -149,7 +150,7 @@ let receive_bytes : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     | 0 -> (
       let used  := vec_length m vec;
       let start := part_start m (vec_buffer m vec) used length;
-      let _     := copy_reply m id start length 0;
+      let _     := copy_reply m id start length;
       let _     := block_put m vec 1 (used + length);
       (0, length)
     )
@@ -159,7 +160,7 @@ let receive_text : bytes -> u32 -> u32 -> (u32, u32) :=
   | m id length -> match reply_room m length with
     | 0     -> (1, 27)
     | start -> (
-      let _ := copy_reply m id start length 0;
+      let _ := copy_reply m id start length;
       match utf8_end m start (start + length) = start + length with
         | true  -> (0, text_kept m start length)
         | false -> (
@@ -196,12 +197,31 @@ let reserve_reply : bytes -> u32 -> u32 :=
       )
   )
 
-let copy_reply : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | m id start length i -> match i = length with
-    | true  -> 0
-    | false -> (
-      let _ := put (m, start + i, host_call 19 id i);
-      copy_reply m id start length (i + 1)
+// Tell worker_io the request and length just once. It translates each
+// following Read into control(19, id, index), including in single-thread builds.
+let copy_reply : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m id start length -> match length with
+    | 0 -> 0
+    | _ -> (
+      let _ := read 0;
+      let _ := write 254;
+      let _ := timer_word id;
+      let _ := timer_word length;
+      reply_bytes m start (start + length)
+    )
+
+let reply_bytes : bytes -> u32 -> u32 -> u32 :=
+  | m at end -> match true with
+    | _ when end = at     -> 0
+    | _ when end - at < 4 -> (
+      let _ := put (m, at, read 0);
+      reply_bytes m (at + 1) end
+    )
+    | _ -> (
+      let low  := read 0 + read 0 * 256;
+      let high := read 0 + read 0 * 256;
+      let _    := put4 (m, at, low + high * 65536);
+      reply_bytes m (at + 4) end
     )
 
 // A completed import wakes its task without advancing the logical clock.

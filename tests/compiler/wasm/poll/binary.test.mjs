@@ -125,7 +125,9 @@ test('a manual host sees raw bytes and no guest destination pointer', async () =
   assert.deepEqual(bare, wasm)
   assert.deepEqual(build('typed', source, ['--types']), bare)
   const output = [], bytes = [], args = []
-  let id, released
+  // Append a full word at an unaligned address, then a trailing byte.
+  const reply = Uint8Array.of(0, 1, 2, 128, 254)
+  let id, released, offset = 0
   const { instance } = await WebAssembly.instantiate(bare, { env: {
     write(byte) { output.push(byte) },
     control(op, a, b) {
@@ -140,8 +142,10 @@ test('a manual host sees raw bytes and no guest destination pointer', async () =
         case 16: assert.equal(a, id); break
         case 1: assert.deepEqual([a, b], [0, 1_000_000_000]); break
         case 17: return id
-        case 18: return 1
-        case 19: assert.deepEqual([a, b], [id, 0]); return 254
+        case 18: return reply.length
+        case 19:
+          assert.deepEqual([a, b], [id, offset++])
+          return reply[b]
         case 20: released = a; break
         default: assert.fail('unexpected operation ' + op)
       }
@@ -153,7 +157,8 @@ test('a manual host sees raw bytes and no guest destination pointer', async () =
   assert.deepEqual(args, [[0, 255], 7])
   assert.equal(instance.exports.poll(ticket), 0)
   assert.equal(released, id)
-  assert.equal(Buffer.from(output).toString(), 'value (ok 1, some 254, some 1)\n')
+  assert.equal(offset, reply.length)
+  assert.equal(Buffer.from(output).toString(), 'value (ok 5, some 254, some 128)\n')
 })
 
 test('only a final mutable byte vector can receive a byte reply', () => {

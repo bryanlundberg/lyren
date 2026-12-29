@@ -65,6 +65,13 @@ imports](../../../build/web/promises.md) and no workers, the CLI prefixes the
 B0 image with `I` for `wasm_worker`. This selects the same control import
 and exports only `poll`. The prefix stays outside the Wasm module.
 
+For a nonempty byte or text reply, [copy_reply](../../../generate/poll_promises.lyr)
+sends private command 254 with the request ID and byte count once. Each
+following B0 Read asks `env.control(19, id, index)` for one byte. The
+[emitter](worker.lyr) checks the byte and advances the index. The final
+Read restores the normal command protocol. Empty replies skip this step.
+The host sees the same sequence of calls for a file or a stream.
+
 ## WASI Preview 1 command
 
 Join `wasi1.lyr` instead of `wasm1.lyr` above. The core module exports
