@@ -135,7 +135,7 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 :=
           | 9 -> rotations.join b start at
           | _ -> 0;
         let _ := match turn with
-          | 0 -> scale_operand b start at
+          | 0 -> scale_operand b start at stop
           | k -> k;
         combine b start (at + 6) stop
       )
@@ -357,12 +357,53 @@ let unmask : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _                          -> 0
   )
 
-let scale_operand : bytes -> u32 -> u32 -> u32 :=
-  | b start at -> match own b start at (at + 4) with
+let scale_operand : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start at stop -> match own b start at (at + 4) with
     | 0 -> match own b start at (at + 2) with
       | 0 -> 0
       | k -> scale b at (at + 2) k
-    | k -> scale b at (at + 4) k
+    | k -> (
+      let _ := spread b start at stop;
+      scale b at (at + 4) k
+    )
+
+// Two shifts compete for the second operand of a bitwise operation.
+// In (shift(x) | shift(y)) | z, exchange shift(x) and z so the next
+// operation can absorb the other shift. AND and XOR associate too.
+// The next instruction must be in this block and use the result alone.
+// Then z is already available here. Keep literals in their own forms.
+let spread : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start at stop -> match code.operation b at with
+    | op when op - 8 < 3 -> match at + 6 with
+      | next when next < stop -> match cells.load b next with
+        | cell when cell = cells.load b at -> spread_pair b start at next
+        | _                                -> 0
+      | _                     -> 0
+    | _                  -> 0
+
+let spread_pair : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start at next -> match own b start at (at + 2) with
+    | 0 -> 0
+    | _ -> (
+      let left  := cells.load b (next + 2);
+      let right := cells.load b (next + 4);
+      match constants.definition b left with
+        | def when def = at -> exchange b at left (next + 4)
+        | _ -> match constants.definition b right with
+          | def when def = at -> exchange b at right (next + 2)
+          | _                 -> 0
+    )
+
+let exchange : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at result place -> match cells.load b (reads result) with
+    | 1 -> match is_literal b place with
+      | true  -> 0
+      | false -> (
+        let shifted := cells.load b (at + 2);
+        let _       := cells.load b place |> cells.store b (at + 2);
+        cells.store b place shifted
+      )
+    | _ -> 0
 
 // The same as `shift` for a shift of this block that nobody else reads. An operand is
 // an earlier value of the text, by rule G1 of the verifier. So a definition behind the

@@ -383,6 +383,15 @@ still use their own forms. A remainder by 4097 needs the shifted value
 even though the divisor takes a register. A shift on the divisor side
 can make it zero and must still trap in that case.
 
+In the same module, `pieces` assembles three bytes. The first two shift
+left by 16 and 8. With the third already available, the
+[AArch64 lowerer](../../../../coda/arch/aarch64/scales.lyr) combines it
+with the second and then the first, using a shift in each instruction.
+The two operations must be neighbors in one block, have the same width
+and operation, and share no intermediate result with another reader.
+`chains` checks the other operand order, XOR, 64-bit AND, a shared OR
+and an OR followed by AND. The mutation loses the first byte.
+
 [Two-word sums](../graph/modules/carry_words.coda) check carry out of
 bit 63, a carry only out of bit 31, high-word wrap, and the case where
 the low word has no other reader. The model remembers only C from
