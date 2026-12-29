@@ -34,7 +34,8 @@ the parser request for each other full program with `--unit NAME`.
 All four start with `I` and the comparison, list and host modules.
 `check` needs only these modules. `controls`, `groups` and `observe`
 also use time and process. The observer and controls import the
-observation plan. Both `controls` and `groups` import the
+observation plan and the [settling helper](stages/stages.lyr).
+Both `controls` and `groups` import the
 [binary request checks](probes/probes.lyr) as `env.probes`.
 The filter closes each package source with its module header. An unknown
 name fails before the first byte. A failed read stops the build before
@@ -72,8 +73,20 @@ The program writes the tree to `defaults-image` and the checked
 image to `next-checked` under that directory. The first `C` request carries
 the tree. The second carries the checked image followed by the same tree,
 read in chunks through [`env.std.fs`](../../../lyren/std/fs/README.md).
-Each pipeline must succeed before the next one starts. The settling
-filter prints the verdict. Both images remain available for request `E`.
+The observer writes the second request to `defaults-settle.in` and
+waits for the writer to succeed before starting the settling filter.
+Both images remain available for request `E`, which reuses that file.
+
+With no deferred checks, [the settler](../../../lyren/elaborate/settle.lyr)
+can exit after the checked image. On a pipe, the writer can then get a
+broken pipe when it sends the tree. The pin controls check both staged
+requests byte for byte. They compare `E` after the last destruction
+trace, then `C` after [other_path](cases/other_path.lyr), whose verdict
+needs no tree. A failed writer always stops the request. Two fixed shell
+commands simulate a producer that writes a usable line before exiting 37
+and a settler that prints a partial verdict before exiting 41. Neither
+output may pass as a verdict. The second request must leave exactly
+one byte, even after the longer first request.
 
 For an accepted scenario or pin, the same program runs the evaluator.
 Request `E` takes the checked
@@ -562,9 +575,11 @@ echo 'defaults fixture failed: direct' | cmp - "$trial/err"
 
 The observer names the pipeline that failed. The `settle` pipeline checks
 a verdict and `solve` collects solutions. The `evaluate` pipeline includes
-the trace observer. The status belongs to the last failing command in
-that pipeline. To reproduce a failing verdict request, leave the parser
-and checker in place and substitute a settler that exits with 37.
+the trace observer. The evaluate status belongs to the last failing
+command in that pipeline. For `settle` and `solve`, the first failure
+stops the sequence. To check an early exit, leave the parser and checker
+in place and substitute a settler that exits with 37 without reading.
+Its stdin must already contain the complete request.
 
 ```bash
 set -eo pipefail
@@ -572,7 +587,8 @@ trial=$(mktemp -d "$w/settle.XXXXXXXX")
 for tool in prefix parse check; do
   ln -s "$(cd "$dir" && pwd)/defaults-$tool" "$trial/defaults-$tool"
 done
-printf '%s\n' '#!/bin/sh' 'cat >/dev/null' 'exit 37' > "$trial/defaults-settle"
+printf '%s\n' '#!/bin/sh' 'test -f /dev/stdin || exit 38' 'exit 37' \
+  > "$trial/defaults-settle"
 chmod 700 "$trial/defaults-settle"
 status=0
 "$w/observe" --adjacent "$trial/" other_path \
@@ -581,6 +597,8 @@ status=0
 test "$status" = 37
 test ! -s "$trial/out"
 echo 'defaults settle pipeline failed' | cmp - "$trial/err"
+{ printf C; cat "$trial/next-checked" "$trial/defaults-image"; } |
+  cmp - "$trial/defaults-settle.in"
 ```
 
 Check the copy filter at the last path of a full batch and the first

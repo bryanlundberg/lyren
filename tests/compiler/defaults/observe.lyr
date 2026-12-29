@@ -16,6 +16,8 @@ let env.plan.(
   run_if_accepted, verdict_only, with_run
 )
 
+let env.stages.(staged, verdict)
+
 let env.std.(
   host.(
     argument, command, exit, failure, print, print_error, program, success,
@@ -81,16 +83,12 @@ let check_tree :
     observed "check" (pipe (request |> with_input_from "${image}") checker)
   )
 
-let settle :
-  str -> str -> string ->
-    result string u8 / alloc, async, diverge, fail oom, io, process :=
+let settle : str -> str -> string -> result string u8 / async, io, process :=
   | dir image known -> (
-    let input   := paired dir "C" known "${image}";
-    let filters := cons (input, cons (program "${dir}defaults-settle", nil));
-    match process.pipe_output filters with
-      | err _ -> err (pipeline_error "settle" 1)
-      | ok ended when ended.status = 0 -> ok ended.text
-      | ok ended -> err (pipeline_error "settle" ended.status)
+    let input := paired dir "C" known "${image}";
+    match verdict dir input (program "${dir}defaults-settle") with
+      | err code -> err (pipeline_error "settle" code)
+      | ok text  -> ok text
   )
 
 // Solve only after an accepted scenario or pin. E takes the checked
@@ -101,12 +99,14 @@ let run : str -> string -> exit / alloc, async, diverge, fail oom, io, process :
     | success      -> evaluate dir mode
     | failure code -> failure code
 
-let solve : str -> exit / alloc, async, diverge, fail oom, io, process :=
+let solve : str -> exit / async, io, process :=
   | dir -> (
     let request := paired dir "E" "${dir}next-checked" "${dir}defaults-image";
     let solver  := program "${dir}defaults-settle"
       |> with_output_to "${dir}defaults-solved";
-    observed "solve" (pipe request solver)
+    match staged dir request solver with
+      | err code -> failure (pipeline_error "solve" code)
+      | ok ready -> observed "solve" (launch ready)
   )
 
 let evaluate : str -> string -> exit / alloc, async, diverge, fail oom, io, process :=

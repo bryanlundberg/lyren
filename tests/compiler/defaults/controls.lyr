@@ -14,7 +14,9 @@ let env.plan.(
   verdict_only
 )
 
-let env.probes.(double, expect_output, requests)
+let env.probes.(double, expect_file, expect_output, requests)
+
+let env.stages.(verdict)
 
 let env.std.(
   host.(
@@ -62,10 +64,86 @@ let pin_listing : str -> string -> exit / async, io, process :=
     let child := verifier "${dir}defaults-prefix" "pins" |> with_input_from file;
     match verify child with
       | failure code -> failure code
-      | success -> match with attempt (destruction dir) with
+      | success -> match with attempt (pin_checks dir) with
         | ok ()   -> success
         | err why -> control_failure why
   )
+
+// The last destruction trace leaves an E request. Then exercise C
+// with a checker reply that lets the settler skip the whole tree.
+let pin_checks : str -> () / async, fail str, process :=
+  | dir -> (
+    destruction dir;
+    staged_request dir "E";
+    let check :=
+      program "${dir}defaults-run"
+        |> with_argument "--check"
+        |> with_argument "${dir}"
+        |> with_input_from "tests/compiler/defaults/cases/other_path.lyr";
+    expect_output check "early settler exit" 0 "unsupported import@77\n";
+    staged_request dir "C";
+    failed_stages dir
+  )
+
+// Compare every byte, even when the settler itself needs only a prefix.
+let staged_request : str -> str -> () / async, fail str, process :=
+  | dir mode -> (
+    expect_output (expected_request dir mode) "assemble settle request" 0 "";
+    verify_request dir
+  )
+
+let expected_request : str -> str -> command :=
+  | dir mode ->
+    program "${dir}defaults-prefix"
+      |> with_argument "${mode}"
+      |> with_argument "${dir}defaults-image"
+      |> with_input_from "${dir}next-checked"
+      |> with_output_to "${dir}defaults-expected.in"
+
+let verify_request : str -> () / async, fail str, process :=
+  | dir -> (
+    let verify :=
+      program "${dir}defaults-prefix"
+        |> with_argument "--verify"
+        |> with_argument "${dir}defaults-expected.in"
+        |> with_input_from "${dir}defaults-settle.in";
+    expect_output verify "complete settle request" 0 ""
+  )
+
+// A writer that exits 37 has already written a whole line. A failed
+// reader can leave the start of an acceptance. Neither is a verdict.
+let failed_stages : str -> () / async, fail str, process :=
+  | dir -> (
+    let failed :=
+      program "/bin/sh"
+        |> with_argument "-c"
+        |> with_argument "printf 'accepted\\n'; exit 37";
+    let copy := program "${dir}defaults-prefix" |> with_argument "--copy";
+    match verdict dir failed copy with
+      | err 37 -> ()
+      | _      -> fail "failed settle writer";
+    partial_verdict dir
+  )
+
+let partial_verdict : str -> () / async, fail str, process :=
+  | dir -> (
+    let write :=
+      program "${dir}defaults-prefix"
+        |> with_argument "--copy"
+        |> with_input "C";
+    let failed :=
+      program "/bin/sh"
+        |> with_argument "-c"
+        |> with_argument "printf accept; exit 41";
+    match verdict dir write failed with
+      | err 41 -> ()
+      | _      -> fail "partial settle verdict";
+    short_request dir
+  )
+
+let short_request : str -> () / async, fail str, process :=
+  | dir ->
+    expect_file "${dir}defaults-prefix" "${dir}defaults-settle.in" "short request" "C"
 
 // The ordinary observation only names the frame that drops each owner.
 // Ask D for their declaration names as well, in destruction order.
