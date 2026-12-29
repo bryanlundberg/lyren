@@ -192,10 +192,37 @@ let emit_named : bytes -> u32 -> u32 -> u32 :=
 
 // A plain variable needs no lookup. Handling it directly in emit_operand and
 // emit_variable also keeps Coda from copying the lookup into hundreds of callers.
+// Ordinary names fit in three bytes. Reserve once, counting any saved parts.
+// Near the limit keep the byte path so that even the final prefix and the
+// first failure are the same. A longer number also takes that path.
 let emit_variable_name : bytes -> u32 -> u32 :=
   | g number -> (
-    let _ := emit_byte g 118;
-    emit_decimal g number
+    let used := load_word g 12;
+    let laid := load_word g (generate_part_base + 12);
+    let fits := match number < 100 with
+      | true  -> used + laid + 3 < generate_output_limit + 1
+      | false -> false;
+    match true with
+      | _ when generation_quiet g  -> 0
+      | _ when generation_failed g -> 0
+      | _ when fits -> (
+        let at := generate_output_base + used;
+        let _  := put (g, at, 118);
+        match number < 10 with
+          | true  -> (
+            let _ := put (g, at + 1, 48 + number);
+            store_word g 12 (used + 2)
+          )
+          | false -> (
+            let _ := put (g, at + 1, 48 + number / 10);
+            let _ := put (g, at + 2, 48 + number % 10);
+            store_word g 12 (used + 3)
+          )
+      )
+      | _ -> (
+        let _ := emit_byte g 118;
+        emit_decimal g number
+      )
   )
 
 let emit_table : bytes -> u32 -> u32 :=
