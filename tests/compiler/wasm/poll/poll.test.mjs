@@ -258,7 +258,7 @@ test('pour_file appends raw bytes only after a successful read', async () => {
 function readTasks(name, expression, workers = false) {
   writeFileSync(file(name + '.lyr'), `let env.core.(
   mem.(ref), num.(u32), result.(err, ok, result),
-  task.(async, fork, future, join, race, scope), text.(string),
+  task.(async, future, join, race, scope, spawn), text.(string),
 )
 
 let take_text : ref string -> result string u32 / async, fs.read
@@ -330,8 +330,8 @@ test('a completed read leaves the pending deadline in place', async () => {
 
 test('a read and a named call stay on the parent beside a real worker', async t => {
   const { run } = await readTasks('parent', `with (scope 3) (
-    let a := fork (future (read "test"));
-    let b := fork (future (u32 10));
+    let a := spawn (future (read "test"));
+    let b := spawn (future (u32 10));
     a.await + b.await
   )`, true)
   let count = 0

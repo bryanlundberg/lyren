@@ -16,9 +16,9 @@ for (const name of ['stream', 'parallel']) {
   const parallel = name === 'parallel'
   const path = dir + '/' + name
   const program = parallel ? source
-    .replace('async, future', 'async, future, fork, scope')
+    .replace('async, future', 'async, future, scope, spawn')
     .replace('-> receive 0', `-> with (scope 2) (
-    let a := fork (future (u32 42));
+    let a := spawn (future (u32 42));
     let b := receive 0;
     (a.await, b)
   )`) : source
