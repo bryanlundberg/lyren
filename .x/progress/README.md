@@ -158,7 +158,10 @@ A handoff column needs a space on each side of the pipe. An escaped
 pipe inside a cell stays in the text, and a partial separator at the end of
 a row cannot supply a missing column. The area list and its issue links
 use the same [three cell spans](parse/check_cells.lyr), including empty
-cells. A missing separator fails before a missing closing pipe.
+cells. The [area check](parse/check_areas.lyr) covers both passes' row
+reader. A missing separator fails before a missing closing pipe. A complete
+final row without LF is written before the next read exits silently with
+status 1.
 
 The [decision queue check](parse/check_queue.lyr) distinguishes a level-two
 heading, a `Scope ` line and an issue table row. A heading starts a new
