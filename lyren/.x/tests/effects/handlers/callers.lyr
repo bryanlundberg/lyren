@@ -181,3 +181,144 @@ let unanswered_at_the_call := (
     message := "Calling f requests ask, and no handler is around the call.",
   ),
 )
+
+// Rule 11: lookup lends the request the key that its caller lent it. main holds both
+// texts around the scopes, so the handler may read the key, as a request written
+// in the scope may.
+let lent_through_a_call := (
+  id := "EFF.HANDLE.278",
+  source := raw """
+    let missing : str -> a / missing
+
+    let reported : (() -> u32 / (missing, e)) -> u32 / e :=
+      | (missing key _) -> str.len key + 100
+      | x               -> x
+
+    let lookup : str -> u32 / missing :=
+      | key -> match str.len key with
+        | 4 -> 1
+        | _ -> missing key
+
+    let main : () -> (u32, u32) :=
+      | () -> (
+        let found : string := "R001";
+        let lost  : string := "R0077";
+        let h := reported;
+        (with h (lookup (string.view found)), with h (lookup (string.view lost)))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(1, 105)",
+    native := pass,
+  ),
+)
+
+// The control of EFF.HANDLE.278: the text belongs to the computation, which has ended
+// when the handler gets the key.
+let lent_through_a_call_too_late := (
+  id := "EFF.HANDLE.279",
+  source := raw """
+    let missing : str -> a / missing
+
+    let reported : (() -> u32 / (missing, e)) -> u32 / e :=
+      | (missing key _) -> str.len key + 100
+      | x               -> x
+
+    let lookup : str -> u32 / missing :=
+      | key -> match str.len key with
+        | 4 -> 1
+        | _ -> missing key
+
+    let main : () -> u32 :=
+      | () -> with reported
+        let lost : string := "R0077"
+        lookup (string.view lost)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 15, text := "(string.view lost)"),
+    message := "The request leaves the scope of the text that lookup lends.",
+  ),
+)
+
+// checked hands its key on to lookup, so it lends what its caller lends, too.
+let lent_through_two_calls := (
+  id := "EFF.HANDLE.280",
+  source := raw """
+    let missing : str -> a / missing
+
+    let reported : (() -> u32 / (missing, e)) -> u32 / e :=
+      | (missing key _) -> str.len key + 100
+      | x               -> x
+
+    let lookup : str -> u32 / missing :=
+      | key -> match str.len key with
+        | 4 -> 1
+        | _ -> missing key
+
+    let checked : str -> u32 / missing :=
+      | key -> lookup key + 10
+
+    let main : () -> (u32, u32) :=
+      | () -> (
+        let found : string := "R001";
+        let lost  : string := "R0077";
+        let h := reported;
+        (with h (checked (string.view found)), with h (checked (string.view lost)))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "(11, 105)",
+    native := pass,
+  ),
+)
+
+// Pending: lookup calls itself with a text of its own, which ends when the request
+// leaves that call. The checker leaves a call of a function whose check has not ended
+// unsupported where a local is lent.
+let lent_to_itself := (
+  id := "EFF.HANDLE.281",
+  source := raw """
+    let missing : str -> a / missing
+
+    let reported : (() -> u32 / (missing, e)) -> u32 / e :=
+      | (missing key _) -> str.len key + 100
+      | x               -> x
+
+    let lookup : str -> u32 -> u32 / missing :=
+      | key 0 -> missing key
+      | _ n   -> (
+        let shorter : string := "R0077";
+        lookup (string.view shorter) (n - 1)
+      )
+
+    let main : () -> u32 :=
+      | () -> (
+        let lost : string := "R00770000";
+        with reported
+          lookup (string.view lost) 1
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := region,
+    at := (line := 11, text := "(string.view shorter)"),
+    message := "The request leaves the scope of shorter.",
+  ),
+)

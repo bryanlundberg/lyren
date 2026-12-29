@@ -63,9 +63,22 @@ unit gets wrong.
   [EFF.HANDLE.192–194, 198–200 and 272–277](../.x/tests/effects/handlers/lent.lyr) and
   [282–284](../.x/tests/effects/handlers/locals.lyr) show. Any other loan there, as
   under a handler that is an input or a local function, or such an operation as a
-  value, is unsupported. What a request that comes back lends may have ended after `k`,
-  so to name it there is rejected `region`. The work after `k` names nothing else of
-  its clause whose type has room for a loan. See [settled.lyr](settled.lyr).
+  value, is unsupported.
+- In the body of a function of the unit, outside of a clause value and a future, such a
+  request may also lend what came in with an input, as `missing key` does in
+  `lookup : str -> u32 / missing`: the caller holds that place. A call of a function
+  whose body requests so, or calls a function that does, with an argument that names a
+  local or an input, lends what its arguments bring as a request at the call would, so
+  a call that lends a text of the computation is rejected `region`, and one right in
+  the computation of a handler that answers each such operation of the row passes, see
+  [EFF.HANDLE.278–281](../.x/tests/effects/handlers/callers.lyr) and `lent_callee` in
+  [lent_requests.lyr](lent_requests.lyr). The marks of the check tell what each name
+  of the body is. A call of a function whose check has not ended, as one of itself,
+  lends its arguments too, but a sure loan of a local is unsupported there, and such a
+  function is no value: `apply lookup t` is unsupported.
+- What a request that comes back lends may have ended after `k`, so to name it there is
+  rejected `region`. The work after `k` names nothing else of its clause whose type has
+  room for a loan. See [settled.lyr](settled.lyr).
 - A clause can return the loan from a request directly, even when the request
   input shadows an outer loan. If it returns a captured `str` or `bytes` input
   directly and the computation returns a type parameter, the checker rejects
@@ -190,6 +203,7 @@ handler has a clause for each operation whose type names `clock`.
 | `LATER` and `SETTLED` for the work after `k` | [afters.lyr](afters.lyr) |
 | A request in an arm of `match` or in an earlier column | [misplaced.lyr](misplaced.lyr) |
 | The entry of an operation in a row, and the letters beside it | [requests.lyr](requests.lyr) |
+| Calls of a function whose requests that never come back lend what its inputs bring | [lent_requests.lyr](lent_requests.lyr) |
 | The types and the row of `ANSWERS` and of `with h (body)` | [scoped.lyr](scoped.lyr) |
 | What a local or a `match` at the head of `with h (body)` stands for | [handler_heads.lyr](handler_heads.lyr) |
 | Those of `LATER` and `SETTLED` | [settled.lyr](settled.lyr) |

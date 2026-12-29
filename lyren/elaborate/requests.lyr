@@ -390,26 +390,55 @@ let may_be_lost : bytes -> u32 -> bool :=
 // outlive the handler or not, which no table shows once it is an input there, so it
 // is unsupported. A text that nobody owns passes. A call that waits for another
 // loan, as (stop 1) does, shows none where it gets that, see lost_value.
+//
+// In the body of a function of the unit, outside of a clause value and a future, any
+// other loan came in with an input or is of a value of the top level: the caller holds
+// its place, so the request passes there. Each call of a function whose body lends so,
+// see lent_callee in lent_requests.lyr, lends what its arguments bring as a request at
+// the call would. Where the body is not checked yet, as at a call of itself, a sure
+// loan of a local is unsupported, and a call of itself lends nothing that its own
+// requests do not.
 let lost_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e head base payload made -> match true with
-    | _ when 0 < find_local b e head -> made
-    | _ when opposite (is_lost (operation_entry b e head)) -> made
-    | _ when may_be_lost e made -> unsupported e missing_expression (node_start b head)
-    | _ -> (
-      let floor := newer (scope_floor e) (capture_floor e);
-      let (sure, perhaps) := newest_owners e base 0 0 all_loans;
-      let at   := node_start b payload;
-      let held := match base < loan_count e with
-        | true  -> true
-        | false -> 0 < lending_name b e payload 0;
-      let _ := match true with
-        | _ when floor < sure           -> refuse_lost b e head (sure - 1) at
-        | _ when opposite held          -> 0
-        | _ when floor < perhaps        -> unclear_region e reason_failure_loan at
-        | _ when answered_here b e head -> note_answered e base at
-        | _                             -> unclear_region e reason_failure_loan at;
-      made
-    )
+  | b e head base payload made -> (
+    let entry  := operation_entry b e head;
+    let callee := match entry with
+      | 0 -> lent_callee b e (unwrapped b head)
+      | _ -> 0;
+    let asks := match true with
+      | _ when 0 < find_local b e head -> false
+      | _ when 0 < callee              -> true
+      | _                              -> is_lost entry;
+    match true with
+      | _ when opposite asks -> made
+      | _ when may_be_lost e made ->
+        unsupported e missing_expression (node_start b head)
+      | _ -> (
+        let floor := newer (scope_floor e) (capture_floor e);
+        let (sure, perhaps) := newest_owners e base 0 0 all_loans;
+        let at      := node_start b payload;
+        let certain := match callee with
+          | 0 -> true
+          | _ -> declaration_state e (callee - 1) = 2;
+        let held := match base < loan_count e with
+          | true  -> true
+          | false -> 0 < lending_name b e payload 0;
+        // The declaration being checked, and how many clause values and futures
+        // around the request it checks, see crossing.lyr.
+        let decl   := load_word e elaborate_decl_now % raised_loan;
+        let bodies := load_word e crossing_open % 256;
+        let _      := match true with
+          | _ when floor < sure    -> match certain with
+            | true  -> refuse_lost b e head (sure - 1) at
+            | false -> unclear_region e reason_failure_loan at
+          | _ when opposite held   -> 0
+          | _ when floor < perhaps -> unclear_region e reason_failure_loan at
+          | _ when answered_here b e head callee -> note_answered e base at
+          | _ when 0 < bodies -> unclear_region e reason_failure_loan at
+          | _ when decl = 0   -> unclear_region e reason_failure_loan at
+          | _                 -> 0;
+        made
+      )
+  )
 
 // The operation at head would take a loan of the binding at index.
 let refuse_lost : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -425,20 +454,41 @@ let refuse_lost : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Whether the innermost handler call answers the operation of a request that stands
-// right in the body of its computation. A clause value or a future between them may
-// run after the call, under another handler, so the request stands right in it only
-// if neither does.
-let answered_here : bytes -> bytes -> u32 -> bool :=
-  | b e head -> (
+// right in the body of its computation, or each operation that never comes back of the
+// row of the callee, see lent_callee. A clause value or a future between them may run
+// after the call, under another handler, so the request stands right in it only if
+// neither does.
+let answered_here : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e head callee -> (
     let body  := load_word e elaborate_answered_body;
     let f     := resolve e (load_word e elaborate_answered_handler);
     let entry := operation_entry b e head;
     let comp  := resolve e (type_first e f);
+    let asked := names_of (last_effects e comp);
+    let row   := match callee with
+      | 0 -> 0
+      | _ -> names_of (last_effects e (resolve e (declaration_type e (callee - 1))));
     match true with
       | _ when body = 0 -> false
       | _ when opposite (type_kind e f = type_arrow) -> false
-      | _ when opposite (has_name e (names_of (last_effects e comp)) entry) -> false
-      | _ -> stands_right_in b e body head
+      | _ when callee = 0 -> match has_name e asked entry with
+        | true  -> stands_right_in b e body head
+        | false -> false
+      | _ when answers_lost e asked row -> stands_right_in b e body head
+      | _                               -> false
+  )
+
+// Whether the names that a handler answers hold each name from names on that never
+// comes back.
+let answers_lost : bytes -> u32 -> u32 -> bool :=
+  | e asked names -> (
+    let name := first_name e names;
+    match true with
+      | _ when names = 0 -> true
+      | _ when opposite (elaborate_step e 0) -> false
+      | _ when opposite (is_lost name) -> answers_lost e asked (later_names e names)
+      | _ when has_name e asked name   -> answers_lost e asked (later_names e names)
+      | _                              -> false
   )
 
 // Whether target is node, a later sibling of it or stands in one of them, outside of
@@ -513,13 +563,17 @@ let answer_row : u32 -> u32 :=
   | i -> elaborate_answered_rows + i * 20
 
 // Such an operation is requested where it is named, so no other use of it may take a
-// loan, as let g := stop; or apply stop t does: no request would show it.
+// loan, as let g := stop; or apply stop t does: no request would show it. Nor may a
+// function whose calls lend as such a request does, see lent_callee.
 let lost_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e node declared ty at -> match true with
     | _ when node = load_word e proof_head -> 0
-    | _ when opposite (request_word b e (declared - 1) = word_lost) -> 0
-    | _ when input_lends e ty -> unsupported e missing_expression at
-    | _                       -> 0
+    | _ when request_word b e (declared - 1) = word_lost -> match input_lends e ty with
+      | true  -> unsupported e missing_expression at
+      | false -> 0
+    | _ when opposite (may_be_lost e ty) -> 0
+    | _ when 0 < lent_callee b e node    -> unsupported e missing_expression at
+    | _                                  -> 0
 
 // Whether a function has an input whose type has room for a loan.
 let input_lends : bytes -> u32 -> bool :=

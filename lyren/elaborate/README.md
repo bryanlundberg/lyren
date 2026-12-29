@@ -234,8 +234,10 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six step
     [call_terms.lyr](call_terms.lyr) keeps those that stand for themselves.
 47. [host_words.lyr](host_words.lyr) lists the [operations of the host](host.md), and
     [host.lyr](host.lyr) holds their types. [requests.lyr](requests.lyr) holds those of
-    the unit, [scoped.lyr](scoped.lyr) checks their [handlers](handlers.md), and
-    [settled.lyr](settled.lyr) the work that follows the rest in a clause.
+    the unit, [lent_requests.lyr](lent_requests.lyr) the calls whose requests lend what
+    the arguments bring, [scoped.lyr](scoped.lyr) checks their [handlers](handlers.md),
+    [handler_heads.lyr](handler_heads.lyr) reads a local or a `match` at the head of a
+    scope, and [settled.lyr](settled.lyr) the work that follows the rest in a clause.
     [exposed.lyr](exposed.lyr) reads what a public binding shows.
 48. [main.lyr](main.lyr) is the filter. It checks the `default` calls and
     writes the checked image.

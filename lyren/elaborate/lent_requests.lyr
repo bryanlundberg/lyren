@@ -1,0 +1,87 @@
+// Calls of a function whose requests that never come back lend what its inputs bring,
+// chapter 28, rule 11 of handlers by clauses: lost_request in requests.lyr judges each
+// such call as a request at the call would be judged, and lost_value refuses such a
+// function as a value. The body of the callee tells, by the marks of its check.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The declaration, counted from one, of a function of the unit at the head of a call
+// whose requests that never come back may lend what its arguments bring: one whose body
+// lends so, see lends_inputs, or one whose check has not ended. Zero for any other
+// head.
+let lent_callee : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> (
+    let found := match true with
+      | _ when node_is_not b head tree_name -> 0
+      | _ when 0 < find_local b e head      -> 0
+      | _                                   -> find_declaration b e head;
+    match true with
+      | _ when found = 0 -> 0
+      | _ when opposite (declaration_state e (found - 1) = 2) -> found
+      | _ when lends_inputs b e found found lent_depth        -> found
+      | _                                                     -> 0
+  )
+
+// So many calls deep the walk below follows callees, and then it takes them to lend.
+let lent_depth := 4
+
+// Whether the body of the declaration found requests an operation that never comes
+// back, or calls a function that may lend to one, with an argument that names a local
+// or an input. The check marked each name, see marks.lyr, and a name without a mark
+// counts as a local. A call of root, the function whose calls are being judged, adds
+// nothing to what its own requests lend. A walk that runs out lends.
+let lends_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e root found depth -> (
+    let value := declaration_value e (found - 1);
+    match true with
+      | _ when depth = 0 -> true
+      | _ when lends_here b e root value depth -> true
+      | _ -> lending_in b e root (first_child b value) depth
+  )
+
+// Whether node, a later sibling of it or one below them lends so.
+let lending_in : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e root node depth -> match true with
+    | _ when node = 0 -> false
+    | _ when opposite (elaborate_step e 0)  -> true
+    | _ when lends_here b e root node depth -> true
+    | _ when lending_in b e root (first_child b node) depth -> true
+    | _ -> lending_in b e root (next_sibling b node) depth
+
+// Whether node is such a request or call.
+let lends_here : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e root node depth -> match node_is b node tree_apply with
+    | false -> false
+    | true  -> (
+      let head := first_child b node;
+      let mark := match node_is b head tree_name with
+        | true  -> meaning_mark e head
+        | false -> 0;
+      let found := match true with
+        | _ when mark < declared_mark + 1 -> 0
+        | _ when prelude_mark - 1 < mark  -> 0
+        | _                               -> mark - declared_mark;
+      let lends := match true with
+        | _ when found = 0    -> false
+        | _ when found = root -> false
+        | _ when request_word b e (found - 1) = word_lost -> true
+        | _ when opposite (may_be_lost e (declaration_type e (found - 1))) -> false
+        | _ when opposite (declaration_state e (found - 1) = 2)            -> true
+        | _ -> lends_inputs b e root found (depth - 1);
+      match lends with
+        | false -> false
+        | true  -> mentions_local b e (next_sibling b head)
+    )
+
+// Whether a name in node, its later siblings or below them is a local or an input, or
+// has no mark yet.
+let mentions_local : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match true with
+    | _ when node = 0 -> false
+    | _ when opposite (elaborate_step e 0) -> true
+    | _ when node_is b node tree_name -> match meaning_mark e node < declared_mark with
+      | true  -> true
+      | false -> mentions_local b e (next_sibling b node)
+    | _ when mentions_local b e (first_child b node) -> true
+    | _ -> mentions_local b e (next_sibling b node)
