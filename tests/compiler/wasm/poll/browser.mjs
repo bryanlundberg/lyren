@@ -11,6 +11,7 @@ const dir = mkdtempSync('.work/browser-poll-')
 after(() => rmSync(dir, { recursive: true, force: true }))
 const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
 const files = new Map()
+serve('step', '--wasm-core', 'tests/compiler/wasm/core/step.lyr')
 for (const name of ['stream', 'parallel', 'byte_stream', 'write', 'frames', 'jspi']) {
   const parallel = name === 'parallel'
   const target = name === 'jspi' ? '--wasm-jspi' : '--wasm-poll'
@@ -27,9 +28,14 @@ for (const name of ['stream', 'parallel', 'byte_stream', 'write', 'frames', 'jsp
     (a.await, b)
   )`) : source
   writeFileSync(path + '.lyr', program)
+  serve(name, target, path + '.lyr', parallel)
+}
+
+function serve(name, target, source, parallel = false) {
+  const path = dir + '/' + name
   execFileSync(lyr, [
     'build', '--dialect', 'full', target, '--js', ...(parallel ? ['--workers'] : []),
-    path + '.lyr', '--out', path + '.wasm',
+    source, '--out', path + '.wasm',
   ])
   for (const suffix of parallel ? ['.js', '.wasm', '.worker.js'] : ['.js', '.wasm']) {
     files.set('/' + name + suffix, readFileSync(path + suffix))
@@ -69,6 +75,12 @@ for (const engine of [chromium, firefox, webkit]) {
     const children = []
     page.on('worker', worker => children.push(new URL(worker.url()).pathname))
     await page.goto('http://127.0.0.1:' + server.address().port)
+    const step = await page.evaluate(async () => {
+      const { instantiate } = await import('/step.js')
+      const app = await instantiate()
+      return [app.advance(0.125, 0.5), app.first(new Uint32Array([0xffffffff]))]
+    })
+    assert.deepEqual(step, [[1, 0.625], 0xffffffff])
     const frames = await page.evaluate(async () => {
       const { run } = await import('/frames.js')
       const times = [], calls = []

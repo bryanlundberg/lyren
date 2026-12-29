@@ -1,23 +1,24 @@
 # Call a core Wasm library from JavaScript
 
-Use `lyr build --wasm-core` when JavaScript drives the loop. A call returns
-its result synchronously. To let Lyren wait for a JS Promise, use the
-[poll target](poll.md) instead.
+Use `lyr build --wasm-core --js` when JavaScript drives the loop. Await
+[`instantiate()`](#use-the-generated-module) once, then call public functions
+synchronously. To manage Wasm memory yourself, omit `--js` and
+[write a host](#reuse-the-instance-and-the-buffer). To let Lyren wait for a
+JS Promise, use the [poll target](poll.md).
 
 ## Compatibility
 
 The [Web host contract](../../.x/spec/36-freestanding.md#web-hosts) describes
 who owns memory and when the host can reuse it. The exact calling convention
 exposed by `--wasm-core` is experimental.
-Keep the `.wasm`, optional `.abi.json` and optional `.d.ts` from **one build**
+Keep the `.wasm` and any `.js`, `.d.ts` and `.abi.json` from **one build**
 together. Even with unchanged source, a new compiler can change the words
 of a call, the error tags or the layout in memory. Rebuild and test your
 host adapter with the module. A build replaces only the files you request,
 so use a fresh output directory when changing options.
 
-Keep raw calls inside that adapter. For example, let the rest of the
-application receive the pair in [source order](#read-the-source-field-map).
-The core target has no generated JS adapter. See
+The generated module keeps memory, offsets and failure tags private. If
+you write a host, keep [raw calls](#read-the-source-field-map) inside it. See
 [Choose an interface](../wasm.md#choose-an-interface) for the generated
 async API and the WIT component path.
 
@@ -46,6 +47,64 @@ cat "$out/typed.d.ts"
 generates a JS loader. Without `--out` the output is
 `.work/next/NAME.wasm`, named after the last input. A full-dialect project
 can omit `--dialect full`.
+
+## Use the generated module
+
+Continue in the [same shell](#build-the-library). The third build adds
+`app.js` and `app.d.ts`. It produces the same Wasm as the first build.
+
+```bash
+"$lyr" build --dialect full --wasm-core --js "$src" --out "$out/app.wasm"
+cmp "$out/step.wasm" "$out/app.wasm"
+"$lyr" build --dialect full --wasm-core --js tests/compiler/wasm/core/fields.lyr \
+  --out "$out/table.wasm"
+(
+  cd "$out"
+  printf '%s\n' '{"type":"module"}' > package.json
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+import { instantiate } from './app.js'
+import { instantiate as fields } from './table.js'
+
+const app = await instantiate({ wasm: await readFile('./app.wasm') })
+const [ticks, next] = app.advance(0.125, 0.5)
+console.log(ticks, next, app.first(new Uint32Array([42])))
+
+const table = await fields({ wasm: await readFile('./table.wasm') })
+const rows = [{ mark: 4, price: 55.5, id: 24 }]
+for (const i of [0, 1]) {
+  const result = table.read(rows, i)
+  console.log(result.ok ? result.value.price : result.error.type)
+}
+JS
+)
+```
+
+Expect `1 0.625 42`, `55.5` and `bounds`, each on its own line. In a
+browser, `await instantiate()` fetches the sibling Wasm file relative to
+the module URL. For a library that logs, pass a synchronous `write(byte)`
+callback in the options. A getter or callback cannot reenter the same instance.
+
+- `Core` in the generated declarations describes the returned object.
+  Tuples use arrays in source order. Records use their field names. A sole
+  unit input takes no argument and a unit result is `undefined`.
+  Booleans use `boolean`. Floats and integers up to 32 bits use `number`.
+  Wider integers up to 64 bits use `bigint`.
+- A function with `fail` returns `{ ok: true, value }` or `{ ok: false, error }`.
+  Prelude failures carry only `error.type`. A user failure also carries
+  `error.value`. For example, `table.choice([], 9)` returns
+  `{ ok: false, error: { type: 'u32', value: 42 } }`. Traps still throw.
+- Read-only slices accept array-like inputs including typed arrays. Each
+  call copies them into the [host buffer](#choose-a-buffer-size). Allow room
+  for all arguments and alignment padding. Integers in slice elements must
+  have 8, 16, 32 or 64 bits. A wrong shape throws `TypeError`.
+  An integer out of range or a buffer too small throws `RangeError`.
+
+Use the raw host for imported memory, mutable or nested loans, borrowed results,
+strings, fixed arrays or slices of packed records. Unsupported signatures
+and a public function named `then` (reserved for Promise resolution) give
+N38 with `--js`. Choose either `--js` or `--types`. Add `--abi` to either
+build to inspect the field map. The generated JS needs no separate map file.
 
 ## Reuse the instance and the buffer
 
@@ -275,7 +334,7 @@ trap skips cleanup. Increasing `--host-buffer` does not grow the heap.
 
 ## TypeScript
 
-The generated `CoreExports` type describes the flattened Wasm signatures
+With `--types`, the generated `CoreExports` type describes the flattened Wasm signatures
 of this build. Keep it private to the adapter. Here `step` gives callers
 named fields and hides the order of the result words.
 
@@ -312,12 +371,14 @@ node --test tests/compiler/wasm/core/*.test.mjs
 
 ## Compiler path
 
-The CLI sends `B` or, for `--abi`, `A` and the checked unit to
+The CLI sends `B` (raw), `A` (raw with `--abi`) or `G` (`--js`) and the checked unit to
 [`next_coda`](../../coda/README.md). With an explicit size, a `+` and a
 little-endian u32 byte count follow the request letter.
 [The library writer](../../coda/core_library.lyr) emits the declarations,
 a zero byte and the Wire v2 module. Request `A` prefixes this with
-[the JSON map](../../coda/core_abi.lyr) and a zero byte. The map uses
+[the JSON map](../../coda/core_abi.lyr) and a zero byte. Request `G` keeps
+this prefix and [writes source types](../../coda/core_js.lyr). The CLI
+embeds the map in the [JS adapter](core.js). The map uses
 [the failure order](../../coda/failures.lyr) and the same column indices
 as [the payload reader](../../coda/columns.lyr). The `host_buffer` function goes through
 the same signature and export tables as user functions.

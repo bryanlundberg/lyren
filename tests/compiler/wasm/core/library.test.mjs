@@ -396,9 +396,9 @@ test('invalid host sizes leave both outputs alone', () => {
   assert.equal(readFileSync(types, 'utf8'), 'old types')
 })
 
-test('a core build rejects poll options and protects its outputs', () => {
+test('a core build rejects incompatible options and protects its outputs', () => {
   const path = dir + '/invalid.wasm'
-  for (const flags of [['--wasm-core', '--js'], ['--wasm-core', '--workers'],
+  for (const flags of [['--wasm-core', '--workers'],
     ['--wasm-core', '--import-memory', '--import-memory'],
     ['--wasm-core', '--import-memory', '--js'],
     ['--memory', '16', '--wasm-core'], ['--stack', '64', '--wasm-core']]) {

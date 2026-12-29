@@ -1,17 +1,20 @@
-// Request A appends JSON to the text arena after Wire has fixed the names,
+// Requests A and G append JSON to the text arena after Wire has fixed the names,
 // signatures and bodies. Nothing reaches stdout until the whole map fits.
 // Only the source declarations have fields. The final host_buffer is synthetic.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let core_abi : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | b e o f -> (
+let core_abi : bytes -> bytes -> bytes -> bytes -> bool -> u32 :=
+  | b e o f js -> (
     let _ := store_word o out_abi_off (out_text_base + load_word o out_used_off);
     // Version the map format only. A new lowering can change any column.
     let _ := out_say o "{\"version\":1,\"scope\":\"same-build\",\"exports\":{";
     let _ := abi_exports b e o f 0 (load_word o out_export_off);
     let _ := out_say o "}}\n";
+    let _ := match js with
+      | true  -> js_declarations b e o f
+      | false -> 0;
     match load_word o out_used_off = out_text_limit with
       | true  -> exhausted e limit_steps 0
       | false -> 0
@@ -25,9 +28,7 @@ let abi_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       // Read the signature from the export and the fields from its source.
       let entry := load_word o (w2_exp_base + 4 * i);
       let row   := w2_row_of o entry;
-      let id    := match entry < export_lift_base with
-        | true  -> entry
-        | false -> entry - export_lift_base;
+      let id    := abi_source entry;
       let (start, inputs, results) := p2_signature f (w2_func o row 3);
       let _ := abi_comma o i;
       let _ := out_put o 34;
@@ -41,6 +42,12 @@ let abi_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       let _ := out_put o 125;
       abi_exports b e o f (i + 1) count
     )
+
+// A wrapper that reclaims the heap keeps the source function's signature.
+let abi_source : u32 -> u32 :=
+  | entry -> match entry < export_lift_base with
+    | true  -> entry
+    | false -> entry - export_lift_base
 
 let abi_comma : bytes -> u32 -> u32 :=
   | o i -> match i with
@@ -78,12 +85,7 @@ let abi_function : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 
   | b e o f id inputs results -> (
     let at   := node_start b (declaration_name e id);
     let ty   := declaration_type e id;
-    let pats := match declaration_kind e id with
-      | 2 -> (
-        let clause := only_clause b (declaration_value e id);
-        coda_explicit_from b (first_child b (first_child b clause))
-      )
-      | _ -> 0;
+    let pats := abi_patterns b e id;
     let (result, effects) := abi_inputs b e o f ty pats (abi_direct 0) at;
     let _  := out_put o 93;
     let fc := eff_collect_row b e f effects eff_fn_row_base at;
@@ -113,6 +115,14 @@ let abi_function : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 
         out_put o 93
       )
   )
+
+let abi_patterns : bytes -> bytes -> u32 -> u32 :=
+  | b e id -> match declaration_kind e id with
+    | 2 -> (
+      let clause := only_clause b (declaration_value e id);
+      coda_explicit_from b (first_child b (first_child b clause))
+    )
+    | _ -> 0
 
 let abi_inputs :
   bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> abi_place -> u32 -> (u32, u32) :=
@@ -190,13 +200,9 @@ let abi_borrow : bytes -> bytes -> u32 -> u32 :=
     )
     | _ -> t
 
-// Keep the declared name even when two failures have the same layout.
 let abi_declared : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o t -> (
-    let name := match type_kind e t with
-      | 6  -> declaration_name e (type_first  e t)
-      | 43 -> declaration_name e (type_second e t)
-      | _  -> 0;
+    let name := abi_name e t;
     match name with
       | 0 -> 0
       | _ -> (
@@ -205,6 +211,13 @@ let abi_declared : bytes -> bytes -> bytes -> u32 -> u32 :=
         out_say o "\","
       )
   )
+
+// Keep the declared name even when two failures have the same layout.
+let abi_name : bytes -> u32 -> u32 :=
+  | e t -> match type_kind e t with
+    | 6  -> declaration_name e (type_first  e t)
+    | 43 -> declaration_name e (type_second e t)
+    | _  -> 0
 
 // Labels are identifier tokens. The memory layout of an unlabeled tuple
 // follows the same placement walk as coda_product_layout.

@@ -82,26 +82,47 @@ let component_from : u32 -> u32 -> filter_end :=
 
 let no_export : bytes := " exports no function of the source."
 
-// A core library has no command entry point. B adds the host buffer to the
-// checked library before optimization. There is no program fallback here.
+// A core library has no command entry point. All three requests add the
+// host buffer before optimization. There is no program fallback here.
 let build_core : dialect_choice -> native_room -> u32 -> u32 :=
   | early (native_room (memory, stack)) at -> (
     let _ := match memory with
       | usual_memory   -> 0
       | asked_memory _ -> fail "Omit --memory. Use --host-buffer or --import-memory.";
     let _ := ensure (stack = 0) "--wasm-core uses the host stack. Omit --stack.";
-    let (behind, typed, count, imported, mapped) := core_options at false 0 false false;
+    let (behind, host, count, imported, mapped) :=
+      core_options at bare_wasm 0 false false;
+    let (typed, js) := match host with
+      | bare_wasm  -> (false, false)
+      | typed_host -> (true,  false)
+      | js_host    -> (
+        let _ := match imported with
+          | true  -> fail "Omit --import-memory with --js."
+          | false -> 0;
+        (true, true)
+      );
     let (choice, first) := later_dialect early behind;
     let _ := match unit_dialect choice first with
       | in_full -> 0
       | in_s0   -> s0_unit first " is in S0. --wasm-core needs the full dialect.";
-    let files := unit_files first;
-    let place := wasm_path first;
-    let _     := check_place place files;
-    let types := core_path files place typed  ".d.ts";
-    let abi   := core_path files place mapped ".abi.json";
-    let kind  := core_exports (count, imported, mapped);
+    let files  := unit_files first;
+    let place  := wasm_path first;
+    let _      := check_place place files;
+    let types  := core_path files place typed  ".d.ts";
+    let abi    := core_path files place mapped ".abi.json";
+    let glue   := core_path files place js     ".js";
+    let format := match true with
+      | _ when js     -> core_js
+      | _ when mapped -> core_map
+      | _             -> core_raw;
+    let kind := core_exports (count, imported, format);
     let (declarations, fields, wasm) := wasm_library files kind;
+    let _ := match glue with
+      | 0 -> 0
+      | _ -> (
+        let script := file (sibling_path (literal "core.js"));
+        publish_binding glue (cat (literal "const layout = ") fields script)
+      );
     let _ := match abi with
       | 0 -> 0
       | _ -> publish_binding abi fields;
@@ -120,17 +141,29 @@ let core_path : bytes -> u32 -> bool -> bytes -> u32 :=
       path
     )
 
-// A puts a zero-terminated JSON map before the usual zero-terminated
-// declarations. Pass only the Wire module to the core writer.
+// A and G put a zero-terminated JSON map before the declarations. Only
+// G uses source types. Pass only the Wire module to the core writer.
+let core_format := (
+  | core_raw
+  | core_map
+  | core_js
+)
+
 let library_kind := (
-  | core_exports (u32, bool, bool)
+  | core_exports (u32, bool, core_format)
   | jspi_entry
 )
 
 let wasm_library : bytes -> library_kind -> (u32, u32, u32) :=
   | files kind -> (
     let (parser, request, imported, mapped) := match kind with
-      | core_exports (count, host, abi) -> ("I", core_request count abi, host, abi)
+      | core_exports (count, host, format) -> (
+        let (prefix, abi) := match format with
+          | core_raw -> ("B", false)
+          | core_map -> ("A", true)
+          | core_js  -> ("G", true);
+        ("I", core_request count prefix, host, abi)
+      )
       | jspi_entry -> ("J", "J", false, false);
     let unit := accepted_image files (joined_source files) for_program parser;
     let accepted (_, _, _, marks) := unit;
@@ -161,33 +194,41 @@ let wasm_library : bytes -> library_kind -> (u32, u32, u32) :=
   )
 
 let core_options :
-  u32 -> bool -> u32 -> bool -> bool -> (u32, bool, u32, bool, bool) :=
-  | at typed count imported mapped -> match option at with
+  u32 -> wasm_host -> u32 -> bool -> bool -> (u32, wasm_host, u32, bool, bool) :=
+  | at host count imported mapped -> match option at with
     | flag when matches flag "--types" -> (
-      let _ := match typed with
-        | true  -> fail "Give --types only once."
-        | false -> 0;
-      core_options (at + 1) true count imported mapped
+      let _ := match host with
+        | typed_host -> fail "Give --types only once."
+        | js_host    -> fail "Choose either --js or --types."
+        | bare_wasm  -> 0;
+      core_options (at + 1) typed_host count imported mapped
+    )
+    | flag when matches flag "--js"    -> (
+      let _ := match host with
+        | js_host    -> fail "Give --js only once."
+        | typed_host -> fail "Choose either --js or --types."
+        | bare_wasm  -> 0;
+      core_options (at + 1) js_host count imported mapped
     )
     | flag when matches flag "--abi"   -> (
       let _ := match mapped with
         | true  -> fail "Give --abi only once."
         | false -> 0;
-      core_options (at + 1) typed count imported true
+      core_options (at + 1) host count imported true
     )
     | flag when matches flag "--host-buffer"   -> (
       let _ := ensure (count = 0) "Give --host-buffer only once.";
       let n := core_length (option (at + 1)) 0 0;
       let _ := ensure (0 < n) "Expected --host-buffer BYTES from 1 to 4294967295.";
-      core_options (at + 2) typed n imported mapped
+      core_options (at + 2) host n imported mapped
     )
     | flag when matches flag "--import-memory" -> (
       let _ := match imported with
         | true  -> fail "Give --import-memory only once."
         | false -> 0;
-      core_options (at + 1) typed count true mapped
+      core_options (at + 1) host count true mapped
     )
-    | _                                        -> (at, typed, count, imported, mapped)
+    | _                                        -> (at, host, count, imported, mapped)
 
 // The byte length must fit one unsigned Wasm word. Check before multiplying.
 let core_length : u32 -> u32 -> u32 -> u32 :=
@@ -199,21 +240,16 @@ let core_length : u32 -> u32 -> u32 -> u32 :=
       | d when (4294967295 - d) / 10 < n -> 0
       | d -> core_length word (i + 1) (10 * n + d)
 
-let core_request : u32 -> bool -> bytes :=
-  | count mapped -> (
-    let prefix := match mapped with
-      | true  -> "A"
-      | false -> "B";
-    match count with
-      | 0 -> prefix
-      | _ -> (
-        let b := alloc 6;
-        let _ := put (b, 0, get (prefix, 0));
-        let _ := put (b, 1, 43);
-        let _ := store_word b 2 count;
-        b
-      )
-  )
+let core_request : u32 -> bytes -> bytes :=
+  | count prefix -> match count with
+    | 0 -> prefix
+    | _ -> (
+      let b := alloc 6;
+      let _ := put (b, 0, get (prefix, 0));
+      let _ := put (b, 1, 43);
+      let _ := store_word b 2 count;
+      b
+    )
 
 let publish_wasm : u32 -> u32 -> u32 :=
   | place wasm -> (

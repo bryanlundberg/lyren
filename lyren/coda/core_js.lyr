@@ -1,0 +1,186 @@
+// Request G. The map drives the adapter. Only the source types belong in
+// the declarations. Refuse a shape we cannot copy before publishing any file.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let js_declarations : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := out_put o 0;
+    let _ := out_say o "export type Core = {\n";
+    let _ := js_exports b e o f 0 (load_word o out_export_off);
+    let _ := out_say o "}\n\nexport function instantiate(options?: {\n";
+    let _ := out_say o "  wasm?: ArrayBuffer | Uint8Array\n";
+    let _ := out_say o "  write?: (byte: number) => void\n";
+    out_say o "}): Promise<Core>\n"
+  )
+
+let js_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f i count -> match true with
+    | _ when i = count          -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let id   := abi_source (load_word o (w2_exp_base + 4 * i));
+      let name := declaration_name e id;
+      let at   := node_start b name;
+      // Promise resolution would invoke an export named then.
+      let _ := match host_spells b name "then" with
+        | true  -> unsupported e missing_js_type at
+        | false -> 0;
+      let _  := out_say o "  readonly '";
+      let _  := out_spelling b e o id;
+      let _  := out_say o "': (";
+      let ty := declaration_type e id;
+      let (result, effects) := js_inputs b e o ty (abi_patterns b e id) 0 at;
+      let _ := out_say o ") => ";
+      let n := eff_collect_row b e f effects eff_fn_row_base at;
+      let _ := match n with
+        | 0 -> js_type b e o result js_result at
+        | _ -> (
+          let _ := out_say o "{ ok: true, value: ";
+          let _ := js_type b e o result js_result at;
+          let _ := out_say o " }";
+          js_errors b e o f 0 n at
+        );
+      let _ := out_put o 10;
+      js_exports b e o f (i + 1) count
+    )
+
+let js_inputs :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e o ty pat i at -> (
+    let arrow := resolve e ty;
+    match pat with
+      | 0 -> (arrow, 0)
+      | _ -> (
+        let arg  := resolve e (type_first e arrow);
+        let next := coda_next_explicit b pat;
+        let _    := match i + next with
+          | 0 when type_kind e arg = type_unit -> 0
+          | _ -> (
+            let _ := match i with
+              | 0 -> 0
+              | _ -> out_say o ", ";
+            let _ := out_say     o "arg";
+            let _ := out_decimal o i;
+            let _ := out_say     o ": ";
+            js_type b e o arg js_input at
+          );
+        let rest := type_second e arrow;
+        match next with
+          | 0 -> (rest, type_effects e arrow)
+          | _ -> js_inputs b e o rest next (i + 1) at
+      )
+  )
+
+let js_errors :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f i count at -> match i < count with
+    | false -> 0
+    | true  -> (
+      let t := resolve e (load_word f (eff_fn_row_base + 4 * i));
+      let _ := out_say o "\n    | { ok: false, error: { type: '";
+      let _ := match abi_name e t with
+        | 0 when type_kind e t = type_product -> out_say o "tuple"
+        | 0    -> match coda_fields_of e t with
+          | 0 -> abi_type e o t
+          | _ -> out_say o "record"
+        | name -> out_source o b (node_start b name) (node_end b name);
+      let _ := out_put o 39;
+      let _ := match type_kind e t = type_failure with
+        | true  -> 0
+        | false -> (
+          let _ := out_say o ", value: ";
+          js_type b e o t js_result at
+        );
+      let _ := out_say o " } }";
+      js_errors b e o f (i + 1) count at
+    )
+
+let js_place := (
+  | js_input
+  | js_result
+  | js_element
+)
+
+let js_type : bytes -> bytes -> bytes -> u32 -> js_place -> u32 -> u32 :=
+  | b e o ty place at -> match true with
+    | _ when elaborate_failed e           -> 0
+    | _ when opposite (descend_by e 4 at) -> 0
+    | _ -> (
+      let t := resolve e ty;
+      // Match abi_borrow, which unwraps exactly one shared loan.
+      let shape := match place with
+        | js_input -> match type_kind e t with
+          | 8 -> resolve e (type_first e t)
+          | _ -> t
+        | _        -> t;
+      let _ := js_shape b e o shape place at;
+      ascend_by e 4 0
+    )
+
+let js_shape : bytes -> bytes -> bytes -> u32 -> js_place -> u32 -> u32 :=
+  | b e o t place at -> match type_kind e t with
+    | 1  -> out_say o "boolean"
+    | 4  -> out_say o "undefined"
+    | 28 -> match place with
+      | js_input -> (
+        let _ := out_say o "ArrayLike<";
+        let _ := js_type b e o (type_first e t) js_element at;
+        out_put o 62
+      )
+      | _        -> unsupported e missing_js_type at
+    | 36 -> unsupported e missing_js_type at
+    | 38 -> out_say o "number"
+    | 39 -> out_say o "number"
+    | 44 -> (
+      let _ := out_put o 91;
+      let _ := js_fields b e o t false place at;
+      out_put o 93
+    )
+    | _ when coda_is_int e t -> (
+      let width := coda_int_width e t;
+      let _     := match place with
+        | js_element -> match width with
+          | 8  -> 0
+          | 16 -> 0
+          | 32 -> 0
+          | 64 -> 0
+          | _  -> unsupported e missing_js_type at
+        | _          -> 0;
+      match width < 33 with
+        | true  -> out_say o "number"
+        | false -> out_say o "bigint"
+    )
+    | _ when js_packed_element e t place -> unsupported e missing_js_type at
+    | _ -> match coda_fields_of e t with
+      | 0     -> unsupported e missing_js_type at
+      | first -> (
+        let _ := out_say o "{ ";
+        let _ := js_fields b e o first true place at;
+        out_say o " }"
+      )
+
+let js_packed_element : bytes -> u32 -> js_place -> bool :=
+  | e t place -> match place with
+    | js_element -> placing_code e t = layout_packed
+    | _          -> false
+
+let js_fields : bytes -> bytes -> bytes -> u32 -> bool -> js_place -> u32 -> u32 :=
+  | b e o part record place at -> (
+    let _ := match record with
+      | false -> 0
+      | true  -> (
+        let name := part_label b e part;
+        let _    := out_put o 39;
+        let _    := out_source o b (node_start b name) (node_end b name);
+        out_say o "': "
+      );
+    let _ := js_type b e o (part_type e part) place at;
+    match labeled_next e part with
+      | 0    -> 0
+      | rest -> (
+        let _ := out_say o ", ";
+        js_fields b e o rest record place at
+      )
+  )

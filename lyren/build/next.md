@@ -542,13 +542,13 @@ take and [how fast they are](../generate/program.md#speed).
 
 ## Core Wasm libraries
 
-`lyr build --wasm-core [--host-buffer BYTES] [--import-memory] [--types] [--abi] FILE...`
-accepts an optional `--out NAME.wasm` and exports the last file's `{pub}`
-functions, `memory` and `host_buffer()`. Memory is fixed by default. With
-`--import-memory` the host supplies [`env.memory`](web/core.md#supply-memory-at-instantiation).
-No `main` is needed. The host can call the functions synchronously and
-reuse its buffer (1 MiB by default). The [examples](web/core.md) show
-how to get the offset and length, pass a slice and use the declarations.
+`lyr build --wasm-core [--host-buffer BYTES] [--import-memory] [--js|--types] [--abi] FILE...`
+accepts `--out NAME.wasm` and exports the last file's `{pub}` functions,
+`memory` and `host_buffer()`. No `main` is needed. Add [`--js`](web/core.md#use-the-generated-module)
+for `NAME.js` and `NAME.d.ts`. Await `instantiate()` once, then call the functions
+synchronously. A [custom host](web/core.md#reuse-the-instance-and-the-buffer)
+omits `--js` and can reuse the buffer (1 MiB by default). Memory is fixed unless
+the host supplies [`env.memory`](web/core.md#supply-memory-at-instantiation) with `--import-memory`.
 Add [`--abi`](web/core.md#read-the-source-field-map) for the source fields,
 their Wasm columns and the layout of slice elements in `NAME.abi.json`.
 The raw ABI is experimental. Keep the map, `--types` declarations and

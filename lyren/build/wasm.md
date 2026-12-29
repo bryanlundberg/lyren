@@ -6,7 +6,8 @@
 
 | Caller | Build option | What the caller uses |
 | --- | --- | --- |
-| JavaScript application | [`--wasm-poll --js`](web/poll.md) or [`--wasm-jspi --js`](web/jspi.md) | The ES module's `run` and the callbacks in its `.d.ts` |
+| Synchronous JS caller | [`--wasm-core --js`](web/core.md#use-the-generated-module) | `await instantiate()` and the methods in `Core` |
+| Async JS caller | [`--wasm-poll --js`](web/poll.md) or [`--wasm-jspi --js`](web/jspi.md) | The ES module's `run` and the callbacks in its `.d.ts` |
 | Custom host | [`--wasm-core`](web/core.md) or [`--wasm-poll`](web/poll.md#generate-wasm-and-drive-it-yourself) | Raw Wasm exports and optional `--types` declarations from the same build |
 | Separately built component consumer | [`--world WIT`](next.md#components) | The exports of an explicitly versioned WIT world |
 
@@ -19,7 +20,8 @@ See the [WebAssembly profiles in the specification](../.x/spec/35-abi.md#webasse
 
 Use [`lyr build --wasm-core`](web/core.md) when your application owns the
 loop. Instantiate the module once and call public functions synchronously.
-Call `host_buffer()` for the byte offset and length in the exported memory.
+With `--js`, pass slices as arrays and read tuples and records in source order.
+In a custom host, call `host_buffer()` for the offset and length in the exported memory.
 Use [`--host-buffer BYTES`](web/core.md#choose-a-buffer-size) to change the 1 MiB default.
 Add [`--import-memory`](web/core.md#supply-memory-at-instantiation) to
 supply a `WebAssembly.Memory` at instantiation.

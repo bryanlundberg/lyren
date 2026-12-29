@@ -304,7 +304,8 @@
 40. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
     stderr failure reporting (`send` + `stop 1`),
     and the choice of runtime helpers and the `main` wrapper.
-41. [core_library.lyr](core_library.lyr) writes declarations for `B` and `A`. For `A`, [core_abi.lyr](core_abi.lyr) adds the [source field map](../build/web/core.md#read-the-source-field-map).
+41. [core_library.lyr](core_library.lyr) writes raw declarations for `B` and `A`. [core_abi.lyr](core_abi.lyr) prefixes `A` and `G` with the [source field map](../build/web/core.md#read-the-source-field-map).
+    For `G`, [core_js.lyr](core_js.lyr) writes the [JS API types](../build/web/core.md#use-the-generated-module).
 42. [int_rt.lyr](int_rt.lyr) emits on-demand helpers that print integers and truth values.
 43. [wire2.lyr](wire2.lyr) holds the tables of a module in [Wire v2](README.md#wire-v2),
     [wire2_code.lyr](wire2_code.lyr) writes the bodies,

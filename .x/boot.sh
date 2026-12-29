@@ -220,7 +220,7 @@ source_files() {
     # A boot that reuses all tools stops before it links the lyre of a Mac.
     [[ $host != Darwin-arm64 ]] || trees+=(.x/lyre)
     find "${trees[@]}" -name .x -prune -o \( -name '*.lyr' -o -name '*.files' \
-        -o -path 'lyren/build/web/poll*.js' -o -path 'lyren/build/web/poll*.d.ts' \) "$@"
+        -o -path 'lyren/build/web/*.js' -o -path 'lyren/build/web/*.d.ts' \) "$@"
 }
 
 # Take over the texts of the units that no edit since the install before has touched. The
