@@ -62,6 +62,12 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | signed_texts | Functions whose signatures type their clauses, as RUN.UNIT.024. | `value "(((((((((((((((x)))))))))))))))"` |
 | signed_word, signed_grouped, signed_grouped_set | A signature types a word, a unit or a function. Parentheses around an arrow preserve the input that selects a clause. | `value 4` |
 | signed_grouped_text | For the same literal, a signature chooses `string` and the unsigned set prefers `str`, even through parentheses around each name. | `value (2, 1)` |
+| signed_alias_text | Two names for one set choose `string` and `str` separately. The choice survives a chain of names with and without signatures. | `value (1, 2, 1, 2, 2)` |
+| signed_alias_function | A function as input chooses the one clause that takes a function, through the name of the set or an alias. | `value (3, 3, 3)` |
+| signed_alias_generic | A callback leaves the instance open. The two aliases fix the type of the last input to `u8` and `u32`. | `value (8, 32, 8)` |
+| signed_alias_number | A signature on the alias gives the numeral its `u8` type with or without parentheses around the name. | `value (8, 8)` |
+| signed_alias_input, signed_alias_target | One set lacks a `bool` input. The other's signature chooses `string` before the alias asks for `str`. | unsupported expression at `kind` |
+| signed_alias_result | The alias promises `u32` where the chosen clause returns `bool`. | unsupported expression at `size` |
 | signed_input, signed_grouped_input | A clause disagrees with the first input or with an input inside a parenthesised arrow. | unsupported declaration |
 | signed_effects | A signature with the effect `log`. | `log a`, then `value 3` |
 | signed_diverge | A recursion on a word, whose signature admits `diverge`. | `value 500500` |
@@ -518,29 +524,23 @@ int_beyond and int_unbounded, whose runs give 3, 3, 4, 1, `true`, 3 and 2. It ac
 int_arms_open, int_subject_open and int_payload_open, whose runs give 1, `false` and 4,
 and rejects int_arms_written at the same offset. It accepts int_alone and int_hole,
 whose runs give `false` and `"x=4294967296"`.
-It accepts sum_model, sum_order and sum_piped, whose runs give the same values
-and logs, and sum_width, whose run gives `none`. It rejects sum_right at the
-same offset and sum_hidden for type at `add`, since a `u32` has no such field,
-and leaves sum_partial unsupported. It accepts difference_model, product_model
-and bounded_piped, whose runs give the same values and logs, and
-product_width, whose run gives 255, bounded_widths and bounded_signs, and
-rejects difference_left at the same offset. It accepts
-library_function and library_option after the file of their module, and the
-runs give the same values and logs.
-It accepts wide_wrap, wide_order and
-wide_match, whose runs give the same values, wide_box, whose run gives
-`box 3`, and wide_option, wide_more, wide_field, wide_bits, wide_inputs and
-wide_beyond, does not read
-the recursion of wide_flow, rejects wide_over, wide_under, wide_negative,
-wide_joined and wide_payload as the generator does and leaves wide_twice and
-wide_word unsupported. The `.out` files of the
-wide programs hold numbers worked out with integers of any size.
-It does not read the recursion of text_built.
-It agrees on text_reuse, signed_texts, signed_word, signed_grouped, signed_grouped_set,
-signed_effects, signed_fail, signed_row_fail, signed_row and signed_diverge (`500500`).
-It accepts signed_grouped_text, but the evaluator leaves the call unsupported.
-The checker rejects signed_input and signed_grouped_input at the differing input.
-The generator leaves these unsupported. Both reject signed_result at the same offset.
+It agrees on sum_model, sum_order and sum_piped. It accepts sum_width (`none`)
+and rejects sum_right at the same offset and sum_hidden at `add` (no such
+field on a `u32`). It leaves sum_partial unsupported. It agrees on difference_model,
+product_model and bounded_piped, accepts product_width (255), bounded_widths and
+bounded_signs, and rejects difference_left at the same offset. It accepts
+library_function and library_option after their module. Runs agree on values and logs.
+It agrees on wide_wrap, wide_order and wide_match. It accepts wide_box (`box 3`),
+wide_option, wide_more, wide_field, wide_bits, wide_inputs and wide_beyond.
+It cannot read the recursion of wide_flow or text_built. Both reject wide_over,
+wide_under, wide_negative, wide_joined and wide_payload. It leaves wide_twice and
+wide_word unsupported. Unbounded integer arithmetic gives the expected wide outputs.
+It agrees on text_reuse and the signed runs except for three. The evaluator leaves
+signed_grouped_text and signed_alias_text unsupported. The checker accepts both but
+leaves signed_alias_generic unsupported. It rejects signed_input and signed_grouped_input
+at the input and signed_alias_input, signed_alias_result and signed_alias_target at the
+signature. The generator leaves all five unsupported. Both reject signed_result at
+the same offset.
 It agrees on bool_order, bool_less, bool_chain, bool_demand, bool_spare, bool_option
 and bool_field. The last two give `value some true` and `value 3`.
 It rejects bool_cover, bool_foreign, bool_pattern, bool_left, bool_right and

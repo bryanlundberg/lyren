@@ -130,27 +130,38 @@ let call_output : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 let call_overload :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b ty code start early node -> (
-    let at     := node_start b node;
-    let alone  := runs_alone b start;
-    let signed := signed_domain g b code;
-    let wanted := match true with
-      | _ when start = 0  -> 0
-      | _ when 0 < signed -> signed
-      | _ when 0 < ty     -> 0
-      | _ when early = 0  -> told_domain g b (unwrapped b start)
-      | _ when alone      -> unwind_operand g (early + 1)
-      | _                 -> told_domain g b (unwrapped b start);
-    let selected := match select_overload g b code wanted at with
-      | 0 when wanted = 0 -> literal_overload g b code start at
-      | 0                 -> arrow_overload g b code wanted at
-      | found             -> found;
-    let ran := match selected + early + wanted with
-      | 0 when alone -> run_early g b start 0 0 at
-      | _            -> 0;
-    match selected with
-      | 0 when 0 < ran -> call_overload g b ty code start ran node
-      | 0              -> failed_pair (lacking g lacking_input at)
-      | _              -> call_defined g b 0 0 selected start early node
+    // An alias chooses the function but supplies no argument. Keep the direct
+    // call so its input patterns can tell which regions the result reaches.
+    let taken := match ty with
+      | 0 when opposite (unit_count g < code) ->
+        alias_function g b (first_child b node) code 0
+      | _                                     -> 0;
+    match true with
+      | _ when generation_failed g -> (0, 0)
+      | _ when 0 < taken ->
+        call_defined g b 0 0 (shape_code g taken) taken start early node
+      | _ -> (
+        let at     := node_start b node;
+        let alone  := runs_alone b start;
+        let signed := signed_domain g b code;
+        let wanted := match true with
+          | _ when start = 0  -> 0
+          | _ when 0 < signed -> signed
+          | _ when 0 < ty     -> 0
+          | _ when early = 0  -> told_domain g b (unwrapped b start)
+          | _ when alone      -> unwind_operand g (early + 1)
+          | _                 -> told_domain g b (unwrapped b start);
+        let selected := match select_overload g b code wanted at with
+          | 0 when wanted = 0 -> literal_overload g b code start at
+          | found             -> found;
+        let ran := match selected + early + wanted with
+          | 0 when alone -> run_early g b start 0 0 at
+          | _            -> 0;
+        match selected with
+          | 0 when 0 < ran -> call_overload g b ty code start ran node
+          | 0              -> failed_pair (lacking g lacking_input at)
+          | _              -> call_defined g b 0 0 selected 0 start early node
+      )
   )
 
 // Only a set declared in the unit has its own signature. An instance of a local
@@ -412,8 +423,11 @@ let is_overload_clause : bytes -> bytes -> u32 -> bool :=
 // meets its arrow again, see meet_again.
 let meet_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b row arrow ty at -> (
-    let code     := shape_code g ty;
-    let wanted   := known_type g b row (first_child b arrow);
+    let code := shape_code g ty;
+    // The set's own signature chooses before an expected arrow tests the choice.
+    let wanted := match signed_domain g b code with
+      | 0      -> known_type g b row (first_child b arrow)
+      | signed -> signed;
     let selected := match supplied_count g ty with
       | 0 -> select_overload g b code wanted at
       | _ -> 0;
@@ -436,7 +450,7 @@ let select_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let clauses := first_child b (code_value g code);
       let picked  := first_clause g b clauses wanted;
       match picked with
-        | 0 -> 0
+        | 0 -> arrow_overload g b code wanted at
         | _ -> declared_overload g b code picked wanted at
     )
 

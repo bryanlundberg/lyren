@@ -232,6 +232,8 @@ Each function gives a box of the arena `r` and one of `s`. One box leaves
 | call_part | They come out of a part of a function. | the same |
 | call_crossed | The literal 0 selects the arm that calls `both r s`. | `r+1 s+2 s-2 r-1`, then `value 1` |
 | call_crossed_inner | The literal 1 selects `both s r`. | rejected region at the arena `s` |
+| call_alias | The alias chooses the `u8` clause. Its argument 6 selects `both s r`, so the second box can leave. | `s+1 r+2 s-1 r-2`, then `value 2` |
+| call_alias_inner | The first box of the same call still needs `s`. | rejected region at the arena `s` |
 | call_arithmetic | The computed bound is 2. The call stops at 1. | `s+1 r+2 s-1 r-2`, then `value 2` |
 | call_arithmetic_inner | The first box still needs `s` at 1. | rejected region at the arena `s` |
 | call_arithmetic_wrap | Adding one to the largest word meets the guard immediately. | `s+1 r+2 s-1 r-2`, then `value 2` |
@@ -314,6 +316,7 @@ Each function gives a box of the arena `r` and one of `s`. One box leaves
 | call_unequal_stop | Only `back` sees 4. Its exit reverses the boxes. | `s+1 r+2 s-1 r-2`, then `value 2` |
 
 The checker follows the [providers of the returned boxes](../../../lyren/elaborate/regions.md#boxes-returned-in-a-product).
-The generator uses the per-word masks of the selected call. Both accept
-the safe cases above. The checker rejects escaping boxes at the use
-of `a`. The generator reports the arena `s` that would close too soon.
+The generator uses the per-word masks of the selected call. The checker leaves
+call_alias and call_alias_inner unsupported at the local arena. For the other
+calls above, both accept the safe cases and the checker rejects escaping boxes
+at the use of `a`. The generator reports the arena `s` that would close too soon.
