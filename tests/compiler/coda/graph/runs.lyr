@@ -615,13 +615,17 @@ let control_swap : bytes -> u32 :=
 // The lines of pending.txt say what the other scenarios wait for.
 let scenarios_known : u32 -> u32 :=
   | _ -> (
-    let lines := append_bytes (graph_table "cases.txt") (graph_table "runs.txt")
-      |> append_bytes (graph_table "arithmetic.txt")
+    // The child inherits the arena after the runs. Join the small tables
+    // first so that the two largest tables are copied only at the end.
+    let limits := load_within 16384 "tests/compiler/coda/machine/refused.txt";
+    let next   := load "tests/compiler/coda/next/cases.txt";
+    let other  := append_bytes (graph_table "pending.txt") limits
+      |> append_bytes next;
+    let lines := append_bytes other (graph_table "arithmetic.txt")
+      |> append_bytes (graph_table "cases.txt")
+      |> append_bytes (graph_table "runs.txt")
       |> append_bytes (action_requests 0)
-      |> append_bytes (pass_requests 0)
-      |> append_bytes (graph_table "pending.txt")
-      |> append_bytes (load_within 16384 "tests/compiler/coda/machine/refused.txt")
-      |> append_bytes (load "tests/compiler/coda/next/cases.txt");
+      |> append_bytes (pass_requests 0);
     every_scenario lines (load_within 16384 "coda/.x/tests/semantics.jsonl") 0
   )
 
@@ -638,8 +642,16 @@ let every_scenario : bytes -> bytes -> u32 -> u32 :=
     )
     | _                        -> 0
 
+// Compare the whole name in place. Copying it for each scenario would
+// keep one allocation for every row examined, including failed matches.
 let has_line : bytes -> bytes -> u32 -> bool :=
   | lines id start -> match start with
     | _ when size lines < start + 1 -> false
-    | _ when same (slice lines start (find lines 32 start)) id -> true
-    | _ -> has_line lines id (find lines 10 start + 1)
+    | _ -> (
+      let found := match find lines 32 start - start = size id with
+        | true  -> stands_at lines id start 0
+        | false -> false;
+      match found with
+        | true  -> true
+        | false -> has_line lines id (find lines 10 start + 1)
+    )
