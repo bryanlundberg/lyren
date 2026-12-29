@@ -346,14 +346,10 @@ its value. Status 1 means it failed and already dropped what it held.
   `str` input. So does one in the arms of a match or at the end of a sequence there. Any
   other `string` from one of these is unsupported, and any other `string`, as an input
   of `string` passed on, is a type error. `log`, `print` and `println` take either one.
-- **Values to look at.** `debug e` leaves the words of `e` where they are, calls the
-  helper of their type and gives them on. It shows what `main` could give as its result,
-  including a sum in slots. While the value is live, it can also show
-  [texts and other sums](shown_sums.lyr) in those slots. For a vec or a slice
-  the [array printer](nested.lyr) takes the current length and a start counted
-  in elements. Only elements that fit its layout and have a display qualify.
-  A function or a cell remains unsupported. Use `| x -> debug x` to pass
-  `debug` as a function.
+- **Values to look at.** `debug e` prints and returns `e`. It handles results of
+  `main`, [sums with texts and nested sums](shown_sums.lyr), and printable vecs and
+  slices. The [array printer](nested.lyr) reads the live length and element offset.
+  Functions and cells remain unsupported. To pass `debug`, use `| x -> debug x`.
 - **Types.** A function is typed by lowering it, a callee on its first
   call. That writes a [draft](drafts.lyr) of its text, and the program takes the draft
   if all that it rests on still holds. Otherwise the function is lowered once more, on
