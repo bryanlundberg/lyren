@@ -196,7 +196,7 @@ let clause_shape : bytes -> bytes -> u32 -> u32 :=
       let draft := match origin = node with
         | true  -> (
           let shape := new_shape g node (environment g);
-          let _     := hold_names g b shape node (walk_start b node);
+          let _     := hold_names g b shape node (walk_start b (nodes_at b at));
           shape
         )
         | false -> new_shape g origin environment_open;
@@ -207,24 +207,11 @@ let clause_shape : bytes -> bytes -> u32 -> u32 :=
 // The first node that the parser made for the declaration around a clause. The walk of
 // hold_names goes up to the declaration and then on behind the root, see nodes_at.
 let walk_start : bytes -> u32 -> u32 :=
-  | b clause -> match nodes_at b (node_start b clause) with
-    | 0           -> syntax_node_base
-    | declaration -> lowest_node b declaration
-
-let lowest_node : bytes -> u32 -> u32 :=
-  | b node -> match own_node_before b node with
-    | 0      -> node
-    | before -> lowest_node b before
-
-// The node that the parser made before this one for the same declaration, or zero.
-let own_node_before : bytes -> u32 -> u32 :=
-  | b node -> (
-    let before := node - 20;
-    match true with
-      | _ when before < syntax_node_base             -> 0
-      | _ when node_kind b before = tree_declaration -> 0
-      | _                                            -> before
-  )
+  | b node -> match true with
+    | _ when node = 0 -> syntax_node_base
+    | _ when node - 20 < syntax_node_base               -> node
+    | _ when node_kind b (node - 20) = tree_declaration -> node
+    | _                                                 -> walk_start b (node - 20)
 
 // The declaration around the clause ends the first part of the walk. Where none is around
 // it, the walk goes through all nodes.
@@ -254,14 +241,15 @@ let hold_names : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when holds_name g b draft node 0               -> 0
         | _ when rebound_in b clause node -> 0
         | _ -> (
-          let _    := tell_held g b clause node (local - 1);
-          let used := used_type g (local - 1);
-          let ty   := match true with
-            | _ when takes_name g clause node ->
-              taken_type (local_type g (local - 1))
-            | _ when writes_place g b clause node (local - 1) ->
-              local_type g (local - 1)
-            | _                                               -> borrowed_type used;
+          let _        := tell_held g b clause node (local - 1);
+          let original := local_type g (local - 1);
+          let taken    := match is_storage original with
+            | true  -> owned_in original
+            | false -> original;
+          let ty := match true with
+            | _ when takes_name g clause node                 -> taken
+            | _ when writes_place g b clause node (local - 1) -> original
+            | _ -> borrowed_type (used_type g (local - 1));
           hold_type g draft node ty (node_start b node)
         );
       hold_names g b draft clause (node_behind b clause node)
@@ -277,15 +265,11 @@ let may_hold : bytes -> u32 -> u32 -> bool :=
 // Whether a node is no part of a clause. A dictionary that a call left out has the source
 // of its binding, see fill_dictionary, so the tree tells where it stands.
 let lies_outside : bytes -> u32 -> u32 -> bool :=
-  | b clause node -> match true with
-    | _ when filled_name b node -> opposite (stands_among b (first_child b clause) node)
+  | b clause node -> match node_kind b node with
+    | 1 when node_fact b node = name_dictionary ->
+      opposite (stands_among b (first_child b clause) node)
     | _ when node_start b node < node_start b clause -> true
     | _ -> node_end b clause < node_end b node
-
-let filled_name : bytes -> u32 -> bool :=
-  | b node -> match node_kind b node = tree_name with
-    | true  -> node_fact b node = name_dictionary
-    | false -> false
 
 // The local around a clause that a node in it names, as its index plus one,
 // or zero. The clause's own inputs hide the names that they bind, and what its body
@@ -423,25 +407,17 @@ let push_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let capture_path : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b path held at -> match is_checked g held with
-    | true  -> capture_checked g b path held at
-    | false -> capture_part    g b path held at
-
-// The copy of a part. A field may have a mark that asks for a loan elsewhere.
-let capture_part : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b path held at -> (
-    let (ty, operand) := lower g b path;
-    match true with
-      | _ when generation_failed g -> (0, 0)
-      | _ when ty = held           -> (ty, operand)
-      | _ when owner_of ty = held  -> copy_part g b held operand at
-      | _                          -> (ty, operand)
-  )
-
-// The type of what a clause takes from a local.
-let taken_type : u32 -> u32 :=
-  | ty -> match is_storage ty with
-    | true  -> owned_in ty
-    | false -> ty
+    | true  -> match copied_local g b path with
+      | 0    -> copy_checked g b path held at
+      | kept -> copy_value g b held (local_operand g (kept - 1)) at
+    | false -> (
+      let (ty, operand) := lower g b path;
+      match true with
+        | _ when generation_failed g -> (0, 0)
+        | _ when ty = held           -> (ty, operand)
+        | _ when owner_of ty = held  -> copy_part g b held operand at
+        | _                          -> (ty, operand)
+    )
 
 // A local that a clause holds. An owner is lent, and so is what a place has of one.
 let hold_local : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=

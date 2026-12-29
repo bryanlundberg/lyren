@@ -11,10 +11,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// The owner of the entry of a tag and a copy. It may equal either_owner, since the code
-// of a type tells a product from a sum, and placed_type, which has the entry alone, only
-// gets those that own something, as no copy does.
-let checked_owner := 65533
+// A checked row owns a block. Its entry must stay distinct from the sums
+// that placed_type recognises by owner alone.
+let checked_owner := 65530
 
 let is_checked : bytes -> u32 -> bool :=
   | g ty -> match true with
@@ -34,46 +33,34 @@ let find_spot : bytes -> bytes -> u32 -> (u32, u32, u32, u32, u32, u32) :=
     let atom  := child_of b place;
     let (whole, element, told, hides) := followed_path g b atom;
     match node_kind b place with
-      | 26 when hides -> field_spot g b (unlent whole) (sibling_of b atom)
-        (find_spot g b atom)
+      | 26 when hides -> (
+        let (slice, place, last, reached, word, before) := find_spot g b atom;
+        let ty := unlent whole;
+        match reached with
+          | 0 -> no_spot 0
+          | _ -> (
+            let label := sibling_of b atom;
+            let (_, at) := field_words g b ty 0 (first_field g b ty) label word;
+            (slice, place, last, reached, at, before)
+          )
+      )
       | 30 -> (
         let index := child_of b (sibling_of b atom);
-        let spot  := match hides with
-          | true  -> find_spot g b atom
-          | false -> no_spot 0;
         match true with
-          | _ when hides    -> item_spot g b element index spot
+          | _ when hides    -> item_spot g b element index (find_spot g b atom)
           | _ when 0 < told -> no_spot 0
-          | _               -> first_spot b atom element index
+          | _ when node_with b index tree_infix operator_range -> (
+            let from := first_child b index;
+            let past := bound_number b (unwrapped b (next_sibling b from));
+            (atom, bound_number b (unwrapped b from), past - 1, 0, 0, 0)
+          )
+          | _ -> (
+            let place := bound_number b (unwrapped b index);
+            (atom, place, place, element, 0, 0)
+          )
       )
       | _  -> no_spot 0
   )
-
-let selects_part : bytes -> u32 -> bool :=
-  | b index -> node_with b index tree_infix operator_range
-
-// The index or the range that the length has to allow.
-let first_spot : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32, u32) :=
-  | b slice element index -> match selects_part b index with
-      | false -> (
-        let place := bound_number b (unwrapped b index);
-        (slice, place, place, element, 0, 0)
-      )
-      | true  -> (
-        let from := first_child b index;
-        let past := bound_number b (unwrapped b (next_sibling b from));
-        (slice, bound_number b (unwrapped b from), past - 1, 0, 0, 0)
-      )
-
-let field_spot :
-  bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32, u32, u32) ->
-    (u32, u32, u32, u32, u32, u32) :=
-  | g b ty label (slice, place, last, reached, word, before) -> match reached with
-      | 0 -> no_spot 0
-      | _ -> (
-        let (_, at) := field_words g b ty 0 (first_field g b ty) label word;
-        (slice, place, last, reached, at, before)
-      )
 
 // An index behind a range counts from its start. One of an array inside the element
 // goes on in the words of that array, unless it has several elements in a word.
@@ -81,16 +68,17 @@ let item_spot :
   bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32, u32, u32) ->
     (u32, u32, u32, u32, u32, u32) :=
   | g b element index (slice, place, last, reached, word, before) -> (
-    let first := match selects_part b index with
+    let range := node_with b index tree_infix operator_range;
+    let first := match range with
       | true  -> first_child b index
       | false -> index;
     let count := bound_number b (unwrapped b first);
     match true with
       | _ when slice = 0   -> no_spot 0
-      | _ when reached = 0 -> match selects_part b index with
+      | _ when reached = 0 -> match range with
         | true  -> (slice, place + count, last, 0, 0, 0)
         | false -> (slice, place + count, last, element, 0, 0)
-      | _ when selects_part b index -> no_spot 0
+      | _ when range -> no_spot 0
       | _ when 0 < packed_bytes g reached ->
         (slice, place, last, element, 0, before + count * element_items g element)
       | _ when 0 < packed_bytes g element -> no_spot 0
@@ -105,8 +93,11 @@ let item_spot :
 let checked_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b clause node ty -> (
     let (slice, _, _, reached, _, _) := find_spot g b node;
+    let copies := match is_array ty with
+      | true  -> opposite (owned_element_array g ty)
+      | false -> printable ty;
     match true with
-      | _ when opposite (printable ty)     -> 0
+      | _ when opposite copies             -> 0
       | _ when words_of ty = 0             -> 0
       | _ when row_words < words_of ty + 1 -> 0
       | _ when slice = 0            -> 0
@@ -119,12 +110,6 @@ let checked_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         close_product g checked_owner 2 lacking_expression at
       )
   )
-
-// The tag and the copy, once the clause is made. The clause around may have them.
-let capture_checked : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b node held at -> match copied_local g b node with
-    | 0    -> copy_checked g b node held at
-    | kept -> (held, local_operand g (kept - 1))
 
 let copy_checked : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node held at -> (
@@ -152,15 +137,36 @@ let copy_checked : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let _     := emit_text    g " < ";
         let _     := emit_operand g b length;
         let _     := emit_text g " with | true -> (1";
-        let _     := match octets with
-          | true  -> (
+        let part  := part_type g held 1;
+        let _     := match true with
+          | _ when is_array part -> (
+            let (_, _, _, reached, word, before) := spot;
+            let (offset, _) := flat_word g reached word;
+            let step := match packed_bytes g element with
+              | 0 -> 4
+              | n -> n;
+            let _     := emit_text g ", block_part m ";
+            let _     := emit_operand g b whole;
+            let _     := emit_byte g 32;
+            let width := elements_size g element 1;
+            let _ := emit_spot g b (whole + 1) index width ((before + offset) * step);
+            let _ := emit_byte g 32;
+            emit_decimal g (elements_size g part 1)
+          )
+          | _ when octets -> (
             let _ := emit_text g ", ";
             emit_octet g b whole index
           )
-          | false -> spot_words g b element whole index spot count 0;
-        let _ := emit_text   g ") | false -> (0";
-        let _ := emit_absent g count;
-        let _ := emit_text   g ");";
+          | _             -> spot_words g b element whole index spot count 0;
+        let _ := emit_text g ") | false -> (0";
+        // Cleanup and copying both need a live block even when the tag is zero.
+        let _ := match is_array part with
+          | false -> emit_absent g count
+          | true  -> (
+            let _ := emit_text g ", bytes_new m ";
+            emit_decimal g (elements_size g part 1)
+          );
+        let _ := emit_text g ");";
         (held, first)
       )
   )
@@ -192,7 +198,7 @@ let read_copied : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       let _   := check_bound g b type_word (constant_operand 0) (named_limit tag) at;
       match generation_failed g with
         | true  -> (0, 0)
-        | false -> (part_type g (local_type g local) 1, tag + 1)
+        | false -> copy_part g b (part_type g (local_type g local) 1) (tag + 1) at
     )
 
 // Whether a clause may read a part behind the slice that has none of these copies, as a
@@ -211,7 +217,7 @@ let reads_behind : bytes -> bytes -> u32 -> u32 -> bool :=
 let only_called : bytes -> u32 -> bool :=
   | b clause -> (
     let last    := nodes_at b (node_start b clause);
-    let binding := binding_of b clause last;
+    let binding := ending_in b tree_binding clause last;
     match binding with
       | 0 -> false
       | _ -> (
@@ -222,18 +228,13 @@ let only_called : bytes -> u32 -> bool :=
       )
   )
 
-let binding_of : bytes -> u32 -> u32 -> u32 :=
-  | b clause node -> match true with
+let ending_in : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b kind clause node -> match true with
     | _ when node = 0 -> 0
-    | _ when opposite (node_kind b node = tree_binding) ->
-      binding_of b clause (node_before b node)
-    | _ when unwrapped b (final_child b (first_child b node)) = clause -> node
-    | _ -> binding_of b clause (node_before b node)
-
-let final_child : bytes -> u32 -> u32 :=
-  | b child -> match next_sibling b child with
-    | 0    -> child
-    | next -> final_child b next
+    | _ when opposite (node_kind b node = kind) ->
+      ending_in b kind clause (node_before b node)
+    | _ when unwrapped b (last_sibling b (first_child b node)) = clause -> node
+    | _ -> ending_in b kind clause (node_before b node)
 
 let used_as_value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b name inputs from last node -> match true with
@@ -269,19 +270,10 @@ let kept_for_later : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when opposite (lies_inside b call node) ->
       kept_for_later b call from (node_before b node)
     | _ when node_kind b node = tree_clauses    ->
-      match has_arms b node (nodes_at b (node_start b node)) with
-        | true  -> kept_for_later b call from (node_before b node)
-        | false -> true
+      match ending_in b tree_match node (nodes_at b (node_start b node)) with
+        | 0 -> true
+        | _ -> kept_for_later b call from (node_before b node)
     | _ when opposite (node_kind b node = tree_apply) ->
       kept_for_later b call from (node_before b node)
     | _ when prelude_code b (first_child b node) = word_future -> true
     | _ -> kept_for_later b call from (node_before b node)
-
-// Whether these clauses are the arms of a match, which run where it stands.
-let has_arms : bytes -> u32 -> u32 -> bool :=
-  | b clauses node -> match true with
-    | _ when node = 0 -> false
-    | _ when opposite (node_kind b node = tree_match)     ->
-      has_arms b clauses (node_before b node)
-    | _ when final_child b (first_child b node) = clauses -> true
-    | _ -> has_arms b clauses (node_before b node)

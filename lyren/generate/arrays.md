@@ -219,8 +219,9 @@ let main :=
   hides the length, a tag in front of the copy tells whether the element was there, and
   the read fails with `bounds` if it was not, see [checked_parts.lyr](checked_parts.lyr).
   A clause with a name that is only called, and not from another clause or a future, ends
-  before the array and reads behind the loan. In any other one a whole row of such a slice
-  is unsupported. See [captured.lyr](../.x/tests/types/arrays/captured.lyr) and
+  before the array and reads behind the loan. An escaping clause that reads a copyable
+  row keeps its own block behind the tag. Each read copies that block.
+  See [captured.lyr](../.x/tests/types/arrays/captured.lyr) and
   [hidden_captures.lyr](../.x/tests/types/arrays/hidden_captures.lyr).
 
 ## Inner arrays
