@@ -156,6 +156,46 @@ test('the tree lesson visits every branch in the chosen order', async () => {
   }
 })
 
+test('the Galois lesson counts fixed maps and includes each distinct root once', async () => {
+  const { lessonDialect } = await import('../public/playground/lessons.js')
+  assert.equal(lessonDialect('ex-galois'), 'full')
+  assert.equal(load('examples/ex-galois.in').length, 0)
+  const source = example('ex-galois')
+  const sample = JSON.stringify('0110\n')
+  assert.ok(source.includes(sample))
+  async function run(input) {
+    const reply = await full('run', source.replace(sample, JSON.stringify(input)))
+    assert.ok(reply.ok, reply.error)
+    assert.equal(reply.written, Buffer.byteLength(reply.output))
+    return reply.output
+  }
+
+  // Opposite roots give (T² - 5)² - 24.
+  const expected = 'map   image in basis [1,r2,r3,r6]\n' +
+    '++    0 1 1 0  fixes input\n-+    0 -1 1 0\n' +
+    '+-    0 1 -1 0\n--    0 -1 -1 0\n' +
+    'degree 4 / stabilizer size 1\nminimal polynomial, leading first: 1 0 -10 0 1\n'
+  for (const input of ['0110\n', '0110', '0110\n1234']) {
+    assert.equal(await run(input), expected)
+  }
+  for (const [input, fixed, polynomial] of [
+    ['0001', ['++', '--'], '1 0 -6'],
+    ['0100', ['++', '+-'], '1 0 -2'],
+    ['0010', ['++', '-+'], '1 0 -3'],
+    ['7000', ['++', '-+', '+-', '--'], '1 -7'],
+    ['0000', ['++', '-+', '+-', '--'], '1 0']
+  ]) {
+    const lines = (await run(input)).split('\n')
+    const marks = lines.filter(line => line.endsWith('fixes input'))
+    assert.deepEqual(marks.map(line => line.slice(0, 2)), fixed)
+    assert.equal(lines[5], 'degree ' + 4 / fixed.length + ' / stabilizer size ' + fixed.length)
+    assert.equal(lines[6], 'minimal polynomial, leading first: ' + polynomial)
+  }
+  for (const input of ['', '011', '01x0', '01100', '0000\r\n']) {
+    assert.equal(await run(input), 'Expected four digits followed by LF or EOF.\n')
+  }
+})
+
 test('each repair lesson fails before the suggested edit and passes after it', async () => {
   const { lessonDialect } = await import('../public/playground/lessons.js')
   const repairs = [

@@ -137,6 +137,11 @@ The [worker tests](tests/worker.cjs) compare the output with the original
 they run both the starter and the suggested fix. Expect just `F` and `P`
 respectively, without a newline.
 
+In the full [Galois workshop](guide/ex-galois.en.md), change the four digits
+in `main`. The worker checks all four sign choices, the fixed maps and the
+polynomial for orbits of size one, two and four. The separate
+[general project](../lyren/examples/galois/) uses S0.
+
 The [editor policy](core/editor.lyr) decides how the reader responds to
 edits, queued runs and worker replies in the full dialect.
 [reader_state.lyr](tools/reader_state.lyr) translates between these decisions

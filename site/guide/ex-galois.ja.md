@@ -6,187 +6,134 @@
 自己同型は積を保ちます．符号を選ぶ前に √6 を積で書いてみてください．
 :::
 
-自己同型群の作用で変わらない元を求め，固定体を調べます．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/galois)
+別の S0 プロジェクトでは，各部分群の固定体を求めます．[プロジェクトを開く](https://github.com/ubugeeei-prod/lyren/tree/main/lyren/examples/galois)
 
 ```lyren
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(read, write)
-let env.s0.mem.(bytes, get, size)
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(log),
+  num.(i32, u8, u32),
+  option.(none, option, some),
+  text.(bytes, str, string),
+)
 
-let q := new (u32, u32, u32, u32)
+let env.std.(io.(print, println), text)
+
+let element := (
+  | q (i32, i32, i32, i32)
+)
 
 let main :=
   | () -> (
-    let a     := read 0;
-    let b     := read 0;
-    let c     := read 0;
-    let d     := read 0;
-    let end   := read 0;
-    let valid := digit a + digit b + digit c + digit d;
-    match valid + ending end with
-      | 5 -> analyze (q (a - 48, b - 48, c - 48, d - 48))
-      | _ -> say (bytes "Expected four digits followed by LF or EOF.\n")
+    let input := "0110\n";
+    let line  := match text.cut "\n" input with
+      | some (first, _) -> first
+      | none            -> input;
+    read (str.bytes line)
   )
 
-let digit : u32 -> u32 :=
-  | n -> match n - 48 < 10 with
-    | true  -> 1
-    | false -> 0
+let read : bytes -> () / log :=
+  | data when slice.len data = 4 -> (
+    match (digit data[0], digit data[1], digit data[2], digit data[3]) with
+      | (some a, some b, some c, some d) -> analyze (q (a, b, c, d))
+      | _                                -> invalid ()
+  )
+  | _                            -> invalid ()
 
-let ending : u32 -> u32 :=
-  | n -> match n with
-    | 10         -> 1
-    | 4294967295 -> 1
-    | _          -> 0
+let digit : u8 -> option i32 :=
+  | b when 48 ≤ b ∧ b < 58 -> some (i32 b - 48)
+  | _                      -> none
 
-let analyze : q -> u32 :=
+let invalid : () -> () / log :=
+  | () -> println "Expected four digits followed by LF or EOF."
+
+let analyze : element -> () / log :=
   | x -> (
-    let _      := say (bytes "map   image in basis [1,r2,r3,r6]\n");
-    let degree := orbit x 0;
-    let _      := say (bytes "degree ");
-    let _      := number degree;
-    let _      := say (bytes " / stabilizer size ");
-    let _      := number (4 / degree);
-    let _      := say (bytes "\nminimal polynomial, leading first:");
+    println "map   image in basis [1,r2,r3,r6]";
+    let (degree, stable) := orbit x 4;
+    println "degree ${degree} / stabilizer size ${stable}";
+    print "minimal polynomial, leading first:";
     coefficients x degree 0
   )
 
-let orbit : q -> u32 -> u32 :=
-  | x i -> match i with
-    | 4 -> 0
-    | _ -> (
-      let y := image x i;
-      let _ := sign (i % 2);
-      let _ := sign (i / 2);
-      let _ := say (bytes "    ");
-      let _ := show y;
-      let _ := match same x y with
-        | true  -> say (bytes "  fixes input")
-        | false -> 0;
-      let _     := write 10;
-      let count := fresh x i 0;
-      count + orbit x (i + 1)
-    )
-
-let sign : u32 -> u32 :=
-  | bit -> match bit with
-    | 0 -> write 43
-    | _ -> write 45
-
-let show : q -> u32 :=
-  | (q (a,b,c,d)) -> (
-    let _ := number a;
-    let _ := write 32;
-    let _ := number b;
-    let _ := write 32;
-    let _ := number c;
-    let _ := write 32;
-    number d
+// Count distinct images and maps fixing the input independently.
+let orbit : element -> u32 -> (u32, u32) / log :=
+  | _ 0    -> (0, 0)
+  | x left -> (
+    let i := 4 - left;
+    let y := image x i;
+    let q (a, b, c, d) := y;
+    let (mark, fixes) := match same x y with
+      | true  -> ("  fixes input", u32 1)
+      | false -> ("", u32 0);
+    println "${signs i}    ${a} ${b} ${c} ${d}${mark}";
+    let count := match fresh x i i with
+      | true  -> u32 1
+      | false -> u32 0;
+    let (degree, stable) := orbit x (left - 1);
+    (count + degree, fixes + stable)
   )
 
-// Select k distinct images to supply the constant terms of k factors.
-let coefficients : q -> u32 -> u32 -> u32 :=
-  | x degree k -> match degree < k with
-    | true  -> write 10
-    | false -> (
-      let _ := write 32;
-      let _ := rational (coefficient x 0 k);
-      coefficients x degree (k + 1)
-    )
+let signs : u32 -> string :=
+  | 0 -> "++"
+  | 1 -> "-+"
+  | 2 -> "+-"
+  | _ -> "--"
 
-let rational : q -> u32 :=
-  | (q (a,b,c,d)) -> (match same (q (a,b,c,d)) (q (a,0,0,0)) with
-    | true  -> number a
-    | false -> say (bytes "NONRATIONAL"))
-
-let coefficient : q -> u32 -> u32 -> q :=
-  | x i k -> match k with
-    | 0            -> q (1,0,0,0)
-    | _ when i = 4 -> q (0,0,0,0)
-    | _ -> (
-      let skip := coefficient x (i + 1) k;
-      match fresh x i 0 with
-        | 0 -> skip
-        | _ -> (
-          let rest := coefficient x (i + 1) (k - 1);
-          subtract skip (multiply (image x i) rest)
-        )
-    )
-
-let subtract : q -> q -> q :=
-  | left right -> (
-    let q (a,b,c,d) := left;
-    let q (e,f,g,h) := right;
-    q (a - e, b - f, c - g, d - h)
+let coefficients : element -> u32 -> u32 -> () / log :=
+  | x left k -> (
+    match coefficient x 4 k with
+      | q (a, 0, 0, 0) -> print " ${a}"
+      | _              -> print " NONRATIONAL";
+    match left with
+      | 0 -> println ""
+      | _ -> coefficients x (left - 1) (k + 1)
   )
 
-let multiply : q -> q -> q :=
-  | left right -> (
-    let q (a,b,c,d) := left;
-    let q (e,f,g,h) := right;
+// Choose k distinct images to supply the constant terms of the factors.
+let coefficient : element -> u32 -> u32 -> element :=
+  | _ _ 0    -> q (1, 0, 0, 0)
+  | _ 0 _    -> q (0, 0, 0, 0)
+  | x left k -> (
+    let i    := left - 1;
+    let skip := coefficient x (left - 1) k;
+    match fresh x i i with
+      | false -> skip
+      | true  -> (
+        let rest := coefficient x (left - 1) (k - 1);
+        subtract skip (multiply (image x i) rest)
+      )
+  )
+
+let subtract : element -> element -> element :=
+  | (q (a, b, c, d)) (q (e, f, g, h)) -> q (a - e, b - f, c - g, d - h)
+
+let multiply : element -> element -> element :=
+  | (q (a, b, c, d)) (q (e, f, g, h)) -> (
     let r := a * e + 2 * b * f + 3 * c * g + 6 * d * h;
     let s := a * f + b * e + 3 * c * h + 3 * d * g;
     let t := a * g + c * e + 2 * b * h + 2 * d * f;
     let u := a * h + d * e + b * g + c * f;
-    q (r,s,t,u)
+    q (r, s, t, u)
   )
 
-let fresh : q -> u32 -> u32 -> u32 :=
-  | x i j -> match i = j with
-    | true  -> 1
-    | false -> match same (image x i) (image x j) with
-      | true  -> 0
-      | false -> fresh x i (j + 1)
+// Compare this image with the n earlier ones before counting it.
+let fresh : element -> u32 -> u32 -> bool :=
+  | _ _ 0 -> true
+  | x i n -> match same (image x i) (image x (n - 1)) with
+    | true  -> false
+    | false -> fresh x i (n - 1)
 
-let same : q -> q -> bool :=
-  | left right -> (
-    let q (a,b,c,d) := left;
-    let q (e,f,g,h) := right;
-    match a = e with
-      | false -> false
-      | true  -> match b = f with
-        | false -> false
-        | true  -> match c = g with
-          | false -> false
-          | true  -> d = h
-  )
+let same : element -> element -> bool :=
+  | (q (a, b, c, d)) (q (e, f, g, h)) ->
+    decide_bool ((a = e) ∧ (b = f) ∧ (c = g) ∧ (d = h))
 
-let image : q -> u32 -> q :=
-  | x i -> (
-    let q (a,b,c,d) := x;
-    match i with
-    | 0 -> q (a,b,c,d)
-    | 1 -> q (a,0 - b,c,0 - d)
-    | 2 -> q (a,b,0 - c,0 - d)
-    | _ -> q (a,0 - b,0 - c,d))
-
-let number : u32 -> u32 :=
-  | n -> match n < 2147483648 with
-    | true  -> decimal n
-    | false -> (
-      let _ := write 45;
-      decimal (0 - n)
-    )
-
-let decimal : u32 -> u32 :=
-  | n -> (
-    let _ := match n / 10 with
-      | 0 -> 0
-      | _ -> decimal (n / 10);
-    write (48 + n % 10)
-  )
-
-let say : bytes -> u32 :=
-  | s -> send s 0
-
-let send : bytes -> u32 -> u32 :=
-  | s i -> match i = size s with
-    | true  -> 0
-    | false -> (
-      let _ := write (get (s,i));
-      send s (i + 1)
-    )
+let image : element -> u32 -> element :=
+  | x 0                -> x
+  | (q (a, b, c, d)) 1 -> q (a, 0 - b, c, 0 - d)
+  | (q (a, b, c, d)) 2 -> q (a, b, 0 - c, 0 - d)
+  | (q (a, b, c, d)) _ -> q (a, 0 - b, 0 - c, d)
 
 ```
 
@@ -196,7 +143,9 @@ Playground で開く
 
 ## 数体の元を読む {#basis}
 
-先頭行の 4 桁 abcd は，K = ℚ(√2, √3) の元 a + b√2 + c√3 + d√6 を表します．初期値 0110 は √2 + √3 です．この座標が一意に決まる理由を確認します．有理数 r，s で √3 = r + s√2 と書けたとすると，両辺の 2 乗から 2rs = 0 です．すると 3 または 3/2 が有理数の平方になり，矛盾します．平方根を 1 つ加えるたびに拡大次数は 2 倍になり，4 つの基底元が必要になります．
+`main` の `"0110\n"` を書き換えて試しましょう．先頭行の 4 桁 abcd は，K = ℚ(√2, √3) の元 a + b√2 + c√3 + d√6 を表します．初期値 0110 は √2 + √3 です．この座標が一意に決まる理由を確認します．有理数 r，s で √3 = r + s√2 と書けたとすると，両辺の 2 乗から 2rs = 0 です．すると 3 または 3/2 が有理数の平方になり，矛盾します．平方根を 1 つ加えるたびに拡大次数は 2 倍になり，4 つの基底元が必要になります．
+
+改行のない `"0110"` でも結果は同じです．`"011"` と `"01100"` は長さの検査で，`"01x0"` は数字の検査で拒否されます．読み取るのは先頭行だけです．
 
 ## 軌道をたどる {#orbit}
 
@@ -214,7 +163,9 @@ minimal polynomial, leading first: 1 0 -10 0 1
 
 ## 異なる一次因子を掛ける {#product}
 
-新しい像 y が現れるたびに (T − y) を掛けます．coefficient は各因子から T を選ぶ枝と −y を選ぶ枝を足し合わせます．次数を k だけ下げるには，ちょうど k 回だけ後者を選びます．0110 では符号が逆の像を組にすると，2 乗は 5 + 2√6 と 5 − 2√6 です．積は (T² − 5)² − 24 = T⁴ − 10T² + 1 になります．
+`orbit` は，像が入力と一致する写像を安定化群に数えます．一方，次数に加えるのは，`fresh` がそれまでの行に同じ像を見つけなかった場合だけです．2 つの数の積が 4 になることを確かめましょう．
+
+新しい像 y が現れるたびに (T − y) を掛けます．`coefficient` は各因子から T を選ぶ枝と −y を選ぶ枝を足し合わせます．次数を k だけ下げるには，ちょうど k 回だけ後者を選びます．0110 では符号が逆の像を組にすると，2 乗は 5 + 2√6 と 5 − 2√6 です．積は (T² − 5)² − 24 = T⁴ − 10T² + 1 になります．
 
 ## 最小である理由 {#minimal}
 
@@ -222,12 +173,12 @@ minimal polynomial, leading first: 1 0 -10 0 1
 
 ## 整数の範囲を確認する {#limits}
 
-環演算は 2³² を法として行い，最後に符号付きの整数として表示します．入力が各桁 9 以下なら各共役の絶対値は 60 未満です．各係数は最大 4 個の共役の積を最大 6 項足したものです．6 × 60⁴ でも符号付き 32 ビットに収まります．入力の範囲を広げるときはこの評価も更新してください．
+4 つの座標を符号付き 32 ビット整数で表します．入力が各桁 9 以下なら，4 項の絶対値の和も 60 未満です．各係数は最大 4 個の共役の積を最大 6 項足したものです．6 × 60⁴ でも符号付き 32 ビットに収まります．入力の範囲を広げるときはこの評価も更新してください．
 
 :::answer 0001 の固定体を予想する
 ++ と -- が √6 を固定します．両者で不変な元の基底は 1 と √6 なので，固定体は ℚ(√6) です．異なる 2 つの根から T² − 6 が得られます．0100 と 0010 で残りの 2 次部分体を確認し，最後に 7000 を試してください．
 :::
 
 :::sources
-[S0](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · Arithmetic](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/14-data.md#arithmetic)
 :::
