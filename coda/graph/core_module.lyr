@@ -59,6 +59,7 @@ let {pub} extent  := bounds + 4 * (section_count + 3)
 
 let section_count := 8
 
+// A host can supply memory (true) or let the module define it (false).
 // What the outside sees of a module. A component sees only the exports of the text, and
 // one that passes texts the memory as well. Everybody else also gets the reason of a trap.
 //
@@ -66,7 +67,7 @@ let section_count := 8
 // come from `e` as `r` and `w` there, and each export has its number as its name. `send`
 // and `stop` are for a component alone, see sending.lyr.
 let {pub} audience := (
-  | host
+  | host bool
   | component
   | component_with_texts
 )
@@ -97,7 +98,12 @@ let {pub} plan : bytes -> audience -> u32 -> u32 :=
       |> table.types b (count + imported + own);
     let foreign :=
       wasm_types.section b (count + imported + own + signatures.number b) types;
-    let functions := import_section b seen_by count foreign;
+    let borrowed := match seen_by with
+      | host supplied -> match supplied with
+        | true  -> 1
+        | false -> 0
+      | _             -> 0;
+    let functions := import_section b seen_by borrowed count foreign;
     let serving   := count + streams + sends + taken;
     let memories  := binary.number b defined functions
       |> indices b 0 count
@@ -105,7 +111,9 @@ let {pub} plan : bytes -> audience -> u32 -> u32 :=
       |> maybe_index b sends (count + bytes + 2)
       |> indices b serving (serving + services.own b);
     let tables  := setting.checked memories |> table.section b;
-    let exports := memory_section b tables;
+    let exports := match borrowed with
+      | 0 -> memory_section b tables
+      | _ -> tables;
     let _       := global_section b;
     let filling := export_section b seen_by (imported + count) exports;
     let codes   := setting.checked filling |> table.elements b;
@@ -202,8 +210,9 @@ let {pub} service_imports : bytes -> bytes -> u32 -> u32 -> u32 :=
       |> maybe_import b (services.has_copy b) from "b" (first + counts + sizes)
   )
 
-let import_section : bytes -> audience -> u32 -> u32 -> u32 :=
-  | b seen_by count to -> (
+// Memory adds an import entry without taking a function index.
+let import_section : bytes -> audience -> u32 -> u32 -> u32 -> u32 :=
+  | b seen_by borrowed count to -> (
     let reads  := setting.has_read  b;
     let writes := setting.has_write b;
     let sends  := setting.has_send  b;
@@ -213,7 +222,7 @@ let import_section : bytes -> audience -> u32 -> u32 -> u32 :=
     let asks   := ends + stops;
     let taken  := services.taken b;
     let wanted := host_type.count b;
-    let added  := reads + writes + 2 * sends + stops + taken + wanted;
+    let added  := reads + writes + 2 * sends + stops + taken + wanted + borrowed;
     let (from, reader, writer) := match is_inside seen_by with
       | true  -> ("e", "r", "w")
       | false -> ("env", "read", "write");
@@ -228,11 +237,23 @@ let import_section : bytes -> audience -> u32 -> u32 -> u32 :=
           |> maybe_import b stops  from "x" ends
           |> service_imports b from asks
           |> host_type.entries b (asks + taken + services.own b)
+          |> memory_import b borrowed
   )
+
+// Memory kind 2, unshared memory32, minimum only. The host chooses the maximum.
+let memory_import : bytes -> u32 -> u32 -> u32 :=
+  | b borrowed to -> match borrowed with
+    | 0 -> to
+    | _ ->
+      name_bytes b "env" to
+        |> name_bytes b "memory"
+        |> binary.byte b 2
+        |> binary.byte b 0
+        |> binary.number b (cells.load4 b places.memory)
 
 let is_inside : audience -> bool :=
   | seen_by -> match seen_by with
-    | host                 -> false
+    | host _               -> false
     | component            -> true
     | component_with_texts -> true
 
@@ -310,11 +331,11 @@ let export_section : bytes -> audience -> u32 -> u32 -> u32 :=
     let has_mem := match cells.load4 b places.memory with
       | 0 -> 0
       | _ -> match seen_by with
-        | host                 -> 1 - has_memory_export b 0 shown
+        | host _               -> 1 - has_memory_export b 0 shown
         | component            -> 0
         | component_with_texts -> 1;
     let has_spend := match seen_by with
-      | host                 -> setting.has_spend b
+      | host _               -> setting.has_spend b
       | component            -> 0
       | component_with_texts -> 0;
     let entries   := shown + has_mem + has_spend;

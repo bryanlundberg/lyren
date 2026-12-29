@@ -168,6 +168,16 @@ instructions once more.
 A signed division by a literal other than -1 needs no code around it, for only that one is no
 division in WebAssembly.
 
+## Imported memory
+
+For [a core library with host memory](../../lyren/build/web/core.md#supply-memory-at-instantiation),
+prefix the Wire v2 input with the byte `M` (77). This requests an unshared
+memory32 import `env.memory` with the module's page count as its minimum
+and no maximum. The export still names memory zero. The `lyren.memory`
+custom section records that minimum as a little-endian u32. Use unoptimized
+Wire here. A host can supply extra pages, so the compiler keeps the
+[checks that depend on a fixed end](#checks-that-the-engine-makes).
+
 ## Checks that the engine makes
 
 An access behind the end of the memory traps in WebAssembly as it does in Coda, so no code

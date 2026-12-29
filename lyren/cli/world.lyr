@@ -88,9 +88,9 @@ let build_core : dialect_choice -> native_room -> u32 -> u32 :=
   | choice (native_room (memory, stack)) at -> (
     let _ := match memory with
       | usual_memory   -> 0
-      | asked_memory _ -> fail "--wasm-core has fixed memory. Omit --memory.";
+      | asked_memory _ -> fail "Omit --memory. Use --host-buffer or --import-memory.";
     let _ := ensure (stack = 0) "--wasm-core uses the host stack. Omit --stack.";
-    let (first, typed, count) := core_options at false 0;
+    let (first, typed, kind) := core_options at false 0 false;
     let _ := match unit_dialect choice first with
       | in_full -> 0
       | in_s0   -> s0_unit first " is in S0. --wasm-core needs the full dialect.";
@@ -104,7 +104,7 @@ let build_core : dialect_choice -> native_room -> u32 -> u32 :=
         let _    := check_place path files;
         path
       );
-    let (declarations, wasm) := wasm_library files (core_exports count);
+    let (declarations, wasm) := wasm_library files kind;
     let _ := match types with
       | 0 -> 0
       | _ -> publish_binding types declarations;
@@ -114,15 +114,15 @@ let build_core : dialect_choice -> native_room -> u32 -> u32 :=
 // Both library requests prefix the Wire module with the binding information
 // for the driver and a zero. Pass only the module to the core writer.
 let library_kind := (
-  | core_exports u32
+  | core_exports (u32, bool)
   | jspi_entry
 )
 
 let wasm_library : bytes -> library_kind -> (u32, u32) :=
   | files kind -> (
-    let (parser, request) := match kind with
-      | core_exports count -> ("I", core_request count)
-      | jspi_entry         -> ("J", "J");
+    let (parser, request, imported) := match kind with
+      | core_exports (count, host_memory) -> ("I", core_request count, host_memory)
+      | jspi_entry -> ("J", "J", false);
     let unit := accepted_image files (joined_source files) for_program parser;
     let accepted (_, _, _, marks) := unit;
     let marked := for_wasm files "lsp_check" (end_of marks);
@@ -134,27 +134,38 @@ let wasm_library : bytes -> library_kind -> (u32, u32) :=
         | core_exports _ -> for_wasm files "next_coda" (stopped verdict);
     let start  := byte_after (buffer answer) 0 0;
     let module := slice answer start (length answer);
-    let wasm   := match ask "compile_core" "" [improved_or_plain module] with
+    // Fixed-size passes can infer an upper bound from a successful load.
+    // The host may supply more pages, so give M the original Wire module.
+    let (prefix, code) := match imported with
+      | true  -> ("M", module)
+      | false -> ("", improved_or_plain module);
+    let wasm := match ask "compile_core" prefix [code] with
       | finished output -> output
       | stopped verdict -> verdict_line "compile_core" verdict |> fatal 0 0;
     (slice answer 0 (start - 1), wasm)
   )
 
-let core_options : u32 -> bool -> u32 -> (u32, bool, u32) :=
-  | at typed count -> match option at with
+let core_options : u32 -> bool -> u32 -> bool -> (u32, bool, library_kind) :=
+  | at typed count imported -> match option at with
     | flag when matches flag "--types" -> (
       let _ := match typed with
         | true  -> fail "Give --types only once."
         | false -> 0;
-      core_options (at + 1) true count
+      core_options (at + 1) true count imported
     )
-    | flag when matches flag "--host-buffer" -> (
+    | flag when matches flag "--host-buffer"   -> (
       let _ := ensure (count = 0) "Give --host-buffer only once.";
       let n := core_length (option (at + 1)) 0 0;
       let _ := ensure (0 < n) "Expected --host-buffer BYTES from 1 to 4294967295.";
-      core_options (at + 2) typed n
+      core_options (at + 2) typed n imported
     )
-    | _                                      -> (at, typed, count)
+    | flag when matches flag "--import-memory" -> (
+      let _ := match imported with
+        | true  -> fail "Give --import-memory only once."
+        | false -> 0;
+      core_options (at + 1) typed count true
+    )
+    | _ -> (at, typed, core_exports (count, imported))
 
 // The byte length must fit one unsigned Wasm word. Check before multiplying.
 let core_length : u32 -> u32 -> u32 -> u32 :=

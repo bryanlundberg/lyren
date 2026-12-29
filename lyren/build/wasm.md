@@ -6,6 +6,8 @@ Use [`lyr build --wasm-core`](web/core.md) when your application owns the
 loop. Instantiate the module once and call public functions synchronously.
 Call `host_buffer()` for the byte offset and length in the exported memory.
 Use [`--host-buffer BYTES`](web/core.md#choose-a-buffer-size) to change the 1 MiB default.
+Add [`--import-memory`](web/core.md#supply-memory-at-instantiation) to
+supply a `WebAssembly.Memory` at instantiation.
 
 Use [`lyr build --wasm-poll`](web/poll.md) for async programs
 in the full dialect. It emits a core module, optionally with JavaScript and

@@ -387,11 +387,10 @@ forms](atomics.md#in-webassembly) an engine that knows the proposal for threads.
 
 Actions and charges add only the WebAssembly sections that a module needs:
 
-- A module with `memory` gets one memory whose minimum and maximum are its
-  page count, exported as `memory` unless an export of the module already
-  has that name. Each load and store emits the one of its width, such as
-  `i32.load16_u` or `i64.store`, with alignment 1. `mcpy` and `mfill` emit
-  `memory.copy` and `memory.fill`, which check before they write.
+- A module with `memory` defines a fixed memory of that page count unless
+  [the host supplies it](webassembly.md#imported-memory). It exports `memory`
+  unless that name is taken. Loads and stores use their width and alignment 1.
+  `mcpy` and `mfill` use `memory.copy` and `memory.fill`, which check before writing.
 - [Start data](data.md) becomes a data section with an active segment for each of its
   own. An engine can have a limit for their number, such as 100,000.
 - `chk` leads to an `unreachable` for the opposite of its test. The engine makes
@@ -424,6 +423,7 @@ verdict about the module, and the interpreter runs it.
 | --- | --- |
 | `unsupported imports` | The module has an [import](imports.md) that does not come from `"wasm"` |
 | `unsupported instruction` | The module uses `spawn` or `join`, or, for `compile` alone, `send` or `stop` |
+| `unsupported memory` | The `M` prefix requested a memory import for a module without memory |
 | `unsupported loop with two entries` | A loop can be entered at two blocks, so no nesting has its shape |
 | `unsupported size` | The [work](#refusals) for the module and one unit for every 200 bytes of start data are more than 1,600,000 (`compile_wasi`: 520,000), there is more [start data](data.md) than fits, or its types, imports, table, memory, globals, exports and code take more than 1,048,576 bytes |
 

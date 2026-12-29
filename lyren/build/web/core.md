@@ -89,19 +89,60 @@ Expect `2621440 42`. The option takes a positive decimal byte count up to
 must fit in 4 GiB. If the build reports N38 for the host buffer, reduce the
 requested size. The host must also be able to allocate the memory at load time.
 
+## Supply memory at instantiation
+
+The module defines a fixed memory by default. Use `--import-memory` to supply an unshared
+`WebAssembly.Memory` as `env.memory`. The module re-exports the same
+object. You can combine this option with `--host-buffer` and `--types`.
+
+```bash
+"$lyr" build --dialect full --wasm-core --import-memory --host-buffer 4194304 \
+  "$src" --out "$out/host.wasm"
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+
+const module = await WebAssembly.compile(await readFile('./host.wasm'))
+const [layout] = WebAssembly.Module.customSections(module, 'lyren.memory')
+const minimum = new DataView(layout).getUint32(0, true)
+const memory = new WebAssembly.Memory({ initial: minimum })
+const { exports } = await WebAssembly.instantiate(module, { env: { memory } })
+const [base, length] = exports.host_buffer().map(n => n >>> 0)
+const xs = new Uint32Array(memory.buffer, base, length / 4)
+xs[0] = 42
+console.log(exports.memory === memory, xs.byteLength, exports.first(base, xs.length))
+JS
+)
+```
+
+Expect `true 4194304 42`. The `lyren.memory` custom section holds the
+minimum size in 64 KiB pages as one little-endian unsigned 32-bit integer.
+It includes the guest storage and the host buffer rounded up to whole
+pages. The engine rejects an undersized or shared memory when linking.
+
+To fill the buffer before instantiation when you know the requested byte
+count, use `(minimum - Math.ceil(bytes / 65536)) * 65536` as the offset.
+Leave earlier bytes zeroed and exclusive to this instance.
+
+Extra pages beyond the minimum belong to the host. After `memory.grow`
+between calls, create fresh views over `memory.buffer`. The guest heap
+and the range reported by `host_buffer()` stay unchanged.
+
 ## Ownership and representation
 
 - Call `host_buffer()` once on the instance. It returns the byte offset
   and the exact byte length of the host region as two unsigned 32-bit
   words. JS receives signed Wasm integers, so use `>>> 0` for each.
   The offset can be zero. Earlier bytes belong to Lyren.
-- Memory has a fixed size. The host region starts on a 64 KiB page boundary.
+- The host region starts on a 64 KiB page boundary.
   Only the allocation rounds up to whole pages. Leave any trailing padding
-  unused. With the default size, the last 1 MiB still belongs to the host.
+  unused. The default buffer occupies the last 1 MiB of the minimum size.
 - For a `slice u32`, pass the **byte offset** and **element count** as
   two arguments. Use four-byte alignment and little-endian elements.
-  Keep the whole range inside the host buffer. For example, use
-  `xs.subarray(1)` to get the offset and count of the last two elements.
+  Keep the slice within the host buffer or extra host pages.
+  For example, use `xs.subarray(1)` to get the offset and count of the
+  last two elements.
   An arbitrary offset can refer to guest storage. The raw interface
   trusts the caller to supply a valid slice.
 - The host owns the bytes. Lend them for the call and reuse them once it
@@ -110,7 +151,7 @@ requested size. The host must also be able to allocate the memory at load time.
 - The last file's `{pub}` functions are the entry points. A private
   `main` stays private and never runs at instantiation. The names `memory`
   and `host_buffer` are reserved for the two host exports. Pure arithmetic
-  needs no imports.
+  needs no function imports.
   Inspect `WebAssembly.Module.imports(module)` before using effects such
   as logging.
 
@@ -150,8 +191,11 @@ The CLI sends `B` and the checked unit to [`next_coda`](../../coda/README.md).
 With an explicit size, `B+` and a little-endian u32 byte count precede the unit.
 [The library writer](../../coda/core_library.lyr) emits the declarations,
 a zero byte and the Wire v2 module. The `host_buffer` function goes through
-the same signature and export tables as user functions. Only the module goes
-through optimization and the [Wasm compiler](../../../coda/graph/README.md#compile-a-module),
-installed as `compile_core`. [The Wire writer](../../coda/wire2_write.lyr)
-adds the host pages after fixing the guest's heap and frame bounds. The
-optimizer sees the whole memory and both allocators stay below the buffer.
+the same signature and export tables as user functions.
+[The Wire writer](../../coda/wire2_write.lyr)
+adds the host pages after fixing the guest's heap and frame bounds.
+The default build optimizes the module and passes it to the
+[Wasm compiler](../../../coda/graph/README.md#compile-a-module), installed
+as `compile_core`. With `--import-memory` the CLI sends `M` and the original
+module. This path skips the fixed-size optimization passes, so the Wasm
+file can be larger.

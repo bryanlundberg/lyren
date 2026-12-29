@@ -536,8 +536,10 @@ take and [how fast they are](../generate/program.md#speed).
 
 ## Core Wasm libraries
 
-`lyr build --wasm-core [--host-buffer BYTES] [--types] FILE... [--out NAME.wasm]`
-exports the last file's `{pub}` functions, a fixed `memory` and `host_buffer()`.
+`lyr build --wasm-core [--host-buffer BYTES] [--import-memory] [--types] FILE...`
+accepts an optional `--out NAME.wasm` and exports the last file's `{pub}`
+functions, `memory` and `host_buffer()`. Memory is fixed by default. With
+`--import-memory` the host supplies [`env.memory`](web/core.md#supply-memory-at-instantiation).
 No `main` is needed. The host can call the functions synchronously and
 reuse its buffer (1 MiB by default). The [examples](web/core.md) show
 how to get the offset and length, pass a slice and use the declarations.

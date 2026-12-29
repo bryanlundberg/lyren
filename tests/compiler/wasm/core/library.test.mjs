@@ -22,6 +22,7 @@ test('a core library needs no main or host imports and reuses a slice', () => {
   assert.match(readFileSync(dir + '/typed.d.ts', 'utf8'), /\[number, number\]/)
   const module = new WebAssembly.Module(readFileSync(path))
   assert.deepEqual(WebAssembly.Module.imports(module), [])
+  assert.deepEqual(WebAssembly.Module.customSections(module, 'lyren.memory'), [])
   const { exports } = new WebAssembly.Instance(module)
   assert.deepEqual(Object.keys(exports).sort(),
     ['advance', 'count', 'first', 'host_buffer', 'memory'])
@@ -68,6 +69,50 @@ test('a host can fill a 256 by 256 grid and pass its last word to Wasm', () => {
   assert.equal(first(base + bytes - 4, 1), 42)
 })
 
+test('a core library can borrow a larger memory at instantiation', async () => {
+  const path = dir + '/host.wasm'
+  const result = build('--wasm-core', '--import-memory', '--types', step, '--out', path)
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(readFileSync(dir + '/host.d.ts', 'utf8'), /memory: WebAssembly.Memory/)
+  const module = new WebAssembly.Module(readFileSync(path))
+  assert.deepEqual(WebAssembly.Module.imports(module), [
+    { module: 'env', name: 'memory', kind: 'memory' },
+  ])
+  const layout = WebAssembly.Module.customSections(module, 'lyren.memory')
+  assert.equal(layout.length, 1)
+  assert.equal(layout[0].byteLength, 4)
+  const pages = new DataView(layout[0]).getUint32(0, true)
+  assert.ok(pages >= 16)
+  const instantiate = memory => new WebAssembly.Instance(module, { env: { memory } })
+  assert.throws(() => instantiate(undefined), WebAssembly.LinkError)
+  assert.throws(() => instantiate(new WebAssembly.Memory({ initial: pages - 1 })),
+    WebAssembly.LinkError)
+  assert.throws(() => instantiate(new WebAssembly.Memory({
+    initial: pages, maximum: pages, shared: true,
+  })), WebAssembly.LinkError)
+  const exact = new WebAssembly.Memory({ initial: pages, maximum: pages })
+  assert.equal(instantiate(exact).exports.memory, exact)
+
+  const memory = new WebAssembly.Memory({ initial: pages + 48 })
+  const base = (pages - 16) * 65536
+  const xs = new Uint32Array(memory.buffer, base)
+  xs[0] = 42
+  xs[xs.length - 1] = 123
+  const { exports } = await WebAssembly.instantiate(module, { env: { memory } })
+  assert.equal(exports.memory, memory)
+  assert.deepEqual(exports.host_buffer(), [base, 1024 * 1024])
+  assert.equal(exports.count(base, xs.length), 1024 * 1024)
+  assert.equal(exports.first(base, xs.length), 42)
+  assert.equal(exports.first(memory.buffer.byteLength - 4, 1), 123)
+  memory.grow(1)
+  assert.deepEqual(exports.host_buffer(), [base, 1024 * 1024])
+  const end = new Uint32Array(memory.buffer, memory.buffer.byteLength - 4)
+  end[0] = 456
+  assert.equal(exports.first(end.byteOffset, 1), 456)
+  assert.throws(() => exports.first(memory.buffer.byteLength, 1),
+    WebAssembly.RuntimeError)
+})
+
 test('a core library sends log bytes to env.write', () => {
   const src = dir + '/logger.lyr'
   const path = dir + '/logger.wasm'
@@ -84,6 +129,16 @@ let {pub} record := | () -> log "start"
   })
   exports.record()
   assert.equal(Buffer.from(bytes).toString(), 'start\n')
+
+  const hostBuild = build('--wasm-core', '--types', '--import-memory', src,
+    '--out', path)
+  assert.equal(hostBuild.status, 0, hostBuild.stderr)
+  const memory = new WebAssembly.Memory({ initial: 64 })
+  const host = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(path)), {
+    env: { memory, write: byte => bytes.push(byte) },
+  })
+  host.exports.record()
+  assert.equal(Buffer.from(bytes).toString(), 'start\nstart\n')
 })
 
 test('a full project can build a library at its default output path', () => {
@@ -119,18 +174,31 @@ let {pub} local : u32 -> u32 :=
       src, '--out', path)
     assert.equal(result.status, 0, result.stderr)
     const module = new WebAssembly.Module(readFileSync(path))
-    const { local, memory, host_buffer } = new WebAssembly.Instance(module).exports
-    const [base, length] = host_buffer()
+    const fixed = new WebAssembly.Instance(module).exports
+    const [base, length] = fixed.host_buffer()
     guestBytes ??= base
     assert.ok(base > 0)
     assert.equal(base, guestBytes)
     assert.equal(base % 65536, 0)
     assert.equal(length, bytes)
-    assert.equal(memory.buffer.byteLength, base + Math.ceil(bytes / 65536) * 65536)
-    const data = new Uint8Array(memory.buffer, base, length)
-    data.fill(0xab)
-    for (let i = 0; i < 100; i++) assert.equal(local(i), i)
-    assert.ok(data.every(byte => byte === 0xab))
+    const rounded = Math.ceil(bytes / 65536) * 65536
+    assert.equal(fixed.memory.buffer.byteLength, base + rounded)
+    const borrowed = build('--wasm-core', '--host-buffer', String(bytes),
+      '--import-memory', '--types', src, '--out', path)
+    assert.equal(borrowed.status, 0, borrowed.stderr)
+    const host = new WebAssembly.Module(readFileSync(path))
+    const [layout] = WebAssembly.Module.customSections(host, 'lyren.memory')
+    const pages = new DataView(layout).getUint32(0, true)
+    assert.equal(pages * 65536, fixed.memory.buffer.byteLength)
+    const extra = new WebAssembly.Memory({ initial: pages + 1 })
+    const { exports } = new WebAssembly.Instance(host, { env: { memory: extra } })
+    assert.deepEqual(exports.host_buffer(), [base, length])
+    for (const core of [fixed, exports]) {
+      const data = new Uint8Array(core.memory.buffer, base)
+      data.fill(0xab)
+      for (let i = 0; i < 100; i++) assert.equal(core.local(i), i)
+      assert.ok(data.every(byte => byte === 0xab))
+    }
   }
   const previous = readFileSync(path)
   const tooLarge = build('--wasm-core', '--host-buffer', '4294967295', src, '--out', path)
@@ -237,6 +305,8 @@ test('invalid host sizes leave both outputs alone', () => {
 test('a core build rejects poll options and protects its outputs', () => {
   const path = dir + '/invalid.wasm'
   for (const flags of [['--wasm-core', '--js'], ['--wasm-core', '--workers'],
+    ['--wasm-core', '--import-memory', '--import-memory'],
+    ['--wasm-core', '--import-memory', '--js'],
     ['--memory', '16', '--wasm-core'], ['--stack', '64', '--wasm-core']]) {
     const result = build(...flags, step, '--out', path)
     assert.equal(result.status, 1, result.stderr)
