@@ -202,54 +202,56 @@ let say_kept : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let kept_place : bytes -> u32 -> u32 :=
   | g row -> kept_word_limit - 1 - (row - given_word g 4)
 
-// After the match the code around holds the values again.
-let take_back : bytes -> u32 -> u32 -> u32 :=
-  | g row at -> match row < given_word g 0 with
+// After the match the code around holds the values again. A literal has no drop.
+let take_back : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b row at -> match row < given_word g 0 with
     | false -> 0
     | true  -> (
-      let local := row_word g row 0;
-      let last  := row_word g row 4;
-      let place := unwind_record (last % local_changes);
-      let _     := match row_watched g row with
+      let local  := row_word g row 0;
+      let last   := row_word g row 4;
+      let action := row_word g row 8;
+      let place  := unwind_record (last % local_changes);
+      let _      := match row_watched g row with
         | true  -> (
           let _ := forget_entry g (last % local_changes);
           set_owner g row 0
         )
         | false -> match row_word g row 12 with
           | 0 -> (
-            let _ := store_word g place (row_word g row 8);
+            let _ := store_word g place action;
             set_owner g row last
           )
           | 1 -> 0
+          | _ when names_literal g action (local_operand g local) -> 0
           | _ -> (
-            let action := row_word g row 8;
-            let first  := read_kept g row (local_operand g local) action at;
+            let old    := local_operand g local;
+            let first  := read_kept g b row old action at;
             let _      := store_word g place (action + unwind_perhaps);
             let oldest := 65536 - last % local_changes;
             let _      := set_given g 24 (larger (given_word g 24) oldest);
             store_word g (place + 4) first
           );
-      take_back g (row + 1) at
+      take_back g b (row + 1) at
     )
 
-let read_kept : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g row operand action at -> (
+let read_kept : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b row operand action at -> (
     let count := dropped_words action;
     let first := begin_words g (count + 1) at;
     let _     := emit_text g "(kept m ";
     let _     := emit_decimal g (kept_place g row);
-    let _     := name_words g operand count;
+    let _     := name_words g b operand count;
     let _     := emit_text g ");";
     first
   )
 
-let name_words : bytes -> u32 -> u32 -> u32 :=
-  | g operand count -> match count with
+let name_words : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b operand count -> match count with
     | 0 -> 0
     | _ -> (
-      let _ := emit_text     g ", ";
-      let _ := emit_variable g operand;
-      name_words g (operand + 1) (count - 1)
+      let _ := emit_text g ", ";
+      let _ := emit_operand g b operand;
+      name_words g b (operand + 1) (count - 1)
     )
 
 // The drop of such a value, which gives a word like any other.
@@ -275,8 +277,9 @@ let left_since : bytes -> u32 -> u32 -> bool :=
 // The rows follow move order. Only the last seen - left moves can
 // follow a failing step. Earlier moves happen on every exit. A match
 // that already made an outer owner conditional needs a separate flag.
-let restore_attempt : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
-  | g inner_floor noted left status at past -> (
+let restore_attempt :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | g b inner_floor noted left status at past -> (
     let seen      := noted / 65536;
     let from      := given_word g 4;
     let stop      := given_word g 0;
@@ -289,7 +292,7 @@ let restore_attempt : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :
       | _ when unwatched + left < seen -> true
       | _ -> (
         let start := nth_unwatched g from (unwatched + left - seen);
-        keep_moved g start stop inner_floor seen status at
+        keep_moved g b start stop inner_floor seen status at
       )
   )
 
@@ -299,8 +302,8 @@ let restore_attempt : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :
 // An entry from outside an attempt around this one needs a cell instead: the words
 // bound here end with the group of that attempt, which lowers its body again.
 // Return true if a move cannot be tracked and the attempt must be rejected.
-let keep_moved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | g row stop floor remaining status at -> match row < stop with
+let keep_moved : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | g b row stop floor remaining status at -> match row < stop with
       | false -> false
       | true  -> (
         let local  := row_word g row 0;
@@ -308,28 +311,32 @@ let keep_moved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
         let action := row_word g row 8;
         match true with
           | _ when 0 < watched_cell g entry ->
-            keep_moved g (row + 1) stop floor remaining status at
+            keep_moved g b (row + 1) stop floor remaining status at
           | _ when local = no_local          -> true
           | _ when floor < entry             -> true
           | _ when 0 < unwind_action g entry -> true
           | _ when may_be_gone action        -> true
           | _ when entry < load_word g generate_attempt % 65536 + 1 -> (
             let _ := set_watched g entry watched_need;
-            keep_moved g (row + 1) stop floor (remaining - 1) status at
+            keep_moved g b (row + 1) stop floor (remaining - 1) status at
           )
           | _ -> (
-            let old   := unwind_operand g entry;
-            let first := bind_moved g remaining status old action at;
-            let place := unwind_record entry;
-            let _     := store_word g place (action + unwind_perhaps);
-            let _     := store_word g (place + 4) first;
-            let _     := set_given g 24 (larger (given_word g 24) (65536 - entry));
-            keep_moved g (row + 1) stop floor (remaining - 1) status at
+            let old := unwind_operand g entry;
+            let _   := match names_literal g action old with
+              | true  -> 0
+              | false -> (
+                let first := bind_moved g b remaining status old action at;
+                let place := unwind_record entry;
+                let _     := store_word g place (action + unwind_perhaps);
+                let _     := store_word g (place + 4) first;
+                set_given g 24 (larger (given_word g 24) (65536 - entry))
+              );
+            keep_moved g b (row + 1) stop floor (remaining - 1) status at
           )
       )
 
-let bind_moved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g remaining status operand action at -> (
+let bind_moved : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b remaining status operand action at -> (
     let count := dropped_words action;
     let first := begin_words g (count + 1) at;
     let _     := emit_text     g "((match ";
@@ -339,7 +346,7 @@ let bind_moved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _     := emit_text g " < ";
     let _     := emit_variable g (status + 1);
     let _     := emit_text g " -> 1 | _ -> 0)";
-    let _     := name_words g operand count;
+    let _     := name_words g b operand count;
     let _     := emit_text g ");";
     first
   )
@@ -526,8 +533,8 @@ let alloc_watched_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       alloc_watched_rows g (row + 1) low high at
     )
 
-let bind_watched_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g row low high at -> match row < given_word g 0 with
+let bind_watched_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b row low high at -> match row < given_word g 0 with
     | false -> 0
     | true  -> (
       let entry := row_word g row 4 % local_changes;
@@ -538,8 +545,8 @@ let bind_watched_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when cell = 0            -> 0
         | _ when cell = watched_need -> 0
         | _ when generation_failed g -> 0
-        | _                          -> bind_watched_entry g entry cell row at;
-      bind_watched_rows g (row + 1) low high at
+        | _                          -> bind_watched_entry g b entry cell row at;
+      bind_watched_rows g b (row + 1) low high at
     )
 
 let clear_watched_range : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -557,14 +564,14 @@ let clear_watched_range : bytes -> u32 -> u32 -> u32 -> u32 :=
 // A part can number the operand of the unwind entry for its own arm.
 // Read the local by its number in the caller, restored by restore_words.
 // A literal has no drop, so nobody asks its cell.
-let bind_watched_entry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g entry cell row at -> (
+let bind_watched_entry : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b entry cell row at -> (
     let old    := local_operand g (row_word g row 0);
     let action := row_word g row 8;
     match names_literal g action old with
       | true  -> drop_watched g cell at
       | false -> (
-        let first := bind_watched g cell old action at;
+        let first := bind_watched g b cell old action at;
         let place := unwind_record entry;
         let _     := store_word g place (action + unwind_perhaps);
         let _     := store_word g (place + 4) first;
@@ -580,13 +587,13 @@ let drop_watched : bytes -> u32 -> u32 -> u32 :=
     emit_byte g 59
   )
 
-let bind_watched : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g cell operand action at -> (
+let bind_watched : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b cell operand action at -> (
     let count := dropped_words action;
     let first := begin_words g (count + 1) at;
     let _     := emit_text     g "(cell_read m ";
     let _     := emit_variable g cell;
-    let _     := name_words g operand count;
+    let _     := name_words g b operand count;
     let _     := emit_text g ");";
     let _     := drop_watched g cell at;
     first
