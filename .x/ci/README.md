@@ -49,10 +49,13 @@ ungrouped driver also runs them after the documents.
 In the next sample of 14 successful runs through
 [52465643812](https://github.com/ubugeeei-prod/lyren/actions/runs/52465643812),
 `commands` still finished last each time. Its median was 41 seconds, against
-37 for `boots` and 39 for each other group. Run the
-[fuzz suite](../../tests/compiler/fuzz/runner.lyr) at the end of `boots`.
-It keeps its own copies of the tools for the failure cases and writes to
-`.work/fuzz` only after the cold and warm checkout checks have finished.
+37 for `boots` and 39 for each other group. Moving the whole
+[fuzz suite](../../tests/compiler/fuzz/runner.lyr) to `boots` overshot the gap.
+In the [trial](https://github.com/ubugeeei-prod/lyren/actions/runs/52468887757/job/162315508028)
+those groups took 27 and 48 seconds respectively. Instead, start fuzz at
+the beginning of the command tests and check its result at the end. It
+uses its own copy of the tools because other suites replace the runner
+and test what happens when a tool changes.
 
 ## Renew the history
 
