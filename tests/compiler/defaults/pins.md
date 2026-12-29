@@ -142,6 +142,13 @@ before `kit.datax.run`. A package grant reaches `kit.datax.run`.
 It stops before `kit2.run`, where a public grant succeeds. All five
 clients use the same import and the same renamed unit call.
 
+The `stack` pins distinguish two places where a nested construction can
+[fail](../../../lyren/.x/spec/07-defaults.md#products). If the default
+for `box.item` fails, the box already owns the seal. If the caller
+supplies the same failing book explicitly, the seal is still a temporary
+in `main`. In both cases the book releases the page first. Overriding
+the last field lets the caller return a box with both owners intact.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -248,3 +255,6 @@ clients use the same import and the same renamed unit call.
 | [prefix_kit](pins/prefix_kit.lyr) | alias | The kit grant includes datax. |
 | [prefix_kit2](pins/prefix_kit2.lyr) | private | The kit grant excludes kit2. |
 | [prefix_export](pins/prefix_export.lyr) | alias | A public entry reaches kit2. |
+| [stack_fill](pins/stack_fill.lyr) | failure | Release the seal in the box. |
+| [stack_arg](pins/stack_arg.lyr) | failure | Release the seal in the caller. |
+| [stack_done](pins/stack_done.lyr) | override | Destroy the complete box. |
