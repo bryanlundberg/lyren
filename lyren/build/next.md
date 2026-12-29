@@ -392,13 +392,13 @@ literal](../interpret/stages.md) there yet is N38 at its `comptime`.
 | 0 | accepted, and the run or the build completed | |
 | 1 | rejected, or a failure reached the caller of `main` or left a `comptime` expression | N1 to N20, N30, N33, N34, N37, N40 to N42 |
 | 2 | not supported yet by the checker, the evaluator or the generator | N31, N35, N38 |
-| 3 | a limit of the parser, the checker, the evaluator or the generator | N21 to N28, N32, N36, N39 |
+| 3 | a limit of the parser, the checker, the evaluator or the generator | N21 to N28, N32, N36, N39, N43 |
 
 N1 to N33 are the [codes of the editor](../lsp/README.md#sources-in-the-full-dialect),
 the evaluator gives [N34 to N37](../interpret/README.md#reports-for-lyr) and
 the generator N38 and N39. N40 is about the world of a [component](#components),
-N41 about the [stack](#what-a-program-costs) of a program and N42 about a
-[missing import](#missing-imports).
+N41 about the [stack](#what-a-program-costs) and N42 a [missing import](#missing-imports).
+N43 marks the first [module header](../elaborate/modules.md) past 126 closed modules.
 [transcript.txt](../../tests/next/transcript.txt) records each kind.
 [cli/next.lyr](../cli/next.lyr) joins the filters.
 

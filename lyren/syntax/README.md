@@ -578,8 +578,7 @@ which makes the brackets or projection an argument, and a break between
 ## Limits and cost
 
 Every limit fails the whole parse with a reason and its source offset.
-No tree is published after a failure, and the same arena can parse the
-next source. The filter prints `L<reason>@<offset>` and traps.
+The filter prints `L<reason>@<offset>` and traps. The arena stays reusable.
 
 | Reason | Limit |
 | --- | --- |
@@ -591,6 +590,7 @@ next source. The filter prints `L<reason>@<offset>` and traps.
 | 6 | 4 loop steps per token, the tokens of every hole included, plus 64 |
 | 7 | Tree height 64, so `x + x + ...` stops at 62 operators |
 | 8 | 400,000 bytes of filter output, a tree or a layout |
+| 9 | 126 closed [modules](../elaborate/modules.md) when linking the tree image |
 
 The nesting limit bounds the native call depth of the descent: 15
 nested parentheses or brackets, 10 nested callbacks, 15 nested matches

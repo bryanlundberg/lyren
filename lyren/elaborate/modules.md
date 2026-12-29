@@ -215,7 +215,10 @@ since the unit cannot tell whether that module exists, and so are an empty
 list, a selection inside a list, as `(option.map)`, and an import of a whole module
 with a scope. An input without a written type cannot take the name
 of a renamed import yet, unsupported `binder`. A unit holds at most 126
-closed modules, and a header past them is unsupported too.
+closed modules and one open module. The parse filter stops at the first
+header beyond that bound with `L9` ([N43](../build/next.md)). The last two
+module numbers stand for built-in and unresolved names. Leaving the tail
+unlinked would make the checker report a missing import even for a built-in.
 LIB.MOD shows each rule, for [imports](../.x/tests/library/modules/imports.lyr),
 the [order](../.x/tests/library/modules/order.lyr) of modules, their
 [packages](../.x/tests/library/modules/package.lyr) and
