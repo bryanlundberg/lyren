@@ -12,8 +12,8 @@ let env.package.text.copy
 let env.package.text.rules.code_units.(character_width, read_character, write_character)
 let env.package.text.rules.hangul
 let env.package.text.rules.series_words.(
-  entry_at, following, group, incomplete, insert, mapping, member, next_class, skip,
-  slot_of,
+  advance_part, finished, inspect_part, letters, non_ascii, entry_at, following, group,
+  incomplete, insert, mapping, member, next_class, skip, slot_of,
 )
 let env.package.text.scalar
 let env.package.text.unicode.pages
@@ -190,33 +190,23 @@ let check_of : form -> u32 :=
 // the end of the text. The part around an index has begun at start, and last is the
 // class of the accent in front of the index, or 0 for a letter there.
 let first_change : table -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | known check text start last at -> match at < size text with
-      | false -> at
-      | true  -> match get (text, at) < 128 with
-        | true  -> (
-          let end := ascii_end text (at + 1);
-          first_change known check text (end - 1) 0 end
-        )
-        | false -> (
-          let (code, next) := scalar.decode text at;
-          let table (numbers, _, _, _) := known;
-          let fact  := pages.fact_at numbers check code;
-          let class := match fact with
-            | 255 -> class_beside known text start last at code
-            | _   -> fact;
-          match class with
-            | 0   -> first_change known check text at 0 next
-            | 254 -> start
-            | _ when class < last -> start
-            | _                   -> first_change known check text start class next
-        )
-
-let ascii_end : bytes -> u32 -> u32 :=
-  | text at -> match at < size text with
-    | false -> at
-    | true  -> match get (text, at) < 128 with
-      | true  -> ascii_end text (at + 1)
-      | false -> at
+  | known check text start last at -> match inspect_part text at with
+    | finished -> at
+    | letters (letter, end) ->
+      first_change known check text letter 0 end
+    | non_ascii ->
+      let (code, next) := scalar.decode text at
+      let table (numbers, _, _, _) := known
+      let fact  := pages.fact_at numbers check code
+      let class := match fact with
+        | 255 -> class_beside known text start last at code
+        | _   -> fact
+      let (kept, state) := advance_part start last at class
+      match kept with
+        | false -> start
+        | true  ->
+          let (from, own) := state
+          first_change known check text from own next
 
 // The class of a code point that can join the letter at start, or 254 if it does.
 // An accent of the same class between the two keeps them apart, and so does anything
