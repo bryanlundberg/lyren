@@ -389,6 +389,8 @@ the low 32 bits already leave the high bits clear. In a shared register
 [operations.lyr](../../../../coda/arch/aarch64/operations.lyr) can omit
 the move that would clear them. A count of 31 or 95, a variable count, a
 high mask and a signed shift all need the move.
+The `joined` case takes a block input from either the shift by 32 or
+the unmodified value. Only the former has its high bits clear.
 
 In the same module, `pieces` assembles three bytes. The first two shift
 left by 16 and 8. With the third already available, the
