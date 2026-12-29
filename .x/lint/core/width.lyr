@@ -37,6 +37,8 @@ let {pub} mode := (
   | string_escape
   | character_escape
   | ignore
+  | crlf
+  | newline
 )
 
 // Return the mark and count beside the step. A variant carrying them
@@ -86,38 +88,48 @@ let {pub} tag_byte : ref (slice u8) -> u32 -> u32 -> (tag_step, u32, language) :
 let {pub} closes : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | mark count found n after -> count ≤ n ∧ decide_bool (found = mark) ∧ after < 14
 
-// A continuation byte adds no column. A leading byte from U+3000 on
-// counts twice, as in the repository width rule.
-let {pub} byte_columns : u32 -> u32 :=
-  | x when x - 128 < 64 -> 0
-  | x when x < 227      -> 1
-  | _                   -> 2
-
-// Ignore the rest of a comment or a line that already has a diagnostic.
-let {pub} follow : mode -> u32 -> u32 -> u32 -> u32 -> (mode, bool) :=
-  | state x ahead width limit -> match state with
-    | code   -> (
-      match x with
-        | 47 when ahead = 47 -> (ignore,    false)
-        | 34                 -> (string,    false)
-        | 39                 -> (character, false)
-        | 9  -> (code,      false)
-        | 32 -> (code,      false)
-        | _ when limit < width -> (ignore, true)
-        | _                    -> (code, false)
-    )
-    | ignore -> (ignore,    false)
-    | string_escape    -> (string,    false)
-    | character_escape -> (character, false)
-    | string    -> (
-      match x with
-        | 34 -> (code, false)
-        | 92 -> (string_escape, false)
-        | _  -> (string, false)
-    )
-    | character -> (
-      match x with
-        | 39 -> (code, false)
-        | 92 -> (character_escape, false)
-        | _  -> (character, false)
+// Only CRLF consumes the lookahead as part of the break. Return
+// the values beside the step to avoid a variant allocation per byte.
+let {pub} scan_byte : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, bool) :=
+  | state x ahead before limit -> match x with
+    | 13 when ahead = 10 -> (crlf,    0, false)
+    | 13                 -> (newline, 0, false)
+    | 10                 -> (newline, 0, false)
+    | _ -> (
+      // Continuations add no column. Leading bytes from 227 count twice.
+      let width := match x - 128 < 64 with
+        | true  -> before
+        | false -> (
+          match x < 227 with
+            | true  -> before + 1
+            | false -> before + 2
+        );
+      match state with
+        | crlf    -> (crlf,    0, false)
+        | newline -> (newline, 0, false)
+        | code    -> (
+          match x with
+            | 47 when ahead = 47 -> (ignore,    width, false)
+            | 34                 -> (string,    width, false)
+            | 39                 -> (character, width, false)
+            | 9  -> (code,      width, false)
+            | 32 -> (code,      width, false)
+            | _ when limit < width -> (ignore,    width, true)
+            | _                    -> (code,      width, false)
+        )
+        | ignore  -> (ignore,    width, false)
+        | string_escape    -> (string,    width, false)
+        | character_escape -> (character, width, false)
+        | string    -> (
+          match x with
+            | 34 -> (code, width, false)
+            | 92 -> (string_escape, width, false)
+            | _  -> (string, width, false)
+        )
+        | character -> (
+          match x with
+            | 39 -> (code, width, false)
+            | 92 -> (character_escape, width, false)
+            | _  -> (character, width, false)
+        )
     )
