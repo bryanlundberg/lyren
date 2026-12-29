@@ -9,6 +9,7 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.cmp.(larger, same)
 let env.package.text.copy
+let env.package.text.rules.code_units.(character_width, read_character, write_character)
 let env.package.text.rules.hangul
 let env.package.text.rules.series_words.(
   entry_at, following, group, incomplete, insert, mapping, member, next_class, skip,
@@ -343,15 +344,13 @@ let apart : table -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         spread known room code count |> apart known room text stop next
       )
 
-// The code point at an index and the index after it. A byte that is no part of a
-// scalar has a number above all code points, so that it can come out as it was.
+// Preserve the failure for an index outside the text.
 let code_at : bytes -> u32 -> (u32, u32) :=
-  | text at -> (
-    let (code, next) := scalar.decode text at;
-    match code with
-      | 65533 when next = at + 1 -> (1114112 + get (text, at), next)
-      | _                        -> (code, next)
-  )
+  | text at ->
+    let (present, value) := read_character text at
+    match present with
+      | true  -> value
+      | false -> (get (text, at), at)
 
 let spread : table -> bytes -> u32 -> u32 -> u32 :=
   | known room code count -> (
@@ -453,12 +452,7 @@ let taken : table -> form -> bytes -> u32 -> u32 -> progress -> progress :=
 let length_of : bytes -> u32 -> u32 -> u32 -> u32 :=
   | room count i sum -> match i < count with
     | false -> sum
-    | true  -> (
-      let code := series.at room i;
-      match code < 1114112 with
-        | true  -> sum + scalar.width code |> length_of room count (i + 1)
-        | false -> length_of room count (i + 1) (sum + 1)
-    )
+    | true  -> length_of room count (i + 1) (sum + character_width (series.at room i))
 
 // Put the normal form of a text from an index on into a region.
 let normal_into : bytes -> table -> form -> bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -477,12 +471,8 @@ let normal_into : bytes -> table -> form -> bytes -> bytes -> u32 -> u32 -> u32 
 let codes_into : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | region room count i end -> match i < count with
     | false -> end
-    | true  -> (
-      let code := series.at room i;
-      match code < 1114112 with
-        | true  -> scalar.into region code end |> codes_into region room count (i + 1)
-        | false -> (
-          let _ := put (region, end, code - 1114112);
-          codes_into region room count (i + 1) (end + 1)
-        )
-    )
+    | true  ->
+      let (fits, next) := write_character region (series.at room i) end
+      match fits with
+        | true  -> codes_into region room count (i + 1) next
+        | false -> put (region, size region, 0)
