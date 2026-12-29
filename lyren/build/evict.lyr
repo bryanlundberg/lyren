@@ -36,17 +36,18 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, size)
 let env.package.capacity.entries.(
-  b0_files, below, columns, count_start, deep, direction, file_lines, find_row,
-  flatten_package, foreign, graph_end, graph_row, header_span, is_gone, kept, kib_sum,
-  last_note, mark_note, may_go, may_stop_early, name_size, name_start, named,
-  native_files, needs_order, note_marked, note_parts, notes_end, oldest_first, opposite,
-  owner_in, path_note, place_in, precedes, previous_note, product_note, products,
-  products_of, raw_span, retained_note, root_rows, settled, standing, stays, top, view,
-  wasm_files, whole_graph,
+  active_target, b0_files, below, columns, count_start, deep, direction, entry_mark,
+  file_lines, find_row, flatten_package, foreign, graph_end, graph_row, has_key,
+  header_span, in_graph, is_gone, kept, kib_sum, mark_note, mark_present, may_go,
+  may_stop_early, name_size, name_start, named, native_files, needs_order, note_marked,
+  note_parts, notes_end, oldest_first, opposite, owner_in, path_note, place_in,
+  precedes, previous_note, product_note, products, products_of, raw_span, record_file,
+  release_entry, retained_note, root_rows, settled, standing, stays, top, use_number,
+  view, wasm_files, whole_graph,
 )
 let env.std.checksum.fnv
 let env.std.cmp.(same_run)
-let env.std.collections.words.(load, store)
+let env.std.collections.words.(load)
 let env.std.io.input.(all, fill, more)
 let env.std.io.print
 let env.std.num.words.(decimal_at, decimal_span)
@@ -103,13 +104,8 @@ let read_notes : bytes -> u32 -> u32 -> [bytes] -> [bytes] :=
     | _                  -> acc
 
 // A hash table of the entries that have files. A row has a word for each of the
-// columns below. One whose name has no bytes is free, as more than half are.
+// columns in capacity.entries. One whose name has no bytes is free, as most are.
 let table := new (input : bytes, cells : bytes, rows : u32)
-
-// Each of these is 1 or 0.
-let in_graph : u32 := 4
-
-let has_key : u32 := 5
 
 let table_for : bytes -> u32 -> table :=
   | input count -> (
@@ -152,15 +148,12 @@ let line_at : bytes -> u32 -> u32 -> u32 -> line :=
 
 let add_file : table -> u32 -> u32 -> u32 -> u32 :=
   | entries start stop kib -> (
-    let table (input := input, ..) := entries;
+    let table (input := input, cells := cells, ..) := entries;
     let (whole, key) := owner input start stop;
     let row := row_of entries whole;
-    let _   := set_cell entries row name_start start;
-    let _   := set_cell entries row name_size (size whole);
-    let _   := set_cell entries row kib_sum (cell entries row kib_sum + kib);
-    match key with
-      | true  -> set_cell entries row has_key 1
-      | false -> 0
+    match record_file cells row start (size whole) kib key with
+      | true  -> 0
+      | false -> write 256
   )
 
 let owner : bytes -> u32 -> u32 -> (bytes, bool) :=
@@ -180,29 +173,21 @@ let row_of : table -> bytes -> u32 :=
       | false -> write 256
   )
 
-let cell : table -> u32 -> u32 -> u32 :=
-  | (table (cells := cells, ..)) row column -> load cells (row * columns + column)
-
-let set_cell : table -> u32 -> u32 -> u32 -> u32 :=
-  | (table (cells := cells, ..)) row column word ->
-    store cells word (row * columns + column)
-
 // Return the first unused note number for the mark table.
 let add_notes : table -> [bytes] -> u32 -> u32 :=
   | entries notes number -> match notes with
     | [] -> number
     | [note, ..rest] -> (
-      let _ := mark entries last_note number (noted_name note);
+      let _ := mark entries (use_number number) (noted_name note);
       add_notes entries rest (number + 1)
     )
 
-// Set a word of an entry, if it has files.
-let mark : table -> u32 -> u32 -> bytes -> u32 :=
-  | entries column word name -> (
-    let row := row_of entries name;
-    match cell entries row name_size with
-      | 0 -> 0
-      | _ -> set_cell entries row column word
+let mark : table -> entry_mark -> bytes -> u32 :=
+  | entries kind name -> (
+    let table (cells := cells, ..) := entries;
+    match mark_present cells (row_of entries name) kind with
+      | true  -> 0
+      | false -> write 256
   )
 
 // A suite note is already a path. A product note gives
@@ -239,7 +224,7 @@ let add_graph : table -> u32 -> u32 -> [output] -> bytes -> view -> view :=
         )
         | _ when is_slice "package" input at first -> (
           let _ := flatten_package name 0;
-          let _ := append ".config/" name |> mark entries in_graph 1;
+          let _ := append ".config/" name |> mark entries active_target;
           // Only a package row with a tab proves the graph is complete.
           let scope := match first with
             | _ when first < stop -> whole_graph
@@ -268,7 +253,7 @@ let add_libraries : table -> [output] -> bytes -> bytes -> u32 :=
     | [output (profile := profile, kind := kind), ..rest] -> (
       let _ := match kind with
         | b0_files -> concat [profile, "/", package, "/", target, ".b0lib"]
-          |> mark entries in_graph 1
+          |> mark entries active_target
         | _        -> 0;
       add_libraries entries rest package target
     )
@@ -282,7 +267,7 @@ let add_programs : table -> [output] -> bytes -> bytes -> u32 :=
         | wasm_files   -> ".wasm"
         | native_files -> "";
       let name := concat [profile, "/", package, "/", target, ending];
-      let _    := mark entries in_graph 1 name;
+      let _    := mark entries active_target name;
       add_programs entries rest package target
     )
 
@@ -306,6 +291,9 @@ let weighed :
           | may_go  -> weighed entries budget seen next [row, ..open] total order
       )
   )
+
+let cell : table -> u32 -> u32 -> u32 :=
+  | (table (cells := cells, ..)) row column -> load cells (row * columns + column)
 
 let standing_of : table -> u32 -> view -> u32 -> standing :=
   | entries budget seen row -> (
@@ -387,8 +375,11 @@ let released : table -> u32 -> u32 -> u32 -> u32 -> [u32] -> (u32, u32) :=
       | [] -> (count, kib)
       | [row, ..rest] -> match sum with
         | _ when budget < sum -> (
-          let freed := cell entries row kib_sum;
-          let _     := set_cell entries row is_gone 1;
+          let table (cells := cells, ..) := entries;
+          let (valid, freed) := release_entry cells row;
+          let _ := match valid with
+            | true  -> 0
+            | false -> write 256;
           released entries budget (sum - freed) (count + 1) (kib + freed) rest
         )
         | _                   -> (count, kib)

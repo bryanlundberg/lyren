@@ -385,7 +385,72 @@ let matches_name : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> bool :=
 // and a row with no recorded use has number zero.
 let {pub} last_note : u32 := 3
 
+let {pub} in_graph : u32 := 4
+
+let {pub} has_key : u32 := 5
+
 let {pub} is_gone : u32 := 6
+
+// A key may arrive before its product. Set its flag once and keep
+// accumulating the sizes of all files with that owner.
+let {pub} record_file :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool -> bool / state :=
+  | cells row start length kib key when row < div (slice.len cells) (columns * 4) -> (
+    let at  := row * columns * 4;
+    let sum := word_at cells (at + kib_sum * 4) + kib;
+    put_word cells (at + name_start * 4) start;
+    put_word cells (at + name_size  * 4) length;
+    put_word cells (at + kib_sum    * 4) sum;
+    match key with
+      | true  -> (
+        put_word cells (at + has_key * 4) 1;
+        true
+      )
+      | false -> true
+  )
+  | _ _ _ _ _ _ -> false
+
+// A lookup may return a free row. No note or graph reference can
+// create an entry there.
+let {pub} entry_mark := (
+  | use_number u32
+  | active_target
+)
+
+let {pub} mark_present : mut (slice u8) -> u32 -> entry_mark -> bool / state :=
+  | cells row mark when row < div (slice.len cells) (columns * 4) -> (
+    let at := row * columns * 4;
+    match word_at cells (at + name_size * 4) with
+      | 0 -> true
+      | _ -> (
+        match mark with
+          | use_number n  -> put_word cells (at + last_note * 4) n
+          | active_target -> put_word cells (at + in_graph  * 4) 1;
+        true
+      )
+  )
+  | _ _ _ -> false
+
+// Mark this row for both output passes and report the KiB it frees.
+let {pub} release_entry : mut (slice u8) -> u32 -> option u32 / state :=
+  | cells row when row < div (slice.len cells) (columns * 4) -> (
+    let at := row * columns * 4;
+    put_word cells (at + is_gone * 4) 1;
+    some (word_at cells (at + kib_sum * 4))
+  )
+  | _ _ -> none
+
+// Every writer checks the entire row first. Keep the low byte first,
+// as in word_at and the adapter's word loads.
+let put_word : mut (slice u8) -> u32 -> u32 -> () / state :=
+  | cells at value when 4 ≤ slice.len cells ∧ at ≤ slice.len cells - 4 -> (
+    cells[at] := u8 (rem value 256);
+    cells[at + 1] := u8 (rem (div value 256) 256);
+    cells[at + 2] := u8 (rem (div value 65536) 256);
+    cells[at + 3] := u8 (div value 16777216);
+    ()
+  )
+  | _ _ _ -> ()
 
 // The module boundary cannot accept a mutable mark buffer alongside
 // the table. Return the next note and the number of rows still to scan.
