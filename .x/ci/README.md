@@ -35,8 +35,10 @@ the other leaves 31 of them idle. So the long ones do several things at a time:
 On 29 December the median of 14 runs was 43 to 44 seconds for `programs`
 and `commands`, and 33 for `boots` and `documents`. So `boots` also runs the
 [build scenarios](../../lyren/.x/tests/build/README.md) in their own clean roots,
-and `documents` checks the [formatter](../../tests/compiler/fmt/README.md) after
-both halves of the document suite finish.
+and `documents` compiles the [Mac units](../../lyren/build/tests/darwin_units.lyr)
+after both halves of the document suite finish. Keep the formatter in
+`programs` after the checkout configuration is warm. Otherwise the trace of
+the first configuration check adds a line to the expected empty standard error.
 
 ## Renew the history
 
