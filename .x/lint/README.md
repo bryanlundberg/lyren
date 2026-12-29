@@ -24,6 +24,19 @@ for text in "$spaces" "$tags" "$limit"; do
 done
 ```
 
+Foreign tags can reject the first byte. Allocating the literal
+`lyren` at each opening still used to stop this case after 38 files.
+Check all 39 terminators with 5,041 short blocks per file.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+printf -v blocks '~~~other\n~~~\n%.0s' {1..5041}
+for i in {1..39}; do
+  printf 'notes.md\0%s\0' "$blocks"
+done | "$lyr" exec .x/lint/code_width.lyr | cmp - <(printf '\0%.0s' {1..39})
+```
+
 For individual transitions run
 `"$lyr" exec --dialect full .x/lint/core/check_width.lyr`.
 The [order rule](order.lyr) has a corresponding
