@@ -90,19 +90,31 @@ all groups in one checkout still waits for both document children.
 In `check`, the [Coda suite](../../lyren/build/tests/README.md) hands off
 two modules per filter to the Linux target workers. Each of the twelve
 checks writes a separate result. A missing or empty result fails the run.
-To compare timings on the 32-vCPU runner, use the `Passed  coda_tools`
-line, the duration of `check` and the last job to finish. The task took
-[35.96 s](https://github.com/ubugeeei-prod/lyren/actions/runs/52562470546/job/162633018632)
-before the split and
-[30.68 s](https://github.com/ubugeeei-prod/lyren/actions/runs/52563358073/job/162636113425)
-after it. These are individual observations on shared infrastructure.
+To compare timings, use the `Passed  coda_tools` line, the duration of
+`check` and the last job to finish.
 
 With [Sticky Disk](../../.github/CONTRIBUTING.md#shared-b0-builds-on-blacksmith)
 the job counts hits and misses in the two private [build traces](../../lyren/build/distributed.md#trace-a-local-build)
-for `ci ci_checks` and `build`. Both runs above had 128 B0 hits, 16 module
-hits and 11 report misses. A module hit can save a compilation even when a
+for `ci ci_checks` and `build`. A module hit can save a compilation even when a
 test runs again. Missing traces mean unknown counts. Only the command exit
 statuses decide success. Without a mount, the job still runs `lyr ci`.
+
+The [paired trial](https://github.com/ubugeeei-prod/lyren/blob/768a7b5a6938c174f22bae2a4236835b1c94527bd711fac2dce08f761fdbe087/.github/workflows/ci-paired.yml)
+used one 32-vCPU Linux runner per job. Each ran four fresh copies of
+`c42c23268f`. The old runs took the two drivers and workflow from its
+first parent, `267f37c775`. Times in seconds exclude checkout and setup.
+
+| Work | Old | New | New | Old |
+| --- | ---: | ---: | ---: | ---: |
+| [check including boot](https://github.com/ubugeeei-prod/lyren/actions/runs/52565771869/job/162644495094) | 39.962 | 35.280 | 36.030 | 40.726 |
+| Of which `coda_tools` | 35.074 | 30.300 | 31.024 | 35.646 |
+| [bootstrap](https://github.com/ubugeeei-prod/lyren/actions/runs/52565771869/job/162644495824) | 54.177 | 43.362 | 43.752 | 55.247 |
+
+All four checks read the same private cache seeded on the runner. Each
+had 128 B0 hits, 16 module hits and 11 report misses. Paths and SHA-256
+digests matched for all 140 B0 images and libraries. Each bootstrap ran
+the handoff, shared cache and lease checks once. The jobs overlap in CI,
+so their time savings do not add up.
 
 In ten successful pull requests through
 [52510441848](https://github.com/ubugeeei-prod/lyren/actions/runs/52510441848),
