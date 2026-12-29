@@ -18,6 +18,12 @@ hole. So is `match all[0] with` for a pattern that takes a part which only moves
 that hold a linear value, a future, a task, an atomic cell, a function that runs once, a
 recursive sum or a type parameter that may not copy are unsupported.
 
+An applied clause can take its input type from an array literal.
+In `(| xs -> xs[0] + xs[1]) [7, u8 8]`, the second element gives the width
+and the literal gives the length. [told.lyr](told.lyr) leaves an empty array
+or one of bare numerals alone. The usual element and index checks still apply.
+See [INF.APP.200–205](../.x/tests/inference/application/constraints.lyr).
+
 An element may be an array, as in `let g := [[u8 1, 2], [3, 4]]` of type
 `array (array u8 2) 2`. `g[1][0]` checks each index against its own length, `g[1]` by
 value is a copy of that row, and `f g[1][0]` lends one element of it to a `mut` input.
