@@ -164,6 +164,12 @@ at a call or a binding. The typed and anonymous bindings have the same
 initializer. Only the typed binding supplies a target for construction.
 Returning the record makes both fields visible in each successful run.
 
+The `fill` pins check [initializer order and effects](../../../lyren/.x/spec/07-defaults.md#products).
+The height initializer logs once and uses the supplied width. The
+`bound` log marks the point after construction and before forwarding.
+An explicit height suppresses the initializer, including its effect
+on the enclosing function's signature.
+
 cases.jsonl takes no new rows, since new test data stays out of JSONL.
 A pinned program in [pins/](pins/) has no expect field. Its line in
 pins.txt states the whole observation instead: the checker's verdict
@@ -192,6 +198,11 @@ evaluator's run, as a scenario row shows it.
 | [config_anonymous](pins/config_anonymous.lyr) | order | A bound product stays anonymous. |
 | [config_defaults](pins/config_defaults.lyr) | order | Explicit construction fills both fields. |
 | [config_unit](pins/config_unit.lyr) | order | Bare unit cannot stand for a record. |
+| [fill_call](pins/fill_call.lyr) | depend | The supplied width runs before height. |
+| [fill_binding](pins/fill_binding.lyr) | depend | Height is filled once before forwarding. |
+| [fill_override](pins/fill_override.lyr) | override | Only the explicit width logs. |
+| [fill_effect](pins/fill_effect.lyr) | effects | Omitting height requires `log`. |
+| [fill_pure](pins/fill_pure.lyr) | override | Giving both fields keeps the call pure. |
 
 ## Controls
 
