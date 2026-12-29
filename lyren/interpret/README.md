@@ -78,8 +78,8 @@ the observer. The run filter also uses these files in order.
 19. [wide.lyr](wide.lyr) runs numbers of more than 64 bits, and
     [quotients.lyr](quotients.lyr) divides them.
 20. [quadruple.lyr](quadruple.lyr) rounds to `float 128` and runs its
-    operators, with whole numbers of any size. [fused.lyr](fused.lyr) runs
-    `fma` for every format in the same way.
+    operators. The [division loop](words/quotient.lyr) takes two normalized
+    significands. [fused.lyr](fused.lyr) runs `fma` for every format.
 21. [roots.lyr](roots.lyr) finds square roots with integers, and
     [lanes.lyr](lanes.lyr) runs [vectors and masks](operators.md#lanes).
 22. [arrays.lyr](arrays.lyr) makes arrays and reads their elements,

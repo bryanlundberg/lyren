@@ -67,6 +67,12 @@ is the highest, and so does any operation on a NaN. Division by zero is no
 failure: `f64 1 / 0` is `inf`, `f64 1 / (-0.0)` is `-inf` and `f64 0 / 0` is
 `nan`.
 
+For binary128 division, the [quotient](words/quotient.lyr) of the normalized
+significands lies between one half and two. Its first 116 bits include the
+units bit. Bit 117 records whether the remainder is nonzero. This lets
+`quad_rounded` distinguish a tie from a quotient just above it even when
+the result is [subnormal](../.x/tests/evaluation/numbers/quadruple.lyr).
+
 [Word comparisons](words/order.lyr) order magnitudes before accounting for
 signs. At 128 bits the high word and a sticky bit suffice to classify a number,
 but [the order](quadruple.lyr) needs all four words. For `<`, `>`, `≤` and `≥`

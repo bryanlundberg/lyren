@@ -1,0 +1,63 @@
+// Divide two normalized binary128 significands, most significant word first.
+// Each turn starts with a remainder below twice the divisor. Subtracting
+// once leaves a number below the divisor, so the doubling fits in 114 bits.
+let env.core.(
+  arith.(div),
+  bool.(true),
+  num.(u32),
+)
+
+let {pub} quad_divide :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
+  | rest divisor -> quotient_bits rest divisor (0, 0, 0, 0) 116
+
+// The last bit records whether anything remains below the 116 digits.
+// It distinguishes an exact tie from a value just above one.
+let quotient_bits :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> u32 ->
+    (u32, u32, u32, u32) :=
+  | rest divisor found bits -> (
+    let (top, high, low, last) := rest;
+    let (x, y, z, w) := divisor;
+    match bits with
+      | 0 -> (
+        let sticky := match true with
+          | _ when 0 < top  -> 1
+          | _ when 0 < high -> 1
+          | _ when 0 < low  -> 1
+          | _ when 0 < last -> 1
+          | _               -> 0;
+        twice_words found sticky
+      )
+      | _ -> (
+        let (lower, a) := lowered_by last w 0;
+        let (third, b) := lowered_by low z a;
+        let (upper, c) := lowered_by high y b;
+        let (first, d) := lowered_by top x c;
+        match d with
+          | 1 ->
+            quotient_bits (twice_words rest 0) divisor (twice_words found 0) (bits - 1)
+          | _ -> (
+            let less := twice_words (first, upper, third, lower) 0;
+            quotient_bits less divisor (twice_words found 1) (bits - 1)
+          )
+      )
+  )
+
+// Equality passes the borrow through, including when both words are maximal.
+let lowered_by : u32 -> u32 -> u32 -> (u32, u32) :=
+  | x y borrow -> match true with
+    | _ when x < y -> (x - y - borrow, 1)
+    | _ when x = y -> (0 - borrow, borrow)
+    | _            -> (x - y - borrow, 0)
+
+let twice_words : (u32, u32, u32, u32) -> u32 -> (u32, u32, u32, u32) :=
+  | words bit -> (
+    let (top, high, low, last) := words;
+    (
+      top * 2 + div high 2147483648,
+      high * 2 + div low 2147483648,
+      low * 2 + div last 2147483648,
+      last * 2 + bit
+    )
+  )
