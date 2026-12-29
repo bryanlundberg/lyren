@@ -7,6 +7,7 @@ and any other one may need
 have a known range:
 
 - a numeral,
+- a numeral bound by a pattern through `some`, `ok`, `err`, `inl` or `inr`,
 - a number of a fixed width under `nat` or `int`, as `nat x` for a `u8`,
 - what these operators make of such numbers,
 - a name that a `let` without `mut` or a declaration gives to one.
