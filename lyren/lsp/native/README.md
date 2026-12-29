@@ -32,7 +32,7 @@ in the order of its README.
 | `lsp_types` | `lsp/pattern_types.files` |
 | `lsp_check` | `elaborate/check.files` |
 | `lsp_settle` | `elaborate/settle.files` |
-| `next_groups` | `elaborate/groups.files`, for `lyr check` alone |
+| `next_groups` | `elaborate/groups.files`, for `lyr check` and pattern edits |
 | `next_run`, `next_observe` | `interpret/run.files` and `interpret/observe.files`, the two filters of the [reference evaluator](../../interpret/), for `lyr exec` alone |
 | `next_collect`, `next_generate` | `generate/collect.files` and `generate/generate.files`, the two filters of the [generator](../../generate/), for `lyr build` alone |
 | `next_module` | `modules/module.files`, the [writer](../../modules/) of S0 modules, for the build of a tool that has a module of the next dialect |

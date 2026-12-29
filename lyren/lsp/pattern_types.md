@@ -17,7 +17,15 @@ The checker and the settling filter must accept the current unit before it shows
 types. A length hidden by another binder cannot name the type of a pattern.
 A callback can still bind a length of its own.
 
-The server checks a copy of the unit with the edit. The [comparison](pattern_summary.lyr)
+The server checks a copy of the unit with the edit. It asks
+[`next_groups`](../elaborate/needed.lyr) which core imports the copy lacks.
+A comparison such as `u32 2 < 3` produces a `bool` without naming the type.
+In `match u32 2 < 3 with | b -> b`, the editor shows `b : bool` but only
+offers `(b : bool)` when writing `bool` needs no new import. The action
+edits the pattern alone. If an incomplete document already lacks imports,
+the missing import rows and their first use positions must stay identical.
+
+The [comparison](pattern_summary.lyr)
 uses pattern shape and usage, resolved binders and declarations, types, exclusive
 loans and numeral instantiations. An unprintable type, a proof trace or a nonempty
 table of other [evaluator answers](../elaborate/answers.lyr) leaves the hint read-only.
