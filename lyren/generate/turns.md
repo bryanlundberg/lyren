@@ -309,20 +309,15 @@ See [RUN.UNIT.431–442](../.x/tests/evaluation/units/nested_turns.lyr).
 of the machine and the frame of that pause, so scopes, joins and races treat it like any
 other. [loops.lyr](loops.lyr) writes the loop:
 
-- A task asks its request at each turn whether it is complete. All requests that are asked in
-  one round see the same time and the same completions, so among those the order of the tasks and children
-  decides, as chapter 29 says of a [batch](../.x/spec/29-concurrency.md#commitment).
-- If nothing moved on in a whole round, every task waits. The loop blocks there and
-  nowhere else.
-- Before the body resumes a group, it ends the round after the queue has
-  had its turn. When the group runs inside a submitted task, an await
-  or a scope drain ends the round only after serving the old queue tail.
-  A race of handles alone polls its list in place. It ends the round
-  after the last poll, or yields to its enclosing scope to do so.
-  A later child may have submitted its request first. Starting
-  a round at that request could put it ahead of an earlier child due at the
-  same time. See the tests for [local children](../../tests/compiler/wasm/poll/ties.lyr)
-  and [submitted handles](../../tests/compiler/wasm/poll/handle_ties.lyr).
+- In each [batch](../.x/spec/29-concurrency.md#commitment), tasks see the same time
+  and completions. Poll order breaks ties, even if a later child submitted first.
+- The loop blocks only after a whole round without progress.
+- The body ends the round after the queue takes its turn. An await or scope
+  drain that drives a group serves the old tail before starting another round.
+- A race of handles polls its list in place. It ends the round after the last
+  poll or yields to the enclosing scope to do so. See the timer tests for
+  [local children](../../tests/compiler/wasm/poll/ties.lyr) and
+  [handles](../../tests/compiler/wasm/poll/handle_ties.lyr).
 - A task that never goes on gives its request up.
 
 What depends on the system is a driver. Another one takes its place without a change of
