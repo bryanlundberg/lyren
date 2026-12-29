@@ -4,7 +4,7 @@
 // the unit with the same path wins, see source_of in modules.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put, size)
+let env.s0.mem.(bytes, put, size)
 
 let library_place := (
   | other_path
@@ -70,9 +70,7 @@ let library_of : bytes -> u32 -> library_place :=
   )
 
 let spells_sized : bytes -> u32 -> bool :=
-  | b name -> match spells_short b name 5 (packed 115 105 122 101) with
-    | true  -> source_byte b (node_start b name + 4) = 100
-    | false -> false
+  | b name -> text_is b name 5 (packed 115 105 122 101) 100
 
 // Whether a name has this length and starts with this word. The word of three letters
 // ends in a zero.
@@ -131,12 +129,7 @@ let spells_find : bytes -> u32 -> bool :=
 let marks_names : bytes -> library_place -> u32 -> bool :=
   | b from element -> match from with
     | other_path -> false
-    | std_sized  -> marks_read b from element
-    | std_vec    -> marks_read b from element
-    | core_vec   -> marks_read b from element
-    | alloc_vec  -> marks_read b from element
-    | std_cpu    -> marks_read b from element
-    | env_target -> marks_read b from element
+    | _          -> marks_read b from element
 
 let marks_read : bytes -> library_place -> u32 -> bool :=
   | b from element -> match element with
@@ -155,12 +148,9 @@ let marks_read : bytes -> library_place -> u32 -> bool :=
 let whole_library : bytes -> u32 -> u32 :=
   | b path -> match library_of b path with
     | other_path -> core_module b path
-    | std_sized  -> 0
-    | std_vec    -> 0
-    | core_vec   -> 0
-    | alloc_vec  -> 0
     | std_cpu    -> library_cpu
     | env_target -> library_target
+    | _          -> 0
 
 let library_cpu    := 256
 
@@ -232,32 +222,15 @@ let direct_module : bytes -> bytes -> u32 -> u32 :=
 
 // Whether the prelude has this operation on a slice, word 44, or a vec, word 46, as
 // vec.push. A module of the library with the same name may add to these.
+let slice_members := "len get at "
+
+let vec_members   := "len pop push view turn pour empty_in append truncate capacity "
+
 let word_member : bytes -> u32 -> u32 -> bool :=
   | b owner member -> match node_fact b owner with
-    | 44 -> match true with
-      | _ when spells_short b member 3 (packed 108 101 110 0) -> true
-      | _ when spells_short b member 3 (packed 103 101 116 0) -> true
-      | _                                                     -> spells_at b member
-    | 46 -> match true with
-      | _ when spells_short b member 3 (packed 108 101 110 0)   -> true
-      | _ when spells_short b member 3 (packed 112 111 112 0)   -> true
-      | _ when spells_short b member 4 (packed 112 117 115 104) -> true
-      | _ when spells_short b member 4 (packed 118 105 101 119) -> true
-      | _ when spells_short b member 4 (packed 116 117 114 110) -> true
-      | _ when spells_short b member 4 (packed 112 111 117 114) -> true
-      | _ when spells b member (packed 101 109 112 116) (packed 121 95 105 110) -> true
-      | _ when spells b member (packed 97 112 112 101) (packed 110 100 0 0)     -> true
-      | _ when spells b member (packed 116 114 117 110) (packed 99 97 116 101)  -> true
-      | _ -> spells b member (packed 99 97 112 97) (packed 99 105 116 121)
+    | 44 -> spells_one b member slice_members 0
+    | 46 -> spells_one b member vec_members   0
     | _  -> false
-
-let spells_at : bytes -> u32 -> bool :=
-  | b name -> (
-    let start := node_start b name;
-    match node_end b name - start with
-      | 2 -> load_word b (syntax_source_base + start) % 65536 = 97 + 116 * 256
-      | _ -> false
-  )
 
 // The code of a word that only env.core.io gives, or zero. No spelling has one, so a
 // unit may use the name for something else.
@@ -321,16 +294,12 @@ let find_core : bytes -> u32 -> u32 -> u32 :=
 
 // A name as the word of the prelude that a module of env.core declares, or zero.
 let core_word : bytes -> u32 -> u32 -> u32 :=
-  | b name number -> word_of_row b name (core_row (number - core_base)) 0
-
-let word_of_row : bytes -> u32 -> bytes -> u32 -> u32 :=
-  | b name row at -> match get (row, at) with
-      | 32 -> match at + 1 < size row with
-        | false -> 0
-        | true  -> match spells_part b name row (at + 1) with
-          | true  -> prelude_word b name
-          | false -> word_of_row b name row (at + 1)
-      | _  -> word_of_row b name row (at + 1)
+  | b name number -> (
+    let row := core_row (number - core_base);
+    match spells_one b name row (behind_space row 0) with
+      | true  -> prelude_word b name
+      | false -> 0
+  )
 
 // Whether an import leads to a module that no file can give: one of env.s0, whose words S0
 // alone has, or one that env.core does not have.
