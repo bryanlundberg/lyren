@@ -47,6 +47,7 @@ let env.std.io.print
 let env.std.num.words.(decimal_at, decimal_span)
 let env.std.text.copy.(append, concat, drop, replace, slice, take)
 let env.std.text.list.(reversed)
+let env.std.text.rules.substrings.(after, found, is_at, is_slice, missing)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -136,22 +137,11 @@ let add_files : table -> bytes -> u32 -> u32 :=
 
 let line_at : bytes -> bytes -> u32 -> line :=
   | input root at -> (
-    let digits := count_start input at;
-    let (count, end) := decimal_span input digits;
-    let path := end + 1;
-    match path with
-      | _ when prefix_at root input path -> file (
-        start := path + size root,
-        kib   := (count + 1023) / 1024,
-      )
-      | _                                -> other_line
+    let (count, end) := decimal_span input (count_start input at);
+    match after root input (end + 1) with
+      | found start -> file (start := start, kib := (count + 1023) / 1024)
+      | missing     -> other_line
   )
-
-// Even an empty prefix needs a position within the input or at its end.
-let prefix_at : bytes -> bytes -> u32 -> bool :=
-  | prefix text at -> match at with
-    | _ when size text < at -> false
-    | _                     -> same_run (size prefix) prefix 0 text at
 
 // Where the input has the name.
 let name_start : u32 := 0
@@ -183,17 +173,11 @@ let owner : bytes -> (bytes, bool) :=
       | _ -> match place_of name with
         | top    -> name
         | deep _ -> take end name
-        | below slash -> match part_is name 0 slash "linked" with
+        | below slash -> match is_slice "linked" name 0 slash with
           | true  -> take end name
           | false -> name;
     (whole, key)
   )
-
-// Compare a whole component, so a folder like linkedx stays distinct.
-let part_is : bytes -> u32 -> u32 -> bytes -> bool :=
-  | name start stop part -> match size part with
-    | _ when size part = stop - start -> same_run (size part) part 0 name start
-    | _                               -> false
 
 // The row of a name, or the free one that it can have.
 let row_of : table -> bytes -> u32 :=
@@ -307,10 +291,10 @@ let add_graph : table -> [bytes] -> [output] -> bytes -> u32 :=
 // A native program has no ending.
 let ending_of : bytes -> bytes :=
   | backend -> match size backend with
-    | _ when same backend "b0"           -> ".b0"
-    | _ when prefix_at "wasm" backend 0  -> ".wasm"
-    | _ when prefix_at "wasip" backend 0 -> ".wasm"
-    | _                                  -> ""
+    | _ when same backend "b0"       -> ".b0"
+    | _ when is_at "wasm" backend 0  -> ".wasm"
+    | _ when is_at "wasip" backend 0 -> ".wasm"
+    | _                              -> ""
 
 // Only a B0 profile builds a library by itself.
 let add_libraries : table -> [output] -> bytes -> bytes -> u32 :=
@@ -367,30 +351,30 @@ let standing_of : table -> u32 -> view -> u32 -> standing :=
     let name := name_of entries row;
     match place_of name with
       | top -> match size name with
-        | _ when same name "lint.key"     -> kept budget
-        | _ when prefix_at "lint." name 0 -> may_go
-        | _                               -> foreign
+        | _ when same name "lint.key" -> kept budget
+        | _ when is_at "lint." name 0 -> may_go
+        | _                           -> foreign
       | below slash -> match slash with
-        | _ when part_is name 0 slash "linked"  -> may_go
-        | _ when part_is name 0 slash ".config" ->
+        | _ when is_slice "linked" name 0 slash  -> may_go
+        | _ when is_slice ".config" name 0 slash ->
           config_entry name (slash + 1) entries budget seen row
-        | _                                     -> foreign
+        | _                                      -> foreign
       | deep (start := start, stop := stop) -> match cell entries row has_key with
-        | _ when part_is name start stop ".suites" -> may_go
+        | _ when is_slice ".suites" name start stop -> may_go
         | 0 -> foreign
         | _ -> named entries seen row
   )
 
 let config_entry : bytes -> u32 -> table -> u32 -> view -> u32 -> standing :=
   | name leaf entries budget seen row -> match size name with
-    | _ when part_is name leaf (size name) "use.log"   -> stays
-    | _ when part_is name leaf (size name) "root.key"  -> kept budget
-    | _ when part_is name leaf (size name) "plans.key" -> kept budget
+    | _ when is_slice "use.log" name leaf (size name)   -> stays
+    | _ when is_slice "root.key" name leaf (size name)  -> kept budget
+    | _ when is_slice "plans.key" name leaf (size name) -> kept budget
 
     // An earlier lyr had a file for each plan.
-    | _ when prefix_at "plan." name leaf               -> may_go
-    | _ when budget = 0 -> may_go
-    | _                 -> named entries seen row
+    | _ when is_at "plan." name leaf -> may_go
+    | _ when budget = 0              -> may_go
+    | _                              -> named entries seen row
 
 let name_of : table -> u32 -> bytes :=
   | entries row -> (
@@ -417,8 +401,8 @@ let view_of : [bytes] -> view :=
   | graph -> match graph with
     | [] -> root_rows
     | [row, ..rest] -> match size row with
-      | _ when prefix_at "package\t" row 0 -> whole_graph
-      | _                                  -> view_of rest
+      | _ when is_at "package\t" row 0 -> whole_graph
+      | _                              -> view_of rest
 
 // Merge sort in the order in which entries go.
 let sorted : table -> [u32] -> [u32] :=
