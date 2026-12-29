@@ -56,14 +56,19 @@ set -euo pipefail
 # Build the five full-dialect module writer filters once into .work/next-tools when
 # neither --tools, LYREN_NEXT_TOOLS, LYREN_TOOLS nor .work/boot-path provides them
 # (for example in native replay jobs that start from .x/first_stage.sh without ./x boot).
-build_next_tools() {
-    local dest=.work/next-tools lock=.work/next-tools.lock tmp c=lyren/bootstrap/c0/core
-    mkdir -p .work
+build_next_tools() (
+    local dest=.work/next-tools lock=.work/next-tools.lock tmp="" c=lyren/bootstrap/c0/core
+    [ ! -x "$dest/next_module" ] || return 0
+    mkdir -p .work || return 1
     while ! mkdir "$lock" 2>/dev/null; do
         [ -x "$dest/next_module" ] && return 0
         sleep 0.1
     done
-    trap 'rmdir "$lock" 2>/dev/null || true' RETURN
+    # Only the shell that acquired the lock releases it, including on early exit.
+    trap '
+        [ -z "$tmp" ] || rm -rf "$tmp"
+        rmdir "$lock" 2>/dev/null || true
+    ' EXIT
     if [ -x "$dest/next_module" ]; then
         return 0
     fi
@@ -71,11 +76,11 @@ build_next_tools() {
         echo ".x/join.sh: no next_module tools and no ./c0 + ./filter to build them" >&2
         return 1
     fi
-    tmp=$(mktemp -d "$PWD/.work/next-tools.XXXXXX")
+    tmp=$(mktemp -d "$PWD/.work/next-tools.XXXXXX") || return 1
     bash .x/join.sh --raw "$c/layout_wide.lyr" \
         "$c"/{lexer,modules,image,signatures,expressions,variants,emit,clauses,b0_entry}.lyr \
-        | ./c0 | ./filter > "$tmp/c0_wide"
-    chmod 700 "$tmp/c0_wide"
+        | ./c0 | ./filter > "$tmp/c0_wide" || return 1
+    chmod 700 "$tmp/c0_wide" || return 1
     local spec name files pids=""
     for spec in \
         "lsp_parse:lyren/elaborate/parse.files" \
@@ -87,7 +92,8 @@ build_next_tools() {
         name=${spec%%:*}
         files=${spec#*:}
         (
-            bash .x/join.sh --raw "$files" | "$tmp/c0_wide" | ./filter > "$tmp/$name"
+            bash .x/join.sh --raw "$files" | "$tmp/c0_wide" |
+                ./filter > "$tmp/$name" || exit 1
             chmod 700 "$tmp/$name"
         ) &
         pids="$pids $!"
@@ -96,13 +102,10 @@ build_next_tools() {
     for pid in $pids; do
         wait "$pid" || status=$?
     done
-    if [ "$status" -ne 0 ]; then
-        rm -rf "$tmp"
-        return "$status"
-    fi
-    rm -rf "$dest"
-    mv "$tmp" "$dest"
-}
+    [ "$status" -eq 0 ] || return "$status"
+    rm -rf "$dest" && mv "$tmp" "$dest" || return 1
+    tmp=""
+)
 
 find_next_tools() {
     local given=$1 driver dir
@@ -129,14 +132,14 @@ find_next_tools() {
             return 0
         fi
     fi
-    build_next_tools >&2
+    build_next_tools >&2 || return 1
     printf '%s\n' ".work/next-tools"
 }
 
 lower_full_file() {
     local tools_arg=$1 file=$2 tools groups settled dep mod
     shift 2
-    tools=$(find_next_tools "$tools_arg")
+    tools=$(find_next_tools "$tools_arg") || exit 1
     lower_work=$(mktemp -d "${TMPDIR:-/tmp}/lyren-join.XXXXXX")
     trap 'rm -rf "${lower_work:-}"' EXIT
     : > "$lower_work/unit.lyr"
@@ -609,7 +612,11 @@ END {
             } else {
                 cmd = "bash .x/join.sh --lower-file " sq(tools_dir) " " sq(name[i]) deps
             }
+            # Some awk versions return zero from close even if the writer failed.
+            # Report failure on a line with just the ASCII unit separator, outside S0.
+            cmd = cmd " || printf " sq("\\n\\037\\n")
             while ((rc = (cmd | getline row)) > 0) {
+                if (row == "\037") exit 1
                 if (row ~ /^[ \t]*\/\//) print ""
                 else print row
             }
