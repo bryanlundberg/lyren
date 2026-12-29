@@ -231,12 +231,16 @@ printf 3P | "$lyr" exec --dialect full --native tests/experiments/turns.lyr
 
 [split.lyr](split.lyr) compares each executable and `vec.rotate 2`
 independently against [chapter 46](../../lyren/.x/spec/46-library-laws.md#items-in-place).
-On the eight bit triples and (2, 5, 7), one and four turns each miss
-seven cases. Two and five turns each match all nine. The library
-always receives the split index 2, never an out-of-range index 5.
-The evaluator and native run agree. The proof
-covers the pure triple model, with execution tests for the correspondence
-between the two dialects and the library.
+For each of the five turn counts, the program must first give the
+permutation named in its proof goal. Otherwise it prints `wrong rotation`.
+Comparing only with the split would miss a generator that emitted three
+turns in place of one. Both disagree with the split on the same inputs.
+
+On the eight bit triples and (2, 5, 7), one, three and four turns each
+miss seven cases. Two and five turns each match all nine. The library
+always receives the split index 2. The evaluator and native run agree.
+The proof covers the pure triple model. These execution tests compare
+the model, the generated program and the library on those nine inputs.
 
 ## [4076](https://github.com/ubugeeei-prod/lyren/issues/4076) · Costs of a sum of facts
 
