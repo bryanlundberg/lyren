@@ -38,8 +38,11 @@ let boundary : string -> string -> () / async, fail str, process :=
     sample "${path}" "${file}" "${block}";
     same_listing "${path}" "${file}" "${block}";
     let tail := "${block}\u{0}\n";
+    mismatch "${path}" "${file}" "${tail}" "longer pipe";
     sample "${path}" "${file}" "${tail}";
-    same_listing path file tail
+    same_listing "${path}" "${file}" "${tail}";
+    mismatch "${path}" "${file}" "${block}" "shorter pipe";
+    mismatch path file "${block}\u{0}X" "different tail"
   )
 
 let same_listing : string -> string -> string -> () / async, fail str, process :=
@@ -50,6 +53,36 @@ let same_listing : string -> string -> string -> () / async, fail str, process :
         |> with_argument file
         |> with_input data;
     expect_output child "verify chunks" 0 ""
+  )
+
+// process.output takes stdout and inherits stderr. Redirect the expected
+// diagnostic into the capture and check the original stdout separately.
+// The shell only redirects descriptors. All paths are positional arguments.
+let mismatch : string -> string -> string -> str -> () / async, fail str, process :=
+  | path file data why -> (
+    let output := "${file}.out";
+    let child  := redirected "${output}" "${path}" "${file}";
+    expect_output (child |> with_input data) why 1 "listing differs from ${file}\n";
+    quiet_output path output
+  )
+
+let redirected : string -> string -> string -> command :=
+  | output path file ->
+    program "/bin/sh"
+      |> with_argument "-c"
+      |> with_argument "exec \"$@\" 2>&1 >\"$0\""
+      |> with_argument output
+      |> with_argument path
+      |> with_argument "--verify"
+      |> with_argument file
+
+let quiet_output : string -> string -> () / async, fail str, process :=
+  | path file -> (
+    let child :=
+      program path
+        |> with_argument "--copy"
+        |> with_argument file;
+    expect_output child "mismatch stdout" 0 ""
   )
 
 // Empty tail files cannot reveal a swap. Keep the input, table and

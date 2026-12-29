@@ -20,6 +20,12 @@ and LF and compare again. They also compare the 65538-byte copy sample.
 Each comparison must succeed without printing anything. These checks
 exercise full reads even when both real listings fit in a single chunk.
 
+With the same 8192-byte prefix, the controls also end the file first,
+end stdin first and change the byte after NUL from LF to `X`. All three
+must exit 1, leave stdout empty and name the reference file on stderr.
+The controls use `/bin/sh` to redirect those streams separately because
+`process.output` inherits stderr. Paths are passed as arguments.
+
 After the [local build](README.md#run-on-apple-silicon), use the same
 `w` and run from the repository root. Compare the exact boundary against
 one extra byte in either direction, then change just the first byte after
