@@ -138,6 +138,12 @@ A write evaluates the replacement first, marks
 the guard dirty and returns the previous words. The [release program](../../tests/compiler/program/count_mutex.lyr)
 checks which handle the caller drops and which the mutex drops.
 
+A mutable local can keep the guard in a [place](pointers.lyr). The record
+and the block it names have different lifetimes. Use the guard's usual
+drop action on the word read from the record, then free the record.
+The [guard cases](../.x/tests/ownership/sharing/guards.lyr) exercise both
+mutex and write guards beside unrelated cells.
+
 On a failure the generator checks the active cleanup entries down to the
 nearest `attempt`, including guards inside tuples. A [runtime](runtime_counts.lyr)
 counter marks that cleanup so even a shared drop helper poisons a dirty

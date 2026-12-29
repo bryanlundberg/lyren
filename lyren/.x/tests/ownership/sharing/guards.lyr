@@ -89,3 +89,161 @@ let twice := (
   check := (status := pass, checker := next, verdict := accept),
   execute := (status := pass, value := "(7, 7)", native := pass),
 )
+
+// A returned field loan makes mutable locals use records throughout the unit.
+// The first task must release its guard before the second takes the lock.
+let guard_between_tasks := (
+  id := "MEM.SHARE.621",
+  source := raw """
+    let add : ref (mutex u32) -> u32 -> u32 / async, state :=
+      | m n -> match mutex.lock m with
+        | ok held -> (
+          let g   := mut held;
+          let old := mutex.get g;
+          let _   := mutex.write g (old + n);
+          old
+        )
+        | err _   -> 777
+
+    let size := (
+      width  : u32,
+      height : u32,
+    )
+
+    let side : mut size -> mut u32 :=
+      | s -> s.width
+
+    let widened : () -> u32 / state :=
+      | () -> (
+        let s := mut (size (width := 1, height := 2));
+        let w := side s;
+        w := 50;
+        s.width
+      )
+
+    let main :=
+      | () -> with scope 4
+        let m := mutex.new (u32 7)
+        let a := spawn (future (add m 1))
+        let b := spawn (future (add m 2))
+        let x := a.await
+        let y := b.await
+        (x, y, widened ())
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(7, 8, 50)", native := pass),
+)
+
+// The guard borrows the mutex block. Only its local record goes back to the
+// cell table. Both unrelated cells keep their values across the second call.
+let guard_beside_cells := (
+  id := "MEM.SHARE.622",
+  source := raw """
+    let add : ref (mutex u32) -> u32 -> u32 / async, state :=
+      | m n -> match mutex.lock m with
+        | ok held -> (
+          let g   := mut held;
+          let old := mutex.get g;
+          let _   := mutex.write g (old + n);
+          old
+        )
+        | err _   -> 777
+
+    let size := (
+      width  : u32,
+      height : u32,
+    )
+
+    let side : mut size -> mut u32 :=
+      | s -> s.width
+
+    let widened : () -> u32 / state :=
+      | () -> (
+        let s := mut (size (width := 1, height := 2));
+        let w := side s;
+        w := 50;
+        s.width
+      )
+
+    let main :=
+      | () -> (
+        let m := mutex.new (u32 7);
+        let a := add m 1;
+        let c := cell (u32 50);
+        let d := cell (u32 60);
+        let b := add m 2;
+        (a, b, cell.get c, cell.get d, widened ())
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(7, 8, 50, 60, 50)", native := pass),
+)
+
+// A writer on a read-write lock releases the same way.
+let writer_beside_cells := (
+  id := "MEM.SHARE.623",
+  source := raw """
+    let add : ref (rw_lock u32) -> u32 -> u32 / async, state :=
+      | m n -> match rw_lock.write_lock m with
+        | ok held -> (
+          let g   := mut held;
+          let old := rw_lock.get g;
+          let _   := rw_lock.write g (old + n);
+          old
+        )
+        | err _   -> 777
+
+    let size := (
+      width  : u32,
+      height : u32,
+    )
+
+    let side : mut size -> mut u32 :=
+      | s -> s.width
+
+    let widened : () -> u32 / state :=
+      | () -> (
+        let s := mut (size (width := 1, height := 2));
+        let w := side s;
+        w := 50;
+        s.width
+      )
+
+    let main :=
+      | () -> (
+        let m := rw_lock.new (u32 7);
+        let a := add m 1;
+        let c := cell (u32 50);
+        let d := cell (u32 60);
+        let b := add m 2;
+        (a, b, cell.get c, cell.get d, widened ())
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(7, 8, 50, 60, 50)", native := pass),
+)
+
+// Changing the representation of a mutable guard cannot extend its lifetime.
+let written_after_drop := (
+  id := "MEM.SHARE.624",
+  source := raw """
+    let add : ref (mutex u32) -> u32 -> u32 / async, state :=
+      | m n -> match mutex.lock m with
+        | ok held -> (
+          let g   := mut held;
+          let old := mutex.get g;
+          let _   := drop g;
+          let _   := mutex.write g (old + n);
+          old
+        )
+        | err _   -> 777
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 7, text := "g (old + n)"),
+    message := "The drop already released the guard.",
+  ),
+)
