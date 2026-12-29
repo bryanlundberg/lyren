@@ -505,8 +505,25 @@ value ()
   alone, or ask `is_nfc` again where a wrong one would do harm.
   The [full profile](../../.x/spec/49-unicode.md#normalized-views) makes construction
   private and ties the evidence to the bytes and the Unicode profile.
-- The `nfc_in` of [chapter 14](../../.x/spec/14-data.md#text-operations), which takes its
-  memory from a provider of the caller, is not here yet.
+
+### Choosing storage for NFC
+
+Import `nfc_in`, `nfc`, `normalized` and `as_str` together from
+[`env.std.str`](str/normal.lyr). The [identifier example](../../../tests/next/text/normal/keys.lyr)
+compares two keys while retaining their original source positions.
+
+`nfc_in room source` uses the given provider for both scratch and output.
+`nfc source` uses the current allocation provider. Both return a borrowed
+view without requesting slots when the spelling is already NFC. A rewrite
+owns a vector until the result is dropped. The result must stay within
+the provider's lifetime. `as_str` lends its bytes, checking UTF-8 on a
+rewritten vector. Its [loan](../../../tests/next/text/normal/expired_provider.lyr)
+ends with the result. As with the older string-backed `text.normalized`,
+only use values produced by the normalizer.
+
+On [failure](../../../tests/next/text/normal/provider.lyr), `fail oom`
+reports insufficient storage. The operation drops scratch and partial output
+and leaves the source intact. A bump arena can still have spent slots.
 
 The [code points of short texts](../../../tests/next/text/normal/nfc.lyr) and the
 [NFC of every scalar](../../../tests/next/text/normal/made.lyr), alone and between two

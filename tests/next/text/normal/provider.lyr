@@ -1,0 +1,86 @@
+// The quota of a bump arena is cumulative. A failed rewrite exposes no
+// partial bytes, while earlier results and the input stay usable.
+let env.core.(
+  bool.(false, true),
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc, arena, provider, ref),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  str.(as_str, canonical_equal, is_nfc, nfc_in, normalized),
+  str.normal.(borrowed, owned),
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "borrows from empty and already composed sources with no slots"
+      keeps ""
+      keeps "é\u{0}가"
+      keeps "café\u{301}"
+      keeps "ﬃ"
+    with it "owns an exact rewrite and borrows it on a second pass"
+      changes "12345678e\u{301}" "12345678é"
+      changes "か\u{3099}\u{0}\u{1100}\u{1161}\u{11a8}" "が\u{0}각"
+      changes "\u{958}" "\u{915}\u{93c}"
+      changes "a\u{301}\u{323}" "ạ\u{301}"
+    with it "rejects short output and scratch without exposing a prefix"
+      refuses ()
+    with it "keeps the chosen provider across a move and another refusal"
+      moves ()
+
+let keeps : str -> () / missed, alloc, fail oom :=
+  | source -> (
+    let empty := arena 0;
+    match nfc_in empty source with
+      | borrowed same -> expect "${same}" "${source}"
+      | owned _       -> expect "owned"   "borrowed"
+  )
+
+let changes : str -> str -> () / missed, alloc, fail oom :=
+  | source wanted -> (
+    let room := arena 256;
+    let made := nfc_in room source;
+    expect (kind made) "owned";
+    let view := as_str made;
+    expect "${view}" "${wanted}";
+    match (is_nfc view, canonical_equal source view) with
+      | (true, true) -> keeps view
+      | _            -> expect "bad rewrite" "canonical NFC"
+  )
+
+let kind : ref normalized -> string :=
+  | borrowed _ -> "borrowed"
+  | owned _    -> "owned"
+
+let refuses : () -> () / missed, alloc :=
+  | () -> (
+    let empty  := arena 0;
+    let short  := arena 1;
+    let prefix := arena 4;
+    let marks  := arena 8;
+    let original : string := "heade\u{301}";
+    expect (attempted empty "e\u{301}") "full";
+    expect (attempted short "e\u{301}") "full";
+    expect (attempted prefix (string.view original)) "full";
+    expect original "heade\u{301}";
+    expect (attempted marks "a\u{301}\u{323}") "full"
+  )
+
+let attempted : provider -> str -> string / alloc :=
+  | room source -> match with (attempt oom) (nfc_in room source) with
+    | ok made -> "${as_str made}"
+    | err _   -> "full"
+
+let moves : () -> () / missed, alloc, fail oom :=
+  | () -> (
+    let room     := arena 2;
+    let no_space := arena 0;
+    let first    := with alloc no_space
+      nfc_in room "e\u{301}";
+    let moved := first;
+    expect (attempted room "e\u{301}") "full";
+    expect "${as_str moved}" "é"
+  )
