@@ -80,6 +80,68 @@ let plain_profile : u32 -> u32 -> bytes -> bytes -> u32 :=
     was_asked dir filter "1\n"
   )
 
+// broken_filter left a copy of the tools here. A native filter can
+// exhaust its fuel before writing or partway through a Wire module.
+// Change the source for each build so no cached program answers it.
+let fuel_programs : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let copy := join dir (literal "mute/lyr");
+    let path := join dir (literal "mute/next_coda");
+    let line := literal "echo 'next_coda: Out of fuel after 50 billion steps' >&2\n";
+    let stop := append line (literal "exit 1\n");
+    let head := literal "#!/bin/sh\n";
+    let _    := save_mode path (cat head line (literal "exit 2\n")) 448;
+    let file := join dir (literal "fuel.lyr");
+    let body := literal "let main :=\n  | () -> ";
+    let _    := save file (append body (literal "41\n"));
+    let cmd  := append copy (literal "\tbuild\t--dialect\tfull\tfuel.lyr");
+    let fail := "The direct compiler failed in next_coda";
+    let _ := ensure (contains (buffer (check_result dir cmd 1)) 0 fail) "Wrong exit.\n";
+    let more := cat head (literal "echo unexpected >&2\n") stop;
+    let _    := save_mode path more 448;
+    let said := buffer (check_result dir cmd 1);
+    let _    := ensure (contains said 0 fail) "Lost a filter failure.\n";
+    let _    := ensure (contains said 0 "unexpected\n") "Lost stderr.\n";
+    let _    := save_mode path (append head stop) 448;
+    let args := "fuel.lyr\t--out\tfuel";
+    let _    := program_report dir copy args "   Built  " "fuel" |> way_is through_b0;
+    let _    := command dir (join dir (literal "fuel")) |> must_say "value 41\n";
+    let _    := save_mode path (cat head (literal "printf CODA\n") stop) 448;
+    let _    := save file (append body (literal "42\n"));
+    let _    := program_report dir copy args "   Built  " "fuel" |> way_is through_b0;
+    let _    := command dir (join dir (literal "fuel")) |> must_say "value 42\n";
+    let _    := body_chain dir driver 803 "value 6779729\n";
+    body_chain dir driver 804 "value 6796614\n"
+  )
+
+// The first chain built directly. One more function stopped the build
+// before it could reach the generator. Either compiler may now finish.
+let body_chain : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | dir driver n want -> (
+    let fd   := io_result (host_memfd "bodies\x00");
+    let _    := emit_data fd (literal "let env.core.num.(u32)\n\n");
+    let _    := emit_bodies fd n (literal "");
+    let _    := emit_data fd (literal "let main :=\n  | () -> f0 1\n");
+    let _    := save (join dir (literal "bodies.lyr")) (read_fd fd);
+    let args := "bodies.lyr\t--out\tbodies";
+    let _    := program_report dir driver args "   Built  " "bodies";
+    command dir (join dir (literal "bodies")) |> must_say want
+  )
+
+let emit_bodies : u32 -> u32 -> u32 -> u32 :=
+  | fd left call -> match left with
+    | 0 -> 0
+    | _ -> (
+      let id   := digits (left - 1);
+      let head := cat (literal "let f") id (literal " : u32 -> u32 :=\n  | v0 -> (\n");
+      let a    := literal "    let v1 := v0 + 1;\n    let v2 := v1 + 2;\n";
+      let b    := literal "    let v3 := v2 + 3;\n    let v4 := v3 + 4;\n";
+      let c    := literal "    let v5 := v4 + 5;\n    let v6 := v5 + 6;\n    v6";
+      let end  := cat c call (literal "\n  )\n\n");
+      let _    := emit_data fd (cat head (append a b) end);
+      emit_bodies fd (left - 1) (cat (literal " + f") id (literal " v6"))
+    )
+
 // lyr asks next_coda and lift once for a unit, whatever they refuse. Each build has a
 // source of its own, since lyr keeps a program.
 let asks_once : u32 -> u32 -> u32 :=

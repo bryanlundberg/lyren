@@ -409,11 +409,42 @@ let coda_target : bytes -> bytes -> accepted -> u32 -> u32 -> u32 :=
 // macOS, see ../coda/README.md.
 let checked_target : bytes -> bytes -> [u32] -> u32 -> u32 :=
   | target request texts log -> (
-    let module := coda_ask "next_coda" request texts;
+    let module := direct_program request texts;
     match module with
       | 0 -> 0
       | _ -> lowered_coda target module 0 log
   )
+
+// A native program has a second compiler. The direct one can spend its
+// budget before writing anything or during the final Wire write. Only its
+// own complete fuel line and exit 1 identify that limit. The 10 MiB in
+// ../coda/memory.lyr give it 50 billion steps on both native hosts.
+let direct_program : bytes -> [u32] -> u32 :=
+  | request texts -> (
+    let err := scratch_file 0;
+    let tool_run (pid, dst) := start_tool_onto "next_coda" request texts err;
+    let status := io_result (host_wait pid);
+    let reply  := read_fd dst;
+    let reason := read_fd err;
+    match status with
+      | 256 when spent_program reply reason -> 0
+      | _ -> (
+        let _ := log reason;
+        match status with
+          | 0 -> reply
+          | _ -> coda_refusal "next_coda" reply
+      )
+  )
+
+let direct_fuel := "next_coda: Out of fuel after 50 billion steps\n"
+
+let spent_program : u32 -> u32 -> bool :=
+  | reply reason -> match matches reason direct_fuel with
+    | false -> false
+    | true  -> (
+      let magic := literal "CODA\r\n\x1a\n";
+      equal_data (reply + 4) (magic + 4) (chunk (length reply, length magic))
+    )
 
 // The program may take this many KiB of stack, or as many as it needs for 0.
 let lowered_coda : bytes -> u32 -> u32 -> u32 -> u32 :=

@@ -413,16 +413,16 @@ Mach-O object linked with the active SDK on Apple silicon) without passing
 through S0 or B0. The report of such a build ends with `through Coda`. If one of
 these filters refuses the unit with a line such as `unsupported type@12` or
 `limit steps@0`, the [S0 generator](../generate/README.md) compiles it.
-Both paths take the values of `comptime` from the [same tree](../interpret/stages.md).
-The direct path can read a `u64` literal there. An explicit `--memory` selects the
-generator. On Linux [the passes of Coda](../generate/program.md#through-coda)
-make most of these programs faster as well. What each of the two ways reads is ready by
-then, since
-[its tools](../cli/next.lyr) run beside the checks. A filter that ends in any other way
-has an error. If that is `next_coda`, the build stops with
-`The direct compiler failed in next_coda`. Behind it the program still has another way,
-so the build takes that and says `Coda failed in optimize: G6@sum.0.2, so this program is
-built without it.` Such a line is a fault of Lyren and worth an issue.
+The generator also takes a program when `next_coda` exits 1 with its exact fuel
+message on stderr and no output or a partial Coda module. The driver discards
+the partial module. Other failures of `next_coda` stop the build with
+`The direct compiler failed in next_coda`. A later filter failure leaves another
+way to build and a message such as `Coda failed in optimize: G6@sum.0.2, so this
+program is built without it.` Such a line is a fault of Lyren and worth an issue.
+Both paths take `comptime` values from the [same tree](../interpret/stages.md).
+The direct path can read a `u64` literal there. Explicit `--memory` selects the
+generator. On Linux [Coda passes](../generate/program.md#through-coda) speed up
+most of these programs too. [Both sets of tools](../cli/next.lyr) run beside the checks.
 The program runs on its own and prints the same output as `lyr run`.
 
 ```text
