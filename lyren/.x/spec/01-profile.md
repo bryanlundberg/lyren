@@ -49,9 +49,10 @@ concurrency and artifacts, which no compiled program replays yet. An adapter
 may cover only some rows of a file. The other files of the table have no
 adapter yet. Never count a parsed record or skipped target as a pass.
 
-* [Literal vectors](../tests/bits.jsonl) use exact signed decimal input,
-  nearest-even and the expected IEEE bit pattern written most significant
-  digit first. Preserve a negative sign on zero.
+* [Literal vectors](../tests/syntax/literals/vectors.lyr) use exact signed decimal
+  input, nearest-even and the IEEE bits of the result, through `bits.u32` or
+  `bits.u64` or the exact value of `float 16` and `float 128`. Preserve a negative
+  sign on zero.
 * [Container vectors](../tests/containers.jsonl) use complete hex files,
   target x86_64-linux-none, ABI sysv64, little endian, 64-bit pointers and
   an empty feature list. Demand kind 1. Check framing and payload digest

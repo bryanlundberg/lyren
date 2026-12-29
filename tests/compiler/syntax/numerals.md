@@ -10,18 +10,19 @@ lexer, the output buffer and [checks.lyr](checks.lyr) alone.
 
 ## Bits
 
-[bits.lyr](bits.lyr) replays the 11
-[literal vectors](../../../lyren/.x/tests/bits.jsonl) through
-[numerals.lyr](../../../lyren/syntax/numerals.lyr). It reads each row's
-width, literal and expected hex, and uses the id only to name a failure.
-Then 12 more cases cover a binary16 tie that rounds to infinity, 1 in
+[bits.lyr](bits.lyr) reads the 11
+[literal vectors](../../../lyren/.x/tests/syntax/literals/vectors.lyr) through
+[numerals.lyr](../../../lyren/syntax/numerals.lyr), each with its width, its
+numeral and its expected hex, and names a failure by its case, SYN.LIT.754 to
+764, whose programs show the same bits through the checker, the evaluator and
+the generator. Then 12 more cases cover a binary16 tie that rounds to infinity, 1 in
 binary64, exponents up and down with both signs, a zero, and five
 numerals without bits: an
 exponent past the bound, `1.2.3`, a bare `1e`, width 24 and `1e-380` in
 binary128, past the precision. Each of those must leave the output
 empty, and binary128 `0.1` after them must still read
 `3ffb999999999999999999999999999a`. A copy of numerals.lyr that rounded
-ties away from zero failed `bits_tie` with `3f800001`, and one that
+ties away from zero failed SYN.LIT.756 with `3f800001`, and one that
 wrote two hex digits before refusing `1e-380` failed `precision`. Each
 case also names its flags: the tie to infinity overflows inexactly and
 binary128 `0.1` is inexact.
@@ -81,8 +82,7 @@ binary exponent that takes it back, such as `0x1234.5678p+16`;
 the oracle rounds each to 24 significant bits in its mode and calls it
 inexact when a bit below them is set. All 1,221 conversions run in one
 set of `numeral_work` integers. A copy whose byte spans lost their two
-spare bytes failed `bits_half` with `1fff`. The runner counts the vectors in
-their file and checks
+spare bytes failed SYN.LIT.754 with `1fff`. The runner checks
 `bits: 11 literal vectors, 36 cases and 23 in other modes, binary16 to binary128, 151 powers of one half, 1000 signed integers in drawn modes, in decimal or hex, all with their flags`.
 
 ## Agreement

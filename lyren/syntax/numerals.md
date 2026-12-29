@@ -28,11 +28,11 @@ it stays below the smallest normal value. So the exact smallest binary32
 subnormal of `numeric_tiny` in [numeric.jsonl](../.x/tests/numeric.jsonl)
 raises no flag, while 2^-126 - 3·2^-152, which the wider subnormal step
 rounds up to 2^-126, still underflows, and 2^-126 - 2^-152 does not. The
-[literal vectors](../.x/tests/bits.jsonl) of the
+[literal vectors](../.x/tests/syntax/literals/vectors.lyr) of the
 [profile](../.x/spec/01-profile.md#replay) fix the rounding:
 
 - One rounding to nearest, ties to even, from the exact value, so
-  `bits_double_round` reads `3f800001` where rounding through binary64
+  SYN.LIT.757 reads `3f800001` where rounding through binary64
   first would tie down.
 - Subnormals keep their bits, a tie below the smallest one rounds to an
   even zero with its sign, and `-0.0` keeps the sign.
@@ -58,7 +58,7 @@ The arithmetic uses six unsigned integers of 160 bytes, which
 `numeral_work 0` allocates once and every call reuses, so converting
 numerals allocates nothing. Each step reads and writes only the low bytes
 that can hold its values: `0.1` at binary64 works in 9 bytes and takes
-about 0.66 ms on Apple silicon, and the 81-digit `bits_double_round`
+about 0.66 ms on Apple silicon, and the 81-digit numeral of SYN.LIT.757
 about 1 ms, where a version that swept all 160 bytes per step took over
 10 ms, and one that allocated its integers per numeral stopped before
 400 conversions. A numeral with more than 380 digits, an exponent that moves
