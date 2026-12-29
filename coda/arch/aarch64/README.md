@@ -77,9 +77,9 @@ itself, see [zeros.lyr](zeros.lyr). If something else reads the result, `extend_
 needs a move, and none if both values share a register. A literal that comes to an
 operation on 64 bits this way is never below zero.
 
-[scales.lyr](scales.lyr) folds a logical shift by a literal into `add`, `and`, `orr`
-or `eor`. Multiplication or unsigned division by a power of two works too. The
-shift must have the same width, stand in this block and have no other reader.
+[scales.lyr](scales.lyr) folds a logical shift into `add`, `and`, `orr`, `eor` or the
+right side of `sub`. Products and unsigned quotients by powers of two work too.
+The shift needs a fixed count, the same width and block, and a single reader.
 A low mask after a logical right shift selects a field within the word with `ubfx`.
 
 The [generator](../../../lyren/generate/lowering.md) adds 2^31 to both sides of

@@ -383,6 +383,11 @@ still use their own forms. A remainder by 4097 needs the shifted value
 even though the divisor takes a register. A shift on the divisor side
 can make it zero and must still trap in that case.
 
+The `differences` case subtracts a shifted operand with a wrapped count,
+an unsigned quotient and a product from a literal. Subtraction keeps
+the operands in order, so a shift on the left stays separate. Another
+reader of a product also keeps it separate.
+
 The `wraps` case widens each wrapped word again. A logical right shift of
 an i64 by 32 or more (after reducing the count modulo 64) and a mask in
 the low 32 bits already leave the high bits clear. In a shared register
