@@ -332,6 +332,13 @@ whose product would allocate after the effects were read, see
 [number_held_requests](../../tests/soundness/types/number_held_requests.lyr). A function
 that calls itself, or whose uses only suggest the number, still needs the written type.
 
+A numeral in a pattern also leaves its width to the calls of a declaration. In
+`let wrap := | 0xff -> 0 | n -> n + 1`, calling `wrap (u8 254)` makes the input a byte.
+[The cases](../.x/tests/types/clauses/numbers.lyr) also exercise a negative pattern,
+a value above the range of `u32` and a guard before the first numeral. The width
+is shared by all calls, as for a number in the body. A constructor alone still lets
+each call choose the type of its payload.
+
 ## A clause applied where it stands
 
 A call may apply a clause value where it stands, as `(| n -> n + 1) (u32 2)` does.
@@ -396,13 +403,6 @@ clauses, as `let pick := | 0 -> 1 | n -> n`, is joined too, and its uses tell th
 join_local_set in parse.lyr and TYP.CLAUSE.150–154. A tuple that holds them applies
 none of them where it stands, so they still need a name and a match, as
 [nameless.lyr](../../tests/next/untyped/nameless.lyr) shows.
-
-A numeral in a pattern also leaves its width to the calls of a declaration. In
-`let wrap := | 0xff -> 0 | n -> n + 1`, calling `wrap (u8 254)` makes the input a byte.
-[The cases](../.x/tests/types/clauses/numbers.lyr) also exercise a negative pattern,
-a value above the range of `u32` and a guard before the first numeral. The width
-is shared by all calls, as for a number in the body. A constructor alone still lets
-each call choose the type of its payload.
 
 ## A blocked choice
 
