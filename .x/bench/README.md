@@ -125,7 +125,11 @@ AWFY keeps the path to `request.json` across rows. Every timed launch
 opens it again and transfers the descriptor to the process launcher.
 A harness time needs a byte after the second colon
 in the current capture, even when an earlier capture had more digits.
-AWFY version commands use the same first-line boundary. The
+AWFY version commands use the same first-line boundary. The host scans
+the captured record in windows of up to 32 KiB, stopping at LF or NUL.
+It keeps a preceding CR and uses the entire record if neither delimiter
+occurs. It no longer allocates an arena buffer for the complete output.
+The
 [shared harness selector](core/programs.lyr) visits the same columns for
 versions and timing, keeping Node in column 6 even without the ports.
 The version list ends with the original checkout and its optional ports.

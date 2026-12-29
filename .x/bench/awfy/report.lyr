@@ -60,15 +60,26 @@ let print_version : bytes -> u32 -> u32 :=
     let status := capture_in argv 0 0;
     let text   := stream 1;
     let line   := match status with
-      | 0 -> (
-        let row := buffer text;
-        let (valid, end) := captured_line version_line row;
-        let _ := ensure valid "Missing version buffer.\n";
-        record_bytes row 0 end
-      )
+      | 0 -> version_prefix text 0 (length_only text)
       | _ -> literal "unknown";
     out (append (cat (literal "- ") (literal name) (literal ": ")) (append line (lf 0)))
   )
+
+// Scan the record in the shared transfer window. An unterminated
+// line is already the whole record and needs no second copy.
+let version_prefix : u32 -> u32 -> u32 -> u32 :=
+  | text offset left -> match left with
+    | 0 -> text
+    | _ -> (
+      let count := chunk (left, 32768);
+      let start := window_at (text + 4 + offset) 16 count;
+      let (valid, used) := version_window (scratch 0) start count;
+      match valid with
+        | false -> fail "Missing version buffer.\n"
+        | true  -> match used with
+          | _ when used < count -> slice text 0 (offset + used)
+          | _                   -> version_prefix text (offset + count) (left - count)
+    )
 
 // Prepare both commands even when the version probe fails. The harness
 // can appear or disappear between any two benchmark rows.
