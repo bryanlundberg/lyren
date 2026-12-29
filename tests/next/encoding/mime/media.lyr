@@ -8,7 +8,7 @@ let env.core.(
   result.(err, ok),
   text.(str, string),
 )
-let env.std.(encoding.mime.media, testing.(expect, it, suite))
+let env.std.(encoding.mime.fields, encoding.mime.media, testing.(expect, it, suite))
 
 let main :=
   | () -> with suite
@@ -48,6 +48,10 @@ let main :=
       expect (spelling "a;x=\"日\"z") "bad 9"
       expect (spelling "a;\rx=y")     "bad 2"
       expect (spelling "a;x=é")       "bad 4"
+    with it "uses the first folded disposition and stops before the body"
+      expect (attachment "a;b.csv" "")         "a;b.csv|\tdata"
+      expect (attachment ""        "")         "|\tdata"
+      expect (attachment "a;b.csv" "; broken") "invalid"
 
 let page    := "text/html; charset=utf-8"
 
@@ -68,3 +72,28 @@ let get : str -> str -> string / alloc, fail oom :=
     | ok it  -> match media.parameter key it with
       | none       -> "missing"
       | some value -> value
+
+// Follow the same path as the letter. A malformed first occurrence
+// cannot be replaced by a later field, even when that one is valid.
+let attachment : str -> str -> string / alloc, fail oom :=
+  | file suffix -> (
+    let first  := "Content-Disposition: attachment;\r\n\tfilename=\"${file}\"";
+    let second := "content-disposition: attachment; filename=other";
+    let mail   := "${first}${suffix}\r\n${second}\r\n\r\n\tdata";
+    let source := string.view mail;
+    match fields.parse fields.joined source 0 with
+      | err _ -> "bad header"
+      | ok (pairs, after) -> (
+        let value := fields.value_of "CONTENT-DISPOSITION" pairs;
+        match (value, str.slice after (str.len source) source) with
+          | (some raw, ok body) -> found (string.view raw) body
+          | _                   -> "bad part"
+      )
+  )
+
+let found : str -> str -> string / alloc, fail oom :=
+  | raw body -> match media.parse raw with
+    | err _ -> "invalid"
+    | ok it -> match media.parameter "filename" it with
+      | none      -> "absent"
+      | some name -> "${name}|${body}"
