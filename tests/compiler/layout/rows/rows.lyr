@@ -1,5 +1,3 @@
-// The layout rows use unescaped strings. A key includes the opening quote.
-// Return byte spans so the probe can copy just the two values it needs.
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool, false, true),
@@ -10,35 +8,124 @@ let env.core.(
 )
 
 let {pub} line_end : bytes -> u32 -> u32 / diverge :=
-  | rows i -> scan_to rows i (slice.len rows) 10
+  | rows i when i < slice.len rows -> (
+    match rows[i] with
+      | 10 -> i
+      | _  -> line_end rows (i + 1)
+  )
+  | rows _ -> slice.len rows
 
-let {pub} field : bytes -> u32 -> u32 -> bytes -> option (u32, u32) / diverge :=
-  | rows i stop key when i < stop ∧ slice.len key ≤ stop - i -> (
-    match same_at rows i key 0 with
-      | true  -> (
-        let start := i + slice.len key;
-        let end   := scan_to rows start stop 34;
-        match end < stop with
-          | true  -> some (start, end)
+// A layout row is one flat object of unescaped strings. Walk the
+// members together so neither value can shadow an earlier one.
+// Each pair is the half-open span of a value. A start of zero means
+// absent because every value follows its key and opening quote.
+let {pub} fields :
+  bytes -> u32 -> u32 -> bytes -> bytes -> option (u32, u32, u32, u32) / diverge :=
+  | rows i stop id expect when i < stop ∧ stop ≤ slice.len rows -> (
+    let at := space rows i stop;
+    match byte_at rows at stop 123 with
+      | true  -> members rows (at + 1) stop (id, expect) (0, 0, 0, 0)
+      | false -> none
+  )
+  | _ _ _ _ _ -> none
+
+let members :
+  bytes -> u32 -> u32 -> (bytes, bytes) -> (u32, u32, u32, u32) ->
+    option (u32, u32, u32, u32) / diverge :=
+  | rows i stop keys spans -> (
+    let at := space rows i stop;
+    match quoted rows at stop with
+      | some key_end when byte_at rows (key_end + 1) stop 58 -> (
+        match quoted rows (key_end + 2) stop with
+          | some end -> (
+            let key := (at + 1, key_end);
+            match remember rows keys key (key_end + 3, end) spans with
+              | some saved -> more rows (end + 1) stop keys saved
+              | none       -> none
+          )
+          | none     -> none
+      )
+      | _                                                    -> none
+  )
+
+let remember :
+  bytes -> (bytes, bytes) -> (u32, u32) -> (u32, u32) -> (u32, u32, u32, u32) ->
+    option (u32, u32, u32, u32) / diverge :=
+  | rows (id, expect) key (a, b) (i, j, x, y) -> (
+    match equals rows key id with
+      | true when i = 0 -> some (a, b, x, y)
+      | true            -> none
+      | false -> match equals rows key expect with
+        | true when x = 0 -> some (i, j, a, b)
+        | true            -> none
+        | false           -> some (i, j, x, y)
+  )
+
+let more :
+  bytes -> u32 -> u32 -> (bytes, bytes) -> (u32, u32, u32, u32) ->
+    option (u32, u32, u32, u32) / diverge :=
+  | rows i stop keys spans -> (
+    let at := space rows i stop;
+    let (id, _, expect, _) := spans;
+    match byte_at rows at stop 44 with
+      | true -> members rows (at + 1) stop keys spans
+      | false when 0 < id ∧ 0 < expect ∧ byte_at rows at stop 125 -> (
+        match decide_bool (space rows (at + 1) stop = stop) with
+          | true  -> some spans
           | false -> none
       )
-      | false -> field rows (i + 1) stop key
+      | false -> none
   )
-  | _ _ _ _ -> none
 
-let scan_to : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
-  | rows i stop target when i < stop ∧ i < slice.len rows -> (
-    match decide_bool (u32 rows[i] = target) with
-      | true  -> i
-      | false -> scan_to rows (i + 1) stop target
+let byte_at : bytes -> u32 -> u32 -> u32 -> bool :=
+  | rows i stop c when i < stop ∧ i < slice.len rows -> decide_bool (u32 rows[i] = c)
+  | _ _ _ _ -> false
+
+let space : bytes -> u32 -> u32 -> u32 :=
+  | rows i stop when i < stop ∧ i < slice.len rows -> (
+    match rows[i] with
+      | 32 -> space rows (i + 1) stop
+      | 9  -> space rows (i + 1) stop
+      | 13 -> space rows (i + 1) stop
+      | _  -> i
   )
-  | _ _ stop _ -> stop
+  | _ i _ -> i
+
+let quoted : bytes -> u32 -> u32 -> option u32 / diverge :=
+  | rows i stop when byte_at rows i stop 34 -> closing_quote rows (i + 1) stop
+  | _ _ _ -> none
+
+let closing_quote : bytes -> u32 -> u32 -> option u32 :=
+  | rows i stop when i < stop ∧ i < slice.len rows -> (
+    match u32 rows[i] with
+      | 34            -> some i
+      | 92            -> none
+      | c when c < 32 -> none
+      | _             -> closing_quote rows (i + 1) stop
+  )
+  | _ _ _ -> none
+
+let equals : bytes -> (u32, u32) -> bytes -> bool :=
+  | rows (i, j) text when i ≤ j ∧ j ≤ slice.len rows ->
+    decide_bool (j - i = slice.len text) ∧ same_at rows i text 0
+  | _ _ _ -> false
+
+let {pub} result := (
+  | pending
+  | checked_row
+  | differs
+)
+
+let {pub} compare : bytes -> u32 -> u32 -> bytes -> result / diverge :=
+  | _ _ _ seen when slice.len seen = 0         -> pending
+  | rows i j seen when equals rows (i, j) seen -> checked_row
+  | _ _ _ _ -> differs
 
 let {pub} same : bytes -> bytes -> bool / diverge :=
   | a b when slice.len a = slice.len b -> same_at a 0 b 0
   | _ _ -> false
 
-let same_at : bytes -> u32 -> bytes -> u32 -> bool / diverge :=
+let same_at : bytes -> u32 -> bytes -> u32 -> bool :=
   | a i b j when i < slice.len a ∧ j < slice.len b -> (
     match decide_bool (a[i] = b[j]) with
       | true  -> same_at a (i + 1) b (j + 1)

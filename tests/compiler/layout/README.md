@@ -7,6 +7,12 @@ joins [probes.lyr](probes.lyr) with [words.lyr](words.lyr), the
 the unit with the suite's wide compiler. Both the listing and the model
 digits must exit 0 with empty stderr.
 
+The reader expects one flat object per line with unescaped string fields
+in the compact form `"key":"value"`. Each row must have exactly one `id`
+and one `expect` in either order. The probe checks the observation against
+the expected byte range in the input. A second copy of either key fails
+before the probe prints the id.
+
 The replay also sends an unfinished `expect` string on a pending row
 followed by a valid row. The closing quote must belong to the same line.
 The probe must exit 1 with both streams empty before printing either id.
