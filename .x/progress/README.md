@@ -115,6 +115,11 @@ The [count check](parse/check_counts.lyr) keeps the search for all four
 counts on the third line. The collector reads the rule total before
 reporting a missing intermediate field or a missing final count.
 
+The [witness check](parse/check_witnesses.lyr) skips non-rule lines and
+tracks the title and both witness spans. A leading dash gives JSON `null`.
+An empty cell gives `""`. An unterminated rule can reach the writer before
+the next read fails.
+
 The [case scanner](parse/cases.lyr) feeds the same hash to insertion and
 lookup. The [collector unit](report.files) joins it with the record store
 and JSON writer. The check below splits both an ID and its claims across

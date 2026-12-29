@@ -149,6 +149,44 @@ let {pub} evidence_span : bytes -> u32 -> u32 -> evidence_row / diverge :=
   )
   | _ _ _ -> other_line
 
+let {pub} coverage_entry := (
+  | report_end
+  | past_report
+  | missing_title_bar
+  | missing_witness_bar
+  | rule_entry (u32, u32, u32, u32, bool, bool)
+)
+
+// Skip headings and separators between rules. A final row without LF
+// still reaches the writer before the cursor goes past the sentinel.
+let {pub} read_evidence : bytes -> u32 -> coverage_entry / diverge :=
+  | rows i when i < slice.len rows -> (
+    match rows[i] with
+      | 0 -> report_end
+      | _ -> (
+        let end := row_end rows i;
+        match evidence_span rows i end with
+          | other_line     -> read_evidence rows (end + 1)
+          | no_title_end   -> missing_title_bar
+          | no_second_side -> missing_witness_bar
+          | sides (a, r)   -> (
+            let accepts := has_witness rows (a + 1) r;
+            let rejects := has_witness rows (r + 1) end;
+            rule_entry (i, a, r, end, accepts, rejects)
+          )
+      )
+  )
+  | _ _ -> past_report
+
+// Only a leading dash denotes absence. An empty cell is a string.
+let has_witness : bytes -> u32 -> u32 -> bool :=
+  | rows i end when i < end ∧ i < slice.len rows -> (
+    match rows[i] with
+      | 45 -> false
+      | _  -> true
+  )
+  | _ _ _ -> true
+
 // A handoff row has three cells. Only a pipe with spaces on both sides
 // separates them. Return half-open spans so empty cells stay empty. A
 // missing separator leaves the end of the second cell at the line end.
