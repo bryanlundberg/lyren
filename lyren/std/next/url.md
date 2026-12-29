@@ -210,4 +210,39 @@ The [requests](../../../tests/next/net/url/requests.lyr) are the 18 of the libra
 which has the answers of `RequestURI` and `Host` of `net/url` of Go, 5 for an empty
 host and 7 for records that no text gives.
 
-The module does not read the pairs of a query yet. The library in S0 does.
+## Query pairs
+
+Pass the text of a present query, without the leading `?`, to
+[`env.std.net.query`](net/query.lyr). A form body uses the same spelling.
+
+```lyren full
+let env.core.mem.(ref)
+let env.std.net.query
+
+let main :=
+  | () -> (
+    let pairs := query.parse "q=salt+%26+sea&page=3&page=4";
+    query.value_of "page" (ref pairs)
+  )
+```
+
+The result is `some "3"`. Use `values_of` for both pages in order. Both functions
+borrow the list and give back owned strings. An absent name gives `none` or the
+empty list. Names match exactly after decoding.
+
+- `parse` splits at `&`, skips empty fields and cuts at the first `=`. A bare name
+  has an empty value. A plus gives a space and `%2B` gives a plus. A broken escape
+  leaves the percent sign in place. Each maximal broken UTF-8 prefix gives U+FFFD.
+- `parse_with read` uses the same cuts and calls `read` on the raw name and on
+  an explicit value. A bare name has no second call. The [HTTP reader](http/reader.lyr)
+  uses it to refuse a broken escape, invalid UTF-8 or a forbidden control.
+- `encode` borrows the pairs and writes each with an equals sign. Only ASCII
+  letters, digits and `*-._` stay as they are. A space becomes `+` and every other
+  byte gets a percent sign and two uppercase hexadecimal digits.
+
+Parsing an encoded list gives the original pairs, including repeated names and
+empty strings. Parsing and writing `a&&b=x%20y` gives `a=&b=x+y`. The
+[tests](../../../tests/next/net/url/query.lyr) include the
+[S0 cases](../net/url_spec.lyr). An S0 value can also hold invalid bytes directly.
+Here the result is text. Parsing and collecting values allocate and can fail with
+`oom`.

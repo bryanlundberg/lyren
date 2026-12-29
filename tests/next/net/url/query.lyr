@@ -1,0 +1,77 @@
+// The S0 URL cases and the corresponding URLSearchParams spellings.
+// Observe the pairs directly before checking the writer.
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(
+  list.(cons, list, nil),
+  net.query,
+  testing.(expect, it, missed, suite),
+  text,
+)
+
+let main :=
+  | () -> with suite
+    with it "splits before decoding and skips empty fields"
+      reads "a=1&b=x+y%20z&&c" "a=1;b=x y z;c=;"
+      reads "c&d=1"    "c=;d=1;"
+      reads "a=b=c&=d" "a=b=c;=d;"
+      reads "&=&&x=&"  "=;x=;"
+      reads ""         ""
+      reads "&&"       ""
+      reads "a%26b=c%3Dd&%2b=+%2B" "a&b=c=d;+= +;"
+    with it "reads escapes once and leaves a stray percent in place"
+      reads "%zz=%4&%26=%3D&%C3%A9=%" "%zz=%4;&==;é=%;"
+      reads "%%41=%2520&ß=日" "%A=%20;ß=日;"
+      reads "x=%0D%0A%00" "x=\r\n\u{0};"
+    with it "replaces each broken UTF-8 prefix once"
+      reads "%ff=a%C3b" "�=a�b;"
+      reads "x=%F0%9F%98%80%E2%82"    "x=😀�;"
+      reads "x=%F0%9F%98z%E0%80%80"   "x=�z���;"
+      reads "x=%ED%A0%80%F4%90%80%80" "x=�������;"
+    with it "finds the first value and all values in order"
+      lookup ()
+    with it "writes form spaces, literal plus signs and uppercase escapes"
+      writes "a=1&b=x+y" "a=1&b=x+y"
+      writes "%00=~!%0a&*-._" "%00=%7E%21%0A&*-._="
+      writes "&&" ""
+      writes "é=1%202&%c3%a9" "%C3%A9=1+2&%C3%A9="
+      supplied ()
+
+let reads : str -> string -> () / missed, alloc, fail oom :=
+  | source wanted -> expect (shown (query.parse source)) wanted
+
+let shown : list (string, string) -> string :=
+  | nil -> ""
+  | (cons ((name, value), rest)) -> "${name}=${value};${shown rest}"
+
+let lookup : () -> () / missed, alloc, fail oom :=
+  | () -> (
+    let pairs := query.parse "a=1&b=2&b=3&%62&b=4&bare";
+    expect (found (query.value_of "b"    (ref pairs))) "[2]";
+    expect (found (query.value_of "B"    (ref pairs))) "missing";
+    expect (found (query.value_of "bare" (ref pairs))) "[]";
+    let all := query.values_of "b" (ref pairs);
+    expect (text.join "/" (ref all)) "2/3//4"
+  )
+
+let found : option string -> string :=
+  | none       -> "missing"
+  | some value -> "[${value}]"
+
+let writes : str -> string -> () / missed, alloc, fail oom :=
+  | source wanted -> (
+    let pairs := query.parse source;
+    expect (query.encode (ref pairs)) "${wanted}";
+    expect (shown (query.parse (string.view wanted))) (shown pairs)
+  )
+
+let supplied : () -> () / missed, alloc, fail oom :=
+  | () -> (
+    let pairs : list (string, string) := cons (("a&b", "c=d"), cons (("", "+%"), nil));
+    expect (query.encode (ref pairs)) "a%26b=c%3Dd&=%2B%25"
+  )

@@ -449,12 +449,12 @@ independence. Decision evidence must produce one of the two checked alternatives
 ### URL parts
 
 For a [valid URL or relative link](../../std/next/url.md), `net.url.parse` borrows
-the original spelling of the scheme, authority fields, path, query and fragment.
-It preserves escapes. A missing optional field gives `none`, and a present one
-gives `some` of its text, even when empty. These choices are
-[independent](../../../tests/next/net/url/choices.lyr). The path is always a text.
-Invalid input fails with the kind of problem and a zero-based byte offset.
-Parsing needs no allocation or network service.
+all parts as written, escapes included, without allocation or network access.
+The path is text. [Each optional part](../../../tests/next/net/url/choices.lyr)
+independently gives `none` if absent or `some` of its text, even if empty.
+Failure gives the problem kind and zero-based byte offset. For ordered pairs
+`p`, [`net.query.parse (net.query.encode p) = p`](../../std/next/url.md#query-pairs).
+Lookup returns the first matching value or `none`, and `values_of` keeps all in order.
 
 ## Collection storage
 
