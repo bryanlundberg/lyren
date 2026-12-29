@@ -308,9 +308,8 @@ See [RUN.UNIT.431–442](../.x/tests/evaluation/units/nested_turns.lyr).
 
 ## Tasks that wait for the host
 
-[`pass_time`](../elaborate/host.md) submits a request and pauses. The request is a block
-of the machine and the frame of that pause, so scopes, joins and races treat it like any
-other. [loops.lyr](loops.lyr) writes the loop:
+[`pass_time`](../elaborate/host.md) pauses with a request block as its frame.
+Scopes, joins and races treat it like any frame. [loops.lyr](loops.lyr) emits the loop.
 
 - In each [batch](../.x/spec/29-concurrency.md#commitment), tasks see the same time
   and completions. Poll order breaks ties, even if a later child submitted first.
@@ -321,14 +320,11 @@ other. [loops.lyr](loops.lyr) writes the loop:
   poll or yields to the enclosing scope to do so. See the timer tests for
   [local children](../../tests/compiler/wasm/poll/ties.lyr) and
   [handles](../../tests/compiler/wasm/poll/handle_ties.lyr).
-- A task that never goes on gives its request up. On completion or cancellation,
-  the requests on either side link to each other in constant time. This list
-  tracks pending requests. The queue still decides who runs first when a task
-  submits another request, as in
+- Completing or cancelling a request unlinks it in constant time. The queue
+  still breaks ties after a task submits another request, as in
   [RUN.UNIT.654](../.x/tests/evaluation/units/times.lyr).
 
-What depends on the system is a driver. Another one takes its place without a change of
-the generated code:
+Drivers can change without changing the generated code.
 
 | Function | What it does |
 | --- | --- |
