@@ -16,7 +16,7 @@ let env.std.host.(
   argument, exit, failure, io_error, read_input_into, success, warn, write_output
 )
 
-// Reuse one buffer for the input and then for each entry. The largest
+// Reuse one buffer for the input and batches of entries. The largest
 // group lists 100 names, regardless of the size of the workspace.
 let storage := arena 32768
 
@@ -80,9 +80,9 @@ let at_end : u32 -> mut (vec u8) -> u32 / alloc, io, state, fail oom, fail io_er
 let root :
   u32 -> mut (vec u8) -> () / alloc, io, state, fail oom, fail io_error, diverge :=
   | count b -> (
-    begin_entry 1 b;
+    let header := begin_entry 1 b;
     add ".config.lyr" b;
-    let start := contents b;
+    let start := contents header b;
     add "let env.s0.mem.(bytes)\n" b;
     add "let env.std.build.(b0, lint, member, profile, task, workspace)\n\n" b;
     add "let at :=\n  | (name : bytes) : member -> " b;
@@ -93,18 +93,19 @@ let root :
     group_members 0 count b;
     add "  ],\n  profiles := [profile (name := \"dev\", backend := b0)],\n" b;
     add "  tasks    := [task (name := \"style\", action := lint)],\n)\n"    b;
-    finish start b
+    finish header start b
   )
 
 // An odc header is 76 bytes. The two lengths at its end are known only
 // after the name (including NUL) and contents have been appended.
-let begin_entry : u32 -> mut (vec u8) -> () / alloc, state, fail oom :=
+let begin_entry : u32 -> mut (vec u8) -> u32 / alloc, state, fail oom :=
   | id b -> (
-    vec.truncate 0 b;
+    let header := vec.len b;
     add "070707000000000000" b;
-    octal id 18 b;
+    octal id (header + 18) b;
     add "10064400000000000000000100000000000000000" b;
-    add "00000000000000000" b
+    add "00000000000000000" b;
+    header
   )
 
 // Fill an already zero-padded octal field from the right. Inode numbers
@@ -122,11 +123,11 @@ let add : str -> mut (vec u8) -> () / alloc, state, fail oom :=
     | ok _  -> ()
     | err _ -> fail (oom ())
 
-let contents : mut (vec u8) -> u32 / alloc, state, fail oom :=
-  | b -> (
+let contents : u32 -> mut (vec u8) -> u32 / alloc, state, fail oom :=
+  | header b -> (
     push 0 b;
     let start := vec.len b;
-    octal (start - 76) 65 b;
+    octal (start - header - 76) (header + 65) b;
     start
   )
 
@@ -148,29 +149,39 @@ let group_members :
 let group_name : u32 -> mut (vec u8) -> () / alloc, state, fail oom :=
   | i b -> push (97 + u8 (rem i 10)) b
 
-let finish : u32 -> mut (vec u8) -> () / io, state, fail io_error :=
-  | start b -> (
+// Flush only between entries, after patching both lengths. With a
+// maximum of 100 names per group the next entry always fits the arena.
+let finish : u32 -> u32 -> mut (vec u8) -> () / io, state, fail io_error :=
+  | header start b -> (
     let size := vec.len b - start;
-    octal size 76 b;
+    octal size (header + 76) b;
+    match vec.len b with
+      | n when 4096 ≤ n -> flush b
+      | _               -> ()
+  )
+
+let flush : mut (vec u8) -> () / io, state, fail io_error :=
+  | b when 0 < vec.len b -> (
     match write_output (vec.view b) with
-      | ok _      -> ()
+      | ok _      -> vec.truncate 0 b
       | err cause -> fail cause
   )
+  | _                    -> ()
 
 let groups :
   u32 -> u32 -> mut (vec u8) ->
     () / alloc, io, state, fail oom, fail io_error, diverge :=
   | first count b when first < count -> (
-    let group := div first 100;
-    begin_entry (2002 + group) b;
+    let group  := div first 100;
+    let header := begin_entry (2002 + group) b;
     group_name group b;
     add "/.config.lyr" b;
-    let start := contents b;
+    let start := contents header b;
     add "let env.std.build.(package)\n\n" b;
     add "let {pub} project := package (\n  packages := [\n" b;
     listed first (smaller (first + 100) count) b;
     add "  ],\n)\n" b;
-    finish start b;
+    finish header start b;
     groups (first + 100) count b
   )
   | _ _ _ -> ()
@@ -201,34 +212,35 @@ let packages :
   u32 -> u32 -> mut (vec u8) ->
     () / alloc, io, state, fail oom, fail io_error, diverge :=
   | i n b when i < n -> (
-    begin_entry (2 + i * 2) b;
+    let first := begin_entry (2 + i * 2) b;
     directory i b;
     add "/.config.lyr" b;
-    let config := contents b;
+    let config := contents first b;
     add (imports      i) b;
     add (product      i) b;
     add (dependencies i) b;
     add (more_dependencies i) b;
     add ")\n\nlet {pub} project := package (targets := [product])\n" b;
-    finish config b;
-    begin_entry (3 + i * 2) b;
+    finish first config b;
+    let header := begin_entry (3 + i * 2) b;
     directory i b;
     match i with
       | 0 -> add "/main.lyr" b
       | _ -> add "/lib.lyr"  b;
-    let start := contents b;
+    let start := contents header b;
     add "let env.core.num.(u32)\n" b;
     source_imports i b;
     add "\n" b;
     add (source i) b;
-    finish start b;
+    finish header start b;
     packages (i + 1) n b
   )
   | _ _ b -> (
-    begin_entry 0 b;
+    let header := begin_entry 0 b;
     add "TRAILER!!!" b;
-    let start := contents b;
-    finish start b
+    let start := contents header b;
+    finish header start b;
+    flush b
   )
 
 let directory : u32 -> mut (vec u8) -> () / alloc, state, fail oom :=

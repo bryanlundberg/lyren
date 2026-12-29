@@ -22,6 +22,27 @@ source files are in the build plan. This exercises workspace discovery,
 planning and reuse of one output. The [synthetic DAG](scale.md) measures a
 different workload.
 
+## Check the archive bytes
+
+The generator writes complete entries in batches. It fills in the inode,
+name length and file length relative to each header. Once a finished
+entry brings the batch to at least 4096 bytes, the writer sends it and
+reuses the buffer. The trailer also flushes any remaining bytes. Batches
+add no padding.
+
+Check both sides of the first group boundary and the two suite sizes
+from the repository root with the packed driver. These POSIX checksums
+include every header and the trailer.
+
+```bash
+set -euo pipefail
+lyr=$(cat .work/boot-path)
+for n in 104 105 250 1000; do
+  printf '%s\n' "$n" | "$lyr" exec --dialect full .x/bench/workspace.lyr | cksum
+done | cmp - <(printf '%s\n' \
+  '3919417144 43653' '3352337743 44246' '2283815523 103591' '3850698376 410886')
+```
+
 ## Reproduce on macOS
 
 Start at the repository root in zsh with a packed lyr on PATH. Use a fresh
