@@ -1,23 +1,64 @@
 // Run with lyr exec --dialect full .x/lint/core/check_tokens.lyr.
 // Each signature starts just after the declaration name.
 let env.core.(
-  array.(slice),
+  array.(slice, vec),
   bool.(bool, false, true),
-  effect.(state),
-  mem.(mut),
+  effect.(fail, state),
+  mem.(alloc, arena, mut),
   num.(u8, u32),
   option.(some),
   text.(str),
 )
 let env.tokens.(
-  next_call, row_head, declaration, local_helper, other_name, public_name, role,
-  is_helper, name_hash, has_stranger, mark_pass, next_mark, outside_cycle, claim_name,
-  clear_names, record_caller, row_fields, same_name, name_slot, label_byte, label_end,
-  line_of
+  next_call, next_finding, row_head, declaration, local_helper, other_name, public_name,
+  role, is_helper, name_hash, has_stranger, mark_pass, next_mark, outside_cycle,
+  claim_name, clear_names, record_caller, row_fields, same_name, name_slot, label_byte,
+  label_end, line_of
 )
-let env.std.(encoding.binary.(little, u32_at), host.(exit, failure, success))
+let env.std.(
+  encoding.binary.(little, problem, put_u32, u32_at),
+  host.(exit, failure, success),
+)
 
-let main : () -> exit / state :=
+let storage := arena 2048
+
+// Row three calls a public function and a local helper. Resume after the
+// helper for the second search, then try starting past the last row.
+let main : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in storage ());
+    put_u32 little 0 b;
+    put_u32 little 0 b;
+    entry b 8   2 3;
+    entry b 258 1 3;
+    entry b 320 1 0;
+    put_u32 little 3 b;
+    put_u32 little 1 b;
+    put_u32 little 3 b;
+    put_u32 little 2 b;
+    match vec.len b with
+      | 96 -> (
+        let found := next_finding (mut b[0..96]) 1 3 2 8 24 80 1;
+        let later := next_finding (mut b[0..96]) 3 3 2 8 24 80 1;
+        let past  := next_finding (mut b[0..96]) 4 3 2 8 24 80 1;
+        match (found, later, past) with
+          | ((2, 258, 3), (0, 0, 0), (0, 0, 0)) -> signatures ()
+          | _                                   -> failure 19
+      )
+      | _  -> failure 20
+  )
+
+let entry : mut (vec u8) -> u32 -> u32 -> u32 -> () / alloc, fail problem, state :=
+  | b start kind first -> (
+    put_u32 little start b;
+    put_u32 little (start + 1) b;
+    put_u32 little kind  b;
+    put_u32 little first b;
+    put_u32 little 0     b;
+    put_u32 little 0     b
+  )
+
+let signatures : () -> exit / state :=
   | () -> (
     let binder  := helper " := | (a : type) {b : type} -> a";
     let builder := helper " := | (a : type) {b : type} : // result\n    type -> a";
