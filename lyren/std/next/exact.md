@@ -54,6 +54,10 @@ value "4/9"
 - `of_f64` rounds nothing. `of_f64 0.1` is `3602879701896397/36028797018963968`, since
   no `f64` is a tenth, so `of_f64 y |> less x` tells how far `y` is from `x`. It has no
   answer for a number whose parts do not fit, as `0x1p-64`, an infinite one and a NaN.
+- `near` uses pairs for large parts. If the pair leaves the nearest neighbour
+  in doubt, it compares the ratio with the midpoint by cross multiplication.
+  [A change of one](../../../tests/next/rational/midpoints.lyr) in a denominator
+  close to 2^62 can decide which neighbour to take.
 - `rounded` takes a number in the middle between two to the one whose last digit is 0. So
   `rounded 3` makes 1 of 9/8 and 3/2 of 11/8.
 - Whole numbers of more than 64 bits are a [`big`](big.md), and no ratio has one yet.

@@ -7,7 +7,7 @@
 // Functions that read a ratio take a loan of it. Text goes out with shown, which
 // builds a string, and does not come in.
 let env.core.(
-  arith.(bits, checked, div, saturating),
+  arith.(bits, checked, div, ieee, saturating),
   mem.(ref),
   num.(f64, i64, u32, u64, u128),
   option.(none, option, some),
@@ -284,10 +284,9 @@ let {pub} near : ref ratio -> f64 :=
     let a := size x.top;
     let d := x.low;
     let q := match d with
-      | _ when (d = 0) ∨ (0x20000000000000 < (a | d)) ->
-        wide.of_u64 a
-          |> wide.over (wide.of_u64 d)
-          |> wide.near
+      | 0            -> bits.f64 0x7ff8000000000000
+      | _ when a = 0 -> 0
+      | _ when 0x20000000000000 < (a | d) -> large a d
       | _ when (a | d) ≤ 0x10000000000000 ->
         (bits.f64 (a + 0x4330000000000000) - 0x1p52)
           / (bits.f64 (d + 0x4330000000000000) - 0x1p52)
@@ -295,6 +294,38 @@ let {pub} near : ref ratio -> f64 :=
     match side x.top with
       | positive -> q
       | negative -> 0 - q
+  )
+
+// The pair quotient usually settles the rounding. When the interval
+// includes a midpoint, compare the integers exactly. Multiplication keeps
+// near usable in a guard, where integer division by a variable is unavailable.
+let large : u64 -> u64 -> f64 :=
+  | a d -> (
+    let (h, l) := wide.of_u64 a |> wide.over (wide.of_u64 d);
+    let error := h * 0x1p-96;
+    let low   := h + (l - error);
+    let high  := h + (l + error);
+    match low with
+      | _ when ieee.equal low high -> low
+      | _                          -> choose a d low high
+  )
+
+// For biased exponent e and significand m, the midpoint above low is
+// (2m + 1) * 2^(e - 1076). Its odd part times d has at most 118 bits.
+// The ratio is between 2^-64 and 2^63, so the shift is at most 117.
+// After alignment the two sides are neighbours in scale and fit in u128.
+let choose : u64 -> u64 -> f64 -> f64 -> f64 :=
+  | a d low high -> (
+    let word  := bits.u64 low;
+    let e     := u32 (word >> 52 & 2047);
+    let m     := (word & 0xfffffffffffff) + 0x10000000000000;
+    let left  := u128 a << (saturating.sub 1076 e & 127);
+    let right := u128 (2 * m + 1) * u128 d << (saturating.sub e 1076 & 127);
+    match left with
+      | _ when left < right   -> low
+      | _ when right < left   -> high
+      | _ when (word & 1) = 0 -> low
+      | _                     -> high
   )
 
 // An integer up to 2^53 as an exact f64.
