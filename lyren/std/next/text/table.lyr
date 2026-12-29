@@ -1,0 +1,255 @@
+// Full-dialect tables. A column is measured in terminal cells, while
+// the output buffer and every line break position count UTF-8 bytes.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let {pub} env.std.text.rules.alignment.(left, middle, right, side)
+let env.std.(
+  list,
+  list.(cons, list, nil),
+  text.grapheme, text.normal,
+  text.rules.alignment.(cell_size, escape_cell, mark, padding),
+  text.rules.byte_runs.(line_bounds, line_count),
+)
+
+let cell := (
+  body  : string,
+  width : u32
+)
+
+// Emit one or more lines per row. Trim only final ASCII spaces.
+let {pub} aligned :
+  str -> ref (list side) -> list (list string) -> string / alloc, state, fail oom :=
+  | gap sides rows -> render false gap sides (unfold rows nil)
+
+// The first row supplies the headings. Escape pipes and replace internal
+// line breaks before measuring the source text of the Markdown table.
+let {pub} markdown :
+  ref (list side) -> list (list string) -> string / alloc, state, fail oom :=
+  | sides rows -> render true " | " sides (list.map escaped rows)
+
+let escaped : list string -> list cell / alloc, fail oom, state :=
+  | row -> list.map quoted row
+
+let quoted : string -> cell / alloc, fail oom, state :=
+  | body -> (
+    let source := string.view body;
+    let (stop, n) := cell_size (str.bytes source);
+    match n with
+      | _ when (n = stop) ∧ (stop = str.len source) -> measured body
+      | _ -> (
+        let room   := arena 4294967295;
+        let buffer := mut (vec.empty_in room ());
+        add (part 0 stop source) buffer;
+        spaces (n - stop) buffer;
+        let bytes := mut buffer[0..vec.len buffer];
+        escape_cell bytes stop;
+        measured (normal.text_of buffer)
+      )
+  )
+
+let measured : string -> cell :=
+  | body -> (
+    let n := grapheme.columns (string.view body);
+    cell (body := body, width := n)
+  )
+
+// Advance each column independently. A final LF terminates the last
+// line, and an empty row still contributes one empty line.
+let unfold :
+  list (list string) -> list (list cell) -> list (list cell) / alloc, fail oom :=
+  | nil done -> list.reverse done
+  | (cons (row, later)) done -> (
+    let lines   := list.look height 1 row;
+    let columns := list.map start row;
+    unfold later (spread lines columns done)
+  )
+
+let height : u32 -> ref string -> u32 :=
+  | n body -> match line_count (str.bytes (string.view body)) with
+    | more when n < more -> more
+    | _                  -> n
+
+let start : string -> (string, u32) :=
+  | body -> (body, 0)
+
+let spread :
+  u32 -> list (string, u32) -> list (list cell) -> list (list cell) / alloc, fail oom :=
+  | 0 _ done -> done
+  | n columns done -> (
+    let (line, next) := advance columns nil nil;
+    spread (n - 1) next (cons (line, done))
+  )
+
+let advance :
+  list (string, u32) -> list cell -> list (string, u32) ->
+    (list cell, list (string, u32)) / alloc, fail oom :=
+  | nil line next -> (list.reverse line, list.reverse next)
+  | (cons ((body, at), later)) line next -> (
+    let source := string.view body;
+    let (stop, after) := match line_bounds (str.bytes source) at with
+      | some bounds -> bounds
+      | none        -> (at, at);
+    let one  := measured "${part at stop source}";
+    let rest := (body, after);
+    advance later (cons (one, line)) (cons (rest, next))
+  )
+
+let part : u32 -> u32 -> str -> str :=
+  | at stop source -> match str.slice at stop source with
+    | ok words -> words
+    | err _    -> ""
+
+let render :
+  bool -> str -> ref (list side) -> list (list cell) ->
+    string / alloc, state, fail oom :=
+  | bars gap sides rows -> (
+    let room   := arena 4294967295;
+    let widths := mut (vec.empty_in room ());
+    let out    := mut (vec.empty_in room ());
+    let least  := match bars with
+      | true  -> 3
+      | false -> 0;
+    measure least rows widths;
+    match vec.len widths with
+      | 0 when bars -> ""
+      | _ -> (
+        draw rows bars true gap sides (vec.view widths) out;
+        normal.text_of out
+      )
+  )
+
+let measure :
+  u32 -> ref (list (list cell)) -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | _ nil _ -> ()
+  | least (cons (line, more)) widths -> (
+    widen least 0 line widths;
+    measure least more widths
+  )
+
+let widen :
+  u32 -> u32 -> ref (list cell) -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | _ _ nil _ -> ()
+  | least at (cons (it, rest)) widths -> (
+    let n := match it.width with
+      | w when w < least -> least
+      | w                -> w;
+    match at < vec.len widths with
+      | true  -> (
+        match widths[at] < n with
+          | true  -> (
+            widths[at] := n;
+            ()
+          )
+          | false -> ()
+      )
+      | false -> match vec.push n widths with
+        | ok _  -> ()
+        | err _ -> fail (oom ());
+    widen least (at + 1) rest widths
+  )
+
+let draw :
+  list (list cell) -> bool -> bool -> str -> ref (list side) -> slice u32 ->
+    mut {r} (vec u8) -> () / alloc, state, fail oom, state r :=
+  | nil _ _ _ _ _ _ -> ()
+  | (cons (line, rest)) bars first gap sides widths out -> (
+    match bars with
+      | true  -> add "| " out
+      | false -> ();
+    row gap 0 sides widths line out;
+    match bars with
+      | true  -> add " |\n" out
+      | false -> (
+        let stop := trim (vec.len out) (vec.view out);
+        vec.truncate stop out;
+        add "\n" out
+      );
+    match bars ∧ first with
+      | true  -> (
+        add "| " out;
+        rules 0 sides widths out;
+        add " |\n" out
+      )
+      | false -> ();
+    draw rest bars false gap sides widths out
+  )
+
+let row :
+  str -> u32 -> ref (list side) -> slice u32 -> list cell -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | gap at sides widths cells out when at < slice.len widths -> (
+    match at with
+      | 0 -> ()
+      | _ -> add gap out;
+    let (one, more) := split sides;
+    let (it, later) := match cells with
+      | nil       -> (cell (body := "", width := 0), nil)
+      | cons pair -> pair;
+    let (before, after) := padding one (widths[at] - it.width);
+    spaces before out;
+    add (string.view it.body) out;
+    spaces after out;
+    row gap (at + 1) more widths later out
+  )
+  | _ _ _ _ _ _ -> ()
+
+let split : ref {r} (list side) -> (side, ref {r} (list side)) :=
+  | (cons (right,  more)) -> (right,  more)
+  | (cons (middle, more)) -> (middle, more)
+  | (cons (_,      more)) -> (left,   more)
+  | rest -> (left,   rest)
+
+let trim : u32 -> slice u8 -> u32 :=
+  | n bytes when 0 < n ∧ n ≤ slice.len bytes ∧ (bytes[n - 1] = 32) -> trim (n - 1) bytes
+  | n _ -> n
+
+let rules :
+  u32 -> ref (list side) -> slice u32 -> mut {r} (vec u8) ->
+    () / alloc, state, fail oom, state r :=
+  | at sides widths out when at < slice.len widths -> (
+    match at with
+      | 0 -> ()
+      | _ -> add " | " out;
+    let (one, more) := split sides;
+    let line := rule_of widths[at] one;
+    add (string.view line) out;
+    rules (at + 1) more widths out
+  )
+  | _ _ _ _ -> ()
+
+let rule_of : u32 -> side -> string / alloc, fail oom, state :=
+  | width one -> (
+    let room := arena 4294967295;
+    let out  := mut (vec.empty_in room ());
+    fill width "--------------------------------" out;
+    let rule := mut out[0..vec.len out];
+    let _    := mark rule one;
+    normal.text_of out
+  )
+
+let spaces : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | count out -> fill count "                                " out
+
+let fill : u32 -> str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n block out when 32 ≤ n -> (
+    add block out;
+    fill (n - 32) block out
+  )
+  | 0 _ _       -> ()
+  | n block out -> add (part 0 n block) out
+
+let add : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | words out -> match vec.append (str.bytes words) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let env.module := env.std.text.table
