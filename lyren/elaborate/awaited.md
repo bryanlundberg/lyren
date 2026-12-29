@@ -302,7 +302,7 @@ The complement `~` keeps its operand's width and sign, and `¬` tells
 An argument of a known call can supply the same information. In
 `(| x -> x) (some (u8 3 + 1))` the sum tells `u8`, so the constructor
 tells `option u8`. The sum still has to check where it stands, see
-[INF.APP.303–309](../.x/tests/inference/application/arguments.lyr).
+[INF.APP.303–310](../.x/tests/inference/application/arguments.lyr).
 In `| n -> (| m -> m + n) a` with `a : u32`, `m` does not wait, so the
 clause proves `n`. The arguments are still checked where they stand, after the head,
 so no move goes back with a type, see
