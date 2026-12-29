@@ -6,7 +6,7 @@
 // library, a program and a suite over four parts, which each case writes in
 // another size.
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, size)
 
 // A term of 18 tokens and three instructions, and one of 4 tokens and six.
 let nested := "((((((((x)))))))) + "
@@ -32,6 +32,7 @@ let main : u32 -> u32 :=
     let _      := refused_cases driver dir;
     let _      := literal_types driver dir;
     let _      := comment_breaks driver dir;
+    let _      := joined_limits driver dir;
     out (literal "Unit limit checks passed.\n")
   )
 
@@ -232,4 +233,59 @@ let comment_breaks : u32 -> u32 -> u32 :=
     let _ := edit dir "breaks.lyr" "let x = a" "let x := a";
     let _ := answered driver dir args 0;
     0
+  )
+
+// Each parser limit fits exactly before the edit. The first file exports
+// a name used in the second. Joining the files adds one LF between them.
+let joined_limits : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let module := literal "let {pub} a := 1\nlet env.module := env.m";
+    let _      := save (under dir "m.lyr") module;
+    let header := literal "let env.m.(a)\n// hidden\n";
+    // After cutting the comment, 56 bytes stand before line three.
+    let start  := append header (literal "let x := a //");
+    let pad    := slice (doubled (literal "x") 17) 0 (131071 - 56 - 13);
+    let full   := append start pad;
+    let _      := unit_fits driver dir full;
+    let source := "use.lyr:3:131016  error[N21]";
+    let _      := unit_limit driver dir (append full (literal "x")) source;
+
+    // 23 tokens precede line three. Four open the tuple declaration,
+    // each name with its comma or closing parenthesis adds two, then EOF.
+    let names  := slice (doubled (literal "a, ") 14) 0 (16369 * 3);
+    let tuple  := cat header (literal "let x := (") names;
+    let _      := unit_fits driver dir (append tuple (literal "a)"));
+    let tokens := "use.lyr:3:49121  error[N22]";
+    let _      := unit_limit driver dir (append tuple (literal "a,)")) tokens;
+
+    // Each call takes three nodes. Replacing two names by a call leaves
+    // no room for the root. Another call fails at the tuple itself.
+    let calls := slice (doubled (literal "f a, ") 14) 0 (10909 * 5);
+    let lead  := literal "let f := | x -> x let x := (";
+    let body  := cat header lead calls;
+    let _     := unit_fits driver dir (append body (literal "a, a)"));
+    let root  := "m.lyr:1:1  error[N23]";
+    let _     := unit_limit driver dir (append body (literal "f a)")) root;
+    let nodes := "use.lyr:3:29  error[N23]";
+    unit_limit driver dir (append body (literal "f a, f a)")) nodes
+  )
+
+let joined_args := "\tcheck\t--dialect\tfull\tm.lyr\tuse.lyr"
+
+let unit_fits : u32 -> u32 -> u32 -> u32 :=
+  | driver dir text -> (
+    let _ := save (under dir "use.lyr") text;
+    let (printed, err) := answered driver dir joined_args 0;
+    ensure (length printed + length err = 0) "Expected a clean check.\n"
+  )
+
+let unit_limit : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | driver dir text reason -> (
+    let _ := save (under dir "use.lyr") text;
+    let (_, err) := answered driver dir joined_args 3;
+    let _     := reports err reason;
+    let b     := buffer err;
+    let first := text_at b "error[" 0;
+    let next  := text_at b "error[" (first + 1);
+    ensure (next = size b) "Expected one parser error.\n"
   )
