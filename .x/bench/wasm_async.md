@@ -40,8 +40,10 @@ The callback returns a ready Promise or waits for a JS timer requesting
 one millisecond on every call. Each driver uses its default scheduling.
 The Worker build allows one child here. No case in this table starts one.
 
-These measurements used the driver at `b37ec07255` on macOS arm64, Apple M5,
-Node 24.24.0 and V8 13.6.233.17-node.66. Each cell gives the median in
+These measurements used `0f4b2bb30f` with the callback validation and
+Worker startup checks on macOS arm64, Apple M5, Node 24.24.0 and V8
+13.6.233.17-node.66. Rebuilding on `a6f86fa0c6` gave byte-identical Wasm,
+scripts and declarations for all five builds. Each cell gives the median in
 milliseconds followed by the middle half of the samples in parentheses.
 
 | Calls | Poll | Poll with Workers | JSPI |

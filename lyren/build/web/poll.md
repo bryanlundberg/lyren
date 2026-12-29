@@ -374,3 +374,10 @@ Expect all tests to pass and no type diagnostics. If a build fails, check its
 exit status and diagnostic before using any previous output. Run `./x boot`
 again after changing the frontend tools or moving the checkout. Use a fresh
 output directory when switching modes. A build only replaces its own files.
+
+For a focused check after setup, run
+`node --test tests/compiler/wasm/poll/compat.test.mjs`. It checks that
+missing required callbacks prevent guest startup, a silent Worker receives
+no memory, and the startup timer ends before the first job. The
+[Node benchmark](../../../.x/bench/wasm_async.md) measures ready Promises,
+timer waits and Worker reuse separately.
