@@ -96,7 +96,12 @@ printf -v line 'let input := readonly_key item 800\n%.0s' {1..285}
 ## Replay long comment batches
 
 After a comment or the first finding, L8 only needs to find the next
-line. Run this in Bash. Each of the 300 files has 125 CRLF comments,
+line. The [full scanner](core/width.lyr) consumes the comment opener
+and skips pairs of bytes. A CR in the second position needs another
+byte to distinguish a single CR from a CRLF. A file delimiter in that
+position must leave the next path unread.
+
+Run this in Bash. Each of the 1,000 files has 125 CRLF comments,
 one overlong line ending in CR and a comment without a final newline.
 Expect one finding and one terminator per file.
 
@@ -104,10 +109,10 @@ Expect one finding and one terminator per file.
 set -eo pipefail
 lyr=$(cat .work/boot-path)
 printf -v comments '//%77s\r\n' {1..125}
-for i in {1..300}; do
+for i in {1..1000}; do
   printf 'app.lyr\0%s%89s\r//last\0' "$comments" x
 done | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
-  for i in {1..300}; do
+  for i in {1..1000}; do
     printf 'L8@126:89 Code exceeds 88 columns\t'
     printf 'Break the expression at an argument boundary.\n\0'
   done

@@ -13,9 +13,10 @@ let env.width.(
   advance_pair, report_here, scan_bytes, skip_comment, source_start, end_file,
   line_break, padding, scan_code, finishes_pair, open_fence, prose_line, read_tag,
   foreign_block, block_line, check_line, closes, leave_block, skip_line, code, crlf,
-  ignore, newline, scan_byte, tail_byte, consume, content, indent, fence_byte,
-  fence_start, foreign, lyren, lyren_byte, more, opened, tag_byte, file_kind, input,
-  markdown, other, program, literal_byte, rule_input
+  tail_pair, read_line, skip_pair, keep_ahead, pending_cr, ignore, newline, scan_byte,
+  tail_byte, consume, content, indent, fence_byte, fence_start, foreign, lyren,
+  lyren_byte, more, opened, tag_byte, file_kind, input, markdown, other, program,
+  literal_byte, rule_input
 )
 let env.std.host.(exit, failure, success)
 
@@ -246,7 +247,7 @@ let tails : () -> exit :=
 
 // Compare every byte with and without an LF following it.
 let compare_tails : u32 -> exit :=
-  | 0    -> literals ()
+  | 0    -> paired_tails ()
   | left -> (
     let x     := rem (left - 1) 256;
     let ahead := match left with
@@ -258,6 +259,32 @@ let compare_tails : u32 -> exit :=
       | (crlf,    crlf,    false) -> compare_tails (left - 1)
       | (newline, newline, false) -> compare_tails (left - 1)
       | _                         -> failure 12
+  )
+
+// The first break ends the line. A second break belongs to the next
+// line unless it completes a CRLF. A second CR needs one more byte.
+let paired_tails : () -> exit :=
+  | () -> (
+    let pair := tail_pair 13 10;
+    let cr   := tail_pair 13 13;
+    let lf   := tail_pair 10 10;
+    let next := tail_pair 13 120;
+    match (pair, cr, lf, next) with
+      | (read_line, keep_ahead, keep_ahead, keep_ahead) -> second_bytes 256
+      | _                                               -> failure 24
+  )
+
+let second_bytes : u32 -> exit :=
+  | 0    -> literals ()
+  | left -> (
+    let x    := left - 1;
+    let step := tail_pair 120 x;
+    match (x, step) with
+      | (0, keep_ahead)  -> second_bytes x
+      | (10, read_line)  -> second_bytes x
+      | (13, pending_cr) -> second_bytes x
+      | (_, skip_pair) when 0 < x ∧ ¬(x = 10) ∧ ¬(x = 13) -> second_bytes x
+      | _                                                 -> failure 25
   )
 
 let literals : () -> exit :=

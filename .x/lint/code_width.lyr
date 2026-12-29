@@ -15,7 +15,8 @@ let env.x.lint.core.width.(markdown, other, program, rule_input)
 let env.x.lint.core.width.(prose_start, end_prose, blank_line, leading_spaces)
 let env.x.lint.core.width.(count_marks, plain_text)
 let env.x.lint.core.width.(block_line, check_line, leave_block, skip_line)
-let env.x.lint.core.width.(code, crlf, mode, newline, scan_bytes, tail_byte)
+let env.x.lint.core.width.(code, mode, scan_bytes)
+let env.x.lint.core.width.(tail_pair, keep_ahead, read_line, pending_cr, skip_pair)
 let env.x.lint.core.width.(advance, advance_pair, finish_crlf, keep_next)
 let env.x.lint.core.width.(report_here, skip_comment)
 let env.x.lint.core.width.(language, lyren_byte, more, opened)
@@ -179,6 +180,8 @@ let rest : u32 -> u32 :=
 // Return the next byte and the first offending column or zero. This keeps
 // the line number and message out of the loop. Read lookahead directly
 // here and in the two skip loops to stay within the fuel budget.
+// Only code can enter a comment here. Both slashes are consumed. Neither
+// skip_comment nor report_here recurs into scan with the ignore state.
 // One byte of lookahead distinguishes a slash at column 89 from a comment.
 // The byte 0 ends the file, so nothing looks behind it. CR ends a line too.
 let scan : mode -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -194,7 +197,7 @@ let scan : mode -> u32 -> u32 -> u32 -> (u32, u32) :=
         | advance_pair -> scan after (next 0) (col + 2) width
         | finish_crlf  -> (next 0, 0)
         | keep_next    -> (ahead, 0)
-        | skip_comment -> (tail ahead, 0)
+        | skip_comment -> (tail (next 0), 0)
         | report_here  -> (tail ahead, col)
     )
 
@@ -203,10 +206,11 @@ let tail : u32 -> u32 :=
   | 0 -> 0
   | x -> match read 0 with
     | 4294967295 -> 0
-    | ahead -> match tail_byte x ahead with
-      | crlf    -> next 0
-      | newline -> ahead
-      | _       -> tail ahead
+    | ahead -> match tail_pair x ahead with
+      | read_line  -> next 0
+      | skip_pair  -> tail (next 0)
+      | keep_ahead -> ahead
+      | pending_cr -> tail ahead
 
 let report : warning -> u32 -> u32 -> u32 :=
   | notice line column -> match notice with
