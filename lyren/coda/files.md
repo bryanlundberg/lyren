@@ -19,6 +19,7 @@ reads it again 3,070. As [components](#a-component) of WASI 0.3 they take 1,239 
 | [component_files.lyr](component_files.lyr) | What the four above ask of the host in a component |
 | [native_files.lyr](native_files.lyr) | What reading asks of Linux or macOS |
 | [native_figures.lyr](native_figures.lyr) | The time and the random bytes on Linux or macOS |
+| [native_writes.lyr](native_writes.lyr) | Writing and changing files on Linux or macOS |
 
 What a program sees is that of the [generator](../generate/program.md), and
 [wasm.md](../build/wasm.md#files) has the rules. The [WASI checks](../../.x/command_tests.lyr)
@@ -27,9 +28,9 @@ of Preview 1 and in components of WASI 0.2 and 0.3.
 
 ## A program for a processor
 
-Behind an `E` or an `M` in the [request](README.md), a program reads files, file metadata,
-folder entries and the standard input, the time and random bytes. The module imports seven
-functions of the system, each only if something calls it:
+Behind an `E` or an `M` in the [request](README.md), a program reads and writes files, lists
+folders, reads file metadata and the standard input, the time and random bytes. The module
+imports these functions of the system, each only if something calls it:
 
 | | `E`, Linux on x86-64 | `M`, macOS |
 | --- | --- | --- |
@@ -40,12 +41,23 @@ functions of the system, each only if something calls it:
 | File metadata | `linux 4` | `c "stat"` |
 | Link metadata | `linux 6` | `c "lstat"` |
 | Folder entries | `linux 217` | `c "__getdirentries64"` |
+| Write | `linux 1` | `c "write"` |
+| Make or remove a folder | `linux 83`, `84` | `c "mkdir"`, `"rmdir"` |
+| Remove a file | `linux 87` | `c "unlink"` |
+| Rename, link, symbolic link | `linux 82`, `86`, `88` | `c "rename"`, `"link"`, `"symlink"` |
+| Set the mode | `linux 90` | `c "chmod"` |
 
 Coda has had both [kinds of import](../../coda/graph/imports.md) before, and the
 [lifted](../../coda/lift/README.md) programs of the generator use the same numbers. Other
 processors have other numbers in Linux, so a bare `P` still refuses with `unsupported effects`
-or `unsupported expression`. Reading symbolic links and writing files are refused with each
-letter, and `lyr build` takes such a program through the [generator](../generate/program.md).
+or `unsupported expression`. Reading a link, copying a file, removing a folder with all in it
+and asking for the running folder are refused with each letter, and `lyr build` takes such a
+program through the [generator](../generate/program.md).
+
+[native_writes.lyr](native_writes.lyr) writes and changes. A change to a path copies it with a
+zero behind it, calls the system and keeps the number of its error. `rename`, `hard_link` and
+`symlink_to` copy the second path to the unused part of the heap. A file is made with the mode
+0666 and a folder with 0777, less what the system takes from each.
 
 [native_figures.lyr](native_figures.lyr) reads `CLOCK_MONOTONIC`, and random bytes come from
 `/dev/urandom`, which is opened for each request for them, as in the generator's program. A

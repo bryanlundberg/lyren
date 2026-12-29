@@ -22,8 +22,8 @@ a `write` or a `send`.
 The host stands behind `main` alone. In Library and World mode a row with `io` stays
 `unsupported effects`, as does one with `process` or an operation of the program in
 every mode. `net` needs a [component with sockets](command.md#connections).
-`fs.write` needs a [command](files.md). `fs.read`, `pour_input`, `clock` and
-`random` need one too, or a request that [names the
+`fs.read`, `fs.write`, `pour_input`, `clock` and `random` need a
+[command](files.md), or a request that [names the
 system](files.md#a-program-for-a-processor). Any other operation with `io` is an
 `unsupported expression` at its declaration. An operation that a
 handler of the program answers is one too.

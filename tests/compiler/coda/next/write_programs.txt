@@ -1,0 +1,323 @@
+=== write_texts @
+//? 0
+//> value some (ok (), ok (), err 17, ok (), 7)
+//= argument 0 = some "@"
+//= save_text 0 "@.a" "one" = ok ()
+//= save_text 1 "@.a" " two" = ok ()
+//= save_text 2 "@.a" "three" = err 17
+//= save_text 2 "@.b" "" = ok ()
+//= take_text "@.a" = ok "one two"
+// A new file, more behind its end, and a new file where one stands.
+let argument : u32 -> option string / io
+
+let save_text : u32 -> ref string -> ref string -> result () u32 / fs.write
+
+let take_text : ref string -> result string u32 / fs.read
+
+let size_of : ref string -> u32 / fs.read :=
+  | path -> match take_text path with
+    | ok text -> str.len (string.view text)
+    | err why -> 1000 + why
+
+let main :
+  () ->
+    option (result () u32, result () u32, result () u32, result () u32, u32)
+      / alloc, fs.read, fs.write, io :=
+  | () -> match argument 0 with
+    | none      -> none
+    | some path -> (
+      let file  := "${path}.a";
+      let empty := "${path}.b";
+      let a     := save_text 0 file "one";
+      let b     := save_text 1 file " two";
+      let c     := save_text 2 file "three";
+      let d     := save_text 2 empty "";
+      some (a, b, c, d, size_of file)
+    )
+
+=== write_over @
+//? 0
+//< 0123456789abcde
+//* 20000
+//> value some (ok (), ok (), ok 320000, ok (), ok 2)
+// 320,000 bytes of a vec become a file, and a shorter text takes its place.
+let argument : u32 -> option string / io
+
+let pour_file : ref string -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state
+
+let save_bytes : u32 -> ref string -> bytes -> result () u32 / fs.write
+
+let save_text : u32 -> ref string -> ref string -> result () u32 / fs.write
+
+let size_of : ref string -> result u32 u32 / alloc, fs.read, state :=
+  | path -> (
+    let data := mut (vec.empty ());
+    pour_file path data
+  )
+
+let main :
+  () ->
+    option (result () u32, result () u32, result u32 u32, result () u32, result u32 u32)
+      / alloc, fs.read, fs.write, io, state :=
+  | () -> match argument 0 with
+    | none      -> none
+    | some path -> (
+      let data := mut (vec.empty ());
+      let _    := pour_file path data;
+      let copy := "${path}.c";
+      let a    := save_bytes 2 copy (vec.view data);
+      let b    := save_bytes 0 copy (vec.view data);
+      let c    := size_of copy;
+      let d    := save_text 0 copy "no";
+      some (a, b, c, d, size_of copy)
+    )
+
+=== write_wrong_paths @
+//? 0
+//> value some (err 2, err 21, err 20, err 22, err 2, 1, 1)
+// No folder, a folder, a file in place of a folder, a path that the system would cut, none
+// at all, one that is too long and a device that takes nothing. macOS has no such device
+// and another number for a long path.
+let argument : u32 -> option string / io
+
+let save_text : u32 -> ref string -> ref string -> result () u32 / fs.write
+
+let failed : result () u32 -> u32 :=
+  | ok _  -> 0
+  | err _ -> 1
+
+let doubled : string -> u32 -> string / alloc, diverge :=
+  | text 0 -> text
+  | text n -> doubled "${text}${text}" (n - 1)
+
+let main :
+  () ->
+    option
+      (
+        result () u32, result () u32, result () u32, result () u32, result () u32,
+        u32, u32
+      ) / alloc, diverge, fs.write, io :=
+  | () -> match argument 0 with
+    | none      -> none
+    | some path -> (
+      let _      := save_text 0 "${path}.d" "file";
+      let none   := "${path}.none/such";
+      let below  := "${path}.d/x";
+      let cut    := "${path}\0";
+      let long   := doubled "abcdefgh" 10;
+      let a      := save_text 0 none "x";
+      let b      := save_text 0 "tests" "x";
+      let c      := save_text 0 below "x";
+      let d      := save_text 0 cut "x";
+      let e      := save_text 0 "" "x";
+      let f      := failed (save_text 0 long "x");
+      let g      := failed (save_text 0 "/dev/full" "x");
+      some (a, b, c, d, e, f, g)
+    )
+
+=== write_folders @
+//? 0
+//> value some ((ok (), err 17, err 2, ok (), 1), (ok (), 1, ok (), ok (), err 2))
+//= argument 0 = some "@"
+//= make_folder 511 "@.e" = ok ()
+//= make_folder 511 "@.e" = err 17
+//= make_folder 511 "@.e/f/g" = err 2
+//= save_text 0 "@.e/h" "x" = ok ()
+//= drop_folder "@.e" = err 39
+//= drop_file "@.e/h" = ok ()
+//= drop_file "@.e" = err 21
+//= drop_folder "@.e" = ok ()
+//= make_folder 448 "@.e" = ok ()
+//= drop_file "@.e/h" = err 2
+// A folder that is there, one without the folder above it, and one that is not empty.
+// The systems have other numbers for the last and for a folder in place of a file.
+let argument : u32 -> option string / io
+
+let save_text : u32 -> ref string -> ref string -> result () u32 / fs.write
+
+let make_folder : u32 -> ref string -> result () u32 / fs.write
+
+let drop_file : ref string -> result () u32 / fs.write
+
+let drop_folder : ref string -> result () u32 / fs.write
+
+let failed : result () u32 -> u32 :=
+  | ok _  -> 0
+  | err _ -> 1
+
+let made :
+  ref string -> ref string -> ref string ->
+    (result () u32, result () u32, result () u32, result () u32, u32) / fs.write :=
+  | folder deep file -> (
+    let a := make_folder 511 folder;
+    let b := make_folder 511 folder;
+    let c := make_folder 511 deep;
+    let d := save_text 0 file "x";
+    (a, b, c, d, failed (drop_folder folder))
+  )
+
+let dropped :
+  ref string -> ref string ->
+    (result () u32, u32, result () u32, result () u32, result () u32) / fs.write :=
+  | folder file -> (
+    let a := drop_file file;
+    let b := failed (drop_file folder);
+    let c := drop_folder folder;
+    let d := make_folder 448 folder;
+    (a, b, c, d, drop_file file)
+  )
+
+let main :
+  () ->
+    option
+      (
+        (result () u32, result () u32, result () u32, result () u32, u32),
+        (result () u32, u32, result () u32, result () u32, result () u32)
+      ) / alloc, fs.write, io :=
+  | () -> match argument 0 with
+    | none      -> none
+    | some path -> (
+      let folder := "${path}.e";
+      let deep   := "${path}.e/f/g";
+      let file   := "${path}.e/h";
+      some (made folder deep file, dropped folder file)
+    )
+
+=== write_moves @
+//? 0
+//> value (some (ok (), ok (), ok (), err 17, ok (), 0, 4), some (err 2, err 2, err 22))
+//= argument 0 = some "@"
+//= save_text 0 "@.i" "text" = ok ()
+//= move_path "@.i" "@.j" = ok ()
+//= link_path "@.j" "@.k" = ok ()
+//= link_path "@.j" "@.k" = err 17
+//= point_path "/dev/null" "@.l" = ok ()
+//= take_text "@.l" = ok ""
+//= take_text "@.j" = ok "text"
+//= move_path "@.i" "@.m" = err 2
+//= link_path "@.i" "@.m" = err 2
+//= point_path "@.j" "@.k\0" = err 22
+// A new name, a second name and a link, and each of them for a file that is not there. The
+// link leads to a file that every system has, since the path of `@` may be relative.
+let argument : u32 -> option string / io
+
+let save_text : u32 -> ref string -> ref string -> result () u32 / fs.write
+
+let take_text : ref string -> result string u32 / fs.read
+
+let move_path : ref string -> ref string -> result () u32 / fs.write
+
+let link_path : ref string -> ref string -> result () u32 / fs.write
+
+let point_path : ref string -> ref string -> result () u32 / fs.write
+
+let size_of : ref string -> u32 / fs.read :=
+  | path -> match take_text path with
+    | ok text -> str.len (string.view text)
+    | err why -> 1000 + why
+
+let moved :
+  ref string -> ref string -> ref string -> ref string ->
+    (result () u32, result () u32, result () u32, result () u32, result () u32, u32, u32)
+      / fs.read, fs.write :=
+  | first second third fourth -> (
+    let a := save_text 0 first "text";
+    let b := move_path first second;
+    let c := link_path second third;
+    let d := link_path second third;
+    let e := point_path "/dev/null" fourth;
+    let f := size_of fourth;
+    (a, b, c, d, e, f, size_of second)
+  )
+
+let lost :
+  ref string -> ref string -> ref string -> ref string ->
+    (result () u32, result () u32, result () u32) / fs.write :=
+  | gone other target cut -> (
+    let a := move_path gone other;
+    let b := link_path gone other;
+    (a, b, point_path target cut)
+  )
+
+let main :
+  () ->
+    (
+      option
+        (
+          result () u32, result () u32, result () u32, result () u32, result () u32,
+          u32, u32
+        ),
+      option (result () u32, result () u32, result () u32)
+    ) / alloc, fs.read, fs.write, io :=
+  | () -> match argument 0 with
+    | none      -> (none, none)
+    | some path -> (
+      let first  := "${path}.i";
+      let second := "${path}.j";
+      let third  := "${path}.k";
+      let fourth := "${path}.l";
+      let other  := "${path}.m";
+      let cut    := "${path}.k\0";
+      let done   := moved first second third fourth;
+      (some done, some (lost first other second cut))
+    )
+
+=== write_modes @
+//? 0
+//> value some (ok (), ok (), err 13, ok (), ok (), err 2)
+// Nobody may write a file of the mode 256, which is 0400. A test as root would.
+let argument : u32 -> option string / io
+
+let save_text : u32 -> ref string -> ref string -> result () u32 / fs.write
+
+let set_mode : u32 -> ref string -> result () u32 / fs.write
+
+let main :
+  () ->
+    option
+      (result () u32, result () u32, result () u32, result () u32, result () u32,
+        result () u32) / alloc, fs.write, io :=
+  | () -> match argument 0 with
+    | none      -> none
+    | some path -> (
+      let file := "${path}.n";
+      let gone := "${path}.o";
+      let a    := save_text 0 file "one";
+      let b    := set_mode 256 file;
+      let c    := save_text 0 file "two";
+      let d    := set_mode 420 file;
+      let e    := save_text 1 file "three";
+      some (a, b, c, d, e, set_mode 420 gone)
+    )
+
+=== write_no_heap @
+//? 0
+//> value 2
+// Two paths without any value on the heap of the program.
+let move_path : ref string -> ref string -> result () u32 / fs.write
+
+let main : () -> u32 / fs.write :=
+  | () -> match move_path "none/such" "none/other" with
+    | ok _  -> 0
+    | err n -> n
+
+=== write_names
+//? 0
+//> value (err 2, 9)
+// The names of what the module adds stay free for a program.
+let drop_file : ref string -> result () u32 / fs.write
+
+let mkdir : u32 -> u32 :=
+  | n -> n + 1
+
+let rt_file_drop : u32 -> u32 :=
+  | n -> n * 2
+
+let rt_place : u32 -> u32 :=
+  | n -> n
+
+let rt_reason : u32 -> u32 :=
+  | n -> n + 1
+
+let main : () -> (result () u32, u32) / fs.write :=
+  | () -> (drop_file "none/such", rt_reason (rt_place (rt_file_drop (mkdir 3))))
