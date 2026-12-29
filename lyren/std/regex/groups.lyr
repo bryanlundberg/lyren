@@ -9,14 +9,13 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut, provider, ref),
-  num.(u32),
+  num.(u32, u8),
   option.(some),
   text.(bytes),
 )
 let env.std.(
   regex.code.(
-    accepts, class_of, code, done, fork, holds, kind_at, kind_before, note, pass, push,
-    step_at, take
+    code, done, fork, holds, kind_at, kind_before, note, pass, push, step, step_at, take
   ),
   regex.states.(
     begin_back, class_before, finished, has_step, is_new, machine, matched, nowhere,
@@ -42,49 +41,88 @@ let {pub} fill :
   u32 -> u32 -> u32 -> bytes -> mut machine -> mut walk -> mut (vec u32) ->
     () / alloc, fail oom, state, diverge :=
   | count from to data m w places -> (
-    clear count places;
-    keep 0 from places;
-    keep 1 to   places;
-    let (n, at) := only_way m.code.entry from to data m.code places;
-    let all := match step_at n m.code with
-      | fork _ -> choose n at to data m w places
-      | _      -> decide_bool ((n = 0) ∧ (at = to));
+    prepare count from to places;
+    let steps := vec.view m.code.steps;
+    let table := vec.view m.code.bytes;
+    let (n, at) := only_way m.code.entry from to data m.code steps table places;
+    let all := match is_fork n steps with
+      | true  -> choose n at to data m w places
+      | false -> decide_bool ((n = 0) ∧ (at = to));
     match all with
       | true  -> ()
       | false -> clear count places
   )
 
+let is_fork : u32 -> slice step -> bool :=
+  | n steps when n < slice.len steps -> (
+    match steps[n] with
+      | fork _ -> true
+      | _      -> false
+  )
+  | _ _ -> false
+
+let prepare :
+  u32 -> u32 -> u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | count from to places when (0 < count) ∧ (vec.len places = 2 * count) -> (
+    match 1 < vec.len places with
+      | true  -> (
+        places[0] := from;
+        places[1] := to;
+        reset_from 2 places
+      )
+      | false -> ()
+  )
+  | count from to places -> (
+    clear count places;
+    keep 0 from places;
+    keep 1 to   places
+  )
+
 let clear : u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | count places when vec.len places = 2 * count -> reset_from 0 places
   | count places -> (
     vec.truncate 0 places;
     vec.grow (2 * count) (| (_ : u32) -> nowhere) places
   )
 
+let reset_from : u32 -> mut (vec u32) -> () / state, diverge :=
+  | at places when at < vec.len places -> (
+    places[at] := nowhere;
+    reset_from (at + 1) places
+  )
+  | _ _ -> ()
+
 // Go on from a step up to the end of the match or to the first fork that needs more than
 // the next byte: that step and its offset. Where a byte or an edge does not fit it is a
 // step that takes a byte.
 let only_way :
-  u32 -> u32 -> u32 -> bytes -> ref code -> mut (vec u32) ->
+  u32 -> u32 -> u32 -> bytes -> ref code -> slice step -> bytes -> mut (vec u32) ->
     (u32, u32) / state, diverge :=
-  | n at to data c places -> match step_at n c with
-    | take (bytes, next) when at < to ∧ takes bytes at data c ->
-      only_way next (at + 1) to data c places
-    | note (slot, next)    -> (
-      keep slot at places;
-      only_way next at to data c places
-    )
-    | pass (edge, next)    -> (
-      match holds edge (kind_before at data c, kind_at at data c) with
-        | true  -> only_way next at to data c places
-        | false -> (n, nowhere)
-    )
-    | fork (first, second) -> (
-      match (next_at first at to data c, next_at second at to data c) with
-        | (fits, stuck) -> only_way first  at to data c places
-        | (stuck, fits) -> only_way second at to data c places
-        | _             -> (n, at)
-    )
-    | _                    -> (n, at)
+  | n at to data c steps table places when n < slice.len steps -> (
+    match steps[n] with
+      | take (set, next)
+        when at < to ∧ at < slice.len data ∧ takes_in set data[at] c.width table ->
+          only_way next (at + 1) to data c steps table places
+      | note (slot, next)    -> (
+        keep slot at places;
+        only_way next at to data c steps table places
+      )
+      | pass (edge, next)    -> (
+        match holds edge (kind_before at data c, kind_at at data c) with
+          | true  -> only_way next at to data c steps table places
+          | false -> (n, nowhere)
+      )
+      | fork (first, second) -> (
+        let a := next_at first  at to data c steps table;
+        let b := next_at second at to data c steps table;
+        match (a, b) with
+          | (fits, stuck) -> only_way first  at to data c steps table places
+          | (stuck, fits) -> only_way second at to data c steps table places
+          | _             -> (n, at)
+      )
+      | _                    -> (n, at)
+  )
+  | n at _ _ _ _ _ _ -> (n, at)
 
 // What the next byte, or the end of the match, says of a way: it goes on over it, it does
 // not, or another fork comes first.
@@ -94,19 +132,35 @@ let outlook := (
   | open
 )
 
-let next_at : u32 -> u32 -> u32 -> bytes -> ref code -> outlook / diverge :=
-  | n at to data c -> match step_at n c with
-    | done when at = to -> fits
-    | take (bytes, _) when at < to ∧ takes bytes at data c -> fits
-    | note (_, next) -> next_at next at to data c
-    | pass (edge, next) when holds edge (kind_before at data c, kind_at at data c) ->
-      next_at next at to data c
-    | fork _ -> open
-    | _      -> stuck
+let next_at :
+  u32 -> u32 -> u32 -> bytes -> ref code -> slice step -> bytes -> outlook / diverge :=
+  | n at to data c steps table when n < slice.len steps -> (
+    match steps[n] with
+      | done when at = to -> fits
+      | take (set, _)
+        when at < to ∧ at < slice.len data ∧ takes_in set data[at] c.width table -> fits
+      | note (_, next) -> next_at next at to data c steps table
+      | pass (edge, next) when holds edge (kind_before at data c, kind_at at data c) ->
+        next_at next at to data c steps table
+      | fork _ -> open
+      | _      -> stuck
+  )
+  | _ at to _ _ _ _ when at = to -> fits
+  | _ _ _ _ _ _ _                -> stuck
 
-let takes : u32 -> u32 -> bytes -> ref code -> bool :=
-  | bytes at data c when at < slice.len data -> accepts bytes (class_of data[at] c) c
-  | _ _ _ _ -> false
+let takes_in : u32 -> u8 -> u32 -> bytes -> bool :=
+  | set byte width table -> match u32 byte with
+    | b when b < slice.len table -> (
+      let idx := 256 + width * (set + 1) + u32 table[b];
+      match idx < slice.len table with
+        | true  -> (
+          match table[idx] with
+            | 0 -> false
+            | _ -> true
+        )
+        | false -> false
+    )
+    | _                          -> false
 
 // Go on from a fork. The machine that comes back from the end of the match tells which
 // way leads there. The answer is whether one does.
@@ -158,7 +212,9 @@ let follow :
     keep_notes 0 at w.notes places;
     match step_at stop m.code with
       | take (_, next) when at < to -> (
-        let (n, at) := only_way next (at + 1) to data m.code places;
+        let steps := vec.view m.code.steps;
+        let table := vec.view m.code.bytes;
+        let (n, at) := only_way next (at + 1) to data m.code steps table places;
         match step_at n m.code with
           | fork _ -> follow n at to data m w places
           | _      -> decide_bool ((n = 0) ∧ (at = to))

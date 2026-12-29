@@ -12,7 +12,7 @@ let env.core.(
   num.(u32),
   option.(none, option, some),
   result.(err, ok),
-  text.(str),
+  text.(bytes, str),
 )
 let env.std.(regex.tree.(group_of, name), text.builder, text.builder.(builder))
 
@@ -60,10 +60,13 @@ let behind : u32 -> str -> u32 :=
 
 // The first offset from another one on at which a character starts or the text ends.
 let {pub} whole_from : u32 -> u32 -> str -> u32 :=
+  | left at text -> whole_bytes left at (str.bytes text)
+
+let {package} whole_bytes : u32 -> u32 -> bytes -> u32 :=
   | 0 at _ -> at
-  | left at text -> match str.get at text with
-    | some byte when byte & 192 = 128 -> whole_from (left - 1) (at + 1) text
-    | _                               -> at
+  | left at data when (at < slice.len data) ∧ (data[at] & 192 = 128) ->
+    whole_bytes (left - 1) (at + 1) data
+  | _ at _ -> at
 
 // Give every match to step, with what it has made of those before.
 let {pub} fold :
@@ -127,92 +130,145 @@ let replaced :
   (u32 -> mut x -> option hit / s) -> (hit -> mut x -> mut builder -> () / e) -> u32 ->
     option hit -> str -> mut x -> mut builder ->
     () / alloc, fail oom, state, diverge, s, e :=
-  | _ _ from none text _ page -> builder.add (between from (str.len text) text) page
+  | _ _ from none text _ page -> add_between from (str.len text) text page
   | next write from (some found) text x page -> (
-    builder.add (between from found.from text) page;
+    add_between from found.from text page;
     write found x page;
     let more := after next found text x;
     replaced next write found.to more text x page
   )
 
+let add_between : u32 -> u32 -> str -> mut builder -> () / alloc, fail oom, state :=
+  | from to text page when from < to -> builder.add (between from to text) page
+  | _ _ _ _ -> ()
+
 // Whether a form has a dollar, which can stand for a group.
 let {pub} has_dollar : str -> bool / diverge :=
-  | form -> match str.get (dollar_from 0 form) form with
-    | some _ -> true
-    | none   -> false
+  | form -> (
+    let data := str.bytes form;
+    match dollar_from 0 data < slice.len data with
+      | true  -> true
+      | false -> false
+  )
 
 // The offset of the next dollar, or the end.
-let dollar_from : u32 -> str -> u32 / diverge :=
-  | at form -> match str.get at form with
-    | none -> at
-    | some byte when byte = 0x24 -> at
-    | some _ -> dollar_from (at + 1) form
+let dollar_from : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 0x24 -> at
+      | _    -> dollar_from (at + 1) data
+  )
+  | at _ -> at
 
 // Add what a form stands for to a page: $1 is what group 1 has found, $<name> the group
 // with this name and $$ a dollar. A group that took no part, or that is none, is empty.
 let {pub} write :
   str -> str -> ref (vec name) -> slice u32 -> mut builder ->
     () / alloc, fail oom, state, diverge :=
-  | form text names places page -> written 0 form text names places page
+  | form text names places page ->
+    written 0 form (str.bytes form) text names places page
 
 let written :
-  u32 -> str -> str -> ref (vec name) -> slice u32 -> mut builder ->
+  u32 -> str -> bytes -> str -> ref (vec name) -> slice u32 -> mut builder ->
     () / alloc, fail oom, state, diverge :=
-  | from form text names places page -> match dollar_from from form with
-    | at when at < str.len form -> (
-      builder.add (between from at form) page;
-      let (end, piece) := piece_at (at + 1) form names;
-      match piece with
-        | words   -> builder.add (between at end form) page
-        | dollar  -> builder.add "$" page
-        | nothing -> ()
-        | of_group n -> (
-          match group n places with
-            | some found -> builder.add (part found text) page
-            | none       -> ()
-        );
-      written end form text names places page
+  | from form data text names places page when from < slice.len data -> (
+    match data[from] with
+      | 0x24 -> write_dollar (from + 1) form data text names places page
+      | _    -> write_plain from form data text names places page
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let write_plain :
+  u32 -> str -> bytes -> str -> ref (vec name) -> slice u32 -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | from form data text names places page -> match dollar_from (from + 1) data with
+    | at when at < slice.len data -> (
+      add_between from at form page;
+      write_dollar (at + 1) form data text names places page
     )
-    | end -> builder.add (between from end form) page
+    | end -> add_between from end form page
 
-let piece := (
-  | words
-  | dollar
-  | nothing
-  | of_group u32
-)
+let write_dollar :
+  u32 -> str -> bytes -> str -> ref (vec name) -> slice u32 -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | next form data text names places page when next < slice.len data -> (
+    match data[next] with
+      | 0x24 -> (
+        builder.add "$" page;
+        written (next + 1) form data text names places page
+      )
+      | 0x3c -> (
+        let end := closed_from (next + 1) data;
+        match end < slice.len data with
+          | true  -> (
+            add_named (between (next + 1) end form) text names places page;
+            written (end + 1) form data text names places page
+          )
+          | false -> (
+            builder.add "$" page;
+            written next form data text names places page
+          )
+      )
+      | byte when 0x30 ≤ byte ∧ byte ≤ 0x39 ->
+        write_number (u32 (byte - 0x30)) (next + 1) form data text names places page
+      | _ -> (
+        builder.add "$" page;
+        written next form data text names places page
+      )
+  )
+  | _ _ _ _ _ _ page -> builder.add "$" page
 
-// What a dollar in front of an offset stands for, and where the text goes on.
-let piece_at : u32 -> str -> ref (vec name) -> (u32, piece) / diverge :=
-  | at form names -> match str.get at form with
-    | none -> (at, words)
-    | some byte when byte = 0x24 -> (at + 1, dollar)
-    | some byte when byte = 0x3c -> (
-      match closed_from (at + 1) form with
-        | end when end < str.len form -> (
-          let name := between (at + 1) end form;
-          match group_of name names with
-            | some n -> (end + 1, of_group n)
-            | none   -> (end + 1, nothing)
-        )
-        | _                           -> (at, words)
+let write_number :
+  u32 -> u32 -> str -> bytes -> str -> ref (vec name) -> slice u32 -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | first after form data text names places page
+    when after < slice.len data ∧ 0x30 ≤ data[after] ∧ data[after] ≤ 0x39 -> (
+      let (end, n) := number_at first after data;
+      add_group n text places page;
+      written end form data text names places page
     )
-    | some byte when 0x30 ≤ byte ∧ byte ≤ 0x39 -> number_at 0 at form
-    | some _ -> (at, words)
+  | first after form data text names places page -> (
+    add_group first text places page;
+    written after form data text names places page
+  )
 
-let closed_from : u32 -> str -> u32 / diverge :=
-  | at form -> match str.get at form with
-    | none -> at
-    | some byte when byte = 0x3e -> at
-    | some _ -> closed_from (at + 1) form
+let add_named :
+  str -> str -> ref (vec name) -> slice u32 -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | name text names places page -> match group_of name names with
+    | some n -> add_group n text places page
+    | none   -> ()
+
+let add_group : u32 -> str -> slice u32 -> mut builder -> () / alloc, fail oom, state :=
+  | n text places page -> (
+    let at := 2 * n;
+    match at < slice.len places ∧ at + 1 < slice.len places with
+      | true  -> (
+        match places[at + 1] with
+          | 0xffffffff -> ()
+          | to         -> add_between places[at] to text page
+      )
+      | false -> ()
+  )
+
+let closed_from : u32 -> bytes -> u32 / diverge :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 0x3e -> at
+      | _    -> closed_from (at + 1) data
+  )
+  | at _ -> at
 
 // The number whose digits go on at an offset. No expression has 100,000 groups.
-let number_at : u32 -> u32 -> str -> (u32, piece) / diverge :=
-  | n at form -> match str.get at form with
-    | some byte when 0x30 ≤ byte ∧ byte ≤ 0x39 -> (
-      let more := match n < 100000 with
-        | true  -> n * 10 + u32 (byte - 0x30)
-        | false -> n;
-      number_at more (at + 1) form
-    )
-    | _                                        -> (at, of_group n)
+let number_at : u32 -> u32 -> bytes -> (u32, u32) / diverge :=
+  | n at data when at < slice.len data -> (
+    match data[at] with
+      | byte when 0x30 ≤ byte ∧ byte ≤ 0x39 -> (
+        let more := match n < 100000 with
+          | true  -> n * 10 + u32 (byte - 0x30)
+          | false -> n;
+        number_at more (at + 1) data
+      )
+      | _                                   -> (at, n)
+  )
+  | n at _ -> (at, n)

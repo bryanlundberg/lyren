@@ -1,0 +1,70 @@
+// In-place group-slot reuse across optional groups, fork lookahead and failed hits,
+// plus direct byte-slice replacement forms and boundary cases.
+let env.core.(
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(io.(println), regex, regex.(hit, problem, regex), text.builder)
+
+let r := arena 4000000
+
+let main :=
+  | () -> match with (attempt problem) (run_all ()) with
+    | ok ()   -> ()
+    | err why -> println (regex.message why)
+
+let run_all : () -> () / alloc, diverge, fail oom, fail problem, log, state :=
+  | () -> (
+    check_reuse ();
+    check_fork ();
+    check_replace "(a)(b)" "$1$2$$$<x>$x$<unclosed$" "ab";
+    check_replace
+      "(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)" "$10-$1-$0-$99-$999999999" "abcdefghij";
+    check_replace raw "(?<head>\w+)-(?<tail>\w+)" "$<tail>:$<head>:$<>" "foo-bar"
+  )
+
+let check_reuse : () -> () / alloc, diverge, fail oom, fail problem, log, state :=
+  | () -> (
+    let x   := mut (regex.parse_in r "(a)|(b)");
+    let h1  := hit (from := 0, to := 1);
+    let h2  := hit (from := 1, to := 2);
+    let bad := hit (from := 0, to := 2);
+    let s1  := show_groups h1  "ab" x;
+    let s2  := show_groups h2  "ab" x;
+    let s3  := show_groups bad "ab" x;
+    let s4  := show_groups h1  "ab" x;
+    println "reuse: ${s1}|${s2}|${s3}|${s4}"
+  )
+
+let check_fork : () -> () / alloc, diverge, fail oom, fail problem, log, state :=
+  | () -> (
+    let x    := mut (regex.parse_in r raw "(\w+) (\w+)");
+    let text := "alpha beta";
+    match regex.first text x with
+      | none   -> println "fork: none"
+      | some h -> println "fork: ${show_groups h text x}"
+  )
+
+let show_groups : hit -> str -> mut regex -> string / alloc, diverge, fail oom, state :=
+  | h text x -> (
+    let ps := regex.groups_of h text x;
+    "${told (regex.group 0 ps)}/${told (regex.group 1 ps)}/${told (regex.group 2 ps)}"
+  )
+
+let check_replace :
+  str -> str -> str -> () / alloc, diverge, fail oom, fail problem, log, state :=
+  | form by text -> (
+    let x    := mut (regex.parse_in r form);
+    let page := mut (builder.empty_in r);
+    regex.replace by text x page;
+    println "replace: ${builder.view page}"
+  )
+
+let told : option hit -> string :=
+  | none -> "none"
+  | some (from := from, to := to) -> "${from}-${to}"
