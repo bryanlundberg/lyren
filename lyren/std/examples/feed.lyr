@@ -2,7 +2,7 @@
 // channel URL and escape the titles and addresses for HTML.
 let env.core.(
   bool.(false, true),
-  effect.(attempt, fail, log),
+  effect.(attempt, diverge, fail, log),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(u32),
@@ -117,21 +117,45 @@ let inside : str -> str -> str -> option str :=
       | none           -> none
       | some (body, _) -> some body
 
-// Escape literal sections before looking for tags. Even </title> or <item>
-// can be text here. The field reader decodes the resulting entities once.
-let protect : str -> string :=
-  | source -> match text.cut_last "]]>" source with
-    | none -> "${source}"
-    | some (sections, rest) -> (
-      let before := text.split "]]>" section "" sections;
-      "${before}${rest}"
-    )
+// Consume one complete section at a time. A comment can hide an item,
+// while the same comment inside CDATA belongs to the title.
+let protect : str -> string / alloc, fail oom, diverge :=
+  | source -> (
+    let room := arena 4294967295;
+    let made := markup (builder.empty_in room) source;
+    builder.text (ref made)
+  )
 
-// Split at closing markers first, since an opening marker can be literal.
-let section : string -> str -> string :=
-  | before part -> match text.cut "<![CDATA[" part with
-    | some (plain, literal) -> "${before}${plain}${html.encode literal}"
-    | none -> "${before}${part}]]>"
+let markup : builder -> str -> builder / alloc, fail oom, diverge :=
+  | before source -> (
+    let out := mut before;
+    match text.cut "<" source with
+      | none -> (
+        builder.add source out;
+        out
+      )
+      | some (plain, rest) -> (
+        builder.add plain out;
+        let (piece, tail) := section rest;
+        builder.add (string.view piece) out;
+        markup out tail
+      )
+  )
+
+// The opening < has already been read. Keep ordinary tags for the field reader.
+let section : str -> (string, str) :=
+  | rest when text.starts "!--" rest -> skip "-->" rest
+  | rest when text.starts "?"   rest -> skip "?>"  rest
+  | rest -> match text.drop_start "![CDATA[" rest with
+    | none -> ("<", rest)
+    | some literal -> match text.cut "]]>" literal with
+      | some (body, tail) -> (html.encode body, tail)
+      | none              -> ("<", rest)
+
+let skip : str -> str -> (string, str) :=
+  | end rest -> match text.cut end rest with
+    | some (_, tail) -> ("", tail)
+    | none           -> ("<", rest)
 
 let value : str -> str -> str -> string / alloc, fail oom :=
   | start stop source -> match inside start stop source with

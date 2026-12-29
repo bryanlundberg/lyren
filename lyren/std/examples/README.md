@@ -47,6 +47,11 @@ second means `<`, so the HTML contains `&amp;lt;&lt;`.
 With `<![CDATA[A </title> <item> B]]>`, the tags are part of the title.
 The page still lists three items and shows `A &lt;/title&gt; &lt;item&gt; B`.
 
+Put `<!-- <item><title>Draft</title></item> -->` above the first item.
+The page still lists three items. In a title, `Tea<?edit keep?>house`
+prints as `Teahouse`. Comments and processing instructions inside CDATA
+are literal text, so `<![CDATA[<!-- visible -->]]>` is visible on the page.
+
 [guest_book](guest_book.lyr) passes the same request bytes as the
 [S0 guest book](s0/guest_book.lyr) to `http.talk`. The example reads a simple
 name cookie and splits the form before decoding it, so `%26` in a message stays
