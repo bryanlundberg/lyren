@@ -4,7 +4,11 @@
 // a time, and each time a claim has to fail. The whole listing is pinned.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(alloc, bytes, size)
+let env.package.compiler.models.scan.(
+  bad_claim, classify, detail, empty_part, failed_claim, locate_part, missing_part,
+  prefix_at, repeated_part, timeline, unique_part,
+)
 
 // Some lines of a source.
 let lines : [bytes] -> bytes :=
@@ -40,6 +44,7 @@ let replay : model -> u32 :=
     let _       := select_output 2;
     let _       := require (argc 0 = 3) "usage: models LOWER0 DIR";
     let dir     := append_bytes (path_arg 2) "/";
+    let _       := scan_checks 0;
     let _       := join_model dir from;
     let listing := append_bytes dir "listing";
     let fd      := checked (open_file listing 577 384) listing;
@@ -52,6 +57,30 @@ let replay : model -> u32 :=
     let _       := show (digits count);
     show " broken rules were noticed\n"
   )
+
+let scan_checks : u32 -> u32 :=
+  | _ -> (
+    let _ := match locate_part "ababa" "aba" with
+      | repeated_part -> 0
+      | _             -> fail "model: missed overlapping target";
+    let _ := match locate_part "ababa" "baba" with
+      | unique_part at -> require (at = 1) "model: wrong offset"
+      | _              -> fail "model: missed unique target";
+    let _ := match locate_part "a" "ab" with
+      | missing_part -> 0
+      | _            -> fail "model: short source matched";
+    let _ := match locate_part "" "" with
+      | empty_part -> 0
+      | _          -> fail "model: accepted empty target";
+    let _ := malformed "  fails orphan" 0;
+    let _ := malformed "h\n  fails "    2;
+    malformed "h\n  fails" 2
+  )
+
+let malformed : bytes -> u32 -> u32 :=
+  | text at -> match classify text at (size text) "  fails" with
+    | bad_claim -> 0
+    | _         -> fail "model: counted a malformed failure"
 
 let library := [
   library_file ("std/cmp/cmp", "package.cmp"),
@@ -99,18 +128,18 @@ let join_library : bytes -> u32 -> bytes -> bytes -> [library_file] -> u32 :=
 
 let is_full_library : bytes -> bool :=
   | path -> match true with
-    | _ when stands_at path "std/text/ascii/ascii" 0 0      -> true
-    | _ when stands_at path "std/text/rules/byte_runs" 0 0  -> true
-    | _ when stands_at path "std/text/rules/substrings" 0 0 -> true
-    | _ when stands_at path "std/cmp/cmp" 0 0               -> true
-    | _ -> stands_at path "std/num/words/" 0 0
+    | _ when prefix_at path "std/text/ascii/ascii" 0 0      -> true
+    | _ when prefix_at path "std/text/rules/byte_runs" 0 0  -> true
+    | _ when prefix_at path "std/text/rules/substrings" 0 0 -> true
+    | _ when prefix_at path "std/cmp/cmp" 0 0               -> true
+    | _ -> prefix_at path "std/num/words/" 0 0
 
 let lower_library : bytes -> bytes -> bytes -> bytes :=
   | dir name path -> (
     let base  := append_bytes dir  name;
     let out   := append_bytes base ".lyr";
     let error := append_bytes base ".err";
-    let deps  := match stands_at name "package.num.words" 0 0 with
+    let deps  := match prefix_at name "package.num.words" 0 0 with
       | true  -> arg ("lyren/std/num/words/hex.lyr", arg ("std.num.words.hex", no_args))
       | false -> no_args;
     let rest := arg ("--lower-full", arg (dir, arg (path, deps)));
@@ -189,14 +218,15 @@ let failures : u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when at < size text -> (
       let stop := find text 10 at;
       let next := stop + 1;
-      match true with
-        | _ when stands_at text "  fails " at 0 -> (
+      match classify text at stop "  fails" with
+        | bad_claim    -> fail "model: malformed claim or timeline"
+        | failed_claim -> (
           let _ := write_line fd "  " head;
           let _ := slice text at stop |> write_line fd "  ";
           failures fd text "" next (count + 1)
         )
-        | _ when get (text, at) = 32 -> failures fd text head next count
-        | _                          -> failures fd text (slice text at stop) next count
+        | detail   -> failures fd text head next count
+        | timeline -> failures fd text (slice text at stop) next count
     )
     | _                     -> count
 
@@ -225,21 +255,17 @@ let show_broken : bytes -> bytes -> u32 -> control -> u32 :=
 let replaced : bytes -> bytes -> bytes -> bytes :=
   | dir right wrong -> (
     let text := append_bytes dir "model.lyr" |> load_within 131072;
-    let _    := match times text right 0 0 with
-      | 0 -> append_bytes "not in the model: " right |> fail
-      | 1 -> 0
-      | _ -> append_bytes "twice in the model: " right |> fail;
-    let unit := append_bytes dir "broken.lyr";
-    let _    := edited text right wrong |> save unit;
+    let at   := match locate_part text right with
+      | empty_part         -> fail "model: empty replacement target"
+      | missing_part       -> append_bytes "not in the model: "   right |> fail
+      | repeated_part      -> append_bytes "twice in the model: " right |> fail
+      | unique_part offset -> offset;
+    let unit   := append_bytes dir "broken.lyr";
+    let prefix := append_bytes (slice text 0 at) wrong;
+    let rest   := slice text (at + size right) (size text);
+    let _      := save unit (append_bytes prefix rest);
     unit
   )
-
-// How often a part stands in a text at or after i.
-let times : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | text wanted i count -> match true with
-    | _ when size text < i + size wanted -> count
-    | _ when stands_at text wanted i 0   -> times text wanted (i + 1) (count + 1)
-    | _                                  -> times text wanted (i + 1) count
 
 let each_group : bytes -> bytes -> u32 -> [[control]] -> u32 -> u32 :=
   | dir name fd rules count -> match rules with

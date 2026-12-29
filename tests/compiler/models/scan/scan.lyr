@@ -1,0 +1,73 @@
+// The cache and scheduler controls each change exactly one source span.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+let {pub} occurrence := (
+  | missing_part
+  | unique_part u32
+  | repeated_part
+  | empty_part
+)
+
+// Search again one byte after the start. Skipping to the end of the
+// first match would miss a second, overlapping copy.
+let {pub} locate_part : bytes -> bytes -> occurrence / diverge :=
+  | _ part when slice.len part = 0 -> empty_part
+  | text part -> search text part 0 missing_part
+
+let search : bytes -> bytes -> u32 -> occurrence -> occurrence / diverge :=
+  | text part i found when i < slice.len text ∧ slice.len part ≤ slice.len text - i -> (
+    match prefix_at text part i 0 with
+      | false -> search text part (i + 1) found
+      | true  -> match found with
+        | missing_part -> search text part (i + 1) (unique_part i)
+        | _            -> repeated_part
+  )
+  | _ _ _ found -> found
+
+// This suite is a flat unit. The same comparison also identifies
+// full library sources and the marker on a failed claim.
+let {pub} prefix_at : bytes -> bytes -> u32 -> u32 -> bool :=
+  | _ part _ k when k = slice.len part -> true
+  | text part at k when at < slice.len text ∧ k < slice.len part -> (
+    match text[at] with
+      | c when c = part[k] -> prefix_at text part (at + 1) (k + 1)
+      | _                  -> false
+  )
+  | _ _ _ _ -> false
+
+let {pub} line_kind := (
+  | timeline
+  | detail
+  | failed_claim
+  | bad_claim
+)
+
+// Only a complete claim on an indented line under a timeline counts.
+// A detail starting with a longer word is not a claim.
+let {pub} classify : bytes -> u32 -> u32 -> bytes -> line_kind :=
+  | text start stop marker
+    when start < stop ∧ stop ≤ slice.len text ∧ start < slice.len text -> (
+      match u32 text[start] with
+        | 32 when start = 0 -> bad_claim
+        | 32 when prefix_at text marker start 0 -> (
+          let end := start + slice.len marker;
+          match end with
+            | _ when stop ≤ end -> bad_claim
+            | _ when end < slice.len text -> (
+              match u32 text[end] with
+                | 32 when end + 1 < stop -> failed_claim
+                | 32 -> bad_claim
+                | _  -> detail
+            )
+            | _                           -> bad_claim
+        )
+        | 32 -> detail
+        | _  -> timeline
+    )
+  | _ _ _ _ -> bad_claim

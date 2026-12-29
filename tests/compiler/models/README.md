@@ -8,6 +8,12 @@ claim of the row whether it holds.
 the model at a time, and at least one claim has to fail each time. A rule that
 nobody would miss stops the suite. The whole listing is pinned.
 
+The [full Lyren scanner](scan/scan.lyr) locates a single nonempty
+replacement target. A second match, even one overlapping the first,
+makes the mutation ambiguous. The suite uses the returned offset to
+edit the model. A failed claim must have both a timeline and a claim
+name. An orphaned or incomplete failure stops the replay.
+
 | Model | Rules | Listing |
 | --- | --- | --- |
 | [Scheduler](../../../lyren/.x/tests/models.md#scheduler-model) | [concurrency.lyr](concurrency.lyr) | [concurrency.txt](concurrency.txt) |
