@@ -357,6 +357,22 @@ and lines of types. Each accepted case stands before the changes to it.
 | 26 | Let its left end `p i` keep a wrong left end, and claim a path from there | 1, E38@4 and LF |
 | 27 | Use a registered opaque proof of `2 = 2` as an implicit argument | 0, K |
 | 28 | Replace the result with a local proof of `3 = 3` | 1, E38@4 and LF |
+| 29 | The path `\| i -> p i` along `p : 0 = 0` | 0, K |
+| 30, 37 | Put `(refl, refl)` as the right or left end of `p i` and claim `0 = 1` or `1 = 0` | 1, E38@4 and LF |
+| 31 | A discarded path over a varying line `w i` from `(0 ≤ 0, 0 ≤ 0)` to `a` | 0, K |
+| 32 | Claim that path is constant on an outer face `j = 1` while `w i` varies | 1, E38@262 and LF |
+| 33 | A discarded call returning `(refl, refl) : (0 ≤ 0, 0 ≤ 0)` | 0, K |
+| 34 | Replace its saved call result with `5 : nat` | 1, E38@4 and LF |
+| 35 | A discarded call returning `(z.0, l) : (i : nat, i < m)` for `z : (i : nat, i < n)` | 0, K |
+| 36 | Replace its saved call result with `z : (i : nat, i < n)` | 1, E38@4 and LF |
+| 38 | Identity function `\| (x @ 1 : nat) -> x` | 0, K |
+| 39 | Put `(refl, refl)` as a binder usage in `48(47(h, 0, ((x @ P : nat) -> nat, nat)), 0)` | 1, E38@4 and LF |
+| 40 | Constant `3 : nat` | 0, K |
+| 41 | Transport `3` along a glue line whose `verify_line` type is `(refl, refl)` to claim `0 = 1` | 1, E38@4 and LF |
+| 42 | Parameterized sum `main := \| (a : type 0) : type 0 -> (\| mk a)` | 0, K |
+| 43 | Replace `mk`'s parameter domain `type 0` with `(refl, refl)` | 1, E38@4 and LF |
+| 44 | Pair of points `(h i, h i)` along one path `h : a = b` with erased `a @ 0` | 0, K |
+| 45 | Use unreduced `\| k -> (refl, refl)` and `\| k -> h k` under tag-65 points to hide `a @ 0` | 1, E38@4 and LF |
 
 A dimension is a list of cells, each a list of atoms, as in
 [faces.md](../../../lyren/compiler/dependent/faces.md). The first walk over the

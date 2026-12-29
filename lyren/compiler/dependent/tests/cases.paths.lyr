@@ -5,16 +5,34 @@
 let env.core.bool.(true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
-let env.package.dependent.arena.(first, load32, node, second, store32, third)
+let env.package.dependent.arena
+let env.package.dependent.arena.(at_pos, first, load32, node, second, store32, third)
 let env.package.dependent.faces.(true_face)
 let env.package.dependent.substitution.(apply)
 let env.package.dependent.terms.(globals, level, universe)
 let env.package.dependent.tests.mutations.(copy_specimen, last_binder)
 
 let {super} copy_case : bytes -> u32 -> u32 :=
-  | b id -> (
-    let (signature, body) := program id;
-    copy_specimen b body (copy_specimen b signature 0 0) 0
+  | b id -> match id - 31 < 2 with
+    | true  -> copy_faced b
+    | false -> (
+      let (signature, body) := program id;
+      copy_specimen b body (copy_specimen b signature 0 0) 0
+    )
+
+let copy_faced : bytes -> u32 :=
+  | b -> (
+    let a := copy_specimen b "let pair : type 0 := (0 <= 0, 0 <= 0)\n" 0 0;
+    let c := copy_specimen b "let both : pair := (refl, refl)\n"       a 0;
+    let d := copy_specimen b "let along : forall {a b : type 0} -> "   c 0;
+    let e := copy_specimen b "a = b -> a = b := | p i -> p i\n"        d 0;
+    let f := copy_specimen b "let move : forall (a : type 0) (w : pair = a) " e 0;
+    let g := copy_specimen b "-> a := | a w -> elim (| (t : type 0) " f 0;
+    let h := copy_specimen b "(q : pair = t) -> t) both (along w)\n" g 0;
+    let j := copy_specimen b "let main : forall (a : type 0) (w : pair = a) "    h 0;
+    let k := copy_specimen b "-> 0 = 0 := | a w j -> (| (x : path {| i -> w i} " j 0;
+    let m := copy_specimen b "(move pair (| r -> w 0)) (move a w)) -> 0) "       k 0;
+    copy_specimen b "(| i -> move (w i) (| r -> w (i \xe2\x88\xa7 r)))" m 0
   )
 
 let program : u32 -> (bytes, bytes) :=
@@ -49,9 +67,28 @@ let program : u32 -> (bytes, bytes) :=
       "let main : forall {x y z : nat} (p : x = y) (q : x = z) (r : y = z) -> ",
       "path {| i -> p i = z} q r -> x = z := | p q r s i -> s i i"
     )
-    | _ -> (
+    | _ when id < 29 -> (
       "let main := | (other : 3 = 3) : 2 = 2 -> need 1\n",
       "let need := | {h : 2 = 2} (n : u32) -> h\nlet {two : 2 = 2} := opaque refl"
+    )
+    | _ when id < 31 ->
+      ("let main : 0 = 0 -> 0 = 0 := ", "| p i -> p i")
+    | _ when id < 35 -> (
+      "let main := (| (x : (0 <= 0, 0 <= 0)) -> 0) ",
+      "((| (n : nat) : (0 <= 0, 0 <= 0) -> (refl, refl)) 0)"
+    )
+    | _ when id < 37 -> (
+      "let main := | (m n : nat) (z : (i : nat, i < n)) (l : z.0 < m) -> ",
+      "(| (x : (i : nat, i < m)) -> 0) ((| (u : nat) : (i : nat, i < m) -> (z.0, l)) 0)"
+    )
+    | 37 -> ("let main : 0 = 0 -> 0 = 0 := ", "| p i -> p i")
+    | _ when id < 40 ->
+      ("let main : forall (x @ 1 : nat) -> nat := ", "| (x @ 1 : nat) -> x")
+    | _ when id < 42 -> ("let main : nat := ", "3")
+    | _ when id < 44 -> ("let main := ", "| (a : type 0) : type 0 -> (| mk a)")
+    | _ -> (
+      "let main : forall (a @ 0 : nat) (b : nat) (h : a = b) -> (a, a) = (b, b) := ",
+      "| a b h i -> (h i, h i)"
     )
 
 let {super} tamper : bytes -> u32 -> u32 -> u32 :=
@@ -69,7 +106,16 @@ let {super} tamper : bytes -> u32 -> u32 -> u32 :=
       | _ when id < 27 -> diagonal b id value claim
       // Replace the registered proof by an in-scope path with different ends.
       | _ when id = 27 -> 0
-      | _              -> store32 b (value + 16) (first b value)
+      | _ when id = 28 -> store32 b (value + 16) (first b value)
+      | _ when id < 31 -> pair_end b id value claim
+      | _ when id < 33 -> faced_line b id value claim
+      | _ when id < 35 -> forged_pair b id
+      | _ when id < 37 -> forged_mixed b id (first b entry)
+      | _ when id = 37 -> pair_end b id value claim
+      | _ when id < 40 -> forged_usage b id entry
+      | _ when id < 42 -> forged_glue  b id entry
+      | _ when id < 44 -> forged_sum b id (first b entry)
+      | _              -> forged_ends b id (first b entry) (second b entry)
   )
 
 // refl is a path from f to f, so the kernel compares f with the clause in which
@@ -228,3 +274,183 @@ let diagonal : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _    := store32 b (value + 16) (node b 64 0 (first b path) 0 kept);
       store32 b (claim + 16) (node b 36 0 (first b goal) end (third b goal))
     )
+
+// Replace the right (30) or left (37) endpoint of p i : 0 = 0 by
+// (refl, refl) : (0 <= 0, 0 <= 0) and change the declared result to 0 = 1 or 1 = 0.
+let pair_end : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id value claim -> match id with
+    | 29 -> 0
+    | _  -> (
+      let path := third b value;
+      let at_i := third b path;
+      let ends := second b at_i;
+      let zero := first b ends;
+      let nat  := second b zero;
+      let one  := node b 2 0 1 nat 0;
+      let pair := order_pair b nat;
+      let both := match id with
+        | 37 -> node b 66 0 pair zero 0
+        | _  -> node b 66 0 zero pair 0;
+      let kept := node b 65 0 (first b at_i) both (third b at_i);
+      let goal := third b claim;
+      let _    := store32 b (value + 16) (node b 64 0 (first b path) 0 kept);
+      match id with
+        | 37 -> store32 b (claim + 16) (node b 36 0 (first b goal) one  zero)
+        | _  -> store32 b (claim + 16) (node b 36 0 (first b goal) zero one)
+    )
+
+// Claim that the inner path | i -> t(i) over the varying line w i is constant on
+// the outer dimension j = 1, even though t(i) : w i and t(0) : (0 <= 0, 0 <= 0).
+let faced_line : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id value _ -> match id with
+    | 31 -> 0
+    | _  -> (
+      let outer := third b value;
+      let j     := first b outer;
+      let redex := last_call b (at_pos b (load32 b (globals b 2534366)));
+      let head  := first b redex;
+      let inner := second b redex;
+      let i     := first b inner;
+      let trans := third b inner;
+      let fi0   := node b 55 0 (node b 54 0 i 0 0) 0 0;
+      let fj1   := node b 55 0 (node b 54 0 j 1 0) 0 0;
+      let moved := node b 76 0 (first b trans) fi0 (third b trans);
+      let body  := node b 64 0 i fj1 moved;
+      let pty   := second b head;
+      let pnew  := node b 36 0 (first b pty) (third b trans) (third b pty);
+      let _     := store32 b (head + 12) pnew;
+      store32 b (redex + 12) body
+    )
+
+let last_call : bytes -> u32 -> u32 :=
+  | b item -> match at_pos b item with
+    | 0    -> item
+    | next -> last_call b next
+
+// Replace the saved result of ((| n -> (refl, refl)) 0) by (5 : nat).
+let forged_pair : bytes -> u32 -> u32 :=
+  | b id -> match id with
+    | 33 -> 0
+    | _  -> (
+      let redex := at_pos b (load32 b (globals b 2534366));
+      let entry := third b redex;
+      let nat   := node b 34 0 0 0   0;
+      let five  := node b 2  0 5 nat 0;
+      let _     := store32 b (entry + 8) five;
+      store32 b (entry + 12) nat
+    )
+
+// Replace the saved result of ((| u -> (z.0, l)) 0) : (i : nat, i < m)
+// by z : (i : nat, i < n).
+let forged_mixed : bytes -> u32 -> u32 -> u32 :=
+  | b id value -> match id with
+    | 35 -> 0
+    | _  -> (
+      let z_bind := third b (third b value);
+      let z      := first b z_bind;
+      let z_ty   := second b z_bind;
+      let redex  := at_pos b (load32 b (globals b 2534366));
+      let entry  := third b redex;
+      let _      := store32 b (entry + 8) z;
+      store32 b (entry + 12) z_ty
+    )
+
+// Put (refl, refl) as a binder usage in T = (x @ P : nat) -> nat so an
+// identity function with @ 1 tries to pass as one with @ 0 through 48(47(...)).
+let forged_usage : bytes -> u32 -> u32 -> u32 :=
+  | b id entry -> match id with
+    | 38 -> 0
+    | _  -> (
+      let h     := first b entry;
+      let nat   := second b h;
+      let zero  := node b 2 0 0 nat 0;
+      let pair  := order_pair b nat;
+      let key_p := node b 1  0 0     pair 0;
+      let ty_p  := node b 11 0 key_p nat  nat;
+      let pty   := node b 46 0 (node b 1  0 0 0    0)   ty_p nat;
+      let proj  := node b 48 0 (node b 47 0 h zero pty) 0    0;
+      let key_0 := node b 1 0 0 (node b 2 0 0 0 0) 0;
+      let ty_0  := node b 11 0 key_0 nat nat;
+      let _     := store32 b (entry + 8) proj;
+      store32 b (entry + 12) ty_0
+    )
+
+// Give a glue equivalence line 85(P, 0, | j -> nat) an untyped pair P as its
+// left type, then transport 3 along | i -> G(i) to claim 0 = 1.
+let forged_glue : bytes -> u32 -> u32 -> u32 :=
+  | b id entry -> match id with
+    | 40 -> 0
+    | _  -> (
+      let three := first b entry;
+      let nat   := second b entry;
+      let zero  := node b 2 0 0 nat 0;
+      let one   := node b 2 0 1 nat 0;
+      let pair  := order_pair b nat;
+      let line  := node b 64 0 (node b 1 0 0 0 0) 0 nat;
+      let map   := node b 85 0 pair 0 line;
+      let i     := node b 1  0 0    0 0;
+      let fi1   := node b 55 0 (node b 54 0 i 1 0) 0 0;
+      let side  := node b 61 0 fi1   map 0;
+      let g_i   := node b 84 0 nat   0   side;
+      let gline := node b 64 0 i     0   g_i;
+      let trans := node b 76 0 gline 0   three;
+      let _     := store32 b (entry + 8) trans;
+      store32 b (entry + 12) (node b 36 0 nat zero one)
+    )
+
+// Replace the parameter domain `type 0` of constructor `mk` with (refl, refl).
+let forged_sum : bytes -> u32 -> u32 -> u32 :=
+  | b id former -> match id with
+    | 42 -> 0
+    | _  -> (
+      let ctor := second b former;
+      let ty   := second b ctor;
+      let pair := order_pair b (node b 34 0 0 0 0);
+      store32 b (ty + 12) pair
+    )
+
+// Put two unreduced path-by-points heads of different types (P and h k) under
+// tag-65 points sharing dimension i, attempting to hide an erased endpoint a @ 0.
+let forged_ends : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id value claim -> match id with
+    | 44 -> 0
+    | _  -> (
+      let a      := first b value;
+      let nat    := second b value;
+      let b_bind := third b value;
+      let b_var  := first b b_bind;
+      let h_bind := third b b_bind;
+      let h_var  := first b h_bind;
+      let outer  := third b h_bind;
+      let i_var  := first b outer;
+      let body   := third b outer;
+      let i_cell := third b (first b body);
+      let k_var  := node b 1 0 0 0 0;
+      let k_cell := node b 55 0 (node b 54 0 k_var 1 0) 0 0;
+      let pair   := order_pair b nat;
+      let p_ty   := third b pair;
+      let p_pair := node b 64 0 k_var 0     pair;
+      let h_ends := node b 66 0 a     b_var 0;
+      let p_h    := node b 64 0 k_var 0 (node b 65 0 h_var h_ends k_cell);
+      let left   := node b 65 0 p_pair (node b 66 0 pair pair 0) i_cell;
+      let right  := node b 65 0 p_h h_ends i_cell;
+      let both_t := node b 46 0 (node b 1 0 0 0 0) p_ty nat;
+      let new_b  := node b 47 0 left  right both_t;
+      let new_p  := node b 64 0 i_var 0     new_b;
+      let c_h    := third b (third b claim);
+      let lhs    := node b 47 0 pair   a     both_t;
+      let rhs    := node b 47 0 pair   b_var both_t;
+      let goal   := node b 36 0 both_t lhs   rhs;
+      let _      := store32 b (h_bind + 16) new_p;
+      store32 b (c_h + 16) goal
+    )
+
+// (refl, refl) : (0 <= 0, 0 <= 0), whose components are both tag-72 order proofs.
+let order_pair : bytes -> u32 -> u32 :=
+  | b nat -> (
+    let zero := node b 2  0 0    nat  0;
+    let ord  := node b 70 0 zero zero 0;
+    let pf   := node b 72 0 ord  0    0;
+    let ty   := node b 46 0 (node b 1 0 0 0 0) ord ord;
+    node b 47 0 pf pf ty
+  )

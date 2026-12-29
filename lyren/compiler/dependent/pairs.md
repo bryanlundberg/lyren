@@ -34,7 +34,11 @@ let witness : ∀ (n : nat) (p : singleton n) -> n = p.0 :=
   (E31) and a receiver that is no pair a type error (E37). `p.x` is the component
   with the label `x`.
 - **Computation.** `(l, r).0` is `l`. An assumed `p` converts to `(p.0, p.1)`, so
-  `refl` proves a law such as `map a a (| x -> x) = (| p -> p)`.
+  `refl` proves a law such as `map a a (| x -> x) = (| p -> p)`. A component whose
+  type is an order converts by that order, so an assumed `x` of `(i : nat, i < n)`
+  also converts to `(x.0, l)` for any proof `l : x.0 < n`. Pair eta applies when at
+  least one side is an explicit pair, so two assumed variables of `(0 ≤ 0, 0 ≤ 0)`
+  each convert to `(refl, refl)` but not directly to each other.
 - **Labels.** `(x : a, b)`, `(y : a, b)` and `(a, b)` are three types. A pair
   `(l, r)` without labels fits any of them.
 - **More components.** `(a, b, c)` is `(a, (b, c))`, for types and for values.

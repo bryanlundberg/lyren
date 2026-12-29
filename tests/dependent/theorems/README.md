@@ -78,8 +78,8 @@ puts a false claim from [reject](reject/), which must fail in its last line.
   assumption and no part of the statements. A verifier must also check that the power
   `n + 1` of y is 1.
 - **Finite sets.** `fin n` is a number with a proof that it is below `n`. Two such proofs
-  convert, but the checker does not convert an assumed `i` of `fin n` to `(i.0, l)` for a
-  proof `l` other than `i.1`. So lemmas of pigeonhole.lyr take the two apart.
+  convert, and an assumed `i` of `fin n` converts to `(i.0, l)` for any proof `l` of
+  `i.0 < n`. Lemmas of pigeonhole.lyr still take the two apart explicitly.
 - **Matchings.** sets.lyr describes who accepts what by a function to `off` and `on`, so
   each question has an answer and the proof needs no excluded middle. A set is such a
   function too, and `count n s` says how many numbers below `n` are in it.

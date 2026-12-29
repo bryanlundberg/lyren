@@ -6,30 +6,74 @@ let env.package.dependent.arena
 let env.package.dependent.arena.(failed, first, load32, node, second, tag_of, third)
 let env.package.dependent.kernel
 let env.package.dependent.substitution
+let env.package.dependent.substitution.(convertible, instance, project)
 let env.package.dependent.terms.(fresh)
+
+// Only consecutive calls in the same scope can reuse the head check and
+// its derived type. Each argument and result gets its own scratch space.
+let {super} verify_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env scope base prior prior_ty item -> match tag_of b item with
+    | _ when failed b -> 0
+    | 32 when third b (third b item) = env -> (
+      let _    := kernel.next_round b;
+      let head := first b item;
+      let (kept, ty) := cached_head b scope base prior prior_ty head;
+      let end := load32 b 20;
+      let _   := replay b scope kept ty item;
+      let _   := arena.store32 b 20 end;
+      verify_inputs b env scope base kept ty (arena.at_pos b item)
+    )
+    | _                                    -> item
+
+let cached_head : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b scope base prior prior_ty head -> match prior with
+    | _ when 0 < prior -> match head = prior with
+      | true  -> (prior, prior_ty)
+      | false -> reset_head b scope base head
+    | _                -> reset_head b scope base head
+
+let reset_head : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b scope base head -> (
+    let _ := arena.store32 b 20 base;
+    match tag_of b head with
+      | 12 -> (head, kernel.verify_open b scope head)
+      | _  -> (0, 0)
+  )
 
 // The kernel checks each saved call in scratch by ordinary single
 // substitution. Neither the collected environment nor a cached result
 // of the elaborator is evidence. Every prefix link must be older.
-let {super} replay : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b scope prior redex -> (
+let replay : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope prior prior_ty redex -> (
     let entry := third b redex;
     let head  := replay_head b scope (first b redex) redex;
     let arg   := second b redex;
-    let _     := kernel.verify_input b scope prior head arg;
+    let ty    := kernel.verify_input b scope prior prior_ty head arg;
     match tag_of b entry with
       | _ when failed b -> 0
       | 19 when arena.at_pos b entry = redex -> (
         let env := match head = first b redex with
           | true  -> redex
           | false -> bind_argument b head arg 0;
-        let normal := first b entry;
-        match substitution.compare_open b env (third b head) 0 normal with
-          | true  -> kernel.verify_typed b scope normal (second b entry)
-          | false -> kernel.invalid_evidence b
+        let normal   := first b entry;
+        let claim    := second b entry;
+        let expected := instance b ty arg;
+        let _        := kernel.verify_typed b scope normal claim;
+        match true with
+          | _ when failed b         -> 0
+          | _ when expected = 0     -> kernel.invalid_evidence b
+          | _ when expected = claim -> check_call b env head normal
+          | _ when convertible b expected claim -> check_call b env head normal
+          | _                                   -> kernel.invalid_evidence b
       )
       | _                                    -> kernel.invalid_evidence b
   )
+
+let check_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env head normal ->
+    match substitution.compare_open b env (third b head) 0 normal with
+      | true  -> 0
+      | false -> kernel.invalid_evidence b
 
 let replay_head : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b scope prefix end -> match tag_of b prefix with
@@ -48,7 +92,7 @@ let replay_step : bytes -> u32 -> u32 -> u32 :=
     let prev := first b prefix;
     let head := replay_head b scope prev prefix;
     let arg  := second b prefix;
-    let _    := kernel.verify_input b scope 0 head arg;
+    let _    := kernel.verify_input b scope 0 0 head arg;
     match true with
       | _ when failed b -> 0
       | _ when third b prefix = saved_body b prev ->
@@ -95,6 +139,77 @@ let forwards : bytes -> u32 -> u32 -> bool :=
     )
     | _ -> false
 
+// Eta for pairs (spec 12). Exactly one side is a pair (47). Callers must
+// establish that both terms share one type, so the pair carries its pair
+// type (46). Only a neutral or elimination term can inhabit a pair type
+// without being a pair itself. A component whose type is an order (70)
+// converts by that order, so a pair with another proof of the same order
+// converts to an assumed pair.
+let {super} same_components : bytes -> u32 -> u32 -> bool :=
+  | b pair other -> match neutral_pair (tag_of b other) with
+    | false -> false
+    | true  -> (
+      let ty := third b pair;
+      match tag_of b ty with
+        | 46 -> match same_first b pair ty other with
+          | false -> false
+          | true  -> same_second b pair ty other
+        | _  -> false
+    )
+
+let same_first : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b pair ty other -> (
+    let left   := first b pair;
+    let domain := second b ty;
+    match tag_of b domain with
+      | 70 -> match tag_of b left with
+        | 72 -> convertible b (first b left) domain
+        | _  -> true
+      | _  -> convertible b left (project b other 0)
+  )
+
+let same_second : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b pair ty other -> (
+    let right := second b pair;
+    match may_be_order (tag_of b right) (tag_of b (third b ty)) with
+      | true  -> (
+        let fiber := instance b ty (first b pair);
+        match tag_of b fiber with
+          | 70 -> match tag_of b right with
+            | 72 -> convertible b (first b right) fiber
+            | _  -> true
+          | _  -> convertible b right (project b other 1)
+      )
+      | false -> convertible b right (project b other 1)
+  )
+
+// Only instantiate the fiber when the component is a proof record (72) or
+// the fiber body is an order (70) or can compute to one.
+let may_be_order : u32 -> u32 -> bool :=
+  | value body -> match value with
+    | 72 -> true
+    | _  -> match body with
+      | 70 -> true
+      | _  -> neutral_pair body
+
+// Only neutral and elimination forms can inhabit a pair type (46) without
+// being a pair (47). Types, numerals, lambdas, paths, orders and null cannot.
+let neutral_pair : u32 -> bool :=
+  | 1  -> true
+  | 10 -> true
+  | 39 -> true
+  | 48 -> true
+  | 51 -> true
+  | 65 -> true
+  | 67 -> true
+  | 71 -> true
+  | 75 -> true
+  | 76 -> true
+  | 77 -> true
+  | 79 -> true
+  | 87 -> true
+  | _  -> false
+
 // The last field of the application belongs to the cache and can change.
 let {super} verify_eta : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b clause fn start cell call -> match tag_of b call with
@@ -113,6 +228,18 @@ let {super} bind_both :
     let rhs   := node b 25 0 (first b y) arg right;
     let value := fresh_parameter b start (second b x) arg;
     (verify_argument b x value left lhs, verify_argument b y value right rhs)
+  )
+
+// When a substitution turns a binder's domain into an order (70), wrap
+// the fresh parameter as a proof (72) on any side whose written domain
+// was not already an order, matching rebind_body.
+let {super} bind_order :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b x left y right start arg domain other -> (
+    let value := fresh_parameter b start (second b x) arg;
+    let lx    := named_input b value (second b x) domain;
+    let ry    := named_input b value (second b y) other;
+    (bind_argument b x lx left, bind_argument b y ry right)
   )
 
 // Both sides could agree on an outer variable. Save the arena cursor
@@ -173,3 +300,27 @@ let verify_fields : bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> cell
       | false -> arena.reject b 38 0
     | _                      -> arena.reject b 38 0
+
+// Verify a binder's usage (absent, numeral, or a term of type usage in
+// the enclosing scope) and extend the scope with its key and domain.
+// Pair types (46) keep a final label in that slot instead.
+let {super} extend_binder : bytes -> u32 -> u32 -> u32 :=
+  | b scope term -> (
+    let _ := verify_binder_usage b scope term;
+    kernel.extend_scope b scope (first b term) (second b term)
+  )
+
+let verify_binder_usage : bytes -> u32 -> u32 -> u32 :=
+  | b scope term -> match tag_of b term with
+    | 11 -> check_usage b scope (second b (first b term))
+    | 12 -> check_usage b scope (second b (first b term))
+    | 17 -> match second b (first b term) with
+      | 0 -> 0
+      | _ -> kernel.invalid_evidence b
+    | _  -> 0
+
+let check_usage : bytes -> u32 -> u32 -> u32 :=
+  | b scope usage -> match tag_of b usage with
+    | 0 -> 0
+    | 2 -> 0
+    | _ -> kernel.verify_value b scope usage (node b 35 0 0 0 0)

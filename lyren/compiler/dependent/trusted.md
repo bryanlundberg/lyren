@@ -134,7 +134,7 @@ For each row a copy of the checker got the fault, and accepted the statement.
 | Ends of paths, [kernel_ends.lyr](kernel_ends.lyr) | `chosen` finds nothing else that a dimension moves | An erased input chooses which of two paths a value takes |
 | [Rows](rows.md), [rows.lyr](rows.lyr) | `same_codomain` skips the row | A function that logs is a pure one |
 | | `same_entry` skips what a failure carries | `fail u32` is `fail bool` |
-| Pairs, substitution.lyr | `same_components` skips the second ones | `(p.0, p.0) = p` |
+| Pairs, kernel_calls.lyr | `same_components` skips the second ones | `(p.0, p.0) = p` |
 | Projections, substitution.lyr | `project` takes the other component | `(1, 2).0 = 2` |
 | Induction, [kernel_sums.lyr](kernel_sums.lyr) | A method gets its own claim | Any claim about the elements of a sum |
 | Paths of sums, [higher.lyr](higher.lyr) | `path_goal` states the claim at the left end alone | Every point of the circle equals `base` |
@@ -161,7 +161,19 @@ same rules in code of its own. So a fault here lets damaged records pass, but no
 The elaborator also calls `chooses` in kernel_uses.lyr with all of kernel_ends.lyr.
 It also asks the kernel to check [bindings, visits, lookups and multipliers](#source-demand)
 while it has the lexical scope and the source bytes.
-Both halves use [function eta](#function-eta) in kernel_calls.lyr.
+Both halves use [function eta](#function-eta) and pair eta in kernel_calls.lyr.
+Pair eta compares order-typed components by their order (70) only when the other term
+is a neutral or elimination form, and conversion requires callers to establish that both
+terms share one type (and rejects the null record 0). In the kernel, `derive_point`
+rejects unreduced heads and endpoints and checks each stored endpoint against its
+carrier before converting it, `derive_points` checks that the type line is constant on
+its face before comparing points, `replay` checks the saved normal form and requires
+the instantiated result type of the call to convert to the entry's claimed type before
+comparing the opened body with the normal form, `verify_schema` checks level braces,
+`verify_line` checks the equivalence's type against the universe, `verify_opened` checks
+each constructor parameter domain and usage, `extend_binder` checks every function
+binder's usage, `same_path` compares carriers before endpoints, and `kernel_ends.either`
+refuses unreduced paths (`36` and `64`).
 Only glued types need kernel_glue.lyr and glue.lyr. So a unit without `ua` that joins no
 paths between types rests on neither.
 

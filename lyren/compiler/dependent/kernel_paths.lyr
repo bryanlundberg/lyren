@@ -13,7 +13,7 @@ let env.package.dependent.faces
 let env.package.dependent.faces.(true_face)
 let env.package.dependent.kernel
 let env.package.dependent.kernel.(derive, invalid_evidence, sort_rank, verify_value)
-let env.package.dependent.substitution.(apply, convertible, ends_of, instance, subst)
+let env.package.dependent.substitution.(apply, convertible, instance, subst)
 let env.package.dependent.terms.(carrier_at, fresh, universe)
 
 // A path type lives in the universe of its carrier, and each endpoint
@@ -50,14 +50,15 @@ let derive_below : bytes -> u32 -> u32 -> u32 :=
 
 // A path by its points runs over the line of the types that they have, from the
 // point at 0 to the point at 1. Where its face holds it turns into refl, so there
-// all points must be one. Then they have one type as well.
+// the type line must be constant before all points are compared at that type.
 let {super} derive_points : bytes -> u32 -> u32 -> u32 :=
   | b scope term -> (
     let ty   := derive_below b scope term;
     let face := second b term;
-    let _    := verify_cells    b scope face;
-    let _    := verify_constant b term  face;
     let line := node b 64 0 (first b term) 0 ty;
+    let _    := verify_cells    b scope face;
+    let _    := verify_constant b line  face;
+    let _    := verify_constant b term  face;
     node b 36 0 line (instance b term 0) (instance b term (true_face b))
   )
 
@@ -175,15 +176,38 @@ let verify_overlap : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // The point of a path at r inhabits the carrier at r. A substitution for r takes an
 // end of the path from the point, so the point must keep the ends of the path's type.
+// Check each stored end against the carrier at that side before converting it.
 let {super} derive_point : bytes -> u32 -> u32 -> u32 :=
   | b scope term -> (
-    let ty := derive b scope (first b term);
-    let r  := third b term;
-    let _  := verify_cells b scope r;
+    let head := first b term;
+    let ends := second b term;
+    let r    := third b term;
+    let ty   := derive b scope head;
+    let _    := verify_cells b scope r;
     match tag_of b ty with
-      | 36 when convertible b (ends_of b ty) (second b term) -> carrier_at b ty r
-      | _                                                    -> invalid_evidence b
+      | _ when tag_of b head = 36 -> invalid_evidence b
+      | _ when tag_of b head = 64 -> invalid_evidence b
+      | _ when r = 0              -> invalid_evidence b
+      | _ when first b r = 0      -> invalid_evidence b
+      | 36 when tag_of b ends = 66 -> (
+        let start := carrier_at b ty 0;
+        let stop  := carrier_at b ty (true_face b);
+        let _     := verify_end b scope (second b ty) (first  b ends) start;
+        let _     := verify_end b scope (third  b ty) (second b ends) stop;
+        carrier_at b ty r
+      )
+      | _                          -> invalid_evidence b
   )
+
+let verify_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope expected actual carrier -> match actual = expected with
+    | true  -> 0
+    | false -> (
+      let _ := verify_value b scope actual carrier;
+      match convertible b expected actual with
+        | true  -> 0
+        | false -> invalid_evidence b
+    )
 
 // Every dimension of a dimension term must be in scope. The normal form of the
 // term needs no check: another list of cells only makes two equal terms differ.
