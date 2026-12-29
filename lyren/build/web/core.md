@@ -93,7 +93,7 @@ requested size. The host must also be able to allocate the memory at load time.
 
 The module defines a fixed memory by default. Use `--import-memory` to supply an unshared
 `WebAssembly.Memory` as `env.memory`. The module re-exports the same
-object. You can combine this option with `--host-buffer` and `--types`.
+object. You can combine this option with `--host-buffer`, `--types` and `--abi`.
 
 ```bash
 "$lyr" build --dialect full --wasm-core --import-memory --host-buffer 4194304 \
@@ -155,6 +155,71 @@ and the range reported by `host_buffer()` stay unchanged.
   Inspect `WebAssembly.Module.imports(module)` before using effects such
   as logging.
 
+## Read the source field map
+
+Add `--abi` to write `NAME.abi.json` beside `NAME.wasm`. It works with or
+without `--types`. Both options leave the Wasm bytes unchanged. Keep the
+map and the module from the same build.
+
+In [fields.lyr](../../../tests/compiler/wasm/core/fields.lyr), `pure`
+and `sample` both give a pair of an `f64` and a `u32`. Only `sample` can
+fail. Wasm returns its tag first and shares the remaining columns between
+success and failure. Use the map to read the pair in source order.
+
+In the shell from [Build the library](#build-the-library), run
+
+```bash
+"$lyr" build --dialect full --wasm-core --abi --types \
+  tests/compiler/wasm/core/fields.lyr --out "$out/fields.wasm"
+node --input-type=module - "$out/fields" <<'JS'
+import { readFile } from 'node:fs/promises'
+
+const stem = process.argv[2]
+const map = JSON.parse(await readFile(stem + '.abi.json', 'utf8'))
+if (map.version !== 1) throw new Error('Unknown ABI map')
+const { instance } = await WebAssembly.instantiate(await readFile(stem + '.wasm'))
+const { host_buffer, memory, pure, sample } = instance.exports
+const [base] = host_buffer()
+const xs = new Float64Array(memory.buffer, base >>> 0, 1)
+xs[0] = 1.25
+
+function pair(fn, words) {
+  const tag = fn.tagColumn === undefined ? 0 : words[fn.tagColumn]
+  if (tag !== 0) return fn.errors.find(e => e.tag === tag).value.type
+  return fn.ok.fields.map(field => words[field.columns[0]])
+}
+
+console.log(pair(map.exports.pure, pure(xs[0])))
+console.log(pair(map.exports.sample, sample(xs.byteOffset, xs.length)))
+console.log(pair(map.exports.sample, sample(xs.byteOffset, 0)))
+JS
+```
+
+The first two lines both give `[ 1.25, 7 ]`. The raw results were
+`[1.25, 7]` and `[0, 7, 1.25]`. The last line gives `bounds`.
+
+### Map version 1
+
+`exports` maps the names of public source exports to their signatures.
+The two built-ins `memory` and `host_buffer` have no source entries.
+Indices start at zero.
+
+| Key | Meaning |
+| --- | --- |
+| `params`, `results` | The Wasm word types in call order. Normalize a single JS result to a one-element array before indexing it. A unit result has no words. |
+| `inputs`, `ok` | The source arguments in order and the successful return value. A tuple or record has `fields` in source order, with a `name` for each labeled field. A named type can also have a `declaration`. |
+| `type`, `columns` | Each leaf identifies its type and the indices of its words in `params` or `results`. A unit has `[]`. A type such as a closure or a sum marked `opaque` gives only its raw columns. |
+| `tagColumn`, `errors` | Present only for fallible functions. Tag 0 selects `ok`. Otherwise find the entry in `errors` with the matching `tag` and read its `value` using the same result array. Ignore inactive columns. |
+| `returnArea` | When present, pass an address in the extra parameter at `column`. Reserve `bytes` at the given `alignment` in the host buffer, disjoint from the inputs. |
+
+A `slice` has two words. Its `units` are `["bytes","elements"]`. A
+borrowed slice also records its `loan` as `ref` or `mut`. The byte address
+of element `i` is `base + i * stride`. Use the slice's `alignment` for
+`base`. Inside `element`, each field has a byte `offset` relative to its
+immediate parent. Packed bit fields also give a `bitOffset` from the low
+bit of that byte and a `bitWidth`. The [tests](../../../tests/compiler/wasm/core/abi.test.mjs)
+use these values to fill a padded record and a two-byte color.
+
 ## TypeScript
 
 The generated `CoreExports` type describes the flattened Wasm signatures.
@@ -187,10 +252,14 @@ node --test tests/compiler/wasm/core/*.test.mjs
 
 ## Compiler path
 
-The CLI sends `B` and the checked unit to [`next_coda`](../../coda/README.md).
-With an explicit size, `B+` and a little-endian u32 byte count precede the unit.
+The CLI sends `B` or, for `--abi`, `A` and the checked unit to
+[`next_coda`](../../coda/README.md). With an explicit size, a `+` and a
+little-endian u32 byte count follow the request letter.
 [The library writer](../../coda/core_library.lyr) emits the declarations,
-a zero byte and the Wire v2 module. The `host_buffer` function goes through
+a zero byte and the Wire v2 module. Request `A` prefixes this with
+[the JSON map](../../coda/core_abi.lyr) and a zero byte. The map uses
+[the failure order](../../coda/failures.lyr) and the same column indices
+as [the payload reader](../../coda/columns.lyr). The `host_buffer` function goes through
 the same signature and export tables as user functions.
 [The Wire writer](../../coda/wire2_write.lyr)
 adds the host pages after fixing the guest's heap and frame bounds.

@@ -90,39 +90,47 @@ let build_core : dialect_choice -> native_room -> u32 -> u32 :=
       | usual_memory   -> 0
       | asked_memory _ -> fail "Omit --memory. Use --host-buffer or --import-memory.";
     let _ := ensure (stack = 0) "--wasm-core uses the host stack. Omit --stack.";
-    let (first, typed, kind) := core_options at false 0 false;
+    let (first, typed, count, imported, mapped) := core_options at false 0 false false;
     let _ := match unit_dialect choice first with
       | in_full -> 0
       | in_s0   -> s0_unit first " is in S0. --wasm-core needs the full dialect.";
     let files := unit_files first;
     let place := wasm_path first;
     let _     := check_place place files;
-    let types := match typed with
-      | false -> 0
-      | true  -> (
-        let path := append (wasm_stem place) (literal ".d.ts");
-        let _    := check_place path files;
-        path
-      );
-    let (declarations, wasm) := wasm_library files kind;
+    let types := core_path files place typed  ".d.ts";
+    let abi   := core_path files place mapped ".abi.json";
+    let kind  := core_exports (count, imported, mapped);
+    let (declarations, fields, wasm) := wasm_library files kind;
+    let _ := match abi with
+      | 0 -> 0
+      | _ -> publish_binding abi fields;
     let _ := match types with
       | 0 -> 0
       | _ -> publish_binding types declarations;
     publish_wasm place wasm
   )
 
-// Both library requests prefix the Wire module with the binding information
-// for the driver and a zero. Pass only the module to the core writer.
+let core_path : bytes -> u32 -> bool -> bytes -> u32 :=
+  | files place wanted suffix -> match wanted with
+    | false -> 0
+    | true  -> (
+      let path := append (wasm_stem place) (literal suffix);
+      let _    := check_place path files;
+      path
+    )
+
+// A puts a zero-terminated JSON map before the usual zero-terminated
+// declarations. Pass only the Wire module to the core writer.
 let library_kind := (
-  | core_exports (u32, bool)
+  | core_exports (u32, bool, bool)
   | jspi_entry
 )
 
-let wasm_library : bytes -> library_kind -> (u32, u32) :=
+let wasm_library : bytes -> library_kind -> (u32, u32, u32) :=
   | files kind -> (
-    let (parser, request, imported) := match kind with
-      | core_exports (count, host_memory) -> ("I", core_request count, host_memory)
-      | jspi_entry -> ("J", "J", false);
+    let (parser, request, imported, mapped) := match kind with
+      | core_exports (count, host, abi) -> ("I", core_request count abi, host, abi)
+      | jspi_entry -> ("J", "J", false, false);
     let unit := accepted_image files (joined_source files) for_program parser;
     let accepted (_, _, _, marks) := unit;
     let marked := for_wasm files "lsp_check" (end_of marks);
@@ -132,7 +140,13 @@ let wasm_library : bytes -> library_kind -> (u32, u32) :=
       | stopped verdict -> match kind with
         | jspi_entry     -> jspi_refusal files verdict
         | core_exports _ -> for_wasm files "next_coda" (stopped verdict);
-    let start  := byte_after (buffer answer) 0 0;
+    let (header, fields) := match mapped with
+      | false -> (0, 0)
+      | true  -> (
+        let end := byte_after (buffer answer) 0 0;
+        (end, slice answer 0 (end - 1))
+      );
+    let start  := byte_after (buffer answer) header 0;
     let module := slice answer start (length answer);
     // Fixed-size passes can infer an upper bound from a successful load.
     // The host may supply more pages, so give M the original Wire module.
@@ -142,30 +156,37 @@ let wasm_library : bytes -> library_kind -> (u32, u32) :=
     let wasm := match ask "compile_core" prefix [code] with
       | finished output -> output
       | stopped verdict -> verdict_line "compile_core" verdict |> fatal 0 0;
-    (slice answer 0 (start - 1), wasm)
+    (slice answer header (start - 1), fields, wasm)
   )
 
-let core_options : u32 -> bool -> u32 -> bool -> (u32, bool, library_kind) :=
-  | at typed count imported -> match option at with
+let core_options :
+  u32 -> bool -> u32 -> bool -> bool -> (u32, bool, u32, bool, bool) :=
+  | at typed count imported mapped -> match option at with
     | flag when matches flag "--types" -> (
       let _ := match typed with
         | true  -> fail "Give --types only once."
         | false -> 0;
-      core_options (at + 1) true count imported
+      core_options (at + 1) true count imported mapped
+    )
+    | flag when matches flag "--abi"   -> (
+      let _ := match mapped with
+        | true  -> fail "Give --abi only once."
+        | false -> 0;
+      core_options (at + 1) typed count imported true
     )
     | flag when matches flag "--host-buffer"   -> (
       let _ := ensure (count = 0) "Give --host-buffer only once.";
       let n := core_length (option (at + 1)) 0 0;
       let _ := ensure (0 < n) "Expected --host-buffer BYTES from 1 to 4294967295.";
-      core_options (at + 2) typed n imported
+      core_options (at + 2) typed n imported mapped
     )
     | flag when matches flag "--import-memory" -> (
       let _ := match imported with
         | true  -> fail "Give --import-memory only once."
         | false -> 0;
-      core_options (at + 1) typed count true
+      core_options (at + 1) typed count true mapped
     )
-    | _ -> (at, typed, core_exports (count, imported))
+    | _                                        -> (at, typed, count, imported, mapped)
 
 // The byte length must fit one unsigned Wasm word. Check before multiplying.
 let core_length : u32 -> u32 -> u32 -> u32 :=
@@ -177,16 +198,21 @@ let core_length : u32 -> u32 -> u32 -> u32 :=
       | d when (4294967295 - d) / 10 < n -> 0
       | d -> core_length word (i + 1) (10 * n + d)
 
-let core_request : u32 -> bytes :=
-  | count -> match count with
-    | 0 -> "B"
-    | _ -> (
-      let b := alloc 6;
-      let _ := put (b, 0, 66);
-      let _ := put (b, 1, 43);
-      let _ := store_word b 2 count;
-      b
-    )
+let core_request : u32 -> bool -> bytes :=
+  | count mapped -> (
+    let prefix := match mapped with
+      | true  -> "A"
+      | false -> "B";
+    match count with
+      | 0 -> prefix
+      | _ -> (
+        let b := alloc 6;
+        let _ := put (b, 0, get (prefix, 0));
+        let _ := put (b, 1, 43);
+        let _ := store_word b 2 count;
+        b
+      )
+  )
 
 let publish_wasm : u32 -> u32 -> u32 :=
   | place wasm -> (

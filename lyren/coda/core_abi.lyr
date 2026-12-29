@@ -1,0 +1,329 @@
+// Request A appends JSON to the text arena after Wire has fixed the names,
+// signatures and bodies. Nothing reaches stdout until the whole map fits.
+// Only the source declarations have fields. The final host_buffer is synthetic.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let core_abi : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := store_word o out_abi_off (out_text_base + load_word o out_used_off);
+    let _ := out_say o "{\"version\":1,\"exports\":{";
+    let _ := abi_exports b e o f 0 (load_word o out_export_off);
+    let _ := out_say o "}}\n";
+    match load_word o out_used_off = out_text_limit with
+      | true  -> exhausted e limit_steps 0
+      | false -> 0
+  )
+
+let abi_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f i count -> match true with
+    | _ when i = count          -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let id  := load_word o (w2_exp_base + 4 * i);
+      let row := w2_row_of o id;
+      let (start, inputs, results) := p2_signature f (w2_func o row 3);
+      let _ := abi_comma o i;
+      let _ := out_put o 34;
+      let _ := out_spelling b e o id;
+      let _ := out_say o "\":{\"params\":[";
+      let _ := abi_words o f start 0 inputs;
+      let _ := out_say o "],\"results\":[";
+      let _ := abi_words o f (start + inputs) 0 results;
+      let _ := out_say o "],\"inputs\":[";
+      let _ := abi_function b e o f id inputs results;
+      let _ := out_put o 125;
+      abi_exports b e o f (i + 1) count
+    )
+
+let abi_comma : bytes -> u32 -> u32 :=
+  | o i -> match i with
+    | 0 -> 0
+    | _ -> out_put o 44
+
+// The function's scratch words are free now. The second call leaves the
+// result kinds at the front of the pool. Flatten each leaf behind them.
+let abi_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o f start i count -> match i < count with
+    | false -> store_word f ir_atype_count_off count
+    | true  -> (
+      let kind := p2_sig_type_get f (start + i);
+      let _    := ir_atype_set f i kind;
+      let _    := abi_comma o i;
+      let _    := match kind with
+        | 0 -> out_say o "\"i32\""
+        | 1 -> out_say o "\"i64\""
+        | 2 -> out_say o "\"f32\""
+        | 3 -> out_say o "\"f64\""
+        | _ -> out_say o "\"v128\"";
+      abi_words o f start (i + 1) count
+    )
+
+// A direct value starts at the next parameter or result. Each shared
+// payload starts afresh at the first column of each kind. A field in
+// linear memory has an offset instead of a column.
+let abi_place := (
+  | abi_direct u32
+  | abi_shared
+  | abi_memory
+)
+
+let abi_function : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f id inputs results -> (
+    let at   := node_start b (declaration_name e id);
+    let ty   := declaration_type e id;
+    let pats := match declaration_kind e id with
+      | 2 -> (
+        let clause := only_clause b (declaration_value e id);
+        coda_explicit_from b (first_child b (first_child b clause))
+      )
+      | _ -> 0;
+    let (result, effects) := abi_inputs b e o f ty pats (abi_direct 0) at;
+    let _  := out_put o 93;
+    let fc := eff_collect_row b e f effects eff_fn_row_base at;
+    let (room, align) := fr_room_bytes_align e f result eff_fn_row_base fc at;
+    let _ := match room with
+      | 0 -> 0
+      | _ -> (
+        let _ := out_say o ",\"returnArea\":{\"column\":";
+        let _ := out_decimal o (inputs - 1);
+        let _ := out_say     o ",\"bytes\":";
+        let _ := out_decimal o room;
+        let _ := out_say     o ",\"alignment\":";
+        let _ := out_decimal o align;
+        out_put o 125
+      );
+    let _ := out_say o ",\"ok\":{";
+    match fc with
+      | 0 -> (
+        let _ := abi_value b e o f result (abi_direct 0) at;
+        out_put o 125
+      )
+      | _ -> (
+        let _ := eff_starts f 1 (results - 1);
+        let _ := abi_value b e o f result abi_shared at;
+        let _ := out_say o "},\"tagColumn\":0,\"errors\":[";
+        let _ := abi_errors b e o f results 0 fc at;
+        out_put o 93
+      )
+  )
+
+let abi_inputs :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> abi_place -> u32 -> (u32, u32) :=
+  | b e o f ty pat pos at -> (
+    let arrow := resolve e ty;
+    match pat with
+      | 0 -> (arrow, 0)
+      | _ -> (
+        let _    := out_put o 123;
+        let next := abi_value b e o f (type_first e arrow) pos at;
+        let _    := out_put o 125;
+        let rest := type_second e arrow;
+        match coda_next_explicit b pat with
+          | 0 -> (rest, type_effects e arrow)
+          | p -> (
+            let _ := out_put o 44;
+            abi_inputs b e o f rest p next at
+          )
+      )
+  )
+
+let abi_errors :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f results i count at -> match i < count with
+    | false -> 0
+    | true  -> (
+      let t := load_word f (eff_fn_row_base + 4 * i);
+      let _ := abi_comma o i;
+      let _ := out_say o "{\"tag\":";
+      let _ := out_decimal o (i + 1);
+      let _ := out_say o ",\"value\":{";
+      let _ := eff_starts f 1 (results - 1);
+      let _ := abi_value b e o f t abi_shared at;
+      let _ := out_say o "}}";
+      abi_errors b e o f results (i + 1) count at
+    )
+
+let abi_value :
+  bytes -> bytes -> bytes -> bytes -> u32 -> abi_place -> u32 -> abi_place :=
+  | b e o f ty pos at -> match true with
+    | _ when load_word o out_used_off = out_text_limit -> pos
+    | _ when opposite (descend_by e 4 at)              -> pos
+    | _ -> (
+      let t    := abi_borrow e o (resolve e ty);
+      let _    := abi_declared b e o t;
+      let next := match type_kind e t = type_product with
+        | true  -> (
+          let _ := out_say o "\"type\":\"tuple\",\"fields\":[";
+          abi_fields b e o f t t pos (bare_layout 0 1) at
+        )
+        | false -> match coda_fields_of e t with
+          | 0     -> abi_leaf b e o f t pos at
+          | first -> (
+            let _ := out_say o "\"type\":\"record\",\"fields\":[";
+            abi_fields b e o f t first pos (bare_layout 0 1) at
+          );
+      let _ := ascend_by e 4 0;
+      next
+    )
+
+// A shared loan has the words of its value. Of the mutable loans only
+// a slice keeps the two words of the slice instead of an address.
+let abi_borrow : bytes -> bytes -> u32 -> u32 :=
+  | e o t -> match type_kind e t with
+    | 8 -> (
+      let _ := out_say o "\"loan\":\"ref\",";
+      resolve e (type_first e t)
+    )
+    | 9 -> (
+      let inner := resolve e (type_first e t);
+      let _     := out_say o "\"loan\":\"mut\",";
+      match type_kind e inner = type_slice with
+        | true  -> inner
+        | false -> t
+    )
+    | _ -> t
+
+// Keep the declared name even when two failures have the same layout.
+let abi_declared : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o t -> (
+    let name := match type_kind e t with
+      | 6  -> declaration_name e (type_first  e t)
+      | 43 -> declaration_name e (type_second e t)
+      | _  -> 0;
+    match name with
+      | 0 -> 0
+      | _ -> (
+        let _ := out_say o "\"declaration\":\"";
+        let _ := out_source o b (node_start b name) (node_end b name);
+        out_say o "\","
+      )
+  )
+
+// Labels are identifier tokens. The memory layout of an unlabeled tuple
+// follows the same placement walk as coda_product_layout.
+let abi_fields :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> abi_place -> layout -> u32 ->
+    abi_place :=
+  | b e o f ty part pos placed at -> match part with
+    | 0 -> (
+      let _ := out_put o 93;
+      pos
+    )
+    | _ when elaborate_failed e -> pos
+    | _ -> (
+      let label := part_label b e part;
+      let t     := part_type e part;
+      let _     := out_put o 123;
+      let _     := match label with
+        | 0 -> 0
+        | _ -> (
+          let _ := out_say o "\"name\":\"";
+          let _ := out_source o b (node_start b label) (node_end b label);
+          out_say o "\","
+        );
+      let after := match pos with
+        | abi_memory -> abi_offset b e o ty t label placed at
+        | _          -> placed;
+      let next := abi_value b e o f t pos at;
+      let _    := out_put o 125;
+      let rest := labeled_next e part;
+      let _    := abi_comma o rest;
+      abi_fields b e o f ty rest next after at
+    )
+
+let abi_offset :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> layout -> u32 -> layout :=
+  | b e o ty t label placed at -> (
+    let _     := out_say o "\"offset\":";
+    let after := match placing_code e ty = layout_packed with
+      | false -> (
+        let (field, _) := coda_type_layout e t at;
+        let _ := out_decimal o (field_start placed field false);
+        coda_add_field e placed field false at
+      )
+      | true  -> (
+        let (byte, bit, width) := coda_layout_bitfield_pos b e ty label at;
+        let _ := match width with
+          | 0 -> out_decimal o (coda_layout_field_off b e ty label at)
+          | _ -> (
+            let _ := out_decimal o byte;
+            let _ := out_say     o ",\"bitOffset\":";
+            let _ := out_decimal o bit;
+            let _ := out_say     o ",\"bitWidth\":";
+            out_decimal o width
+          );
+        placed
+      );
+    let _ := out_put o 44;
+    after
+  )
+
+let abi_leaf :
+  bytes -> bytes -> bytes -> bytes -> u32 -> abi_place -> u32 -> abi_place :=
+  | b e o f t pos at -> (
+    let _    := out_say o "\"type\":\"";
+    let _    := abi_type e o t;
+    let _    := out_put o 34;
+    let next := match pos with
+      | abi_memory -> pos
+      | _ -> (
+        let start := load_word f ir_atype_count_off;
+        let n     := coda_flatten_type e f t at;
+        let _     := out_say o ",\"columns\":[";
+        let end   := abi_columns o f pos start 0 n;
+        let _     := out_put o 93;
+        let _     := store_word f ir_atype_count_off start;
+        end
+      );
+    let _ := match type_kind e t = type_slice with
+      | false -> 0
+      | true  -> (
+        let elem := type_first e t;
+        let (whole, _) := coda_type_layout e elem at;
+        let layout (stride, align, _, _, _, _) := whole;
+        let _ := out_say     o ",\"units\":[\"bytes\",\"elements\"],\"stride\":";
+        let _ := out_decimal o stride;
+        let _ := out_say     o ",\"alignment\":";
+        let _ := out_decimal o align;
+        let _ := out_say     o ",\"element\":{";
+        let _ := abi_value b e o f elem abi_memory at;
+        out_put o 125
+      );
+    next
+  )
+
+let abi_columns : bytes -> bytes -> abi_place -> u32 -> u32 -> u32 -> abi_place :=
+  | o f pos start i n -> match i < n with
+    | false -> pos
+    | true  -> (
+      let _ := abi_comma o i;
+      let (column, next) := match pos with
+        | abi_direct k -> (k, abi_direct (k + 1))
+        | abi_shared   -> (1 + eff_next_column f (ir_atype_get f (start + i)), pos)
+        | abi_memory   -> (0, pos);
+      let _ := out_decimal o column;
+      abi_columns o f next start (i + 1) n
+    )
+
+let abi_type : bytes -> bytes -> u32 -> u32 :=
+  | e o t -> match type_kind e t with
+    | 1  -> out_say o "bool"
+    | 4  -> out_say o "unit"
+    | 18 -> out_say o "str"
+    | 25 -> out_say o "i128"
+    | 26 -> out_say o "u128"
+    | 28 -> out_say o "slice"
+    | 38 -> out_say o "f32"
+    | 39 -> out_say o "f64"
+    | 45 -> out_say o "never"
+    | 56 -> out_say o "alloc_error"
+    | 65 -> out_say o (coda_failure_name (type_first e t))
+    | _ when coda_is_int e t -> (
+      let _ := match coda_int_signed e t with
+        | true  -> out_put o 105
+        | false -> out_put o 117;
+      out_decimal o (coda_int_width e t)
+    )
+    | _                      -> out_say o "opaque"

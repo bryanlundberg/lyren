@@ -628,7 +628,7 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 40. [program.lyr](program.lyr) implements Program mode (`P`), entry validation,
     stderr failure reporting (`send` + `stop 1`),
     and the choice of runtime helpers and the `main` wrapper.
-41. [main.lyr](main.lyr) routes request `B` to [core_library.lyr](core_library.lyr).
+41. [core_library.lyr](core_library.lyr) writes declarations for `B` and `A`. For `A`, [core_abi.lyr](core_abi.lyr) adds the [source field map](../build/web/core.md#read-the-source-field-map).
 42. [int_rt.lyr](int_rt.lyr) emits on-demand helpers that print integers and truth values.
 43. [wire2.lyr](wire2.lyr) holds the tables of a module in [Wire v2](#wire-v2),
     [wire2_code.lyr](wire2_code.lyr) writes the bodies,
