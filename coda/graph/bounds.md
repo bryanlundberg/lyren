@@ -61,16 +61,16 @@ and `(0, 4294967295)` allows every word. A 1 in `may - must` is a free bit.
   wraps to zero, its term vanishes modulo 2^32. Using only the required
   bits of the factors would lose the product of their free bits.
 
-The operations on masks are pure. [ranges](ranges.lyr) can use them together
-with tighter bounds and [save bits at a join](#bits-at-a-join). The Wasm
-[address calculation](spans.lyr) uses interval bounds. [fold](fold.lyr) asks
-only at `(p /u 4) * 4`. Its [query](expression_bits.lyr) follows three levels
-of i32 sums, products, masks, XOR and shifts. An input or the depth
-limit gives no information. When `may % 4 = 0`, p is already word aligned.
-This says nothing about the size or contents of memory.
+The mask operations are pure. [ranges](ranges.lyr) keeps bits at a [join](#bits-at-a-join)
+or a loop input. For [repeated operands](../../tests/compiler/coda/graph/modules/repeated_bits.coda)
+it treats `x + x` as a shift and `x * x` as a square. Equal masks on distinct
+values give neither fact. The Wasm [address calculation](spans.lyr) uses intervals.
 
-In `ranges` the [same identity](#aligned-addresses) can use masks saved
-at a join and the alignment of a loop input.
+For [alignment](#aligned-addresses), [fold](fold.lyr) asks at `(p /u 4) * 4`.
+Its [query](expression_bits.lyr) follows three levels of i32 sums, products,
+masks, XOR and shifts. Even at the depth limit, equal operands have one mask
+to shift or square, and their XOR is zero. When `may % 4 = 0`, p is word
+aligned. This says nothing about the size or contents of memory.
 
 [Product bits](../../tests/compiler/coda/graph/modules/product_bits.coda)
 uses two even factors in `round`. With just one even factor in `partial`,

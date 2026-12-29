@@ -442,7 +442,7 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 [key](../coda/graph/memo.lyr) and [remembered.txt](../tests/compiler/coda/graph/remembered.txt).
 [kept.lyr](../tests/compiler/coda/graph/kept.lyr) checks size and relocation.
 
-`fold` shares [product bits](../coda/graph/bounds.md#bits-of-a-word) with `ranges` and [nested masks](../tests/compiler/coda/graph/dependences.md#nested-masks) with `affine`.
+`fold` shares [product bits](../coda/graph/bounds.md#bits-of-a-word) and [repeated operands](../tests/compiler/coda/graph/modules/repeated_bits.coda) with `ranges` and [nested masks](../tests/compiler/coda/graph/dependences.md#nested-masks) with `affine`.
 `ranges` uses [doubled indices](../coda/graph/bounds.md#scalar-evolution), [affine products](../coda/graph/bounds.md#products-of-affine-forms)
 and [slices](../coda/graph/bounds.md#bit-slices) in [loops](../tests/compiler/coda/graph/loops.md).
 It recovers [scattered fields](../coda/graph/bounds.md#separated-bits) and bounds [differences](../tests/compiler/coda/graph/loops.md#path-differences) on each path.
