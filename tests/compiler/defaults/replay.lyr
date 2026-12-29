@@ -18,7 +18,7 @@ let env.package.compiler.native.checker.(next_filter, next_filters, staged_reque
 let env.package.compiler.native.checks.(checked, expect, expect_exit, identical)
 let env.package.compiler.native.checks.(path_arg, require, show, unexpected)
 let env.package.compiler.native.run.(compile_wide, make_program, run)
-let env.package.compiler.native.units.(append_files, join_unit, join_with, path_args)
+let env.package.compiler.native.units.(append_files, join_unit)
 let env.package.compiler.native.units.(
   source_part, source_parts, source_paths, write_part
 )
@@ -49,132 +49,91 @@ let build_programs : bytes -> bytes -> u32 :=
     let runtime  := next_filter dir "defaults-runtime.lyr" "generate/program";
     let tools    := (collect, generate, binder, runtime);
     let input    := request_source dir buffer;
-    let seed     := (input, "", append_bytes dir "defaults");
-    let _        := compile_program dir buffer tools "request" "defaults-prefix" seed;
     let prefix   := append_bytes dir "defaults-prefix";
-    let args     := arg (prefix, arg ("--unit", arg ("observe", no_args)));
-    let _        := capture dir args "/dev/null" input "observe";
-    // Keep the seed files until the observer has checked all five inputs.
-    let observer := (input, prefix, append_bytes dir "observer");
-    let _        := compile_program dir buffer tools "observe" "defaults-run" observer;
-    let exe      := append_bytes dir "defaults-run";
-    let verify   := arg (exe, arg ("--verify-seed", arg (dir, no_args)));
-    let _        := capture dir verify "/dev/null" "/dev/null" "seed comparison";
-    let _        := build_program dir "check"    "defaults-compare";
-    let _        := build_program dir "controls" "defaults-controls";
-    build_program dir "groups" "defaults-groups"
+    let _        := compile_seed dir buffer tools input prefix;
+    // Verify all five inputs before generation reuses any of the seed files.
+    let verify := arg (prefix, arg ("--verify-seed", arg (dir, no_args)));
+    let _      := capture dir verify "/dev/null" "/dev/null" "seed comparison";
+    let exe    := append_bytes dir "defaults-run";
+    let _      := build_program dir prefix "observe" exe;
+    let _      := build_program dir exe "check" (append_bytes dir "defaults-compare");
+    let _ := build_program dir exe "controls" (append_bytes dir "defaults-controls");
+    build_program dir exe "groups" (append_bytes dir "defaults-groups")
   )
 
 // Only the request filter has to be assembled before --unit is available.
 let request_source : bytes -> bytes -> bytes :=
   | dir buffer -> (
-    // Keep the seed below the parser limit. These three files already
-    // close their modules and need no extra imports from the joiner.
-    let root  := "lyren/std/next/";
-    let paths := source_paths root "host text/utf8 text/normal/forms";
-    let tail  := arg ("--raw", arg ("--", path_args paths 0));
-    let args  := arg ("/bin/bash", arg (".x/join.sh", tail));
-    let parts := join_with args paths (append_bytes dir "defaults-library.lyr");
     let input := append_bytes dir "defaults-source";
     let fd    := checked (open_file input 577 384) input;
     let _     := write_part fd "I" 0 1;
-    let _     := source_parts fd buffer root "cmp list" 0;
-    let _     := source_part fd buffer parts;
-    let _     := file_sources fd buffer;
-    let _     := source_part fd buffer "tests/compiler/defaults/request.lyr";
-    let _     := checked (host_close fd) input;
+    let names := "cmp list host text/utf8 text/normal/forms text/normal text";
+    let _     := source_parts fd buffer "lyren/std/next/" names 0;
+    let _     := package_source fd buffer "lyren/std/fs/path.lyr" "std.fs.path";
+    let _     := package_source fd buffer "lyren/std/fs/fs.lyr"   "std.fs";
+    let _ := package_source fd buffer "lyren/std/time/calendar.lyr" "std.time.calendar";
+    let _ := package_source fd buffer "lyren/std/time/time.lyr"     "std.time";
+    let _ := source_part fd buffer "lyren/std/next/process.lyr";
+    let root     := "tests/compiler/defaults/";
+    let stages   := append_bytes root "stages/stages.lyr";
+    let pipeline := append_bytes root "pipeline.lyr";
+    let _        := package_source fd buffer stages   "stages";
+    let _        := package_source fd buffer pipeline "pipeline";
+    let _        := source_part fd buffer "tests/compiler/defaults/request.lyr";
+    let _        := checked (host_close fd) input;
     input
   )
 
-// The observer drives the filters for the other three programs.
-let build_program : bytes -> bytes -> bytes -> u32 :=
-  | dir name exe -> (
-    let observer := append_bytes dir "defaults-run";
-    let args     := arg (observer, arg ("--generate", arg (dir, arg (name, no_args))));
-    let program  := append_bytes dir "defaults-program.lyr";
-    let _        := capture dir args "/dev/null" program name;
-    let bind     := arg (observer, arg ("--bind", arg (dir, no_args)));
-    let table    := append_bytes dir "defaults.lrp";
-    let _        := capture dir bind program table name;
-    make_program dir "./link" table (append_bytes dir exe)
+// Unlike the modules of std/next, package files need closing headers.
+let package_source : u32 -> bytes -> bytes -> bytes -> u32 :=
+  | fd buffer path name -> (
+    let _     := source_part fd buffer path;
+    let close := append_bytes "\nlet env.module := env." (append_bytes name "\n\n");
+    write_part fd close 0 (size close)
   )
 
-let compile_program :
-  bytes -> bytes -> (bytes, bytes, bytes, bytes) ->
-    bytes -> bytes -> (bytes, bytes, bytes) -> u32 :=
-  | dir buffer (collect, generate, binder, runtime) name exe (input, prefix, stem) -> (
-    let image   := append_bytes stem "-tree";
+// The request filter builds the observer. The observer builds the rest.
+// Require quiet success at both boundaries before the native link.
+let build_program : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir builder name exe -> (
+    let args    := arg (builder, arg ("--generate", arg (dir, arg (name, no_args))));
+    let program := append_bytes dir "defaults-program.lyr";
+    let _       := capture dir args "/dev/null" program name;
+    let bind    := arg (builder, arg ("--bind", arg (dir, no_args)));
+    let table   := append_bytes dir "defaults.lrp";
+    let _       := capture dir bind program table name;
+    make_program dir "./link" table exe
+  )
+
+// The only build without a full Lyren program to drive it.
+let compile_seed :
+  bytes -> bytes -> (bytes, bytes, bytes, bytes) -> bytes -> bytes -> u32 :=
+  | dir buffer (collect, generate, binder, runtime) input prefix -> (
+    let image   := append_bytes dir "defaults-tree";
     let _       := run dir (append_bytes dir "defaults-parse") input image 0;
-    let reply   := append_bytes dir  "defaults-checked";
-    let known   := append_bytes stem "-known";
-    let check   := append_bytes dir  "defaults-check";
-    let settle  := append_bytes dir  "defaults-settle";
-    let tree    := stage dir buffer prefix ("C", "check-") image "";
+    let reply   := append_bytes dir "defaults-checked";
+    let known   := append_bytes dir "defaults-known";
+    let check   := append_bytes dir "defaults-check";
+    let settle  := append_bytes dir "defaults-settle";
+    let tree    := staged_request (append_bytes dir "check-") buffer "C" image "";
     let _       := run dir check tree known 0;
-    let query   := stage dir buffer prefix ("C", "settle-") known image;
+    let query   := staged_request (append_bytes dir "settle-") buffer "C" known image;
     let _       := run dir settle query reply 0;
-    let _       := expect name reply "accepted\n";
-    let solved  := append_bytes stem "-solved";
-    let request := stage dir buffer prefix ("E", "solve-") known image;
-    let _       := run dir settle request solved 0;
-    let target  := (prefix, stem);
-    let program := generate_program dir buffer collect generate image solved target;
-    let full    := append_bytes stem "-full.lyr";
-    let _       := match size prefix with
-      | 0 -> append_files buffer full runtime program
-      | _ -> (
-        let args := arg (prefix, arg ("--runtime", arg (runtime, no_args)));
-        capture dir args program full "observer runtime"
-      );
-    let table := append_bytes dir "defaults.lrp";
-    let _     := run dir binder full table 0;
-    make_program dir "./link" table (append_bytes dir exe)
-  )
-
-// Only the first build lacks a request filter. Wait for the complete
-// request before running a settler that may read just the checked image.
-let stage : bytes -> bytes -> bytes -> (bytes, bytes) -> bytes -> bytes -> bytes :=
-  | dir buffer prefix (mode, step) first last -> match size prefix with
-    | 0 -> staged_request (append_bytes dir step) buffer mode first last
-    | _ -> (
-      let tail := match size last with
-        | 0 -> no_args
-        | _ -> arg (last, no_args);
-      let args := arg (prefix, arg (mode, tail));
-      let file := append_bytes dir "next-request";
-      let _    := capture dir args first file "observer request";
-      file
-    )
-
-// Unlike the modules of std/next, these package files need closing headers.
-let file_sources : u32 -> bytes -> u32 :=
-  | fd buffer -> (
-    let text := "text/normal text";
-    let path := "\nlet env.module := env.std.fs.path\n\n";
-    let fs   := "\nlet env.module := env.std.fs\n\n";
-    let _    := source_parts fd buffer "lyren/std/next/" text 0;
-    let _    := source_part fd buffer "lyren/std/fs/path.lyr";
-    let _    := write_part fd path 0 (size path);
-    let _    := source_part fd buffer "lyren/std/fs/fs.lyr";
-    write_part fd fs 0 (size fs)
-  )
-
-// Only the request filter itself needs the seed writer.
-let generate_program :
-  bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> (bytes, bytes) -> bytes :=
-  | dir buffer collect generate image solved (prefix, stem) -> (
-    let table   := append_bytes stem "-table";
-    let _       := run dir collect image table 0;
-    let request := append_bytes stem "-generate.in";
-    let _       := match size prefix with
-      | 0 -> seed_request buffer request image table solved
-      | _ -> (
-        let args := arg (prefix, arg ("P", arg (table, arg (solved, no_args))));
-        capture dir args image request "generator request"
-      );
-    let program := append_bytes stem "-program.lyr";
+    let _       := expect "request" reply "accepted\n";
+    let solved  := append_bytes dir "defaults-solved";
+    let solve   := staged_request (append_bytes dir "solve-") buffer "E" known image;
+    let _       := run dir settle solve solved 0;
+    let names   := append_bytes dir "defaults-table";
+    let _       := run dir collect image names 0;
+    let request := append_bytes dir "defaults-generate.in";
+    let _       := seed_request buffer request image names solved;
+    let program := append_bytes dir "defaults-program.lyr";
     let _       := run dir generate request program 0;
-    program
+    let full    := append_bytes dir "defaults-full.lyr";
+    let _       := append_files buffer full runtime program;
+    let table   := append_bytes dir "defaults.lrp";
+    let _       := run dir binder full table 0;
+    make_program dir "./link" table prefix
   )
 
 let seed_request : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=

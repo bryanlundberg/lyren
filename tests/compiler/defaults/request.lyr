@@ -12,8 +12,11 @@ let env.core.(
   num.(u8, u32),
   option.(none, option, some),
   result.(err, ok, result),
+  task.(async),
   text.(bytes, str, string),
 )
+
+let env.pipeline.(bind, generate, verify_seed)
 
 let env.std.(
   fs,
@@ -32,7 +35,8 @@ let suffix := (
   | batch
 )
 
-let main : () -> exit / alloc, fail oom, fs.read, fs.write, io, state, diverge :=
+let main :
+  () -> exit / alloc, async, diverge, fail oom, fs.read, fs.write, io, process, state :=
   | () -> match (argument 0, argument 1) with
     | (none, none) -> request "I" done
     | (some mode, some _) when string.view mode = "P"    -> (
@@ -45,6 +49,12 @@ let main : () -> exit / alloc, fail oom, fs.read, fs.write, io, state, diverge :
     | (some mode, some _) when string.view mode = "--copy" -> (
       let data := mut (vec.empty_in room ());
       files data 1
+    )
+    | (some mode, some dir) when string.view mode = "--generate"   -> (
+      match (argument 2, argument 3) with
+        | (some name, none) when string.view name = "observe" ->
+          generate (string.view dir) name
+        | _                                                   -> failure 1
     )
     | (some mode, some dir) when string.view mode = "--seed-trial" -> (
       match argument 2 with
@@ -59,16 +69,19 @@ let main : () -> exit / alloc, fail oom, fs.read, fs.write, io, state, diverge :
     | _                 -> failure 1
 
 let single :
-  str -> option string -> exit / alloc, fail oom, fs.read, io, state, diverge :=
-  | "--verify" (some path)  -> verify path
-  | "--unit" (some name)    -> unit (string.view name)
-  | "--runtime" (some path) -> with_runtime path
-  | "C" none                -> request "C" done
-  | "C" (some path)         -> request "C" (one path)
-  | "E" (some path)         -> request "E" (one path)
-  | "L" (some path)         -> request "L" (one path)
-  | "D" (some path)         -> request "D" (one path)
-  | _ _ -> failure 1
+  str -> option string ->
+    exit / alloc, async, diverge, fail oom, fs.read, io, process, state :=
+  | "--verify-seed" (some dir) -> verify_seed (string.view dir)
+  | "--bind" (some dir)        -> bind (string.view dir)
+  | "--verify" (some path)     -> verify path
+  | "--unit" (some name)       -> unit (string.view name)
+  | "--runtime" (some path)    -> with_runtime path
+  | "C" none        -> request "C" done
+  | "C" (some path) -> request "C" (one path)
+  | "E" (some path) -> request "E" (one path)
+  | "L" (some path) -> request "L" (one path)
+  | "D" (some path) -> request "D" (one path)
+  | _ _             -> failure 1
 
 // Only the seed controls need a writable directory. Reserve it before
 // sharing the request filter, leaving every earlier trial alone.
@@ -248,7 +261,10 @@ let sources :
       | "controls" -> plan_source data
       | _          -> ();
     match name with
-      | "observe" -> ()
+      | "observe" -> (
+        source data "tests/compiler/defaults/pipeline.lyr";
+        emit "\nlet env.module := env.pipeline\n\n"
+      )
       | "check"   -> ()
       | _ -> (
         source data "tests/compiler/defaults/probes/probes.lyr";

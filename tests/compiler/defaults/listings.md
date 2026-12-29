@@ -14,34 +14,21 @@ finish the comparison, including two empty chunks at an exact boundary.
 
 ## Seed inputs
 
-The parser takes at most 131071 source bytes after `I`. To leave room
-for the request filter, the driver uses [the joiner](../../../.x/join.sh)
-on the three modules between `list` and `text.normal`. From the repository
-root, inspect exactly what goes into `defaults-library.lyr` with
+The [parser](../../../lyren/syntax/arena.lyr) accepts up to 262143 source
+bytes after `I`. This is enough for the request filter to import both
+the filesystem and process libraries. The [driver](replay.lyr) copies
+the full sources in order, including comments. The modules of `std/next`
+already close themselves. Append the module header for each package file.
+The seed needs no external source joiner.
 
-```bash
-bash .x/join.sh --raw -- lyren/std/next/{host,text/utf8,text/normal/forms}.lyr
-```
-
-Each file already closes its module. The open group after `--` keeps
-those headers and the line breaks of comment lines. `--raw` keeps
-the full dialect without asking for lowered modules. Keep the other
-sources separate. Including `list` here would also pull in the package
-version of `cmp` beside the one from `std/next`.
-
-The [native join](../native/units.lyr) saves the three paths in
-`defaults-library.lyr.files` and checks `defaults-library.lyr.err`
-before the driver copies the result. Neither file doubles as an
-observer input.
-
-The [driver](replay.lyr) builds the request filter before it can use
-the full writer. Its [native writer](../native/checker.lyr) normally
-reuses `next-request`. Give the three requests different prefixes and
-keep the checked image as `defaults-known`. The [observer](observe.lyr)
-build uses `next-request` and `observer-known` instead. Once linked,
-`observe --verify-seed DIR/` checks all five inputs in order, before
-further builds can reuse the files. Stop on the first failing pipeline
-and preserve its exit status.
+Build the request filter once with the native tools. Give the three
+checker and settler requests different prefixes and keep the checked
+image as `defaults-known`. Before building the observer, the driver runs
+`request --verify-seed DIR/` on all five inputs. Later builds reuse
+`defaults-table`, `defaults-solved` and the generator and binder files.
+The [observer](observe.lyr) still accepts `--verify-seed DIR/` through
+the [same implementation](pipeline.lyr). Both stop at the first failing
+pipeline and preserve its exit status.
 
 1. Run `C` with `defaults-tree` on stdin. Compare with `check-next-request`.
 2. Run `C defaults-tree` with `defaults-known` on stdin. Compare with
@@ -66,14 +53,15 @@ must name the reference on stderr and leave stdout empty. The runtime
 control ends a 65538-byte sample in NUL and LF, then checks the
 separator and all following bytes.
 
-The [observer controls](groups.lyr) run in `groups DIR/ --destruction`
-after the saved image checks. The request filter has one mode that writes
-to disk. `--seed-trial DIR/` makes a new `defaults-seed-N` directory under
-DIR and links only `defaults-prefix` from its parent. On an occupied name
+The [builder controls](groups.lyr) run in `groups DIR/ --destruction`
+after the saved image checks. The request filter uses
+`--seed-trial DIR/` to make a new `defaults-seed-N` directory under DIR
+and link only `defaults-prefix` from its parent. On an occupied name
 it tries the next number. The controls request two paths and require them
 to differ. The test runner owns both directories.
 
-In the second directory, truncate the checker request just before NUL.
+Test the request filter in the first directory and the observer in the
+second. In each, truncate the checker request just before NUL.
 Repair it, then truncate the settle request after the checked image.
 Repair that too and give the solve request a C instead of E. At each
 step the next file is absent. Require exit 1, empty stdout and exactly
@@ -369,8 +357,10 @@ for further checks under the [program output limit](../../../lyren/generate/aren
 The [filter](request.lyr) reads the parser input on stdin with no
 arguments. For the checker, `C` takes no file. For the settler, `C`
 and `E` take a tree file. Each of `L`, `D`, `--verify`, `--runtime` and
-`--unit` also takes exactly one operand. Only `P` takes a table and
-solutions together. Only `--copy` accepts an arbitrary list of files.
+`--unit` also takes exactly one operand. The same holds for `--seed-trial`,
+`--verify-seed` and `--bind`, which take a directory. For `--generate` give
+the directory and the name `observe`. For `P` give a table and solutions.
+Only `--copy` accepts an arbitrary list of files.
 
 A surplus argument fails before the filter writes a header, compares
 bytes or starts assembling a source. The [group controls](probes/probes.lyr)

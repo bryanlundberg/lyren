@@ -1,0 +1,219 @@
+// Shared by the request filter and the observer in suite 39.
+let env.core.(
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u8),
+  result.(err, ok, result),
+  task.(async),
+  text.(str, string),
+)
+
+let env.stages.(staged, verdict)
+
+let env.std.(
+  host.(
+    command, exit, failure, print_error, program, success, with_argument,
+    with_input_from, with_output_to
+  ),
+  list.(cons, list, nil),
+  process,
+)
+
+let {pub} check_image :
+  str -> str -> result string u8 / alloc, async, diverge, fail oom, io, process :=
+  | dir image -> (
+    let known := "${dir}next-checked";
+    match check_tree dir image (string.view known) with
+      | failure code -> err code
+      | success      -> settle dir image known
+  )
+
+let check_tree :
+  str -> str -> str -> exit / alloc, async, diverge, fail oom, io, process :=
+  | dir image known -> (
+    let checker := program "${dir}defaults-check" |> with_output_to "${known}";
+    observed "check" (pipe (checker_request dir "${image}") checker)
+  )
+
+let checker_request : str -> string -> command :=
+  | dir image ->
+    program "${dir}defaults-prefix"
+      |> with_argument "C"
+      |> with_input_from image
+
+let settle : str -> str -> string -> result string u8 / async, io, process :=
+  | dir image known -> (
+    let input := paired dir "C" known "${image}";
+    match verdict dir input (program "${dir}defaults-settle") with
+      | err code -> err (pipeline_error "settle" code)
+      | ok text  -> ok text
+  )
+
+let {pub} solve : str -> exit / async, io, process :=
+  | dir -> (
+    let request := paired dir "E" "${dir}next-checked" "${dir}defaults-image";
+    let solver  := program "${dir}defaults-settle"
+      |> with_output_to "${dir}defaults-solved";
+    match staged dir request solver with
+      | err code -> failure (pipeline_error "solve" code)
+      | ok ready -> observed "solve" (launch ready)
+  )
+
+let {pub} observed : str -> exit -> exit / io :=
+  | _ success           -> success
+  | step (failure code) -> failure (pipeline_error step code)
+
+// process.pipe reports the last failing status, not the individual
+// process. Name the pipeline and leave its status intact for the driver.
+let pipeline_error : str -> u8 -> u8 / io :=
+  | step code -> (
+    let _ := print_error "defaults ${step} pipeline failed\n";
+    code
+  )
+
+// Use the fixture filters to build the observer and the remaining units.
+// Only an exact acceptance line may reach the generator.
+let {pub} generate :
+  str -> string -> exit / alloc, async, diverge, fail oom, io, process :=
+  | dir name -> (
+    let source := "${dir}defaults-source";
+    let unit   :=
+      program "${dir}defaults-prefix"
+        |> with_argument "--unit"
+        |> with_argument name
+        |> with_output_to "${source}";
+    match launch unit with
+      | failure code -> failure code
+      | success      -> check_program dir source
+  )
+
+let check_program :
+  str -> string -> exit / alloc, async, diverge, fail oom, io, process :=
+  | dir source -> (
+    let image  := "${dir}defaults-image";
+    let parser :=
+      program "${dir}defaults-parse"
+        |> with_input_from source
+        |> with_output_to "${image}";
+    match launch parser with
+      | failure code -> failure code
+      | success      -> checked_program dir (string.view image)
+  )
+
+let checked_program :
+  str -> str -> exit / alloc, async, diverge, fail oom, io, process :=
+  | dir image -> match check_image dir image with
+    | err code -> failure code
+    | ok said when string.view said = "accepted\n" -> (
+      match solve dir with
+        | success      -> collect dir
+        | failure code -> failure code
+    )
+    | ok said -> refused (string.view said)
+
+let collect : str -> exit / alloc, async, diverge, fail oom, process :=
+  | dir -> (
+    let command :=
+      program "${dir}defaults-collect"
+        |> with_input_from "${dir}defaults-image"
+        |> with_output_to "${dir}defaults-table";
+    match launch command with
+      | success      -> emit_program dir
+      | failure code -> failure code
+  )
+
+let emit_program : str -> exit / alloc, async, diverge, fail oom, process :=
+  | dir -> (
+    let path  := "${dir}defaults-generate.in";
+    let input := generation_request dir "${dir}defaults-image";
+    match launch (input |> with_output_to "${path}") with
+      | failure code -> failure code
+      | success -> launch (program "${dir}defaults-generate" |> with_input_from path)
+  )
+
+let launch : command -> exit / async, process :=
+  | child -> match process.run child with
+    | err _   -> failure 1
+    | ok 0    -> success
+    | ok code -> failure code
+
+let generation_request : str -> string -> command :=
+  | dir image ->
+    program "${dir}defaults-prefix"
+      |> with_argument "P"
+      |> with_argument "${dir}defaults-table"
+      |> with_argument "${dir}defaults-solved"
+      |> with_input_from image
+
+// The driver supplies a complete generated program on stdin and links
+// the table only if both the runtime copy and the binder succeed.
+let {pub} bind : str -> exit / alloc, async, diverge, fail oom, process :=
+  | dir -> pipe (runtime_source dir) (program "${dir}defaults-bind")
+
+let runtime_source : str -> command :=
+  | dir ->
+    program "${dir}defaults-prefix"
+      |> with_argument "--runtime"
+      |> with_argument "${dir}defaults-runtime.lyr"
+
+// The first build has no request filter. Replay its inputs in order.
+// The settler can accept a prefix, so compare even the unread suffix.
+let {pub} verify_seed : str -> exit / alloc, async, diverge, fail oom, io, process :=
+  | dir -> match with (attempt u8) (seed_inputs dir) with
+    | ok ()    -> success
+    | err code -> failure code
+
+let seed_inputs : str -> () / alloc, async, diverge, fail oom, fail u8, io, process :=
+  | dir -> (
+    let check := checker_request dir "${dir}defaults-tree";
+    verify_input dir check "check-next-request";
+    let query := paired dir "C" "${dir}defaults-known" "${dir}defaults-tree";
+    verify_input dir query "settle-next-request";
+    let solve := paired dir "E" "${dir}defaults-known" "${dir}defaults-tree";
+    verify_input dir solve "solve-next-request";
+    seed_program dir
+  )
+
+let seed_program : str -> () / alloc, async, diverge, fail oom, fail u8, io, process :=
+  | dir -> (
+    let input := generation_request dir "${dir}defaults-tree";
+    verify_input dir input "defaults-generate.in";
+    let full := runtime_source dir |> with_input_from "${dir}defaults-program.lyr";
+    verify_input dir full "defaults-full.lyr"
+  )
+
+let verify_input :
+  str -> command -> str -> () / alloc, async, diverge, fail oom, fail u8, io, process :=
+  | dir input file -> (
+    let verify :=
+      program "${dir}defaults-prefix"
+        |> with_argument "--verify"
+        |> with_argument "${dir}${file}";
+    match observed file (pipe input verify) with
+      | success      -> ()
+      | failure code -> fail code
+  )
+
+let {pub} pipe :
+  command -> command -> exit / alloc, async, diverge, fail oom, process :=
+  | first second -> execute (cons (first, cons (second, nil)))
+
+let {pub} execute : list command -> exit / alloc, async, diverge, fail oom, process :=
+  | commands -> match process.pipe commands with
+    | ok 0    -> success
+    | ok code -> failure code
+    | err _   -> failure 1
+
+let {pub} paired : str -> string -> string -> string -> command :=
+  | dir mode first second ->
+    program "${dir}defaults-prefix"
+      |> with_argument mode
+      |> with_argument second
+      |> with_input_from first
+
+let {pub} refused : str -> exit / io :=
+  | why -> (
+    let _ := print_error "${why}\n";
+    failure 1
+  )

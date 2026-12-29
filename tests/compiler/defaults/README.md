@@ -40,14 +40,15 @@ The filter closes each package source with its module header. An unknown
 name fails before the first byte. A failed read stops the build before
 the parser can consume a partial unit.
 
-For the observer build, the native driver uses the request filter for
-both checker inputs and for solutions. It runs `request C` with the tree
-on stdin, then `request C TREE` and `request E TREE` with the checked
-image on stdin. Each writes the entire `next-request` file before the
-consumer starts. A failed tree read can leave the header and checked
-image in the file. The driver requires a clean exit and empty stderr
-before using it, even if the settler would accept just that prefix.
-Only the request filter itself needs the native writer for these inputs.
+The request filter and observer share the [build pipeline](pipeline.lyr).
+The driver uses `request --generate DIR/ observe` for the observer, then
+`observe --generate DIR/ NAME` for `check`, `controls` and `groups`. The
+pipeline stages the complete parser input and pipes the tree to the checker.
+It stages both settling requests in `defaults-settle.in` before starting
+the consumer. A failed tree read can leave the header and checked image
+in the file. Check the writer's status before using it, even if the settler
+would accept just that prefix. Only the request filter itself needs the
+native writer for these inputs.
 
 The [copy controls](probes/probes.lyr) exercise each form with a
 65538-byte tree ending in NUL and LF. They check the exact bytes after
@@ -63,25 +64,18 @@ checks the exit status and stderr before passing the bytes to the generator.
 Once linked, the filter must [replay all five inputs](listings.md#seed-inputs)
 before the observer build can reuse the generator and binder files.
 
-After building the request filter and the observer, the native driver
-runs `observe --generate DIR/ NAME` for `check`, `controls` and `groups`.
-The observer waits for the complete parser input, then uses the same
-checker and solver as the fixtures. The verdict must be exactly
-`accepted` followed by LF. It collects declarations and stages request
-`P` before starting the generator. The driver binds the generated source
-only on a zero exit with empty stderr. A failed generator can still have
-written a partial source.
+All four builds require exactly `accepted` followed by LF. The pipeline
+collects declarations and stages request `P` before starting the generator.
+The driver binds the generated source only on a zero exit with empty
+stderr. A failed generator can still have written a partial source.
 
-Only the request filter itself uses the native `append_files` to join
-the runtime and generated source. To build the observer, the driver
-passes its generated source to `request --runtime PATH`. The filter writes
-the runtime, one LF and the source, even when the runtime ends in LF.
-The driver checks the exit status and stderr before binding that file.
-
-For the other three programs `observe --bind DIR/` takes the generated
-source on stdin and pipes the same filter into the wide binder without
-staging the combined file. A failed copy or binder prevents linking,
-even if the other stage succeeds.
+For the observer, the driver runs `request --bind DIR/`. For the other
+three programs it runs `observe --bind DIR/`. Both take the generated
+source on stdin. They pipe `request --runtime PATH` into the wide binder.
+The filter writes the runtime, one LF and the source, even when the
+runtime ends in LF. A failed copy or binder prevents linking, even if
+the other stage succeeds. Only the initial build needs the native
+`append_files` to join the runtime and generated source.
 
 The [group program](groups.lyr) runs `observe --scenario DIR/ ID` for scenarios and pins and
 `observe --adjacent DIR/ ID` for adjacent cases, with the fixture on stdin.
@@ -568,12 +562,15 @@ done
 printf '%s\n' '#!/bin/sh' 'printf partial' 'exit 37' > "$build/defaults-collect"
 printf '%s\n' '#!/bin/sh' 'echo reached' > "$build/defaults-generate"
 chmod 700 "$build/defaults-collect" "$build/defaults-generate"
-status=0
-"$w/observe" --generate "$build/" check > "$build/out" 2> "$build/err" || status=$?
-test "$status" = 37
-printf partial | cmp - "$build/defaults-table"
-test ! -s "$build/out"
-test ! -s "$build/err"
+for pair in request:observe observe:check; do
+  status=0
+  "$w/${pair%:*}" --generate "$build/" "${pair#*:}" > "$build/out" 2> "$build/err" \
+    || status=$?
+  test "$status" = 37
+  printf partial | cmp - "$build/defaults-table"
+  test ! -s "$build/out"
+  test ! -s "$build/err"
+done
 ```
 
 A failed collection must stop the suite even if it wrote a complete
