@@ -307,6 +307,13 @@ const workshops = {
   'full/line_count':t('Count lines in files','ファイルの行数'),
   'full/frames':t('Framed input','フレームの読み取り')
 }
+const chapters = {
+  'full/functions':t('Compose functions','関数の合成'),
+  'full/arrays':t('Guard an index','添字のガード'),
+  'full/failures':t('Handle a failure','失敗からの回復'),
+  'full/sounds':t('Sums and products','直和と直積'),
+  'full/tune':t('Recursive values','再帰的な値')
+}
 const examplesInS0 = {
   uppercase:t('Uppercase','大文字に変換'), count:t('Word count','単語を数える'),
   frames:t('Framed input','フレームの読み取り'), clauses:t('Clauses','パターンと節'),
@@ -376,6 +383,7 @@ for (const {title, programs} of Object.values(standard)) {
   group(t(...title), Object.entries(programs).map(([name, label]) => ['full/' + name, t(...label)]))
 }
 group(t('Examples','サンプル'),Object.entries(examples))
+group(t('Language guide','言語ガイド'),Object.entries(chapters))
 group(t('Workshops','実習'),Object.entries(workshops))
 group(t('Examples in S0','S0 のサンプル'),Object.entries(examplesInS0))
 try {

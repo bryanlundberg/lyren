@@ -7,7 +7,7 @@ Build a calculation that multiplies a number by ten and adds one. Then give that
 Open [functions.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/functions.lyr) and find the first local name in `main`. Copy this much of the file to start. Leave room below `grow` for the two inputs.
 
 ```lyren
-let env.core.num.(u32)
+let env.core.(num.(u32), option.(none, option, some))
 
 let main :=
   | () ->
@@ -34,8 +34,6 @@ The letters in the signature stand for types. Start with `x` of type `a`. The ou
 Add these two definitions. Both inspect an option in their last argument. Cover the second clause of each and trace what happens to `none`.
 
 ```lyren
-let env.core.option.(none, option, some)
-
 let map : (a -> b) -> option a -> option b :=
   | f none     -> none
   | f (some x) -> some (f x)
@@ -51,11 +49,9 @@ Use `or` to get a number. Its first argument supplies a fallback. The two occurr
 
 ## Connect the stages with a pipeline {#pipeline}
 
-Complete the body of `main` immediately below `grow`. Keep the two local bindings at the same indentation as `grow`.
+[Run both pipelines](/playground/?example=full/functions). Replace the unfinished `main` with this one. Keep the imports, `compose`, `map` and `or`.
 
 ```lyren
-let env.core.(num.(u32), option.(none, some))
-
 let main :=
   | () ->
     let grow := compose (| (n : u32) -> n + 1) (| (n : u32) -> n * 10)

@@ -184,6 +184,15 @@ postfix recovery without a final newline, the ASCII boundary in the tree
 and the source span before repairing the call. Include these tests with
 `node --test --test-name-pattern="postfix|shared rows|selected byte" site/tests/worker.cjs`.
 
+The Language guide group opens [complete programs](../lyren/compiler/examples/next/).
+Keep the imports in the first block of each program that a chapter builds
+in parts. After a site build, run
+`node --test --test-name-pattern="guide chapters|guide edits" site/tests/worker.cjs`.
+The [tests](tests/worker/chapters.cjs) assemble the blocks in both languages,
+compare their results with the compiler transcript and try the exercises.
+The recursive example in the variants chapter uses selected excerpts, so
+its link opens the complete source directly.
+
 The voting workshops use [HTML elements](../tests/next/html/poll.lyr) in
 `full/poll` and [scripted requests](../lyren/examples/server/script.lyr)
 in `full/server`. Copy these sources directly. Replaying the frontend

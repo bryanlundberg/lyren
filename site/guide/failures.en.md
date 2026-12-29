@@ -8,10 +8,12 @@ Start at the bottom of [failures.lyr](https://github.com/ubugeeei-prod/lyren/blo
 
 ```lyren
 let env.core.(
-  effect.(fail),
+  effect.(attempt, fail),
   num.(u32),
+  result.(err, ok, result),
   text.(string),
 )
+let env.std.io.(println)
 
 let halve : u32 -> u32 / fail string :=
   | n -> match n & 1 with
@@ -28,12 +30,6 @@ Shifting 3 directly would give 1 and lose the remainder. Testing the bit before 
 Place this definition above `halve`. Read the part after the slash in both signatures. Each function can give a `u32` on success or fail with a `string`.
 
 ```lyren
-let env.core.(
-  effect.(fail),
-  num.(u32),
-  text.(string),
-)
-
 let quarter : u32 -> u32 / fail string :=
   | n -> halve (halve n)
 ```
@@ -44,12 +40,9 @@ With 6, the first call gives 3. The outer call then fails on 3. With 5, the inne
 
 ## Turn a failure into a result {#attempt}
 
-Put the entry point at the top. Look at the line below each `with attempt`, one step further right. That entire calculation runs inside the attempt.
+[Try both divisions](/playground/?example=full/failures). Insert the entry point after the imports. Look at the line below each `with attempt`, one step further right. That entire calculation runs inside the attempt.
 
 ```lyren
-let env.core.effect.(attempt)
-let env.std.io.(println)
-
 let main :=
   | () ->
     let twelve := with attempt
@@ -69,12 +62,6 @@ Try enclosing only the inner `halve` in an attempt on paper. Its output would be
 Insert the missing definition of `told` between `main` and `quarter`. Follow the two values through its clauses.
 
 ```lyren
-let env.core.(
-  num.(u32),
-  result.(err, ok, result),
-  text.(string),
-)
-
 let told : result u32 string -> string :=
   | ok n      -> "a quarter is ${n}"
   | err cause -> cause

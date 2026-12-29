@@ -4,9 +4,17 @@
 
 ## 名前を並べる {#names}
 
+[プログラム全体を実行します](/ja/playground/?example=full/sounds)．インポートは先頭に置いたまま，続く五つのコード片をこの下に書き足します．
+
 弦が五本の小さな竪琴を用意します．それぞれの弦に名前を付けましょう．
 
 ```lyren
+let env.core.(
+  io.(println),
+  num.(u32),
+  text.(string),
+)
+
 let pitch := (
   | do
   | re
@@ -21,8 +29,6 @@ let pitch := (
 直和を受け取る関数には，場合ごとに節を一つずつ書きます．
 
 ```lyren
-let env.core.text.(string)
-
 let name : pitch -> string :=
   | do -> "do"
   | re -> "re"
@@ -36,8 +42,6 @@ let name : pitch -> string :=
 曲には休符も必要です．そして休符には長さがあります．場合の名前の後ろに，その長さの型を書きます．
 
 ```lyren
-let env.core.num.(u32)
-
 let sound := (
   | rest u32
   | tone pitch
@@ -49,8 +53,6 @@ let sound := (
 持たせた値は，その場合の名前を書いたところで取り出せます．特定の値だけを受け取る節も書けます．上から見て最初に当てはまった節が選ばれます．
 
 ```lyren
-let env.core.(num.(u32), text.(string))
-
 let spoken : sound -> string :=
   | rest 1 -> "a short rest"
   | rest n -> "a rest of ${n}"
@@ -64,8 +66,6 @@ let spoken : sound -> string :=
 楽譜の音符には，音の名前と長さが必ず両方あります．これが直積型です．部分ごとに名前を付けます．
 
 ```lyren
-let env.core.num.(u32)
-
 let note := (
   pitch : pitch,
   beats : u32,
@@ -75,8 +75,6 @@ let note := (
 音符を一つ作り，そこから長い音符を作って，両方の部分を読んでみましょう．
 
 ```lyren
-let env.core.io.(println)
-
 let main :=
   | () ->
     println (spoken (tone so))
@@ -114,6 +112,8 @@ value ()
 ## 曲の中に曲を入れる {#tune}
 
 二つの曲は，続けて演奏することも，同時に演奏することもできます．どちらの結果もまた曲です．それをそのまま型に書きます．
+
+[別のプログラムを開きます](/ja/playground/?example=full/tune)．ここからは必要な定義を抜き出して説明します．
 
 ```lyren
 let env.core.num.(u32)

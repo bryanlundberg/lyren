@@ -7,7 +7,12 @@ Look up the number of days in a month. Two functions in this full-dialect progra
 Open [arrays.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/arrays.lyr) and copy the table below `main`. Write a position above each number, starting with 0.
 
 ```lyren
-let env.core.(array.(array), num.(u8))
+let env.core.(
+  array.(array),
+  num.(u8, u32),
+  option.(none, option, some),
+)
+let env.std.io.(println)
 
 let days : array u8 12 := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 ```
@@ -21,8 +26,6 @@ January occupies position 0 and February occupies position 1. Check your numberi
 Copy the last function. Start with 1 and trace only the clause whose guard succeeds.
 
 ```lyren
-let env.core.(num.(u8, u32), option.(none, option, some))
-
 let in_month : u32 -> option u8 :=
   | m when m < 12 -> some days[m]
   | _             -> none
@@ -37,8 +40,6 @@ Now try 12. The guard fails and the wildcard clause returns `none` without readi
 Insert the other lookup above the guarded one. Write 9 as 1001 in binary and line up the mask 0111 underneath.
 
 ```lyren
-let env.core.num.(u8, u32)
-
 let in_some_month : u32 -> u8 :=
   | n -> days[n & 7]
 ```
@@ -49,12 +50,9 @@ Compare the guarded call on 9. It keeps position 9 and gives `some 31` for Octob
 
 ## Separate the message from the return value {#program}
 
-Complete the file by putting the entry point first. Trace each lookup independently.
+[Compare both lookups](/playground/?example=full/arrays). Put this entry point below the imports and above the table. Trace each lookup independently.
 
 ```lyren
-let env.core.option.(none, some)
-let env.std.io.(println)
-
 let main :=
   | () ->
     println "${in_some_month 9}"

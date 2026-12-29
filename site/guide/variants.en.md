@@ -4,9 +4,17 @@ A value can be one of several things, and it can be several things at once. A su
 
 ## List the names {#names}
 
+[Run the complete example](/playground/?example=full/sounds). Keep the imports at the top and add the remaining five blocks below this one.
+
 A small lyre has five strings. Give each its name.
 
 ```lyren
+let env.core.(
+  io.(println),
+  num.(u32),
+  text.(string),
+)
+
 let pitch := (
   | do
   | re
@@ -21,8 +29,6 @@ let pitch := (
 A function over a sum has one clause for each case.
 
 ```lyren
-let env.core.text.(string)
-
 let name : pitch -> string :=
   | do -> "do"
   | re -> "re"
@@ -36,8 +42,6 @@ let name : pitch -> string :=
 Music also needs silence, and a silence has a length. Write the type of that length behind the name of its case.
 
 ```lyren
-let env.core.num.(u32)
-
 let sound := (
   | rest u32
   | tone pitch
@@ -49,8 +53,6 @@ A `sound` is one of these: a rest with a number, or a tone with a pitch. Build o
 The value comes out where its case is named. A clause can also ask for one particular value, and the first clause that fits is taken.
 
 ```lyren
-let env.core.(num.(u32), text.(string))
-
 let spoken : sound -> string :=
   | rest 1 -> "a short rest"
   | rest n -> "a rest of ${n}"
@@ -64,8 +66,6 @@ let spoken : sound -> string :=
 A note on a page has a pitch and a length, always both. That is a product type. Give every part a name.
 
 ```lyren
-let env.core.num.(u32)
-
 let note := (
   pitch : pitch,
   beats : u32,
@@ -75,8 +75,6 @@ let note := (
 Now make a note, make a longer one from it and read both parts.
 
 ```lyren
-let env.core.io.(println)
-
 let main :=
   | () ->
     println (spoken (tone so))
@@ -114,6 +112,8 @@ So ask one question when you design a type: can both be there at once? A product
 ## Let a tune hold tunes {#tune}
 
 Two tunes can follow each other or sound together, and the result is a tune again. Say exactly that.
+
+[Open the second program](/playground/?example=full/tune). The following excerpts show selected definitions from this file.
 
 ```lyren
 let env.core.num.(u32)

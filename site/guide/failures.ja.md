@@ -8,10 +8,12 @@
 
 ```lyren
 let env.core.(
-  effect.(fail),
+  effect.(attempt, fail),
   num.(u32),
+  result.(err, ok, result),
   text.(string),
 )
+let env.std.io.(println)
 
 let halve : u32 -> u32 / fail string :=
   | n -> match n & 1 with
@@ -28,12 +30,6 @@ let halve : u32 -> u32 / fail string :=
 `halve` の上に次の定義を置きます．両方の型で，スラッシュの後ろを読んでみましょう．どちらの関数も，成功すれば `u32` を返し，失敗したときには `string` で理由を伝えます．
 
 ```lyren
-let env.core.(
-  effect.(fail),
-  num.(u32),
-  text.(string),
-)
-
 let quarter : u32 -> u32 / fail string :=
   | n -> halve (halve n)
 ```
@@ -44,12 +40,9 @@ let quarter : u32 -> u32 / fail string :=
 
 ## 失敗を値として受け取る {#attempt}
 
-ファイルの先頭にプログラムの入り口を置きます．それぞれの `with attempt` の下で，一段右に寄った行を見てください．その行の計算全体が `attempt` の内側で動きます．
+[二つの割り算を試します](/ja/playground/?example=full/failures)．インポートのすぐ後に次の `main` を置きます．それぞれの `with attempt` の下で，一段右に寄った行を見てください．その行の計算全体が `attempt` の内側で動きます．
 
 ```lyren
-let env.core.effect.(attempt)
-let env.std.io.(println)
-
 let main :=
   | () ->
     let twelve := with attempt
@@ -69,12 +62,6 @@ let main :=
 `main` と `quarter` の間に，残っていた `told` の定義を入れます．先ほど書き留めた 2 つの値が，それぞれどの節に進むかを追います．
 
 ```lyren
-let env.core.(
-  num.(u32),
-  result.(err, ok, result),
-  text.(string),
-)
-
 let told : result u32 string -> string :=
   | ok n      -> "a quarter is ${n}"
   | err cause -> cause
