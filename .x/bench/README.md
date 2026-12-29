@@ -132,7 +132,11 @@ to check line endings, unequal lengths and raw bytes.
 The [time selectors](core/runs.lyr) use elapsed wall time for all
 library programs and for Lyren in AWFY. The library report rejects
 a different answer before checking the hour limit. AWFY uses the
-harness time for external columns. Zero is a valid time.
+harness time for external columns. The [six harnesses](awfy/README.md)
+put one ASCII space after the second colon. The reader requires that
+space followed by one or more decimal digits fitting a u32. A bare
+number and a number followed by `us` both work. Zero is a valid time.
+Missing or overflowing digits fail the run.
 To use the report's module names, join the [test](core/check_runs.lyr)
 as the entry after `--` and keep its dependencies in full Lyren.
 

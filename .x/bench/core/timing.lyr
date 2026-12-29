@@ -10,7 +10,7 @@ let env.core.(
   option.(none, option, some),
 )
 
-let env.std.num.words.(decimal_at)
+let env.std.num.words.(read_decimal, spells)
 
 let {pub} elapsed : u32 -> u32 -> u32 -> u32 -> (bool, u32) :=
   | start ns stop end when stop - start < 3600 -> (
@@ -44,12 +44,12 @@ let {pub} finish_construction :
   )
 
 // The original harness reports e.g. "Sieve: iterations=1 runtime: 71us".
-// Skip one byte after the second colon, then stop at the first non-digit.
+// Require a space after the second colon, then read the decimal prefix.
 let {pub} reported : ref (slice u8) -> (bool, u32) / diverge :=
   | text -> seek text 0 (slice.len text) false
 
-// Skip one byte after the second colon only within the captured record.
-// A colon just before its trailing NUL cannot reach an older suffix.
+// The NUL bounds the decimal prefix even when the rest of the buffer
+// still holds digits from an earlier capture.
 let {pub} reported_capture : ref (slice u8) -> u32 -> (bool, u32) / diverge :=
   | text used when used < slice.len text ∧ (text[used] = 0) ->
     seek text 0 (used + 1) false
@@ -58,12 +58,20 @@ let {pub} reported_capture : ref (slice u8) -> u32 -> (bool, u32) / diverge :=
 let seek : ref (slice u8) -> u32 -> u32 -> bool -> (bool, u32) / diverge :=
   | text i end seen when i < end ∧ i < slice.len text -> (
     match text[i] with
-      | 0 -> (false, 0)
-      | 58 when seen ∧ 2 < end - i -> (true, decimal_at text (i + 2))
-      | 58 -> seek text (i + 1) end true
-      | _  -> seek text (i + 1) end seen
+      | 0            -> (false, 0)
+      | 58 when seen -> runtime text (i + 1) end
+      | 58           -> seek text (i + 1) end true
+      | _            -> seek text (i + 1) end seen
   )
   | _ _ _ _ -> (false, 0)
+
+let runtime : ref (slice u8) -> u32 -> u32 -> (bool, u32) :=
+  | text at end when at < end ∧ at < slice.len text ∧ (text[at] = 32) -> (
+    match read_decimal text (at + 1) with
+      | spells (word := us, stop := stop) when stop ≤ end -> (true, us)
+      | _                                                 -> (false, 0)
+  )
+  | _ _ _ -> (false, 0)
 
 // GNU time, du and jq give decimal measurements followed by whitespace.
 // Keep the report driver's conservative ceiling: the accumulator may
