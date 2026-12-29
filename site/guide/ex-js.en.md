@@ -62,12 +62,10 @@ let action := (
   | close u32
 )
 
-// Each statement owns a range of postfix terms. An opener also points
-// just past its closing brace. A close points back to the opener.
+// Only a loop closes with a backward jump.
 let row := (act : action, first : u32, stop : u32, after : u32)
 
-let lexer := (
-  code : string,
+let plan := (
   start : u32,
   at : u32,
   kind : u32,
@@ -79,16 +77,16 @@ let lexer := (
 )
 
 let main :=
-  | () -> match with (attempt string) (interpret "${input}") with
+  | () -> match with (attempt string) (interpret ()) with
     | err message -> println message
     | ok _ -> ()
 
-let interpret : string -> () / state, alloc, fail oom, fail string, diverge, log :=
-  | code -> (
-    validate (str.bytes (string.view code)) 0;
+let interpret : () -> () / state, alloc, fail oom, fail string, diverge, log :=
+  | () -> (
+    validate (str.bytes input) 0;
     let room := arena 4294967295;
-    let source := lexer (
-      code := code, start := 0, at := 0, kind := 0, count := 0,
+    let source := plan (
+      start := 0, at := 0, kind := 0, count := 0,
       rows := vec.empty_in room (),
       terms := vec.empty_in room (),
       opens := vec.empty_in room (),
@@ -97,7 +95,7 @@ let interpret : string -> () / state, alloc, fail oom, fail string, diverge, log
     let s := mut source;
     advance s;
     sequence s;
-    let initial := machine (
+    let initial := vm (
       locals := vec.empty_in room (),
       values := vec.empty_in room (),
       steps := 512, lines := 100,
@@ -116,10 +114,9 @@ let validate : bytes -> u32 -> () / fail string :=
   )
   | _ _ -> ()
 
-// One token of lookahead. Punctuation keeps its ASCII code.
-let advance : mut lexer -> () / state, fail string :=
+let advance : mut plan -> () / state, fail string :=
   | s -> (
-    let (start, end, tag) := token (string.view s.code) s.at;
+    let (start, end, tag) := token s.at;
     s.start := start;
     s.at := end;
     s.kind := tag;
@@ -129,9 +126,9 @@ let advance : mut lexer -> () / state, fail string :=
       | _ -> (s.count := s.count + 1; ())
   )
 
-let token : str -> u32 -> (u32, u32, u32) :=
-  | code at -> (
-    let data := str.bytes code;
+let token : u32 -> (u32, u32, u32) :=
+  | at -> (
+    let data := str.bytes input;
     let i := skip data at;
     match slice.get i data with
       | none -> (i, i, 0)
@@ -139,7 +136,7 @@ let token : str -> u32 -> (u32, u32, u32) :=
         | c when digit c -> (i, scan data i false, 256)
         | c when letter c -> (
           let end := scan data i true;
-          (i, end, keyword (part code i end))
+          (i, end, keyword (part i end))
         )
         | c -> (i, i + 1, c)
   )
@@ -175,8 +172,8 @@ let letter : u32 -> bool :=
   | c when 97 ≤ c ∧ c ≤ 122 -> true
   | _ -> false
 
-let part : str -> u32 -> u32 -> str :=
-  | code start end -> match str.slice start end code with
+let part : u32 -> u32 -> str :=
+  | start end -> match str.slice start end input with
     | ok value -> value
     | err _ -> ""
 
@@ -188,10 +185,10 @@ let keyword : str -> u32 :=
   | "console" -> 262
   | _ -> 257
 
-let sequence : mut lexer -> () / state, alloc, fail oom, fail string, diverge :=
+let sequence : mut plan -> () / state, alloc, fail oom, fail string, diverge :=
   | s -> match s.kind with
     | 0 when vec.len s.opens = 0 -> ()
-    | 0 -> fail (syntax_error s)
+    | 0 -> fail (syntax s)
     | 125 -> (finish s; sequence s)
     | _ -> (
       let first := vec.len s.terms;
@@ -200,29 +197,31 @@ let sequence : mut lexer -> () / state, alloc, fail oom, fail string, diverge :=
       sequence s
     )
 
-let finish : mut lexer -> () / state, alloc, fail oom, fail string :=
+let finish : mut plan -> () / state, alloc, fail oom, fail string :=
   | s -> match vec.pop s.opens with
-    | none -> fail (syntax_error s)
+    | none -> fail (syntax s)
     | some i when i < vec.len s.rows -> (
-      let accepts_else := match ref s.rows[i].act with
-        | branch -> true
-        | _ -> false;
-      s.rows[i].after := vec.len s.rows + 1;
+      let next := vec.len s.rows + 1;
+      let (target, arm) := match ref s.rows[i].act with
+        | loop -> (i, false)
+        | branch -> (next, true)
+        | _ -> (next, false);
+      s.rows[i].after := next;
       advance s;
       let first := vec.len s.terms;
-      add_row s (close i) first;
-      match (accepts_else, s.kind) with
+      add_row s (close target) first;
+      match (arm, s.kind) with
         | (true, 260) -> (
           advance s;
           expect s 123;
-          open s;
+          push (vec.len s.rows) s.opens;
           add_row s otherwise first
         )
         | _ -> ()
     )
-    | _ -> fail (syntax_error s)
+    | _ -> fail (syntax s)
 
-let add_row : mut lexer -> action -> u32 -> () / state, alloc, fail oom :=
+let add_row : mut plan -> action -> u32 -> () / state, alloc, fail oom :=
   | s act first -> (
     let stop := vec.len s.terms;
     let after := vec.len s.rows + 1;
@@ -230,16 +229,13 @@ let add_row : mut lexer -> action -> u32 -> () / state, alloc, fail oom :=
   )
 
 let push : a -> mut (vec a) -> () / state, alloc, fail oom :=
-  | item out -> match vec.push item out with
+  | r out -> match vec.push r out with
     | ok _ -> ()
     | err _ -> fail (oom ())
 
-let open : mut lexer -> () / state, alloc, fail oom :=
-  | s -> push (vec.len s.rows) s.opens
-
-let statement : mut lexer -> action / state, alloc, fail oom, fail string, diverge :=
+let statement : mut plan -> action / state, alloc, fail oom, fail string, diverge :=
   | s -> match s.kind with
-    | 123 -> (advance s; open s; block)
+    | 123 -> (advance s; push (vec.len s.rows) s.opens; block)
     | 257 -> binding s false
     | 258 -> (advance s; binding s true)
     | 259 -> (condition s; branch)
@@ -249,17 +245,17 @@ let statement : mut lexer -> action / state, alloc, fail oom, fail string, diver
       expect s 46;
       match spelling s with
         | "log" -> advance s
-        | _ -> fail (syntax_error s);
+        | _ -> fail (syntax s);
       expect s 40;
       parse s true;
       expect s 41;
       expect s 59;
       print
     )
-    | _ -> fail (syntax_error s)
+    | _ -> fail (syntax s)
 
 let binding :
-  mut lexer -> bool -> action / state, alloc, fail oom, fail string, diverge :=
+  mut plan -> bool -> action / state, alloc, fail oom, fail string, diverge :=
   | s fresh -> (
     let name := identifier s;
     expect s 61;
@@ -270,19 +266,17 @@ let binding :
       | false -> assign name
   )
 
-let condition : mut lexer -> () / state, alloc, fail oom, fail string, diverge :=
+let condition : mut plan -> () / state, alloc, fail oom, fail string, diverge :=
   | s -> (
     advance s;
     expect s 40;
     parse s true;
     expect s 41;
     expect s 123;
-    open s
+    push (vec.len s.rows) s.opens
   )
 
-// Emit operands immediately. Keep each operator until its right operand
-// ends. A left parenthesis holds back the operators below it.
-let parse : mut lexer -> bool -> () / state, alloc, fail oom, fail string, diverge :=
+let parse : mut plan -> bool -> () / state, alloc, fail oom, fail string, diverge :=
   | s need -> match (need, s.kind) with
     | (true, 40) -> (push 40 s.ops; advance s; parse s true)
     | (true, 256) -> (
@@ -296,9 +290,9 @@ let parse : mut lexer -> bool -> () / state, alloc, fail oom, fail string, diver
       push (variable name) s.terms;
       parse s false
     )
-    | (true, _) -> fail (syntax_error s)
-    | (false, op) when 0 < precedence op -> (
-      drain s (precedence op);
+    | (true, _) -> fail (syntax s)
+    | (false, op) when 0 < rank op -> (
+      drain s (rank op);
       push op s.ops;
       advance s;
       parse s true
@@ -310,25 +304,25 @@ let parse : mut lexer -> bool -> () / state, alloc, fail oom, fail string, diver
         | some _ -> (expect s 41; parse s false)
     )
 
-let expect : mut lexer -> u32 -> () / state, fail string :=
+let expect : mut plan -> u32 -> () / state, fail string :=
   | s tag -> match s.kind with
     | t when t = tag -> advance s
-    | _ -> fail (syntax_error s)
+    | _ -> fail (syntax s)
 
-let syntax_error : ref lexer -> string :=
+let syntax : ref plan -> string :=
   | s -> "Syntax error at byte ${s.start}"
 
-let spelling : ref lexer -> str :=
-  | s -> part (string.view s.code) s.start s.at
+let spelling : ref plan -> str :=
+  | s -> part s.start s.at
 
-let identifier : mut lexer -> string / state, fail string :=
+let identifier : mut plan -> string / state, fail string :=
   | s -> (
     let name := "${spelling s}";
     expect s 257;
     name
   )
 
-let precedence : u32 -> u32 :=
+let rank : u32 -> u32 :=
   | 60 -> 1
   | 43 -> 2
   | 45 -> 2
@@ -339,20 +333,19 @@ let integer : bytes -> u32 -> u32 -> u32 :=
   | data i n when i < slice.len data -> integer data (i + 1) (10 * n + u32 data[i] - 48)
   | _ _ n -> n
 
-let drain : mut lexer -> u32 -> () / state, alloc, fail oom, diverge :=
-  | s rank -> match vec.pop s.ops with
+let drain : mut plan -> u32 -> () / state, alloc, fail oom, diverge :=
+  | s limit -> match vec.pop s.ops with
     | none -> ()
-    | some op when precedence op < rank -> push op s.ops
-    | some op -> (push (binary op) s.terms; drain s rank)
+    | some op when rank op < limit -> push op s.ops
+    | some op -> (push (binary op) s.terms; drain s limit)
 
 let cell := (key : string, value : option u32)
 
-let machine := (locals : vec cell, values : vec u32, steps : u32, lines : u32)
+let vm := (locals : vec cell, values : vec u32, steps : u32, lines : u32)
 
-// Every declaration of the current block gets a cell before the first
-// statement runs. Skip the contents of nested blocks using their end rows.
+// Reserve all names in this scope before its first statement runs.
 let reserve :
-  ref lexer -> mut machine -> u32 -> () / state, alloc, fail oom, diverge :=
+  ref plan -> mut vm -> u32 -> () / state, alloc, fail oom, diverge :=
   | s m i when i < vec.len s.rows -> (
     let after := s.rows[i].after;
     match ref s.rows[i].act with
@@ -367,7 +360,7 @@ let reserve :
   | _ _ _ -> ()
 
 let run :
-  ref lexer -> mut machine -> u32 ->
+  ref plan -> mut vm -> u32 ->
     () / state, log, alloc, fail oom, fail string, diverge :=
   | s m i when i < vec.len s.rows -> (
     let next := execute s m i s.rows[i];
@@ -376,62 +369,49 @@ let run :
   | _ _ _ -> ()
 
 let execute :
-  ref lexer -> mut machine -> u32 -> ref row ->
+  ref plan -> mut vm -> u32 -> ref row ->
     u32 / state, log, alloc, fail oom, fail string, diverge :=
-  | s m i item -> match ref item.act with
-    | close start -> (
-      leave m;
-      resume s (u32 start) (i + 1)
-    )
+  | s m i r -> match ref r.act with
+    | close target -> (leave m; resume s (u32 target))
     | otherwise -> enter s m (i + 1)
     | act -> (
       step m;
       match act with
-        | declare name -> bind s m item (string.view name) true
-        | assign name -> bind s m item (string.view name) false
+        | declare name -> bind s m r (string.view name) true
+        | assign name -> bind s m r (string.view name) false
         | print -> (
-          let value := evaluate s m item;
+          let value := compute s m r.first r.stop;
           emit m value;
-          item.after
+          r.after
         )
         | block -> enter s m (i + 1)
-        | _ -> match evaluate s m item with
-          | 0 -> item.after
+        | _ -> match compute s m r.first r.stop with
+          | 0 -> r.after
           | _ -> enter s m (i + 1)
     )
 
-// Each loop test counts, even when the body is empty.
-let step : mut machine -> () / state, fail string :=
+let step : mut vm -> () / state, fail string :=
   | m -> match m.steps with
     | 0 -> fail "Step limit"
     | _ -> (m.steps := m.steps - 1; ())
 
 let enter :
-  ref lexer -> mut machine -> u32 -> u32 / state, alloc, fail oom, diverge :=
+  ref plan -> mut vm -> u32 -> u32 / state, alloc, fail oom, diverge :=
   | s m i -> (
     push (cell (key := "", value := none)) m.locals;
     reserve s m i;
     i
   )
 
-// An empty key marks the block boundary. No identifier can be empty.
-let leave : mut machine -> () / state, diverge :=
+// Empty keys mark block boundaries.
+let leave : mut vm -> () / state, diverge :=
   | m -> match vec.pop m.locals with
     | none -> ()
     | some local -> match string.view local.key with
       | "" -> ()
       | _ -> leave m
 
-let resume : ref lexer -> u32 -> u32 -> u32 :=
-  | s start next when start < vec.len s.rows -> (
-    match ref s.rows[start].act with
-      | loop -> start
-      | branch -> skip_else s next
-      | _ -> next
-  )
-  | _ _ next -> next
-
-let skip_else : ref lexer -> u32 -> u32 :=
+let resume : ref plan -> u32 -> u32 :=
   | s i when i < vec.len s.rows -> (
     match ref s.rows[i].act with
       | otherwise -> s.rows[i].after
@@ -440,41 +420,30 @@ let skip_else : ref lexer -> u32 -> u32 :=
   | _ i -> i
 
 let bind :
-  ref lexer -> mut machine -> ref row -> str -> bool ->
+  ref plan -> mut vm -> ref row -> str -> bool ->
     u32 / state, alloc, fail oom, fail string, diverge :=
-  | s m item name fresh -> (
-    let index := lookup m name (vec.len m.locals);
-    check_target m index fresh;
-    let value := evaluate s m item;
-    store m index value;
-    item.after
+  | s m r name fresh -> (
+    let (i, old) := lookup m name (vec.len m.locals);
+    match (fresh, old) with
+      | (true, some _) -> fail "Duplicate declaration"
+      | (false, none) -> fail "Uninitialized name"
+      | _ -> ();
+    let value := compute s m r.first r.stop;
+    match i with
+      | n when n < vec.len m.locals -> (m.locals[n].value := some value; ())
+      | _ -> fail "Unknown name";
+    r.after
   )
 
-let lookup : ref machine -> str -> u32 -> u32 / fail string :=
+let lookup : ref vm -> str -> u32 -> (u32, option u32) / fail string :=
   | m name n when 0 < n ∧ n ≤ vec.len m.locals -> (
     match text.equal (string.view m.locals[n - 1].key) name with
-      | true -> n - 1
+      | true -> (n - 1, m.locals[n - 1].value)
       | false -> lookup m name (n - 1)
   )
   | _ _ _ -> fail "Unknown name"
 
-let check_target : ref machine -> u32 -> bool -> () / fail string :=
-  | m index fresh when index < vec.len m.locals -> (
-    match (fresh, m.locals[index].value) with
-      | (true, some _) -> fail "Duplicate declaration"
-      | (false, none) -> fail "Uninitialized name"
-      | _ -> ()
-  )
-  | _ _ _ -> fail "Unknown name"
-
-let store : mut machine -> u32 -> u32 -> () / state, fail string :=
-  | m index value when index < vec.len m.locals -> (
-    m.locals[index].value := some value;
-    ()
-  )
-  | _ _ _ -> fail "Unknown name"
-
-let emit : mut machine -> u32 -> () / state, log, fail string :=
+let emit : mut vm -> u32 -> () / state, log, fail string :=
   | m value -> match m.lines with
     | 0 -> fail "Output limit"
     | _ -> (
@@ -482,13 +451,8 @@ let emit : mut machine -> u32 -> () / state, log, fail string :=
       println "${value}"
     )
 
-let evaluate :
-  ref lexer -> mut machine -> ref row ->
-    u32 / state, alloc, fail oom, fail string, diverge :=
-  | s m item -> compute s m item.first item.stop
-
 let compute :
-  ref lexer -> mut machine -> u32 -> u32 ->
+  ref plan -> mut vm -> u32 -> u32 ->
     u32 / state, alloc, fail oom, fail string, diverge :=
   | s m i stop when i < stop ∧ i < vec.len s.terms -> (
     let value := match ref s.terms[i] with
@@ -504,21 +468,12 @@ let compute :
   )
   | _ m _ _ -> take m
 
-let read : ref machine -> str -> u32 / fail string :=
-  | m key -> (
-    let index := lookup m key (vec.len m.locals);
-    value_at m index
-  )
+let read : ref vm -> str -> u32 / fail string :=
+  | m key -> match lookup m key (vec.len m.locals) with
+    | (_, none) -> fail "Uninitialized name"
+    | (_, some n) -> n
 
-let value_at : ref machine -> u32 -> u32 / fail string :=
-  | m i when i < vec.len m.locals -> (
-    match m.locals[i].value with
-      | none -> fail "Uninitialized name"
-      | some n -> n
-  )
-  | _ _ -> fail "Unknown name"
-
-let take : mut machine -> u32 / state, fail string :=
+let take : mut vm -> u32 / state, fail string :=
   | m -> match vec.pop m.values with
     | none -> fail "Missing operand"
     | some n -> n
@@ -630,9 +585,10 @@ A cell starts with `none`. Executing its declaration stores `some value`.
 Try `let x = 7; { console.log(x); let x = 9; }`. The inner cell already
 hides the outer one, but it still holds `none`. You get `Uninitialized name`.
 
-A closing row points back to its opening row. For a loop, `resume` returns
-that index so the next test reads the updated `day`. A false test jumps
-directly to the row after the closing brace.
+A loop closes with a jump back to its test, which reads the updated
+`day`. Other blocks continue at the following row. If that row opens an
+`else` arm, `resume` skips it. A false test jumps straight past the
+closing brace, so the `else` arm runs when present.
 
 ## Change the bill {#experiment}
 

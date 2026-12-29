@@ -62,6 +62,7 @@ module.exports = function workshops({ test, example, load, full }) {
       ['console.log(1);console.log(bad);', '1\nUnknown name\n'],
       ['console.log(2); if (0) { console.log(2 + ); }', 'Syntax error at byte 41\n'],
       ['if(0){let x=0;let x=9;}else{console.log(123);}', '123\n'],
+      ['let x=7;if(1){if(0){x=1;}else{x=2;}}else{x=3;}console.log(x);', '2\n'],
       ['console.log(' + '('.repeat(92) + '3' + ')'.repeat(92) + ');', '3\n'],
       ['console.log(' + Array(93).fill(1).join('+') + ');', '93\n'],
       ['{'.repeat(96) + '}'.repeat(96), ''],
