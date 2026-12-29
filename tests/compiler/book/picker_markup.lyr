@@ -12,8 +12,8 @@ let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.compiler.book.keys.(
-  handlers, initial_summary, panel_fields, picker_reply, preset_area, presets,
-  root_control, row_count, statements
+  handlers, initial_summary, panel_fields, preset_area, presets,
+  root_control, row_count, script_block, statements
 )
 let env.package.compiler.book.scan.(find, occurrences, prefix_at)
 
@@ -213,14 +213,12 @@ let connection : bytes -> u32 -> u32 -> u32 :=
     let (valid, pair) := handlers html "<script" module code close;
     let _ := require valid "Two handlers in one script";
     let (first, second) := pair;
-    let sync    := check_reply html first second;
-    let change  := find_text html "controls.addEventListener('change'"   sync;
-    let presets := find_text html "invoke(root, button.dataset.keys))\n" change;
-    let _       := require (presets < second) "Picker before filter";
-    let key     := find_text html "query.addEventListener('keydown'"     second;
-    let focus   := find_text html "first.querySelector('input').focus()" key;
-    let queued  := "queueMicrotask(filter)\n";
-    let filter  := find_text html queued focus + size queued;
+    let ready  := check_reply  html first second;
+    let _      := check_events html ready second;
+    let key    := find_text html "query.addEventListener('keydown'"     second;
+    let focus  := find_text html "first.querySelector('input').focus()" key;
+    let queued := "queueMicrotask(filter)\n";
+    let filter := find_text html queued focus + size queued;
     expect_at html "invoke(root)\n</script>" filter
   )
 
@@ -244,10 +242,10 @@ let check_reply : bytes -> u32 -> u32 -> u32 :=
     let flat      := "    byId('flat').textContent = fields[2]\n";
     let count     := "    byId('count').textContent = fields[3]\n";
     let outputs   := (grouped, flat, count);
-    let valid     := picker_reply html request header selection outputs start ready;
+    let valid     := script_block html request header selection outputs start ready;
     let _         := require valid "Picker reply fields";
     let swapped   := (flat, grouped, count);
-    match picker_reply html request header selection swapped start ready with
+    match script_block html request header selection swapped start ready with
       | true  -> fail "Accepted swapped picker assignments"
       | false -> ready
   )
@@ -258,6 +256,27 @@ let request_lines : u32 -> (bytes, bytes, bytes) :=
     let keys   := "    const input = field(keys).concat(+root.checked,\n";
     let target := "      field(target.value), +target.checked)\n";
     (invoke, keys, target)
+  )
+
+// The picker enables controls only on success. A failed update must
+// restore the offline warning and rethrow before any event wiring.
+let check_events : bytes -> u32 -> u32 -> u32 :=
+  | html start end -> (
+    let enable  := "    controls.disabled = false\n";
+    let online  := "    byId('offline').hidden = true\n";
+    let ready   := (enable, online, "  } catch (error) {\n");
+    let disable := "    controls.disabled = true\n";
+    let offline := "    byId('offline').hidden = false\n";
+    let failed  := (disable, offline, "    throw error\n  }\n}\n");
+    let reset   := "byId('picker').reset()\n";
+    let change  := "controls.addEventListener('change', e => invoke(e.target))\n";
+    let loop    := "for (const button of controls.querySelectorAll('button'))\n";
+    let events  := (reset, change, loop);
+    let click   := "  button.addEventListener('click', () => ";
+    let keys    := "invoke(root, button.dataset.keys))\n";
+    let buttons := (click, keys, "const filterModule = ");
+    let valid   := script_block html ready failed events buttons start end;
+    require valid "Picker recovery and events"
   )
 
 // Require text at i and return the position after it.
