@@ -542,6 +542,31 @@ Compare the [result](../../tests/compiler/coda/graph/modules/scaled_trips_less.c
 [scalar calls](../../tests/compiler/coda/graph/access_actions.txt) and
 [vector calls](../../tests/compiler/coda/graph/vector_loops.txt).
 
+### Tagged operands
+
+[Scalar evolution](evolution.lyr) can use the same [base](affine.lyr)
+for the two operands of an unsigned comparison. Keep both offsets and
+scales until after bounding the positive part of the difference.
+In [cross](../../tests/compiler/coda/graph/modules/tagged_order.coda)
+the upper word is always the lower word plus one modulo 2^32. For odd
+inputs the lower word is 0xffffffff and the comparison is false.
+
+For a subtraction use the bounds of the shared base on the current
+path. In `path` only the first arm limits the quotient x to 0..7.
+There, `8*x + 8 - 9*x` is in 1..8. In `suffix`, the difference
+is eight times an unrestricted word, so the low three bits are zero.
+
+For a loop with a single entry jump use the incoming seed and the
+invariant limit. In `rise` the entry gap is x + 4 for x in 0..7.
+With step three the loop takes two to four turns. In `over` the gap
+can reach 13 and the fifth turn traps. In `fall` include the last
+iteration at equality when counting down.
+
+Compare [both forms](../../tests/compiler/coda/graph/modules/tagged_order_less.coda),
+[edits](../../tests/compiler/coda/graph/remaining.txt),
+[calls](../../tests/compiler/coda/graph/arithmetic.txt) and
+[instruction counts](../../tests/compiler/coda/graph/steps.txt).
+
 ### Reusing a loop bound
 
 [spans.lyr](../machine/spans.lyr) looks for the guard again in the lowerer.
