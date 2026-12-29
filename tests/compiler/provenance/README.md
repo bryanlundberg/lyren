@@ -35,7 +35,8 @@ intact. Expect `provenance: row without allow` before any program runs.
 The `allow` value must be a complete `true` or `false` followed by a comma
 or closing brace on the same line. Change `true` to `truex` in a scratch
 row to get `provenance: invalid allow value`. The old reader accepted it
-based on its first byte.
+based on its first byte. The same delimiter rule applies after the closing
+quote of `id` and `scenario`. These strings use no escaped quotes.
 
 On Darwin, build the runner as CI does, with the binder and the Darwin
 process linker, and replace `build` in a private copy of
