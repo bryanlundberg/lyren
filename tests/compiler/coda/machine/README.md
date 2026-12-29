@@ -391,6 +391,14 @@ its quotient ends a run, even for a divisor of one. See the selection in
 [scales.lyr](../../../../coda/arch/aarch64/scales.lyr) and the reserved
 pages in [memory.lyr](memory.lyr).
 
+[Word loads](../graph/modules/word_runs.coda) may share an unaligned
+base, but the distance must be a multiple of four. The marker starts at
+three to leave two for a fixed loop address. A sum of loaded words can
+stand between loads. A remainder still ends the run. The model checks
+all four bytes for an immediate load from x15, including when the bits
+go directly to a float register. A displacement of 252 reaches the last
+word or runs one byte past it in the two boundary cases.
+
 The first line for the model names its way and the size of the file.
 
 | Way | What happens |

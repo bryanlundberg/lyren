@@ -140,12 +140,16 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 :=
         combine b start (at + 6) stop
       )
       | 27 -> (
-        let _ := byte_run b at stop;
+        let _ := access_run b at stop;
+        combine b start (at + 4) stop
+      )
+      | 28 -> (
+        let _ := access_run b at stop;
         combine b start (at + 4) stop
       )
       | 33 -> (
         let _ := narrow b start (at + 4) 256;
-        let _ := byte_run b at stop;
+        let _ := access_run b at stop;
         combine b start (at + 6) stop
       )
       | 42 -> (
@@ -220,11 +224,11 @@ let join_carry : bytes -> u32 -> u32 -> u32 -> u32 :=
       1
     )
 
-// The first byte must be in memory before the next is reached. Leave its
+// The first access must be in memory before the next is reached. Leave its
 // fault in place. If the memory is short of 4 GiB by at least one page,
 // adding up to 253 to that address cannot wrap. Where the code itself
 // checks bounds, require an existing proof on every access in the run.
-let byte_run : bytes -> u32 -> u32 -> u32 :=
+let access_run : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> match code.type b at with
     | k when 1 < k          -> 0
     | _ when stop - at < 24 -> 0
@@ -235,8 +239,14 @@ let byte_run : bytes -> u32 -> u32 -> u32 :=
       | outside.the_system -> group b at stop
     | _ -> group b at stop
 
-// The upper byte holds 2 for the first access and 2 plus the displacement
-// thereafter. All have the same operation and proof byte before marking.
+// Leave 2 on load32 for early.lyr. The first access has displacement
+// zero. Subsequent ones add the distance in bytes to the same marker.
+let marker : u32 -> u32 :=
+  | cell -> match cell % 256 with
+    | 28 -> 3
+    | _  -> 2
+
+// All have the same operation and proof byte before marking.
 // Look ahead for two more accesses before marking any of them.
 let group : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> (
@@ -246,13 +256,15 @@ let group : bytes -> u32 -> u32 -> u32 :=
     match follow b cell base next stop 0 with
       | 0 -> 0
       | _ -> (
-        let _ := put (b, at + 1, 2);
+        let _ := put (b, at + 1, marker cell);
         follow b cell base next stop 2
       )
   )
 
 // Replacing the only read of each sum leaves the add without a result.
 // Only instructions that leave x15 untouched may separate the accesses.
+// Word loads often alternate with additions of the loaded values. Skip
+// a plain i32 addition, never an unmatched load.
 let follow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b cell base at stop found -> match at with
     | _ when at = stop      -> 0
@@ -260,12 +272,13 @@ let follow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when stop - at < 10 -> 0
     | _ when cells.load b at = 1 ->
       match displacement b cell base at with
+        | 0 when cell % 256 = 28 -> follow b cell base (at + 6) stop found
         | 0 -> 0
         | n -> match found with
           | 0 -> follow b cell base (code.after b (at + 6)) stop 1
           | 1 -> 1
           | _ -> (
-            let _ := put (b, at + 7, n + 2);
+            let _ := put (b, at + 7, n + marker cell);
             let _ := cells.store b (at + 8) base;
             follow b cell base (code.after b (at + 6)) stop 2
           )
@@ -286,12 +299,17 @@ let plain : bytes -> u32 -> bool :=
       | _              -> false
     | _  -> false
 
+// The word instruction encodes the distance in words. The base itself
+// need not be aligned.
 let displacement : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b cell base at -> match cells.load b (at + 6) with
     | op when op = cell -> (
       let v := cells.load b (at + 8);
       match constants.definition b v with
-        | from when from = at -> distance b base at v
+        | from when from = at -> match distance b base at v with
+          | n when n % 4 = 0       -> n
+          | _ when cell % 256 = 28 -> 0
+          | n -> n
         | _                   -> 0
     )
     | _                 -> 0
