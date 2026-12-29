@@ -364,3 +364,20 @@ without a diagnostic. The fixed buffer operations in
 [std.doc.buffer](../../std/doc/buffer.lyr) keep the text search and
 repetition modules out of the joined unit. A missing field now needs an
 explicit empty range before the copy.
+
+## Exact fit with no log
+
+Use budget 50,000, root `/ab/`, an empty graph and an empty log.
+List `1 /ab/linked/000000` through `1 /ab/linked/049999` in order.
+End each line with LF. The 1,000,013-byte request must return precisely
+`0\t0\n50000\n\n`. No note marks or second listing pass are needed.
+
+Add just `linked/049999` to the log and repeat. Expect the same counts
+and budget followed by this note and an empty line. With budget zero,
+both inputs must release 50,000 entries and 50,000 KiB. Expect zero as
+the budget, an empty line and all 50,000 paths in listing order, each
+followed by a zero byte. Repeat without the final LF in the listing.
+
+To compare cost, alternate the two native filters over six pairs per
+budget with the empty log. Measure child user plus system CPU time
+and check each complete reply and exit status before comparing medians.
