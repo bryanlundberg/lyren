@@ -483,20 +483,44 @@ let over_f64 : f64 -> f64 -> (f64, f64) :=
 
 let angle_of : f64 -> f64 -> f64 :=
   | x b -> match (f64.split (size x), f64.split b) with
-    | (some (c, m), some (d, n)) -> angle_at x (n - m) ((d, 0) |> wide.over (c, 0))
+    | (some (c, m), some (d, n)) -> angle_at x b (n - m) c d
     | (none, some _)             -> 0.5 * math.pi
     | _                          -> level_angle x
 
-// The angle of a point whose y is t * 2^n times the size of its x.
-let angle_at : f64 -> i32 -> (f64, f64) -> f64 :=
-  | x n t -> match n with
+// The positive slope magnitude is d / c times 2^n, with c and d in [1, 2).
+// Ratios close to an axis need no double precision pair division.
+let angle_at : f64 -> f64 -> i32 -> f64 -> f64 -> f64 :=
+  | x b n c d -> match n with
     | _ when 60 < n              -> 0.5 * math.pi
-    | _ when (n < -60) ∧ (0 < x) -> wide.rounded n t
-    | _ when n < -60             -> math.pi
+    | _ when (n < -60) ∧ (x < 0) -> math.pi
+    | _ when n < -1075           -> 0
+    | _ when n < -60             -> shallow (b / x) n c d
     | _ -> (
+      let t := (d, 0) |> wide.over (c, 0);
       let a := arc (wide.by (f64.scale n 1) t);
       half_plane x a
     )
+
+// For 0 < r < 2^-60, atan r lies strictly between r - r^3 / 3 and r.
+// In units of the local spacing, r has denominator below 2^54 whenever
+// it can round above zero. A nonzero distance to a midpoint is therefore
+// at least 2^-55 units, while the correction is below 2^-67 units.
+// Only an exact midpoint rounded up by division can change the answer.
+// Its odd numerator needs at most 53 bits, so it is below the normal range.
+let shallow : f64 -> i32 -> f64 -> f64 -> f64 :=
+  | q n c d -> match bits.u64 q with
+    | 0 -> q
+    | k when (k ≤ 0x10000000000000) ∧ ((k & 1) = 0) -> (
+      // Scale the lower midpoint and the exact ratio by 2^1022. The
+      // midpoint now fits, and both words of the product must agree.
+      let mid := q * 0x1p1022 - 0x1p-53;
+      let (h, l) := wide.product mid c;
+      match h with
+        | _ when ieee.equal h (f64.scale (n + 1022) d) ∧ ieee.equal l 0 ->
+          bits.f64 (k - 1)
+        | _                                                             -> q
+    )
+    | _                                             -> q
 
 // The angle a, or a half turn less a on the left.
 let half_plane : f64 -> (f64, f64) -> f64 :=

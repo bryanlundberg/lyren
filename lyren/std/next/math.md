@@ -85,6 +85,12 @@ C calls `toward x y` `atan2 (y, x)`. It takes the point as one writes it. The nu
 `math.pi` is not quite half a turn, so `angle.sin math.pi` is `0x1.1a62633145c07p-53`
 and not 0.
 
+Even when the slope falls halfway between two subnormal numbers, the angle
+can be closer to one of them. Let `u` be the least positive `f64`. The point
+`(2, 3 * u)` has slope `1.5 * u`. Its angle is slightly smaller, so
+`angle.toward` and `complex.direction` both give `u`. See
+[shallow.lyr](../../../tests/next/math/shallow.lyr).
+
 ## Complex numbers
 
 `env.std.num.complex` holds a number as a real and an imaginary part, `re` and `im`.
