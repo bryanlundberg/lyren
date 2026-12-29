@@ -282,6 +282,33 @@ jobs:
           until [ -s "$RUNNER_TEMP/emulator.code" ]; do sleep 0.1; done
           cat "$RUNNER_TEMP/emulator.log" && [ "$(cat "$RUNNER_TEMP/emulator.code")" = 0 ]
           ./replay lyren/bootstrap/b0/native/linux0.static "$dir" --only "74 76 77 78 79 81 88" "$(nproc)" --results passes $MODE
+      - name: Measure the processor passes on this draft
+        if: github.event.pull_request.draft && github.head_ref == 'perf/ci-processors'
+        shell: bash
+        run: |
+          sample=$(mktemp -d)
+          cp passes "$sample/seed"
+          echo '// new encoding' >> coda/arch/aarch64/access.lyr
+          echo 'probe_only_machine' >> tests/compiler/coda/machine/programs.txt
+          echo 'new fixture' > tests/compiler/coda/graph/modules/probe_only_machine.coda
+          replay() {
+            local arm=$1 file=$2 start=$EPOCHREALTIME
+            ./replay lyren/bootstrap/b0/native/linux0.static "$(mktemp -d)" \
+              --only "74 76 77 78 79 81 88" "$(nproc)" --results "$file" --stop --reuse \
+              > "$sample/$arm.log" 2>&1 || { tail -45 "$sample/$arm.log"; exit 1; }
+            echo "Trial $arm $start $EPOCHREALTIME"
+            grep -E '(Passed|Reused)  suite ' "$sample/$arm.log"
+            awk '$1 == "Reused" {print $3}' "$sample/$arm.log" > "$sample/$arm.reused"
+          }
+          replay delta "$sample/seed"
+          diff -u <(printf '%s\n' 76 77 78 79 81) "$sample/delta.reused"
+          replay warm "$sample/seed"
+          diff -u <(printf '%s\n' 74 76 77 78 79 81 88) "$sample/warm.reused"
+          replay cold "$sample/new"
+          test ! -s "$sample/cold.reused"
+          for suite in 74 88; do
+            grep -q "Passed  suite $suite in " "$sample/delta.log"
+          done
       - {name: Keep the newest passes, if: "!cancelled() && github.event_name == 'push'", run: 'touch passes && tail -n 2000 passes > newest && mv newest passes'}
       - {if: "!cancelled() && github.event_name == 'push'", uses: actions/cache/save@v5, with: {path: passes, key: 'processors-passes-${{ github.run_id }}-${{ github.run_attempt }}'}}
   # Keep all push gates in the same DAG. No cross-run token, polling,
