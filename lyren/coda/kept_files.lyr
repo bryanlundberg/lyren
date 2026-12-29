@@ -1,5 +1,5 @@
-// `with defer (close_file number) body` where files have a lowering: the file is open while
-// the body runs, and each end of the body closes it.
+// A command can defer close_file or drop_peer. Each exit from the body
+// closes the handle with the same operation that the source registered.
 //
 // The parse filter writes two attempts for a defer, see lyren/elaborate/cleanups.lyr. The
 // checker gives them no types if the work is such a call on a name, see kept_work.lyr there,
@@ -17,41 +17,49 @@ let kept_scope : bytes -> bytes -> bytes -> u32 -> u32 :=
     let scope   := protected_rest b binding;
     match true with
       | _ when opposite (reads_files f) -> 0
-      | _ when scope = 0                -> 0
-      | _ when 0 < coda_node_type b e scope          -> 0
-      | _ when closes_file b e (kept_call b binding) -> scope
-      | _                                            -> 0
+      | _ when scope = 0               -> 0
+      | _ when 0 < coda_node_type b e scope              -> 0
+      | _ when 0 < kept_kind b e f (kept_call b binding) -> scope
+      | _                                                -> 0
   )
 
 let kept_call : bytes -> u32 -> u32 :=
   | b binding ->
     unwrapped b (first_child b (first_child b (deferred_group b binding)))
 
-// Whether a call is `close_file` on a name.
-let closes_file : bytes -> bytes -> u32 -> bool :=
-  | b e call -> match closing_head b call with
-    | 0    -> false
+let kept_kind : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f call -> match closing_head b call with
+    | 0    -> 0
     | head -> match marked_meaning e head with
-      | means_declared index -> word_code b (request_head b e index) = 198
-      | means_local _        -> false
-      | means_prelude        -> false
-      | means_nothing        -> false
+      | means_declared index -> kept_request f (word_code b (request_head b e index))
+      | means_local _        -> 0
+      | means_prelude        -> 0
+      | means_nothing        -> 0
 
-let lower_kept_file :
+let kept_request : bytes -> u32 -> u32 :=
+  | f code -> match asked_operation code with
+    | op_close_file -> dr_kind_file
+    | op_drop_peer  -> match in_component f with
+      | true  -> dr_kind_peer
+      | false -> 0
+    | _             -> 0
+
+let lower_kept_handle :
   bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | b e f sequence scope tail at -> (
-    let call  := kept_call b (first_child b sequence);
-    let file  := lower_scalar b e f (next_sibling b (first_child b call)) at;
-    let entry := dr_push_raw e f dr_kind_file 0 0 file 0 at;
-    let body  := scope_body_of b scope;
-    let res   := lower_expr b e f body false;
+    let call   := kept_call b (first_child b sequence);
+    let kind   := kept_kind b e f call;
+    let handle := lower_scalar b e f (next_sibling b (first_child b call)) at;
+    let entry  := dr_push_raw e f kind 0 0 handle 0 at;
+    let body   := scope_body_of b scope;
+    let res    := lower_expr b e f body false;
     match elaborate_failed e with
       | true  -> (0, 0)
       | false -> (
         let ended := ir_blk_ended f (ir_cur_blk f);
         let _     := match ended with
           | true  -> 0
-          | false -> kept_close e f file at;
+          | false -> dr_emit_entry_body e f kind 0 handle 0 at;
         let _ := dr_disarm_entry f entry;
         match ended with
           | true  -> (0, 0)

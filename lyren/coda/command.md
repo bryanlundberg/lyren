@@ -130,6 +130,14 @@ no calls. Both paths accept up to 127 active lanes. A lambda without
 captures can sleep and print text with the index, directly or through a helper
 that takes an integer literal and the text. Other cases use the generator.
 
+## Connections
+
+A component can open a TCP listener, read its port and close it. The command
+[parses the address](socket_address.lyr) before passing it by value to
+[`wasi_sockets`](../../coda/component/README.md#connections-of-wasi-03). The deferred
+`drop_peer` runs on both return and failure. Both WASI 0.2 and 0.3 supply these
+imports. See [ports.lyr](../../tests/next/commands/ports.lyr).
+
 ## Functions that can fail
 
 No value is a function that can fail, since a reference in Coda has one list of results. Such a
@@ -147,8 +155,7 @@ A form without a lowering is `unsupported` with its place. The
 [driver](../cli/webassembly.lyr) then tries the generator. The following forms are
 among those that `next_coda` refuses.
 
-- `process` and `net`, whose effects a command does not have, and handlers that the program
-  writes for its own effects.
+- `process`, host name lookup, and handlers the program writes for its own effects.
 - A closure that owns something, or one that can leave its frame with a local name
   for a [function that can fail](#functions-that-can-fail).
 - A [part](parts.lyr) that moves out of a record with more than 64 owning leaves.

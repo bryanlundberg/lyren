@@ -1,0 +1,83 @@
+// Calls of wasi_sockets, see ../../coda/component/sockets.lyr. A negative
+// answer is the negated error number expected by env.std.host.named.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let socket_listen := 118
+
+let socket_port   := 119
+
+let socket_close  := 120
+
+let socket_ipv6   := 121
+
+let socket_types : u32 -> (bytes, bytes) :=
+  | id -> match id with
+    | 118 -> ("ii", "i")
+    | 119 -> ("i",  "i")
+    | 120 -> ("i",  "")
+    | _   -> ("iiiiii", "i")
+
+let socket_name : u32 -> bytes :=
+  | id -> match id with
+    | 118 -> "rt_listen"
+    | 119 -> "rt_port"
+    | 120 -> "rt_close_peer"
+    | _   -> "rt_ipv6"
+
+let socket_origin : u32 -> host_origin :=
+  | id -> match id with
+    | 118 -> host_figure ("wasi_sockets", "tcp_listen")
+    | 119 -> host_figure ("wasi_sockets", "tcp_port")
+    | 120 -> host_figure ("wasi_sockets", "tcp_close")
+    | 121 -> host_figure ("wasi_sockets", "tcp_ipv6")
+    | _   -> host_own
+
+// The first socket import writes the module name. The rest reuse that
+// row even when some earlier imports were omitted.
+let socket_rows : bytes -> u32 -> u32 -> (u32, u32) :=
+  | o id next -> match socket_before o id with
+    | 0 -> (next, next + 1)
+    | n -> (next - n - 1, next)
+
+let socket_before : bytes -> u32 -> u32 :=
+  | o id -> match id = socket_listen with
+    | true  -> 0
+    | false -> match host_is_needed o (id - 1) with
+      | true  -> 1 + socket_before o (id - 1)
+      | false -> socket_before o (id - 1)
+
+let lower_socket_start :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg part at -> match in_component f with
+    | false -> (unsupported e missing_expression at, 0)
+    | true  -> (
+      let host := lower_scalar b e f arg at;
+      let port := lower_scalar b e f (next_sibling b arg) at;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> file_signed e f (socket_start e f part host port at) at
+    )
+
+let lower_socket_number :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg part at -> match in_component f with
+    | false -> (unsupported e missing_expression at, 0)
+    | true  -> (
+      let peer := lower_scalar b e f arg at;
+      match true with
+        | _ when opposite (ir_goes_on e f) -> (0, 0)
+        | _ when part = socket_close -> (
+          let _ := socket_drop e f peer at;
+          file_done e f (emit_const32 e f 0 at) at
+        )
+        | _ -> (
+          let args := ir_vlist_push e f peer at;
+          file_signed e f (emit_rt_call_n e f part args 1 1 at) at
+        )
+    )
+
+let socket_drop : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f peer at ->
+    emit_rt_call_n e f socket_close (ir_vlist_push e f peer at) 1 0 at
