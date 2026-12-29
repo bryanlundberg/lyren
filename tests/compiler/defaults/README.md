@@ -199,7 +199,10 @@ expected answers.
   cannot supply the verdict for `x`.
 
 In `controls --suite` the comparator receives `--suite` for the collected
-input. Before printing the listing it checks each nonempty `neighbor`
+input. Each nonblank row must supply exactly one nonempty `scenario`
+or `neighbor`. Without this check, deleting `neighbor` from `byte`
+still prints `byte rejected type` and skips the link to `scalar`.
+Before printing the listing the comparator checks each `neighbor`
 against a whole scenario id. The scenario can be pending. For instance,
 `logged_entry` points to `effects`. Another adjacent id cannot serve as
 the target. Run the comparator without arguments for a subset that can
@@ -303,8 +306,9 @@ The controls also check the single-input parser and checker requests
 
 After collecting the input, `--suite` runs `groups DIR/ --copies` and
 requires a quiet zero exit before checking the rows. After verifying the pin
-listing, the controls run `groups DIR/ --destruction` and require the
-same quiet success before inspecting the last solve request. Running
+listing, the controls run `groups DIR/ --destruction`. The group checks
+the final solve request and the early settler request before returning.
+The controls require quiet success before testing failed stages. Running
 both sets of checks in the group runner keeps the two programs below
 the [generator limit](../../../lyren/generate/arena.lyr).
 The group runner stages a sample through

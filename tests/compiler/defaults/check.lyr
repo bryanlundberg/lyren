@@ -84,21 +84,35 @@ let replay : bytes -> bool -> () / io, fail str, diverge :=
 let links : bytes -> u32 -> u32 -> u32 -> () / io, fail str, diverge :=
   | input i rows stop when i < stop -> (
     let end := row_end input i stop;
-    let (first, last) := row_field input (bytes "\"neighbor\"") i end;
-    match first < last with
-      | false -> ()
-      | true  -> (
-        match scenario input rows stop (first, last) with
-          | true  -> ()
-          | false -> (
-            span input (row_field input (bytes "\"id\"") i end);
-            emit (bytes " ");
-            fail "rows: unknown scenario"
-          )
-      );
+    match end - i with
+      | 0 -> ()
+      | _ -> link input (i, end) rows stop;
     links input (end + 1) rows stop
   )
   | _ _ _ _ -> ()
+
+// Without a neighbor, a rejected case would be checked as a scenario
+// and could print the same rejection without resolving its target.
+let link : bytes -> (u32, u32) -> u32 -> u32 -> () / io, fail str, diverge :=
+  | input (i, end) rows stop -> (
+    let (first, last) := row_field input (bytes "\"neighbor\"") i end;
+    let (start, finish) := row_field input (bytes "\"scenario\"") i end;
+    match (first < last, start < finish) with
+      | (false, true) -> ()
+      | (true, false) -> (
+        match scenario input rows stop (first, last) with
+          | true  -> ()
+          | false -> bad_link input i end "rows: unknown scenario"
+      )
+      | _             -> bad_link input i end "rows: expected scenario or neighbor"
+  )
+
+let bad_link : bytes -> u32 -> u32 -> str -> () / io, fail str, diverge :=
+  | input i end why -> (
+    span input (row_field input (bytes "\"id\"") i end);
+    emit (bytes " ");
+    fail why
+  )
 
 let scenario : bytes -> u32 -> u32 -> (u32, u32) -> bool / fail str, diverge :=
   | input i stop target when i < stop -> (
