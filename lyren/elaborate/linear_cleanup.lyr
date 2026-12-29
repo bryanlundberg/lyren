@@ -9,22 +9,23 @@ let env.s0.mem.(bytes)
 // A match or let can open the construction directly. A plain let may
 // hold the wrapper until the next step opens that very binding.
 let find_opening : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e index value node -> match true with
-    | _ when node = load_word b 20 -> false
-    | _ when opposite (elaborate_step e (node_start b value)) -> false
-    | _ -> (
-      let source := cleanup_subject b node;
-      let head   := first_child b source;
-      let wraps  := match true with
-        | _ when source = 0 -> false
-        | _ when opposite (node_kind b source = tree_apply) -> false
-        | _ when opposite (linear_word b head)              -> false
-        | _ when opposite (unwrapped b (next_sibling b head) = value) -> false
-        | _ -> meaning_mark e head = prelude_mark;
-      match wraps with
-        | true  -> opens_owner b e index node
-        | false -> find_opening b e index value (node + 20)
-    )
+  | b e index value node -> match node = load_word b 20 with
+    | true  -> false
+    | false -> match elaborate_step e (node_start b value) with
+      | false -> false
+      | true  -> (
+        let source := cleanup_subject b node;
+        let head   := first_child b source;
+        let wraps  := match source with
+          | 0 -> false
+          | _ when 0 < node_kind b source - tree_apply           -> false
+          | _ when 0 < unwrapped b (next_sibling b head) - value -> false
+          | _ when 0 < meaning_mark e head - prelude_mark        -> false
+          | _                                                    -> linear_word b head;
+        match wraps with
+          | true  -> opens_owner b e index node
+          | false -> find_opening b e index value (node + 20)
+      )
 
 let cleanup_subject : bytes -> u32 -> u32 :=
   | b node -> match node_kind b node with
@@ -65,10 +66,10 @@ let opens_owner : bytes -> bytes -> u32 -> u32 -> bool :=
         | _                                                      -> false
       | _ -> (
         let (head, sub) := pattern_parts b pat;
-        match true with
-          | _ when opposite (linear_word b head) -> false
-          | _ when sub = 0 -> false
-          | _              -> spends_owner b e index sub body
+        match sub with
+          | 0 -> false
+          | _ when linear_word b head -> spends_owner b e index sub body
+          | _                         -> false
       )
   )
 
@@ -76,44 +77,42 @@ let opens_owner : bytes -> bytes -> u32 -> u32 -> bool :=
 // consuming call. A local shadow of the destructor or the callee is
 // never a transfer, even when the spelling and type are identical.
 let spends_owner : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e index name step -> match true with
-    | _ when step = 0 -> false
-    | _ when opposite (elaborate_step e (node_start b step)) -> false
-    | _ -> (
-      let part := unwrapped b step;
-      let head := first_child b part;
-      let arg  := next_sibling b head;
-      match node_kind b part with
-        | 10 -> spends_owner b e index name head
-        | 17 -> spends_in_arms b e index name (first_child b arg)
-        | 22 -> (
-          let binder := first_child b head;
-          match true with
-            | _ when opposite (node_kind b binder = tree_name) -> false
-            | _ when 0 < next_sibling b binder                 -> false
-            | _ when refers_binding b e (cleanup_subject b part) name ->
-              spends_owner b e index binder (next_sibling b step)
-            | _                                                       -> false
-        )
-        | 7  -> (
-          let hit := match true with
-            | _ when opposite (refers_binding b e (unwrapped b arg) name) -> 0
-            | _ when 0 < next_sibling b arg -> 2
-            | _ when opposite (node_kind b head = tree_name) -> 2
-            | _ when makes_owner b e head 0 -> 1
-            | _ when meaning_mark e head = declared_mark + index + 1 -> 1
-            | _                                                      -> 0;
-          match hit with
-            | 1 -> true
-            | 2 -> false
-            | _ -> spends_owner b e index name (next_sibling b step)
-        )
-        | _  -> false
-    )
+  | b e index name step -> (
+    let part := match step with
+      | 0 -> 0
+      | _ when elaborate_step e (node_start b step) -> unwrapped b step
+      | _                                           -> 0;
+    let head := first_child b part;
+    let arg  := next_sibling b head;
+    match node_kind b part with
+      | _ when part = 0 -> false
+      | 10              -> spends_owner b e index name head
+      | 17              -> spends_in_arms b e index name (first_child b arg)
+      | 22 -> (
+        let binder := first_child b head;
+        match true with
+          | _ when 0 < node_kind b binder - tree_name -> false
+          | _ when 0 < next_sibling b binder          -> false
+          | _ when refers_binding b e (cleanup_subject b part) name ->
+            spends_owner b e index binder (next_sibling b step)
+          | _                                                       -> false
+      )
+      | 7  -> match refers_binding b e (unwrapped b arg) name with
+        | false -> spends_owner b e index name (next_sibling b step)
+        | true  -> match true with
+          | _ when 0 < next_sibling b arg           -> false
+          | _ when 0 < node_kind b head - tree_name -> false
+          | _ when makes_owner b e head 0           -> true
+          | _ when meaning_mark e head = declared_mark + index + 1 -> true
+          | _ -> spends_owner b e index name (next_sibling b step)
+      | _  -> false
+  )
 
 let spends_in_arms : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e index name arm -> match true with
-    | _ when arm = 0 -> false
-    | _ when opposite (spends_owner b e index name (clause_body b arm)) -> false
-    | _ when next_sibling b arm = 0 -> true
-    | _ -> spends_in_arms b e index name (next_sibling b arm)
+  | b e index name arm -> match arm with
+    | 0 -> false
+    | _ -> match spends_owner b e index name (clause_body b arm) with
+      | false -> false
+      | true  -> match next_sibling b arm with
+        | 0    -> true
+        | next -> spends_in_arms b e index name next

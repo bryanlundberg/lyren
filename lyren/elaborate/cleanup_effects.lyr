@@ -12,11 +12,11 @@ let generic_cleanups := 99264
 // Lies in [99268, 99272).
 let capture_cleanup_log := 99268
 
-// Bitset of declarations (1024 bits = 128 bytes) whose destructor moved its
-// nominal receiver whole. Lies in [99272, 99400).
-let cleanup_moved     := 99272
+// One byte per declaration (1024 bytes), set when its destructor moved its
+// nominal receiver whole. Lies in [97728, 98752), before unwind_marks.
+let cleanup_moved     := 97728
 
-let cleanup_moved_end := 99400
+let cleanup_moved_end := 98752
 
 // Restore capture_cleanup_log after a closure body, propagate outer captures,
 // refuse plain arrow coercions and mark the closure type when it owns a logger.
@@ -42,43 +42,35 @@ let finish_closure_cleanup :
       )
   )
 
-// When stop is 0, test whether declaration i's destructor moved its receiver
-// (returns 0 or 1). Otherwise scan bindings [i, stop) in the current clause
-// or arm and set the bit if the destructor's nominal receiver moved whole.
+// Scan bindings [i, stop) in the current clause or arm and mark the active
+// destructor declaration if its nominal receiver moved whole.
 let note_cleanup_receiver : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e i stop body -> (
     let cur   := load_word e elaborate_decl_now % raised_loan;
-    let decl  := cur - 1;
     let value := match cur with
       | 0 -> 0
-      | _ -> declaration_value e decl;
+      | _ -> declaration_value e (cur - 1);
     let skip := match body with
       | 0 -> false
       | _ -> node_with b (unwrapped b body) tree_match match_of_clauses;
-    let which := match stop with
-      | 0 -> i
-      | _ -> decl;
-    let at  := cleanup_moved + which / 8;
-    let m   := which % 8;
-    let bit := (1 + m % 2) * (1 + 3 * (m / 2 % 2)) * (1 + 15 * (m / 4));
     match true with
-      | _ when stop = 0            -> get (e, at) / bit % 2
-      | _ when cur = 0             -> 0
-      | _ when may_capture e       -> 0
-      | _ when skip                -> 0
-      | _ when opposite (i < stop) -> 0
-      | _ when opposite (node_kind b value = tree_clauses) -> 0
-      | _ when opposite (node_fact b value = cleanup_type) -> 0
+      | _ when cur = 0       -> 0
+      | _ when may_capture e -> 0
+      | _ when skip          -> 0
+      | _ when stop < i + 1  -> 0
+      | _ when 0 < node_kind b value - tree_clauses -> 0
+      | _ when 0 < node_fact b value - cleanup_type -> 0
       | _ -> (
+        let decl  := cur - 1;
         let dty   := resolve e (declaration_type e decl);
         let recv  := destroyed_index e (resolve e (type_first   e dty));
         let bound := destroyed_index e (resolve e (binding_type e i));
         let _     := match true with
-          | _ when opposite (binding_moved e i) -> 0
-          | _ when is_parted e i                -> 0
-          | _ when recv = 0     -> 0
-          | _ when recv = bound -> put (e, at, with_flag (get (e, at)) bit)
-          | _                   -> 0;
+          | _ when 0 < recv - bound  -> 0
+          | _ when recv = 0          -> 0
+          | _ when is_parted e i     -> 0
+          | _ when binding_moved e i -> put (e, cleanup_moved + decl, 1)
+          | _                        -> 0;
         note_cleanup_receiver b e (i + 1) stop body
       )
   )
@@ -90,37 +82,38 @@ let drops_log_flag : bytes -> u32 -> u32 -> u32 :=
     match t - elaborate_type_base < load_word e 116 - elaborate_type_base with
       | false -> 0
       | true  -> (
-      let at   := elaborate_plain_base + (t - elaborate_type_base) / 16;
-      let bit  := get (e, at) / 2 % 2;
-      let prod := match mode < elaborate_type_base with
-        | true  -> false
-        | false -> match type_kind e t = type_product with
-          | true  -> type_kind e mode = type_future
-          | false -> false;
-      match true with
-        | _ when mode = 0 -> bit
-        | _ when mode = 1 -> put (e, at, with_flag (get (e, at)) 2)
-        | _ when prod     -> (
-          let _ := drops_log_flag e (resolve e (type_first e t)) mode;
-          drops_log_flag e (type_second e t) mode
-        )
-        | _ when 0 < bit  -> drops_log_flag e mode 1
-        | _               -> 0
-    )
+        let at   := elaborate_plain_base + (t - elaborate_type_base) / 16;
+        let byte := get (e, at);
+        let bit  := byte / 2 % 2;
+        match mode with
+          | 0 -> bit
+          | 1 -> put (e, at, byte + 2 * (1 - bit))
+          | _ when type_kind e t = type_product -> match type_kind e mode with
+            | 14 -> (
+              let _ := drops_log_flag e (resolve e (type_first e t)) mode;
+              drops_log_flag e (type_second e t) mode
+            )
+            | _ when 0 < bit -> drops_log_flag e mode 1
+            | _              -> 0
+          | _ when 0 < bit -> drops_log_flag e mode 1
+          | _              -> 0
+      )
 
 let partial_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e cur at made -> (
-    let m := resolve e made;
-    let c := resolve e cur;
-    match true with
-      | _ when load_word e first_cleanup = declaration_count e -> made
-      | _ when elaborate_failed e -> made
-      | _ when opposite (type_kind e m = type_arrow) -> made
-      | _ when opposite (limited e m)                -> made
-      | _ when c = m -> made
-      | _ when opposite (elaborate_step e at)        -> made
-      | _ when opposite (type_kind e c = type_arrow) -> made
-      | _ -> (
+    let m  := resolve e made;
+    let c  := resolve e cur;
+    let ok := match true with
+      | _ when load_word e first_cleanup = declaration_count e -> false
+      | _ when elaborate_failed e             -> false
+      | _ when 0 < type_kind e m - type_arrow -> false
+      | _ when c = m -> false
+      | _ when 0 < type_kind e c - type_arrow -> false
+      | _ when limited e m -> elaborate_step e at
+      | _                  -> false;
+    match ok with
+      | false -> made
+      | true  -> (
         let hit := match drops_log_flag e c 0 with
           | 0 -> finish_fail_cleanup b e 0 0 (type_first e c) at
           | _ -> 1;
@@ -138,8 +131,8 @@ let partial_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // When link is 0, mark type parameter t as dropped and follow copy_links if
 // recursive declarations are open. Otherwise walk link looking for t.
 let note_param_dropped : bytes -> u32 -> u32 -> u32 :=
-  | e t link -> match true with
-    | _ when link = 0 -> match get (e, t + 3) with
+  | e t link -> match link with
+    | 0 -> match get (e, t + 3) with
       | 1 -> 0
       | _ -> (
         let _ := put (e, t + 3, 1);
@@ -147,11 +140,10 @@ let note_param_dropped : bytes -> u32 -> u32 -> u32 :=
           | 0 -> 0
           | _ -> note_param_dropped e t (load_word e copy_links)
       )
-    | _ when opposite (elaborate_step e 0) -> 0
-    | _ -> (
+    | _ when elaborate_step e 0 -> (
       let follower := resolve e (type_effects e link);
       let _        := match true with
-        | _ when opposite (type_first e link = t) -> 0
+        | _ when 0 < type_first e link - t -> 0
         | _ when type_kind e follower = type_parameter ->
           note_param_dropped e follower 0
         | _                                            -> 0;
@@ -160,6 +152,7 @@ let note_param_dropped : bytes -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | _ -> note_param_dropped e t next
     )
+    | _                         -> 0
 
 let record_generic_params : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e parameter state at ty -> match true with
@@ -168,68 +161,60 @@ let record_generic_params : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when elaborate_failed e -> ty
     | _ -> (
       let own := type_effects e parameter;
-      let _   := match type_kind e parameter = type_parameter with
-        | false -> 0
-        | true  -> (
-          let (tag, a, c) := match true with
-            | _ when state = 3 -> (2, ty, own)
-            | _ when get (e, parameter + 3) = 1 -> (0, own, at)
-            | _ when state < 2 -> (1, parameter, own)
-            | _                -> (3, 0, 0);
-          match tag with
-            | 3 -> 0
-            | _ -> store_word e generic_cleanups
-              (new_type e tag a (load_word e generic_cleanups) c at)
-        );
+      let cur := load_word e generic_cleanups;
+      let _   := match type_kind e parameter with
+        | 42 when state = 3 ->
+          store_word e generic_cleanups (new_type e 2 ty cur own at)
+        | 42 when get (e, parameter + 3) = 1 ->
+          store_word e generic_cleanups (new_type e 0 own cur at at)
+        | 42 when state < 2 ->
+          store_word e generic_cleanups (new_type e 1 parameter cur own at)
+        | _                 -> 0;
       record_generic_params e (type_second e parameter) state at ty
     )
 
 let sweep_generic_cleanups : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node stop -> (
-    let done := match true with
-      | _ when node = stop -> true
-      | _ when node = 0    -> true
-      | _                  -> elaborate_failed e;
-    match done with
-      | true  -> store_word e generic_cleanups stop
-      | false -> (
-        let first := type_first   e node;
-        let eff   := type_effects e node;
-        let kind  := type_kind    e node;
-        let ty    := match kind with
-          | 0 -> first
-          | 2 -> (
-            let _ := counted_inputs b e first 1 0;
-            match row_has (body_effects e) effect_state with
-              | true  -> eff
-              | false -> 0
-          )
-          | _ when get (e, first + 3) = 1 -> eff
-          | _                             -> 0;
-        let at := match kind with
-          | 0 -> eff
-          | _ -> 0;
-        let _ := counted_effect b e ty at 1;
-        sweep_generic_cleanups b e (type_second e node) stop
-      )
-  )
+  | b e node stop -> match true with
+    | _ when node = stop        -> store_word e generic_cleanups stop
+    | _ when node = 0           -> store_word e generic_cleanups stop
+    | _ when elaborate_failed e -> store_word e generic_cleanups stop
+    | _ -> (
+      let first := type_first   e node;
+      let eff   := type_effects e node;
+      let kind  := type_kind    e node;
+      let ty    := match kind with
+        | 0 -> first
+        | 2 -> (
+          let _ := counted_inputs b e first 1 0;
+          match row_has (body_effects e) effect_state with
+            | true  -> eff
+            | false -> 0
+        )
+        | _ when get (e, first + 3) = 1 -> eff
+        | _                             -> 0;
+      let at := match kind with
+        | 0 -> eff
+        | _ -> 0;
+      let _ := counted_effect b e ty at 1;
+      sweep_generic_cleanups b e (type_second e node) stop
+    )
 
 let holder_prelude_head : bytes -> bytes -> u32 -> bool :=
   | b e head -> (
-    let code  := word_code b head;
-    let known := match true with
-      | _ when code = 1           -> true
-      | _ when code - word_ok < 2 -> true
-      | _                         -> code - word_inl < 2;
-    match known with
-      | true  -> prelude_head b e head code
-      | false -> false
+    let code := word_code b head;
+    match code with
+      | 1 -> prelude_head b e head 1
+      | _ when code - word_ok < 2  -> prelude_head b e head code
+      | _ when code - word_inl < 2 -> prelude_head b e head code
+      | _                          -> false
   )
 
-let begin_fail_cleanup : bytes -> u32 -> (u32, u32) :=
-  | e guard -> match true with
+let begin_fail_cleanup : bytes -> u32 -> u32 -> (u32, u32) :=
+  | e guard ty -> match true with
     | _ when guard = 0 -> (0, 1)
+    | _ when ty = 0    -> (0, 1)
     | _ when load_word e first_cleanup = declaration_count e -> (0, 1)
+    | _ when type_kind e (resolve e ty) < 6 -> (0, 1)
     | _ -> (
       let saved  := body_effects e;
       let marker := arena_mark e;
@@ -239,7 +224,7 @@ let begin_fail_cleanup : bytes -> u32 -> (u32, u32) :=
 
 // When marker > 1 (carrying arena_mark + 2), restore merged effects after a
 // later component or argument may fail and charge ty when effect_fail was added.
-// When marker = 1, no-op. When marker = 0, probe counted_effect b e ty at 1.
+// When marker = 0, probe counted_effect b e ty at 1.
 let finish_fail_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e saved marker ty at -> match marker with
     | 0 -> (
@@ -253,13 +238,13 @@ let finish_fail_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ -> merge_words e prev added;
       let _   := restore_effects e next;
       let cur := load_word e capture_cleanup_log;
-      match true with
-        | _ when opposite (row_has added effect_log) -> 0
-        | _ when saved = 0           -> 1
-        | _ when cur - 1 < saved - 1 -> 0
-        | _                          -> store_word e capture_cleanup_log saved
+      match row_has added effect_log with
+        | false -> 0
+        | true  -> match saved with
+          | 0 -> 1
+          | _ when cur - 1 < saved - 1 -> 0
+          | _                          -> store_word e capture_cleanup_log saved
     )
-    | 1 -> 0
     | _ -> (
       let added := body_effects e - (marker - 2);
       let _     := restore_effects e (merge_words e saved added);

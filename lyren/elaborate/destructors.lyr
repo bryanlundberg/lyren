@@ -32,7 +32,7 @@ let sweep_cleanups : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> stop;
     match true with
       | _ when load_word e first_cleanup = declaration_count e -> 0
-      | _ when opposite (i < limit) -> 0
+      | _ when limit < i + 1 -> 0
       | _ -> (
         let moved   := name_state e i % state_perhaps = 1;
         let dropped := match moved with
@@ -95,7 +95,7 @@ let counted_arrow : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           let ty := resolve e (check_declaration b e i);
           match true with
             | _ when elaborate_failed e -> 1
-            | _ when opposite (type_kind e ty = type_arrow) ->
+            | _ when 0 < type_kind e ty - type_arrow ->
               unsupported e missing_destructor at + 1
             | _ when destroyed_index e (first_type e ty) = owner -> ty
             | _                                                  -> 0
@@ -116,7 +116,7 @@ let counted_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when inner = 0          -> 0
       | _ when elaborate_failed e -> 0
       | _ when load_word e first_cleanup = declaration_count e -> 0
-      | _ when opposite (type_kind e t = type_arrow)           -> 0
+      | _ when 0 < type_kind e t - type_arrow -> 0
       | _ -> (
         let mode := match inner = 1 with
           | true  -> 1
@@ -137,29 +137,11 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when load_word e first_cleanup = declaration_count e -> 0
     | _ when ty = 0             -> 0
     | _ when elaborate_failed e -> 0
-    | _ when opposite (elaborate_step e at) -> 0
-    | _ -> (
+    | _ when elaborate_step e at -> (
       let t     := resolve e ty;
       let kind  := type_kind  e t;
       let first := type_first e t;
-      let shape := match kind with
-        | 10 -> 4
-        | 14 -> 4
-        | 17 -> 3
-        | 33 -> 2
-        | 44 -> 2
-        | 48 -> 2
-        | 7  -> 1
-        | _ when kind - 15 < 2 -> 1
-        | 27 -> 1
-        | _ when kind - 29 < 2 -> 1
-        | 43 -> 1
-        | 46 -> 1
-        | 58 -> 1
-        | 68 -> 1
-        | 77 -> 1
-        | _  -> 0;
-      match true with
+      match kind with
         | _ when kind - type_rc < 2 -> (
           let next := match mode with
             | 2 -> 2
@@ -170,13 +152,13 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
             );
           counted_effect b e first at next
         )
-        | _ when kind = 6  -> (
+        | 6  -> (
           let _ := match mode with
             | 1 -> check_counted_cleanup b e (first + 1) at false
             | _ -> 0;
           counted_effect b e (type_second e t) at mode
         )
-        | _ when kind = 11 -> match mode with
+        | 11 -> match mode with
           | 0 -> 0
           | 1 -> (
             let _ := drops_log_flag e t 1;
@@ -184,36 +166,47 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
               (new_type e 0 t (load_word e generic_cleanups) at at)
           )
           | _ -> drops_log_flag e t 1
-        | _ when kind = 42 -> match mode with
+        | 42 -> match mode with
           | 0 -> 0
           | _ -> note_param_dropped e t 0
-        | _ when shape = 4 -> match mode * drops_log_flag e t 0 with
+        | 10 -> match mode * drops_log_flag e t 0 with
           | 1 -> add_effect_word e effect_log
           | _ -> 0
-        | _ when shape = 0 -> 0
-        | _ when shape = 1 -> counted_effect b e first at mode
-        | _ -> (
-          let left := match shape with
-            | 3 -> field_type e t
-            | _ -> first;
-          let right := match shape with
-            | 3 -> next_field e t
-            | _ -> type_second e t;
+        | 14 -> match mode * drops_log_flag e t 0 with
+          | 1 -> add_effect_word e effect_log
+          | _ -> 0
+        | 17 -> (
           let _ := match branch e at with
             | false -> 0
-            | true  -> ascend e (counted_effect b e left at mode);
-          counted_effect b e right at mode
+            | true  -> ascend e (counted_effect b e (field_type e t) at mode);
+          counted_effect b e (next_field e t) at mode
         )
+        | _ when (kind - 33) * (kind - 44) * (kind - 48) = 0 -> (
+          let _ := match branch e at with
+            | false -> 0
+            | true  -> ascend e (counted_effect b e first at mode);
+          counted_effect b e (type_second e t) at mode
+        )
+        | _ -> match kind with
+          | 7 -> counted_effect b e first at mode
+          | _ when kind - 15 < 2 -> counted_effect b e first at mode
+          | 27 -> counted_effect b e first at mode
+          | _ when kind - 29 < 2 -> counted_effect b e first at mode
+          | 43 -> counted_effect b e first at mode
+          | 46 -> counted_effect b e first at mode
+          | 58 -> counted_effect b e first at mode
+          | 68 -> counted_effect b e first at mode
+          | 77 -> counted_effect b e first at mode
+          | _  -> 0
     )
+    | _                          -> 0
 
 // One broken contract in an overload set is an error, whatever the others are.
 let check_destructors : bytes -> bytes -> u32 -> u32 :=
   | b e index -> match true with
     | _ when index = declaration_count e -> 0
     | _ when elaborate_failed e          -> 0
-    | _ when opposite (drop_word b (declaration_name e index)) ->
-      check_destructors b e (index + 1)
-    | _ -> (
+    | _ when drop_word b (declaration_name e index) -> (
       let ty := declaration_type e index;
       let at := node_start b (declaration_name e index);
       let _  := match judge_destructor b e index ty with
@@ -222,9 +215,9 @@ let check_destructors : bytes -> bytes -> u32 -> u32 :=
           let rty   := resolve e ty;
           let value := declaration_value e index;
           let ok    := match true with
-            | _ when opposite (type_kind e rty = type_arrow)     -> false
-            | _ when opposite (node_kind b value = tree_clauses) -> false
-            | _ when 0 < note_cleanup_receiver b e index 0 0     -> false
+            | _ when 0 < type_kind e rty - type_arrow     -> false
+            | _ when 0 < node_kind b value - tree_clauses -> false
+            | _ when 0 < get (e, cleanup_moved + index)   -> false
             | _ -> node_fact b value = cleanup_type;
           match ok with
             | true  -> check_owner_sites b e index
@@ -234,6 +227,7 @@ let check_destructors : bytes -> bytes -> u32 -> u32 :=
         | _ -> reject_rule e rule_destructor at;
       check_destructors b e (index + 1)
     )
+    | _                                             -> check_destructors b e (index + 1)
 
 // The plan is made before type checking. Check the resolved head of
 // each cleanup call, so a local named drop cannot take its place. A
@@ -241,42 +235,43 @@ let check_destructors : bytes -> bytes -> u32 -> u32 :=
 // makes the declaration unsupported.
 let check_owner_sites : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e index owner node at -> match true with
-    | _ when node = load_word b 20          -> 0
-    | _ when opposite (elaborate_step e at) -> 0
-    | _ -> (
+    | _ when node = load_word b 20 -> 0
+    | _ when elaborate_step e at   -> (
       let ty     := noted_type e node;
       let fact   := node_fact b node;
       let head   := first_child b node;
       let builds := builds_owner b e head owner;
       let same_o := destroyed_index e ty = owner;
-      let call_c := match fact = cleanup_call with
-        | true  -> true
-        | false -> match fact = cleanup_failure with
-          | true  -> 0 < ty
-          | false -> false;
+      let call_c := match fact with
+        | 3 -> true
+        | 7 -> 0 < ty
+        | _ -> false;
       let bad := match node_kind b node with
         | _ when builds_owner b e (next_sibling b node) owner -> true
         | 7 when fact = cleanup_value -> match true with
           | _ when same_o -> opposite (makes_owner b e head owner)
           | _ when ty = 0 -> false
           | _             -> builds
-        | 7 when builds -> match true with
-          | _ when opposite same_o -> true
-          | _ when opposite (makes_owner b e head owner) -> true
-          | _ -> opposite (find_opening b e index node syntax_node_base)
-        | _ when builds -> true
+        | 7 when builds -> (
+          let made := match same_o with
+            | true  -> makes_owner b e head owner
+            | false -> false;
+          match made with
+            | false -> true
+            | true  -> opposite (find_opening b e index node syntax_node_base)
+        )
         | 7 when fact = cleanup_transfer -> opposite (makes_owner b e head 0)
         | 7 when fact = cleanup_holder   -> (
           let dty   := resolve e (declaration_type e index);
           let input := resolve e (type_first e dty);
           match true with
-            | _ when opposite (holder_prelude_head b e head)     -> true
-            | _ when opposite (type_kind e input = type_nominal) -> true
-            | _ -> 1 < type_effects e dty
+            | _ when 0 < type_kind e input - type_nominal -> true
+            | _ when holder_prelude_head b e head         -> 1 < type_effects e dty
+            | _                                           -> true
         )
         | 7 when call_c -> match same_global b head (declaration_name e index) with
           | true  ->
-            opposite (meaning_mark e head = declared_mark + index + 1)
+            0 < meaning_mark e head - (declared_mark + index + 1)
           | false -> false
         | 7 when fact = cleanup_field -> (
           let clause := first_child b (declaration_value e index);
@@ -285,33 +280,35 @@ let check_owner_sites : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let fhead  := first_child b body;
           let hty    := noted_type e head;
           match true with
-            | _ when opposite (node_kind b body = tree_apply) -> true
-            | _ when opposite (target - declared_mark - 1 < declaration_count e) -> true
+            | _ when 0 < node_kind b body - tree_apply -> true
+            | _ when declaration_count e - 1 < target - declared_mark - 1 -> true
             | _ when fhead = 0 -> true
-            | _ when opposite (meaning_mark e fhead = target) -> true
+            | _ when 0 < meaning_mark e fhead - target -> true
             | _ -> wrong_field_inputs b e (next_sibling b head) hty
         )
-        | _ when opposite same_o -> false
-        | 7 -> true
-        | 9 -> true
-        | _ -> false;
+        | 7 -> same_o
+        | 9 -> match builds with
+          | true  -> true
+          | false -> same_o
+        | _ -> builds;
       match bad with
         | true  -> unsupported e missing_destructor at
         | false -> check_owner_sites b e index owner (node + 20) at
     )
+    | _                            -> 0
 
 // Check every input, including fields borrowed or copied by the helper.
 let wrong_field_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e path ty -> match path with
     | 0             -> false
     | _ when ty = 0 -> true
-    | _ when opposite (type_kind e ty = type_arrow) -> true
+    | _ when 0 < type_kind e ty - type_arrow -> true
     | _ -> (
       let kind    := type_kind e (first_type e ty);
-      let allowed := match true with
-        | _ when kind = type_box -> true
-        | _ when kind = type_ref -> true
-        | _                      -> kind - type_bool < 2;
+      let allowed := match kind with
+        | 29 -> true
+        | 8  -> true
+        | _  -> kind - type_bool < 2;
       match allowed with
         | false -> true
         | true  ->
@@ -323,9 +320,9 @@ let wrong_field_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
 // Inspect both links to names. Only the head of a planned construction
 // may have this type.
 let builds_owner : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e name owner -> match true with
-    | _ when name = 0 -> false
-    | _ when opposite (node_kind b name = tree_name) -> false
+  | b e name owner -> match name with
+    | 0 -> false
+    | _ when 0 < node_kind b name - tree_name -> false
     | _ -> (
       let ty := noted_type e name;
       match type_kind e ty = type_arrow with
@@ -337,9 +334,9 @@ let builds_owner : bytes -> bytes -> u32 -> u32 -> bool :=
 // declaration that takes an owned cleanup input (when owner = 0). Check the
 // declaration, since a local can hide a function of the same name and type.
 let makes_owner : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e head owner -> match true with
-    | _ when head = 0 -> false
-    | _ when opposite (node_kind b head = tree_name) -> false
+  | b e head owner -> match head with
+    | 0 -> false
+    | _ when 0 < node_kind b head - tree_name -> false
     | _ -> (
       let target := meaning_mark e head;
       let direct := match owner with
@@ -348,21 +345,21 @@ let makes_owner : bytes -> bytes -> u32 -> u32 -> bool :=
       let index := target - declared_mark - 1;
       match true with
         | _ when direct -> true
-        | _ when opposite (index < declaration_count e) -> false
-        | _ -> (
+        | _ when index < declaration_count e -> (
           let value := declaration_value e index;
           let ty    := resolve e (declaration_type e index);
           let want  := match owner with
             | 0 -> cleanup_input
             | _ -> cleanup_factory;
           match true with
-            | _ when opposite (node_kind b value = tree_clauses) -> false
-            | _ when opposite (node_fact b value = want)         -> false
-            | _ when opposite (type_kind e ty = type_arrow)      -> false
+            | _ when 0 < node_kind b value - tree_clauses -> false
+            | _ when 0 < node_fact b value - want         -> false
+            | _ when 0 < type_kind e ty - type_arrow      -> false
             | _ when owner = 0 ->
               0 < destroyed_index e (first_type e ty)
             | _ -> destroyed_index e (resolve e (type_second e ty)) = owner
         )
+        | _                                  -> false
     )
 
 // Zero for an ordinary function, one for a destructor and two for a broken one. An
@@ -391,11 +388,10 @@ let judge_destructor : bytes -> bytes -> u32 -> u32 -> u32 :=
               | _ when head = 0         -> false
               | _ when copyable e input -> false
               | _ when 0 < effect_bits row / 4 % 8 -> false
-              | _ when opposite
-                  (name_module b (declaration_name e (head - 1))
-                   = name_module b (declaration_name e index)) -> false
-              | _ when opposite (out = type_unit) -> false
-              | _                                 -> distinct;
+              | _ when 0 < name_module b (declaration_name e (head - 1))
+                  - name_module b (declaration_name e index) -> false
+              | _ when 0 < out - type_unit -> false
+              | _                          -> distinct;
             match ok with
               | true  -> 1
               | false -> 2
