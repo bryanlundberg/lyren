@@ -24,6 +24,8 @@ that their result can have, from
 
 - the decoded magnitude of a numeral, including one matched under `some`,
 - the width of `x` under `nat x` or `int x`,
+- a direct call to a single clause with one named input and a body of
+  `nat e` or `int e`, if the checker supplied the fixed type of `e`,
 - the operands of an operator inside,
 - an immutable local whose initializer has a bound.
 
@@ -33,6 +35,11 @@ bound with the local after reading the initializer in the outer scope, so a new
 binding of the same name cannot use the old bound by mistake. See the
 [placement examples](../../tests/compiler/placement/lists/exact.txt) and
 [grid capacity](../../tests/programs/grid_capacity.lyr).
+
+[Measurement span](../../tests/programs/measurement_span.lyr) widens each
+reading to an `int` before subtracting. The generator reads the conversion
+mark in the callee. A [local function](../../tests/next/refusals/exact_shadowed.lyr)
+with the same name does not inherit a bound from the declaration.
 
 Any other operand may fill its words. A result that may need more is unsupported
 `expression`. So `nat 18446744073709551615 + nat 1` runs, and so does `nat x * nat x` of
