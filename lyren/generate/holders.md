@@ -39,7 +39,9 @@ let first_or : u32 -> option (box u32) -> box u32 / alloc, fail oom :=
   name for an owner in the box is a loan again. The same holds for `(a, box n)`.
 - **Loans inside.** `option (ref (box u32))` has the handle of the box behind its tag, and
   an option of a loan of a product with owners a copy of its words. Neither owns
-  anything, so it copies and nothing drops it. An option of `mut u32` or `mut bool`
+  anything, so it copies and nothing drops it. The `x` of `some x` stays with its scope
+  where the checker says that the option [lends it](owners.md#loans), see `named_loan` in
+  [options.lyr](options.lyr), also in a clause. An option of `mut u32` or `mut bool`
   keeps the scalar’s place behind its tag. A literal pattern reads that place, and a
   name binds it so a write reaches the caller. An exclusive loan of an owner in an
   option, and a loan of an owner in a result or a product, are unsupported.

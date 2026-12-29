@@ -462,7 +462,7 @@ let constructor_is_call := (
     checker := next,
     verdict := accept,
   ),
-  execute := (status := pass, value := "1", native := pending),
+  execute := (status := pass, value := "1", native := pass),
 )
 
 // The field is read through the loan. The token goes after that.
@@ -511,6 +511,122 @@ let field_behind_call := (
   execute := (
     status := pass,
     trace := ("tell 4", "closed 3", "next 4"),
+    native := pass,
+  ),
+)
+
+// Each option lends its own token until the let ends. The last one made goes first.
+let options_in_let := (
+  id := "MEM.BORROW.663",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let make : u32 -> rc token / log, alloc, fail oom :=
+      | n -> rc.new (token n)
+
+    let held : option (ref (rc token)) -> u32 / log :=
+      | none   -> 0
+      | some t -> (
+        let (token n) := rc.view t;
+        log "read ${n}";
+        n
+      )
+
+    let main :=
+      | () -> (
+        let n := held none + held (some (make 1)) + held (some (make 2));
+        log "sum ${n}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("read 1", "read 2", "closed 2", "closed 1", "sum 3"),
+    native := pass,
+  ),
+)
+
+// A later argument fails while the option waits. Its token still goes.
+let option_behind_failure := (
+  id := "MEM.BORROW.664",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let make : u32 -> rc token / log, alloc, fail oom :=
+      | n -> rc.new (token n)
+
+    let fails : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let held : option (ref (rc token)) -> u32 -> u32 :=
+      | none n     -> n
+      | (some _) n -> n + 1
+
+    let main :=
+      | () -> (
+        let r := with attempt
+          held (some (make 3)) (fails 4);
+        match r with
+          | ok _  -> log "done"
+          | err _ -> log "failed"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, trace := ("closed 3", "failed"), native := pass),
+)
+
+// A clause only lends the record that has a name, which goes at the end of its scope.
+let option_in_clause := (
+  id := "MEM.BORROW.665",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let make : u32 -> rc token / log, alloc, fail oom :=
+      | n -> rc.new (token n)
+
+    let pair := (
+      t : rc token,
+      n : u32
+    )
+
+    let held : option (ref pair) -> u32 :=
+      | none   -> 0
+      | some p -> p.n
+
+    let main :=
+      | () -> (
+        let p   := pair (t := make 5, n := 7);
+        let get :=
+          | () -> held (some p);
+        log "got ${get ()}";
+        log "size ${p.n}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("got 7", "size 7", "closed 5"),
     native := pass,
   ),
 )

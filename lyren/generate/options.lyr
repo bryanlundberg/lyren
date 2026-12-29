@@ -51,10 +51,33 @@ let lower_none : bytes -> bytes -> u32 -> (u32, u32) :=
 // The words of some e wait on the unwind stack, as lower_onto leaves them.
 let some_onto : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b argument -> (
-    let at := node_start b argument;
-    let _  := push_unwind g 0 (constant_operand option_some) at;
-    let (payload, words) := lower_onto g b argument;
+    let at   := node_start b argument;
+    let _    := push_unwind g 0 (constant_operand option_some) at;
+    let lent := named_loan g b argument;
+    let (payload, words) := match lent with
+      | 0 -> lower_onto g b argument
+      | _ -> (
+        let (found, operand) := lower_argument g b argument lent;
+        let ty := passed_type found lent;
+        match generation_failed g with
+          | true  -> (0, 0)
+          | false -> (ty, push_words g ty operand 0 0 at)
+      );
     (option_type g payload lacking_instance at, words + 1)
+  )
+
+// The loan that some x holds of an owner x, which stays where it is, or zero. Only the
+// type that the call chose tells that, so the checker does, see mark_places. A clause
+// has a loan of an owner around it already, and lends it on.
+let named_loan : bytes -> bytes -> u32 -> u32 :=
+  | g b argument -> (
+    let name  := unwrapped b argument;
+    let owner := owner_of (unplaced (path_type g b name));
+    match true with
+      | _ when opposite (node_kind b name = tree_name) -> 0
+      | _ when opposite (node_height b name / 2 = 64)  -> 0
+      | _ when owned owner -> loan_of owner
+      | _                  -> 0
   )
 
 let none_onto : bytes -> bytes -> u32 -> (u32, u32) :=
