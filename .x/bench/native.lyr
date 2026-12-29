@@ -232,12 +232,34 @@ let csv_results : bytes -> u32 -> bytes -> u32 :=
     | clipped_slot -> fail "Incomplete native sample slot.\n"
     | emit_row row -> (
       let (next, exe, (middle, first, last, rss)) := row;
-      let fields := (bytes_at exe, middle, first, last, rss);
+      let fields := (executable_size exe, middle, first, last, rss);
       let end    := native_fields fields data;
       let _      := ensure (0 < end) "Incomplete native CSV row.\n";
       let tail   := record_bytes data 0 end;
       let _      := extend "compare.log" (append (basename exe) tail);
       csv_results t next data
+    )
+
+// Avoid storing another copy of an executable for a size-only field.
+// read_all keeps the same short-input and I/O errors as file.
+let executable_size : u32 -> u32 :=
+  | path -> (
+    let fd    := io_result (host_open (0, 0, buffer path));
+    let total := extent fd;
+    let _     := position_fd fd 0;
+    let n     := read_executable fd total 0;
+    let _     := io_result (host_close fd);
+    n
+  )
+
+let read_executable : u32 -> u32 -> u32 -> u32 :=
+  | fd total used -> match executable_step total used with
+    | invalid_extent  -> fail "Report driver I/O failed.\n"
+    | verified_size n -> n
+    | read_chunk step -> (
+      let (start, count, next) := step;
+      let _ := read_all fd (scratch 0) start count;
+      read_executable fd total next
     )
 
 let native_header : u32 -> u32 :=
