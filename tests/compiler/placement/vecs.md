@@ -39,7 +39,7 @@ say of them. The expected events and values come from the rules of
 | vec_slice_conflict | A view of `option (box u32)`, now stored inline as two words in vecs to match arrays. | `heap+4`, `r+[1]`, `heap-4`, `r-[1]`, `heap 1`, `value 1` |
 | vec_slice_conflict_fin | Count a view before and after two pushes of `fin 1` elements, which take no storage. | `heap 0`, `value (0, 2)` |
 | vec_slice_conflict_flat | Count a view of `(u8, array u32 3)`. | `heap 0`, `value 0` |
-| vec_slice_conflict_get | A lookup in a view of `result string u32` needs matching storage. The evaluator returns 1. | unsupported expression at `vec.view` |
+| vec_slice_conflict_get | Read both tags of `result string u32`, count index evaluations, pipe a view to an out-of-bounds lookup, then pop the last result. | `heap 0`, `value (2, 7, 1, 1, 7)`, in parts |
 | vec_slice_conflict_result | Count a view of `result string u32` after a push. | `r+[1]`, `r-[1]`, `heap 0`, `value 1` |
 | vec_slice_conflict_size | General `len` counts a view through a loan before and after each push. | `r+[1]`, `r+[2]`, `r-[1]`, `r-[2]`, `heap 0`, `value (0, 1, 2)` |
 | vec_slice_conflict_texts | Count a view of a record with nine `string` fields. | `heap 0`, `value 0` |
@@ -82,6 +82,10 @@ say of them. The expected events and values come from the rules of
 | vec_slice_escape_swap_row | `mem.swap` with a local `has_block` row from an inner local arena through a `mut` slice. | rejected region at `mem.swap` |
 | vec_slice_escape_vec_match | Writing an inner local-arena box through a slice of a vec field matched out of `vs[0]` (`index_vec`). | rejected region at `s` |
 | vec_slice_flat_array | Plain-array `mut (slice flat)` over `array flat 2`: indexing, range, element write, and whole-array field write. | `heap 0`, `value (40, 70, 3, 4)` |
+| vec_slice_lookup_array | Read a box and an array through `slice.get`, then read both from the vec. | `heap+5`, `r+[1]`, `heap-5`, `r-[1]`, `heap 1`, `value (8, 2, 5)` |
+| vec_slice_lookup_fin | Look up a `fin 1` before the push, at index zero and past the end. | `heap 0`, `value (0, 9, 0)` |
+| vec_slice_lookup_flat | Read the tag and both ends of the array in the second tuple. | `heap 0`, `value (5, 6, 8)` |
+| vec_slice_lookup_texts | Borrow the first and last of nine string fields in separate lookups. | `heap 0`, `value (2, 4)` |
 | vec_slice_match_never | A match with a `fail` arm and one slice-returning arm under an explicit return type stays unshared, allowing writes from the caller's local arena `q`. | `heap 0`, `value 9` |
 | vec_slice_match_same | Joining slices from the same local arena keeps its region unshared, allowing writes from that arena. | `heap 0`, `value 9` |
 | vec_slice_match_typed | A match returning the same slice parameter under an explicit return type stays unshared, allowing writes from the caller's local arena `q`. | `heap 0`, `value 9` |

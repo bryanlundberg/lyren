@@ -248,8 +248,11 @@ value (2, 2, 7, 11)
   length that the vec has then with `b`, and `b` with `a`, before the loan starts.
   For `slice.len (vec.view xs)` or `len (vec.view xs)`,
   [general.lyr](general.lyr) borrows the vec once and reads its length.
-  This works even when a slice would have a different element layout.
-  [Saving or indexing the view](../../tests/compiler/placement/vecs.md)
+  For `slice.get i (vec.view xs)`, [octets.lyr](octets.lyr) compares the
+  index with that length. Only an in-bounds lookup reads the vec's words,
+  follows a row handle or supplies the sole value of a zero-size element.
+  The vec keeps its owners. Both operations work even when a slice would
+  have a different element layout. [Saving the view or taking a range](../../tests/compiler/placement/vecs.md)
   still requires compatible storage.
 - **Owners.** A local, an input or a result owns a vec as it owns an array, so
   exactly one of them drops it. A vec that nothing names, as in `vec.len (make 3)`,

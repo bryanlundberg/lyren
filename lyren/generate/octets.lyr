@@ -133,21 +133,22 @@ let length_word : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _                                  -> lacking g lacking_expression at
 
 // slice.get i xs runs i and then xs, and xs first where a pipeline gives it. The option
-// has the words of the element behind its tag. A box remains on loan
-// from the block, also inside some. A row is a copy, as for f g[i], which
-// nobody can tell from the loan. The arm or the call that takes it drops it.
+// has the words of the element behind its tag. A direct view lends
+// owners from the vec. Ordinary slices keep their own copy and loan rules.
 let find_element : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node index at -> (
-    let xs := next_sibling b index;
-    let (place, ty, whole) := index_and_slice g b node index;
-    let length  := length_word g ty whole (node_start b xs);
-    let element := match true with
-      | _ when generation_failed g -> 0
-      | _ when is_slice ty         -> slice_element g ty
-      | _                          -> type_u8;
-    let found := match generation_failed g with
-      | true  -> 0
-      | false -> option_type g (slice_read g element) lacking_expression at;
+    let xs   := next_sibling b index;
+    let view := viewed_vec g b (unwrapped b xs);
+    let (place, ty, whole) := index_and_slice g b node index view;
+    let (element, payload, length) := match true with
+      | _ when generation_failed g -> (0, 0, 0)
+      | _ when 0 < view            -> (ty, loan_of ty, whole + 2)
+      | _ when is_slice ty -> (
+        let item := slice_element g ty;
+        (item, slice_read g item, whole + 2)
+      )
+      | _ -> (type_u8, type_u8, length_word g ty whole (node_start b xs));
+    let found := option_type g payload lacking_expression at;
     match generation_failed g with
       | true  -> (0, 0)
       | false -> (
@@ -158,19 +159,21 @@ let find_element : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         let _     := emit_text g " < ";
         let _     := emit_operand g b length;
         let _     := emit_text g " with | true -> (2";
-        let _     := match is_slice ty with
-          | true  -> match true with
-            | _ when is_array element -> (
-              let _ := emit_text g ", ";
-              emit_inner_copy g b whole (whole + 1) place element at
-            )
-            | _ when slice_has_block g element ->
-              found_crate g b whole place words 0
+        let _     := match true with
+          | _ when 0 < view -> match true with
+            | _ when has_block g element     -> found_crate g b whole place words 0
+            | _ when takes_nothing g element -> found_sole g element words 0
             | _ -> found_words g b element whole place words 0
-          | false -> (
+          | _ when opposite (is_slice ty) -> (
             let _ := emit_text g ", ";
             emit_octet g b whole place
-          );
+          )
+          | _ when is_array element -> (
+            let _ := emit_text g ", ";
+            emit_inner_copy g b whole (whole + 1) place element at
+          )
+          | _ when slice_has_block g element -> found_crate g b whole place words 0
+          | _ -> found_words g b element whole place words 0;
         let _ := emit_text   g ") | false -> (0";
         let _ := emit_absent g words;
         let _ := emit_text   g ");";
@@ -181,14 +184,26 @@ let find_element : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
-// The word of the index, the type of the slice and its value, in the order in which they
-// run.
-let index_and_slice : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
-  | g b node index -> (
+// For a direct vec.view, keep the vec element type beside the buffer
+// words. Otherwise return the ordinary slice or bytes and its type.
+let lookup_source : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b xs view -> match view with
+    | 0 -> lower g b xs
+    | _ -> (
+      let at := node_start b (unwrapped b xs);
+      let (element, vec) := borrow_view g b view at true;
+      match generation_failed g with
+        | true  -> (0, 0)
+        | false -> (element, view_words g vec at)
+    )
+
+// Evaluate the index and the source once, in their written order.
+let index_and_slice : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | g b node index view -> (
     let piped := 0 < piped_input b node;
     let xs    := next_sibling b index;
     let early := match piped with
-      | true  -> lower g b xs
+      | true  -> lookup_source g b xs view
       | false -> (0, 0);
     let place := match generation_failed g with
       | true  -> 0
@@ -196,14 +211,14 @@ let index_and_slice : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
     let (ty, whole) := match true with
       | _ when generation_failed g -> (0, 0)
       | _ when piped               -> early
-      | _                          -> lower g b xs;
+      | _                          -> lookup_source g b xs view;
     (place, ty, whole)
   )
 
 // slice.at i xs selects xs[i], where the type fin n of i is that of the slice t n.
 let select_element : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node index at -> (
-    let (place, ty, whole) := index_and_slice g b node index;
+    let (place, ty, whole) := index_and_slice g b node index 0;
     match true with
       | _ when generation_failed g    -> (0, 0)
       | _ when opposite (is_slice ty) -> not_lowered g at
@@ -227,6 +242,16 @@ let slice_read : bytes -> u32 -> u32 :=
   | g element -> match owned_slice_item g element with
     | true  -> loan_of element
     | false -> element
+
+// A present zero-storage element still has a value, including its tags.
+let found_sole : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty width i -> match i = width with
+    | true  -> 0
+    | false -> (
+      let _ := emit_text g ", ";
+      let _ := emit_decimal g (sole_word g ty i);
+      found_sole g ty width (i + 1)
+    )
 
 let found_crate : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b whole place width i -> match i = width with

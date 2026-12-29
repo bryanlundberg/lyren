@@ -198,12 +198,10 @@ let end_last_texts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       end_last_texts g element vec width (bits / 2) (i + 1)
     )
 
-// vec.view xs is a slice of all elements: the block of the buffer, the place 0 and
-// the length, see slices.lyr. The checker lets nothing change the vec meanwhile. A
-// slice needs matching storage for its elements. Counting the view reads
-// only the length of the borrowed vec.
-let view_vec : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32) :=
-  | g b target at counting -> (
+// A direct count or lookup borrows the same vec as a view that escapes.
+// Return the element type and the vec while its storage layout is known.
+let borrow_view : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32) :=
+  | g b target at direct -> (
     let (found, vec) := lend_local g b target;
     let ty      := unlent found;
     let element := match is_vec ty with
@@ -216,18 +214,27 @@ let view_vec : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32) :=
     match true with
       | _ when generation_failed g -> (0, 0)
       | _ when temporary           -> not_lowered g at
-      | _ when opposite (can_view g element counting) -> not_lowered g at
+      | _ when opposite (can_view g element direct) -> not_lowered g at
+      | _                                           -> (element, vec)
+  )
+
+let view_vec : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32) :=
+  | g b target at counting -> (
+    let (element, vec) := borrow_view g b target at counting;
+    match true with
+      | _ when generation_failed g -> (0, 0)
       | _ when counting -> (type_word, count_through g b "vec_length m " vec at)
       | _               -> emit_view g vec element at
   )
 
-// A direct count needs a known element type but never reads the buffer.
+// A direct count or lookup knows the vec layout. A slice must also
+// work with code that reads the same element type from an array.
 let can_view : bytes -> u32 -> bool -> bool :=
-  | g element counting -> match true with
+  | g element direct -> match true with
     | _ when element = 0 -> false
     | _ when opposite (vec_contents element) -> false
-    | _ when counting -> true
-    | _               -> opposite (vec_array_conflict g element)
+    | _ when direct -> true
+    | _             -> opposite (vec_array_conflict g element)
 
 // xs[a..b] and mut xs[a..b] of a vec are the range of its view. The checker takes
 // only a vec that a name holds or lends.
@@ -245,6 +252,14 @@ let range_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) 
 
 let emit_view : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g vec element at -> (
+    let value := view_words g vec at;
+    (slice_type g element 0 at, value)
+  )
+
+// A direct lookup uses the same buffer, start and length but reads the
+// vec's own layout. Only emit_view can give these words a slice type.
+let view_words : bytes -> u32 -> u32 -> u32 :=
+  | g vec at -> (
     let value := begin_words g 3 at;
     let _     := emit_text     g "(vec_buffer m ";
     let _     := emit_variable g vec;
@@ -252,5 +267,5 @@ let emit_view : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let _     := emit_variable g vec;
     let _     := emit_text     g ");";
     let _     := set_region g value (region_of g vec);
-    (slice_type g element 0 at, value)
+    value
   )
