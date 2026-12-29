@@ -1,0 +1,290 @@
+// TYP.ARRAY - 21, Exclusive arguments and explicit mut: mut e makes a new place of a
+// value, of a place that never changes and of what a shared loan reaches. So a clause
+// with let r := mut s[1]; only reads s, and it may leave the array with a copy. The
+// array made behind the clause would take the place of the old one.
+
+// Each call copies the row anew and writes its own copy.
+let row_of_slice := (
+  id := "TYP.ARRAY.455",
+  source := raw """
+    let main :=
+      | () -> with attempt
+        let f := (
+          let xs := [[u32 1, 2], [3, 4]];
+          let s : slice (array u32 2) := xs[0..2];
+          (
+            | () -> (
+              let r := mut s[1];
+              r[0] := r[0] + 5;
+              r[0] + r[1]
+            )
+          )
+        )
+        let zs := [[u32 91, 92], [93, 94]]
+        f () + 100 * f () + 10000 * zs[1][0]
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok 931212", native := pass),
+)
+
+let number_of_slice := (
+  id := "TYP.ARRAY.437",
+  source := raw """
+    let main :=
+      | () -> with attempt
+        let f := (
+          let xs := [u32 1, 2, 3];
+          let s : slice u32 := xs[0..3];
+          (
+            | () -> (
+              let n := mut s[1];
+              n := n + 5;
+              n
+            )
+          )
+        )
+        let zs := [u32 91, 92, 93]
+        f () + 100 * f () + 10000 * zs[1]
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok 920707", native := pass),
+)
+
+// A plain let binds the array, so nothing lends it for writing.
+let whole_array := (
+  id := "TYP.ARRAY.438",
+  source := raw """
+    let main :=
+      | () -> with attempt
+        let f := (
+          let xs := [u32 1, 2, 3];
+          (
+            | () -> (
+              let ys := mut xs;
+              ys[0] := ys[0] + 5;
+              ys[0] + xs[0]
+            )
+          )
+        )
+        let zs := [u32 91, 92, 93]
+        f () + 100 * f () + 10000 * zs[0]
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok 910707", native := pass),
+)
+
+let row_of_record := (
+  id := "TYP.ARRAY.439",
+  source := raw """
+    let holder := (
+      row : array u32 2,
+      n   : u32
+    )
+
+    let main :=
+      | () -> (
+        let f := (
+          let p := holder (row := [1, 2], n := 3);
+          (
+            | () -> (
+              let r := mut p.row;
+              r[0] := r[0] + 5;
+              r[0] + r[1]
+            )
+          )
+        );
+        let zs := [u32 91, 92];
+        f () + 100 * f () + 10000 * zs[0]
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "910808", native := pass),
+)
+
+// A future leaves in the same way.
+let row_in_future := (
+  id := "TYP.ARRAY.456",
+  source := raw """
+    let main :=
+      | () -> with attempt
+        let t := (
+          let xs := [[u32 1, 2], [3, 4]];
+          future (
+            let r := mut xs[1];
+            r[0] := r[0] + 5;
+            r[0] + r[1]
+          )
+        )
+        let zs := [[u32 91, 92], [93, 94]]
+        t.await + 100 * zs[1][0]
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok 9312", native := pass),
+)
+
+// The caller's array lives on, and the clause still writes only its copy.
+let caller_keeps := (
+  id := "TYP.ARRAY.457",
+  source := raw """
+    let make : slice (array u32 2) -> (() -> u32 / fail bounds) :=
+      | s -> (
+        | () -> (
+          let r := mut s[1];
+          r[0] := r[0] + 5;
+          r[0] + r[1]
+        )
+      )
+
+    let main :=
+      | () -> with attempt
+        let xs := [[u32 1, 2], [3, 4]]
+        let f  := make xs[0..2]
+        f () + 100 * f () + 10000 * xs[1][0]
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok 31212", native := pass),
+)
+
+// An array that may change is lent, so the clause cannot leave it.
+let lent_row := (
+  id := "TYP.ARRAY.442",
+  source := raw """
+    let main :=
+      | () -> with attempt
+        let f := (
+          let xs := mut [[u32 1, 2], [3, 4]];
+          (
+            | () -> (
+              let r := mut xs[1];
+              r[0] := r[0] + 5;
+              r[0] + r[1]
+            )
+          )
+        )
+        f ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 5, text := "("),
+    message := "The clause would keep a loan of the local array.",
+  ),
+)
+
+// Beside the array it writes the row in place.
+let lent_beside := (
+  id := "TYP.ARRAY.443",
+  source := raw """
+    let main :=
+      | () -> with attempt
+        let xs := mut [[u32 1, 2], [3, 4]]
+        let f  :=
+          | () -> (
+            let r := mut xs[1];
+            r[0] := r[0] + 5;
+            r[0] + r[1]
+          )
+        let a := f ()
+        let b := f ()
+        a + 100 * b + 10000 * xs[1][0]
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok 131712", native := pass),
+)
+
+// The clause writes a place of its own under the name of the slice around it.
+let name_again := (
+  id := "TYP.ARRAY.444",
+  source := raw """
+    let main :=
+      | () -> with attempt
+        let f := (
+          let xs := [[u32 1, 2], [3, 4]];
+          let s : slice (array u32 2) := xs[0..2];
+          (
+            | () -> (
+              let r := s[1];
+              let s := mut [u32 0, 0];
+              s[0] := r[0] + 5;
+              s[0] + r[1]
+            )
+          )
+        )
+        let zs := [[u32 91, 92], [93, 94]]
+        f () + 100 * f () + 10000 * zs[1][0]
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok 931212", native := pass),
+)
+
+// So does a clause in it with an input of that name.
+let input_again := (
+  id := "TYP.ARRAY.445",
+  source := raw """
+    let main :=
+      | () -> with attempt
+        let f := (
+          let xs := [u32 1, 2, 3];
+          (
+            | () -> (
+              let g :=
+                | (xs : array u32 2) -> (
+                  let ys := mut xs;
+                  ys[0] := 7;
+                  ys[0]
+                );
+              xs[1] + g [1, 2]
+            )
+          )
+        )
+        let zs := [u32 91, 92, 93]
+        f () + 100 * f () + 10000 * zs[1]
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok 920909", native := pass),
+)
+
+// A write in front of the new name reaches the array around the clause.
+let written_first := (
+  id := "TYP.ARRAY.446",
+  source := raw """
+    let main :=
+      | () -> with attempt
+        let xs := mut [u32 1, 2, 3]
+        let f  :=
+          | () -> (
+            xs[0] := xs[0] + 5;
+            let xs := mut [u32 7, 8];
+            xs[0] := 9;
+            xs[0]
+          )
+        let a := f ()
+        let b := f ()
+        a + 100 * b + 10000 * xs[0]
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok 110909", native := pass),
+)
+
+// The value of a let still means the array around the clause.
+let lent_again := (
+  id := "TYP.ARRAY.447",
+  source := raw """
+    let main :=
+      | () -> with attempt
+        let xs := mut [[u32 1, 2], [3, 4]]
+        let f  :=
+          | () -> (
+            let xs := mut xs[1];
+            xs[0] := xs[0] + 5;
+            xs[0]
+          )
+        let a := f ()
+        let b := f ()
+        a + 100 * b + 10000 * xs[1][0]
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "ok 131308", native := pass),
+)
