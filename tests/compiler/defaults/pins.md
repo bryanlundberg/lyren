@@ -105,6 +105,13 @@ a pure signature. The numeric call still returns `count 3`, now silently.
 Selecting unit instead would run the log, so the checker rejects that
 signature. The unselected clause contributes no effect to the call.
 
+The `result` pins put the [expected record type](../../../lyren/.x/spec/07-defaults.md#expected-record-type)
+on the function returning the literal. Its height initializer must
+run before the caller logs `returned`. Supplying both fields keeps the
+producer pure. If it omits height, allowing logs in the caller alone
+cannot cover that effect. Without the result annotation, the returned
+product stays anonymous even when its caller must return a `size`.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -189,3 +196,7 @@ signature. The unselected clause contributes no effect to the call.
 | [entry_over](pins/entry_over.lyr) | range | The next numeral fails at the call. |
 | [entry_pure](pins/entry_pure.lyr) | effects | The unused unit log stays silent. |
 | [entry_noisy](pins/entry_noisy.lyr) | effects | Unit requires the log effect. |
+| [result_fill](pins/result_fill.lyr) | depend | Fill height before returning. |
+| [result_given](pins/result_given.lyr) | override | Only the caller logs. |
+| [result_bound](pins/result_bound.lyr) | effects | The producer needs log. |
+| [result_saved](pins/result_saved.lyr) | order | The inferred result stays anonymous. |
