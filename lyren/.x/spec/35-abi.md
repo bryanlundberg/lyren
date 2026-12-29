@@ -190,10 +190,11 @@ let load : ptr u8 -> u8 / unsafe := foreign (
 )
 ```
 
-Such a function is called, passed and named like any other. `foreign` is a name of
-the prelude and no keyword. It takes the metadata of a
-[binding](#binding-and-target-selection) without a subject and a direction, as
-literals.
+Such a function is called, passed and named like any other. The declaration
+form `foreign` needs [no import](17-library.md#declared-words). It is contextual.
+An ordinary binding can still use that name. Its descriptor supplies the
+metadata of a [binding](#binding-and-target-selection) without a subject
+or direction. See [sharing a profile](#sharing-a-binding-profile).
 
 1. `foreign` is the whole body of a declaration with a signature. For several
    targets it is the body of each arm of a match over the target, which is decided
@@ -256,6 +257,97 @@ should replace asks for an operation of its own, and a handler runs the foreign 
 A `let` that ends after its type declares an
 [operation](28-computation.md#operations), which a handler or the host answers, and
 no foreign function.
+
+### Why `foreign`
+
+The word comes from *foreign function interface*. In Lyren it identifies
+who supplies the implementation and which obligations the declaration
+takes on trust. The common term `extern` suggests linkage. Linkage alone
+cannot tell a reviewer which assumptions the checker had to accept.
+
+For example, calling another Lyren package may require linking a separate
+object while keeping a checked Lyren interface. Conversely, a hand-written
+assembly routine linked into the same static image still needs a foreign
+contract. The first call requires no `foreign`. The second does. This is
+also why `{pub}`, a C export binding and a foreign body are independent.
+A type without a body declares a request, as described above.
+
+### Sharing a binding profile
+
+A profile is an ordinary named product. A descriptor is a compile-time
+input. Use [spread](02-language.md#labels-spread-and-assignment) and
+[staging](09-types.md) to share its fields.
+
+```lyren
+let env.core.num.(u32)
+
+let sysv := (
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible",
+)
+
+let add : u32 -> u32 -> u32 := foreign (symbol := "ly_add", ..sysv)
+let sub : u32 -> u32 -> u32 := foreign (symbol := "ly_sub", ..sysv)
+```
+
+The spread contributes three fields in order. The result has exactly the
+meaning of the corresponding four literal fields above. An export can use
+the same tail after its subject, direction and symbol. A product on its
+own never requests a binding merely by naming a target and convention.
+
+1. Resolve names normally. At each foreign body or explicit export, require
+   the metadata fields to be known at compile time. The export subject is
+   a resolved declaration identity. Never evaluate the function to get it.
+   A helper can construct data. It cannot manufacture a foreign declaration
+   at runtime or move the trust boundary inside an ordinary expression.
+2. Apply ordinary product order and override rules before validating the
+   final fields. An override replaces a slot once. Unknown, missing or
+   ambiguous fields are errors. Check every target arm independently.
+   Keep symbol, target, convention and failure policy mandatory. No host
+   defaults, inferred symbol spelling or ambient profile enter resolution.
+3. Compare the resulting field values, including decoded symbol bytes.
+   Equivalent inline and shared forms have one fingerprint and collide
+   under the same duplicate rules. Record dependencies on the contributing
+   constants. Attribute errors to their contributing expressions and keep
+   the use site available. Sharing adds no runtime object or indirection.
+
+### Native status results
+
+Use `failure := "infallible"` for a direct ABI result and
+`failure := "status"` for a returned `result T status`. Here `status`
+is the opaque library type in `env.core.abi`. Its values correspond
+one-to-one to nonzero signed 32-bit codes. Its checked constructor
+`from_code : i32 -> option status` gives none exactly at zero. Its
+observer `code : status -> i32` recovers the original bits, including
+negative and unknown codes. These ordinary library operations need no
+allocator or host. A transparent alias preserves the identity of status.
+An arbitrary i32 or a user type with the same layout does not.
+
+```lyren
+let env.core.(abi.(status), num.(u32), result.(result))
+
+let lookup : u32 -> result u32 status := foreign (
+  symbol     := "ly_lookup",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "status",
+)
+```
+
+The corresponding C declaration is
+`int32_t ly_lookup(uint32_t key, uint32_t *out);`. The status word
+is the entire C return value. A unit success omits the output parameter.
+For other successes require a direct ABI payload with a valid output
+layout. Reject `defines` on this policy. All 32 status bits must be defined.
+
+On import, branch on zero before reading the output. On export, write the
+payload for ok before returning zero. For err, return its code without
+touching the output. Follow [admission and completion](#admission-and-completion)
+in both directions. No Lyren sum tag crosses the boundary. The result is
+data. A wrapper must handle any escaping failure request before export.
+Use an explicit adapter for errno, sentinel values or different error
+domains. A plain i32 return under the infallible policy remains plain data.
 
 ## Binding and target selection
 
