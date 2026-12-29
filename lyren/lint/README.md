@@ -184,8 +184,11 @@ reports L9 for each function that stands above all its callers in the file. It
 says nothing of a function with the scope `{pub}`, of one that the `env.test`
 block calls, of a macro template, of one whose result is a type, and of the first
 of functions that call each other. It takes a name in a comment, in a text, behind
-a dot or before a colon for no call, and it does not look for calls in the holes
-of a text.
+a dot or before a colon for no call. It skips ordinary strings as a whole,
+including any nested strings in their holes. In a multiline string the
+[reader](../../.x/lint/core/literals.lyr) keeps calls in interpolation holes
+visible. Escaped dollars and raw text introduce no holes. The
+[order fixture](../../tests/tooling/order.input) exercises both forms.
 
 The rule holds for every source. A list in it names the places that differ, and
 the longest one that a path starts with decides. Some have an order of their own,

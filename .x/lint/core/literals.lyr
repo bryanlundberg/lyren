@@ -1,4 +1,4 @@
-// Hide multiline text in the order rule's private source buffer. Keep
+// Hide literal text in the order rule's private source buffer. Keep
 // every line feed and byte offset. The declaration and call passes then
 // see the same expressions, even after the closing quotes.
 let env.core.(
@@ -37,7 +37,8 @@ let string_end : mut (slice u8) -> u32 -> u32 -> u32 / state :=
         block (end - stop) data line end width raw
       )
       | _ when rem width 2 = 0 -> stop
-      | _                      -> quoted data stop end 34 raw
+      | _ when raw             -> raw_end data (stop - 1) end
+      | _                      -> span (end - stop) data stop end 0 true 32
   )
 
 let opener : ref (slice u8) -> u32 -> u32 -> bool :=
@@ -78,7 +79,8 @@ let body : u32 -> mut (slice u8) -> u32 -> u32 -> bool -> () / state :=
     let x := u32 data[at];
     data[at] := 32;
     let next := match x with
-      | 36 when ¬raw ∧ follows data at end 123 -> hole (end - at) data (at + 2) end 0
+      | 36 when ¬raw ∧ follows data at end 123 ->
+        span (end - at) data (at + 2) end 1 true 31
       | 92 when ¬raw ∧ at + 1 < end ∧ at + 1 < slice.len data -> (
         data[at + 1] := 32;
         at + 2
@@ -88,21 +90,56 @@ let body : u32 -> mut (slice u8) -> u32 -> u32 -> bool -> () / state :=
   )
   | _ _ _ _ _ -> ()
 
-let hole : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
-  | left data at end depth when 0 < left ∧ at < end ∧ at < slice.len data -> (
-    match u32 data[at] with
-      | 125 when depth = 0 -> at + 1
-      | 125                -> hole (left - 1) data (at + 1) end (depth - 1)
-      | 123                -> hole (left - 1) data (at + 1) end (depth + 1)
-      | 47 when follows data at end 47 -> end
-      | 34 ->
-        hole (left - 1) data (
-          quoted data (at + 1) end 34 (raw_before data at)
-        ) end depth
-      | 39 -> hole (left - 1) data (quoted data (at + 1) end 39 false) end depth
-      | _  -> hole (left - 1) data (at + 1) end depth
+// Depth zero reads ordinary string text. A positive depth counts
+// open braces in an expression. Only the outer ordinary string masks
+// its holes. A nested quote must never end that string early.
+// As in syntax/tokens.lyr, allow 32 nested interpolations. A deeper
+// opening recovers at the line end without spending another stack frame.
+let span : u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> bool -> u32 -> u32 / state :=
+  | left data at end depth hide room when 0 < left ∧ at < end ∧ at < slice.len data -> (
+    let x := u32 data[at];
+    match x with
+      | 10 -> at
+      | 13 -> at
+      | _ when depth = 0   -> (
+        match x with
+          | 34 -> at + 1
+          | 92 when escaped data at end -> span (left - 1) data (at + 2) end 0 hide room
+          | 36 when decide_bool (room = 0) ∧ follows data at end 123 ->
+            line_end data at end
+          | 36 when follows data at end 123 -> (
+            let stop := span (left - 1) data (at + 2) end 1 false (room - 1);
+            match hide with
+              | true  -> blank data at stop
+              | false -> ();
+            span (left - 1) data stop end 0 hide room
+          )
+          | _ -> span (left - 1) data (at + 1) end 0 hide room
+      )
+      | 125 when depth = 1 -> at + 1
+      | 125 -> span (left - 1) data (at + 1) end (depth - 1) hide room
+      | 123 -> span (left - 1) data (at + 1) end (depth + 1) hide room
+      | 47 when follows data at end 47 -> line_end data at end
+      | 34 -> (
+        let next := match raw_before data at with
+          | true  -> raw_end data at end
+          | false -> span (left - 1) data (at + 1) end 0 hide room;
+        span (left - 1) data next end depth hide room
+      )
+      | 39 ->
+        span (left - 1) data (quoted data (at + 1) end 39 false) end depth hide room
+      | _  -> span (left - 1) data (at + 1) end depth hide room
   )
-  | _ _ _ end _ -> end
+  | _ _ at _ _ _ _ -> at
+
+// The token reader treats a backslash as an escape. Hide both quotes
+// with their text so a raw path can end in any number of backslashes.
+let raw_end : mut (slice u8) -> u32 -> u32 -> u32 / state :=
+  | data at end -> (
+    let stop := quoted data (at + 1) end 34 true;
+    blank data at stop;
+    stop
+  )
 
 let raw_before : ref (slice u8) -> u32 -> bool :=
   | data at when 0 < at ∧ at ≤ slice.len data -> (
@@ -132,12 +169,16 @@ let quoted_bytes : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> bool -> u32 :=
   | left data at end quote raw when 0 < left ∧ at < end ∧ at < slice.len data -> (
     match u32 data[at] with
       | 10 -> at
-      | 92 when ¬raw ∧ at + 1 < end ->
+      | 13 -> at
+      | 92 when ¬raw ∧ escaped data at end ->
         quoted_bytes (left - 1) data (at + 2) end quote raw
       | x when x = quote -> at + 1
       | _                -> quoted_bytes (left - 1) data (at + 1) end quote raw
   )
   | _ _ at _ _ _ -> at
+
+let escaped : ref (slice u8) -> u32 -> u32 -> bool :=
+  | data at end -> at + 1 < end ∧ ¬follows data at end 10 ∧ ¬follows data at end 13
 
 let follows : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
   | data at end x when at < slice.len data ∧ at + 1 < end ∧ at + 1 < slice.len data -> (
