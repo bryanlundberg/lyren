@@ -348,6 +348,11 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    In `placed_parts` two of three vecs go and one stays, and in `placed_parts_on_ways` each
    arm of a match takes another part, one of them in a record in the record. A command has
    two pages here and does not end if a part stays behind.
+   `whole_after_last_field` refills the whole place after both boxes move.
+   For a field write after the last move, `last_field_back` in
+   [program_refusals.txt](program_refusals.txt) checks the fallback at the
+   assignment. The [CLI replay](../../../next/transcript.txt) checks the value
+   after filling two fields separately.
    [partial_programs.txt](partial_programs.txt) hands on functions that can fail and have
    only their first inputs, numbers or a text. A handler catches the failure in
    `failing_partials`, and in `failing_partials_end` it ends the program.
