@@ -8,6 +8,7 @@ let env.core.(
   option.(none, option, some),
   text.(bytes),
 )
+
 let env.std.text.rules.substrings.(is_at)
 
 // The opening marker ends just before the first quote of the id.
@@ -85,3 +86,96 @@ let earlier : bytes -> u32 -> u32 -> u32 -> bool / diverge :=
       | a -> a < u32 html[j]
   )
   | _ _ _ _ -> false
+
+// Pair each link with the next heading. At the end of the navigation
+// there must be no more headings, even when the link count is right.
+let {pub} groups :
+  bytes -> (bytes, bytes, bytes) -> (bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 ->
+    bool / diverge :=
+  | html links titles link from end left
+    when link ≤ end ∧ from ≤ end ∧ end ≤ slice.len html -> (
+      let (open, close, stop) := links;
+      let (head, sep, first) := titles;
+      match heading html head from end with
+        | none -> (
+          match left with
+            | 0 -> marker html stop link end
+            | _ -> false
+        )
+        | some at
+          when 0 < left
+            ∧ marker html open link end
+            ∧ opening_quote html (at + slice.len head) end -> (
+              let start := link + slice.len open;
+              let title := at + slice.len head + 1;
+              match group_ends html sep first start title end with
+                | some (a, b) when marker html close a end ->
+                  groups html links titles (a + slice.len close) b end (left - 1)
+                | _                                        -> false
+            )
+        | _ -> false
+    )
+  | _ _ _ _ _ _ _ -> false
+
+let heading : bytes -> bytes -> u32 -> u32 -> option u32 / diverge :=
+  | html head i end when i < end ∧ i < slice.len html -> (
+    match u32 html[i] with
+      | 60 when marker html head i end -> some i
+      | _                              -> heading html head (i + 1) end
+  )
+  | _ _ _ _ -> none
+
+let opening_quote : bytes -> u32 -> u32 -> bool :=
+  | html at end when at < end ∧ at < slice.len html -> decide_bool (u32 html[at] = 34)
+  | _ _ _ -> false
+
+// The group name appears in the index link, in the heading and as the
+// prefix of the first path. Both the link and heading also print it.
+let group_ends :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> option (u32, u32) / diverge :=
+  | html sep first link title end
+    when link < title ∧ title < end ∧ end ≤ slice.len html -> (
+      let stop  := quote html link title;
+      let width := stop - link;
+      match width with
+        | _
+          when 0 < width
+            ∧ stop < title
+            ∧ width ≤ end - title
+            ∧ same_path html link title width -> (
+              match repeated_name html sep link width title with
+                | some left -> (
+                  match repeated_name html sep title width end with
+                    | some right when first_member html first right end title width ->
+                      some (left, right)
+                    | _ -> none
+                )
+                | none -> none
+            )
+        | _ -> none
+    )
+  | _ _ _ _ _ _ -> none
+
+let repeated_name : bytes -> bytes -> u32 -> u32 -> u32 -> option u32 :=
+  | html sep name width end when marker html sep (name + width) end -> (
+    let text := name + width + slice.len sep;
+    match width with
+      | _ when width ≤ end - text ∧ same_path html name text width ->
+        some (text + width)
+      | _                                                          -> none
+  )
+  | _ _ _ _ _ -> none
+
+// Require the dot so a group does not match a longer group with that prefix.
+let first_member : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | html first at end title width when marker html first at end -> (
+    let member := at + slice.len first;
+    match width with
+      | _
+        when width < end - member
+          ∧ member + width < slice.len html
+          ∧ same_path html title member width ->
+            decide_bool (u32 html[member + width] = 46)
+      | _ -> false
+  )
+  | _ _ _ _ _ _ -> false
