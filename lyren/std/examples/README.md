@@ -69,6 +69,11 @@ the letter. The name stays `menu.csv` because a tab can continue a header.
 In the body, replacing `is =\r\nopen` with `is\r\n\topen` changes 14 bytes to
 16. The line break and tab belong to the text.
 
+[ignored](ignored.lyr) keeps each path in its own array slot, as the
+[S0 program](s0/ignored.lyr) does with a list. It also tries
+`out/old copy.txt`. The rule `out/**` excludes the whole path. Splitting it
+at the space would print an extra `copy.txt` in the transcript.
+
 The programs in [s0](s0) read an empty input, as in
 `lyr run lyren/std/examples/s0/feed.lyr < /dev/null`. The [S0 version of
 setting](s0/setting.lyr) prints the same diff, including the final newline.
