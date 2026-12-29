@@ -1,0 +1,320 @@
+// For graphs without a simple nesting of selections and loops, run one
+// Coda block per turn of an OpLoopMerge. Distinct switch edges get their
+// own labels. Only block arguments and definitions used in another case
+// need Function storage. Read all sources before any parallel assignment.
+let env.core.bool.(true, false)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.names
+
+let env.package.spirv.kernel
+
+let env.package.spirv.emit
+
+let env.package.spirv.functions
+
+let env.package.spirv.scalar
+
+let env.package.spirv.regions
+
+// 128 blocks, 16384 values, then at most one load per operand of the
+// function (at most 240000 cells). The last list ends before other_data.
+let state := places.other_code + 370000
+
+let block : u32 -> u32 :=
+  | n -> state + 32 + n * 16
+
+let row : u32 -> u32 :=
+  | v -> state + 2080 + 16 * v
+
+let imports := state + 264224
+
+let label : u32 -> u32 -> u32 :=
+  | base n -> base + 4 * n
+
+let start : bytes -> u32 :=
+  | b -> cells.load4 b state
+
+let slot : bytes -> u32 -> u32 :=
+  | b v -> start b + 10 + v
+
+let pointer : u32 -> u32 :=
+  | kind -> match kind with
+    | 3 -> 116
+    | _ -> 117
+
+// IDs 116 and 117 follow the tiled wrapper arithmetic.
+let {pub} types : u32 -> u32 :=
+  | _ -> (
+    let _ := emit.three 32 116 7 kernel.uint;
+    emit.three 32 117 7 33
+  )
+
+let {pub} plan : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b count values first -> (
+    let _ := cells.store4 b state first;
+    let _ := cells.store4 b (state + 4) 0;
+    let _ := cells.store4 b (state + 8) values;
+    let _ := cells.clear b (row 0) (row values);
+    let _ := describe b 0 count;
+    scan b 0 count (first + 10 + values)
+  )
+
+let describe : bytes -> u32 -> u32 -> u32 :=
+  | b i count -> match i with
+    | _ when i = count -> 0
+    | _ -> (
+      let n  := regions.block b i;
+      let at := flow.start b n;
+      let v  := flow.first_value b n;
+      let _  := params b n (at + 2) v (cells.load b at);
+      let _  := results b n (code.after_list b at) (v + cells.load b at);
+      describe b (i + 1) count
+    )
+
+// An owner of zero denotes a module constant or a function parameter.
+// The remaining owners are one-based, including instructions in block 0.
+let note : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v owner t save -> (
+    let _ := cells.store4 b (row v) owner;
+    let _ := cells.store4 b (row v + 4) (scalar.id b v);
+    let _ := cells.store4 b (row v + 8) save;
+    let kind := match t with
+      | 0 -> kernel.uint
+      | _ -> 33;
+    cells.store4 b (row v + 12) kind
+  )
+
+let params : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := match n with
+        | 0 -> note b v 0 (cells.load b at) 0
+        | _ -> note b v 129 (cells.load b at) 1;
+      params b n (at + 2) (v + 1) (left - 1)
+    )
+
+let results : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v -> match at with
+    | _ when at = flow.ending b n -> 0
+    | _ -> (
+      let op := code.operation b at;
+      let t  := match op with
+        | 21 -> functions.result b (names.code b (cells.load b (at + 2)))
+        | _ when 45 < op -> code.result_type b at
+        | _ -> code.type b at;
+      let _ := match op with
+        | 0 -> note b v 0 t 0
+        | _ -> note b v (n + 1) t 0;
+      results b n (code.after b at) (v + 1)
+    )
+
+let scan : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i count free -> match i with
+    | _ when i = count -> free
+    | _ -> (
+      let n := regions.block b i;
+      let at := flow.ending b n;
+      let k := cells.load4 b (state + 4);
+      let _ := uses b n (code.after_list b (flow.start b n));
+      let end := cells.load4 b (state + 4);
+      let _ := cells.store4 b (block n) k;
+      let _ := cells.store4 b (block n + 4) end;
+      let _ := cells.store4 b (block n + 8) free;
+      let _ := cells.store4 b (block n + 12) (free + end - k);
+      let arms := match code.operation b at with
+        | 24 -> 1 + cells.load b (at + 4)
+        | _  -> 0;
+      scan b (i + 1) count (free + end - k + arms)
+    )
+
+let uses : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> match at with
+    | _ when at = flow.ending b n -> (
+      let _ := match code.operation b at with
+        | 22 -> take b n (cells.load b (at + 4))
+        | 24 -> take b n (cells.load b (at + 2))
+        | _  -> 0;
+      let (edge, left) := code.first_edge b at;
+      arguments b n edge left
+    )
+    | _ -> (
+      let (_, from, stop) := code.operands b at;
+      let _ := range b n from stop;
+      uses b n (code.after b at)
+    )
+
+let arguments : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n edge left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := range b n (edge + 4) (code.after_edge b edge);
+      let (after, rest) := code.next_edge b edge left;
+      arguments b n after rest
+    )
+
+let range : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n at end -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := take b n (cells.load b at);
+      range b n (at + 2) end
+    )
+
+// Save the most recent importing block plus two to deduplicate loads.
+let take : bytes -> u32 -> u32 -> u32 :=
+  | b n v -> match cells.load4 b (row v) with
+    | 0 -> 0
+    | k when k = n + 1 -> 0
+    | _ when cells.load4 b (row v + 8) = n + 2 -> 0
+    | _ -> (
+      let i := cells.load4 b (state + 4);
+      let _ := cells.store4 b (row v + 8) (n + 2);
+      let _ := cells.store b (imports + 2 * i) v;
+      cells.store4 b (state + 4) (i + 1)
+    )
+
+let {pub} save : bytes -> u32 -> u32 :=
+  | b v -> match regions.dispatched b with
+    | false -> 0
+    | true  -> match cells.load4 b (row v + 8) with
+      | 0 -> 0
+      | _ -> emit.two 62 (slot b v) (scalar.id b v)
+
+let variables : bytes -> u32 -> u32 -> u32 :=
+  | b v count -> match v with
+    | _ when v = count -> 0
+    | _ -> (
+      let _ := match cells.load4 b (row v + 8) with
+        | 0 -> 0
+        | _ -> emit.three 59 (pointer (cells.load4 b (row v + 12))) (slot b v) 7;
+      variables b (v + 1) count
+    )
+
+let {pub} begin : bytes -> u32 -> u32 -> u32 :=
+  | b base count -> (
+    let s := start b;
+    let _ := emit.one 248 s;
+    let _ := emit.four 59 (pointer kernel.uint) (s + 1) 7 kernel.zero;
+    let _ := variables b 0 (cells.load4 b (state + 8));
+    let _ := emit.one 249 (s + 2);
+    let _ := emit.one 248 (s + 2);
+    let _ := emit.three 246 (s + 3) (s + 4) 0;
+    let _ := emit.one 249 (s + 5);
+    let _ := emit.one 248 (s + 5);
+    let _ := emit.three 61 kernel.uint (s + 6) (s + 1);
+    let _ := emit.two 247 (s + 7) 0;
+    let _ := emit.start 251 (2 * count);
+    let _ := emit.word (s + 6);
+    let _ := emit.word base;
+    targets b base 1 count
+  )
+
+let targets : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b base i count -> match i with
+    | _ when i = count -> 0
+    | _ -> (
+      let n := regions.block b i;
+      let _ := emit.word n;
+      let _ := emit.word (label base n);
+      targets b base (i + 1) count
+    )
+
+let {pub} finish : bytes -> u32 :=
+  | b -> (
+    let s := start b;
+    let _ := emit.one 248 (s + 7);
+    let _ := emit.one 249 (s + 4);
+    let _ := emit.one 248 (s + 4);
+    let _ := emit.one 249 (s + 2);
+    let _ := emit.one 248 (s + 3);
+    emit.none 255
+  )
+
+// Temporarily bind nonlocal values to this case's loads.
+let {pub} references : bytes -> u32 -> u32 -> u32 :=
+  | b n enter -> reload b enter (cells.load4 b (block n))
+    (cells.load4 b (block n + 4)) (cells.load4 b (block n + 8))
+
+let reload : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b enter i end id -> match i with
+    | _ when i = end -> 0
+    | _ -> (
+      let v := cells.load b (imports + 2 * i);
+      let _ := match enter with
+        | 0 -> scalar.assign b v (cells.load4 b (row v + 4)) 0
+        | _ -> (
+          let _ := emit.three 61 (cells.load4 b (row v + 12)) id (slot b v);
+          scalar.assign b v id 0
+        );
+      reload b enter (i + 1) end (id + 1)
+    )
+
+let {pub} ending : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b base n at -> (
+    let id := label base n;
+    let value := match code.operation b at with
+      | 23 -> (
+        let _ := transfer b (at + 2);
+        label base (cells.load b (at + 2)) + 1
+      )
+      | _ -> (
+        let (edge, count) := code.first_edge b at;
+        let first := cells.load4 b (block n + 12);
+        let _ := emit.two 247 (id + 2) 0;
+        let _ := emit.start 251 (2 * count);
+        let _ := emit.word (scalar.id b (cells.load b (at + 2)));
+        let _ := emit.word (first + count - 1);
+        let _ := arms b edge count first (id + 2) base 0;
+        let _ := arms b edge count first (id + 2) base 1;
+        let _ := emit.one 248 (id + 2);
+        let _ := emit.start 245 (2 + 2 * count);
+        let _ := emit.word kernel.uint;
+        let _ := emit.word (id + 3);
+        let _ := arms b edge count first (id + 2) base 2;
+        id + 3
+      );
+    let _ := emit.two 62 (start b + 1) value;
+    emit.one 249 (start b + 7)
+  )
+
+let arms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b edge left id join base pass -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := match pass with
+        | 0 when left = 1 -> 0
+        | 0 -> (let _ := emit.word (cells.load4 b (edge - 4)); emit.word id)
+        | 1 -> (
+          let _ := emit.one 248 id;
+          let _ := transfer b edge;
+          emit.one 249 join
+        )
+        | _ -> (
+          let _ := emit.word (label base (cells.load b edge) + 1);
+          emit.word id
+        );
+      let (after, rest) := code.next_edge b edge left;
+      arms b after rest (id + 1) join base pass
+    )
+
+let transfer : bytes -> u32 -> u32 :=
+  | b edge -> copy b (flow.first_value b (cells.load b edge))
+    (edge + 4) (code.after_edge b edge)
+
+let copy : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v at end -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := emit.two 62 (slot b v) (scalar.id b (cells.load b at));
+      copy b (v + 1) (at + 2) end
+    )

@@ -110,16 +110,23 @@ common rounding step first aligns any subnormal result, then rounds.
 ## Structured control flow
 
 [Regions](regions.lyr) use the graph's dominators and reachable predecessors.
-A conditional tests a single case against a default, with distinct targets.
-Both arms must reach a common join or both return. A loop has one conditional
-header, a dedicated exit, and one unconditional back edge. A block can have
-at most two incoming edges. The compiler refuses other shapes. Only launch
-kernels known to terminate on the supplied inputs. The compiler does not
-prove a trip bound.
+A selection with
+distinct targets that all return or reach one common join uses a conditional
+branch or an `OpSwitch`. Each block argument gets a phi with one pair per
+incoming edge. A loop with one conditional header, a dedicated exit and an
+unconditional latch uses a native loop.
+
+For other shapes [dispatch](dispatch.lyr) executes one Coda block per turn
+of a structured loop. A nested switch gives each edge a distinct label, even
+when two targets coincide. Function-local slots carry block arguments and
+values used across cases. Load the inputs before the stores so a swap works.
+This handles conditional latches, multiple back edges and early exits. See
+[examples](../../tests/compiler/coda/graph/modules/gpu_control.coda).
+There can be up to 16,384 reachable edges per function. Only launch kernels
+known to terminate on the supplied inputs. No trip bound is proved.
 
 [Layout](layout.lyr) assigns IDs in source order before [emission](body.lyr)
-in dominance order. Each block input becomes an `OpPhi` with a pair of value
-and source label per edge. The back edge goes through a fresh continue block,
+in dominance order. In a native loop the back edge goes through a fresh continue block,
 so that the merge of a nested loop or selection stays inside the outer loop.
 This block is also the predecessor named by the loop's phis. There is room for
 32 functions, 128 blocks per function and an ID bound of 200,000. Layout runs

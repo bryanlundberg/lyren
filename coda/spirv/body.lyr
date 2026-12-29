@@ -26,6 +26,8 @@ let env.package.spirv.layout
 
 let env.package.spirv.regions
 
+let env.package.spirv.dispatch
+
 let {pub} write_all : bytes -> u32 -> u32 :=
   | b pass -> write_from b pass 0
 
@@ -43,7 +45,14 @@ let write_from : bytes -> u32 -> u32 -> u32 :=
           let kind := layout.kind (functions.result b fn);
           emit.four 54 kind (functions.id b f) 0 (functions.signature b f)
         );
-      let _ := blocks b pass base 0 count;
+      let _ := match pass with
+        | 1 when regions.dispatched b -> (
+          let _ := parameters b base 0 0;
+          let _ := dispatch.begin b base count;
+          let _ := blocks b pass base 0 count;
+          dispatch.finish b
+        )
+        | _ -> blocks b pass base 0 count;
       let _ := match pass with
         | 0 -> 0
         | _ -> emit.none 56;
@@ -77,9 +86,15 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let label := layout.label base n;
       let last  := flow.ending b n;
       let _     := match pass with
+        | 0 when regions.dispatched b -> emit.three 43 kernel.uint (label + 1) n
         | 0 -> match code.operation b last with
+          | 24 when 1 < cells.load b (last + 4) -> 0
           | 24 -> emit.three 43 kernel.uint (label + 1) (cells.load4 b (last + 6))
           | _  -> 0
+        | _ when regions.dispatched b -> (
+          let _ := emit.one 248 label;
+          dispatch.references b n 1
+        )
         | _ -> match n with
           | 0 -> (
             let _ := parameters b base n 0;
@@ -92,7 +107,12 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _ := instructions b pass (layout.begin b n) last (layout.first b n);
       let _ := match pass with
         | 0 -> 0
-        | _ -> ending b base n last;
+        | _ -> (
+          let _ := ending b base n last;
+          match regions.dispatched b with
+            | true  -> dispatch.references b n 0
+            | false -> 0
+        );
       blocks b pass base (i + 1) count
     )
 
@@ -105,13 +125,11 @@ let parameters : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _    := match n with
         | 0 -> emit.two 55 kind id
         | _ -> (
-          let count := match regions.incoming b n 1 with
-            | 0 -> 1
-            | _ -> 2;
+          let count := regions.degree b n;
           let _ := emit.start 245 (2 + 2 * count);
           let _ := emit.word kind;
           let _ := emit.word id;
-          phi b base n (4 + 2 * i) count
+          phi b base n (4 + 2 * i) (regions.incoming b n)
         );
       parameters b base n (i + 1)
     )
@@ -122,13 +140,13 @@ let phi : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b base n offset left -> match left with
     | 0 -> 0
     | _ -> (
-      let at   := regions.incoming b n (left - 1);
+      let at   := regions.edge b left;
       let _    := emit.word (scalar.id b (cells.load b (at + offset)));
-      let from := regions.source b n (left - 1);
+      let from := regions.source b left;
       let _    := match regions.loop b n with
         | k when k = from + 1 -> emit.word (layout.label base n + 3)
         | _                   -> emit.word (layout.label base from);
-      phi b base n offset (left - 1)
+      phi b base n offset (regions.next b left)
     )
 
 let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -155,6 +173,9 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let y := cells.load b (at + 4);
           scalar.pair (words.arithmetic_of op) id x (scalar.id b y) (scalar.literal b y)
         );
+      let _ := match pass with
+        | 0 -> 0
+        | _ -> dispatch.save b v;
       instructions b pass (code.after b at) last (v + 1)
     )
 
@@ -191,20 +212,33 @@ let operands : bytes -> u32 -> u32 -> u32 :=
 let ending : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b base n at -> match code.operation b at with
     | 22 -> emit.one 254 (scalar.id b (cells.load b (at + 4)))
+    | _ when regions.dispatched b -> dispatch.ending b base n at
     | 23 -> jump b base n (cells.load b (at + 2))
     | _  -> (
       let label    := layout.label base n;
       let selector := scalar.id b (cells.load b (at + 2));
-      let _        := emit.four 170 kernel.boolean (label + 2) selector (label + 1);
+      let (first, count) := code.first_edge b at;
+      let _ := match count with
+        | 2 -> emit.four 170 kernel.boolean (label + 2) selector (label + 1)
+        | _ -> 0;
       let merge    := match regions.merge b n with
         | 65535 -> label + 3
         | k     -> layout.label base k;
       let _ := match regions.loop b n with
         | 0 -> emit.two 247 merge 0
         | _ -> emit.three 246 merge (label + 3) 0;
-      let yes := layout.label base (cells.load b (at + 10));
-      let no  := layout.label base (cells.load b (code.after_edge b (at + 10)));
-      let _   := emit.three 250 (label + 2) yes no;
+      let _ := match count with
+        | 2 -> (
+          let yes := layout.label base (cells.load b first);
+          let no  := layout.label base (cells.load b (code.after_edge b first));
+          emit.three 250 (label + 2) yes no
+        )
+        | _ -> (
+          let _ := emit.start 251 (2 * count);
+          let _ := emit.word selector;
+          let _ := emit.word (default_target b base first count);
+          cases b base first count
+        );
       match regions.merge b n with
         | 65535 -> (let _ := emit.one 248 merge; emit.none 255)
         | _     -> 0
@@ -224,3 +258,22 @@ let jump : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                -> 0;
     emit.one 249 label
   )
+
+
+let default_target : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b base edge left -> match left with
+    | 1 -> layout.label base (cells.load b edge)
+    | _ -> (
+      let (after, rest) := code.next_edge b edge left;
+      default_target b base after rest
+    )
+
+let cases : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b base edge left -> match left with
+    | 1 -> 0
+    | _ -> (
+      let _ := emit.word (cells.load4 b (edge - 4));
+      let _ := emit.word (layout.label base (cells.load b edge));
+      let (after, rest) := code.next_edge b edge left;
+      cases b base after rest
+    )

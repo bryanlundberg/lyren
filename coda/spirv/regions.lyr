@@ -1,7 +1,7 @@
-// Turn a verified graph into a sequence of structured regions. A walk
-// stops before a join, on a return or at the back edge of a loop. Both
-// arms of a selection must stop at the same join, or both return.
-let env.core.bool.(true, false)
+// Keep native structured regions whenever each selection has one join
+// (or all arms return) and each loop has one latch and a dedicated exit.
+// Otherwise dispatch the blocks in a single structured loop.
+let env.core.bool.(bool, true, false)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -14,32 +14,48 @@ let env.package.graph.code
 
 let env.package.graph.flow
 
-// The second code area is unused after verification. Each block keeps
-// two (edge, source) pairs, latch + 1, merge, and a visit flag.
+// Rows end before the argument masks at 140000. A separate list holds
+// all incoming edges, including distinct transfers from the same source.
 let table := places.other_code + 135168
 
+let edges := places.other_code + 170000
+
 let row : u32 -> u32 :=
-  | n -> table + 28 * n
+  | n -> table + 24 * n
 
-let {pub} incoming : bytes -> u32 -> u32 -> u32 :=
-  | b n k -> cells.load4 b (row n + k * 8)
+let {pub} incoming : bytes -> u32 -> u32 :=
+  | b n -> cells.load4 b (row n)
 
-let {pub} source : bytes -> u32 -> u32 -> u32 :=
-  | b n k -> cells.load4 b (row n + k * 8 + 4)
+let {pub} degree : bytes -> u32 -> u32 :=
+  | b n -> cells.load4 b (row n + 4)
+
+let {pub} edge : bytes -> u32 -> u32 :=
+  | b p -> cells.load4 b p
+
+let {pub} source : bytes -> u32 -> u32 :=
+  | b p -> cells.load4 b (p + 4)
+
+let {pub} next : bytes -> u32 -> u32 :=
+  | b p -> cells.load4 b (p + 8)
 
 let {pub} loop : bytes -> u32 -> u32 :=
-  | b n -> cells.load4 b (row n + 16)
+  | b n -> cells.load4 b (row n + 8)
 
 let {pub} merge : bytes -> u32 -> u32 :=
-  | b n -> cells.load4 b (row n + 20)
+  | b n -> cells.load4 b (row n + 12)
 
 let {pub} block : bytes -> u32 -> u32 :=
   | b i -> cells.load b (places.sequence + i * 2)
 
-let {pub} returned := 65535
+let {pub} dispatched : bytes -> bool :=
+  | b -> cells.load4 b (table - 4) = 1
 
-let refuse : u32 -> u32 :=
-  | _ -> text.stop "unsupported control flow"
+let fallback : bytes -> u32 :=
+  | b -> cells.store4 b (table - 4) 1
+
+let returned := 65535
+
+let failed := 65534
 
 let {pub} arrange : bytes -> u32 -> u32 :=
   | b f -> (
@@ -49,65 +65,85 @@ let {pub} arrange : bytes -> u32 -> u32 :=
       | _                  -> 0;
     let _       := flow.survey  b f;
     let reached := flow.analyse b count;
-    let _       := cells.clear b table (row count);
+    let _       := cells.clear b (table - 8) (row count);
     let _       := gather b 0 count;
     let _       := cells.store4 b places.visits 0;
-    let stop    := visit b 0;
-    match stop with
-      | 65535 when cells.load4 b places.visits = reached -> reached
-      | _                                                -> refuse 0
+    let _       := match dispatched b with
+      | true  -> 0
+      | false -> match visit b 0 with
+        | 65535 when cells.load4 b places.visits = reached -> 0
+        | _                                                -> fallback b;
+    let _ := match dispatched b with
+      | true  -> restore b 0 count reached
+      | false -> 0;
+    reached
   )
 
-// Gather reachable predecessors before deciding whether an edge closes
-// a loop. A branch here tests one literal against a word.
+// Restore a dominator-first order even after an unsuccessful region walk.
+let restore : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count reached -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let _ := match flow.order b n with
+        | 0 -> 0
+        | k -> cells.store b (places.sequence + 2 * (reached - k)) n;
+      restore b (n + 1) count reached
+    )
+
 let gather : bytes -> u32 -> u32 -> u32 :=
   | b n count -> match n with
     | _ when n = count -> 0
     | _ -> (
       let _ := match flow.order b n with
         | 0 -> 0
-        | _ -> ending b n (flow.ending b n);
+        | _ -> (
+          let at := flow.ending b n;
+          match code.operation b at with
+            | 22 -> 0
+            | op when op - 23 < 2 -> (
+              let (p, left) := code.first_edge b at;
+              record b n p left
+            )
+            | _ -> text.stop "unsupported instruction"
+        );
       gather b (n + 1) count
     )
 
-let ending : bytes -> u32 -> u32 -> u32 :=
-  | b n at -> match code.operation b at with
-    | 22 -> 0
-    | 23 -> record b n (at + 2)
-    | 24 when cells.load b (at + 4) = 1 -> (
-      let left  := at + 10;
-      let right := code.after_edge b left;
-      match cells.load b left = cells.load b right with
-        | true  -> refuse 0
-        | false -> (let _ := record b n left; record b n right)
+let record : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let to := cells.load b at;
+      let head := incoming b to;
+      let k := cells.load4 b (table - 8);
+      let p := match k with
+        | 16384 -> text.stop "unsupported edges"
+        | _     -> edges + 12 * k;
+      let _ := cells.store4 b (table - 8) (k + 1);
+      let _ := cells.store4 b p at;
+      let _ := cells.store4 b (p + 4) from;
+      let _ := cells.store4 b (p + 8) head;
+      let _ := cells.store4 b (row to) p;
+      let _ := cells.store4 b (row to + 4) (degree b to + 1);
+      let _ := match head with
+        | 0 -> 0
+        | _ when source b head = from -> fallback b
+        | _ -> 0;
+      let _ := match flow.dominates b to from with
+        | false -> 0
+        | true  -> match loop b to with
+          | 0 when code.operation b (flow.ending b from) = 23 ->
+            cells.store4 b (row to + 8) (from + 1)
+          | _ -> fallback b;
+      let (after, rest) := code.next_edge b at left;
+      record b from after rest
     )
-    | 24 -> refuse 0
-    | _  -> text.stop "unsupported instruction"
 
-let record : bytes -> u32 -> u32 -> u32 :=
-  | b from edge -> (
-    let to := cells.load b edge;
-    let at := match incoming b to 0 with
-      | 0 -> row to
-      | _ when incoming b to 1 = 0 -> row to + 8
-      | _                          -> refuse 0;
-    let _ := cells.store4 b at edge;
-    let _ := cells.store4 b (at + 4) from;
-    match flow.dominates b to from with
-      | false -> 0
-      | true  -> match loop b to with
-        | 0 when code.operation b (flow.ending b from) = 23 ->
-          cells.store4 b (row to + 16) (from + 1)
-        | _                                                 -> refuse 0
-  )
-
-// The sequence from flow.analyse is no longer needed. Record the order
-// in which to write the labels, with each dominator before its children.
 let visit : bytes -> u32 -> u32 :=
-  | b n -> match cells.load4 b (row n + 24) with
+  | b n -> match cells.load4 b (row n + 16) with
     | 0 -> (
       let i  := cells.load4 b places.visits;
-      let _  := cells.store4 b (row n + 24) 1;
+      let _  := cells.store4 b (row n + 16) 1;
       let _  := cells.store b (places.sequence + 2 * i) n;
       let _  := cells.store4 b places.visits (i + 1);
       let at := flow.ending b n;
@@ -115,47 +151,56 @@ let visit : bytes -> u32 -> u32 :=
         | 22 when loop b n = 0 -> returned
         | 23 when loop b n = 0 -> follow b (cells.load b (at + 2))
         | 24 -> branch b n at
-        | _  -> refuse 0
+        | _  -> failed
     )
-    | _ -> refuse 0
+    | _ -> failed
+
+let follow : bytes -> u32 -> u32 :=
+  | b n -> match degree b n with
+    | 1 -> visit b n
+    | _ when loop b n = 0 -> n
+    | _ when cells.load4 b (row n + 16) = 1 -> n
+    | _                                     -> visit b n
 
 let branch : bytes -> u32 -> u32 -> u32 :=
   | b n at -> (
-    let left  := cells.load b (at + 10);
-    let right := code.after_edge b (at + 10) |> cells.load b;
+    let (first, count) := code.first_edge b at;
+    let left := cells.load b first;
+    let (second, left_count) := code.next_edge b first count;
     match loop b n with
-      | 0 -> selection b n left right
-      | k when flow.dominates b left (k - 1) -> repeat b n left  right
-      | _                                    -> repeat b n right left
-  )
-
-let follow : bytes -> u32 -> u32 :=
-  | b n -> match incoming b n 1 with
-    | 0 -> visit b n
-    | _ when loop b n = 0 -> n
-    | _ when cells.load4 b (row n + 24) = 1 -> n
-    | _                                     -> visit b n
-
-let selection : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n left right -> (
-    let end := follow b left;
-    match follow b right with
-      | k when k = end -> (
-        let _ := cells.store4 b (row n + 20) end;
-        match end with
-          | 65535 -> returned
-          | _     -> visit b end
+      | 0 -> selection b n second left_count (follow b left)
+      | _ when count = 2 -> (
+        let right := cells.load b second;
+        match flow.dominates b left (loop b n - 1) with
+          | true  -> repeat b n left right
+          | false -> repeat b n right left
       )
-      | _              -> refuse 0
+      | _ -> failed
   )
 
-// Require a dedicated exit and a body that comes back to this header.
-// The unconditional latch branches to a fresh continue block. Two ways back or a
-// second entrance cannot satisfy both dominance and these edge counts.
-let repeat : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n body exit -> match incoming b exit 1 with
-    | 0 when follow b body = n -> (
-      let _ := cells.store4 b (row n + 20) exit;
-      visit b exit
+let selection : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at left end -> match left with
+    | _ when end = failed -> failed
+    | 0 -> (
+      let _ := cells.store4 b (row n + 12) end;
+      match end with
+        | 65535 -> returned
+        | _ when degree b end = 1 + cells.load b (flow.ending b n + 4) ->
+          visit b end
+        | _ -> failed
     )
-    | _                        -> refuse 0
+    | _ when follow b (cells.load b at) = end -> (
+      let (after, rest) := code.next_edge b at left;
+      selection b n after rest end
+    )
+    | _ -> failed
+
+let repeat : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n body exit -> match degree b exit with
+    | 1 when degree b n = 2 -> match follow b body with
+      | k when k = n -> (
+        let _ := cells.store4 b (row n + 12) exit;
+        visit b exit
+      )
+      | _ -> failed
+    | _ -> failed
