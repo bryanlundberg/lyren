@@ -1,5 +1,5 @@
 // Why the checker rejects a unit, in words. Request W of lyren/elaborate/settle.lyr
-// writes a word behind the verdict and up to two types, names or numbers,
+// writes a word behind the verdict and up to three types, names or numbers,
 // each after a TAB:
 //
 //   rejected type@39 expects	u32	string
@@ -18,10 +18,10 @@ let env.s0.mem.(bytes, get, size)
 let reason_text : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
   | out b text root offset from end proves -> (
     let start  := load_word out 0;
-    let word   := told_part text from end 0;
-    let first  := told_part text from end 1;
-    let second := told_part text from end 2;
-    let third  := told_part text from end 3;
+    let word   := told_part text from end;
+    let first  := following_part text word   end;
+    let second := following_part text first  end;
+    let third  := following_part text second end;
     let _      := match true with
       | _ when from = end                 -> 0
       | _ when part_is text word "beyond" -> beyond_text out text first
@@ -55,11 +55,23 @@ let reason_text : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool ->
       | _ when part_is text word "read_copy"   -> get_copy_text out text first second 3
       | _ when part_is text word "lost_text" -> lost_text_of out text first second true
       | _ when part_is text word "lost_loan" -> lost_text_of out text first second false
-      | _ when told_later text word   ->
-        later_text out text word first second third
-      | _ when names_clause text word ->
-        clause_text out b text offset word first second third
-      | _ when part_is text word "order"    -> misfit_text out text first second third
+      | _ when part_is text word "escaping"  -> escaping_text out
+      | _ when part_is text word "coinciding"  -> coinciding_text out text first second
+      | _ when part_is text word "outsider"    -> outsider_text out
+      | _ when part_is text word "unraised"    -> unraised_text out text first
+      | _ when part_is text word "not_a_proof" -> not_proof_text out text first second
+      | _ when part_is text word "proof_short" ->
+        short_proof_text out text first second third
+      | _ when part_is text word "resumed"     -> resumed_text out b offset
+      | _ when part_is text word "dropped"     -> dropped_text out
+      | _ when part_is text word "hole_rest"   -> unnamed_rest_text out
+      | _ when part_is text word "lost_rest"   -> no_rest_text out
+      | _ when part_is text word "spends"     -> spends_text out text first second third
+      | _ when part_is text word "leaves"     -> leaves_text out text first second
+      | _ when part_is text word "lacks"      -> lacks_text out text first second
+      | _ when part_is text word "letter_has" -> held_text out text first second
+      | _ when part_is text word "letter_may" -> may_hold_text out text first second
+      | _ when part_is text word "order"      -> misfit_text out text first second third
       | _ when part_is text word "kept"     -> kept_text out text first second third ""
       | _ when part_is text word "kept_arc" ->
         kept_text out text first second third ". Use arc "
@@ -71,9 +83,20 @@ let reason_text : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool ->
       | _ when part_is text word "owned"     ->
         moved_text out b text "This use would move " root offset first
       | _ when part_is text word "stated"    -> stated_text out text first
-      | _ when part_is text word "late" -> late_text out b offset
-      | _ when part_is text word "hole" -> unfilled_text out text first
-      | _ when names_place text word    -> name_text out b text offset word first second
+      | _ when part_is text word "late"    -> late_text out b offset
+      | _ when part_is text word "hole"    -> unfilled_text out text first
+      | _ when part_is text word "part"    ->
+        name_text out b text offset missing_part first second
+      | _ when part_is text word "no_case" ->
+        name_text out b text offset missing_case first second
+      | _ when part_is text word "unknown" ->
+        name_text out b text offset name_unknown first second
+      | _ when part_is text word "taken"   ->
+        name_text out b text offset name_taken first second
+      | _ when part_is text word "misplaced" ->
+        name_text out b text offset name_misplaced first second
+      | _ when part_is text word "word" ->
+        name_text out b text offset word_alone first second
       | _ when part_starts text word "apart" ->
         apart_text out b text root offset word first second
       | _ -> (
@@ -122,16 +145,15 @@ let part_is : bytes -> (u32, u32) -> bytes -> bool :=
     detail_is text from stop word
   )
 
-// The word, 0, or one of the texts after it, where it starts and ends. One that is not
-// there is empty.
-let told_part : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | text from end part -> (
-    let stop := part_end text from end;
-    match part with
-      | 0                 -> (from, stop)
-      | _ when stop = end -> (end, end)
-      | _                 -> told_part text (stop + 1) end (part - 1)
-  )
+// A TAB separates the reason and the fields that follow it. Read each
+// from where the preceding one stopped. Each missing field is empty.
+let told_part : bytes -> u32 -> u32 -> (u32, u32) :=
+  | text from end -> (from, part_end text from end)
+
+let following_part : bytes -> (u32, u32) -> u32 -> (u32, u32) :=
+  | text (_, stop) end -> match stop = end with
+    | true  -> (end, end)
+    | false -> (stop + 1, part_end text (stop + 1) end)
 
 let part_end : bytes -> u32 -> u32 -> u32 :=
   | text i end -> match i with
@@ -394,44 +416,6 @@ let left_text : bytes -> bytes -> (u32, u32) -> u32 :=
       let _ := put_part out text       missed;
       put_text out " -> and its result" 0
     )
-
-// Whether a reason is about the name at the place.
-let names_place : bytes -> (u32, u32) -> bool :=
-  | text word -> match true with
-    | _ when part_is text word "part"      -> true
-    | _ when part_is text word "no_case"   -> true
-    | _ when part_is text word "unknown"   -> true
-    | _ when part_is text word "taken"     -> true
-    | _ when part_is text word "misplaced" -> true
-    | _                                    -> part_is text word "word"
-
-let name_text :
-  bytes -> bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) -> u32 :=
-  | out b text offset word first second -> (
-    let stop := lex_name_end b offset;
-    match true with
-      | _ when stop = offset -> 0
-      | _ when part_is text word "part"    ->
-        field_text out b text (offset, stop) first second
-      | _ when part_is text word "no_case" ->
-        case_text out b text (offset, stop) first second
-      | _ when part_is text word "misplaced" -> (
-        let _ := put_text out "No field " 0;
-        let _ := put_source out b offset stop;
-        put_text out " may stand here. Give each field once, as the type orders them" 0
-      )
-      | _ when part_is text word "taken"     -> (
-        let _ := put_text out "Something here has the name " 0;
-        let _ := put_source out b offset stop;
-        put_text out " already" 0
-      )
-      | _ when part_is text word "word" -> (
-        let _ := put_text out "The word " 0;
-        let _ := put_source out b offset stop;
-        put_text out " means nothing by itself" 0
-      )
-      | _                               -> unknown_text out b offset stop
-  )
 
 // The type of an input names one that stands behind it, as in | (x : a) (a : u32).
 let late_text : bytes -> bytes -> u32 -> u32 :=
