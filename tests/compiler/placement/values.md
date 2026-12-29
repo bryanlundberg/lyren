@@ -147,7 +147,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | int_numerals | A numeral typed through parentheses, a sequence, a match and a written local. | five logs, then `value 65535` |
 | int_tail | 256 tail calls that count a `u8` round to zero. | `value 256` |
 | int_wide, int_negative | `i8 128` and `u16 (-1)`. | rejected type at the numeral in each |
-| [exact](lists/exact.txt) | [Bounds on immutable locals](../../../lyren/generate/exact.md) survive a square and sum in exact_square and exact_signed. | exact_cube and exact_shadow exceed 160 bits and stay unsupported. |
+| [exact](lists/exact.txt) | [Bounds on immutable locals](../../../lyren/generate/exact.md) survive a square and sum in exact_square and exact_signed. The bound for exact_binary is exactly 160 bits. | exact_binary_wide computes 2^160. Like exact_cube and exact_shadow it exceeds 160 bits and stays unsupported. |
 | int_mixed | `i8 1 * u8 2`. | rejected type at `u8` |
 | int_word | `u8 (u32 3)`, a conversion that the checker does not prove. | unsupported expression at `u32` |
 | int_two | `u8 (1 + 2)`. | unsupported expression at `1` |
