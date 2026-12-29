@@ -55,10 +55,13 @@ an inconclusive lookup stops publication. A failed run can leave a gap.
 
 The [full-dialect reference reader](core/refs.lyr) tracks either the highest
 serial seen or the serial to retry. A retry is provisional until every row
-has passed. The reader checks each prefix and calls the shared decimal
-reader. The [planner](version.lyr) keeps the set of serials. The [offline tests](spec.lyr)
-cover both orders of a retry and the largest possible serial, and failures
-after a match.
+has passed. The [planner](version.lyr) supplies the prefix and a zeroed
+table. The loop stays there because the [module writer](../../lyren/modules/border.lyr)
+rejects a writable buffer alongside another buffer at the S0 boundary.
+The reader checks the prefix, calls the shared decimal reader and
+rejects repeated serials even if a probe wraps around the table.
+The [offline tests](spec.lyr) cover collisions, both orders of a retry,
+the largest possible serial and failures after a match.
 
 The [state machine](flow/steps.lyr) has [executable cases](steps_spec.lyr)
 and a [dependent model](flow/laws.lyr). The proof covers transitions in

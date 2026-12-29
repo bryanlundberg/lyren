@@ -2,9 +2,10 @@
 // is a complete ref, one ASCII space, its object ID and a final LF.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get4, put4, size)
+let env.s0.mem.(alloc, bytes, size)
 let {pub} env.x.nightly.core.refs.(valid_date, valid_sha)
 let env.x.nightly.core.refs.(advance, finish, invalid, looking, row, search)
+let env.x.nightly.core.refs.(remember, table_size)
 let env.std.num.digits.(decimal)
 let env.std.text.copy.(concat)
 
@@ -15,9 +16,7 @@ let {pub} plan : bytes -> bytes -> bytes -> (u32, bool) :=
       | false -> (0, false)
       | true  -> (
         let prefix := concat ["refs/tags/nightly-", date, "."];
-        // A valid row takes at least 72 bytes. Give the set at least two
-        // slots per row so an unused slot always terminates a probe.
-        let seen := alloc ((size refs / 36 + 1) * 4);
+        let seen   := alloc (table_size (size refs));
         scan refs prefix sha seen 0 (looking 0)
       )
 
@@ -34,16 +33,7 @@ let scan : bytes -> bytes -> bytes -> bytes -> u32 -> search -> (u32, bool) :=
     | false -> match row refs prefix at sha state with
       | invalid -> (0, false)
       | advance (serial, next, updated) -> (
-        let slot := serial % (size seen / 4);
-        match insert seen serial slot with
+        match remember seen serial with
           | true  -> scan refs prefix sha seen next updated
           | false -> (0, false)
       )
-
-// Positive serials allow zero to stand for an empty slot. Even a repeated
-// row for the same commit is ambiguous input and invalidates the response.
-let insert : bytes -> u32 -> u32 -> bool :=
-  | seen serial slot -> match get4 (seen, slot * 4) with
-    | 0 -> (let _ := put4 (seen, slot * 4, serial); true)
-    | _ when get4 (seen, slot * 4) = serial -> false
-    | _ -> insert seen serial ((slot + 1) % (size seen / 4))

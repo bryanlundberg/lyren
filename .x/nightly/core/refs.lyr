@@ -1,8 +1,9 @@
 let env.core.(
-  arith.(checked, rem),
+  arith.(checked, div, rem),
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  mem.(ref),
+  effect.(state),
+  mem.(mut, ref),
   num.(u8, u32),
   option.(none, some),
 )
@@ -20,6 +21,46 @@ let {pub} step := (
   | invalid
   | advance (u32, u32, search)
 )
+
+// A valid row takes at least 72 bytes. With two slots per row and one
+// spare, a probe always reaches a free slot or an earlier occurrence.
+let {pub} table_size : u32 -> u32 :=
+  | length -> (div length 36 + 1) * 4
+
+// The caller provides a zeroed table. Serial zero cannot occur in a row.
+let {pub} remember : mut (slice u8) -> u32 -> bool / state :=
+  | _ 0 -> false
+  | seen serial -> (
+    let slots := div (slice.len seen) 4;
+    match slots with
+      | 0 -> false
+      | _ -> insert seen serial (rem serial slots * 4) slots
+  )
+
+// Probe at most once around the table, even if the caller supplied
+// nonzero storage. A collision is harmless, a repeated serial is not.
+let insert : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
+  | seen serial at left
+    when 0 < left ∧ 4 ≤ slice.len seen ∧ at ≤ slice.len seen - 4 -> (
+      let low  := u32 seen[at] + 256 * u32 seen[at + 1];
+      let high := u32 seen[at + 2] + 256 * u32 seen[at + 3];
+      match low + 65536 * high with
+        | 0 -> (
+          seen[at] := u8 (rem serial 256);
+          seen[at + 1] := u8 (rem (div serial 256) 256);
+          seen[at + 2] := u8 (rem (div serial 65536) 256);
+          seen[at + 3] := u8 (div serial 16777216);
+          true
+        )
+        | value when value = serial -> false
+        | _ -> (
+          let next := match at + 4 ≤ slice.len seen - 4 with
+            | true  -> at + 4
+            | false -> 0;
+          insert seen serial next (left - 1)
+        )
+    )
+  | _ _ _ _ -> false
 
 // Only the planner boundary uses zero for a failed or exhausted lookup.
 let {pub} finish : search -> (u32, bool) :=
