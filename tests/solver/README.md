@@ -58,8 +58,17 @@ From the repository root, with the client and solver built in `.work`:
   .work/client
 ```
 
-Build the client from [main.lyr](main.lyr). Its imports bring all 17 files
-of the unit, including the [full Lyren row reader](json/json.lyr). With the
+Before B and R use any answer, the [frame reader](frames/frames.lyr)
+checks the exact bytes received against the [session wire format](../../tono/README.md#session-wire-format).
+Each count includes its own word. A solve with status 3 has a reason
+in place of a payload length. A frame ends with a rejection or the
+command count. Missing bytes and extra answers fail the invocation.
+The reader returns the start of the replay answers so the two groups
+can advance together for each nonempty row. C compares the actual byte
+count with the length of all expected wire answers.
+
+Build the client from [main.lyr](main.lyr). Its imports bring the whole
+unit, including the [full Lyren row reader](json/json.lyr). With the
 packed tools and lowerer described for the solver, join the unit with
 `bash .x/join.sh --tools "$tools" tests/solver/main.lyr` and use the wide C0.
 Both the [native replay](../compiler/solver/) and the

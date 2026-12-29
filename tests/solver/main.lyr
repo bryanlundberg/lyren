@@ -14,6 +14,7 @@ let env.package.solver.forged
 let env.package.solver.formula.(
   load_word, same_span, set_value, store_word, unsupported_row
 )
+let env.package.solver.frames.(reply_split)
 let env.package.solver.json.(array_item, member, same_text, skip_spacing, string_span)
 let env.package.solver.judge.(judge)
 let env.package.solver.paths.(load_classes)
@@ -22,25 +23,28 @@ let env.package.solver.problem
 let env.package.solver.problem.(emit_problem, print_bytes)
 let env.package.solver.wire
 
-// Missing or trailing results read as zero words, which no record uses.
+// Keep the byte count separate from the capacity of the result buffer.
 let main : u32 -> u32 :=
   | _ -> (
-    let buffer  := alloc 262144;
-    let length  := read_input buffer 0;
-    let phase   := get (buffer, 0);
-    let split   := find_separator buffer 1 length;
-    let text    := copy_bytes_from buffer (alloc (split - 1)) 1 0 (split - 1);
-    let tail    := (length - split) - 1;
+    let buffer := alloc 262144;
+    let length := read_input buffer 0;
+    let _      := require_span (0 < length);
+    let phase  := get (buffer, 0);
+    let split  := find_separator buffer 1 length;
+    let text   := copy_bytes_from buffer (alloc (split - 1)) 1 0 (split - 1);
+    let tail   := match split with
+      | _ when split < length -> length - split - 1
+      | _                     -> 0;
+    let _       := require_span (tail < 196609);
     let results := match split with
       | _ when split < length ->
         copy_bytes_from buffer (alloc 196608) (split + 1) 0 tail
       | _                     -> alloc 196608;
-    let rows     := count_rows text 0 0;
     let ctx      := alloc 1024;
     let commands := alloc 16384;
     let saved    := alloc 16384;
     match phase with
-      | 67 -> wire.check_sessions ctx results
+      | 67 -> wire.check_sessions ctx results tail
       | 70 -> forged.frames ctx commands
       | 87 -> (
         let _ := check_classes commands;
@@ -48,11 +52,22 @@ let main : u32 -> u32 :=
         let _ := check_reader 0;
         let _ := check_fixtures ctx commands;
         let _ := check_forcing  ctx commands;
+        let _ := check_frames commands;
         wire.cases ctx (alloc 0)
       )
       | _  -> (
+        let replay := match phase with
+          | 65 -> require_span (tail = 0)
+          | _  -> (
+            let rows := count_rows text 0 0;
+            let (ok, start) := reply_split results tail rows (phase = 82);
+            let _ := require_span ok;
+            match phase with
+              | 82 -> start
+              | _  -> 0
+          );
         let (passed, failed, skipped) :=
-          run_rows text ctx commands results saved phase 0 0 rows 0 0 0;
+          run_rows text ctx commands results saved phase 0 0 replay 0 0 0;
         match phase with
           | 82 -> print_summary passed failed skipped
           | _  -> 0
@@ -244,6 +259,51 @@ let force_at : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     require_span (value = expected)
   )
 
+// A complete pair of empty sessions is enough for phase B. Phase R
+// also needs the third answer. Extra storage never completes a cut.
+let check_frames : bytes -> u32 :=
+  | b -> (
+    let _ := store_word b 0 3;
+    let _ := store_word b 1 14;
+    let _ := store_word b 2 0;
+    let _ := store_word b 3 3;
+    let _ := store_word b 4 14;
+    let _ := store_word b 5 0;
+    let _ := store_word b 6 3;
+    let _ := store_word b 7 14;
+    let _ := store_word b 8 0;
+    let (valid, split) := reply_split b 36 1 true;
+    let _ := require_span valid;
+    let _ := require_span (split = 6);
+    let _ := bad_frame b 35 true;
+    let _ := bad_frame b 32 true;
+    let _ := bad_frame b 36 false;
+    let _ := store_word b 3 4294967295;
+    let _ := bad_frame b 24 false;
+    let _ := store_word b 3 3;
+    let _ := store_word b 4 12;
+    let _ := bad_frame b 24 false;
+    let _ := store_word b 3 7;
+    let _ := store_word b 4 11;
+    let _ := store_word b 5 3;
+    let _ := store_word b 6 1;
+    let _ := store_word b 7 0;
+    let _ := store_word b 8 14;
+    let _ := store_word b 9 1;
+    let (complete, _) := reply_split b 40 1 false;
+    let _ := require_span complete;
+    let _ := store_word b 5 1;
+    bad_frame b 40 false
+  )
+
+let bad_frame : bytes -> u32 -> bool -> u32 :=
+  | b n replay -> (
+    let (valid, _) := reply_split b n 1 replay;
+    match valid with
+      | true  -> write 256
+      | false -> 0
+  )
+
 let require_span : bool -> u32 :=
   | true  -> 0
   | false -> write 256
@@ -303,32 +363,39 @@ let line_result := (
 let run_rows :
   bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     u32 -> (u32, u32, u32) :=
-  | text ctx commands results saved phase p index rows passed failed skipped ->
+  | text ctx commands results saved phase p search replay passed failed skipped ->
     match p with
     | _ when p < size text -> (
       let end    := size text;
       let finish := line_stop text p end;
-      let (result, next_index) := match finish - p with
-        | 0 -> (not_counted, index)
+      let (result, next_search, next_replay) := match finish - p with
+        | 0 -> (not_counted, search, replay)
         | _ -> (
-          let result := run_row text ctx commands results saved phase p end index rows;
-          (result, index + 1)
+          let second := search + load_word results search;
+          let result := run_row text ctx commands results saved phase p end
+            search second replay;
+          let next := second + load_word results second;
+          let more := match phase with
+            | 82 -> replay + load_word results replay
+            | _  -> replay;
+          (result, next, more)
         );
       let (more_passed, more_failed, more_skipped) := match result with
         | row_passed  -> (passed + 1, failed, skipped)
         | row_failed  -> (passed, failed + 1, skipped)
         | row_skipped -> (passed, failed, skipped + 1)
         | not_counted -> (passed, failed, skipped);
-      run_rows text ctx commands results saved phase (finish + 1) next_index rows
+      run_rows text ctx commands results saved phase (finish + 1)
+        next_search next_replay
         more_passed more_failed more_skipped
     )
     | _                    -> (passed, failed, skipped)
 
-// Run one phase for the row starting at p, which is row number index.
+// Run one phase for the row starting at p, with its three frame offsets.
 let run_row :
-  bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     line_result :=
-  | text ctx commands results saved phase p end index rows -> (
+  | text ctx commands results saved phase p end first second third -> (
     let row_end := line_stop text p end;
     let (id_start, id_stop) := row_id text p end;
     let (want_start, want_stop) := field_span text p row_end "expect";
@@ -344,11 +411,8 @@ let run_row :
     let unknown := match op_start with
       | 0 -> false
       | _ -> code = 0;
-    let first  := problem.output_base results 0 (index * 2);
-    let second := problem.output_base results 0 ((index * 2) + 1);
-    let third  := problem.output_base results 0 ((rows  * 2) + index);
-    let start  := op_start + (size (operation_phrase 6));
-    let _      := store_word ctx 7 0;
+    let start := op_start + (size (operation_phrase 6));
+    let _     := store_word ctx 7 0;
     match phase with
       | 65 -> (
         let _ := phases.first text ctx commands source source_end code;

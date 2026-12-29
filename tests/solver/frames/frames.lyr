@@ -1,0 +1,80 @@
+// A response frame counts its own length word. The caller's storage
+// may be padded, but only the bytes received belong to the response.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+// Two search results per row, then for phase R one replay per row.
+// Return the first replay word so both groups can advance in lockstep.
+let {pub} reply_split : bytes -> u32 -> u32 -> bool -> option u32 / diverge :=
+  | b n rows replay when n ≤ slice.len b ∧ (mod n 4 = 0) -> (
+    let limit := div n 4;
+    match rows with
+      | _ when div limit 6 < rows -> none
+      | _ -> match group_end b 0 limit (2 * rows) with
+        | none -> none
+        | some split -> (
+          let rest := match replay with
+            | true  -> rows
+            | false -> 0;
+          match group_end b split limit rest with
+            | some end when end = limit -> some split
+            | _                         -> none
+        )
+  )
+  | _ _ _ _ -> none
+
+let group_end : bytes -> u32 -> u32 -> u32 -> option u32 / diverge :=
+  | _ at _ 0 -> some at
+  | b at limit count when at < limit -> (
+    let n := reply_word b at;
+    match n with
+      | _ when n < 3          -> none
+      | _ when limit - at < n -> none
+      | _ -> match records b (at + 1) (at + n) with
+        | true  -> group_end b (at + n) limit (count - 1)
+        | false -> none
+  )
+  | _ _ _ _ -> none
+
+let reply_word : bytes -> u32 -> u32 :=
+  | b i -> (
+    let p := i * 4;
+    match p with
+      | _ when p < slice.len b ∧ 4 ≤ slice.len b - p -> (
+        let low  := u32 b[p] + 256 * u32 b[p + 1];
+        let high := u32 b[p + 2] + 256 * u32 b[p + 3];
+        low + 65536 * high
+      )
+      | _                                            -> 0
+  )
+
+// A rejection or a command count terminates the frame. Replay verdicts
+// and solves must leave room for one of these two final records.
+let records : bytes -> u32 -> u32 -> bool / diverge :=
+  | b i end when i < end -> (
+    let left := end - i;
+    match reply_word b i with
+      | 14               -> decide_bool (left = 2)
+      | 13               -> decide_bool (left = 3)
+      | 12 when 4 ≤ left -> records b (i + 2) end
+      | 11 when 6 ≤ left -> (
+        match reply_word b (i + 1) with
+          | 3 -> records b (i + 4) end
+          | status when 1 ≤ status ∧ status ≤ 5 -> (
+            let n := reply_word b (i + 2);
+            match n with
+              | _ when left - 6 < n -> false
+              | _                   -> records b (i + 4 + n) end
+          )
+          | _                                   -> false
+      )
+      | _                -> false
+  )
+  | _ _ _ -> false
