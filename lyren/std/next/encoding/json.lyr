@@ -11,11 +11,11 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.(
-  encoding.hex, encoding.json.names, list,
+  encoding.json.names, list,
   list.(cons, list, nil),
   num.f64,
-  num.f64.(infinite, minus, nan),
-  num.i64, num.lemire, num.u32, text.builder,
+  num.f64.(minus),
+  num.i64, num.lemire, text.builder,
   text.builder.(builder),
   vec,
 )
@@ -152,7 +152,7 @@ let raised : u32 -> u32 -> str -> (json, u32) / alloc, fail oom, fail problem :=
       | 43 -> mark + 2
       | 45 -> mark + 2
       | _  -> mark + 1;
-    match behind_digits from data with
+    match names.behind_digits from data with
       | end when from < end -> (nearest (between at end source) at, end)
       | end                 -> missing end data
   )
@@ -164,14 +164,8 @@ let long_number : str -> u32 -> json / alloc, fail oom, fail problem :=
 
 let nearest : str -> u32 -> json / alloc, fail oom, fail problem :=
   | source at -> match f64.parse source with
-    | ok x when is_finite x -> number x
-    | _                     -> wrong too_large at
-
-let is_finite : f64 -> bool :=
-  | x -> match f64.class_of x with
-    | nan      -> false
-    | infinite -> false
-    | _        -> true
+    | ok x when names.is_finite x -> number x
+    | _                           -> wrong too_large at
 
 // A string and the place behind its last quote.
 let quoted : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
@@ -285,10 +279,6 @@ let first_solid : u32 -> bytes -> u32 :=
       | 13            -> first_solid (at + 1) data
       | _             -> at
   )
-  | at _ -> at
-
-let behind_digits : u32 -> bytes -> u32 :=
-  | at data when at < slice.len data ∧ data[at] - 48 < 10 -> behind_digits (at + 1) data
   | at _ -> at
 
 // The first byte from a place on that is a quote, a backslash or a control character.
@@ -448,53 +438,122 @@ let {pub} indented : u32 -> ref json -> string / alloc, fail oom :=
 // Put the text of a value that stands behind so many blanks on a page.
 let {pub} add :
   u32 -> u32 -> ref json -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | 0 _ x page         -> add_compact_value x page
+  | step before x page -> add_indented step before x page
+
+let add_compact_value : ref json -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | null page        -> builder.add "null" page
+  | (flag  yes) page -> builder.add (names.choice "true" "false" yes) page
+  | (whole n)   page -> builder.add_i64 n page
+  | (number x) page when names.is_finite x -> names.add_number x page
+  | (number  _)    page -> builder.add "null" page
+  | (text    part) page -> quote (string.view part) page
+  | (items   nil)  page -> builder.add "[]" page
+  | (items   xs)   page -> add_compact_items xs 0 page
+  | (members nil)  page -> builder.add "{}" page
+  | (members xs)   page -> add_compact xs "{\"" page
+
+// Compact array items: mode 0 before [, 1 after value, 2 after text, 3 after name.
+let add_compact_items :
+  ref (list json) -> u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
+  | nil mode page -> builder.add (names.item_close mode) page
+  | (cons (x, later)) mode page -> match x with
+    | text part   -> (
+      builder.add (names.item_quote mode) page;
+      add_inner (string.view part) page;
+      add_compact_items later 2 page
+    )
+    | members nil -> (
+      builder.add (names.item_lead mode) page;
+      builder.add "{}" page;
+      add_compact_items later 1 page
+    )
+    | members xs  -> (
+      add_compact xs (names.item_obj mode) page;
+      add_compact_items later 1 page
+    )
+    | _ -> (
+      builder.add (names.item_lead mode) page;
+      add_compact_value x page;
+      add_compact_items later 1 page
+    )
+
+// Compact object members (non-empty on entry; recursive tail closes with } on nil).
+let add_compact :
+  ref (list (string, json)) -> str -> mut {r} builder ->
+    () / alloc, fail oom, state r :=
+  | nil _ page -> builder.add "}" page
+  | (cons ((name, x), later)) lead page -> (
+    builder.add lead page;
+    add_inner (string.view name) page;
+    match x with
+      | null        -> add_compact_tail later "\":null}"  "\":null,\""  page
+      | flag true   -> add_compact_tail later "\":true}"  "\":true,\""  page
+      | flag false  -> add_compact_tail later "\":false}" "\":false,\"" page
+      | items nil   -> add_compact_tail later "\":[]}"    "\":[],\""    page
+      | members nil -> add_compact_tail later "\":{}}"    "\":{},\""    page
+      | text part -> (
+        builder.add "\":\"" page;
+        add_inner (string.view part) page;
+        add_compact_tail later "\"}" "\",\"" page
+      )
+      | whole n   -> (
+        builder.add     "\":" page;
+        builder.add_i64 n     page;
+        add_compact later ",\"" page
+      )
+      | number n when names.is_finite n -> (
+        builder.add "\":" page;
+        names.add_number n page;
+        add_compact later ",\"" page
+      )
+      | number _   -> add_compact_tail later "\":null}" "\":null,\"" page
+      | items xs   -> (
+        add_compact_items xs 3 page;
+        add_compact later ",\"" page
+      )
+      | members xs -> (
+        add_compact xs    "\":{\"" page;
+        add_compact later ",\""    page
+      )
+  )
+
+let add_compact_tail :
+  ref (list (string, json)) -> str -> str -> mut {r} builder ->
+    () / alloc, fail oom, state r :=
+  | nil last _ page   -> builder.add last page
+  | later _ more page -> add_compact later more page
+
+let add_indented :
+  u32 -> u32 -> ref json -> mut {r} builder -> () / alloc, fail oom, state r :=
   | _ _ null page       -> builder.add "null" page
-  | _ _ (flag yes) page -> builder.add (choice "true" "false" yes) page
+  | _ _ (flag yes) page -> builder.add (names.choice "true" "false" yes) page
   | _ _ (whole n) page  -> builder.add_i64 n page
-  | _ _ (number x) page when is_finite x -> add_number x page
+  | _ _ (number x) page when names.is_finite x -> names.add_number x page
   | _ _ (number _) page  -> builder.add "null" page
   | _ _ (text part) page -> quote (string.view part) page
   | _ _ (items nil) page -> builder.add "[]" page
   | step before (items xs) page -> (
     builder.add "[" page;
     add_items step (before + step) xs page;
-    add_line step before page;
+    names.add_line step before page;
     builder.add "]" page
   )
   | _ _ (members nil) page -> builder.add "{}" page
   | step before (members xs) page -> (
-    match step with
-      | 0 -> add_compact "{\"" xs page
-      | _ -> (
-        builder.add "{" page;
-        add_members step (before + step) xs page;
-        add_line step before page
-      );
+    builder.add "{" page;
+    add_members step (before + step) xs page;
+    names.add_line step before page;
     builder.add "}" page
   )
-
-// A number without a fraction gets one, since it would come back as a whole one.
-let add_number : f64 -> mut {r} builder -> () / alloc, fail oom, state r :=
-  | x page -> (
-    let shown := f64.shown x;
-    let data  := string.view shown;
-    builder.add data page;
-    match behind_digits 1 (str.bytes data) < str.len data with
-      | true  -> ()
-      | false -> builder.add ".0" page
-  )
-
-let choice : str -> str -> bool -> str :=
-  | yes _ true -> yes
-  | _ no false -> no
 
 let add_items :
   u32 -> u32 -> ref (list json) -> mut {r} builder -> () / alloc, fail oom, state r :=
   | _ _ nil _ -> ()
   | step before (cons (x, later)) page -> (
-    add_line step before page;
-    add step before x page;
-    add_comma later page;
+    names.add_line step before page;
+    add_indented step before x page;
+    names.add_comma later page;
     add_items step before later page
   )
 
@@ -503,43 +562,12 @@ let add_members :
     () / alloc, fail oom, state r :=
   | _ _ nil _ -> ()
   | step before (cons ((name, x), later)) page -> (
-    add_line step before page;
+    names.add_line step before page;
     quote (string.view name) page;
     builder.add ": " page;
-    add step before x page;
-    add_comma later page;
+    add_indented step before x page;
+    names.add_comma later page;
     add_members step before later page
-  )
-
-// The members without a blank. What stands in front of a name goes in with its quote.
-let add_compact :
-  str -> ref (list (string, json)) -> mut {r} builder ->
-    () / alloc, fail oom, state r :=
-  | _ nil _ -> ()
-  | lead (cons ((name, x), later)) page -> (
-    builder.add lead page;
-    add_inner (string.view name) page;
-    builder.add "\":" page;
-    add 0 0 x page;
-    add_compact ",\"" later page
-  )
-
-let add_comma : ref (list a) -> mut {r} builder -> () / alloc, fail oom, state r :=
-  | nil _         -> ()
-  | (cons _) page -> builder.add "," page
-
-let add_line : u32 -> u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
-  | 0 _ _ -> ()
-  | _ before page -> (
-    builder.add "\n" page;
-    add_blanks before page
-  )
-
-let add_blanks : u32 -> mut {r} builder -> () / alloc, fail oom, state r :=
-  | 0 _    -> ()
-  | n page -> (
-    builder.add " " page;
-    add_blanks (n - 1) page
   )
 
 // Put a text in quotes on a page.
@@ -561,30 +589,18 @@ let add_escaped :
   u32 -> u32 -> u32 -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
   | rest from stop part page -> (
     let data := str.bytes part;
-    builder.add (between from stop part) page;
+    match from < stop with
+      | true  -> builder.add (between from stop part) page
+      | false -> ();
     match rest with
       | 0 -> ()
       | _ when stop < slice.len data -> (
-        add_escape data[stop] page;
+        names.add_escape data[stop] page;
         let next := stop + 1;
         add_escaped (rest - 1) next (plain_end next data) part page
       )
       | _                            -> ()
   )
-
-let add_escape : u8 -> mut {r} builder -> () / alloc, fail oom, state r :=
-  | c page -> match c with
-    | 34 -> builder.add "\\\"" page
-    | 92 -> builder.add "\\\\" page
-    | 8  -> builder.add "\\b"  page
-    | 9  -> builder.add "\\t"  page
-    | 10 -> builder.add "\\n"  page
-    | 12 -> builder.add "\\f"  page
-    | 13 -> builder.add "\\r"  page
-    | _  -> (
-      builder.add (choice "\\u001" "\\u000" (15 < c)) page;
-      builder.add (hex.digit hex.lower c) page
-    )
 
 // The value for a name of an object, or the one at an index of an array.
 let {pub} member : str -> ref {r} json -> option (ref {r} json) :=
@@ -608,9 +624,9 @@ let {pub} item : u32 -> ref {r} json -> option (ref {r} json) :=
 // with a 0 and goes on.
 let {pub} find : str -> ref {r} json -> option (ref {r} json) / alloc, fail oom :=
   | "" x -> some x
-  | pointer x -> match str.get 0 pointer with
-    | some 47 -> find_from (str.len pointer) 1 pointer x
-    | _       -> none
+  | pointer x -> match byte_at 0 (str.bytes pointer) with
+    | 47 -> find_from (str.len pointer) 1 pointer x
+    | _  -> none
 
 let find_from :
   u32 -> u32 -> str -> ref {r} json -> option (ref {r} json) / alloc, fail oom :=
@@ -633,29 +649,13 @@ let find_from :
   )
 
 let named : str -> ref {r} json -> option (ref {r} json) :=
-  | name (items xs) -> item_named name xs
+  | name (items xs) -> names.item_named name xs
   | name x          -> member name x
-
-let item_named : str -> ref {r} (list json) -> option (ref {r} json) :=
-  | name xs -> match u32.parse name with
-    | err _ -> none
-    | ok n  -> match str.get 0 name with
-      | some 48 when 1 < str.len name -> none
-      | _                             -> list.at n xs
 
 // The members of an object with one more, or with another value for a name that is
 // there. The names keep their order.
 let {pub} put :
   str -> json -> list (string, json) -> list (string, json) / alloc, fail oom :=
-  | name x fields -> put_behind nil name x fields
-
-let put_behind :
-  list (string, json) -> str -> json -> list (string, json) ->
-    list (string, json) / alloc, fail oom :=
-  | before name x nil -> list.reverse (cons (("${name}", x), before))
-  | before name x (cons ((known, old), later)) ->
-    match decide_bool (string.view known = name) with
-      | true  -> list.append (cons ((known, x), later)) (list.reverse before)
-      | false -> put_behind (cons ((known, old), before)) name x later
+  | name x fields -> names.put_behind nil name x fields
 
 let env.module := env.std.encoding.json
