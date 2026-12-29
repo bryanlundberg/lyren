@@ -363,27 +363,26 @@ let lower_operands : bytes -> bytes -> u32 -> ((u32, u32), (u32, u32)) :=
     let swapped := match numeral_node b (unwrapped b left) with
       | true  -> opposite later
       | false -> false;
-    match swapped with
-      | true  -> lower_right_first g b left
-      | false -> (
-        let (left_type, first) := read_value g b left;
-        let _ := expect g b right left_type;
-        let (right_type, second) := read_value g b right;
-        let _ := operand_read g b left  left_type;
-        let _ := operand_read g b right right_type;
-        ((left_type, first), (right_type, second))
-      )
+    read_operands g b left swapped
   )
 
-// Lower the right operand before the left one, which takes its type.
-let lower_right_first : bytes -> bytes -> u32 -> ((u32, u32), (u32, u32)) :=
-  | g b left -> (
-    let (right_type, second) := read_value g b (next_sibling b left);
-    let _ := expect g b left right_type;
-    let (left_type, first) := read_value g b left;
-    let _ := operand_read g b left left_type;
-    let _ := operand_read g b (next_sibling b left) right_type;
-    ((left_type, first), (right_type, second))
+// A pipeline can also put the right operand first. Restore source order before
+// checking the operands so a refusal still names the same expression.
+let read_operands : bytes -> bytes -> u32 -> bool -> ((u32, u32), (u32, u32)) :=
+  | g b left swapped -> (
+    let right := next_sibling b left;
+    let (leading, following) := match swapped with
+      | true  -> (right, left)
+      | false -> (left, right);
+    let (ty, first) := read_value g b leading;
+    let _ := expect g b following ty;
+    let (other, second) := read_value g b following;
+    let ((lt, one), (rt, two)) := match swapped with
+      | true  -> ((other, second), (ty, first))
+      | false -> ((ty, first), (other, second));
+    let _ := operand_read g b left  lt;
+    let _ := operand_read g b right rt;
+    ((lt, one), (rt, two))
   )
 
 // No operator on an array or a fin is read yet.
@@ -488,11 +487,7 @@ let sized_operation : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32,
     let _      := match ty = type_word with
       | true  -> 0
       | false -> emit_byte g 40;
-    let _ := emit_operand g b first;
-    let _ := emit_byte g 32;
-    let _ := emit_byte g operator;
-    let _ := emit_byte g 32;
-    let _ := emit_operand g b second;
+    let _ := emit_computed g b operator first second;
     let _ := match ty = type_word with
       | true  -> 0
       | false -> emit_cut g ty;
