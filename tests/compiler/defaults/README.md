@@ -170,11 +170,19 @@ The height initializer logs once and uses the supplied width. The
 An explicit height suppresses the initializer, including its effect
 on the enclosing function's signature.
 
+The `make` pins count record initializers through explicit constructor
+calls and a transparent alias. The field sums are identical for a
+shared binding and two calls, so compare the logs too. These pins do
+not exercise generic `default ()` resolution.
+
 cases.jsonl takes no new rows, since new test data stays out of JSONL.
 A pinned program in [pins/](pins/) has no expect field. Its line in
 pins.txt states the whole observation instead: the checker's verdict
 with its offset and, once the checker accepts the program, the
 evaluator's run, as a scenario row shows it.
+[Suite 70](../soundness/corpora.lyr) also compares the native log and
+result with the evaluator for programs in this directory. Check both
+suites when adding a pin.
 
 | Pin | Next to | Shows |
 | --- | --- | --- |
@@ -203,6 +211,10 @@ evaluator's run, as a scenario row shows it.
 | [fill_override](pins/fill_override.lyr) | override | Only the explicit width logs. |
 | [fill_effect](pins/fill_effect.lyr) | effects | Omitting height requires `log`. |
 | [fill_pure](pins/fill_pure.lyr) | override | Giving both fields keeps the call pure. |
+| [make_unused](pins/make_unused.lyr) | shared | Declaring a record runs no initializer. |
+| [make_shared](pins/make_shared.lyr) | shared | Two reads share one construction. |
+| [make_alias](pins/make_alias.lyr) | alias | Calling the alias twice logs twice. |
+| [make_direct](pins/make_direct.lyr) | alias | Two direct calls give the same trace. |
 
 ## Controls
 
