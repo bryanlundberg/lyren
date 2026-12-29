@@ -50,3 +50,8 @@ half a second of one that was always fresh.
 
 The first rows count the failures of 258 runs of that day, whose logs had no times yet. The
 times come from the first runs that printed them.
+
+The renewal on 29 December 2026 takes the 50 completed runs through
+[52431613032](https://github.com/ubugeeei-prod/lyren/actions/runs/52431613032).
+The 147 jobs gave 7,482 times in order of job ID. Use a fresh log directory
+and leave out those runs when renewing again.
