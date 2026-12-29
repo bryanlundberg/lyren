@@ -274,10 +274,10 @@ returns zero bytes. A read that loses a race keeps its partial buffer for
 the next call. Leave coalescing off if the sender waits for a response
 before sending more bytes.
 
-Streaming bounds the size of each reply. The
-[instruction budget](../../compiler/backends/wasm/README.md#poll-module)
-still applies across all polls in the run. How much data fits depends
-on the work per byte and the number of requests. The
+Streaming bounds the size of each reply. By default the
+[instruction budget](poll.md#long-running-loops) applies across all polls
+in the run. Use `fuel: 'per-poll'` to renew it at each suspension.
+How much data fits depends on the work per byte and the number of requests. The
 [copy test](../../../tests/compiler/wasm/poll/write.test.mjs) combines
 32,768 inputs of 256 bytes into 2,048 writes of 4096 bytes in one run.
 
@@ -467,7 +467,10 @@ operation 25 also ends an empty argument. Reply tag 2 needs a byte length
 at operation 18 and the raw bytes at 19, just as for a file read.
 The host never receives a guest address.
 
-Only operation 1 suspends for timers or host calls. Keep each request
+Only operation 1 suspends for timers or host calls. Return 0 to keep
+the remaining fuel, or 1 to give the next poll a
+[fresh budget](poll.md#long-running-loops). Return this word synchronously,
+then wait for the reply or timer after `poll` returns. Keep each request
 separate from the [single-use poll ticket](poll.md#host-contract). Resume
 once with the ticket after a reply or timer is ready. Keep other replies
 queued and release only the call named by operation 20. Never reenter

@@ -12,6 +12,8 @@ const options: RunOptions = {
   },
 }
 const result: Promise<string> = run(options)
+// @ts-expect-error The timer-only module has no env.control to renew its budget.
+run({ fuel: 'per-poll' })
 const envImports: PollImports = {
   env: {
     wait(s, ns) { console.log(s >>> 0, ns) },
@@ -37,6 +39,7 @@ import { run as parallel } from './parallel.js'
 import type { PollImports as WorkerImports, PollExports as WorkerExports } from './typed.d.ts'
 
 const answer: Promise<string> = parallel({ ...options, now: () => 0, maxWorkers: 2 })
+parallel({ ...options, fuel: 'per-poll' })
 const local: WorkerImports = {
   env: {
     control(op, a, b) {
@@ -108,6 +111,10 @@ const frameImports: FrameImports = {
 }
 const manualFrames: BareFrames = frameImports
 const rendered: Promise<string> = frames({ imports: frameImports })
+frames({ imports: frameImports, fuel: 'total' })
+frames({ imports: frameImports, fuel: 'per-poll' })
+// @ts-expect-error No mode removes the budget within a poll.
+frames({ imports: frameImports, fuel: 'unlimited' })
 fileHost.env.control(26, 0, 0)
 local.env.control(26, 0, 0)
 // @ts-expect-error A plain f64 reply must be a number.

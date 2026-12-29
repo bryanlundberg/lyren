@@ -7,6 +7,13 @@ async function load(signal) {
   return response.arrayBuffer()
 }
 
+// Only a suspending env.control call can grant the next poll a fresh budget.
+function renewal(fuel) {
+  if (fuel === 'total') return 0
+  if (fuel === 'per-poll') return 1
+  throw new TypeError("fuel must be 'total' or 'per-poll'")
+}
+
 // A callback may ignore cancellation. Stop waiting for it and detach the
 // listener after every suspension so a long stream retains no old waits.
 function interruptible(task, signal) {

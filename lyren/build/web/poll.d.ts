@@ -3,6 +3,8 @@ type Options = {
   wasm?: ArrayBuffer | Uint8Array
   /** Abort this run and reject with the caller's reason. */
   signal?: AbortSignal
+  /** By default the instance shares one fuel budget across waits. */
+  fuel?: 'control' extends keyof PollImports['env'] ? 'total' | 'per-poll' : 'total'
   /** Called after suspension. Resolving acknowledges the whole interval. */
   wait?: (seconds: number, nanos: number, signal: AbortSignal) => void | PromiseLike<void>
   /** Monotonic milliseconds for timed replies. Defaults to performance.now(). */

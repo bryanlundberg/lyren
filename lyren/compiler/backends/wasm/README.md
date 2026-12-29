@@ -55,7 +55,8 @@ Promise imports and units Coda refuses. Their B0 image requires
 Read begins a private command. Write sends the command's bytes or passes
 ordinary output to the host. A timer suspends at an instruction boundary.
 The exported `poll(i32) -> i32` preserves the program counter, both stacks
-and the remaining fuel across waits. See the [host contract](../../../build/web/poll.md#host-contract).
+and, by default, the remaining fuel across waits. See the
+[host contract](../../../build/web/poll.md#host-contract).
 
 The [worker ABI](../../../build/web/workers.md#supply-a-host) replaces
 `env.wait` with `env.control` and exports private memory and three globals.
@@ -64,6 +65,14 @@ dispatcher in [templates.lyr](templates.lyr). For a module with [Promise
 imports](../../../build/web/promises.md) and no workers, the CLI prefixes the
 B0 image with `I` for `wasm_worker`. This selects the same control import
 and exports only `poll`. The prefix stays outside the Wasm module.
+
+For [long-running loops](../../../build/web/poll.md#long-running-loops),
+`env.control` can return 1 on a suspension (operation 1, 4 or 10).
+The final Write has already spent its fuel. It restores global 6 to
+five billion, clears the reply and returns to the dispatcher, which
+hands the next ticket to the host. No guest instruction runs between
+the refill and that return. The dispatcher traps before issuing a
+nonpositive ticket, even if the host keeps renewing fuel.
 
 For each nonempty import name, text or byte argument,
 [send_bytes](../../../generate/poll_promises.lyr) sends private command 253

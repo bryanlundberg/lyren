@@ -119,7 +119,10 @@ follow the [parent](poll_parallel.js), [child](poll.worker.js) and
 The [ticket rules](poll.md#host-contract) apply independently to each
 instance. Operations 1, 4 and 10 suspend. Record the operation, wait after
 `poll` returns a positive ticket, then resume with that exact ticket.
-Return zero from control unless the table specifies another reply.
+For these three operations return 0 to keep the remaining fuel or 1 to
+[renew it for the next poll](poll.md#long-running-loops). The generated
+host applies `fuel: 'per-poll'` independently to the parent and each child.
+For other operations return zero unless the table specifies another reply.
 
 | Op | Action |
 | --- | --- |

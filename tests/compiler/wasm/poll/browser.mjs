@@ -71,7 +71,7 @@ for (const engine of [chromium, firefox, webkit]) {
     const frames = await page.evaluate(async () => {
       const { run } = await import('/frames.js')
       const times = [], calls = []
-      const output = await run({ imports: {
+      const output = await run({ fuel: 'per-poll', imports: {
         async elapsed(delta) {
           const ms = await new Promise(requestAnimationFrame)
           times.push(ms)

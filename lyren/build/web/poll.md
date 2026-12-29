@@ -229,6 +229,47 @@ host operations see the
 [Promise ABI](promises.md#supply-a-host). Built-in commands, file writes
 and sockets remain unsupported.
 
+## Long-running loops
+
+For [named callbacks](promises.md#pass-fractional-frame-times), file reads
+and [Workers](workers.md), each instance starts with a budget of five
+billion B0 instructions. By default (`fuel: 'total'`), all calls to
+`poll` spend that one budget. Exhaustion traps and ends the run.
+
+If your host controls when a frame loop continues, pass `fuel: 'per-poll'`.
+After every suspension the next call gets a fresh budget of the same
+size. Unspent instructions do not carry over. The following
+[loop](../../../tests/compiler/wasm/poll/heartbeat.lyr) keeps its counter
+in Lyren for 100,000 frames and stops when the callback returns zero.
+Run it after [setup](#prepare-the-example).
+
+```bash
+loop=tests/compiler/wasm/poll/heartbeat.lyr
+"$lyr" build --dialect full --wasm-poll --js "$loop" --out "$out/heartbeat.wasm"
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+import { run } from './heartbeat.js'
+
+const wasm = await readFile('./heartbeat.wasm')
+const imports = { next_frame: n => Number(n < 100000) }
+process.stdout.write(await run({ wasm, imports, fuel: 'per-poll' }))
+JS
+)
+```
+
+Expect `value 100000`. This mode removes the total instruction limit.
+Use a stopping condition or [abort the run](promises.md#stop-a-run).
+Only a return to the host can renew fuel. A loop that never suspends
+still traps when it exhausts one budget. Memory, stack and ticket limits
+remain in force. After ticket 2147483647 another suspension traps.
+
+Use the generated JS and Wasm from the same build. This option needs
+`env.control`. The JS driver rejects `'per-poll'` on modules without that
+import, including the timer example. For custom hosts, see the
+[control operations](promises.md#control-operations).
+
 ## What the module holds
 
 [Coda](../../../coda/graph/poll.md) makes the module from the program and the parts of its
@@ -236,8 +277,8 @@ and sockets remain unsupported.
 about 2.4 KiB, or 1.4 KiB with `gzip -n`. A program with tasks, `join` and
 `race` that all wait takes about 11 KiB.
 
-Nothing counts the steps of the program or the depth of its calls. A program that does not end
-runs until its host stops it. If too many calls nest, the engine throws, in Node.js a
+The Coda module counts neither steps nor call depth. A program that does not
+end runs until its host stops it. If too many calls nest, the engine throws, in Node.js a
 `RangeError`. The memory has 15 MiB and does not grow. A program that needs more traps.
 
 For host imports, units Coda refuses or builds with [`--workers`](workers.md), the [poll

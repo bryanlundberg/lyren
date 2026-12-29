@@ -3,7 +3,7 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(bytes, get, get4, put, put4, size)
+let env.s0.mem.(bytes, get, get4, put, put4)
 
 let direct_read := 4294967295
 
@@ -12,14 +12,19 @@ let host_end : bytes -> u32 :=
 
 // Command 253 sends the length once. Each following Write appends a byte
 // with control(15, byte, 0) before the host starts the Promise.
+let send_length : u32 -> u32 :=
+  | length -> (
+    let _ := read 0;
+    let _ := write 253;
+    let _ := timer_word length;
+    timer_word 0
+  )
+
 let send_bytes : bytes -> u32 -> u32 -> u32 :=
   | m start length -> match length with
     | 0 -> 0
     | _ -> (
-      let _ := read 0;
-      let _ := write 253;
-      let _ := timer_word length;
-      let _ := timer_word 0;
+      let _ := send_length length;
       send_part m start (start + length)
     )
 
@@ -44,17 +49,13 @@ let send_part : bytes -> u32 -> u32 -> u32 :=
       send_part m (at + 1) end
     )
 
-let promise_open : u32 -> bytes -> u32 -> u32 :=
-  | id name kind -> (
-    let _ := host_call 14 id kind;
-    let _ := send_bytes name 0 (size name);
-    host_call 21 0 0
-  )
-
-let promise_begin : bytes -> u32 -> bytes -> u32 -> u32 :=
+let promise_begin : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m request name kind -> (
     let _ := block_put m request 5 kind;
-    let _ := promise_open request name kind;
+    let _ := host_call 14 request kind;
+    let (start, length) := text_span m name;
+    let _ := send_bytes m start length;
+    let _ := host_call 21 0 0;
     request
   )
 
@@ -84,7 +85,13 @@ let promise_submit : bytes -> u32 -> u32 :=
 // guest chooses how to consume its bytes, including UTF-8 validation.
 let file_arguments : bytes -> u32 -> u32 -> u32 :=
   | m id path -> (
-    let _ := promise_open id "readFile" 2;
+    let _ := host_call 14 id 2;
+    // Send "read" and "File" as little-endian words. An S0 byte literal
+    // here would take eight more bytes of the fixed memory on every read.
+    let _ := send_length 8;
+    let _ := timer_word 1684104562;
+    let _ := timer_word 1701603654;
+    let _ := host_call 21 0 0;
     promise_input m 3 path
   )
 

@@ -2,8 +2,10 @@
 // if it is waiting on a mutex owned by the failed worker.
 export async function run({
   wasm, wait = delay, now, readFile, imports = {}, signal: caller, maxWorkers = 16,
+  fuel = 'total',
 } = {}) {
   caller?.throwIfAborted()
+  const renew = renewal(fuel)
   if (!Number.isInteger(maxWorkers) || maxWorkers < 0 || maxWorkers > 16) {
     throw new RangeError('maxWorkers must be an integer between 0 and 16')
   }
@@ -53,6 +55,7 @@ export async function run({
 
   const host = {
     signal,
+    renew,
     wait: requests.suspend,
     control: requests.control,
     suspend: pollSuspender(signal),
@@ -66,7 +69,7 @@ export async function run({
       const snapshot = {
         memory: memory.buffer.slice(0), pc: pc.value, sp: sp.value, rp: rp.value,
       }
-      slot.worker.postMessage({ module, words, snapshot }, [snapshot.memory])
+      slot.worker.postMessage({ module, words, snapshot, renew }, [snapshot.memory])
       return id
     },
     join: id => jobs.get(id).job.promise,

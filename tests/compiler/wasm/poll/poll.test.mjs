@@ -8,6 +8,7 @@ import { after, test } from 'node:test'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
+import { testBudget } from './budget.mjs'
 import { testClock } from './clock.mjs'
 import { testDrafts } from './drafts.mjs'
 import { testImports } from './imports.mjs'
@@ -202,6 +203,7 @@ test('a unit that Coda refuses gets the machine of a test', async () => {
   assert.equal(await run({ wasm: bytes('refused') }), 'value 42\n')
 })
 
+testBudget({ build, bytes, file, run })
 testClock({ build, bytes, file, lyr, readTasks })
 testDrafts({ build, bytes, lyr, run })
 testImports({ build, bytes, file, lyr })
@@ -495,7 +497,8 @@ test('scope and host bound real workers, with independent runs and shared writes
     assert.equal(await run({ wasm, maxWorkers }), expected)
     assert.equal(count, Math.min(3, maxWorkers))
   }
-  assert.deepEqual(await Promise.all([run({ wasm }), run({ wasm })]), [expected, expected])
+  const both = await Promise.all([run({ wasm }), run({ wasm, fuel: 'per-poll' })])
+  assert.deepEqual(both, [expected, expected])
   await assert.rejects(run({ wasm, maxWorkers: 17 }), RangeError)
 })
 

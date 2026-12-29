@@ -39,6 +39,11 @@ Wasm for [declaration generation](../build/web/promises.md). The [poll driver](.
 [poll_promises.lyr](poll_promises.lyr) for these units and
 [poll_timer.lyr](poll_timer.lyr) for the other units using runtime_poll.lyr.
 
+The [collector](literals.lyr) stores each named import with the string
+literals. The driver sends its name from that table. Evaluating an S0
+byte literal for every request would exhaust memory in a
+[long-running loop](../build/web/poll.md#long-running-loops).
+
 The Promise driver knows the reply length and fills a free text room
 directly. It returns the room on malformed UTF-8. A [streaming read](../build/web/promises.md#read-a-stream)
 can therefore reuse storage as soon as a previous piece goes out of scope.

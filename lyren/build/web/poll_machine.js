@@ -30,15 +30,15 @@ async function drive(module, words, host, snapshot) {
   let pending, result
   function control(op, a, b) {
     switch (op) {
-      case 1: pending = () => host.wait(a >>> 0, b); break
+      case 1: pending = () => host.wait(a >>> 0, b); return host.renew
       case 3: return host.spawn(machine)
-      case 4: pending = () => host.join(a); break
+      case 4: pending = () => host.join(a); return host.renew
       case 5: return host.word(a, b)
       case 6: result = [0, a, b]; break
       case 7: return Atomics.load(words, a)
       case 8: return Atomics.exchange(words, a, b)
       case 9: return reserve(words, a, b)
-      case 10: pending = () => park(words, a, b); break
+      case 10: pending = () => park(words, a, b); return host.renew
       case 11:
         if (b === 6) Atomics.sub(words, a, 4)
         else Atomics.store(words, a, b === 5 ? 3 : 0)
