@@ -1,5 +1,5 @@
 // MEM.PLACE - Chapters 21, 26 and 29. A loop can pause in a tuple
-// component or inside a protected expression.
+// component or inside a protected expression. A box can be the whole state.
 
 // The new box is ready when the second component yields. Both it and
 // the old box still have an owner when the other child wins.
@@ -451,5 +451,182 @@ let local_outcomes := (
     value := "23",
     native := pass,
     heap := "0",
+  ),
+)
+
+// The next box exists before the current one drops.
+let replace_box := (
+  id := "MEM.PLACE.370",
+  source := raw """
+    let go : u32 -> u32 / diverge, alloc, fail oom :=
+      | n -> loop (box n) with
+        | (box 0) -> 9
+        | (box k) -> next (box (k - 1))
+
+    let main :=
+      | () -> go 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("go", "go", "go", "go"),
+    destroys := ("box", "box", "box", "box"),
+    native := pass,
+    heap := "4",
+  ),
+)
+
+// The same handle crosses three turns and drops only once.
+let pass_box := (
+  id := "MEM.PLACE.371",
+  source := raw """
+    let go : box u32 -> u32 / diverge :=
+      | initial -> (
+        let n := mut (u32 3);
+        loop initial with
+          | (box x) when n = 0 -> x
+          | b -> (
+            n := n - 1;
+            next b
+          )
+      )
+
+    let main :=
+      | () -> go (box 6)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "6",
+    drops := ("go",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// Each turn owns both slots until the replacement is ready.
+let nested_boxes := (
+  id := "MEM.PLACE.372",
+  source := raw """
+    let go : u32 -> u32 / diverge, alloc, fail oom :=
+      | n -> loop (box (box n)) with
+        | (box (box 0)) -> 9
+        | (box (box k)) -> next (box (box (k - 1)))
+
+    let main :=
+      | () -> go 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "9",
+    drops := ("go", "go", "go", "go"),
+    destroys := ("box", "box", "box", "box"),
+    native := pass,
+    heap := "4",
+  ),
+)
+
+// The last turn drops its state before the caller handles failure.
+let fail_box := (
+  id := "MEM.PLACE.373",
+  source := raw """
+    let go : u32 -> u32 / diverge, alloc, fail oom, fail u8 :=
+      | n -> loop (box n) with
+        | (box 0) -> fail (u8 1)
+        | (box k) -> next (box (k - 1))
+
+    let main : () -> u32 / diverge, alloc, fail oom :=
+      | () -> match (with (attempt u8) (go 3)) with
+        | ok n  -> n
+        | err _ -> 7
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    drops := ("go", "go", "go", "go"),
+    destroys := ("box", "box", "box", "box"),
+    native := pass,
+    heap := "4",
+  ),
+)
+
+// Cancellation after a pause releases the current state.
+let cancel_box := (
+  id := "MEM.PLACE.374",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let go : u32 -> u32 / diverge, async, alloc, fail oom :=
+      | n -> loop (box n) with
+        | (box 0) -> 9
+        | (box k) -> (
+          give_turn ();
+          next (box (k - 1))
+        )
+
+    let main :=
+      | () -> (race (future (go 3), future (u32 4))).await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "4",
+    drops := ("go",),
+    destroys := ("box",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A turn cannot send a handle that it has already given away.
+let moved_box := (
+  id := "MEM.PLACE.375",
+  source := raw """
+    let go : box u32 -> u32 / diverge :=
+      | initial -> (
+        let n := mut (u32 3);
+        loop initial with
+          | (box x) when n = 0 -> x
+          | b -> (
+            n := n - 1;
+            let gone := b;
+            next b
+          )
+      )
+
+    let main :=
+      | () -> go (box 6)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 9, text := "b"),
+    message := "The binding of gone already took b.",
   ),
 )

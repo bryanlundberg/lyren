@@ -99,6 +99,12 @@ copy. An [option](../.x/tests/types/matches/options.lyr) can turn from
 from `ok` to `err`. Each turn matches the incoming tag and payload
 together. This does not handle a sum that owns a slot.
 
+A [box](../.x/tests/ownership/places/iteration_parts.lyr) can be the entire
+state. Each arm owns it, even when the pattern reads only its contents.
+Passing the box to `next` transfers that slot. Replacing it evaluates the
+new box first, then releases the old one before the tail call. A failure or
+cancellation unwinds the box still held by the arm.
+
 An outer mutable place keeps its cell even when the arm moves its box.
 The next turn can refill the cell before the move runs again. When an
 arm can move an outer owner, the generator uses the tracking cells of
