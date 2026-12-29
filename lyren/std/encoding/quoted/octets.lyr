@@ -28,15 +28,23 @@ let {package} frame : mut (slice u8) -> u32 -> u32 -> () / state :=
 
 // Leave a visible suffix past the expected stop. The suite checks the
 // entire row after this call, including every byte of a refused spelling.
-let {package} spelling : mut (slice u8) -> u8 -> u32 -> option u32 -> u32 / state :=
+let {package} spelling :
+  mut (slice u8) -> u8 -> u32 -> option u32 -> option u32 / state :=
   | row byte start expected -> (
     let stop := match expected with
       | some end -> end
       | none     -> slice.len row;
     fill row start stop;
-    let result := write_byte row byte start;
-    written expected result
+    write_byte row byte start
   )
+
+// Read the single spelling before any suffix. A refusal must leave the
+// whole guarded row as supplied, even at an offset outside it.
+let {package} spelled :
+  ref (slice u8) -> ref (slice u8) -> (u8, u32) -> option u32 -> option u32 -> u32 :=
+  | row wanted (byte, at) expected (some stop) ->
+    written expected (some stop) * matches row wanted * reads_at row byte at stop
+  | row wanted _ expected none -> written expected none * matches row wanted
 
 // No encoded byte can match this marker, even a literal question mark.
 let {package} fill : mut (slice u8) -> u32 -> u32 -> () / state :=
@@ -52,6 +60,36 @@ let framed : mut (slice u8) -> (u32, u32) -> u8 -> u32 -> () / state :=
     framed row (start, stop) pad (i + 1)
   )
   | _ _ _ _ -> ()
+
+// Start at the end and make one more byte available after each refusal.
+// The first spelling that fits must fill the row and read back as the
+// original byte. Count the shorter attempts across all 256 inputs.
+let {package} all_cuts : mut (slice u8) -> u8 -> u32 / state :=
+  | row pad when slice.len row = 5 -> cuts row pad 0 5 0
+  | _ _ -> 0
+
+let cuts : mut (slice u8) -> u8 -> u32 -> u32 -> u32 -> u32 / state :=
+  | _ _ 256 _ total -> total
+  | row pad code at total when code < 256 ∧ 0 < at -> (
+    framed row (0, 5) pad 0;
+    match write_byte row (u8 code) at with
+      | none when intact row pad 0 5 = 1 -> cuts row pad code (at - 1) (total + 1)
+      | some 5 when (intact row pad 0 at = 1) ∧ (reads_at row (u8 code) at 5 = 1) ->
+        cuts row pad (code + 1) 5 total
+      | _                                                                         -> 0
+  )
+  | _ _ _ _ _ -> 0
+
+let intact : ref (slice u8) -> u8 -> u32 -> u32 -> u32 :=
+  | _ _ i stop when i = stop -> 1
+  | row pad i stop when i < slice.len row ∧ (row[i] = pad) ->
+    intact row pad (i + 1) stop
+  | _ _ _ _ -> 0
+
+let reads_at : ref (slice u8) -> u8 -> u32 -> u32 -> u32 :=
+  | row byte at stop -> match read_byte row at with
+    | ok (b, end) when (b = byte) ∧ (end = stop) -> 1
+    | _                                          -> 0
 
 let {package} encoded : ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> u32 :=
   | data row wanted -> match decoded_width row with
