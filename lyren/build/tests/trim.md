@@ -29,6 +29,17 @@ Repeat with byte 128 instead. Expect exit one and no output. A closing
 `]` still changes grouping. In `a :=\n  [abc]\nnext\n  name`, expect
 `a:=\n  [abc]\nnext\nname` (replace each `\n` with LF).
 
+For the four-byte path start with `zabcd` and replace each of the last
+four bytes in turn with 93, 94, 127, 128 and zero. Bytes 93 through 127
+must survive, including the closing bracket. Both invalid bytes reject
+the whole chunk. Repeat with 65,532 copies of `z` in place of the first
+one. A bad fourth byte now rejects the second chunk only.
+
+Try `a abcd`, `0 abcd` and `] abcd`. The first two spaces separate words.
+Only the last space disappears. Try the same lines with 65,533 copies of
+`z` in front. The space now ends the first chunk and must still give the
+same result.
+
 An incomplete input pair can end the stream or fill the chunk.
 Send 65,533, 65,534, 65,535 and 65,536 copies of `a` to the trimmer.
 Expect the original bytes each time. Append a byte of value 255 to
@@ -40,8 +51,11 @@ nothing and the last two write exactly 65,535 copies of `a`.
 Join [generate.files](../../generate/generate.files) with the packed
 workspace tools. From the repository root run
 `bash .x/join.sh --tools "$tools" lyren/generate/generate.files`.
-Feed the entire join to the native trimmer in one process. The filter
-used to exhaust its fuel before the last chunk.
+Repeat with [check.files](../../elaborate/check.files). Feed each entire
+join to the native trimmer in one process. The filter used to exhaust its
+fuel before the last chunk of both units. On `0fc38caac5` the generator
+gave 1,375,609 of 1,449,491 expected bytes and the checker gave 1,372,168
+of 1,440,076. Use the split references below when the sources change.
 
 For a reference, divide the same join at the start of a top-level
 `let` after its midpoint, outside any open group. Keep the preceding LF
