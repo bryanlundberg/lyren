@@ -226,6 +226,14 @@ to release. A failing third initializer instead leaves two fields for
 trace identifies the frame and the number of drops. It cannot
 distinguish the order of two drops in the same frame.
 
+The `choose` pins cover `application_overload` in the
+[product scenarios](../../../lyren/.x/tests/defaults/products.jsonl).
+Two nominal inputs have the same labels. A fresh literal has no single
+[expected record type](../../../lyren/.x/spec/07-defaults.md#expected-record-type).
+Binding it without an annotation leaves it anonymous. Explicit
+construction chooses the initializer (3 or 7) and the clause (only the
+remote clause adds 10).
+
 cases.jsonl takes no new rows, since new test data stays out of JSONL.
 A pinned program in [pins/](pins/) has no expect field. Its line in
 pins.txt states the whole observation instead: the checker's verdict
@@ -282,6 +290,10 @@ suites when adding a pin.
 | [release_one](pins/release_one.lyr) | failure | One argument needs cleanup. |
 | [release_two](pins/release_two.lyr) | failure | Two arguments need cleanup. |
 | [release_fields](pins/release_fields.lyr) | failure | The record owns both fields at failure. |
+| [choose_literal](pins/choose_literal.lyr) | order | A label cannot pick a nominal overload. |
+| [choose_saved](pins/choose_saved.lyr) | order | An anonymous binding still has no target. |
+| [choose_local](pins/choose_local.lyr) | order | The local clause reads 3. |
+| [choose_remote](pins/choose_remote.lyr) | order | The remote clause adds 10 to 7. |
 
 ## Controls
 
