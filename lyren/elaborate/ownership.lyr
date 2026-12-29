@@ -302,7 +302,7 @@ let apply_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | false -> (applied_arrow b e (resolve e stage) input head, all)
       );
     let made := asked_arrow e (end_calls e given) 0;
-    let _    := counted_effect b e made (node_start b head);
+    let _    := counted_effect b e made (node_start b head) false;
     let _    := note_vec_argument b e head payload;
     let _    := start_call b e head payload input base;
     let _    := end_loans e lent (keeping e callee made);
@@ -349,12 +349,32 @@ let apply_arguments :
       | _ when waits_behind b e callee argument stop ->
         apply_behind b e head callee argument stop lent number
       | _ -> (
-        let base   := loan_count e;
+        let base := loan_count e;
+        let dom  := match type_kind e (resolve e callee) = type_arrow with
+          | true  -> type_first e (resolve e callee)
+          | false -> 0;
         let result := apply_argument b e head callee argument stop;
         let _      := tell_fixed_call b e head callee argument;
         let more   := end_argument b e callee argument lent number base;
         let next   := next_sibling b argument;
-        apply_arguments b e head result next stop more (number + 1)
+        let check  := match true with
+          | _ when next = stop -> false
+          | _ when dom = 0     -> false
+          | _                  -> load_word e first_cleanup < declaration_count e;
+        match check with
+          | false -> apply_arguments b e head result next stop more (number + 1)
+          | true  -> (
+            let saved  := body_effects e;
+            let marker := arena_mark e;
+            let _      := restore_effects e marker;
+            let out    := apply_arguments b e head result next stop more (number + 1);
+            let added  := body_effects e - marker;
+            let _      := restore_effects e (merge_words e saved added);
+            let _      := match row_has added effect_fail with
+              | true  -> counted_effect b e dom (node_start b argument) true
+              | false -> 0;
+            out
+          )
       )
 
 // An argument whose rows start at base has been checked. A ref or mut input (kinds 8
