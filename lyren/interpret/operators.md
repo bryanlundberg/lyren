@@ -67,6 +67,11 @@ prints as `[0, 5]` and a mask as `[true, false]`.
 
 ## Bits
 
+[Word operations](words/bits.lyr) are written in the full dialect. The
+[module writer](../modules/) lowers them before the S0 part of the run
+filter. Both the two-word and the wider integer paths call `joined_word`.
+The observer shares the memory layout and needs no bit operations.
+
 `a & b`, `a | b` and `a ^ b` run their operands like `+` and join the two
 words of each, which hold its two's complement, so `i16 (-3) & 255` is
 253. `~a` flips the bits within the width: `~(u8 5)` is 250 and

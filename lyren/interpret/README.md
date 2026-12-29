@@ -73,7 +73,7 @@ filter, then join these files in this order.
     values.
 16. [overflow.lyr](overflow.lyr) runs `checked.add`, `overflowing.add` and
     `saturating.add`, and the same forms of `sub` and `mul`.
-17. [bits.lyr](bits.lyr) runs the bit operations and the shifts.
+17. [bits.lyr](bits.lyr) runs shifts and joins [words](words/bits.lyr).
 18. [division.lyr](division.lyr) runs `div`, `mod`, `quot` and `rem`.
 19. [wide.lyr](wide.lyr) runs numbers of more than 64 bits, and
     [quotients.lyr](quotients.lyr) divides them.
