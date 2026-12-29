@@ -300,7 +300,9 @@ other. [loops.lyr](loops.lyr) writes the loop:
 - If nothing moved on in a whole round, every task waits. The loop blocks there and
   nowhere else.
 - Before the body resumes a group, it ends the round after the queue has
-  had its turn. A later child may have submitted its request first. Starting
+  had its turn. When the group runs inside a submitted task, an await
+  or a scope drain ends the round only after serving the old queue tail.
+  A later child may have submitted its request first. Starting
   a round at that request could put it ahead of an earlier child due at the
   same time. See [the timer races](../../tests/compiler/wasm/poll/ties.lyr).
 - A task that never goes on gives its request up.

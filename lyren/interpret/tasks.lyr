@@ -158,14 +158,14 @@ let wait_for_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | 3 -> store_word v run_turns turns_task
         | 4 -> store_word v run_turns turns_task
         | _ -> 0;
-      let last := match true with
-        | _ when awaited = until_round -> value_second v scope
-        | _ when turns = turns_nested  -> value_second v scope
-        | _                            -> 0;
-      let _ := match true with
-        | _ when awaited < 2        -> run_waiting b v scope 0 last at
+      let once := match awaited = until_round with
+        | true  -> true
+        | false -> turns = turns_nested;
+      let last := value_second v scope;
+      let _    := match true with
+        | _ when awaited < 2        -> run_waiting b v scope 0 last once at
         | _ when turns = turns_race -> poll_in_place b v scope awaited at
-        | _                         -> run_waiting b v scope awaited last at;
+        | _                         -> run_waiting b v scope awaited last once at;
       let _ := store_word v run_turns    turns;
       let _ := store_word v run_handlers handlers;
       let _ := store_word v 72 provider;
@@ -175,18 +175,26 @@ let wait_for_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // An ordinary await also starts the tasks up to the next one that paused.
 // A race must close first, before that could start a loser.
-let run_waiting : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v scope awaited last at -> (
+// Remember the tail before running the head. Only a wait that continues
+// past that tail drives another round. A single round leaves this to its caller.
+let run_waiting : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b v scope awaited last once at -> (
     let task := value_first v scope;
     match task with
       | 0 -> 0
       | _ when run_halted v             -> 0
       | _ when wait_ends v awaited task -> 0
+      | _ when last = 0 -> (
+        let _ := end_round v;
+        run_waiting b v scope awaited (value_second v scope) false at
+      )
       | _ -> (
         let _ := run_task b v scope task at;
         match task = last with
-          | true  -> 0
-          | false -> run_waiting b v scope awaited last at
+          | false -> run_waiting b v scope awaited last once at
+          | true  -> match once with
+            | true  -> 0
+            | false -> run_waiting b v scope awaited 0 false at
       )
   )
 

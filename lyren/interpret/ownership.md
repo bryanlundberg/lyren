@@ -320,6 +320,8 @@ can go on, and once every task waits it moves to the next deadline, as
 and its order is the same each time. [loops.lyr](loops.lyr) keeps the requests. Tasks
 that give their turns without an end keep the clock where it is.
 When a group drives its own rounds, the clock can advance between them.
+When it runs in a submitted task, the queue reaches the old tail before
+it advances the clock. A task that pauses rejoins behind that tail.
 If several children become due together, the first in input order runs
 first, even if it submitted its request last.
 

@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 export function testClock({ build, bytes, file, lyr, readTasks }) {
   test('a timer tie follows input order even when the first child yields', async () => {
     const source = 'tests/compiler/wasm/poll/ties.lyr'
-    const expected = 'value (1, 1, 2)\n'
+    const expected = 'value (1, 1, 2, (1, 1))\n'
     const answer = spawnSync(lyr, ['exec', '--dialect', 'full', '--interpret', source],
       { encoding: 'utf8' })
     assert.equal(answer.status, 0, answer.stderr)
@@ -25,7 +25,7 @@ export function testClock({ build, bytes, file, lyr, readTasks }) {
       const wait = (s, ns) => { waits.push([s, ns]) }
       const imports = { never: assert.fail }
       assert.equal(await run({ wasm: bytes(name), imports, wait }), expected)
-      assert.deepEqual(waits, [[0, 3000000], [0, 3000000], [0, 1000000]])
+      assert.deepEqual(waits, [[0, 3000000], [0, 3000000], [0, 1000000], [0, 3000000]])
     }
   })
 
