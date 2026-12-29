@@ -5,7 +5,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(bytes, get, size)
 
 let limit := 666
 
@@ -18,24 +18,24 @@ let main : u32 -> u32 :=
     let archive := "lyren/.x/book/language-design.html";
     let hint := "Split the file by responsibility. Blank lines and comments count.\n";
     let text := message ("L7@", ":1 File exceeds ", " physical lines\t", hint);
-    files archive text (alloc 4096) (next 0)
+    files archive text (next 0)
   )
 
 // Each file comes as its path, NUL, its bytes and NUL. Answer it with its
 // findings and NUL.
-let files : bytes -> message -> bytes -> u32 -> u32 :=
-  | archive text name x -> match x with
+let files : bytes -> message -> u32 -> u32 :=
+  | archive text x -> match x with
     | 0 -> 0
     | _ -> (
-      let n := read_path name x 0;
-      let _ := match count (next 0) (allowed name n archive) with
+      let allowance := read_limit archive x 0;
+      let _         := match count (next 0) allowance with
         | false -> 0
         | true  -> (
           let _ := excess text;
           skip (next 0)
         );
       let _ := write 0;
-      files archive text name (next 0)
+      files archive text (next 0)
     )
 
 // The next byte of the input, or 0 behind its end.
@@ -47,32 +47,22 @@ let next : u32 -> u32 :=
       | _          -> x
   )
 
-let read_path : bytes -> u32 -> u32 -> u32 :=
-  | name x i -> match x with
-    | 0 -> i
-    | _ -> (
-      let _ := put (name, i, x);
-      read_path name (next 0) (i + 1)
-    )
+// Compare as the path arrives. A mismatch makes the rest immaterial,
+// including any extension after the complete archive name.
+let read_limit : bytes -> u32 -> u32 -> u32 :=
+  | archive x i -> match x with
+    | 0 when i = size archive -> 4294967295
+    | 0 -> limit
+    | _ when i < size archive -> match get (archive, i) = x with
+      | true  -> read_limit archive (next 0) (i + 1)
+      | false -> ordinary ()
+    | _                       -> ordinary ()
 
-// The path buffer can still contain bytes of a longer previous name.
-// Only the complete archive path has the extended allowance.
-let allowed : bytes -> u32 -> bytes -> u32 :=
-  | name n archive -> match n = size archive with
-    | false -> limit
-    | true  -> match same name archive n with
-      | true  -> 4294967295
-      | false -> limit
-
-let same : bytes -> bytes -> u32 -> bool :=
-  | name path n -> match n with
-    | 0 -> true
-    | _ -> (
-      let i := n - 1;
-      match get (name, i) = get (path, i) with
-        | true  -> same name path i
-        | false -> false
-    )
+let ordinary : () -> u32 :=
+  | () -> (
+    let _ := skip (next 0);
+    limit
+  )
 
 // On excess the first byte of the extra line is already consumed.
 let count : u32 -> u32 -> bool :=

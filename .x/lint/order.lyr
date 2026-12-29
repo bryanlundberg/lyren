@@ -10,8 +10,9 @@ let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 let env.x.lint.core.paths.(
-  finish_source, inspect_source, empty_source, drain_source, short_buffer,
-  order, top_down, its_own, waiting, policy_start, policy_end, record_policy, check_path
+  path_space, roll_path, finish_source, inspect_source, empty_source, drain_source,
+  short_buffer, order, top_down, its_own, waiting, policy_start, policy_end,
+  record_policy, check_path
 )
 let env.x.lint.core.coordinates.(first_place, next_digit, line_of, label_byte)
 let env.x.lint.core.literals.(mask_text)
@@ -190,20 +191,24 @@ let main : u32 -> u32 :=
     let title   := ":1 Function above its first caller\tMove it below ";
     let text    := message ("L9@", title, "...", ", which calls it first.\n");
     let entries := places;
-    let rows    := alloc (lengths entries (policy_start ()));
-    let _       := index_paths rows entries (policy_start ());
-    let fixed   := rule (rows, ("env", "let", "pub", "type"), text);
-    files (alloc arena_size) (alloc 4096) fixed (next 0)
+    let (total, longest) := lengths entries (policy_start ()) 0;
+    let rows  := alloc total;
+    let _     := index_paths rows entries (policy_start ());
+    let fixed := rule (rows, ("env", "let", "pub", "type"), text);
+    files (alloc arena_size) (alloc (path_space longest)) fixed (next 0)
   )
 
 // Allocate the index once, then stream each prefix into its record.
 // Trap on an unrepresentable offset instead of losing an override.
-let lengths : [(bytes, order)] -> u32 -> u32 :=
-  | rows n -> match rows with
-    | [] -> n
+let lengths : [(bytes, order)] -> u32 -> u32 -> (u32, u32) :=
+  | rows n longest -> match rows with
+    | [] -> (n, longest)
     | [entry, ..rest] -> (
       let (place, _) := entry;
-      lengths rest (policy_end n (size place))
+      let width := match longest < size place with
+        | true  -> size place
+        | false -> longest;
+      lengths rest (policy_end n (size place)) width
     )
 
 let index_paths : bytes -> [(bytes, order)] -> u32 -> u32 :=
@@ -249,10 +254,15 @@ let files : bytes -> bytes -> rule -> u32 -> u32 :=
 
 let read_path : bytes -> u32 -> u32 -> u32 :=
   | name x i -> match x with
-    | 0 -> i
+    | 0          -> i
+    | 4294967295 -> i
+    | _ when i = size name -> (
+      let n := roll_path name x;
+      read_path name (read 0) n
+    )
     | _ -> (
       let _ := put (name, i, x);
-      read_path name (next 0) (i + 1)
+      read_path name (read 0) (i + 1)
     )
 
 // The next byte of the input, or 0 behind its end.

@@ -7,7 +7,7 @@ output of the three rules. Use the packed driver from the repository root.
 
 Some workspaces copy only [lines.lyr](lines.lyr). It reads every file in
 one process. Allocating the archive name per path used to stop this stream
-after 28,792 files. The long names exercise the reused path buffer.
+after 28,792 files. The rule compares each name as it arrives.
 Only the exact archive name is exempt.
 
 ```bash
@@ -33,7 +33,7 @@ line_warning() {
 )
 ```
 
-Reusing the path alone still leaves the message literals. Check every
+Streaming the path still leaves the message literals. Check every
 warning and terminator in a second process using the same Bash variables.
 The original rule completed 7,251 reports before stopping.
 

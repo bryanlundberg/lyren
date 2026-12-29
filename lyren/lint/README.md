@@ -30,7 +30,10 @@ and every target source, in that order.
 One run reads many files on stdin. Each comes as its path from the root, a
 zero byte, its contents and another zero byte. The program answers on stdout,
 in the same order. For each file it writes the findings, one line each, and a
-zero byte.
+zero byte. The [grouping threshold](../build/lint_groups.lyr) can fall inside
+a path. The rule still receives the complete name. L7 compares the archive
+name as it arrives. L8 keeps the last four bytes and L9 also keeps enough of
+the start to match the longest configured prefix.
 
 ~~~
 L20@2:1 Tab character<TAB>Indent with spaces.
