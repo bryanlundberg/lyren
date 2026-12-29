@@ -245,13 +245,22 @@ A passing call matrix alone does not verify region solving or reclamation.
 motivates conditional return, loop and signature cases. The normative
 reference is the [Lyren contract](../../../lyren/.x/spec/26-destruction.md#location-sensitive-loans-and-non-lexical-regions).
 
-Suite 48 also compiles [origins.lyr](origins.lyr). Each bit of
+Suite 48 joins [origins.lyr](origins.lyr) with the
+[full Lyren model](flow/flow.lyr) and compiles the result. Each bit of
 [origins.txt](origins.txt) answers whether a conflicting loan reaches
 a write. The graph starts with one issued loan. In order, check a miss
 after conditional return (0), a retained reader (1), an early transfer
 to the return origin (1), a clean retry (0), a retained retry (1), a
 loan carried around a back edge (1) and a kill on that edge (0).
 A missing hit-to-return path emits 2 and fails the comparison.
+
+Before writing those seven bits, the model checks all 256 subgraphs
+formed by the eight edges in these examples. It propagates a single loan
+to a fixed point. A separate calculation lists the simple paths to each
+origin, including both ways to reach a return origin on a cycle. The
+six membership bits and the lookup verdict must agree. A mismatch leaves
+only a single 2 in the output, which fails the same byte comparison.
+
 This finite model tests propagation over supplied edges. It does not
 extract facts from source, validate foreign assumptions or prove the
 full checker correct.

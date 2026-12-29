@@ -1,0 +1,112 @@
+// One loan issued at point zero. The two bits at each point stand
+// for the lookup result and the reference being returned. A carry
+// edge already accounts for liveness and kills.
+let env.core.(
+  arith.(div, mod),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+)
+
+let graph := (
+  | edges (bool, bool, bool, bool, bool, bool, bool, bool)
+)
+
+// Point 1 returns on a hit. Point 2 writes on a miss. A missing
+// hit-to-return path must never look like a safe miss.
+let {pub} lookup : bool -> bool -> bool -> u32 / diverge :=
+  | retain early retry -> (
+    let path := edges (true, true, true, retain, early, retry, false, false);
+    classify (propagate path 1)
+  )
+
+// Here point 2 transfers into the return origin and the write at 1
+// sees the loan only after a trip around the back edge.
+let {pub} carried : bool -> u32 / diverge :=
+  | kill -> (
+    let back := match kill with
+      | true  -> false
+      | false -> true;
+    let path := edges (false, false, false, true, false, back, true, true);
+    bit (propagate path 1) 8
+  )
+
+let classify : u32 -> u32 :=
+  | live when bit live 8  = 0 -> 2
+  | live when bit live 16 = 1 -> 1
+  | live -> bit live 32
+
+// Each pass keeps all existing facts. A changed pass adds at least
+// one of the other five bits. Visit the back edge before the transfer
+// that feeds it so that a single pass cannot solve the loop.
+let propagate : graph -> u32 -> u32 / diverge :=
+  | path live -> match path with
+    | edges (hit, send, carry, retain, early, back, transfer, forward) -> (
+      let a    := flow live hit      1  4;
+      let b    := flow a    send     4  8;
+      let c    := flow b    carry    2  32;
+      let d    := flow c    retain   1  16;
+      let e    := flow d    early    1  2;
+      let f    := flow e    back     32 2;
+      let g    := flow f    transfer 16 32;
+      let next := flow g    forward  2  8;
+      match next with
+        | _ when live = next -> live
+        | _                  -> propagate path next
+    )
+
+let flow : u32 -> bool -> u32 -> u32 -> u32 :=
+  | live true src dst when enabled live src ∧ bit live dst < 1 -> live + dst
+  | live _ _ _ -> live
+
+let bit : u32 -> u32 -> u32 :=
+  | _ 0         -> 0
+  | mask weight -> mod (div mask weight) 2
+
+// Enumerate every subgraph. Independently list simple paths to
+// each destination. The cycle between return origins 0 and 2
+// cannot be the first path to either of them.
+let {pub} verified : u32 -> bool / diverge :=
+  | last when 256 ≤ last -> true
+  | mask -> (
+    let hit      := enabled mask 1;
+    let send     := enabled mask 2;
+    let carry    := enabled mask 4;
+    let retain   := enabled mask 8;
+    let early    := enabled mask 16;
+    let back     := enabled mask 32;
+    let transfer := enabled mask 64;
+    let forward  := enabled mask 128;
+    let path     := edges (hit, send, carry, retain, early, back, transfer, forward);
+    let zero     := either early (both retain (both transfer back));
+    let one      := either (both hit   send)  (both zero   forward);
+    let two      := either (both early carry) (both retain transfer);
+    let at_zero  := 1 + value zero 2;
+    let at_one   := value hit    4  + value one 8;
+    let at_two   := value retain 16 + value two 32;
+    let expected := at_zero + at_one + at_two;
+    let answer   := match one with
+      | false -> 2
+      | true when either retain two -> 1
+      | true -> 0;
+    match propagate path 1 with
+      | live
+        when decide_bool (live = expected) ∧ decide_bool (classify live = answer) ->
+          verified (mask + 1)
+      | _ -> false
+  )
+
+let enabled : u32 -> u32 -> bool :=
+  | mask weight -> decide_bool (bit mask weight = 1)
+
+let value : bool -> u32 -> u32 :=
+  | true weight -> weight
+  | false _     -> 0
+
+let either : bool -> bool -> bool :=
+  | true _  -> true
+  | false x -> x
+
+let both : bool -> bool -> bool :=
+  | true x  -> x
+  | false _ -> false
