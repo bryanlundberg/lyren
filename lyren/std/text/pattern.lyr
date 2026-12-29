@@ -15,9 +15,9 @@ let env.package.text.characters
 let env.package.text.list.(reversed)
 
 let env.package.text.rules.glob_signs.(
-  character_next, class_open, class_start, ending, escaped_size, has_end,
-  item_at, items_end, literal, literal_at, name_next, nothing, question,
-  recursive_name, sign_at, star, write_literal,
+  character_next, class_open, class_start, ending, escaped_size, character, stands,
+  missing, item_at, items_end, literal, read_range, dangling_escape, reversed_range,
+  bounds, name_next, nothing, question, recursive_name, sign_at, star, write_literal,
 )
 let env.package.text.scan
 
@@ -121,18 +121,6 @@ let items_ahead : [item] -> [item] -> [item] :=
     | []              -> later
     | [first, ..rest] -> items_ahead rest [first, ..later]
 
-// The character at an index of a pattern, which can have a \ in front of it.
-let character : bytes -> u32 -> u32 -> place :=
-  | text stop at -> match literal_at text stop at with
-    | start when start = stop -> missing
-    | start -> characters.decode text start |> stands
-
-// A character and the index after it.
-let place := (
-  | stands (u32, u32)
-  | missing
-)
-
 let set_of : [characters.range] -> u32 -> u32 -> characters.set :=
   | ranges open start -> match start with
     | _ when start = open + 1 -> characters.among  ranges
@@ -152,35 +140,15 @@ let read_class : bytes -> u32 -> u32 -> u32 -> [characters.range] -> class :=
         | characters.known (ranges := ranges, after := after) ->
           joined ranges done |> read_class text stop open after
       | character_next -> match read_range text stop at with
-        | broken problem -> flawed problem
-        | bounds (range := next, after := after) ->
-          read_class text stop open after [next, ..done]
+        | dangling_escape where -> flawed (at := where, flaw := lone_escape)
+        | reversed_range where  -> flawed (at := where, flaw := backwards)
+        | bounds (low, high, after) ->
+          read_class text stop open after [characters.range (low, high), ..done]
 
 let is_first : [characters.range] -> bool :=
   | done -> match done with
     | []       -> true
     | [_, .._] -> false
-
-let interval := (
-  | bounds (range : characters.range, after : u32)
-  | broken (at : u32, flaw : flaw)
-)
-
-let read_range : bytes -> u32 -> u32 -> interval :=
-  | text stop at -> match character text stop at with
-    | missing -> broken (at := at, flaw := lone_escape)
-    | stands (low, after) -> match range_end text stop after low with
-      | missing -> broken (at := after + 1, flaw := lone_escape)
-      | stands (high, end) -> match high with
-        | _ when high < low -> broken (at := at, flaw := backwards)
-        | _ -> bounds (range := characters.range (low, high), after := end)
-
-// The last character of a range. Without a - in front of another member, the
-// range has the one character.
-let range_end : bytes -> u32 -> u32 -> u32 -> place :=
-  | text stop at low -> match has_end text stop at with
-    | true  -> character text stop (at + 1)
-    | false -> stands (low, at)
 
 let joined : [characters.range] -> [characters.range] -> [characters.range] :=
   | more done -> match more with

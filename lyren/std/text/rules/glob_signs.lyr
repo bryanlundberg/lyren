@@ -9,6 +9,8 @@ let env.core.(
   option.(none, option, some),
 )
 
+let env.std.text.rules.code_units.(read_character)
+
 // A recursive wildcard must fill a complete path component.
 let {pub} recursive_name : ref (slice u8) -> u32 -> u32 -> bool :=
   | text at stop when at < stop ∧ stop ≤ slice.len text ∧ (stop - at = 2) -> (
@@ -106,6 +108,40 @@ let {pub} literal_at : ref (slice u8) -> u32 -> u32 -> u32 :=
       | _  -> at
   )
   | _ stop _ -> stop
+
+// A quoted character keeps the same number as an unquoted one.
+// Either way a damaged byte stands for a single character.
+let {pub} place := (
+  | stands (u32, u32)
+  | missing
+)
+
+let {pub} character : ref (slice u8) -> u32 -> u32 -> place :=
+  | text stop at -> match literal_at text stop at with
+    | start when start < stop -> (
+      match read_character text start with
+        | some (code, after) when after ≤ stop -> stands (code, after)
+        | _                                    -> missing
+    )
+    | _                       -> missing
+
+let {pub} interval := (
+  | bounds          (u32, u32, u32)
+  | reversed_range  u32
+  | dangling_escape u32
+)
+
+// Keep the position of the first byte, even when the endpoint is
+// escaped or spans several bytes.
+let {pub} read_range : ref (slice u8) -> u32 -> u32 -> interval :=
+  | text stop at -> match character text stop at with
+    | missing -> dangling_escape at
+    | stands (low, after) -> match has_end text stop after with
+      | false -> bounds (low, low, after)
+      | true  -> match character text stop (after + 1) with
+        | missing -> dangling_escape (after + 1)
+        | stands (high, _) when high < low -> reversed_range at
+        | stands (high, end)               -> bounds (low, high, end)
 
 // Only the four signs with a meaning outside a class need a backslash.
 // Count them before allocating the destination, including for arbitrary bytes.
