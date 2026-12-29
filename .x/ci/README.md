@@ -90,6 +90,14 @@ Their 150 jobs gave 7,409 observations in order of job ID. All came after the
 [previous renewal](https://github.com/ubugeeei-prod/lyren/actions/runs/52431613032).
 Use a fresh log directory and leave out those runs when renewing again.
 
+After the changes to the Coda and library suites, the next renewal on
+29 December 2026 used 50 completed runs from
+[52503595907](https://github.com/ubugeeei-prod/lyren/actions/runs/52503595907)
+through [52506292035](https://github.com/ubugeeei-prod/lyren/actions/runs/52506292035).
+The 147 jobs that passed or failed gave 7,514 observations in job ID order.
+The new rows for `std#gzip`, `std#pack` and `std#write` are steps of the
+[workspace](../../.config.lyr). Leave out these runs next time too.
+
 ### Check the fetcher
 
 Use a private directory on `PATH` with a test double for `gh`. Return one run
