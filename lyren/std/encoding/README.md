@@ -40,8 +40,10 @@ short slices and the high bits of the fifth byte. The [guarded buffers](leb/guar
 check that neither writer changes a byte at any cut of a five-byte word.
 The [full module](leb/leb.lyr) compares the S0 readers’ results with
 `same_loaded`. In the signed stream `01 bf 7f 02`, starting at byte 1 gives
-−65 and stops at byte 3, where the next number is 2. No word or offset
-stands for a failure.
+−65 and stops at byte 3, where the next number is 2. The suite follows
+that stop even when the first word has padding. If the next word consists
+of four continuation bytes, the result is `cut`. Appending `08` instead
+gives `too_large` because the fifth byte does not extend its sign.
 
 ## Texts
 

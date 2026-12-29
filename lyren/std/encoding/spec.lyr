@@ -11,7 +11,9 @@ let env.package.encoding.hex
 
 let env.package.encoding.leb.guards
 
-let env.package.encoding.leb.guards.(incomplete, is_number, read_both, too_big)
+let env.package.encoding.leb.guards.(
+  incomplete, is_number, read_both, signed_pair, too_big
+)
 
 let env.package.encoding.leb128
 
@@ -133,7 +135,14 @@ let short_write : u32 -> bool -> u32 -> u32 -> u32 :=
   | size signed word at -> guards.short_write (alloc size) signed word at
 
 // Three signed numbers in sequence: 1, -65 and 2.
-let signed_stream  := "\x01\xbf\x7f\x02"
+let signed_stream := "\x01\xbf\x7f\x02"
+
+let last_signed   := leb128.number (word := 2, stop := 4)
+
+// The fifth byte 08 would set bit 31 without extending the sign.
+let short_tail     := "\x01\xbf\x7f\x80\x80\x80\x80"
+
+let large_tail     := "\x01\xbf\x7f\x80\x80\x80\x80\x08"
 
 let min_signed     := "\x80\x80\x80\x80\x78"
 
@@ -311,9 +320,22 @@ env.test (
 
   | it "starts at the requested byte and stops before the next signed word"
     | expect (leb128.load_signed signed_stream 1 |> is_number 4294967231 3) to_be 1
-    | expect (leb128.load_signed signed_stream 3 |> is_number 2 4) to_be 1
     | expect (leb128.load_signed signed_stream 1 |> is_number 4294967231 4) to_be 0
-    | expect (leb128.load_signed signed_stream 1 |> is_number 63 3) to_be 0
+    | expect (leb128.load_signed signed_stream 1 |> is_number 63         3) to_be 0
+    | expect (signed_pair signed_stream 1 (4294967231, 3) last_signed) to_be 1
+    | expect (signed_pair signed_stream 1 (4294967231, 4) last_signed) to_be 0
+    | expect (signed_pair signed_stream 1 (63,         3) last_signed) to_be 0
+    | expect (signed_pair "\x01\x80\x00\x02"     1 (0, 3) last_signed) to_be 1
+    | expect (signed_pair "\x01\x80\x00\x03"     1 (0, 3) last_signed) to_be 0
+    | expect (signed_pair "\x01\x80\x00\x82\x00" 1 (0, 3) last_signed) to_be 0
+
+  | it "distinguishes a missing tail from an overflowing signed word"
+    | expect (signed_pair short_tail    1 (4294967231, 3) leb128.cut)       to_be 1
+    | expect (signed_pair large_tail    1 (4294967231, 3) leb128.too_large) to_be 1
+    | expect (signed_pair short_tail    1 (4294967231, 3) leb128.too_large) to_be 0
+    | expect (signed_pair large_tail    1 (4294967231, 3) leb128.cut)       to_be 0
+    | expect (signed_pair signed_stream 1 (4294967231, 3) leb128.cut)       to_be 0
+    | expect (signed_pair "\x80" 0 (0, 1) leb128.cut) to_be 0
 
   | it "distinguishes failures from valid offsets"
     | expect (leb128.number (word := 7, stop := 90) |> incomplete) to_be 0
