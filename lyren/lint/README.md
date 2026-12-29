@@ -193,6 +193,15 @@ including any nested strings in their holes. In a multiline string the
 visible. Escaped dollars and raw text introduce no holes. The
 [order fixture](../../tests/tooling/order.input) exercises both forms.
 
+The [declaration pass](../../.x/lint/core/tokens.lyr) reads the source
+and writes the row table in one arena. It recognizes `let`, `env`, `pub`
+and `type` by their complete spelling, without allocating keywords per
+file. A short row and a missing name slot return different operations to
+the adapter. The [edge reader](../../.x/lint/core/edges.lyr) walks the
+resulting calls and checks for cycles. Run
+`lyr exec --dialect full .x/lint/core/check_declarations.lyr` for both
+failures, the positions of the rows and reuse of the same storage.
+
 The rule holds for every source. A list in it names the places that differ, and
 the longest one that a path starts with decides. Some have an order of their own,
 such as fixtures whose places a test pins and the

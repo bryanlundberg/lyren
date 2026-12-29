@@ -16,10 +16,9 @@ let env.x.lint.core.paths.(
 )
 let env.x.lint.core.coordinates.(first_place, next_digit, line_of, label_byte)
 let env.x.lint.core.literals.(mask_text)
-let env.x.lint.core.edges.(finding_groups)
-let env.x.lint.core.tokens.(caller_label)
-let env.x.lint.core.tokens.(clear_names, declare_row, next_finding)
-let env.x.lint.core.tokens.(pair_start, next_row)
+let env.x.lint.core.edges.(finding_groups, next_finding)
+let env.x.lint.core.tokens.(caller_label, clear_names)
+let env.x.lint.core.tokens.(declarations, recorded, short_link, short_slot)
 let env.x.lint.core.tokens.(
   link_calls, outcome, linked, read_slot, write_word, read_rows
 )
@@ -184,7 +183,7 @@ let places := [
 // batch so the number of rows and diagnostics cannot exhaust the arena.
 let message := new (bytes, bytes, bytes, bytes)
 
-let rule    := new (bytes, (bytes, bytes, bytes, bytes), message)
+let rule    := new (bytes, message)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -194,7 +193,7 @@ let main : u32 -> u32 :=
     let (total, longest) := lengths entries (policy_start ()) 0;
     let rows  := alloc total;
     let _     := index_paths rows entries (policy_start ());
-    let fixed := rule (rows, ("env", "let", "pub", "type"), text);
+    let fixed := rule (rows, text);
     files (alloc arena_size) (alloc (path_space longest)) fixed (next 0)
   )
 
@@ -277,7 +276,7 @@ let next : u32 -> u32 :=
 // Whether the path leads to a source that has to follow the order.
 let bound : bytes -> u32 -> rule -> bool :=
   | name n fixed -> (
-    let rule (rows, _, _) := fixed;
+    let rule (rows, _) := fixed;
     check_path name n rows
   )
 
@@ -286,9 +285,8 @@ let file : bytes -> u32 -> bool -> rule -> u32 :=
     let _ := match quoted with
       | true  -> mask_text b end
       | false -> 0;
-    let rule (_, (env_name, binding, public, result), text) := fixed;
-    let fresh := (1, 0, false);
-    let (rows, pairs) := declare b 0 end 0 0 env_name binding public result fresh;
+    let rule (_, text) := fixed;
+    let (rows, pairs) := declare b end;
     let _ := match pairs with
       | 0 -> 0
       | _ -> (
@@ -301,29 +299,15 @@ let file : bytes -> u32 -> bool -> rule -> u32 :=
     forget b rows
   )
 
-let declare :
-  bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> bytes -> bytes ->
-    (u32, u32, bool) -> (u32, u32) :=
-  | b i end rows pairs env_name binding public result saved -> (
-    let (item, span) := next_row b i end env_name binding public result saved;
-    let (stop, from, to, kind) := item;
-    match stop with
-      | 0 -> (rows, pairs)
-      | _ -> (
-        let row := rows + 1;
-        let (opened, slot) := declare_row b row from to kind at_rows row_size
-          at_names slots other helper offered tests;
-        let _ := match opened with
-          | false -> save b (row_at row + to_place) (row_at row)
-          | true  -> (
-            let (ok, result) := slot;
-            match ok with
-              | true  -> result
-              | false -> half b result
-          );
-        let next := pair_start kind pairs at_rows row_size row;
-        declare b stop end row next env_name binding public result span
-      )
+let declare : bytes -> u32 -> (u32, u32) :=
+  | b end -> (
+    let layout := (at_rows, row_size, at_names, slots);
+    let tags   := (other, helper, offered, tests);
+    let (status, a, next) := declarations b end layout tags;
+    match status with
+      | recorded   -> (a, next)
+      | short_link -> (save b (a + to_place) a, 0)
+      | short_slot -> (half b a, 0)
   )
 
 // The kinds of a row. A helper is a function that nobody offers.
@@ -341,9 +325,6 @@ let tests   := 3
 let to_end   := 4
 
 let to_place := 20
-
-let row_at : u32 -> u32 :=
-  | row -> at_rows + row_size * (row - 1)
 
 let save : bytes -> u32 -> u32 -> u32 :=
   | b at n -> (
@@ -396,6 +377,9 @@ let findings :
         findings b (found + 1) rows calls pairs start here text
       )
   )
+
+let row_at : u32 -> u32 :=
+  | row -> at_rows + row_size * (row - 1)
 
 let report : bytes -> u32 -> u32 -> message -> u32 :=
   | b line caller text -> (

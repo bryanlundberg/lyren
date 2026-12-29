@@ -1,0 +1,64 @@
+// Exercise the declaration pass with a small source and three row slots.
+let env.core.(
+  array.(vec),
+  effect.(fail, state),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  option.(some),
+  result.(ok),
+  text.(str),
+)
+let env.tokens.(declarations, recorded, short_link, short_slot, clear_names)
+let env.std.(
+  encoding.binary.(little, problem, put_u32, u32_at),
+  host.(exit, failure, success),
+)
+
+let storage := arena 512
+
+let main : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let data : vec u8 := mut (vec.empty_in storage ());
+    let text := str.bytes "let f := | n -> n\nlet x := 0\nenv\n";
+    match vec.append text data with
+      | ok _ -> (
+        zeros 23 data;
+        check data
+      )
+      | _    -> failure 1
+  )
+
+let zeros : u32 -> mut (vec u8) -> () / alloc, fail problem, state :=
+  | 0 _    -> ()
+  | n data -> (
+    put_u32 little 0 data;
+    zeros (n - 1) data
+  )
+
+// Refuse a short first row or a missing name slot. On success the
+// helper starts a pair table that moves past the value and test rows.
+let check : mut (vec u8) -> exit / state :=
+  | b when vec.len b = 125 -> (
+    let layout := (52, 24, 36, 8);
+    let tags   := (11, 12, 13, 14);
+    let row    := declarations (mut b[0..75]) 33 layout tags;
+    let slot   := declarations (mut b[0..124]) 33 (52, 24, 36, 0) tags;
+    let all    := declarations (mut b[0..124]) 33 layout tags;
+    match (row, slot, all) with
+      | ((short_link, 52, 0), (short_slot, 124, 0), (recorded, 3, 124)) -> reuse b
+      | _                                                               -> failure 2
+  )
+  | _                      -> failure 3
+
+let reuse : mut (vec u8) -> exit / state :=
+  | b when vec.len b = 125 -> (
+    let helper := u32_at little 60  b[0..124];
+    let value  := u32_at little 84  b[0..124];
+    let test   := u32_at little 108 b[0..124];
+    let left   := clear_names (mut b[0..124]) 3 72 24;
+    let next   := declarations (mut b[0..124]) 18 (52, 24, 36, 8) (1, 2, 3, 4);
+    match (helper, value, test, left, next) with
+      | (some 12, some 11, some 14, 0, (recorded, 1, 76)) -> success
+      | _                                                 -> failure 4
+  )
+  | _                      -> failure 5

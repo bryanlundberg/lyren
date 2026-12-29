@@ -209,77 +209,117 @@ let {pub} pair_start : row_kind -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | _ 0 _ _ _          -> 0
   | _ pairs _ stride _ -> pairs + stride
 
-let {pub} source_row :
-  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
-    ref (slice u8) -> (u32, u32, u32, row_kind) :=
-  | b i end test bind pub result ->
-    match next_row b i end test bind pub result (1, 0, false) with
-      | (item, _) -> item
+let {pub} declaration_result := (
+  | recorded
+  | short_link
+  | short_slot
+)
+
+// The first helper starts the pair table. Its final position follows
+// the last row, including test blocks and unnamed declarations.
+let {pub} declarations :
+  mut (slice u8) -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) ->
+    (declaration_result, u32, u32) / state :=
+  | data end layout tags -> collect end data 0 end 0 0 layout tags (1, 0, false)
+
+// Each row consumes at least one byte. Preserve the reusable signature
+// span even through a row that never enters the name table.
+let collect :
+  u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) ->
+    (u32, u32, u32, u32) -> (u32, u32, bool) ->
+    (declaration_result, u32, u32) / state :=
+  | left data i end rows pairs layout tags saved when 0 < left -> (
+    let (item, span) := next_row data i end saved;
+    let (stop, from, to, kind) := item;
+    match stop with
+      | 0 -> (recorded, rows, pairs)
+      | _ -> (
+        let (base, stride, names, count) := layout;
+        let (other, helper, offered, tests) := tags;
+        let row  := rows + 1;
+        let slot :=
+          declare_row
+            data row from to kind base stride names count other helper offered tests;
+        match slot with
+          | none             -> (short_link, base + stride * rows, 0)
+          | some (false, at) -> (short_slot, at, 0)
+          | some (true,  _) -> (
+            let next := pair_start kind pairs base stride row;
+            collect (left - 1) data stop end row next layout tags span
+          )
+      )
+  )
+  | _ _ _ _ rows pairs _ _ _ -> (recorded, rows, pairs)
+
+let {pub} source_row : ref (slice u8) -> u32 -> u32 -> (u32, u32, u32, row_kind) :=
+  | b i end -> match next_row b i end (1, 0, false) with
+    | (item, _) -> item
 
 // A partial declaration can look through many names. Within one file
 // reuse the signature up to the deciding token, at token boundaries only.
 let {pub} next_row :
-  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
-    ref (slice u8) -> (u32, u32, bool) ->
+  ref (slice u8) -> u32 -> u32 -> (u32, u32, bool) ->
     ((u32, u32, u32, row_kind), (u32, u32, bool)) :=
-  | b i end test bind pub result span -> (
+  | b i end span -> (
     let (a, z) := row_head b i end;
     match a with
-      | _ when a = z              -> ((0, 0, 0, unnamed_row), span)
-      | _ when keyword b a z test -> ((z, a, a, test_row),    span)
-      | _ when keyword b a z bind -> (
-        let (from, to, visible) := binding_name b z end pub;
+      | _ when a = z -> ((0, 0, 0, unnamed_row), span)
+      | _ when keyword b a z 101 110 118 -> ((z, a, a, test_row),    span)
+      | _ when keyword b a z 108 101 116 -> (
+        let (from, to, visible) := binding_name b z end;
         match visible with
-          | _ when keyword b from to test -> ((z, from, from, unnamed_row), span)
+          | _ when keyword b from to 101 110 118 -> ((z, from, from, unnamed_row), span)
           | true  -> ((z, from, to,   offered_row), span)
           | false -> (
             let (lo, hi, prior) := span;
             let (hit, last) := match lo ≤ to ∧ to ≤ hi with
               | true  -> (prior, hi)
-              | false -> signature (end - to) b to end result;
+              | false -> signature (end - to) b to end;
             match hit with
               | true  -> ((z, from, to, helper_row), (to, last, hit))
               | false -> ((z, from, to, value_row),  (to, last, hit))
           )
       )
-      | _                         -> ((z, a, a, unnamed_row), span)
+      | _                                -> ((z, a, a, unnamed_row), span)
   )
 
-let keyword : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
-  | data at stop word -> decide_bool (stop - at = 3) ∧ spells data at stop word
+// Match env, let and pub in place. The declaration pass borrows the
+// writable arena alone and must not allocate new literals per file.
+let keyword : ref (slice u8) -> u32 -> u32 -> u8 -> u8 -> u8 -> bool :=
+  | b a z x y w when (z - a = 3) ∧ 3 ≤ z ∧ z ≤ slice.len b ->
+    decide_bool ((b[z - 3] = x) ∧ (b[z - 2] = y) ∧ (b[z - 1] = w))
+  | _ _ _ _ _ _ -> false
 
 // After let, only a public scope (three tokens with braces) exempts a function.
-let {pub} declaration :
-  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) ->
-    (u32, u32, role) :=
-  | data at end public result -> match binding_name data at end public with
+let {pub} declaration : ref (slice u8) -> u32 -> u32 -> (u32, u32, role) :=
+  | data at end -> match binding_name data at end with
     | (from, to, true) -> (from, to, public_name)
-    | (from, to, _) when is_helper data to end result -> (from, to, local_helper)
+    | (from, to, _) when is_helper data to end -> (from, to, local_helper)
     | (from, to, _) -> (from, to, other_name)
 
-let binding_name : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> (u32, u32, bool) :=
-  | data at end public -> (
+let binding_name : ref (slice u8) -> u32 -> u32 -> (u32, u32, bool) :=
+  | data at end -> (
     let (mark, name, behind) := token data at end;
     match mark with
       | 123 -> (
         let (_, scope, stop) := token data behind end;
         let (_, _, closed) := token data stop end;
         let (_, from, to) := token data closed end;
-        (from, to, spells data scope stop public)
+        (from, to, keyword data scope stop 112 117 98)
       )
       | _   -> (name, behind, false)
   )
 
 // A signature arrow or a leading bar introduces a helper. A bang after
 // the name denotes a macro template. Each recursive step consumes a token.
-let {pub} is_helper : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
-  | data at end result -> match signature (end - at) data at end result with
+let {pub} is_helper : ref (slice u8) -> u32 -> u32 -> bool :=
+  | data at end -> match signature (end - at) data at end with
     | (found, _) -> found
 
 // The deciding token is reusable from its start, never from its end.
-let signature : u32 -> ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> (bool, u32) :=
-  | 0 _ _ end _ -> (false, end)
-  | left data at end result -> (
+let signature : u32 -> ref (slice u8) -> u32 -> u32 -> (bool, u32) :=
+  | 0 _ _ end -> (false, end)
+  | left data at end -> (
     let (mark, start, stop) := token data at end;
     match mark with
       | 0  -> (false, end)
@@ -288,42 +328,40 @@ let signature : u32 -> ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> (bool, 
       | 58 when stop < slice.len data ∧ decide_bool (data[stop] = 61) -> (
         let (first, _, behind) := token data (stop + 1) end;
         match first with
-          | 124 -> (¬gives_type (end - behind) data behind end 0 result, start)
+          | 124 -> (¬gives_type (end - behind) data behind end 0, start)
           | _   -> (false, start)
       )
-      | _ -> signature (left - 1) data stop end result
+      | _ -> signature (left - 1) data stop end
   )
 
 // Only a result type outside binders before the arrow exempts a type builder.
-let gives_type : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> ref (slice u8) -> bool :=
-  | 0 _ _ _ _ _ -> false
-  | left data at end depth result -> (
+let gives_type : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
+  | 0 _ _ _ _ -> false
+  | left data at end depth -> (
     let (mark, _, stop) := token data at end;
     match mark with
       | 0                -> false
-      | 40               -> gives_type (left - 1) data stop end (depth + 1) result
-      | 123              -> gives_type (left - 1) data stop end (depth + 1) result
-      | 41               -> gives_type (left - 1) data stop end (depth - 1) result
-      | 125              -> gives_type (left - 1) data stop end (depth - 1) result
-      | _ when 0 < depth -> gives_type (left - 1) data stop end depth result
+      | 40               -> gives_type (left - 1) data stop end (depth + 1)
+      | 123              -> gives_type (left - 1) data stop end (depth + 1)
+      | 41               -> gives_type (left - 1) data stop end (depth - 1)
+      | 125              -> gives_type (left - 1) data stop end (depth - 1)
+      | _ when 0 < depth -> gives_type (left - 1) data stop end depth
       | 45               -> false
       | 58 -> (
         let (_, from, to) := token data stop end;
-        spells data from to result
+        match to with
+          | _ when 4 ≤ to ∧ to ≤ slice.len data ∧ (to - from = 4) ->
+            keyword data from (to - 1) 116 121 112 ∧ decide_bool (data[to - 1] = 101)
+          | _                                                     -> false
       )
-      | _  -> gives_type (left - 1) data stop end 0 result
+      | _  -> gives_type (left - 1) data stop end 0
   )
 
 // Check the extension length before subtracting from the reused path length.
 let {pub} path_suffix : ref (slice u8) -> u32 -> ref (slice u8) -> bool :=
   | path n part when slice.len part ≤ n ∧ n ≤ slice.len path ->
-    spells path (n - slice.len part) n part
+    same path (n - slice.len part) part 0 (slice.len part)
   | _ _ _ -> false
-
-let {pub} spells : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
-  | data start stop name when stop - start = slice.len name ->
-    same data start name 0 (slice.len name)
-  | _ _ _ _ -> false
 
 let same : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> u32 -> bool :=
   | _ _ _ i end when i = end -> true
@@ -509,75 +547,6 @@ let {pub} record_caller :
     )
   | _ _ _ _ _ _ _ -> false
 
-// Return the helper row, name start and first caller in source order, even
-// when a later caller breaks the cycle. Row zero ends the search.
-let {pub} next_finding :
-  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
-    (u32, u32, u32) / state :=
-  | data row rows calls base stride pairs helper when 0 < row ∧ row ≤ rows ->
-    seek (rows - row + 1) data row calls base stride pairs helper
-  | _ _ _ _ _ _ _ _ -> (0, 0, 0)
-
-let seek :
-  u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
-    (u32, u32, u32) / state :=
-  | left data row calls base stride pairs helper when 0 < left -> (
-    let at    := base + stride * (row - 1);
-    let first := offset data (at + 12);
-    match first with
-      | _ when row ≤ first ∧ (offset data (at + 8) = helper) -> (
-        let marks := base + 16 - stride;
-        match outside_cycle data row first calls pairs marks stride with
-          | true  -> (row, offset data at, first)
-          | false -> seek (left - 1) data (row + 1) calls base stride pairs helper
-      )
-      | _ -> seek (left - 1) data (row + 1) calls base stride pairs helper
-  )
-  | _ _ _ _ _ _ _ _ -> (0, 0, 0)
-
-// Seed the helper's own row, then close the set before checking callers.
-// A changing pass marks at least one new target of a call. Even in reverse
-// order there can be at most as many changing passes as there are calls.
-let {pub} outside_cycle :
-  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / state :=
-  | data row first calls pairs marks stride ->
-    match store data (marks + stride * row) row with
-      | true  -> settle calls data row first calls pairs marks stride
-      | false -> false
-
-let settle :
-  u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / state :=
-  | left data row first calls pairs marks stride when 0 < left -> (
-    match mark_pass data row calls pairs marks stride with
-      | true  -> settle (left - 1) data row first calls pairs marks stride
-      | false -> has_stranger data row first calls pairs marks stride
-  )
-  | _ data row first calls pairs marks stride ->
-    has_stranger data row first calls pairs marks stride
-
-// Visit the pairs in order. A mark is visible to the rest of this pass.
-// Each new mark consumes at least one call, so calls bounds the writes.
-let {pub} mark_pass :
-  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / state :=
-  | data row calls pairs marks stride ->
-    extend calls data row calls pairs marks stride false
-
-let extend :
-  u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool / state :=
-  | fuel data row left pair marks stride changed when 0 < fuel -> (
-    let (rest, target) := next_mark data row left pair marks stride;
-    match target with
-      | 0 -> changed
-      | _ -> (
-        let at := marks + stride * target;
-        match store data at row with
-          | true  ->
-            extend (fuel - 1) data row rest (pair + 8 * (left - rest)) marks stride true
-          | false -> changed
-      )
-  )
-  | _ _ _ _ _ _ _ changed -> changed
-
 let store : mut (slice u8) -> u32 -> u32 -> bool / state :=
   | data at n when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
     data[at] := u8 (rem n 256);
@@ -587,47 +556,6 @@ let store : mut (slice u8) -> u32 -> u32 -> bool / state :=
     true
   )
   | _ _ _ -> false
-
-// A marked caller reaches an unmarked row. Return the remaining pair count
-// and the row to mark, or row zero if no pair extends the set.
-let {pub} next_mark : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | _ _ 0 _ _ _ -> (0, 0)
-  | data row left pair marks stride -> (
-    let caller := offset data pair;
-    match offset data (marks + stride * caller) with
-      | mark when mark = row -> (
-        let target := offset data (pair + 4);
-        match offset data (marks + stride * target) with
-          | seen when seen = row ->
-            next_mark data row (left - 1) (pair + 8) marks stride
-          | _                    -> (left - 1, target)
-      )
-      | _                    -> next_mark data row (left - 1) (pair + 8) marks stride
-  )
-
-// A caller outside the marked set suffices. If the first belongs to the
-// cycle, a later caller may still be outside it.
-let {pub} has_stranger :
-  ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | data row first calls pairs marks stride ->
-    match offset data (marks + stride * first) with
-      | mark when mark = row -> outside calls data row pairs marks stride
-      | _                    -> true
-
-// Each call stores two little-endian words, caller then callee.
-let outside : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | 0 _ _ _ _ _ -> false
-  | left data row pair marks stride -> (
-    let target := offset data (pair + 4);
-    match target with
-      | _ when target = row -> (
-        let caller := offset data pair;
-        match offset data (marks + stride * caller) with
-          | mark when mark = row -> outside (left - 1) data row (pair + 8) marks stride
-          | _                    -> true
-      )
-      | _                   -> outside (left - 1) data row (pair + 8) marks stride
-  )
 
 let offset : ref (slice u8) -> u32 -> u32 :=
   | data at when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
