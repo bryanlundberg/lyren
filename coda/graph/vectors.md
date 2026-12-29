@@ -172,12 +172,19 @@ the loop.
   need 33 bits. Overlap between the intervals can still give equal
   starts without a hazard in one direction.
 
-  With a shared base use the arc of the [difference](affine.lyr)
-  too. Subtract scales and offsets modulo 2^32 before taking bounds.
-  For y - x, keep the forward order only if that arc intersects
-  1..15. Keep the reverse order only if it meets the greatest 15
-  words. In [these examples](../../tests/compiler/coda/graph/loops.md#relative-gaps)
+  When the [difference](affine.lyr) has at most one variable, bound
+  it directly too. Subtract scales and offsets modulo 2^32 before
+  taking bounds. In [these examples](../../tests/compiler/coda/graph/loops.md#relative-gaps)
   the individual ranges overlap even when both orders are safe.
+
+  Keep the stride of the difference while the scaled width fits.
+  Both ends of the resulting arc are members of the progression.
+  If the first misses 1..15, the arc must reach 1 for a later hit.
+  Count back from the last member in whole strides. The first member
+  at or above 1 then lies `(last - 1) % stride` bytes above 1. Test
+  that remainder against 15. For the reverse order start at `-last`
+  and finish at `-first` with the same stride. On overflow use every
+  word with stride one. See [strided gaps](../../tests/compiler/coda/graph/loops.md#strided-gaps).
 
   Save two words per stream in the 128 bytes that the writer later
   uses for 32 pending stores. All pairs are settled before the first

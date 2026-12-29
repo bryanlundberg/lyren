@@ -447,10 +447,10 @@ numbers. The first and the last use the longest order of all passes:
   difference.
 - Each generated module runs before and after.
 
-[bounds.lyr](bounds.lyr) holds the [bounds](../../../../coda/graph/bounds.lyr) of
-results and inputs to what the operations compute. Form every interval from
-ten endpoints. Check every pair of intervals at all listed values they contain.
-Allow loose bounds. A replacement must give the result of the operation.
+[bounds.lyr](bounds.lyr) checks [bounds](../../../../coda/graph/bounds.lyr) and
+replacements on every pair of intervals from [ten endpoints](samples.lyr).
+Allow loose bounds but require exact replacements at every listed input.
+[distances.lyr](distances.lyr) checks [loops](loops.md#strided-gaps) separately.
 
 For [bit facts](../../../../coda/graph/bounds.md#bits-of-a-word) it also takes
 every three-bit number with every mask of fixed bits and repeats both in the

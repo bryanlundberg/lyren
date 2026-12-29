@@ -376,3 +376,24 @@ and [rewritten](vectors.txt) functions with the same overlapping words.
 orientations of 3,025 pairs of sample intervals. In each of the 24,200
 cases, walk the two arcs until a difference lies outside the window
 or every pair of words has been checked.
+
+## Strided gaps
+
+In [apart](modules/spaced_gaps.coda) the starts are `8*x + 16` and
+`41*x` with x in 0..7. The gap `33*x - 16` jumps from −16 to 17.
+Neither direction needs a test in the [rewrite](modules/spaced_gaps_less.coda).
+Replacing 41 by 39 admits 15 in `near`. Keep only the forward test.
+Exchange the addresses in `back` and `close`. In `same`, consecutive
+gaps are 0 and 17. In `fixed`, the first start is always 16.
+
+In `wide` the gap is `(2^30 + 3)*x`. Its width overflows. At x = 4
+the gap is 12, so three copies carry the initial word 36 bytes forward.
+With only the low two bits of x in [this edit](remaining.txt), the
+width fits and the only small gap is zero. Check the [original](remaining_actions.txt)
+and [rewritten](vectors.txt) functions, including the trap at x = 1.
+
+Run [distances.lyr](distances.lyr) separately from [bounds.lyr](bounds.lyr)
+so each has its own step budget. Both use [the same endpoints](samples.lyr).
+Also check 282,880 progressions starting at −64 through 63 with magnitudes
+0 through 64 in both directions and 1 through 17 steps. Compare the test
+for 1..15 with direct enumeration, including the starting value.
