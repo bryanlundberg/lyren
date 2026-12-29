@@ -119,6 +119,13 @@ parenthesis saves one byte to tell a case from a value. A group restores the
 surrounding expression only if its closing parenthesis leaves at least one byte
 before the bar. The next source starts with an empty stack.
 
+L4 looks for the previous declaration before grouping imports. It skips
+lines that start with a space or a closing parenthesis and saves the
+search position and the start it found. Each of the two declarations
+also remembers the end of a scope and two path ends. A plain path can
+occur inside an unfinished scope, so it needs its own end. All eight
+words are cleared before the next source.
+
 A process for each source costs far more than the look at it. So one run also
 takes many sources. Its input starts with a zero byte and a record separator, the
 byte 30. Then each source comes as the files for a rule do, with its path, a zero

@@ -11,13 +11,15 @@ let env.std.io.print
 let env.std.text.ascii
 let env.std.text.scan
 
+let imports_at := 197610
+
 // A run reads one source, or many behind a zero byte and a record separator.
 // Each of the many comes as its path, NUL, its text and NUL, as the files for a
 // rule of a repository do. It gets its findings and NUL. Any other text that
 // starts with a zero byte is empty.
 let main : u32 -> u32 :=
   | _ -> (
-    let b     := alloc (197610 + bars.room);
+    let b     := alloc (imports_at + 32 + bars.room);
     let r     := steps.fresh most_blocks;
     let first := read 0;
     match first with
@@ -84,6 +86,7 @@ let lint : bytes -> steps.reading -> u32 :=
   | b r -> (
     let _     := steps.restart r most_blocks;
     let _     := bars.restart b;
+    let _     := clear_imports b imports_at;
     let start := after_bom b;
     let mode  := directive b start "// lint: width=88" 0;
     let left  := scan.past_blanks b start;
@@ -334,31 +337,61 @@ let close_declaration : bytes -> u32 -> location -> distance -> u32 :=
         | _ when grouped b i -> 0
         | _                  -> warn 4 line col
 
+// Current and previous declarations advance independently. Each remembers
+// the end of a scope and two path ends, with and without a scope. The
+// last two words hold a position and its previous declaration.
+let clear_imports : bytes -> u32 -> u32 :=
+  | b at -> match at with
+    | _ when at < imports_at + 32 -> clear_imports b (little.store b 0 at)
+    | _                           -> 0
+
 let grouped : bytes -> u32 -> bool :=
   | b i -> match i with
-    | _ when starts_import b i -> starts_import b (declaration_start b i)
-    | _                        -> false
+    | _ when starts_import b imports_at (i + 4) ->
+      follows_import b i
+    | _                                         -> false
 
-// Whether the line from i imports, as let env.std.build.(tool) does. A
-// scope can stand before the path. A binding of a path, let env.NAME :=
-// VALUE, has its colon after it.
-let starts_import : bytes -> u32 -> bool :=
-  | b i -> (
-    let path := past_scope b (i + 4);
-    match little.load b path - env_word with
-      | 0 -> (
-        let end := path_end b (path + 4);
-        match path + 4 < end with
-          | true  -> ends_import b (scan.past_blanks b end)
-          | false -> get (b, end) = 40
-      )
-      | _ -> false
-  )
+// Another opening brace before the end of the same scope has the same
+// path. It can enclose an unrelated bare import in unfinished text.
+let starts_import : bytes -> u32 -> u32 -> bool :=
+  | b at i -> match get (b, i) with
+    | 123 -> (
+      let until := little.load b at;
+      let path  := match i < until with
+        | true  -> until
+        | false -> (
+          let next := scope_path b (i + 1);
+          let _    := little.store b next at;
+          next
+        );
+      reads_path b (at + 4) path
+    )
+    | _   -> reads_path b (at + 8) i
 
-let past_scope : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 123 -> scope_path b (i + 1)
-    | _   -> i
+// Within a path the rest shares its terminator. Save the end and whether
+// it makes an import. At the end itself, env. needs an immediate '('.
+let reads_path : bytes -> u32 -> u32 -> bool :=
+  | b at path -> match little.load b path - env_word with
+    | 0 -> (
+      let start := path + 4;
+      let saved := little.load b at;
+      let end   := saved / 2;
+      match start with
+        | _ when start < end -> saved % 2 = 1
+        | _ when start = end -> get (b, start) = 40
+        | _ -> (
+          let stop     := path_end b start;
+          let imported := match start < stop with
+            | true  -> ends_import b (scan.past_blanks b stop)
+            | false -> get (b, stop) = 40;
+          let bit := match imported with
+            | true  -> 1
+            | false -> 0;
+          let _ := little.store b (stop * 2 + bit) at;
+          imported
+        )
+    )
+    | _ -> false
 
 // Do not take the path from a later line when the scope never closes.
 let scope_path : bytes -> u32 -> u32 :=
@@ -387,29 +420,35 @@ let path_end : bytes -> u32 -> u32 :=
       | true  -> i
       | false -> path_end b (i + 1)
 
-// The start of the declaration that ends before i. Its later lines are
-// indented or start with a closing parenthesis.
-let declaration_start : bytes -> u32 -> u32 :=
+// Only a successful import reaches this search. If the previous declaration
+// starts just after the last cursor, its path has already passed.
+let follows_import : bytes -> u32 -> bool :=
   | b i -> (
-    let start := previous_start b (i - 1);
-    match start with
-      | 0 -> after_bom b
-      | _ -> match get (b, start) with
-        | 32 -> declaration_start b start
-        | 41 -> declaration_start b start
-        | _  -> start
+    let last  := little.load b (imports_at + 24);
+    let start := previous_start b (i - 1) last;
+    let _     := little.store b start (little.store b (i - 1) (imports_at + 24));
+    match start - last with
+      | 1 when 0 < last -> true
+      | _               -> starts_import b (imports_at + 12) (start + 4)
   )
 
-// Begin at the final byte of the break. Skip a CR paired with that LF.
-// Any earlier CRLF is met at its LF, just like a lone LF.
-let previous_start : bytes -> u32 -> u32 :=
-  | b i -> match i with
-    | 0 -> 0
+// At the old cursor the answer is the same, even across indented lines
+// and lines starting with a closing parenthesis. A CRLF is one break.
+let previous_start : bytes -> u32 -> u32 -> u32 :=
+  | b i last -> match i with
+    | 0               -> after_bom b
+    | _ when i = last -> little.load b (imports_at + 28)
     | _ -> match get (b, i - 1) with
-      | 10 -> i
-      | 13 when get (b, i) = 10 -> previous_start b (i - 1)
-      | 13 -> i
-      | _  -> previous_start b (i - 1)
+      | 10 -> anchor b i last
+      | 13 when get (b, i) = 10 -> previous_start b (i - 1) last
+      | 13 -> anchor b i last
+      | _  -> previous_start b (i - 1) last
+
+let anchor : bytes -> u32 -> u32 -> u32 :=
+  | b i last -> match get (b, i) with
+    | 32 -> previous_start b (i - 1) last
+    | 41 -> previous_start b (i - 1) last
+    | _  -> i
 
 let warn : u32 -> u32 -> u32 -> u32 :=
   | id line col -> (
