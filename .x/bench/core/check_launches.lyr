@@ -1,19 +1,21 @@
 let env.core.(
-  bool.(bool, false, true),
-  effect.(diverge),
-  num.(u8),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, state),
+  mem.(mut),
+  num.(u8, u32),
   option.(none, some),
 )
 let env.samples.(
-  awfy_report, library_report, mix_seed, next_launch, oversized_table, report_layout,
-  row_size, table_size
+  awfy_report, library_report, mix_answer, mix_seed, next_launch, oversized_table,
+  report_layout, row_size, table_size
 )
 let env.std.host.(exit, failure, success)
 
-let main : () -> exit / diverge :=
-  | () -> match order () ∧ later () ∧ bounds () ∧ layouts () ∧ seeds () with
-    | true  -> success
-    | false -> failure 1
+let main : () -> exit / state, diverge :=
+  | () ->
+    match order () ∧ later () ∧ bounds () ∧ layouts () ∧ seeds () ∧ vectors () with
+      | true  -> success
+      | false -> failure 1
 
 // The middle program is missing. The warmup visits columns 0 and 2,
 // then the first measured round starts at 1 and visits 2 before 0.
@@ -131,6 +133,35 @@ let layouts : () -> bool :=
         some oversized_table
       ) -> counts
       | _ -> false
+  )
+
+// Pin the original wire bytes independently of the word writer.
+let vectors : () -> bool / state :=
+  | () -> (
+    let a     := emits 42  (61,  60,  11,  70);
+    let b     := emits 0   (72,  81,  254, 115);
+    let c     := emits 1   (103, 224, 45,  35);
+    let d     := emits 17  (139, 27,  170, 245);
+    let e     := emits 98  (219, 187, 79,  108);
+    let f     := emits 128 (240, 171, 103, 131);
+    let g     := emits 203 (238, 57,  84,  87);
+    let h     := emits 255 (171, 114, 52,  215);
+    let buf   := mut [u8 0, 1, 2, 3];
+    let short := mix_answer 42  (mut buf[0..3]);
+    let other := mix_answer 2   (mut buf[0..4]);
+    let past  := mix_answer 256 (mut buf[0..4]);
+    match (short, other, past, buf[0], buf[1], buf[2], buf[3]) with
+      | (false, false, false, 0, 1, 2, 3) -> a ∧ b ∧ c ∧ d ∧ e ∧ f ∧ g ∧ h
+      | _                                 -> false
+  )
+
+let emits : u32 -> (u8, u8, u8, u8) -> bool / state :=
+  | seed (a, b, c, d) -> (
+    let buf   := mut [u8 0, 0, 0, 0, 88];
+    let known := mix_answer seed (mut buf[0..5]);
+    known ∧ decide_bool (
+      (buf[0] = a) ∧ (buf[1] = b) ∧ (buf[2] = c) ∧ (buf[3] = d) ∧ (buf[4] = 88)
+    )
   )
 
 // The documented warmup precedes all seven timed inputs.

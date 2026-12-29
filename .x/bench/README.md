@@ -198,7 +198,7 @@ still builds only S0. The [layout tests](../../tests/compiler/native/layout.lyr)
 also need the S0 image of [mix.lyr](mix.lyr).
 
 From the root after boot, compare every seed in Bash. Seed 42 must give
-`3d 3c 0b 46` in hex, one of the [eight fixed answers](../compare.lyr).
+`3d 3c 0b 46` in hex, one of the [eight fixed answers](core/samples.lyr).
 On empty input the oracle must exit with status 1 and write nothing to
 standard output. The direct recurrence uses the S0 end-of-input word
 `0xffffffff` as its seed in that case.
