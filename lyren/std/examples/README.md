@@ -77,6 +77,9 @@ at the space would print an extra `copy.txt` in the transcript.
 The programs in [s0](s0) read an empty input, as in
 `lyr run lyren/std/examples/s0/feed.lyr < /dev/null`. The [S0 version of
 setting](s0/setting.lyr) prints the same diff, including the final newline.
+Try `name = demo\r` as the file in both programs. The added line starts with
+`+name = demo\r\n` because a lone carriage return belongs to the name line.
+With `name = demo\r\n` as input, the added line ends in just `\n`.
 
 [transcript.txt](transcript.txt) and [s0/transcript.txt](s0/transcript.txt) have the
 output of all of them. The
