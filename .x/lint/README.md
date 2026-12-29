@@ -121,3 +121,21 @@ for scope in '' '{package} ' '{pub} '; do
   )
 done
 ```
+
+## Replay short paths before a source
+
+The [order rule](order.lyr) must answer every path, including names shorter
+than the extension. Subtracting four from their lengths used to stop the
+rule before it reached the source. Expect four empty answers in Bash.
+The last path has a more specific rule than its parent and must report L9.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+for name in x ab abc tests/compiler/program/a.lyr tests/compiler/program/replay.lyr; do
+  printf '%s\0let f := | x -> x\nlet m := | x -> f x\n\0' "$name"
+done | "$lyr" exec .x/lint/order.lyr | cmp - <(
+  printf '\0\0\0\0L9@1:1 Function above its first caller\t'
+  printf 'Move it below m, which calls it first.\n\0'
+)
+```
