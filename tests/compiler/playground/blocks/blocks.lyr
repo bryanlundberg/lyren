@@ -1,0 +1,62 @@
+// Check one Base64 script body independently of the page generator.
+// A successful comparison leaves the closing tag for the caller to check.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+let {pub} block := (
+  | matched u32
+  | truncated
+  | different
+)
+
+let {pub} compare_block : bytes -> bytes -> u32 -> block / diverge :=
+  | html wasm start -> groups html wasm start 0
+
+let groups : bytes -> bytes -> u32 -> u32 -> block / diverge :=
+  | html wasm i j when j < slice.len wasm ∧ slice.len html < i + 4 -> truncated
+  | html wasm i j when j < slice.len wasm -> (
+    let left  := slice.len wasm - j;
+    let high  := u32 wasm[j] * 256 + byte_or_zero wasm (j + 1);
+    let value := high * 256 + byte_or_zero wasm (j + 2);
+    match same_group html i value left 0 with
+      | true  -> groups html wasm (i + 4) (j + 3)
+      | false -> different
+  )
+  | _ _ i _ -> matched i
+
+let byte_or_zero : bytes -> u32 -> u32 :=
+  | wasm j when j < slice.len wasm -> u32 wasm[j]
+  | _ _ -> 0
+
+let same_group : bytes -> u32 -> u32 -> u32 -> u32 -> bool / diverge :=
+  | _ _ _ _ 4 -> true
+  | html i value left k when i + k < slice.len html -> (
+    match decide_bool (u32 html[i + k] = group_char value left k) with
+      | true  -> same_group html i value left (k + 1)
+      | false -> false
+  )
+  | _ _ _ _ _ -> false
+
+// A group of fewer than three bytes ends in '=' padding.
+let group_char : u32 -> u32 -> u32 -> u32 :=
+  | value left k when k < left + 1 -> base64_digit (sextet_at value k)
+  | _ _ _ -> 61
+
+let base64_digit : u32 -> u32 :=
+  | 62            -> 43
+  | 63            -> 47
+  | n when n < 26 -> n + 65
+  | n when n < 52 -> n + 71
+  | n             -> n - 4
+
+let sextet_at : u32 -> u32 -> u32 :=
+  | value 0 -> div value 262144
+  | value 1 -> mod (div value 4096) 64
+  | value 2 -> mod (div value 64)   64
+  | value _ -> mod value 64

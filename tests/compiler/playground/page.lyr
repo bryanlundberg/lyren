@@ -7,6 +7,9 @@ let env.deps.driver.native.host.(append_bytes, open_file, transfer)
 let env.package.compiler.book.content.(find_text, whole_file)
 let env.package.compiler.book.scan.(occurrences, prefix_at)
 let env.package.compiler.native.checks.(checked, digits, fail, require)
+let env.package.compiler.playground.blocks.(
+  compare_block, different, matched, truncated
+)
 let env.package.compiler.playground.locate.(concat)
 let env.package.compiler.playground.programs
 
@@ -201,67 +204,14 @@ let check_block : bytes -> bytes -> bytes -> u32 -> u32 :=
     let block   := "<script type=\"application/octet-stream\" id=\"wasm-";
     let opening := concat block name "\">";
     let start   := find_text html opening from + size opening;
-    let after   := encoded_matches html module start 0;
-    let _       := require (prefix_at html "</script>\n" after 0) name;
-    after
+    match compare_block html module start with
+      | truncated     -> fail "Truncated module text."
+      | different     -> fail "Module text differs."
+      | matched after -> (
+        let _ := require (prefix_at html "</script>\n" after 0) name;
+        after
+      )
   )
-
-// Encode the module independently and compare it with the block text.
-// Return the offset after the encoded text.
-let encoded_matches : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | html module i j -> match j with
-    | _ when j < size module -> (
-      let left := size module - j;
-      let used := match left with
-        | _ when left < 3 -> left
-        | _               -> 3;
-      let value := group_value module j;
-      match i with
-        | _ when size html < i + 4 -> fail "Truncated module text."
-        | _ when group_encoded html i value used 0 ->
-          encoded_matches html module (i + 4) (j + 3)
-        | _                                        -> fail "Module text differs."
-    )
-    | _                      -> i
-
-let group_value : bytes -> u32 -> u32 :=
-  | module j -> (
-    let high := byte_or_zero module j * 256 + byte_or_zero module (j + 1);
-    high * 256 + byte_or_zero module (j + 2)
-  )
-
-let byte_or_zero : bytes -> u32 -> u32 :=
-  | module j -> match j with
-    | _ when j < size module -> get (module, j)
-    | _                      -> 0
-
-let group_encoded : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | html i value used index -> match index with
-    | 4 -> true
-    | _ when get (html, i + index) = group_char value used index ->
-      group_encoded html i value used (index + 1)
-    | _                                                          -> false
-
-// A group of fewer than three bytes ends in padding.
-let group_char : u32 -> u32 -> u32 -> u32 :=
-  | value used index -> match index with
-    | _ when index < used + 1 -> base64_digit (sextet_at value index)
-    | _                       -> 61
-
-let base64_digit : u32 -> u32 :=
-  | n -> match n with
-    | 62            -> 43
-    | 63            -> 47
-    | _ when n < 26 -> n + 65
-    | _ when n < 52 -> n + 71
-    | _             -> n - 4
-
-let sextet_at : u32 -> u32 -> u32 :=
-  | value index -> match index with
-    | 0 -> value / 262144
-    | 1 -> value / 4096 % 64
-    | 2 -> value / 64   % 64
-    | _ -> value % 64
 
 // The scripts enforce the limits that the page states.
 let check_scripts : bytes -> u32 -> u32 :=
