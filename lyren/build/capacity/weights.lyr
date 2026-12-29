@@ -346,15 +346,19 @@ let {pub} target_layout :
   )
   | _ _ _ _ _ -> none
 
+// A missing separator leaves the field empty, including on a bare graph tag.
+let {pub} field_start : u32 -> u32 -> u32 :=
+  | separator end -> bound (separator + 1) end
+
 // A product note is //PACKAGE:TARGET, PROFILE and an optional SUFFIX.
 // A missing colon or tab leaves the following field empty. Clamp the
 // start just as slice does before counting the bytes of the cache path.
 let {pub} note_layout : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
   | at colon a b c -> (
-    let package := bound (at    + 2) colon;
-    let target  := bound (colon + 1) a;
-    let profile := bound (a     + 1) b;
-    let suffix  := bound (b     + 1) c;
+    let package := bound (at + 2) colon;
+    let target  := field_start colon a;
+    let profile := field_start a     b;
+    let suffix  := field_start b     c;
     let length  := (b - profile) + (colon - package) + (a - target) + (c - suffix) + 2;
     (length, package, target, profile, suffix)
   )
@@ -428,3 +432,27 @@ let {pub} retained_use : ref (slice u8) -> u32 -> u32 -> option (u32, u32) :=
   | cells rows limit -> match entries.retained_note cells rows with
     | some (number, left) when number < limit -> some (number, left)
     | _                                       -> none
+
+// A final LF bounds every path and field scan in the filled prefix.
+// Otherwise the last row needs a buffer ending exactly at the last byte.
+let {pub} complete_lines : ref (slice u8) -> u32 -> bool :=
+  | input n when 0 < n ∧ n ≤ slice.len input -> (
+    match input[n - 1] with
+      | 10 -> true
+      | _  -> false
+  )
+  | _ _ -> false
+
+// The graph needs its separator. The use log can run to the last byte.
+let {pub} request_bounds : ref (slice u8) -> u32 -> option (u32, u32, u32, u32, u32) :=
+  | input n -> (
+    let (root, width, rows) := entries.header_span input;
+    match entries.section_end input rows n with
+      | none     -> none
+      | some end -> (
+        let last := match entries.section_end input (end + 1) n with
+          | some stop -> stop
+          | none      -> n;
+        some (root, width, rows, end, last)
+      )
+  )

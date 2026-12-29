@@ -37,47 +37,47 @@ let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, size)
 let env.package.capacity.entries.(
   active_target, count_start, defer_key, delimiter, entry_mark, entry_word,
-  file_action, flatten_package, foreign, graph_end,
-  header_span, keep_file, key_last, key_start, kib_sum, listed_file,
+  file_action, flatten_package, foreign,
+  keep_file, key_last, key_start, kib_sum, listed_file,
   listed_row, lookup, mark_note, mark_present, may_go,
-  next_entry, next_use, notes_end, print_now, products, products_of, record_file,
-  root_rows, row_span, save_index, settled, stays, table_space,
+  next_entry, next_use, print_now, products, products_of, record_file,
+  root_rows, row_span, save_index, settled, stays, table_until,
   use_number, view, whole_graph,
 )
 let env.package.capacity.weights.(
-  add_candidate, b0_library, b0_program, binary_target, empty, file_owner, full_order,
-  graph_target, include_size, library_target, merge_step, native_program, note_layout,
-  order_for, package_target, profile_target, progress, release_pending, release_ranked,
-  reset_marks, retained_use, runs, select_row, standing_of, start_merge, start_release,
-  target_layout, totals, use_run, wasm_program,
+  add_candidate, b0_library, b0_program, binary_target, complete_lines, empty,
+  field_start, file_owner, full_order, graph_target, include_size, library_target,
+  merge_step, native_program, note_layout, order_for, package_target, profile_target,
+  progress, release_pending, release_ranked, request_bounds, reset_marks, retained_use,
+  runs, select_row, standing_of, start_merge, start_release, target_layout, totals,
+  use_run, wasm_program,
 )
+let env.std.doc.buffer.(add_byte, add_range, add_text, copy_range)
 let env.std.io.input.(all, fill, more)
 let env.std.io.print
 let env.std.num.words.(decimal_at, decimal_span)
-let env.std.text.copy.(append, into, part_into, slice, take)
 
 let main : u32 -> u32 :=
   | _ -> (
     let region := alloc 4194304;
     match fill region with
       | more _ -> 0
-      | all n  -> take n region |> answer region
+      | all n  -> match complete_lines region n with
+        | true  -> answer region n ""
+        | false -> answer (copy_range region 0 n) n region
   )
 
-// take copied the request, so only the marks may change the original region.
-let answer : bytes -> bytes -> u32 :=
-  | marks input -> (
-    let (root, width, rows) := header_span input;
-    let (valid, end) := graph_end input rows;
+let answer : bytes -> u32 -> bytes -> u32 :=
+  | input n scratch -> (
+    let (valid, (root, width, rows, end, last)) := request_bounds input n;
     let _ := match valid with
       | true  -> 0
       | false -> write 256;
-    let last    := notes_end input (end + 1);
     let files   := last + 1;
     let budget  := decimal_at input 0;
-    let entries := table_for input files;
+    let entries := table_for input files n;
     let linked  := "linked/";
-    let _       := add_files entries linked root width files;
+    let _       := add_files entries linked root width files n;
     let limit   := add_notes entries (end + 1) last 1;
     let tags    := ("profile", "package", "library", "binary", "suite");
     let seen    := add_graph entries rows end [] "" root_rows tags;
@@ -102,39 +102,42 @@ let answer : bytes -> bytes -> u32 :=
     let _ := print_state seen budget left;
     let _ := match budget with
       | 0 -> 0
-      | _ -> print_kept entries (end + 1) last marks limit;
+      | _ -> print_kept entries (end + 1) last scratch limit;
     let _ := write 10;
-    print_files entries linked 0 root width files
+    print_files entries linked 0 root width files n
   )
 
 // A hash table of the entries that have files. Leave enough rows to
 // stay below half full. A row whose name has no bytes is free.
 let table := new (input : bytes, cells : bytes, rows : u32)
 
-let table_for : bytes -> u32 -> table :=
-  | input files -> (
-    let (rows, space) := table_space input files;
+let table_for : bytes -> u32 -> u32 -> table :=
+  | input files n -> (
+    let (rows, space) := table_until input files n;
     table (input := input, cells := alloc space, rows := rows)
   )
 
-let add_files : table -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | entries linked root width at -> (
+let add_files : table -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | entries linked root width at n -> (
     let table (input := input, ..) := entries;
     match at with
-      | _ when at < size input -> (
-        let (start, stop, kib) := line_at input root width at;
+      | _ when at < n -> (
+        let (start, stop, kib) := line_at input root width at n;
         let _ := match start with
           | 0 -> 0
           | _ -> add_file entries linked start stop kib;
-        add_files entries linked root width (stop + 1)
+        add_files entries linked root width (stop + 1) n
       )
-      | _                      -> 0
+      | _             -> 0
   )
 
-let line_at : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | input root width at -> (
+let line_at : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | input root width at n -> (
     let (count, end) := decimal_span input (count_start input at);
-    listed_file input root width count end
+    // A count without a path must not match the padding after the final LF.
+    match end + 1 + width with
+      | start when n < start -> (0, delimiter 10 input end, 0)
+      | _                    -> listed_file input root width count end
   )
 
 let add_file : table -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -172,13 +175,13 @@ let add_notes : table -> u32 -> u32 -> u32 -> u32 :=
         )
         | true  -> (
           let (length, start, target, profile, suffix) := note_layout at colon a b c;
-          let package := slice start colon input;
+          let package := copy_range input start colon;
           let _       := flatten_package package 0;
           let path    := alloc length;
-          let sep     := "/";
-          let _       := part_into path input profile b 0
-            |> into path sep |> into path package |> into path sep
-            |> part_into path input target a |> part_into path input suffix c;
+          let i       := add_range path 0 input profile b;
+          let j       := add_text path (add_byte path i 47) package;
+          let k       := add_range path (add_byte path j 47) input target a;
+          let _       := add_range path k input suffix c;
           mark entries kind path
         );
       add_notes entries next end (last + 1)
@@ -220,7 +223,7 @@ let add_graph :
       match found with
         | false -> seen
         | true  -> (
-          let name := slice (first + 1) second input;
+          let name := copy_range input (field_start first second) second;
           match tag with
             | profile_target -> (
               let kind := products_of input (second + 1) third;
@@ -228,8 +231,11 @@ let add_graph :
               add_graph entries next end [made, ..outputs] package seen tags
             )
             | package_target -> (
-              let _ := flatten_package name 0;
-              let _ := append ".config/" name |> mark entries active_target;
+              let _      := flatten_package name 0;
+              let prefix := ".config/";
+              let path   := alloc (size prefix + size name);
+              let _      := add_text path (add_text path 0 prefix) name;
+              let _      := mark entries active_target path;
               add_graph entries next end outputs name scope tags
             )
             | library_target -> (
@@ -258,9 +264,10 @@ let add_targets : table -> [output] -> bytes -> bytes -> bool -> u32 :=
             | wasm_program   -> ".wasm"
             | native_program -> "";
           let path := alloc (length + size ending);
-          let sep  := "/";
-          let _    := into path profile 0 |> into path sep |> into path package
-            |> into path sep |> into path target |> into path ending;
+          let i    := add_text path 0 profile;
+          let j    := add_text path (add_byte path i 47) package;
+          let k    := add_text path (add_byte path j 47) target;
+          let _    := add_text path k ending;
           mark entries active_target path
         );
       add_targets entries rest package target library
@@ -324,16 +331,21 @@ let print_budget : u32 -> u32 :=
     write 10
   )
 
-// Mark by table row, then print in the original use order.
+// Only the exact-length copy leaves the input region free for marks.
+// Otherwise allocate one zero byte per note and one for index zero.
 let print_kept : table -> u32 -> u32 -> bytes -> u32 -> u32 :=
-  | entries at end marks limit -> (
+  | entries at end scratch limit -> (
     let table (input := input, cells := cells, rows := rows) := entries;
-    match reset_marks marks limit with
-      | false -> write 256
-      | true  -> (
-        let _ := mark_latest cells rows marks limit;
-        print_notes input at end 1 marks
-      )
+    let marks := match size scratch with
+      | 0 -> alloc limit
+      | _ -> (
+        let _ := match reset_marks scratch limit with
+          | true  -> 0
+          | false -> write 256;
+        scratch
+      );
+    let _ := mark_latest cells rows marks limit;
+    print_notes input at end 1 marks
   )
 
 let mark_latest : bytes -> u32 -> bytes -> u32 -> u32 :=
@@ -365,12 +377,12 @@ let print_notes : bytes -> u32 -> u32 -> u32 -> bytes -> u32 :=
 
 // Print paths from the listing itself. Keep only the start offsets of
 // keys. As long as a key is there, the next run still knows its product.
-let print_files : table -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | entries linked keys root width at -> (
+let print_files : table -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | entries linked keys root width at n -> (
     let table (input := input, cells := cells, ..) := entries;
     match at with
-      | _ when at < size input -> (
-        let (start, stop, _) := line_at input root width at;
+      | _ when at < n -> (
+        let (start, stop, _) := line_at input root width at n;
         let left := match start with
           | 0 -> keys
           | _ -> (
@@ -386,9 +398,9 @@ let print_files : table -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           );
         match left with
           | 4294967295 -> write 256
-          | _          -> print_files entries linked left root width (stop + 1)
+          | _          -> print_files entries linked left root width (stop + 1) n
       )
-      | _                      -> print_keys input cells keys
+      | _             -> print_keys input cells keys
   )
 
 let print_path : bytes -> u32 -> u32 -> u32 :=

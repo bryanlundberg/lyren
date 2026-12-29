@@ -269,6 +269,33 @@ The 3,620,036-byte request must return exactly 2,380,014 bytes.
 Expect 139,999 entries and 139,999 KiB released, budget one, the
 single retained note `linked/139999` and an empty line. The paths
 run from `/w/linked/000000` through `/w/linked/139998` in order,
-each followed by a zero byte. A separate mark allocation exhausted
-the filter after the first 16 bytes. The reused buffer must have
-no marks from the original text when the filter records the last use.
+each followed by a zero byte. Copying the request and allocating
+separate marks exhausted the filter after the first 16 bytes. Repeat
+with 500,000 stale notes. The reply must stay byte for byte the same.
+
+## Reading the filled prefix
+
+With budget zero, root `/w/`, empty graph and no notes, list one byte each
+for `/w/linked/000000` through `/w/linked/199999` in order. Use LF after
+every row. Expect exit zero, 200,000 entries and 200,000 KiB released,
+budget zero, an empty line and the paths in listing order, each with a
+zero byte after it. The 3,800,008-byte request gives 3,400,017 bytes.
+Copying the request left too little room for the table at 160,000 files.
+
+A final LF lets [the filter](../evict.lyr) read the original input region.
+The section and table scans must stop at the number of bytes read. Otherwise
+the unused tail can look like another file. Without a final LF the filter
+copies the exact request and clears the original region for use marks.
+
+For both endings, repeat with just `1 /w/linked/a` and a budget of zero.
+Expect one release of one KiB, budget zero, an empty line and the path
+`/w/linked/a` followed by a zero byte. With just `1` as the last row expect
+no releases or paths. Removing the empty graph separator from a request
+that ends after its header must still give exit one and no output.
+
+Also check [rebuilds after edits](README.md#rebuild-the-eviction-filter-after-edits).
+The old filter could build and reuse its image but fail the first edit
+without a diagnostic. The fixed buffer operations in
+[std.doc.buffer](../../std/doc/buffer.lyr) keep the text search and
+repetition modules out of the joined unit. A missing field now needs an
+explicit empty range before the copy.
