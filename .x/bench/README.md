@@ -43,6 +43,8 @@ The [test](core/check_samples.lyr) reads the words with the binary library
 and checks the bytes beside the row as well. The library report checks
 that all four columns fit before placing Lyren, Go, Rust and MoonBit
 handles. An unavailable tool still occupies a column with a zero handle.
+The writer inserts each time after earlier ties. A run of identical
+measurements takes one word write per sample and keeps every copy.
 The launcher and both writers require whole rows. A column is checked
 before multiplication, and a measured round must fit its own row even
 when the table has room for more words.
