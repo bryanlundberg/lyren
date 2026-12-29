@@ -396,7 +396,7 @@ block inputs collide. Each mistake must be refused at its definition.
 The [split move](../coda/graph/tails.md#repeated-literals) reserves room for
 repeated literals in Wire v2. [Suite 86](../tests/compiler/coda/wire/README.md#the-way-back)
 checks an exact fit and [the build test](../lyren/build/tests/README.md)
-again expects both lowerers to take `next_generate`.
+expects both lowerers to take [`next_generate`](../lyren/generate/limits.md#room-for-the-generator-itself), close to the function limit.
 
 The [switch walk](../coda/machine/README.md#where-values-live) skips a
 block unless its body can define both the comparison and a later value.

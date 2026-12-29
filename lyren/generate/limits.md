@@ -167,3 +167,11 @@ more. Therefore work on the speed of programs goes into
 [next_coda](../coda/README.md) and the passes of [Coda](../../coda/graph/README.md), and
 the generator takes repairs and what the language needs in both. A larger change says in
 its pull request what it adds to the rows `C0 wide next_generate` of the job `report`.
+
+Check the number of functions left after C0 drops unreachable code too.
+The [Coda lifter](../../coda/lift/README.md#wire-v2) reserves two of 4,096
+places for the entry and the allocator. Imports and optional helpers also
+take places. At `e4a17c605` the generator alone had 4,096 functions.
+Sharing [second_child](names.lyr) for calls, named fields, sealed values
+and ascriptions brought it to 4,093. A change can fit all three C0 limits
+above and still lose the [Coda build](../build/tests/README.md).
