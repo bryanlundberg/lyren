@@ -119,6 +119,35 @@ independent masks leave free. In `coupled` the word x ends in 000 or
 one. Its affine form `2*x - 3` fixes bit 0 as well. Combine the two
 facts to fold the projection onto bits 0 and 2 to 5.
 
+## Scaled indices
+
+Multiplying by a power of two shifts both masks left. A bit shifted
+out of the word disappears. Every other bit keeps its status, even
+above a free bit. For a negative power-of-two stride, subtract the
+shifted word from zero using the [borrow test](#borrows).
+
+For a nonzero i32 multiplier k, take its lowest set bit u. When
+`k - u` or `k + u` is another power of two, combine two shifts with
+the [sum](#carries) or difference rule. Treat the two copies of the
+index as independent. This includes every actual pair, but can admit
+extra ones. Other multipliers still use the fixed suffix of the product.
+All these calculations take place in the analysis. The pass emits
+no extra shifts. Multiplication by one reuses the original value and
+its row in the table.
+
+In [stride_bits](../../tests/compiler/coda/graph/modules/stride_bits.coda)
+an index ending in 000 or 001 becomes 0 or 4 modulo 32 after scaling
+by four. The check against 5 can go. A stride of 12 combines shifts
+by two and three. For indices ending in 0000 or 0001 that leaves bits
+4 and 5 clear. In `overlap`, an index of 3 instead gives 36 and trips
+the check against 32.
+
+In `translated` the incoming path restricts x to the 32 words starting
+at 2^31 + 256. Multiplication by 8 discards the high bit. The result
+lies between 2048 and 2296, so subtracting 2048 gives at most 248.
+The last input can still fail the strict check against 248. Widening
+the incoming interval by one also makes 256 possible.
+
 ## Bit slices
 
 For an i32 shift by a fixed count, each output bit is zero or a copy of

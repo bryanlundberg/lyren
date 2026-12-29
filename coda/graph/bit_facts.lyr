@@ -159,7 +159,7 @@ let {pub} difference :
   | x y known -> (
     let (a, b) := x;
     let (c, d) := y;
-    let found := extremes (a - d) (b - c) (either (b - a) (d - c));
+    let found := subtract a b c d;
     let (must, may) := with_suffix found known;
     // A required bit that the other operand cannot have excludes zero.
     // The first positive difference is at least the lowest set bit of
@@ -170,6 +170,9 @@ let {pub} difference :
       | _                -> must;
     (first, (must, may))
   )
+
+let subtract : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | a b c d -> extremes (a - d) (b - c) (either (b - a) (d - c))
 
 // An affine residue fixes the suffix below unit. Keep every higher
 // fixed bit from the independent masks, even above a varying bit.
@@ -210,7 +213,28 @@ let common_factor : u32 -> u32 -> u32 -> u32 :=
 let {pub} scale : u32 -> (u32, u32) -> (u32, u32) :=
   | k x -> (
     let (a, b) := x;
-    residue (k * a) (k * (b - a)) 0
+    let start := k * a;
+    match k * (b - a) with
+      | 0 -> (start, start)
+      | step when b - a = most -> residue 0 step 0
+      | step -> scaled a b k (common_factor k 0 1) start step
+  )
+
+// A power of two shifts each mask, including any fixed bits above
+// the first free one. For a sum or difference of two shifts, allowing
+// independent copies of the input can only widen the result.
+let scaled : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | a b k unit start step -> (
+    let lo   := a * unit;
+    let hi   := b * unit;
+    let more := k + unit;
+    match k - unit with
+      | 0               -> (lo, hi)
+      | _ when more = 0 -> subtract 0 0 lo hi
+      | m when common_factor m 0 1 = m -> sum (a * m, b * m) (lo, hi)
+      | _ when common_factor more 0 1 = more ->
+        subtract (a * more) (b * more) lo hi
+      | _                                    -> residue start step 0
   )
 
 // For a fixed shift every result bit copies a source bit or is zero.

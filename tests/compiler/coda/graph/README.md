@@ -448,22 +448,22 @@ numbers. The first and the last use the longest order of all passes:
 - Each generated module runs before and after.
 
 [bounds.lyr](bounds.lyr) holds the [bounds](../../../../coda/graph/bounds.lyr) of
-results and inputs to what the operations compute. For each operation it takes all pairs
-of bounds with ends from a list of ten numbers, and all numbers of the list between
-them. It finds bounds that leave out a number, not those that are wider than they have
-to be. What takes the place of an operation has to be its result.
+results and inputs to what the operations compute. Form every interval from
+ten endpoints. Check every pair of intervals at all listed values they contain.
+Allow loose bounds. A replacement must give the result of the operation.
 
 For [bit facts](../../../../coda/graph/bounds.md#bits-of-a-word) it also takes
 every three-bit number with every mask of fixed bits and repeats both in the
 top three bits. For all 4,096 pairs, each bit of the sum, difference, literal
 and variable products, AND, OR and XOR must fit the answer. The difference
 must meet its lower bound. Check squares, joins, all shifts and all single-bit
-divisors. Require exact sum and difference masks for all 81 × 81 four-bit pairs. Test
-all 8^4 affine products against their first three values. Enumerate keys
+divisors. For all 81 four-bit masks, require exact scaling by ±2^i and exact
+sums and differences for all pairs. Check products by 3, 7, 11, 15 and 33
+at every shift and all 8^4 affine products at three values. Enumerate keys
 for 11,016 four-bit intervals with masks. Require exact `capacity` and both
 ends from `ceiling` for nonempty sets. Check all words and all odd words too.
 In [stretched](stretched.lyr) `b4095` keeps both products, `b4096` just the
-first. In `z4095` identity shifts must leave room for a product's low bits.
+first. Identity scales in `y4095` and shifts in `z4095` must leave a row free.
 Compare the last index, exit and trip count with repeated addition for
 every seed, step and limit from 0 to 15. Repeat with the seed and limit at
 the top of the word. Walk a second input up and down near both ends.

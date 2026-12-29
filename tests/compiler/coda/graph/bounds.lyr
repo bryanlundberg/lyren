@@ -9,6 +9,7 @@ let env.memory := 4
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, put)
 let env.deps.coda.graph.text
 
 let env.deps.coda.graph.number
@@ -19,8 +20,10 @@ let env.deps.coda.graph.bounds
 
 let main : u32 -> u32 :=
   | _ -> (
-    let bits := masks 0 0 0 + extremes 0 + unsupported_slices 0 + capacities 0 0;
-    match operations 1 0 + bits + sums 0 0 + loops 0 0 + landings 0 0 with
+    let bits       := masks 0 0 0 + extremes 0 + unsupported_slices 0 + capacities 0 0;
+    let arithmetic := sums 0 0 + scales 0 0;
+    let counts     := loops 0 0 + landings (alloc 256) 0 0;
+    match operations 1 0 + bits + arithmetic + counts with
       | 0 -> 0
       | _ -> write 256
   )
@@ -264,6 +267,56 @@ let exact_bits : u32 -> u32 -> (u32, u32) -> u32 :=
       | 0 when high = b -> 0
       | _               -> report 0 low high
   )
+
+// Scale every set of four-bit words by each power of two and its
+// negative. Require exact masks for both. For sums and differences
+// of shifts and a denser literal, require every product to fit.
+let scales : u32 -> u32 -> u32 :=
+  | i faults -> match i with
+    | 256 -> faults
+    | _   -> (
+      let a    := i % 16;
+      let b    := i / 16;
+      let more := match number.common a b with
+        | k when k = a -> (
+          let single := factors a b 1 1 + factors a b bounds.most 1;
+          let add    := factors a b 3 0 + factors a b 33 0;
+          let sub    := factors a b 7 0 + factors a b 15 0;
+          single + add + sub + factors a b 11 0
+        )
+        | _            -> 0;
+      scales (i + 1) (faults + more)
+    )
+
+// Enumerate once per odd factor. Doubling all products just shifts
+// their intersection and union, even across the sign bit.
+let factors : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b k exact -> (
+    let (lo, hi) := products a (b - a) k (b - a) (a * k, a * k);
+    powers a b k exact lo hi
+  )
+
+let powers : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b k exact lo hi -> match k with
+    | 0 -> 0
+    | _ -> (
+      let bits := bit_facts.scale k (a, b);
+      let more := match exact with
+        | 1 -> exact_bits lo hi bits
+        | _ -> (
+          let (must, may) := bits;
+          exact_bits must hi (number.common lo must, number.common hi may)
+        );
+      more + powers a b (2 * k) exact (2 * lo) (2 * hi)
+    )
+
+let products : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | a free k x bits -> match x with
+    | 0 -> bits
+    | _ -> (
+      let r := (a + x) * k;
+      products a free k (number.common free (x - 1)) (bit_facts.join (r, r) bits)
+    )
 
 // For all 81 pairs of masks on four bits, add and subtract each
 // of the 81 sets. Every varying bit must vary in the inferred masks
@@ -546,28 +599,48 @@ let right : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // Use the top byte of an i32 for a complete cycle of at most 256 turns.
 // Try every step and gap, including zero and unreachable targets.
-let landings : u32 -> u32 -> u32 :=
-  | i faults -> match i with
-    | 65536 -> (
+let landings : bytes -> u32 -> u32 -> u32 :=
+  | hits i faults -> match i with
+    | 256 -> (
       let odd  := first_hit 3 1 2863311531;
       let even := first_hit 6 2 715827883;
       let back := first_hit bounds.most 1 bounds.most;
       faults + odd + even + back
     )
-    | _     -> (
-      let step := i % 256 * 16777216;
-      let gap  := i / 256 * 16777216;
-      let more := first_hit step gap (visit 0 step gap 0);
-      landings (i + 1) (faults + more)
+    | _   -> (
+      let step := i * 16777216;
+      let _    := clear_hits hits 0;
+      let _    := visit hits step step 1;
+      landings hits (i + 1) (gaps hits step 0 faults)
+    )
+
+// Walk each cycle once. Before returning to zero, every nonzero
+// top byte appears at most once, at a turn between 1 and 255.
+let clear_hits : bytes -> u32 -> u32 :=
+  | hits i -> match i with
+    | 256 -> 0
+    | _   -> (
+      let _ := put (hits, i, 0);
+      clear_hits hits (i + 1)
+    )
+
+let visit : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | hits x step n -> match x with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (hits, x / 16777216, n);
+      visit hits (x + step) step (n + 1)
+    )
+
+let gaps : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | hits step i faults -> match i with
+    | 256 -> faults
+    | _   -> (
+      let more := first_hit step (i * 16777216) (get (hits, i));
+      gaps hits step (i + 1) (faults + more)
     )
 
 let first_hit : u32 -> u32 -> u32 -> u32 :=
   | step gap expected -> match bounds.landing step gap with
     | n when n = expected -> 0
     | n -> report step gap n
-
-let visit : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | x step gap n -> match n with
-    | 256            -> 0
-    | _ when x = gap -> n
-    | _              -> visit (x + step) step gap (n + 1)

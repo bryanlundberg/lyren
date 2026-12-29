@@ -79,6 +79,8 @@ after wrap. In `split` only some seeds wrap, so the exit can still trap.
 Keep the checks for independent inputs, a moving limit and the opposite
 guard. [bounds.lyr](bounds.lyr) compares the count with repeated addition
 for all 65,536 pairs of steps and distances confined to the top byte.
+Walk one cycle per step and record the first visit to each nonzero
+distance. Both an immediate exit and an unreachable exit give zero.
 
 [Moving targets](modules/meetings.coda) start 24 apart in `toward` and
 move by 4 and -2. Four turns read the bytes at offsets 0, 4, 8 and 12.
