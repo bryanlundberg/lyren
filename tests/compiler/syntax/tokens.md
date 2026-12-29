@@ -108,7 +108,9 @@ Five cover unified Han names. U+2A700 starts a name and U+30000 followed by
 U+33479 is one name. U+2B81E in a gap and U+3347A past the last assigned letter
 each form one error token, as does the compatibility ideograph U+2F800.
 [composed.lyr](composed.lyr) checks every position in planes two and three
-against the pinned Unicode tables.
+against the pinned Unicode tables. It also checks the start and continuation
+properties from U+0080 through U+02FF. U+00B7 is the only scalar in that range
+that can continue a name without starting one.
 
 ## Numbers
 
