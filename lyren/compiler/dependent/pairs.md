@@ -35,6 +35,9 @@ let witness : ∀ (n : nat) (p : singleton n) -> n = p.0 :=
   with the label `x`.
 - **Computation.** `(l, r).0` is `l`. An assumed `p` converts to `(p.0, p.1)`, so
   `refl` proves a law such as `map a a (| x -> x) = (| p -> p)`.
+  For `p : (i : nat, i < n)`, any [proof of the order](numbers.md) `p.0 < n`
+  can replace `p.1`. The [pair checks](../../../tests/compiler/evidence/rows.lyr)
+  distinguish this from replacing a path with another path between the same ends.
 - **Labels.** `(x : a, b)`, `(y : a, b)` and `(a, b)` are three types. A pair
   `(l, r)` without labels fits any of them.
 - **More components.** `(a, b, c)` is `(a, (b, c))`, for types and for values.
