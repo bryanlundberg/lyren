@@ -103,7 +103,7 @@ The helper checks syntax here. The driver checks which action a row names.
 For each well-framed build the test projects claims from the fixture and reads
 the actual outcome from the driver's ordered JSON records and files. The
 checker must accept three equalities and reject a changed hit with E38.
-The budget suite also requires E37 when a hit's proof demands a conflicting row.
+[shared.lyr](shared.lyr) requires E37 when a hit demands a conflicting row.
 
 [inline_selection.lyr](inline_selection.lyr) repeats each well-framed build with
 probes in a private [helper](transfer_trace.lyr) and [driver](delivery_trace.lyr).

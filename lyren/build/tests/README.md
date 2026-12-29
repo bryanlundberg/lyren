@@ -275,7 +275,8 @@ space and the total line of `wc`. A build with products of an earlier name evict
 was not used for the longest time, a warm build evicts nothing, and the build after
 an eviction leaves the files of a cold one. A running task keeps all of them.
 Through a link to the `.work` of another workspace nothing goes.
-The same suite uses a [shared directory](../shared_cache.md) between separate
+
+[shared.lyr](shared.lyr) uses a [shared directory](../shared_cache.md) between
 copies of the package and mixed fixtures. It compares the restored bytes, runs
 the resulting program and checks edits, a revert, a failed build and corruption.
 It also checks HTTP origin parsing offline. A stand-in for the batch
@@ -301,12 +302,10 @@ rejects deleting an index claim when its body fails verification.
 on Linux and macOS. See the [checks and proof boundaries](cache_inline.md)
 and [how to run the replay](cache_batch.md#compare-native-reads-with-the-proof).
 
-In `pinned_modules` two private tool wrappers change a transitive source
-after the key is captured and put it back before publication. This makes
-the [snapshot test](../shared_cache.md#one-source-capture-per-action)
-independent of scheduling. Both workspaces must run the captured program.
-In `all_reached` the direct consumer reaches every function in its
-library. An edit must change its output with just one specialization.
+In the [snapshot test](../shared_cache.md#one-source-capture-per-action),
+`pinned_modules` changes a transitive source after key capture and restores it
+before publication. Both workspaces must run the captured program. In
+`all_reached`, an edit must change the output with just one specialization.
 
 ### Check a large eviction reply
 

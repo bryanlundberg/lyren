@@ -188,7 +188,7 @@ does not cover it. There is no durability guarantee or timeout on a stalled
 mount. The [bootstrap hash adapter](native/tools/README.md#process-contract)
 starts a process per hash, so small builds can cost more than recompiling.
 Directories also share [Coda modules and S0 reports](shared_results.md).
-See the [tests](tests/budget.lyr) and [artifact contract](../.x/spec/34-artifacts.md).
+See the [tests](tests/shared.lyr) and [artifact contract](../.x/spec/34-artifacts.md).
 
 ## What a cache hit must establish
 
@@ -223,7 +223,7 @@ under the current policy. The comparison of reachable bodies must justify
 that premise. For each action, `delta_safe` preserves the result, while
 `no_request` and `full_request` distinguish a local hit from a lookup of
 the full key. After a valid index response, `blob_safe` applies the same rule
-to the local copy and the digest. The [tests](tests/budget.lyr) require a
+to the local copy and the digest. The [tests](tests/shared.lyr) require a
 real hit and reject both bad evidence and an unnecessary request.
 
 `exact_step` proves the joint observation of the action request, generation
@@ -250,7 +250,7 @@ the exact bytes it checked.
 sequence of slices. State can describe a cursor in a combined response.
 Even if every boundary is wrong, each hit requires evidence about that
 slice and the requested digest. A miss takes the clean result. The
-[negative control](tests/budget.lyr) substitutes a check of the producer
+[negative control](tests/shared.lyr) substitutes a check of the producer
 image for a check of the slice. The dependent checker rejects that change.
 
 `dispatch_safe` projects one batch onto one digest. A worker deciding on
@@ -276,7 +276,7 @@ checking the output row. The worker marks a failed output handle. The
 helper receives a separate status. The proof preserves order and
 duplicates. It assumes the same inputs and provider results and does
 not constrain how the scheduler groups the keys. Removing the failure
-mark makes the [negative control](tests/budget.lyr) fail to type check.
+mark makes the [negative control](tests/shared.lyr) fail to type check.
 
 `named_safe` compares grouped hashing with individual hashing for any
 two lists of requested and returned descriptor names. A match requires
@@ -313,7 +313,7 @@ In the [model](../../tests/dependent/shared_cache.lyr), `publish_pinned` produce
 a row with evidence for the same snapshot, or no row on failure.
 Two matching reads
 [cannot provide that evidence](../../tests/dependent/reject/shared_cache.lyr).
-The [regression](tests/budget.lyr) changes a transitive import after
+The [regression](tests/shared.lyr) changes a transitive import after
 keying and restores it before publication. The producer and a fresh
 consumer must both print H. A subsequent edit must print J.
 
@@ -424,7 +424,7 @@ In the [model](../../tests/dependent/shared_cache.lyr), `current_first`
 proves that reversing two independent checks preserves the decision if the
 comparison still receives its arguments in the same roles. `no_spans`
 specializes this to a current miss. The driver must still decide correctly
-which spans are unused. The [suite](tests/budget.lyr) also checks that
+which spans are unused. The [suite](tests/shared.lyr) also checks that
 discarding a successful comparison fails the proof.
 
 The following runs use the [same loopback setup](#incremental-http-lookups).
