@@ -6,7 +6,7 @@
 // lyren/build/tests/stale. The ones for the lanes have lyren/build/tests/lanes,
 // where this program is the linker, too.
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -65,6 +65,7 @@ let checks : u32 -> u32 :=
     let _      := system_call "cp\t-R\tlyren/build/tests/stale\t" dir;
     let _      := system_call "mkdir\t-p\t" (under dir ".work/dev/many");
     let _      := unknown_case driver dir;
+    let _      := wide_request driver dir;
     let _      := stale_case driver dir;
     let _      := repeated_plans driver dir;
     let _      := failed_case driver dir;
@@ -448,6 +449,31 @@ let repeated_plans : u32 -> u32 -> u32 :=
     let _    := lacks (built driver dir 0) "Built" 0;
     ensure (same good (file path)) "Replaced a current first plan.\n"
   )
+
+// A valid middle request exceeds the transfer window. The short ones on
+// either side must stay in order. The first target is a library, so all
+// three are planned but none runs. A lost line would force a second plan.
+let wide_request : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let path   := under dir "many/.config.lyr";
+    let source := file path;
+    let import := with_name source "binary,"  "binary, lib,";
+    let first  := with_name import "binary (" "lib (";
+    let name   := wide_name (alloc 32768) 0;
+    let _      := save path (with_name first "second" name);
+    let before := literal "\ttest\t//many:first\t//many:";
+    let args   := cat before (literal name) (literal "\t//many:third\t--jobs\t1");
+    let report := answer_to args driver dir 1;
+    let _      := save path source;
+    let _      := after report "//many:first is a library." 0;
+    let _      := lacks report "#plan\n#plan" 0;
+    lacks report "Built" 0
+  )
+
+let wide_name : bytes -> u32 -> bytes :=
+  | b i -> match size b - i with
+    | 0 -> b
+    | _ -> (let _ := put (b, i, 120); wide_name b (i + 1))
 
 // The linker of this fixture waits until as many targets are linked at once as
 // --jobs allows, and fails if there are more. The report never tells how many.

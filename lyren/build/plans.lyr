@@ -4,7 +4,7 @@
 // The ledger gets a note for each product that a request names (budget.lyr).
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, size)
+let env.s0.mem.(alloc, bytes, put, size)
 
 let planning := new (
   dir     : u32,
@@ -328,11 +328,14 @@ let graph_room := 524288
 let plan_together : planning -> bytes -> bytes -> u32 -> bytes :=
   | planned requests plans i -> match size requests - i with
       | 0 -> plans
+      // A lone miss will be planned separately. It needs no batch file.
+      | _ when next_missing requests plans (i + 4) = size requests -> plans
       | _ -> (
         let planning (graph := graph, ..) := planned;
         let fd   := scratch_file 0;
         let room := graph_room - 1 - length graph;
-        let (end, count) := add_requests fd requests plans i room 0;
+        let (end, count, used) := add_requests fd requests plans i room 0 0;
+        let _     := write_all fd (scratch 0) 16 used;
         let _     := emit_data fd graph;
         let input := read_fd fd;
         match count with
@@ -349,22 +352,42 @@ let plan_together : planning -> bytes -> bytes -> u32 -> bytes :=
       )
 
 // Return the place of the first request that the input has no room for, or the end,
-// and how many it has.
-let add_requests : u32 -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | fd requests plans i room count -> match size requests - i with
-      | 0 -> (i, count)
-      | _ -> (
-        let request := load_word requests i;
-        let n       := length request + 1;
-        match n with
-          | _ when n < room -> (
-            let _    := emit_data fd request;
-            let _    := write_all fd "\n" 0 1;
-            let next := next_missing requests plans (i + 4);
-            add_requests fd requests plans next (room - n) (count + 1)
-          )
-          | _               -> (i, count)
+// the number of requests, and how many bytes still need writing.
+let add_requests :
+  u32 -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | fd requests plans i room count used -> match size requests - i with
+    | 0 -> (i, count, used)
+    | _ -> (
+      let request := load_word requests i;
+      let n       := length_only request + 1;
+      match n with
+        | _ when n < room -> (
+          let more := request_line fd used request n;
+          let next := next_missing requests plans (i + 4);
+          add_requests fd requests plans next (room - n) (count + 1) more
+        )
+        | _               -> (i, count, used)
+    )
+
+// Borrow the record store's 32 KiB transfer window. length_only uses the
+// header before it. Flush before emit_data or the graph can reuse it.
+let request_line : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | fd used request n -> (
+    let b   := scratch 0;
+    let end := used + n;
+    match 32768 < end with
+      | false -> (
+        let _ := read_store (request + 4) b (16 + used) (n - 1);
+        let _ := put (b, 16 + end - 1, 10);
+        end
       )
+      | true  -> (
+        let _ := write_all fd b 16 used;
+        let _ := emit_data fd request;
+        let _ := write_all fd "\n" 0 1;
+        0
+      )
+  )
 
 let take_plans : planning -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | planned requests plans i answer at -> match length answer - at with
