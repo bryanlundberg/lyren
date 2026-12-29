@@ -265,7 +265,7 @@ Nothing before x tells its type. Write (x : u32), or another type of numbers
 Nothing before x tells its type. Write (x : a), where a stands for any type
 Nothing before a tells its type. Write (a b : ref person)
 Nothing before n tells its type. Write it there, as in (n : u32)
-An input of type ref string has to write it. Write (n : ref string)
+An input of type a has to write it. Write (y : a)
 ```
 
 Inputs behind it that lack a type too stand in the same line, and those of one type share

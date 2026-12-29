@@ -28,19 +28,19 @@ overload sets. The [other rules](rules.md) hold inside them.
   beside them takes the rest: in [TYP.CLAUSE.070](../.x/tests/types/clauses/values.lyr)
   and its local twin 147, `none` and `some _` give `option a`, and each call chooses `a`.
   Those of [several inputs](../../tests/next/untyped/transcript.txt) need a signature.
-- **Clause values without a type.** A name alone also takes its type from a
-  function type that the checker knows and no signature writes beside it, as
-  in `twice (| x -> x + 1)` for `twice : (u32 -> u32) -> u32`, in a field of a
-  record or under a signature that is an [alias](fragment.md). If letters
-  of that type stand for something that the last argument tells, as in
-  `option.map (| x -> x + 1) (some (u32 3))`, that argument, or [its type](awaited.md),
-  is [checked first](../.x/spec/42-inference.md#inference-across-an-application), though
-  it still runs last. `some 3` tells nothing, since its number may have any type, and
-  neither does an argument between the two, such as the 0 of a `list.fold`. The later
-  stages read in the source whether an input lends its argument. So a loan there needs
-  a written type, and so does a type that may still turn out to be one: a letter, or
-  what is unknown so far. Each is unsupported `binder`. So is a pattern that is no name
-  and no product of names, unless a call passes the clauses, as below.
+- **Clause values without a type.** A name alone also takes its type from a function type
+  that the checker knows and no signature writes beside it, as in `twice (| x -> x + 1)`
+  for `twice : (u32 -> u32) -> u32`, in a field of a record or under a signature that is
+  an [alias](fragment.md). If letters of that type stand for something that the last
+  argument tells, as in `option.map (| x -> x + 1) (some (u32 3))`, that argument, or [its
+  type](awaited.md), is [checked first](../.x/spec/42-inference.md#inference-across-an-application),
+  though it still runs last. `some 3` tells nothing, since its number may have any type,
+  and neither does an argument between the two, such as the 0 of a `list.fold`. A loan is
+  such a type too, as `ref rule` for `| r -> 2 < r.level` where `kept : (ref a -> bool) ->
+  list a -> list a` lends each rule, and request `E` names the input for the later stages
+  ([INF.DOMAIN.029–035](../.x/tests/inference/domains/loans.lyr)). A letter or an unknown,
+  which may still be a loan, needs a written type: unsupported `binder`, as is a pattern
+  that is no name and no product of names, unless a call passes the clauses, as below.
 - **Clauses by pattern.** Clauses with a common input type form one function, as
   [chapter 4](../.x/spec/04-typed-clauses.md#one-lexical-overload-set) says. A clause
   may have a pattern in place of an input: a constructor, a numeral or anything else
