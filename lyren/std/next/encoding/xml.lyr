@@ -3,7 +3,7 @@
 let env.core.(
   array.(vec),
   bool.(bool, false, true),
-  effect.(attempt, fail, state),
+  effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(u8, u32),
@@ -18,12 +18,10 @@ let {pub} env.std.encoding.xml.syntax.(
 )
 let env.std.(
   encoding.html, encoding.xml.prolog, text.normal,
-  encoding.xml.syntax.(
-    checked, expected, name_end, octet, part, position, skip, starts, wrong
-  ),
+  encoding.xml.syntax.(checked, expected, name_end, octet, part, position, skip, wrong),
   encoding.xml.values, list,
   list.(cons, list, nil),
-  text,
+  text, text.rules.substrings,
   text.rules.byte_runs.(until_either),
 )
 
@@ -115,19 +113,20 @@ let step_at : u32 -> str -> step / alloc, fail oom, fail problem :=
     | _   -> (
       let stop  := until_either 38 60 (str.bytes source) at;
       let words := part at stop source;
-      match text.find "]]>" words with
-        | some n -> wrong (at + n) bad_text
-        | none   -> piece (values.with_lf words, stop)
+      match substrings.first (str.bytes "]]>") (str.bytes words) with
+        | substrings.found n -> wrong (at + n) bad_text
+        | substrings.missing -> piece (values.with_lf words, stop)
     )
 
 let special : u32 -> str -> step / fail problem :=
-  | at source when starts "<!--" at source -> piece ("", prolog.aside at source)
-  | at source -> match prolog.token "<![CDATA[" at source with
-    | false -> wrong at bad_markup
-    | true  -> (
-      let stop := position "]]>" (at + 9) source;
-      piece (values.with_lf (part (at + 9) stop source), stop + 3)
-    )
+  | at source -> match prolog.aside at source with
+    | next when at < next -> piece ("", next)
+    | _ -> match prolog.token "<![CDATA[" at source with
+      | false -> wrong at bad_markup
+      | true  -> (
+        let stop := position "]]>" (at + 9) source;
+        piece (values.with_lf (part (at + 9) stop source), stop + 3)
+      )
 
 let close_at : u32 -> str -> step / fail problem :=
   | at source -> (
@@ -188,14 +187,20 @@ let {pub} text_of : ref node -> string / alloc, fail oom :=
     normal.text_of out
   )
 
+// Descending to the final child needs no return address.
 let collect : ref node -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | (data words) out          -> add (string.view words) out
   | (element (_, _, all)) out -> contents all out
 
 let contents : ref (list node) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | nil _ -> ()
-  | (cons (it, later)) out -> (
-    collect it out;
+  | (cons (data words, later)) out -> (
+    add (string.view words) out;
+    contents later out
+  )
+  | (cons (element (_, _, all), nil))   out -> contents all out
+  | (cons (element (_, _, all), later)) out -> (
+    contents all   out;
     contents later out
   )
 
@@ -206,38 +211,55 @@ let add : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
 
 // An invalid tree has a reason but no input offset. Quote the characters
 // a reader would otherwise normalize, including CR in ordinary data.
-let {pub} encode : ref node -> string / alloc, fail oom, fail flaw :=
+let {pub} encode : node -> string / diverge, alloc, fail oom, fail flaw :=
   | it -> (
     let room := arena 4294967295;
     let out  := mut (vec.empty_in room ());
-    write it out;
+    write (cons (it, nil)) nil out;
     normal.text_of out
   )
 
-let write : ref node -> mut {r} (vec u8) -> () / alloc, fail oom, fail flaw, state r :=
-  | (data words) out -> escape false (string.view words) out
-  | (element (name, own, all)) out -> (
+// Pending closing tags own the siblings that still need to be written.
+// Each turn consumes a node or closes its previously opened element.
+let write :
+  list node -> list (string, list node) -> mut {r} (vec u8) ->
+    () / diverge, alloc, fail oom, fail flaw, state r :=
+  | nil nil _ -> ()
+  | nodes saved out -> (
+    let (later, more) := emit nodes saved out;
+    write later more out
+  )
+
+let emit :
+  list node -> list (string, list node) -> mut {r} (vec u8) ->
+    (list node, list (string, list node)) / alloc, fail oom, fail flaw, state r :=
+  | nil nil _ -> (nil, nil)
+  | nil (cons ((name, later), more)) out -> (
+    add "</" out;
+    add (string.view name) out;
+    add ">" out;
+    (later, more)
+  )
+  | (cons (data words, later)) saved out -> (
+    escape false (string.view words) out;
+    (later, saved)
+  )
+  | (cons (element (name, own, all), later)) saved out -> (
     valid (string.view name);
     add "<" out;
     add (string.view name) out;
     pairs own out;
     match all with
-      | nil -> add "/>" out
+      | nil -> (
+        add "/>" out;
+        (later, saved)
+      )
       | children -> (
         add ">" out;
-        write_all children out;
-        add "</" out;
-        add (string.view name) out;
-        add ">" out
+        let entry := (name, later);
+        let next  := cons (entry, saved);
+        (children, next)
       )
-  )
-
-let write_all :
-  ref (list node) -> mut {r} (vec u8) -> () / alloc, fail oom, fail flaw, state r :=
-  | nil _ -> ()
-  | (cons (it, later)) out -> (
-    write it out;
-    write_all later out
   )
 
 let pairs :

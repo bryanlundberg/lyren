@@ -18,9 +18,8 @@ let env.std.(
   ),
   list,
   list.(cons, list, nil),
-  text,
   text.normal.(put_char, text_of),
-  text.rules.byte_runs.(until_any),
+  text.rules.byte_runs.(until, until_any),
 )
 
 let {package} attributes :
@@ -76,18 +75,33 @@ let quoted :
   )
   | _ _ _ source _ -> wrong (str.len source) no_end
 
+// One pass over a literal. The byte after a CR can only join that
+// line break if it is still in the same literal run.
 let blanks : str -> string :=
-  | source -> (
-    let lines := with_lf source;
-    let plain := text.replace "\n" " " (string.view lines);
-    text.replace "\t" " " (string.view plain)
-  )
+  | source -> lines (str.len source) 0 source true ""
 
 let {package} with_lf : str -> string :=
-  | source -> (
-    let paired := text.replace "\r\n" "\n" source;
-    text.replace "\r" "\n" (string.view paired)
+  | source -> lines (str.len source) 0 source false ""
+
+let lines : u32 -> u32 -> str -> bool -> string -> string :=
+  | left at source attr made when 0 < left -> (
+    let stop := match attr with
+      | true  -> until_any 9 10 13 (str.bytes source) at
+      | false -> until 13 (str.bytes source) at;
+    let plain := part at stop source;
+    match octet stop source with
+      | 256 -> "${made}${plain}"
+      | c   -> (
+        let next := match c with
+          | 13 when octet (stop + 1) source = 10 -> stop + 2
+          | _                                    -> stop + 1;
+        let space := match attr with
+          | true  -> " "
+          | false -> "\n";
+        lines (left - 1) next source attr "${made}${plain}${space}"
+      )
   )
+  | _ _ _ _ made -> made
 
 let {package} lookup : str -> ref (list (string, string)) -> option string :=
   | _ nil -> none

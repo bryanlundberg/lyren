@@ -9,7 +9,7 @@ lyr run lyren/std/examples/photos.lyr
 
 | Program | What it does | Modules |
 | --- | --- | --- |
-| [feed](feed.lyr) | Turns an RSS feed into HTML, resolving relative links and keeping HTTP and HTTPS links | [html](../next/encoding.md#texts-inside-of-html), [url](../next/url.md), [text](../next/text.md) |
+| [feed](feed.lyr) | Turns an RSS feed into HTML, resolving relative links and keeping HTTP and HTTPS links | [html](../next/encoding.md#texts-inside-of-html), [url](../next/url.md), [xml](../next/xml.md) |
 | [guest_book](guest_book.lyr) | Answers an HTTP form using a cookie and escapes both inputs for HTML | [http](../next/http.md), [percent](../next/encoding.md#texts-inside-of-a-url), [html](../next/encoding.md#texts-inside-of-html) |
 | [login](login.lyr) | Follows a relative redirect after login and sends the cookies for the new path | [url](../next/url.md), [text](../next/text.md) |
 | [letter](letter.lyr) | Lists the parts of a mail with their names, types and decoded sizes | [base64](../next/encoding.md#base64), [MIME](../next/mime.md), [fmt](../next/fmt.md) |
@@ -25,8 +25,8 @@ lyr run lyren/std/examples/photos.lyr
 Only ordinary text uses the five predefined XML entities and decimal or
 hexadecimal character references. The example escapes titles for text and
 links for quoted attributes. A malformed link or a scheme other than
-HTTP or HTTPS gives `#`. The S0 example uses the general
-[XML reader](../encoding/README.md#xml).
+HTTP or HTTPS gives `#`. Both examples use a general
+[XML reader](../next/xml.md).
 
 Move the channel's title and link below its last item. The heading and
 resolved links stay the same. An item's title and link belong to that
@@ -39,13 +39,13 @@ the first title is empty, so the heading stays empty.
 
 Try `<item ><title >Tea > ice</title ></item >`. Spaces, tabs and line
 breaks before the closing `>` of a tag leave the row unchanged. The
-title still prints as `Tea &gt; ice`. The full example expects well-formed
-tags and text without nested elements.
+title still prints as `Tea &gt; ice`. A nested element contributes its text,
+so `<title>Tea <b>house</b></title>` supplies `Tea house`.
 
 The image before the channel title has its own title and link. Change
 `Logo` or its URL. The heading stays `Tea &amp; Co` in the HTML and the
-first link still resolves against `https://tea.example/news/`. The reader
-skips the whole image, including its children. It ignores attributes,
+first link still resolves against `https://tea.example/news/`. The example
+skips the whole image, including its children. The reader parses attributes,
 so the `/>` inside the quoted label does not close the image.
 
 The `Draft` item belongs to `extra`. Its apparent closing tag inside CDATA
@@ -54,8 +54,8 @@ to see a fourth row.
 
 Try `Tea &#38; Caf&#xE9; &#x1F375;` as the channel title. Both programs print
 `<h1>Tea &amp; Café 🍵</h1>`. Each reference is read once, so `&#38;lt;`
-prints as `&amp;lt;`. The full example leaves an unknown or invalid reference
-as text. The S0 reader reports an XML error.
+prints as `&amp;lt;`. Both readers report an unknown or invalid reference
+as an XML error before printing any HTML.
 
 Try `<![CDATA[&lt;]]>&lt;` as a title. The first `&lt;` is literal and the
 second means `<`, so the HTML contains `&amp;lt;&lt;`.

@@ -5,6 +5,9 @@
 A mail, a link or a configuration holds text alone. The modules here spell any bytes
 with a few harmless characters and read them again.
 
+For an XML document see [reading and writing XML](xml.md), including the
+difference between literal text, quoted attribute values and references.
+
 ## Numbers in bytes
 
 `env.std.encoding.binary` reads and writes the numbers of a file or of a network. A
