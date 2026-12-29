@@ -10,7 +10,7 @@ let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 let env.x.lint.core.tokens.(label_byte, label_end, line_of)
-let env.x.lint.core.tokens.(has_stranger, name_slot)
+let env.x.lint.core.tokens.(has_stranger, name_slot, next_mark)
 let env.x.lint.core.tokens.(declaration, local_helper, other_name, public_name)
 let env.x.lint.core.tokens.(is_word, no_use, opens, spells, token)
 
@@ -397,37 +397,27 @@ let misplaced : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when word b (at + to_caller) < row  -> false
     | _ when word b (at + to_kind) = helper -> (
       let _     := save b (at + to_mark) row;
-      let _     := reach b row 0 calls 0;
+      let marks := at_rows + to_mark - row_size;
+      let _     := reach b row calls calls marks;
       let first := word b (at + to_caller);
-      has_stranger b row first calls at_calls (at_rows + to_mark - row_size) row_size
+      has_stranger b row first calls at_calls marks row_size
     )
     | _                                     -> false
 
-// Mark the rows that the function leads to, until no call adds one.
+// Restart only after a pass that wrote a mark. A resumed pass has
+// fewer pairs left because the call that produced the mark was consumed.
 let reach : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b row i calls added -> match i with
-    | _ when i = calls -> match added with
-      | 0 -> 0
-      | _ -> reach b row 0 calls 0
-    | _ -> (
-      let pair := at_calls + 8 * i;
-      let new  := match i with
-        | _ when marked b (word b pair) row -> put_mark b (word b (pair + 4)) row
-        | _                                 -> 0;
-      reach b row (i + 1) calls (added + new)
-    )
-
-let marked : bytes -> u32 -> u32 -> bool :=
-  | b from row -> word b (row_at from + to_mark) = row
-
-// Mark a row and return 1, or 0 when it has this mark already.
-let put_mark : bytes -> u32 -> u32 -> u32 :=
-  | b to row -> match to with
-    | _ when marked b to row -> 0
-    | _ -> (
-      let _ := save b (row_at to + to_mark) row;
-      1
-    )
+  | b row calls left marks -> (
+    let pair := at_calls + 8 * (calls - left);
+    let (rest, target) := next_mark b row left pair marks row_size;
+    match target with
+      | 0 when left = calls -> 0
+      | 0 -> reach b row calls calls marks
+      | _ -> (
+        let _ := save b (row_at target + to_mark) row;
+        reach b row calls rest marks
+      )
+  )
 
 let report : bytes -> u32 -> u32 -> u32 :=
   | b line caller -> (
