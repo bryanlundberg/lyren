@@ -78,19 +78,21 @@ let refused : u32 -> bytes :=
     answer
   )
 
-let unsigned : u32 -> bytes :=
-  | word -> (
-    let region := alloc 5;
-    let _      := leb128.store region word 0;
-    region
+// Run each vector on zeros and on the same guards used for short writes.
+let stores : bool -> u32 -> bytes -> u32 :=
+  | signed_word word expected -> (
+    let blank  := alloc 5;
+    let marked := alloc 5;
+    let _      := guards.prepare marked;
+    let first  := store signed_word blank  word;
+    let second := store signed_word marked word;
+    guards.written blank first expected 0 * guards.written marked second expected 63
   )
 
-let signed : u32 -> bytes :=
-  | word -> (
-    let region := alloc 5;
-    let _      := leb128.store_signed region word 0;
-    region
-  )
+let store : bool -> bytes -> u32 -> u32 :=
+  | signed_word row word -> match signed_word with
+    | true  -> leb128.store_signed row word 0
+    | false -> leb128.store row word 0
 
 // Each returned offset starts the next write, including the closing bracket.
 let adjacent : u32 -> bytes :=
@@ -201,13 +203,17 @@ env.test (
     | expect (leb128.width 127)        to_be 1
     | expect (leb128.width 128)        to_be 2
     | expect (leb128.width 4294967295) to_be 5
-    | expect (unsigned 624485     |> is "\xe5\x8e\x26\x00\x00") to_be 1
-    | expect (unsigned 4294967295 |> is "\xff\xff\xff\xff\x0f") to_be 1
-    | expect (signed   63         |> is "\x3f\x00\x00\x00\x00") to_be 1
-    | expect (signed   64         |> is "\xc0\x00\x00\x00\x00") to_be 1
-    | expect (signed   4294967295 |> is "\x7f\x00\x00\x00\x00") to_be 1
-    | expect (signed   4294843840 |> is "\xc0\xbb\x78\x00\x00") to_be 1
-    | expect (signed   2147483648 |> is "\x80\x80\x80\x80\x78") to_be 1
+    | expect (stores false 0     "\x00")     to_be 1
+    | expect (stores false 16383 "\xff\x7f") to_be 1
+    | expect (stores false 2097152    "\x80\x80\x80\x01")     to_be 1
+    | expect (stores false 624485     "\xe5\x8e\x26")         to_be 1
+    | expect (stores false 4294967295 "\xff\xff\xff\xff\x0f") to_be 1
+    | expect (stores true 63         "\x3f")         to_be 1
+    | expect (stores true 64         "\xc0\x00")     to_be 1
+    | expect (stores true 4294967295 "\x7f")         to_be 1
+    | expect (stores true 4294843840 "\xc0\xbb\x78") to_be 1
+    | expect (stores true 134217727  "\xff\xff\xff\x3f")     to_be 1
+    | expect (stores true 2147483648 "\x80\x80\x80\x80\x78") to_be 1
 
   | it "writes the shortest form and returns the next offset"
     | expect (leb128.width 0)         to_be 1
@@ -218,8 +224,8 @@ env.test (
     | expect (adjacent 0 |> is "[\xe5\x8e\x26\xbf\x7f]") to_be 1
     | expect (leb128.store (alloc 2) 0 1) to_be 2
     | expect (leb128.store_signed (alloc 2) 4294967232 1) to_be 2
-    | expect (signed 4294967232 |> is "\x40\x00\x00\x00\x00") to_be 1
-    | expect (signed 2147483647 |> is "\xff\xff\xff\xff\x07") to_be 1
+    | expect (stores true 4294967232 "\x40") to_be 1
+    | expect (stores true 2147483647 "\xff\xff\xff\xff\x07") to_be 1
 
   | it "requires both a refusal and intact destination bytes"
     | expect (guards.refused "[??" (false, 0)) to_be 1
