@@ -2,11 +2,11 @@
 // including the newline in the CSV but excluding the CRLF of each boundary.
 let env.core.(
   array.(vec),
-  bool.(false, true),
+  bool.(bool, false, true),
   effect.(attempt, diverge, fail, log),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(u32),
+  num.(u8, u32),
   option.(none, option, some),
   result.(err, ok),
   text.(str, string),
@@ -17,7 +17,9 @@ let env.std.(
   io.(println),
   list,
   list.(cons, list, nil),
-  option, text, text.ascii, text.utf8,
+  option, slice, text, text.ascii, text.builder,
+  text.builder.(builder),
+  text.utf8,
 )
 
 let main :=
@@ -61,17 +63,24 @@ let parts : str -> str -> () / alloc, fail oom, log, diverge :=
   | boundary body -> (
     // Give the first and last lines the same edges as lines in the middle.
     // Stop at the first closing line, even if more markers follow it.
-    let framed := "\r\n${body}\r\n";
-    let mark   := "\r\n--${boundary}\r\n";
-    let stop   := "\r\n--${boundary}--\r\n";
-    match text.cut (string.view stop) (string.view framed) with
-      | none when text.has (string.view mark) (string.view framed) ->
+    let mark := "--${boundary}";
+    let stop := "${mark}--";
+    let room := arena 4294967295;
+    let out  := mut (builder.empty_in room);
+    builder.add "\r\n" out;
+    let line   := boundary_line (string.view mark) (string.view stop);
+    let lines  := text.split "\r\n" line out body;
+    let framed := builder.text (ref lines);
+    let start  := "\r\n${mark}\r\n";
+    let finish := "\r\n${stop}\r\n";
+    match text.cut (string.view finish) (string.view framed) with
+      | none when text.has (string.view start) (string.view framed) ->
         println "missing last boundary"
       | none -> println "missing first boundary"
       | some (before, _) -> (
-        let rows := match text.cut (string.view mark) before with
+        let rows := match text.cut (string.view start) before with
           | none              -> nil
-          | some (_, content) -> text.split (string.view mark) read nil content;
+          | some (_, content) -> text.split (string.view start) read nil content;
         let table := cons (
           row (name := "name", kind := "type", size := "bytes"),
           list.reverse rows
@@ -80,6 +89,28 @@ let parts : str -> str -> () / alloc, fail oom, log, diverge :=
         list.each (show widths) (ref table)
       )
   )
+
+// Only a boundary line loses its padding. Keep every byte of a body line.
+let boundary_line : str -> str -> builder -> str -> builder / alloc, fail oom :=
+  | mark stop before line -> (
+    let out := mut before;
+    match line with
+      | _ when padded mark line -> builder.add mark out
+      | _ when padded stop line -> builder.add stop out
+      | _                       -> builder.add line out;
+    builder.add "\r\n" out;
+    out
+  )
+
+let padded : str -> str -> bool :=
+  | mark line -> match text.drop_start mark line with
+    | none      -> false
+    | some rest -> slice.all blank (str.bytes rest)
+
+let blank : ref u8 -> bool :=
+  | 9  -> true
+  | 32 -> true
+  | _  -> false
 
 let row := (
   name : string,
