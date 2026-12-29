@@ -13,8 +13,10 @@ let env.x.lint.core.tokens.(label_byte, label_end, line_of)
 let env.x.lint.core.tokens.(
   claim_name, clear_names, name_slot, next_finding, record_caller, row_fields
 )
-let env.x.lint.core.tokens.(declaration, local_helper, other_name, public_name)
-let env.x.lint.core.tokens.(next_call, row_head, spells)
+let env.x.lint.core.tokens.(
+  helper_row, offered_row, row_kind, test_row, unnamed_row, value_row
+)
+let env.x.lint.core.tokens.(next_call, source_row)
 
 // One arena keeps a file as its bytes and a NUL, a row for each declaration of
 // the top level, the rows by their names, and the calls as pairs of rows. Rows
@@ -239,22 +241,23 @@ let same : bytes -> u32 -> bytes -> u32 -> bool :=
 
 let file : bytes -> u32 -> u32 :=
   | b end -> (
-    let rows  := declare b 0 end 0;
+    let rows  := declare b 0 end 0 "env" "let" "pub" "type";
     let calls := link b 0 end 0 0;
     let _     := check b 1 rows calls 0 1;
     forget b rows
   )
 
-// A declaration starts with a word in the first column. Give each its row and
-// return their number.
-let declare : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end rows -> (
-    let (start, stop) := row_head b i end;
-    match start with
-      | _ when start = stop -> rows
+// Pass the four spellings once per file. A fresh literal for each
+// declaration exhausts the arena on batches of short rows.
+let declare :
+  bytes -> u32 -> u32 -> u32 -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b i end rows env_name binding public result -> (
+    let (stop, from, to, kind) := source_row b i end env_name binding public result;
+    match stop with
+      | 0 -> rows
       | _ -> (
-        let _ := declare_row b start stop end (rows + 1);
-        declare b stop end (rows + 1)
+        let _ := declare_row b (rows + 1) from to kind;
+        declare b stop end (rows + 1) env_name binding public result
       )
   )
 
@@ -267,18 +270,13 @@ let offered := 2
 
 let tests   := 3
 
-let declare_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b start stop end row -> match start with
-    | _ when spells b start stop "env" -> save_row b row start start tests
-    | _ when spells b start stop "let" -> (
-      let (from, to, role) := declaration b stop end "pub" "type";
-      let kind := match role with
-        | public_name  -> offered
-        | local_helper -> helper
-        | other_name   -> other;
-      name_row b row from to kind
-    )
-    | _                                -> save_row b row start start other
+let declare_row : bytes -> u32 -> u32 -> u32 -> row_kind -> u32 :=
+  | b row from to kind -> match kind with
+    | test_row    -> save_row b row from to tests
+    | unnamed_row -> save_row b row from to other
+    | offered_row -> name_row b row from to offered
+    | helper_row  -> name_row b row from to helper
+    | value_row   -> name_row b row from to other
 
 // A row holds where its name starts and ends, its kind, the first row that
 // calls it, the last row from which reach came here, and its place in the
@@ -316,15 +314,13 @@ let save_half : bytes -> u32 -> u32 -> u32 :=
     put (b, at + 1, n / 256)
   )
 
-// An import has no name of its own. The first of two declarations keeps theirs.
+// A duplicate leaves the first declaration in the table.
 let name_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b row start stop kind -> match start with
-    | _ when spells b start stop "env" -> save_row b row start start other
-    | _ -> (
-      let _     := save_row b row start stop kind;
-      let place := slot b start stop;
-      claim_name b row (row_at row + to_place) place (half b place)
-    )
+  | b row start stop kind -> (
+    let _     := save_row b row start stop kind;
+    let place := slot b start stop;
+    claim_name b row (row_at row + to_place) place (half b place)
+  )
 
 // The place in the table of names that has the row of the name, or none yet.
 let slot : bytes -> u32 -> u32 -> u32 :=

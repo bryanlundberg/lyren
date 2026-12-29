@@ -146,6 +146,49 @@ let {pub} role := (
   | other_name
 )
 
+let {pub} row_kind := (
+  | test_row
+  | unnamed_row
+  | offered_row
+  | helper_row
+  | value_row
+)
+
+// A leading env starts a test row. The same word as the name after
+// let denotes an import. Neither introduces a name into the table.
+// Resume after the head word. A zero resume position means end of input.
+let {pub} source_row :
+  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    ref (slice u8) -> (u32, u32, u32, row_kind) :=
+  | data at end env_name binding public result -> (
+    let (start, stop) := row_head data at end;
+    match start with
+      | _ when start = stop -> (0, 0, 0, unnamed_row)
+      | _ when keyword data start stop env_name -> (stop, start, start, test_row)
+      | _ when keyword data start stop binding  -> (
+        let (from, to, kind) := declaration data stop end public result;
+        match kind with
+          | _ when keyword data from to env_name -> (stop, from, from, unnamed_row)
+          | public_name  -> (stop, from, to,   offered_row)
+          | local_helper -> (stop, from, to,   helper_row)
+          | other_name   -> (stop, from, to,   value_row)
+      )
+      | _                                       -> (stop, start, start, unnamed_row)
+  )
+
+// Both row keywords are exactly three bytes. Compare them without
+// starting a recursive span walk for each short declaration.
+let keyword : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
+  | data at stop word
+    when (stop - at = 3)
+      ∧ (slice.len word = 3)
+      ∧ 3 ≤ slice.len data
+      ∧ at ≤ slice.len data - 3 ->
+        decide_bool (
+          (data[at] = word[0]) ∧ (data[at + 1] = word[1]) ∧ (data[at + 2] = word[2])
+        )
+  | _ _ _ _ -> false
+
 // Start just after let. A scope occupies three tokens, including its braces.
 // Only the public scope exempts a function from the order rule.
 let {pub} declaration :
