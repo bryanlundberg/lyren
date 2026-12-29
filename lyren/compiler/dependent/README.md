@@ -132,8 +132,8 @@ dependent checking. `lyr check --dependent FILE` goes directly to the
 dependent checker.
 
 The scan skips line comments, escaped quoted bytes and whitespace.
-It recognizes a ranked `type`, a `: level` annotation, `∀ (` or `forall (`. S0 has no
-`@` or braces, so either one selects dependent checking at once. So does `:= opaque` in
+It recognizes a ranked `type`, a `: level` annotation, `∀ (` or `forall (`. Greek
+letters in a name, `@` or braces select dependent checking at once. So does `:= opaque` in
 front of a clause. S0 has no `nat` or `usage` type either, so `: nat` and `: usage`
 count like `: level`. S0 declarations can bind these names, including forward
 references. For example, `let level := u32` keeps `: level` an S0 annotation and a
@@ -212,11 +212,13 @@ atom        = name | decimal | "true" | "false" | "u32" | "bool"
 pair        = "(" component ("," component)+ [","] ")"
 component   = [name (":" | ":=")] expr
 rank        = decimal | name | "max" rank rank | "(" rank ("+" decimal)* ")"
-name        = [a-z_][a-z0-9_]*
+name        = [a-zα-ω_][a-zα-ω0-9_]*
 decimal     = [0-9]+
 ```
 
-Use non-NUL ASCII and `//` comments. A comment ends at LF, CRLF or a lone CR, where
+Names can include the [Greek letters](implicits.md#levels-without-a-binder)
+`α` through `ω`. Other than these letters and the signs below, use non-NUL ASCII.
+Write `//` for comments. A comment ends at LF, CRLF or a lone CR, where
 editors start a new line too. The word `forall` reads as `∀` and `→` as
 `->`. `!`, `&&` and `||` read as `¬`, `∧` and `∨`, which are operations on
 [dimensions](paths.md#points-of-a-path) here, and a clause in braces is the line of

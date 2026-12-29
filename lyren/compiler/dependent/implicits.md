@@ -259,8 +259,9 @@ the payload checks against `(nat, vec nat zero)`, the numeral as a `nat` and
 
 [Eligible signature names](../../.x/spec/10-elaboration.md#which-names-can-be-omitted)
 abbreviate level binders. While a declaration's signature checks, a one-letter name `a`
-to `z` in a level that no local or declaration of the unit binds becomes a level
-parameter at its first occurrence, so `∀ {a : type u} -> ∀ (x : a) -> a` declares the
+to `z` or `α` to `ω` (U+03B1–U+03C9) in a level that no local or declaration
+of the unit binds becomes a level parameter at its first occurrence. So
+`∀ {a : type u} -> ∀ (x : a) -> a` declares the
 same schema as `∀ {u : level} -> ∀ {a : type u} -> ∀ (x : a) -> a`. Such names become
 implicit level binders after the written leading ones, in the order of their first
 occurrence, and later occurrences share them. A binder of the signature reserves its
@@ -285,8 +286,8 @@ In a written signature, a free letter that stands for a whole input or result
 of an unnamed arrow introduces an implicit type and its own level.
 For example, `let same : a -> a := | x -> x` checks as if its type were
 `∀ {u : level} -> ∀ {a : type u} -> a -> a`. The display writes `^a` for
-this level. It has no source name. Each use can choose a different level,
-also when passing `{a := type 0}`.
+this level and `^α` for the level of `α` in `α -> α`. It has no source name.
+Each use can choose a different level, also when passing `{a := type 0}`.
 The [cases](../../.x/tests/types/levels/constraints.lyr)
 check the shared parameter, independent uses and errors at a fixed type.
 
