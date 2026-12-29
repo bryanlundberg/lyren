@@ -5,8 +5,8 @@ One program of the [syntax tests](README.md) checks the token table of
 
 ## Cases
 
-[tokens.lyr](tokens.lyr) lists the token table, each kind with its byte
-span, for 168 sources written from the
+[tokens.lyr](tokens.lyr) and the tables of [token_cases.lyr](token_cases.lyr)
+list the token table, each kind with its byte span, for 168 sources written from the
 [source profile](../../../lyren/.x/spec/03-syntax.md). Malformed UTF-8
 gives one error token per byte: a lone `ff` between two names, as in
 `syntax_invalid` of [the source profile](README.md#scenarios-of-the-source-profile),

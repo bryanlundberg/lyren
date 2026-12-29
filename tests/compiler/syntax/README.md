@@ -207,7 +207,8 @@ source appended to them fails it. The runner checks the summary line,
 ## Tokens
 
 [tokens.lyr](tokens.lyr) lists the token table of single sources and of long
-literals, edits one source and draws 2,000 random ones.
+literals, edits one source and draws 2,000 random ones. Most of its cases
+stand in [token_cases.lyr](token_cases.lyr).
 [tokens.md](tokens.md) describes the cases.
 
 [contents.lyr](contents.lyr) and [fragments.lyr](fragments.lyr) check the

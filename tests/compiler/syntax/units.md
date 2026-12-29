@@ -25,7 +25,7 @@ builds them with the [wide compiler](../../../lyren/bootstrap/c0/core/README.md#
 | Sources | [trees.lyr](trees.lyr), [format.lyr](format.lyr), [settle.lyr](settle.lyr), [sources.lyr](sources.lyr) | None |
 | Aligned | [format.lyr](format.lyr), [kept.lyr](kept.lyr), [reparsed.lyr](reparsed.lyr), [levels.lyr](levels.lyr), [laid.lyr](laid.lyr), [aligned.lyr](aligned.lyr), without the observation | None |
 | Fixtures | [rewrite.lyr](rewrite.lyr), [trees.lyr](trees.lyr), [format.lyr](format.lyr), [settle.lyr](settle.lyr), [fixtures.lyr](fixtures.lyr) | The [dependent fixtures](../../dependent/), each followed by NUL |
-| Tokens | [tokens_random.lyr](tokens_random.lyr), [tokens.lyr](tokens.lyr), without the layout or the observation | One byte per run, `c` or `s` |
+| Tokens | [tokens_random.lyr](tokens_random.lyr), [token_cases.lyr](token_cases.lyr), [tokens.lyr](tokens.lyr), without the layout or the observation | One byte per run, `c` or `s` |
 | Contents | [characters.lyr](../../../lyren/syntax/characters.lyr), [text.lyr](../../../lyren/syntax/text.lyr), [contents.lyr](contents.lyr), without the layout or the observation | None |
 | Fragments | [characters.lyr](../../../lyren/syntax/characters.lyr), [text.lyr](../../../lyren/syntax/text.lyr), [lyren/syntax/fragments.lyr](../../../lyren/syntax/fragments.lyr), [fragments.lyr](fragments.lyr), without the layout or the observation | None |
 | Origins | [characters.lyr](../../../lyren/syntax/characters.lyr), [text.lyr](../../../lyren/syntax/text.lyr), [lyren/syntax/fragments.lyr](../../../lyren/syntax/fragments.lyr), [lyren/syntax/origins.lyr](../../../lyren/syntax/origins.lyr), [origins.lyr](origins.lyr), without the layout or the observation | None |
