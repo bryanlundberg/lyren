@@ -253,6 +253,19 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    `stop 1`), layouts, and frames with cells, arrays, `mut`
    places and closures, and boxes, vecs and providers with their drops: at the end of a
    scope, by a new value, by a move in one arm only and by a failure.
+   The six loops in [joined_programs.txt](joined_programs.txt) also run for
+   100,000 turns each in one page. In `joined_replaced` the right side of
+   `s := "${s}!"` reads either a literal or a joined text. Each turn compares
+   the result to an independently constructed string, adding 1 for equal bytes
+   and 1,000 for a mismatch.
+   [The order check](pairs.lyr) compares `joined_order` with `boxed_order`.
+   In a test build, lengths 1 through 4 give the allocation letters A through D
+   and the corresponding lowercase letters on release. The trace `ABaCDdcb`
+   puts the replacement B before the release of A. The two locals D and C end
+   on failure in reverse order, then B after its last read in the caller. This
+   leaves three live blocks at the peak and zero at exit. Each release clears
+   the payload. The evaluator destroys the corresponding boxes in order
+   `held, fourth, third, held`.
    In [entry_number_programs.txt](entry_number_programs.txt) `floor_powers` divides the
    least and the largest numbers with a sign by powers of two and by other divisors,
    `high_products` has the upper halves of products, and the arrays of `constant_numbers`
