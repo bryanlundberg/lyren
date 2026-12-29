@@ -12,6 +12,8 @@ let env.x.lint.core.width.(finishes_pair)
 let env.x.lint.core.width.(consume, content, fence_start, indent, literal_byte)
 let env.x.lint.core.width.(foreign, foreign_block, open_fence, prose_line, read_tag)
 let env.x.lint.core.width.(markdown, other, program, rule_input)
+let env.x.lint.core.width.(prose_start, end_prose, blank_line, leading_spaces)
+let env.x.lint.core.width.(count_marks, plain_text)
 let env.x.lint.core.width.(block_line, check_line, leave_block, skip_line)
 let env.x.lint.core.width.(code, crlf, mode, newline, scan_bytes, tail_byte)
 let env.x.lint.core.width.(advance, advance_pair, finish_crlf, keep_next)
@@ -94,28 +96,38 @@ let source : warning -> u32 -> u32 -> u32 :=
       )
   )
 
-// Skip ordinary prose without a second decision on every line.
-// Only read_tag consumes the first byte after the marks here.
+// Prose needs no column. Count marks from one after skipping any spaces,
+// preserving the first different byte after each run.
 let prose : warning -> u32 -> u32 -> u32 :=
-  | notice x line -> match x with
-    | 0 -> 0
-    | _ -> (
-      let (mark, count, after, _) := fence x 1;
-      match mark with
-        | 0 -> prose notice (rest after) (line + 1)
-        | _ -> match open_fence count after with
-          | prose_line    -> prose notice (rest after) (line + 1)
-          | foreign_block -> block notice mark count foreign (rest after) (line + 1)
-          | read_tag -> (
-            let (holds, below) := marked (next 0) 1;
-            block notice mark count holds below (line + 1)
-          )
+  | notice x line -> match prose_start x with
+    | end_prose  -> 0
+    | plain_text -> prose notice (rest x) (line + 1)
+    | blank_line -> (
+      let (after, count) := run x (next 0) 1;
+      prose notice after (line + count)
+    )
+    | leading_spaces -> (
+      let (after, _) := run x (next 0) 1;
+      prose notice after line
+    )
+    | count_marks    -> (
+      let (after, count) := run x (next 0) 1;
+      match open_fence count after with
+        | prose_line    -> prose notice (rest after) (line + 1)
+        | foreign_block -> block notice x count foreign (rest after) (line + 1)
+        | read_tag -> (
+          let (holds, below) := marked (next 0) 1;
+          block notice x count holds below (line + 1)
+        )
     )
 
 let block : warning -> u32 -> u32 -> language -> u32 -> u32 -> u32 :=
   | notice mark count holds x line -> match x with
     | 0  -> 0
-    | 10 -> block notice mark count holds (next 0) (line + 1)
+    | 10 -> (
+      let (after, lines) := run x (next 0) 1;
+      block notice mark count holds after (line + lines)
+    )
     | _  -> (
       let (found, n, after, col) := fence x 1;
       match block_line holds mark count found n after with

@@ -138,6 +138,25 @@ for text in "$spaces" "$tags" "$limit" "$ticks" "$tildes"; do
 done
 ```
 
+Prose needs the fence length but can skip indentation without tracking a
+code column. Runs of LF advance the line number in prose and inside a
+block. Check the first finding after 32,500 blank lines on each side of
+an indented opening fence.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+printf -v blanks '\n%.0s' {1..32500}
+for i in {1..100}; do
+  printf 'notes.md\0%s  ~~~lyren\n%s%89s\n~~~\n\0' "$blanks" "$blanks" x
+done | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
+  for i in {1..100}; do
+    printf 'L8@65002:89 Code exceeds 88 columns\t'
+    printf 'Break the expression at an argument boundary.\n\0'
+  done
+)
+```
+
 Foreign tags can reject the first byte. Allocating the literal
 `lyren` at each opening still used to stop this case after 38 files.
 Check all 39 terminators with 5,041 short blocks per file.
