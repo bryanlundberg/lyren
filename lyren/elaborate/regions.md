@@ -74,15 +74,22 @@ that leaves the local arena:
   [storage.lyr](storage.lyr).
 - A call that builds such a tree in a scope of the provider that it is given, as
   `build a` for `build := | (p : provider) -> with alloc p (sample ())`, also behind
-  `let _ := with (alloc p);`. The callee has one clause, that scope is its body or the
-  last element of it behind plain bindings, and the body of the scope builds anew: a
-  call that does, a constructor with a payload or a match whose arms all are, as
-  `body_builds` asks of a clause. So the tree keeps the arena of the argument for `p`,
-  as [MEM.ALLOC.791, 792, 796, 797 and 803](../.x/tests/ownership/allocation/builders.lyr)
-  show. A pattern of the clause named `alloc` or as the function or the constructor
-  called hides it, and so does a binding before the scope that names `p` or one of
-  those, as `let p := r;` does. A match stands behind no binding. See `built_by_input`
-  in [storage.lyr](storage.lyr).
+  `let _ := with (alloc p);`. Each clause of the callee, or each arm of a match that
+  is the body of one, has that scope as its body or as the last element of it behind
+  plain bindings, all for the argument of one input, and the body of the scope builds
+  anew: a call that does, a constructor with a payload or a match whose arms all are,
+  as `body_builds` asks of a clause. So the tree keeps the arena of the argument for
+  `p`, as MEM.ALLOC.791, 792, 796, 797, 803 and 805–808 in
+  [builders.lyr](../.x/tests/ownership/allocation/builders.lyr) show, also under a
+  signature, whose clauses chapter 04 makes one with such a match. The type of the
+  input that `p` names tells the argument, whatever name each clause gives it, as in
+  MEM.ALLOC.810. Clauses that serve from two inputs keep either arena only maybe, as
+  in MEM.ALLOC.809. A pattern of the clause or of the one around the match named
+  `alloc` or as the function or the constructor called hides it, and so does a
+  binding before the scope that names `p` or one of those, as `let p := r;` does. A
+  match stands behind no binding. The walk over patterns leaves the types that a
+  signature or an ascription gives them, as the `alloc` of a row. See
+  `built_by_input` in [storage.lyr](storage.lyr).
 - A sequence gives the handler `alloc p` of such an arena, directly or through
   a local or the arms of a match. The handler keeps the arena whether or not a
   scope installs it, and [chapter 28](../.x/spec/28-computation.md#handler-values)
@@ -419,7 +426,8 @@ unsupported `region`, also in some correct programs:
   as `(let p := arena 1; build p)` does where `build` may serve the tree from another
   provider ([MEM.ALLOC.794](../.x/tests/ownership/allocation/builders.lyr)), or where
   that call gives the value of a declaration and meets its type first, which notes no
-  arena (MEM.ALLOC.795). So does a call under
+  arena (MEM.ALLOC.795), or where its clauses serve from two providers that it is
+  given (MEM.ALLOC.809). So does a call under
   `let _ := with (alloc p);` whose callee may give something else in some clause, as
   its input: a call only may keep what serves it then.
 - A write moves the box into an older cell that a later expression names again, before

@@ -1,9 +1,10 @@
 // MEM.ALLOC - chapter 25, Scope and evaluation, with Regions and checking: a scope of
 // alloc p serves the outermost slot of what its body builds from p, and nested calls
-// inherit that provider. So a function whose one clause is such a scope for a provider
-// that it is given, around a call that builds anew, a constructor with a payload or a
-// match of them, gives a tree that lives in the arena of the caller's argument. That
-// tree may not leave the sequence that binds the arena. Inside it the tree may be read.
+// inherit that provider. So a function whose every clause, or every arm of the match
+// that its clauses become by chapter 04, is such a scope for one provider that it is
+// given, around a call that builds anew, a constructor with a payload or a match of
+// them, gives a tree that lives in the arena of the caller's argument. That tree may
+// not leave the sequence that binds the arena. Inside it the tree may be read.
 
 // build serves the outermost slot of the tree from the provider that it is given, and
 // sample the leaves too, so the tree lives in a, which ends with the inner sequence.
@@ -359,4 +360,218 @@ let behind_binding_inside := (
     verdict := accept,
   ),
   execute := (status := pass, value := "4", native := pass),
+)
+
+// Under a signature the two clauses are one, | p m -> match m with | 0 -> .. | n -> ..,
+// and each arm serves its tree from p. The row keeps alloc, which a scope of alloc p
+// does not take out, so the signature writes it and p takes its type from there.
+let typed_clauses_in_given := (
+  id := "MEM.ALLOC.805",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let build : provider -> u32 -> tree / alloc, fail oom :=
+      | p 0 -> with alloc p
+        leaf 7
+      | p n -> with alloc p
+        node (leaf n, leaf 2)
+
+    let main :=
+      | () -> (
+        let a := arena 3;
+        let t := build a 1;
+        t
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 16, text := "t"),
+    message := "t holds the node that build a 1 made in a, which ends first.",
+  ),
+)
+
+// The control of MEM.ALLOC.805: main reads a leaf and a node, one from each clause,
+// before a ends, so 7 and 1 and 2.
+let typed_clauses_inside := (
+  id := "MEM.ALLOC.806",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let build : provider -> u32 -> tree / alloc, fail oom :=
+      | p 0 -> with alloc p
+        leaf 7
+      | p n -> with alloc p
+        node (leaf n, leaf 2)
+
+    let main :=
+      | () -> (
+        let a := arena 4;
+        let z := build a 0;
+        let t := build a 1;
+        total z + total t
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "10", native := pass),
+)
+
+// One clause of names under a signature: p has the type that the signature gives it,
+// and nothing that the signature writes, such as alloc in its row, is a pattern.
+let typed_names_in_given := (
+  id := "MEM.ALLOC.807",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let build : provider -> u32 -> tree / alloc, fail oom :=
+      | p n -> with alloc p
+        node (leaf n, leaf 2)
+
+    let main :=
+      | () -> (
+        let a := arena 3;
+        let t := build a 1;
+        t
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 14, text := "t"),
+    message := "t holds the node that build a 1 made in a, which ends first.",
+  ),
+)
+
+// A match that the clause writes itself is the same: each arm is a scope of alloc p.
+let matched_arms_in_given := (
+  id := "MEM.ALLOC.808",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let build :=
+      | (p : provider) (n : u32) -> match n with
+        | 0 -> with alloc p
+          leaf 7
+        | _ -> with alloc p
+          node (leaf n, leaf 2)
+
+    let main :=
+      | () -> (
+        let a := arena 3;
+        let t := build a 1;
+        t
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 17, text := "t"),
+    message := "t holds the node that build a 1 made in a, which ends first.",
+  ),
+)
+
+// Pending: the clauses serve from two providers, so the tree lives in a or in b, and
+// a ends with the inner sequence. The checker knows no arena that both arms serve
+// from, only that the call may keep what it is given, and leaves this unsupported.
+let clauses_in_two := (
+  id := "MEM.ALLOC.809",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let build : provider -> provider -> u32 -> tree / alloc, fail oom :=
+      | p q 0 -> with alloc p
+        leaf 7
+      | p q n -> with alloc q
+        node (leaf n, leaf 2)
+
+    let main :=
+      | () -> (
+        let b    := arena 3;
+        let kept := (
+          let a := arena 1;
+          build a b 1
+        );
+        total kept
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := region,
+    at := (line := 21, text := "build a b 1"),
+    message := "build a b 1 may build the tree in a, which ends before it is read.",
+  ),
+)
+
+// The input and not its name tells the arena: q in the first clause and p in the
+// second both stand for the second input, so the tree lives in b.
+let clauses_name_one := (
+  id := "MEM.ALLOC.810",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let build : provider -> provider -> u32 -> tree / alloc, fail oom :=
+      | p q 0 -> with alloc q
+        leaf 7
+      | q p n -> with alloc p
+        node (leaf n, leaf 2)
+
+    let main :=
+      | () -> (
+        let a    := arena 1;
+        let kept := (
+          let b := arena 3;
+          build a b 1
+        );
+        total kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 21, text := "build a b 1"),
+    message := "build a b 1 builds the tree in b, which ends with the inner sequence.",
+  ),
 )

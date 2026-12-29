@@ -125,14 +125,26 @@ let check_region : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // The arenas that the result of a call keeps, if the result is no input that it gives
 // back: those that its arguments and its head brought, maybe, and the one that serves
-// the call, maybe or, where the callee builds the result there, for sure. A callee
-// that builds it in the arena of a provider that it is given keeps that one for sure.
+// the call, maybe or, where the callee builds the result there, for sure. A checked
+// function of the unit that builds it in the arena of a provider that it is given
+// keeps that one for sure, see built_by_input. A call that leaves inputs gives a
+// function and builds nothing yet.
 let made_by_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e head ty brought -> (
     let maybe := loosened (join_arenas brought (served_word e));
+    let found := checked_callee b e (unwrapped b head);
+    let value := match found with
+      | 0 -> 0
+      | _ -> declaration_value e (found - 1);
+    let clause := match value with
+      | 0 -> 0
+      | _ when node_kind b value = tree_clauses -> first_child b value
+      | _                                       -> 0;
     match true with
       | _ when builds_anew b e head ty -> join_arenas (loosened brought) (served_word e)
-      | _ -> match built_by_input b e head ty with
+      | _ when clause = 0              -> maybe
+      | _ when applies_part b e head ty -> maybe
+      | _ -> match built_by_input b e 0 clause head ty 0 clauses_most with
         | 0    -> maybe
         | word -> join_arenas maybe word
   )
@@ -220,57 +232,80 @@ let arms_build : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
 let hides : bytes -> u32 -> u32 -> bool :=
   | b patterns name -> match patterns with
     | 0 -> false
-    | _ -> nodes_without b (first_child b patterns) name pattern_depth pattern_nodes = 0
+    | _ -> (
+      let first := first_child b patterns;
+      nodes_without b first name true pattern_depth pattern_nodes = 0
+    )
 
-// The nodes left after a walk of a node, its later siblings and below them that meets
-// no name like this one, or zero.
-let nodes_without : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b node name depth left -> match true with
+// The nodes left after a walk of a node, of its later siblings where later holds, and
+// of the patterns below them that meets no name like this one, or zero. Below a name
+// stands the type that a signature gives the input, see type_input in parse.lyr, and
+// the type of an ascription follows its pattern. Neither binds a name, and the first
+// goes on into the rest of the signature, as into the row of tree / alloc, fail oom.
+let nodes_without : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b node name later depth left -> match true with
     | _ when node = 0             -> left
     | _ when left < 2             -> 0
     | _ when depth = 0            -> 0
     | _ when is_named b node name -> 0
-    | _ -> match nodes_without b (first_child b node) name (depth - 1) (left - 1) with
-      | 0    -> 0
-      | rest -> nodes_without b (next_sibling b node) name depth rest
+    | _ -> (
+      let inner := first_child b node;
+      let rest  := match node_kind b node with
+        | 1  -> left - 1
+        | 11 -> nodes_without b inner name false (depth - 1) (left - 1)
+        | _  -> nodes_without b inner name true  (depth - 1) (left - 1);
+      match true with
+        | _ when rest = 0       -> 0
+        | _ when opposite later -> rest
+        | _ -> nodes_without b (next_sibling b node) name true depth rest
+    )
 
-// The arena of the provider that a call gives its callee for p, where the callee is a
-// checked function of the unit with one clause, a scope of alloc p around a body that
-// builds anew, as | (p : provider) -> with alloc p (sample ()), also as the sequence
+// The arena of the provider that a call gives its callee for p, where this clause of
+// the callee and those after it are each a scope of alloc p around a body that builds
+// anew, as | (p : provider) -> with alloc p (sample ()), also as the sequence
 // (let _ := with (alloc p); sample ()) and behind bindings that come first. The scope
 // serves the outermost slot of the result from the provider of the argument, by
-// chapter 25, so the result keeps its arena for sure. Zero for any other call.
-let built_by_input : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e head ty -> (
-    let found  := checked_callee b e (unwrapped b head);
-    let clause := match found with
-      | 0 -> 0
-      | _ -> only_clause b (declaration_value e (found - 1));
-    let (first, scope) := match clause with
-      | 0 -> (0, 0)
-      | _ -> (
-        let body := unwrapped b (clause_body b clause);
-        match node_kind b body with
-          | 10 when node_detail b body = 0 ->
-            (first_child b body, last_sibling b (first_child b body))
-          | _                              -> (body, body)
-      );
-    match true with
-      | _ when scope = 0                -> 0
-      | _ when applies_part b e head ty -> 0
-      | _ -> match node_kind b scope with
-        | 28 -> scope_input b e (first_child b clause) first scope head ty
-        | _  -> 0
-  )
+// chapter 25, so the result keeps its arena for sure. The clauses before gave found,
+// and each has to give the same. The body of a clause outside of any match may be a
+// match whose arms all serve so, as the clauses of a function with patterns become;
+// around holds the patterns of the clause of that match. Zero for any other callee.
+let built_by_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e around clause head ty found left -> match true with
+    | _ when clause = 0 -> found
+    | _ when left = 0   -> 0
+    | _ when opposite (node_kind b clause = 13) -> 0
+    | _ -> (
+      let patterns := first_child b clause;
+      let body     := unwrapped b (clause_body b clause);
+      let arms     := next_sibling b (first_child b body);
+      let (first, scope) := match node_kind b body with
+        | 10 when node_detail b body = 0 ->
+          (first_child b body, last_sibling b (first_child b body))
+        | _                              -> (body, body);
+      let word := match true with
+        | _ when node_kind b scope = 28 ->
+          scope_input b e around patterns first scope head ty
+        | _ when 0 < around -> 0
+        | _ when opposite (node_kind b body = tree_match)   -> 0
+        | _ when opposite (node_kind b arms = tree_clauses) -> 0
+        | _ -> built_by_input b e patterns (first_child b arms) head ty 0 left;
+      let next := next_sibling b clause;
+      match true with
+        | _ when word = 0     -> 0
+        | _ when found = 0    -> built_by_input b e around next head ty word (left - 1)
+        | _ when word = found -> built_by_input b e around next head ty word (left - 1)
+        | _                   -> 0
+    )
 
 // The arena of the argument for the input p that the handler alloc p of a scope names,
 // where the body of the scope builds anew: a call that does, or a constructor with a
 // payload or a match of them, as body_builds asks of the body of a clause, so
 // with alloc p (node (leaf n, leaf 2)) does too. Neither alloc nor the function or the
-// constructor that the body names may be a pattern of the clause or of a binding before
-// the scope, and only a call or a constructor stands behind such bindings.
-let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e patterns first scope head ty -> (
+// constructor that the body names may be a pattern of the clause, of the one around it
+// or of a binding before the scope, and only a call or a constructor stands behind such
+// bindings.
+let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e around patterns first scope head ty -> (
     let handler := unwrapped b (first_child b scope);
     let alloc   := first_child b handler;
     let input   := next_sibling b alloc;
@@ -282,15 +317,16 @@ let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let named := match node_kind b input = tree_name with
       | true  -> next_sibling b input = 0
       | false -> false;
-    let calls := match node_kind b body = tree_apply with
-      | true  -> opposite (hides b patterns call)
-      | false -> false;
+    let calls := match true with
+      | _ when opposite (node_kind b body = tree_apply) -> false
+      | _ when hides b patterns call -> false
+      | _                            -> opposite (hides b around call);
     let anew := match calls with
       | true  -> builds_anew b e call ty
       | false -> false;
     let builds := match anew with
       | true  -> true
-      | false -> body_builds b e 0 patterns body (resolve e ty);
+      | false -> body_builds b e around patterns body (resolve e ty);
     let hidden := match first = scope with
       | true  -> false
       | false -> match node_kind b body = tree_apply with
@@ -302,6 +338,7 @@ let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite builds        -> 0
       | _ when hidden                 -> 0
       | _ when hides b patterns alloc -> 0
+      | _ when hides b around alloc   -> 0
       | _ when binds_before b e first scope alloc -> 0
       | _ when binds_before b e first scope input -> 0
       | _ -> (
