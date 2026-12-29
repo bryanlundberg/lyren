@@ -29,6 +29,10 @@ the last argument, see [declarations](declarations.md). That argument is checked
 unless locals stand on both sides, whose uses keep the order in which they run. Then a
 last argument that is a local gives the type of its binding before the clause value is
 checked, so `n` is a `u32` in `map (| n -> n + bonus) lengths` for `lengths : list u32`.
+A field, an indexed element or a literal containing them can do the same.
+In `apply (| n -> n + k) xs[1]`, the element type also sets the width of
+the addition when `k` is a local numeral. The index is checked where the
+argument stands. See [INF.APP.427–432](../.x/tests/inference/application/order.lyr).
 A constructor applied to such locals, a tuple of them or a record written there tells
 its type as well, so a pattern takes a rule apart in
 `map (| (id := _, level := l) -> l + bonus) (cons (first, nil))`, and so do `some`,
