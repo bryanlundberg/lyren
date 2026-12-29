@@ -53,6 +53,11 @@ number on that day. A completed prerelease is left alone. A reserved
 tag without a release can resume. Conflicting metadata, a draft or
 an inconclusive lookup stops publication. A failed run can leave a gap.
 
+The [manifest reader](core/manifest.lyr) checks a record before the
+[bundler](bundle.lyr) compacts its path and LF into the same buffer.
+The offline suite checks a path longer than its digest header, so the
+source and destination overlap, followed by a record that must be skipped.
+
 The [full-dialect reference reader](core/refs.lyr) tracks either the highest
 serial seen or the serial to retry. A retry is provisional until every row
 has passed. The [planner](version.lyr) supplies the prefix and a zeroed

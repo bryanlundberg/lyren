@@ -2,8 +2,10 @@
 // compiler, runtimes and bundled std together, including the checker hardlink.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, size)
 let env.deps.driver.native.host.(read_file, write_file, host_error)
+let env.x.nightly.core.manifest.(copy_path, ignored, invalid_path, read_record)
+let env.x.nightly.core.manifest.(selected, short_record, unterminated)
 let env.x.nightly.host.(local, fail)
 let env.std.text.copy.(concat, take)
 let env.std.text.find
@@ -62,34 +64,17 @@ let select_tools : bytes -> u32 :=
 let select_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
   | buf n start used -> match start with
     | _ when start = n -> used
-    | _ -> (
-      let end  := row_end buf n start;
-      let path := start + 66;
-      match true with
-        | _ when end = n        -> fail "unterminated boot record"
-        | _ when end < path + 1 -> fail "short boot record"
-        | _ when find.is_at "  workspace-tools/" buf (path - 2) -> (
-          let next := copy_path buf path end used;
-          select_rows buf n (end + 1) next
-        )
-        | _ -> select_rows buf n (end + 1) used
-    )
-
-let row_end : bytes -> u32 -> u32 -> u32 :=
-  | buf n at -> match at with
-    | _ when at = n             -> at
-    | _ when get (buf, at) = 10 -> at
-    | _                         -> row_end buf n (at + 1)
-
-let copy_path : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | buf at end out -> match true with
-    | _ when find.is_at "/../" buf at -> fail "invalid tool path"
-    | _ -> (
-      let _ := put (buf, out, get (buf, at));
-      match at = end with
-        | true  -> out + 1
-        | false -> copy_path buf (at + 1) end (out + 1)
-    )
+    | _ -> match read_record buf n start "  workspace-tools/" "/../" with
+      | unterminated -> fail "unterminated boot record"
+      | short_record -> fail "short boot record"
+      | invalid_path -> fail "invalid tool path"
+      | ignored next -> select_rows buf n next used
+      | selected (path, next) -> (
+        let (copied, out) := copy_path buf path next used;
+        match copied with
+          | true  -> select_rows buf n next out
+          | false -> fail "invalid tool path"
+      )
 
 let metadata : bytes -> bytes -> u32 :=
   | version sha -> (

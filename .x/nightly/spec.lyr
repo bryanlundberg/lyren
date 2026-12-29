@@ -2,11 +2,13 @@
 // linker as the publisher. Every case is local and uses no GitHub access.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, size)
 let env.deps.compiler.backends.native.process.(argc, process_exit)
 let env.deps.driver.native.host.(transfer)
 let env.std.cmp.(same)
-let env.std.text.copy.(concat)
+let env.std.text.copy.(concat, take)
+let env.x.nightly.core.manifest.(copy_path, ignored, read_record, selected)
+let env.x.nightly.core.manifest.(short_record, unterminated)
 let env.x.nightly.core.refs.(valid_run)
 let env.x.nightly.steps_spec.(check_steps)
 let env.x.nightly.github.(japanese_day)
@@ -22,6 +24,7 @@ let main :=
 let suite : () -> u32 :=
   | () -> (
     let _     := check_steps ();
+    let _     := manifest ();
     let early := japanese_day "2026-12-31T14:59:59Z";
     let late  := japanese_day "2026-12-31T15:00:00Z";
     let _     := require "JST before midnight" (same early "2026-12-31");
@@ -37,6 +40,34 @@ let suite : () -> u32 :=
     let _     := check_publisher ();
     let _     := transfer false 1 "Nightly release tests passed.\n" 0;
     0
+  )
+
+// The fixture publisher does not package files. Exercise the same reader
+// and overlapping copy here without relying on a local boot manifest.
+let manifest : () -> u32 :=
+  | () -> (
+    let half   := "0123456789abcdef0123456789abcdef";
+    let head   := concat [half, half, "  "];
+    let path   := concat ["workspace-tools/", half, half, "/lyr\n"];
+    let data   := concat [head, path, head, "log\n"];
+    let n      := size data;
+    let prefix := "  workspace-tools/";
+    let _      := match read_record data 4 0 prefix "/../" with
+      | unterminated -> 0
+      | _            -> fail "manifest read limit";
+    let _ := match read_record "x\n" 2 0 prefix "/../" with
+      | short_record -> 0
+      | _            -> fail "short manifest record";
+    match read_record data n 0 prefix "/../" with
+      | selected (start, next) -> (
+        let (ok, used) := copy_path data start next 0;
+        let _ := require "copy manifest path" ok;
+        let _ := require "manifest path and LF" (same (take used data) path);
+        match read_record data n next prefix "/../" with
+          | ignored stop -> require "skip log" (stop = n)
+          | _            -> fail "unexpected manifest entry"
+      )
+      | _                      -> fail "missing tool"
   )
 
 let dates : () -> u32 :=

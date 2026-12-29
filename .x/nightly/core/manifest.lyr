@@ -1,0 +1,75 @@
+// A boot record is a digest, two separator bytes and a path ending in LF.
+// Only the bytes read from the manifest count, even in a larger buffer.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+)
+
+let {pub} record := (
+  | unterminated
+  | short_record
+  | invalid_path
+  | ignored  u32
+  | selected (u32, u32)
+)
+
+// Both successful cases carry the start of the next record. A selected
+// range includes the LF so that the next path stays on a separate line.
+let {pub} read_record :
+  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> record :=
+  | data n start prefix forbidden when start < n ∧ n ≤ slice.len data -> (
+    let end := line_end data start n;
+    match end with
+      | _ when end = n          -> unterminated
+      | _ when end - start < 67 -> short_record
+      | _
+        when slice.len prefix ≤ end - start - 64
+          ∧ matches data (start + 64) prefix 0 -> (
+            let path := start + 66;
+            match contains data path end forbidden with
+              | true  -> invalid_path
+              | false -> selected (path, end + 1)
+          )
+      | _ -> ignored (end + 1)
+  )
+  | _ _ _ _ _ -> unterminated
+
+let line_end : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | data at n when at < n ∧ at < slice.len data -> (
+    match data[at] with
+      | 10 -> at
+      | _  -> line_end data (at + 1) n
+  )
+  | _ at _ -> at
+
+let matches : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> bool :=
+  | _ _ part i when i = slice.len part -> true
+  | data at part i when at < slice.len data ∧ i < slice.len part -> (
+    match decide_bool (data[at] = part[i]) with
+      | true  -> matches data (at + 1) part (i + 1)
+      | false -> false
+  )
+  | _ _ _ _ -> false
+
+let contains : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
+  | data at end part when at < end ∧ slice.len part ≤ end - at -> (
+    match matches data at part 0 with
+      | true  -> true
+      | false -> contains data (at + 1) end part
+  )
+  | _ _ _ _ -> false
+
+// The output cursor never overtakes the path. Copy forward in the same
+// buffer, including when the source and destination overlap.
+let {pub} copy_path : mut (slice u8) -> u32 -> u32 -> u32 -> option u32 / state :=
+  | data at stop out
+    when at < stop ∧ at < slice.len data ∧ out ≤ at ∧ out < slice.len data -> (
+      data[out] := data[at];
+      copy_path data (at + 1) stop (out + 1)
+    )
+  | _ at stop out when at = stop -> some out
+  | _ _ _ _ -> none
