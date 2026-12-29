@@ -159,9 +159,53 @@ let partial_copies : string -> string -> () / async, fail str, process :=
   | path part -> (
     let bad := "${part}/absent";
     let out := "${part}.partial";
+    request_failures "${path}" "${bad}" "${out}";
     partial_requests "${path}" "${part}" "${bad}" "${out}";
     partial_batch "${path}" part "${bad}" "${out}";
     partial_runtime path bad out
+  )
+
+// A paired request writes the first part before opening its tail.
+// Invalid program names and generator argument counts fail earlier.
+let request_failures : string -> string -> string -> () / async, fail str, process :=
+  | path bad out -> (
+    late_tail "${path}" "C" "${bad}";
+    late_tail "${path}" "E" "${bad}";
+    late_tail "${path}" "L" "${bad}";
+    late_tail "${path}" "D" bad;
+    extra_part "${path}";
+    unknown_unit path out
+  )
+
+let late_tail : string -> str -> string -> () / async, fail str, process :=
+  | path mode bad -> (
+    let child :=
+      program path
+        |> with_argument "${mode}"
+        |> with_argument bad
+        |> with_input "a\u{0}b";
+    expect_output child mode 1 "${mode}a\u{0}b"
+  )
+
+let extra_part : string -> () / async, fail str, process :=
+  | path -> (
+    let child :=
+      program path
+        |> with_argument "P"
+        |> with_argument "/dev/null"
+        |> with_argument "/dev/null"
+        |> with_argument "/dev/null";
+    expect_output (child |> with_input "x") "extra generator part" 1 ""
+  )
+
+let unknown_unit : string -> string -> () / async, fail str, process :=
+  | path out -> (
+    let child :=
+      redirected "${out}" "${path}"
+        |> with_argument "--unit"
+        |> with_argument "request";
+    expect_output child "unknown unit" 1 "cannot assemble unknown defaults program\n";
+    expect_file path out "unknown unit stdout" ""
   )
 
 let partial_requests :

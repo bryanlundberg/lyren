@@ -279,7 +279,10 @@ program exits successfully, even if every row matches.
 
 For `E`, `L` and `D`, omitting the second file must fail with no output.
 An empty second file must preserve the first part, including a NUL byte.
-For `P`, a missing solutions argument also fails before the first byte.
+For `C`, `E`, `L` and `D`, an unreadable second file fails after the
+request byte and the entire first part. Callers must check the status.
+For `P`, a missing or extra argument fails before the first byte.
+The same holds for `--unit request`, which cannot assemble itself.
 Two empty files leave the two header bytes and the entire tree.
 The controls also check the single-input parser and checker requests
 `I` and `C` with a NUL inside the input.
