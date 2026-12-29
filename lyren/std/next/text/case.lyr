@@ -1,0 +1,211 @@
+// Default Unicode 17.0.0 case mappings. The simple operations return a
+// single scalar. The text operations can expand a letter to three scalars.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  option.(none, some),
+  text.(bytes, str, string),
+)
+let env.std.(
+  text.case.tables, text.rules.case_rules,
+  text.normal.(put_char, text_of),
+  text.utf8,
+)
+
+let {pub} to_lower : u32 -> u32 :=
+  | code -> lower_at code (tag code)
+
+let {pub} to_upper : u32 -> u32 :=
+  | code -> upper_at code (tag code)
+
+let {pub} to_title : u32 -> u32 :=
+  | code -> single code (case_rules.title code)
+
+let {pub} to_folded : u32 -> u32 :=
+  | code -> single code (case_rules.fold code)
+
+let single : u32 -> case_rules.mapping -> u32 :=
+  | _ (case_rules.fixed other)       -> other
+  | code case_rules.capital          -> to_upper code
+  | code case_rules.lower_of_capital -> to_lower (to_upper code)
+
+let lower_at : u32 -> u32 -> u32 :=
+  | code key -> case_rules.add_difference code (fact 0 key) (fact 1 key)
+
+let upper_at : u32 -> u32 -> u32 :=
+  | code key -> case_rules.take_difference code (fact 2 key) (fact 3 key)
+
+let {pub} lower : str -> string / alloc, fail oom :=
+  | source -> mapped case_rules.lowering false source
+
+let {pub} upper : str -> string / alloc, fail oom :=
+  | source -> mapped case_rules.raising false source
+
+let {pub} fold : str -> string / alloc, fail oom :=
+  | source -> mapped case_rules.folding false source
+
+// Treat the input as one word. Keep the prefix up to the first cased
+// scalar, title that one, then lowercase the rest.
+let {pub} title : str -> string / alloc, fail oom :=
+  | source -> mapped case_rules.lowering true source
+
+let mapped : case_rules.operation -> bool -> str -> string / alloc, fail oom :=
+  | mode title source -> (
+    let room := arena 4294967295;
+    let out  := mut (vec.empty_in room ());
+    walk (str.len source) 0 mode title false (str.bytes source) out;
+    text_of out
+  )
+
+// previous records the last significant neighbor in the unmodified
+// input. An expansion must not change the context of a later sigma.
+let walk :
+  u32 -> u32 -> case_rules.operation -> bool -> bool -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | left at mode title previous input out when 0 < left ∧ at < slice.len input -> (
+    let first := input[at];
+    let code  := utf8.code first at input;
+    let next  := at + utf8.width first;
+    let key   := tag code;
+    let hint  := fact 4 key;
+    let prior := match case_rules.neighbor hint with
+      | some cased -> cased
+      | none       -> previous;
+    match title with
+      | true when case_rules.has_case hint -> (
+        let start := match case_rules.simple_image hint with
+          | true  -> (to_title code, 0, 0)
+          | false -> expansion code 4;
+        append start out;
+        walk (left - 1) next mode false prior input out
+      )
+      | _ -> (
+        let action := case_rules.select mode code hint;
+        let image  := mapping action code key previous next input;
+        append image out;
+        walk (left - 1) next mode title prior input out
+      )
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let mapping :
+  case_rules.action -> u32 -> u32 -> bool -> u32 -> bytes -> (u32, u32, u32) :=
+  | case_rules.unchanged code _   _ _ _ -> (code, 0,   0)
+  | case_rules.dotted_i  _    _   _ _ _ -> (105,  775, 0)
+  | case_rules.double_s  _    _   _ _ _ -> (115,  115, 0)
+  | case_rules.small     code key _ _ _ -> (lower_at code key, 0, 0)
+  | case_rules.large     code key _ _ _ -> (upper_at code key, 0, 0)
+  | case_rules.contextual_sigma _ _ true at input -> (
+    sigma (slice.len input - at) at input,
+    0,
+    0
+  )
+  | case_rules.contextual_sigma _ _ false _ _     -> (963, 0, 0)
+  | case_rules.expanded code _ _ _ _         -> expansion code 1
+  | case_rules.fold_capital   code key _ _ _ -> (to_lower (upper_at code key), 0, 0)
+  | case_rules.fold_expansion code _   _ _ _ -> (
+    let (a, b, c) := expansion code 1;
+    (to_lower a, to_lower b, to_lower c)
+  )
+
+// A cased neighbor on the left is already known. Only an ignorable
+// neighbor can extend the search on the right.
+let sigma : u32 -> u32 -> bytes -> u32 :=
+  | left at input when 0 < left ∧ at < slice.len input -> (
+    let first := input[at];
+    let hint  := fact 4 (tag (utf8.code first at input));
+    match case_rules.neighbor hint with
+      | some true  -> 963
+      | some false -> 962
+      | none       -> sigma (left - 1) (at + utf8.width first) input
+  )
+  | _ _ _ -> 962
+
+// Zero in a trailing slot ends the image. The first slot can be NUL.
+let append : (u32, u32, u32) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | (a, 0, _) out -> put_char a out
+  | (a, b, c) out -> (
+    put_char a out;
+    put_char b out;
+    match c with
+      | 0 -> ()
+      | _ -> put_char c out
+  )
+
+// A block begins with a four-digit scalar and a two-digit byte offset.
+// Its first run has gap zero. A second zero starts another block.
+let tag : u32 -> u32 :=
+  | code when 1114112 ≤ code -> 0
+  | code -> (
+    let rows   := str.bytes tables.case_blocks;
+    let at     := 6 * locate 32 0 (div (slice.len rows) 6) 6 code rows;
+    let data   := str.bytes tables.case_ranges;
+    let offset := pair (at + 4) rows;
+    let (_, key, next) := entry offset data;
+    scan 15 (code - word at rows) key next data
+  )
+
+let scan : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | left rest key at data when 0 < left ∧ 0 < rest ∧ at < slice.len data -> (
+    let (gap, other, next) := entry at data;
+    match 0 < gap ∧ gap ≤ rest with
+      | true  -> scan (left - 1) (rest - gap) other next data
+      | false -> key
+  )
+  | _ _ key _ _ -> key
+
+// Four frequent one-step changes have one digit. Other entries have
+// a six-bit tag or an extra leading digit for its upper two bits.
+let entry : u32 -> bytes -> (u32, u32, u32) :=
+  | at data when at < slice.len data -> (
+    match u32 data[at] - 48 with
+      | n when n < 2 -> (1, n, at + 1)
+      | n when n < 4 -> (1, n + 6, at + 1)
+      | n when n < 60 ∧ 1 < slice.len data - at -> (
+        n - 4,
+        u32 data[at + 1] - 48,
+        at + 2
+      )
+      | n when 2 < slice.len data - at -> (
+        u32 data[at + 1] - 48,
+        (n - 60) * 64 + u32 data[at + 2] - 48,
+        at + 3
+      )
+      | _                              -> (0, 0, at)
+  )
+  | at _ -> (0, 0, at)
+
+let fact : u32 -> u32 -> u32 :=
+  | page key -> pair (512 * page + 2 * key) (str.bytes tables.case_facts)
+
+let expansion : u32 -> u32 -> (u32, u32, u32) :=
+  | code column -> (
+    let rows := str.bytes tables.case_expansions;
+    let i    := locate 32 0 (div (slice.len rows) 28) 28 code rows;
+    let at   := 28 * i + column * 4;
+    (word at rows, word (at + 4) rows, word (at + 8) rows)
+  )
+
+let locate : u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | left low high width code rows when 0 < left ∧ low + 1 < high -> (
+    let mid := (low + high) >> 1;
+    match word (mid * width) rows ≤ code with
+      | true  -> locate (left - 1) mid high width code rows
+      | false -> locate (left - 1) low mid  width code rows
+  )
+  | _ low _ _ _ _ -> low
+
+let word : u32 -> bytes -> u32 :=
+  | at rows -> pair at rows * 4096 + pair (at + 2) rows
+
+let pair : u32 -> bytes -> u32 :=
+  | at rows when at < slice.len rows ∧ 1 < slice.len rows - at ->
+    u32 rows[at] * 64 + u32 rows[at + 1] - 3120
+  | _ _ -> 0
+
+let env.module := env.std.text.case
