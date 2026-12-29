@@ -52,10 +52,7 @@ let request : str -> str -> url.url -> string :=
     | some host -> (
       let target  := url.request_target place;
       let cookies := text.lines (collect base place.path) "" head;
-      let fields  := match string.view cookies with
-        | "" -> ""
-        | _  -> "Cookie: ${cookies}\n";
-      "GET ${target} HTTP/1.1\nHost: ${host}\n${fields}\n"
+      "GET ${target} HTTP/1.1\nHost: ${host}\nCookie: ${cookies}\n\n"
     )
 
 let location : option string -> str -> option string :=
@@ -75,21 +72,35 @@ let add : str -> str -> string -> str -> string :=
     let (pair, rest) := match text.cut ";" cookie with
       | some parts -> parts
       | none       -> (cookie, "");
-    let scope := text.split ";" attribute "${base}" rest;
     match text.cut "=" pair with
-      | some ("", _) -> sent
-      | some _ when covers (string.view scope) path -> (
-        match string.view sent with
-          | "" -> "${pair}"
-          | _  -> "${sent}; ${pair}"
+      | none -> sent
+      | some (key, value) -> (
+        let name  := text.trim key;
+        let scope := text.split ";" (attribute base) "${base}" rest;
+        match name with
+          | "" -> sent
+          | _ when covers (string.view scope) path -> append sent name (text.trim value)
+          | _                                      -> sent
       )
-      | _                                           -> sent
   )
 
-let attribute : string -> str -> string :=
-  | scope part -> match text.cut "=" (text.trim part) with
-    | some (key, value) when ascii.same "Path" key ∧ text.starts "/" value -> "${value}"
-    | _                                                                    -> scope
+let append : string -> str -> str -> string :=
+  | sent name value -> match string.view sent with
+    | "" -> "${name}=${value}"
+    | _  -> "${sent}; ${name}=${value}"
+
+// The last Path wins. A relative or empty path restores the original directory.
+let attribute : str -> string -> str -> string :=
+  | base scope part -> (
+    let (key, value) := match text.cut "=" part with
+      | some pair -> pair
+      | none      -> (part, "");
+    let path := text.trim value;
+    match ascii.same "Path" (text.trim key) with
+      | false -> scope
+      | true when text.starts "/" path -> "${path}"
+      | true -> "${base}"
+  )
 
 let directory : str -> str :=
   | path -> match text.cut_last "/" path with

@@ -46,6 +46,11 @@ request, the port stays in the Host field and only the root cookie goes to
 `/home`. A cookie for `/admin` would also go to `/admin/users`, but it would
 stay out of a request for `/administrator`.
 
+Try `Path=/; Path=other` on the session cookie in both programs. The last
+path is relative, so the cookie belongs to the original directory, `/account`.
+The request to `/home` has an empty Cookie field. Change the link from
+`../home` to `home` and the request to `/account/home` carries the session.
+
 [letter](letter.lyr) reads the folded boundary and simple parameters of the
 [original mail](s0/letter.lyr). The two hex escapes in `Caf=C3=A9` contribute
 two bytes and the soft line break contributes none. The text has 14 bytes.
