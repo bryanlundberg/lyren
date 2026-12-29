@@ -12,6 +12,8 @@ let env.core.(
   text.(bytes, str, string),
 )
 
+let env.fields.(bytes_match, check_expect, first_field, row_field)
+
 let env.std.host.(
   argument, exit, failure, print, read_input_into, success, write_output
 )
@@ -277,8 +279,9 @@ let check_fixture : bytes -> u32 -> u32 -> (u32, u32) -> u32 / io, fail str, div
   | input start stop (said, end) -> (
     let status := row_field input (bytes "\"status\"") start stop;
     let (other, finish) := row_field input (bytes "\"neighbor\"") start stop;
-    let rule     := row_field input (bytes "\"rule\"")    start stop;
-    let feature  := row_field input (bytes "\"feature\"") start stop;
+    let rule    := row_field input (bytes "\"rule\"")    start stop;
+    let feature := row_field input (bytes "\"feature\"") start stop;
+    check_expect input start stop status rule feature;
     let adjacent := other < finish;
     let expected := expected_detail input status adjacent rule feature;
     let shown    := compare_verdict input (said, end) status expected adjacent;
@@ -361,75 +364,6 @@ let first_row : bytes -> u32 -> u32 -> u32 / diverge :=
       | _   -> first_row input (row_end input i n + 1) n
   )
   | _ _ n -> n
-
-let bytes_match : bytes -> u32 -> bytes -> u32 -> u32 -> bool / diverge :=
-  | _ _ _ _ 0 -> true
-  | a i b j left when i < slice.len a ∧ j < slice.len b -> (
-    match decide_bool (a[i] = b[j]) with
-      | true  -> bytes_match a (i + 1) b (j + 1) (left - 1)
-      | false -> false
-  )
-  | _ _ _ _ _ -> false
-
-// The suite reads quoted fields, not arbitrary JSON. A missing key has an
-// empty span at stop. Keep malformed values separate from missing fields.
-let spaces_end : bytes -> u32 -> u32 -> u32 / diverge :=
-  | input i stop when i < stop ∧ i < slice.len input -> (
-    match input[i] with
-      | 9  -> spaces_end input (i + 1) stop
-      | 13 -> spaces_end input (i + 1) stop
-      | 32 -> spaces_end input (i + 1) stop
-      | _  -> i
-  )
-  | _ _ stop -> stop
-
-let string_end : bytes -> u32 -> u32 -> u32 -> (u32, u32) / fail str, diverge :=
-  | input start i stop when i < stop ∧ i < slice.len input -> (
-    match input[i] with
-      | 34 -> (start, i)
-      | 92 -> fail "rows: escapes are not used in guard rows"
-      | _  -> string_end input start (i + 1) stop
-  )
-  | _ _ _ _ -> fail "rows: unterminated string"
-
-let string_at : bytes -> u32 -> u32 -> (u32, u32) / fail str, diverge :=
-  | input i stop when i < stop ∧ i < slice.len input -> (
-    match input[i] with
-      | 34 -> string_end input (i + 1) (i + 1) stop
-      | _  -> fail "rows: expected a string"
-  )
-  | _ _ _ -> fail "rows: expected a string"
-
-// Only the row that owns a field checks its uniqueness. Searches for
-// earlier claims and scenario targets can stop at the first match.
-let row_field : bytes -> bytes -> u32 -> u32 -> (u32, u32) / fail str, diverge :=
-  | input key i stop -> (
-    let (start, last) := first_field input key i stop;
-    match last with
-      | _ when last = stop -> (stop, stop)
-      | _ -> (
-        let (_, end) := first_field input key (last + 1) stop;
-        match end with
-          | _ when end = stop -> (start, last)
-          | _                 -> fail "rows: duplicate field"
-      )
-  )
-
-// A quoted word used as a value is not a key. Look for the colon before
-// committing to a match, even if the same word appears twice on the line.
-let first_field : bytes -> bytes -> u32 -> u32 -> (u32, u32) / fail str, diverge :=
-  | input key i stop when i < stop ∧ slice.len key ≤ stop - i -> (
-    match bytes_match input i key 0 (slice.len key) with
-      | false -> first_field input key (i + 1) stop
-      | true  -> (
-        let colon := spaces_end input (i + slice.len key) stop;
-        match colon < stop ∧ colon < slice.len input with
-          | true when input[colon] = 58 ->
-            string_at input (spaces_end input (colon + 1) stop) stop
-          | _                           -> first_field input key (i + 1) stop
-      )
-  )
-  | _ _ _ stop -> (stop, stop)
 
 // A missing key has an empty span. An empty word in the stream cannot
 // supply a fixture id, status or rule, even against another empty span.

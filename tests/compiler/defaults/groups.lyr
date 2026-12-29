@@ -54,6 +54,7 @@ let suite_controls : str -> () / async, diverge, fail str, process :=
     repeated_fields dir;
     catalog_roles     dir;
     catalog_scenarios dir;
+    expectations dir;
     dense_input dir;
     dense_rows  dir
   )
@@ -91,6 +92,76 @@ let catalog_scenarios : str -> () / async, fail str, process :=
       dir "${row}${near}" 1 "direct replay FAIL rows: missing scenario fixture\n";
     let extra := "directx accepted entries 0\n${near}// row directx\n";
     catalog_check dir extra 1 "directx replay FAIL rows: unlisted scenario fixture\n"
+  )
+
+// A field from a sibling object or from the outer row would give the
+// same final listing as one read from the expected result.
+let byte_result : str -> string -> u8 -> str -> () / async, fail str, process :=
+  | dir fields code result -> (
+    let head := "byte rejected type@3\n{\"id\":\"byte\",\"neighbor\":\"p\",";
+    let tail := "}\n{\"id\":\"p\",\"scenario\":\"expect\"}\n// row byte\n";
+    catalog_check dir "${head}${fields}${tail}" code "byte ${result}\n"
+  )
+
+let expectations : str -> () / async, fail str, process :=
+  | dir -> (
+    let key   := "\"expect\"\u{9}: ";
+    let verb  := "\"status\":\"rejected\"";
+    let rule  := "\"rule\":\"type\"";
+    let twice := "replay FAIL rows: duplicate field";
+    let note  := "\"note\":\"}{[]\"";
+    let value := "${key}{${note},${verb},${rule}}";
+    byte_result
+      dir "${value}" 0
+      "rejected type\np pending\ndefaults: every fixture checked against its row";
+    byte_result dir "${value},${key}{}" 1 twice;
+    byte_result dir "${key}{},${value}" 1 twice;
+    byte_result dir "${value},${rule}"  1 twice;
+    byte_result dir "${verb},${value}"  1 twice;
+    misplaced dir
+  )
+
+let misplaced : str -> () / async, fail str, process :=
+  | dir -> (
+    let key   := "\"expect\":";
+    let verb  := "\"status\":\"rejected\"";
+    let rule  := "\"rule\":\"type\"";
+    let wrong := "replay FAIL rows: misplaced expectation";
+    byte_result
+      dir "${key}null,${verb},${rule}" 1 "replay FAIL rows: expected an object";
+    byte_result dir "${key}{},${verb},${rule}" 1 wrong;
+    byte_result dir "${verb},${key}{${rule}}"  1 wrong;
+    byte_result dir "${key}{${verb}},${rule}"  1 wrong;
+    nested_fields dir
+  )
+
+let nested_fields : str -> () / async, fail str, process :=
+  | dir -> (
+    let key   := "\"expect\":";
+    let verb  := "\"status\":\"rejected\"";
+    let rule  := "\"rule\":\"type\"";
+    let wrong := "replay FAIL rows: misplaced expectation";
+    byte_result dir "${key}{${verb}},\"other\":{${rule}}"   1 wrong;
+    byte_result dir "${key}{${verb},\"other\":[{${rule}}]}" 1 wrong;
+    byte_result dir "\"other\":{${key}{${verb},${rule}}}"   1 wrong;
+    expected_feature dir
+  )
+
+let expected_feature : str -> () / async, fail str, process :=
+  | dir -> (
+    let head := "generalized unsupported generic@3\n";
+    let row  := "{\"id\":\"generalized\",\"neighbor\":\"p\",";
+    let verb := "\"status\":\"unsupported\"";
+    let name := "\"feature\":\"generic\"";
+    let both := "\"expect\":{${verb},${name}}";
+    let end  := "}\n{\"id\":\"p\",\"scenario\":\"expect\"}\n// row generalized\n";
+    catalog_check
+      dir "${head}${row}${both},${name}${end}" 1
+      "generalized replay FAIL rows: duplicate field\n";
+    let outer := "\"expect\":{${verb}},${name}";
+    catalog_check
+      dir "${head}${row}${outer}${end}" 1
+      "generalized replay FAIL rows: misplaced expectation\n"
   )
 
 let catalog_check : str -> string -> u8 -> string -> () / async, fail str, process :=

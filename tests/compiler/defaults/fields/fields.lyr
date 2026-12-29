@@ -1,0 +1,134 @@
+// Suite 39. Read quoted fields from one construction row.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail),
+  num.(u32),
+  text.(bytes, str),
+)
+
+let {pub} bytes_match : bytes -> u32 -> bytes -> u32 -> u32 -> bool / diverge :=
+  | _ _ _ _ 0 -> true
+  | a i b j left when i < slice.len a ∧ j < slice.len b -> (
+    match decide_bool (a[i] = b[j]) with
+      | true  -> bytes_match a (i + 1) b (j + 1) (left - 1)
+      | false -> false
+  )
+  | _ _ _ _ _ -> false
+
+// The suite reads quoted fields, not arbitrary JSON. A missing key has an
+// empty span at stop. Keep malformed values separate from missing fields.
+let spaces_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | input i stop when i < stop ∧ i < slice.len input -> (
+    match input[i] with
+      | 9  -> spaces_end input (i + 1) stop
+      | 13 -> spaces_end input (i + 1) stop
+      | 32 -> spaces_end input (i + 1) stop
+      | _  -> i
+  )
+  | _ _ stop -> stop
+
+let string_end : bytes -> u32 -> u32 -> u32 -> (u32, u32) / fail str, diverge :=
+  | input start i stop when i < stop ∧ i < slice.len input -> (
+    match input[i] with
+      | 34 -> (start, i)
+      | 92 -> fail "rows: escapes are not used in guard rows"
+      | _  -> string_end input start (i + 1) stop
+  )
+  | _ _ _ _ -> fail "rows: unterminated string"
+
+let string_at : bytes -> u32 -> u32 -> (u32, u32) / fail str, diverge :=
+  | input i stop when i < stop ∧ i < slice.len input -> (
+    match input[i] with
+      | 34 -> string_end input (i + 1) (i + 1) stop
+      | _  -> fail "rows: expected a string"
+  )
+  | _ _ _ -> fail "rows: expected a string"
+
+// Only the row that owns a field checks its uniqueness. Searches for
+// earlier claims and scenario targets can stop at the first match.
+let {pub} row_field : bytes -> bytes -> u32 -> u32 -> (u32, u32) / fail str, diverge :=
+  | input key i stop -> (
+    let (start, last) := first_field input key i stop;
+    match last with
+      | _ when last = stop -> (stop, stop)
+      | _ -> (
+        let (_, end) := first_field input key (last + 1) stop;
+        match end with
+          | _ when end = stop -> (start, last)
+          | _                 -> fail "rows: duplicate field"
+      )
+  )
+
+// Only a quoted key followed by a colon introduces a value. Return
+// stop + 1 for an absent key and stop for a colon missing its value.
+let value_at : bytes -> bytes -> u32 -> u32 -> u32 / diverge :=
+  | input key i stop when i < stop ∧ slice.len key ≤ stop - i -> (
+    match bytes_match input i key 0 (slice.len key) with
+      | false -> value_at input key (i + 1) stop
+      | true  -> (
+        let colon := spaces_end input (i + slice.len key) stop;
+        match colon < stop ∧ colon < slice.len input with
+          | true when input[colon] = 58 -> spaces_end input (colon + 1) stop
+          | _                           -> value_at input key (i + 1) stop
+      )
+  )
+  | _ _ _ stop -> stop + 1
+
+let {pub} first_field :
+  bytes -> bytes -> u32 -> u32 -> (u32, u32) / fail str, diverge :=
+  | input key i stop -> match value_at input key i stop with
+    | at when stop < at -> (stop, stop)
+    | at                -> string_at input at stop
+
+// Check duplicates across the whole row before assigning the three
+// values to an object. A flat control has no expect key.
+let {pub} check_expect :
+  bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) ->
+    () / fail str, diverge :=
+  | input start stop (status, _) (rule, _) (feature, _) -> (
+    let key := bytes "\"expect\"";
+    let at  := value_at input key start stop;
+    match at with
+      | _ when stop < at -> ()
+      | _ when at < stop ∧ at < slice.len input ∧ (input[at] = 123) -> (
+        match value_at input key (at + 1) stop ≤ stop with
+          | true  -> fail "rows: duplicate field"
+          | false -> ()
+      )
+      | _ -> fail "rows: expected an object";
+    members input start stop at 0 false (status, rule, feature)
+  )
+
+// Depth one is the row. Only the object opened at expect can
+// supply values at depth two. Skip quoted braces and brackets.
+let members :
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32, u32) ->
+    () / fail str, diverge :=
+  | input i stop at depth inside fields when i < stop ∧ i < slice.len input -> (
+    match input[i] with
+      | 34 -> (
+        let (first, last) := string_end input (i + 1) (i + 1) stop;
+        let (status, rule, feature) := fields;
+        let named := decide_bool (
+          (first = status) ∨ (first = rule) ∨ (first = feature)
+        );
+        match named with
+          | false -> ()
+          | true when stop < at ∧ (depth = 1)          -> ()
+          | true when inside ∧ decide_bool (depth = 2) -> ()
+          | _ -> fail "rows: misplaced expectation";
+        members input (last + 1) stop at depth inside fields
+      )
+      | _ when (i = at) ∧ ¬(depth = 1) -> fail "rows: misplaced expectation"
+      | c when (c = 123) ∨ (c = 91)    ->
+        members input (i + 1) stop at (depth + 1) (inside ∨ decide_bool (i = at)) fields
+      | c when (c = 125) ∨ (c = 93)    -> (
+        match depth with
+          | 0 -> fail "rows: unexpected close"
+          | _ -> members input (i + 1) stop at (depth - 1) (inside ∧ (2 < depth)) fields
+      )
+      | _ -> members input (i + 1) stop at depth inside fields
+  )
+  | _ _ _ _ 0 _ _ -> ()
+  | _ _ _ _ _ _ _ -> fail "rows: unclosed object"

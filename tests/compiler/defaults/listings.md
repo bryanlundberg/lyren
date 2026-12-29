@@ -165,9 +165,25 @@ used to pass just like `"rule":"type"`. Adding `"rule":"entries"` to
 listing unchanged. The [controls](probes/probes.lyr) keep the verdict
 fixed and check the omitted, correct, swapped and combined keys.
 
+## Reading an expected result
+
+The [field reader](fields/fields.lyr) checks the scope of the verdict
+fields when a fixture has a reply. The two construction catalogs put
+`status`, `rule` and `feature` directly inside one `expect` object.
+A control with no `expect` can put them directly on the row. A quoted
+brace or bracket is text. The reader still uses literal strings and
+does not validate general JSON.
+
+For example, moving the rule of `byte` out of `expect` used to leave
+`rows.txt` unchanged. The [group controls](groups.lyr) also try a rule
+in a sibling object and one under an array. A second `expect`, even
+an empty object, fails. Checking for duplicate fields across the whole
+row first catches a second copy outside the object. Pending scenarios
+still need no verdict.
+
 ## Duplicate fields
 
-The [reader](check.lyr) accepts at most one occurrence of each field
+The [reader](fields/fields.lyr) accepts at most one occurrence of each field
 it uses on a row. Otherwise two readers could select different values
 for the same comparison. For example, adding a second `"rule": "scope"`
 after `"rule": "type"` in the row for `byte` used to leave the full listing

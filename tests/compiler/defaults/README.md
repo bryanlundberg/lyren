@@ -29,14 +29,12 @@ checker as the fixtures, [generator request P](../../../lyren/generate/program.m
 the host runtime, a wide binder and the process linker. The comparator no
 longer links the parser or the shared guard reader.
 
-The driver assembles the request filter first. The filter then writes
-the parser request for each other full program with `--unit NAME`.
-All four start with `I` and the comparison, list and host modules.
-`check` needs only these modules. `controls`, `groups` and `observe`
-also use time and process. The observer and controls import the
-observation plan and the [settling helper](stages/stages.lyr).
-Both `controls` and `groups` import the
-[binary request checks](probes/probes.lyr) as `env.probes`.
+The driver builds the request filter first. Its `--unit NAME` writes
+`I`, the comparison, list and host modules, then the rest of each program.
+`check` adds the [row reader](fields/fields.lyr). The other three use
+time and process. The observer and controls import the observation plan
+and [settling helper](stages/stages.lyr). Both `controls` and `groups`
+import the [binary request checks](probes/probes.lyr) as `env.probes`.
 Only `groups` imports the [destruction table](traces/traces.lyr).
 The filter closes each package source with its module header. An unknown
 name fails before the first byte. A failed read stops the build before
@@ -479,6 +477,8 @@ lyr=${LYREN:-$(cat .work/boot-path)}
 {
   printf I
   cat lyren/std/next/{cmp,list,host}.lyr
+  cat tests/compiler/defaults/fields/fields.lyr
+  printf '\nlet env.module := env.fields\n\n'
   cat tests/compiler/defaults/check.lyr
 } > "$w/check-source"
 "$w/request" --unit check | cmp - "$w/check-source"
