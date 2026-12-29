@@ -346,6 +346,13 @@ a value above the range of `u32` and a guard before the first numeral. The width
 is shared by all calls, as for a number in the body. A constructor alone still lets
 each call choose the type of its payload.
 
+A character pattern tells the input of a declaration its type, even in
+a guard before that pattern. A [text pattern](guards.md#text-patterns)
+takes its type from the comparison in the guard. The unannotated
+`let red := | "red" -> true | _ -> false` takes a view (`str` at this
+stage). Write `string -> bool` to take an owner. See the
+[shared inputs](../.x/tests/types/clauses/shared.lyr).
+
 ## A clause applied where it stands
 
 A call may apply a clause value where it stands, as `(| n -> n + 1) (u32 2)` does.

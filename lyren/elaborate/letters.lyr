@@ -24,35 +24,43 @@ let check_letters : bytes -> bytes -> u32 -> u32 -> u32 :=
     )
     | _ -> 0
 
-// A numeral fixes no width. Leave this input to the calls of the function.
-let numeric_arms : bytes -> bytes -> u32 -> bool :=
-  | b e arm -> match arm with
-    | 0 -> false
-    | _ when opposite (elaborate_step e (node_start b arm)) -> false
+// A character fixes the input even in a guard before that arm. A number
+// leaves its width to calls and a text takes its type from equality.
+// For a text, test_text puts a name at the start of its test, before any
+// guard the clause had.
+let subject_arms : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e input arm -> match arm with
+    | 0 -> (input, 0)
+    | _ when opposite (elaborate_step e (node_start b arm)) -> (0,     0)
     | _ -> (
-      let (head, _) := pattern_parts b (first_child b arm);
-      match counting_node b head with
-        | true  -> true
-        | false -> numeric_arms b e (next_sibling b arm)
+      let patterns := first_child b arm;
+      let (head, _) := pattern_parts b patterns;
+      let guard  := next_sibling b patterns;
+      let tested := match node_is b guard tree_guard with
+        | false -> false
+        | true  -> node_start b (first_child b guard) = node_start b head;
+      match true with
+        | _ when is_char b head      -> (input, type_char)
+        | _ when numeral_node b head -> (0, 0)
+        | _ when tested              -> (0, 0)
+        | _                          -> subject_arms b e input (next_sibling b arm)
     )
 
-// The arms of a constructor match determine the domain. Unlike a name
-// waiting for its callers, this input must not hide errors in the arms.
-let inferred_subject : bytes -> bytes -> u32 -> u32 :=
+// The input whose patterns tell its type and the scalar kind, if any.
+// The arms of a constructor match may leave parameters to generalize.
+let inferred_subject : bytes -> bytes -> u32 -> (u32, u32) :=
   | b e clause -> match clause with
-    | 0 -> 0
+    | 0 -> (0, 0)
     | _ -> (
       let patterns := first_child b clause;
       let input    := first_child b patterns;
       let body     := next_sibling b patterns;
       match true with
-        | _ when 0 < next_sibling b input -> 0
-        | _ when 0 < input_type b input   -> 0
+        | _ when 0 < next_sibling b input -> (0, 0)
+        | _ when 0 < input_type b input   -> (0, 0)
         | _ when node_with b body tree_match match_of_clauses ->
-          match numeric_arms b e (first_arm b body) with
-            | true  -> 0
-            | false -> input
-        | _                                                   -> 0
+          subject_arms b e input (first_arm b body)
+        | _                                                   -> (0, 0)
     )
 
 // The type of that input while its clause is checked, or zero. Each unknown that is
@@ -101,12 +109,16 @@ let runs_of_moves : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
 
 let generalize_subject : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e clause ty -> match inferred_subject b e clause with
-    | 0 -> 0
-    | _ when elaborate_failed e -> 0
-    | input -> match name_letters b e input ty with
-      | false -> unsupported e missing_generic (node_start b input)
-      | true  -> state_inputs e ty
+  | b e clause ty -> (
+    let (input, kind) := inferred_subject b e clause;
+    match true with
+      | _ when input = 0          -> 0
+      | _ when 0 < kind           -> 0
+      | _ when elaborate_failed e -> 0
+      | _ -> match name_letters b e input ty with
+        | false -> unsupported e missing_generic (node_start b input)
+        | true  -> state_inputs e ty
+  )
 
 // The match that the parse filter made of the clauses of this declaration, see
 // arms.lyr, or zero if they have no parameter to rename.
