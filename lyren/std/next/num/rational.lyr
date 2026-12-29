@@ -135,14 +135,15 @@ let shortened : u32 -> (u128, u64) -> u64 :=
 
 // x without its sign.
 let {pub} absolute : ref ratio -> result ratio cause :=
-  | x -> fitted positive (u128 (size x.top)) (some x.low)
+  | x -> reduced positive (size x.top) x.low
 
 let reduced : sign -> u64 -> u64 -> result ratio cause :=
-  | s 1 d -> fitted_u64 s 1 d
-  | s a d -> match u64.gcd a d with
-    | 0 -> err by_zero
-    | 1 -> fitted_u64 s a d
-    | g -> fitted_u64 s (div a g) (div d g)
+  | _ _ 0 -> err by_zero
+  | _ 0 _ -> ok (whole 0)
+  | s a d -> (
+    let (m, n) := cancelled a d;
+    fitted_u64 s m n
+  )
 
 let fitted_u64 : sign -> u64 -> u64 -> result ratio cause :=
   | positive m n when m < 0x8000000000000000 ->
@@ -181,7 +182,7 @@ let {pub} less : ref ratio -> ref ratio -> result ratio cause :=
 let {pub} times : ref ratio -> ref ratio -> result ratio cause :=
   | y x -> (
     let s := joined (side x.top) (side y.top);
-    crossed s (size x.top) x.low (size y.top) y.low
+    product s (size x.top) x.low (size y.top) y.low
   )
 
 let {pub} over : ref ratio -> ref ratio -> result ratio cause :=
@@ -189,28 +190,67 @@ let {pub} over : ref ratio -> ref ratio -> result ratio cause :=
     | 0 -> err by_zero
     | n -> (
       let s := joined (side x.top) (side y.top);
-      crossed s (size x.top) x.low n (size y.top)
+      product s (size x.top) x.low n (size y.top)
     )
 
 let fitted_i64 : option i64 -> result ratio cause :=
   | some n -> ok (whole n)
   | none   -> err out_of_range
 
+// A record written by its parts may still have common factors.
+// When both raw products fit in a word, one reduction handles all
+// four possible cancellations. Otherwise reduce each operand before
+// crossing. The reciprocal in over can have a full u64 numerator.
+let product : sign -> u64 -> u64 -> u64 -> u64 -> result ratio cause :=
+  | _ _ 0 _ _ -> err by_zero
+  | _ _ _ _ 0 -> err by_zero
+  | _ 0 _ _ _ -> ok (whole 0)
+  | _ _ _ 0 _ -> ok (whole 0)
+  | s a b c d -> match (checked.mul a c, checked.mul b d) with
+    | (some m, some n) -> reduced s m n
+    | _ -> (
+      let (x, y) := cancelled a b;
+      let (u, v) := cancelled c d;
+      crossed s x y u v
+    )
+
+let cancelled : u64 -> u64 -> (u64, u64) :=
+  | a 1 -> (a, 1)
+  | 1 b -> (1, b)
+  | a b -> match u64.gcd a b with
+    | 0 -> (a, b)
+    | 1 -> (a, b)
+    | g -> (div a g, div b g)
+
 // a / b * (c / d) with a sign, for two ratios without a common divisor. Only a and d
 // or c and b can still share one, and without it both products are the parts of the
 // answer. So one that does not fit means that the answer does not either.
 let crossed : sign -> u64 -> u64 -> u64 -> u64 -> result ratio cause :=
-  | s a b c d -> match u64.gcd a d with
-    | 0 -> err by_zero
-    | g -> match u64.gcd c b with
-      | 0 -> err by_zero
-      | h ->
-        fitted s (u128 (div a g) * u128 (div c h)) (checked.mul (div b h) (div d g))
+  | s a b c d -> (
+    let (x, v) := cancelled a d;
+    let (u, y) := cancelled c b;
+    fitted s (u128 x * u128 u) (checked.mul y v)
+  )
+
+// A common denominator needs only one reduction, including when the
+// sum itself has 65 bits. With different denominators, try the raw
+// numerator and denominator before paying for two input reductions.
+let joined_sum : sign -> ref ratio -> ref ratio -> result ratio cause :=
+  | _ y x when (x.low = 0) ∨ (y.low = 0) -> err by_zero
+  | s y x when x.low = y.low -> over_shared (weighed s y x 1 1) x.low 1 y.low
+  | s y x -> (
+    let (rs, m) := weighed s y x x.low y.low;
+    match checked.mul x.low y.low with
+      | some n when m < 0x10000000000000000 -> reduced rs (low m) n
+      | _ -> match (y.low, x.low) with
+        | (d, b) when 0 < d ∧ 0 < b -> sum_reduced s (exactly y.top d) (exactly x.top b)
+        | _                         -> err by_zero
+  )
 
 // x plus the size of y with the sign s. With g for the common divisor of both
 // denominators the sum is t / (x.low / g * y.low), and what t shares with that
 // divides g, as Knuth shows.
-let joined_sum : sign -> ref ratio -> ref ratio -> result ratio cause :=
+let sum_reduced : sign -> ref ratio -> ref ratio -> result ratio cause :=
   | s y x -> match u64.gcd x.low y.low with
     | 0 -> err by_zero
     | 1 -> (
