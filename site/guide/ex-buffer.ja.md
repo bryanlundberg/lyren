@@ -7,52 +7,56 @@
 :::
 
 ```lyren
-let env.core.bool.(false, true)
-let env.core.num.(u32)
-let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.core.(
+  array.(array, slice),
+  effect.(log, state),
+  mem.(mut),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str),
+)
+
+let env.std.(encoding.hex, io.(println))
 
 let main :=
   | () -> (
-    let buf := alloc 16;
-    let n   := fill buf 0;
-    let _   := reverse buf 0 n;
-    let _   := show buf 0 n;
-    write 10
+    let buf := mut [u8 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let n   := fill (str.bytes "straw\n") buf 0;
+    reverse buf 0 n;
+    show buf[0..16] n
   )
 
-let fill : bytes -> u32 -> u32 :=
-  | buf i -> match i < size buf with
-    | false -> i
-    | true  -> (
-      let b := read 0;
-      match b with
-        | 4294967295 -> i
-        | 10         -> i
-        | _ -> (
-          let _ := put (buf, (i, b));
-          fill buf (i + 1)
-        )
-    )
+let fill : bytes -> mut (array u8 16) -> u32 -> u32 / state :=
+  | input buf i when i < 16 -> (
+    match slice.get i input with
+      | none    -> i
+      | some 10 -> i
+      | some b  -> (
+        buf[i] := u8 b;
+        fill input buf (i + 1)
+      )
+  )
+  | _ _ i -> i
 
-let reverse : bytes -> u32 -> u32 -> u32 :=
-  | buf lo hi -> match lo + 1 < hi with
-    | false -> 0
-    | true  -> (
-      let last  := hi - 1;
-      let saved := get (buf, lo);
-      let _     := put (buf, (lo, get (buf, last)));
-      let _     := put (buf, (last, saved));
-      reverse buf (lo + 1) last
-    )
+let reverse : mut (array u8 16) -> u32 -> u32 -> () / state :=
+  | buf lo hi when 1 < hi ∧ lo < hi - 1 ∧ hi ≤ 16 -> (
+    let last  := hi - 1;
+    let saved := buf[lo];
+    buf[lo] := buf[last];
+    buf[last] := saved;
+    reverse buf (lo + 1) (hi - 1)
+  )
+  | _ _ _ -> ()
 
-let show : bytes -> u32 -> u32 -> u32 :=
-  | buf i n -> match i < n with
-    | false -> 0
-    | true  -> (
-      let _ := write (get (buf, i));
-      show buf (i + 1) n
-    )
+let show : bytes -> u32 -> () / log :=
+  | data n when n ≤ slice.len data -> (
+    let result := data[0..n];
+    match str.from_utf8 result with
+      | ok line -> println "${line}"
+      | err _   -> println (hex.encode hex.upper result)
+  )
+  | _ _ -> println "invalid length"
 
 ```
 
@@ -62,15 +66,17 @@ Playground で開く
 
 ## 実行する {#section-1}
 
-標準入力が `straw` なら，出力は `warts` と改行です．中央の `r` は動きません．入力が空なら改行だけが出ます．
+`main` の文字列が `"straw\n"` なら，出力は `warts` と改行です．中央の `r` は動きません．入力が空なら改行だけが出ます．
 
 ## 両端から内側へ進む {#section-2}
 
-`fill` が返す 5 は，最後のバイトの一つ先を指す `hi` の初期値です．`lo` の値を取っておいてから，そこに `hi - 1` の値を書き込みます．次の呼び出しでは交換済みの両端を除きます．残りが 2 バイト未満になれば，あとは `show` で同じバッファを先頭から順に表示できます．
+`fill` が返す 5 は，最後のバイトの一つ先を指す `hi` の初期値です．`lo` の値を取っておいてから，そこに `hi - 1` の値を書き込みます．次の呼び出しでは交換済みの両端を除きます．残りが 2 バイト未満になれば，`show` が同じバッファの先頭から `n` バイトを順に読みます．
+
+このプログラムが並べ替えるのはバイトです．`"é"` を試しましょう．UTF-8 の 2 バイト `C3 A9` が `A9 C3` になり，UTF-8 の文字列として読めなくなります．その場合はバイト列を十六進数で `A9C3` と表示します．
 
 ## バッファをいっぱいにする {#section-3}
 
-`abcdefghijklmnopq` を入力しましょう．先頭に出るのは `q` と `p` のどちらでしょうか．
+文字列を `"abcdefghijklmnopq"` に変えましょう．先頭に出るのは `q` と `p` のどちらでしょうか．
 
 :::answer 答えを確認する
 出力は `ponmlkjihgfedcba` と改行です．添字 15 に入るのは `p` です．添字が 16 になると容量の上限に達するため，`fill` は `q` を読む前に終了します．
@@ -79,5 +85,5 @@ Playground で開く
 ## 参照資料 {#section-4}
 
 :::sources
-[S0 · Evaluation](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing)
 :::

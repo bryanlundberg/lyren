@@ -7,52 +7,56 @@ In a five-byte word, swap the first and last bytes, then the second and fourth. 
 :::
 
 ```lyren
-let env.core.bool.(false, true)
-let env.core.num.(u32)
-let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.core.(
+  array.(array, slice),
+  effect.(log, state),
+  mem.(mut),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, str),
+)
+
+let env.std.(encoding.hex, io.(println))
 
 let main :=
   | () -> (
-    let buf := alloc 16;
-    let n   := fill buf 0;
-    let _   := reverse buf 0 n;
-    let _   := show buf 0 n;
-    write 10
+    let buf := mut [u8 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let n   := fill (str.bytes "straw\n") buf 0;
+    reverse buf 0 n;
+    show buf[0..16] n
   )
 
-let fill : bytes -> u32 -> u32 :=
-  | buf i -> match i < size buf with
-    | false -> i
-    | true  -> (
-      let b := read 0;
-      match b with
-        | 4294967295 -> i
-        | 10         -> i
-        | _ -> (
-          let _ := put (buf, (i, b));
-          fill buf (i + 1)
-        )
-    )
+let fill : bytes -> mut (array u8 16) -> u32 -> u32 / state :=
+  | input buf i when i < 16 -> (
+    match slice.get i input with
+      | none    -> i
+      | some 10 -> i
+      | some b  -> (
+        buf[i] := u8 b;
+        fill input buf (i + 1)
+      )
+  )
+  | _ _ i -> i
 
-let reverse : bytes -> u32 -> u32 -> u32 :=
-  | buf lo hi -> match lo + 1 < hi with
-    | false -> 0
-    | true  -> (
-      let last  := hi - 1;
-      let saved := get (buf, lo);
-      let _     := put (buf, (lo, get (buf, last)));
-      let _     := put (buf, (last, saved));
-      reverse buf (lo + 1) last
-    )
+let reverse : mut (array u8 16) -> u32 -> u32 -> () / state :=
+  | buf lo hi when 1 < hi ∧ lo < hi - 1 ∧ hi ≤ 16 -> (
+    let last  := hi - 1;
+    let saved := buf[lo];
+    buf[lo] := buf[last];
+    buf[last] := saved;
+    reverse buf (lo + 1) (hi - 1)
+  )
+  | _ _ _ -> ()
 
-let show : bytes -> u32 -> u32 -> u32 :=
-  | buf i n -> match i < n with
-    | false -> 0
-    | true  -> (
-      let _ := write (get (buf, i));
-      show buf (i + 1) n
-    )
+let show : bytes -> u32 -> () / log :=
+  | data n when n ≤ slice.len data -> (
+    let result := data[0..n];
+    match str.from_utf8 result with
+      | ok line -> println "${line}"
+      | err _   -> println (hex.encode hex.upper result)
+  )
+  | _ _ -> println "invalid length"
 
 ```
 
@@ -62,15 +66,17 @@ Open in Playground
 
 ## Run it {#section-1}
 
-With `straw` on standard input, expect `warts` and a newline. The middle `r` stays put. An empty input produces just a newline.
+With `"straw\n"` in `main`, expect `warts` and a newline. The middle `r` stays put. An empty input produces just a newline.
 
 ## Move both ends inward {#section-2}
 
-`fill` returns 5, so `hi` starts one past the last byte. Save the byte at `lo` before overwriting it with the byte at `hi - 1`. The next call skips both positions. Once fewer than two bytes remain, `show` can print the same buffer in index order.
+`fill` returns 5, so `hi` starts one past the last byte. Save the byte at `lo` before overwriting it with the byte at `hi - 1`. The next call skips both positions. Once fewer than two bytes remain, `show` reads the first `n` bytes of the same buffer in index order.
+
+The program rearranges bytes. Try `"é"`. Its two UTF-8 bytes `C3 A9` become `A9 C3`, which cannot form a UTF-8 string. In that case the program shows the bytes in hexadecimal as `A9C3`.
 
 ## Fill every slot {#section-3}
 
-Try `abcdefghijklmnopq`. Will the output start with `q` or `p`?
+Try `"abcdefghijklmnopq"`. Will the output start with `q` or `p`?
 
 :::answer Check your answer
 You get `ponmlkjihgfedcba` and a newline. The byte at index 15 is `p`. At index 16 the capacity check stops `fill` before it reads `q`.
@@ -79,5 +85,5 @@ You get `ponmlkjihgfedcba` and a newline. The byte at index 15 is `p`. At index 
 ## Sources {#section-4}
 
 :::sources
-[S0 · Evaluation](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing)
 :::

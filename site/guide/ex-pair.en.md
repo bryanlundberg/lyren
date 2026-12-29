@@ -1,39 +1,56 @@
 # Swap neighbors
 
-Read the first line two bytes at a time. Print each pair in reverse order.
+Group the bytes of the first line in pairs. Try ASCII text first. Print each pair in reverse order.
 
 :::hint What happens to an odd byte?
-Look for the two arms that write `a` when the second read reaches a line feed or the end of input.
+Find both calls to `finish`. What does it append when `pending` holds a byte?
 :::
 
 ```lyren
-let env.core.num.(u32)
-let env.s0.io.(read, write)
+let env.core.(
+  array.(slice, vec),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str),
+)
+
+let env.std.(encoding.hex, io.(println))
 
 let main :=
   | () -> (
-    let _ := pairs ();
-    write 10
+    let room := arena 4294967295;
+    let out : vec u8 := mut (vec.empty_in room ());
+    pairs (str.bytes "ABCDE\n") 0 none out;
+    match str.from_utf8 (vec.view out) with
+      | ok line -> println "${line}"
+      | err _   -> println (hex.encode hex.upper (vec.view out))
   )
 
-let pairs : () -> u32 :=
-  | () -> (
-    let a := read 0;
-    match a with
-      | 4294967295 -> 0
-      | 10         -> 0
-      | _ -> (
-        let b := read 0;
-        match b with
-          | 4294967295 -> write a
-          | 10         -> write a
-          | _ -> (
-            let _ := write b;
-            let _ := write a;
-            pairs ()
-          )
+let pairs : bytes -> u32 -> option u8 -> mut (vec u8) -> () / state, alloc, fail oom :=
+  | input i pending out when i < slice.len input -> (
+    match (input[i], pending) with
+      | (10, _)     -> finish pending out
+      | (a, none)   -> pairs input (i + 1) (some a) out
+      | (b, some a) -> (
+        add b out;
+        add a out;
+        pairs input (i + 1) none out
       )
   )
+  | _ _ pending out -> finish pending out
+
+let finish : option u8 -> mut (vec u8) -> () / state, alloc, fail oom :=
+  | (some a) out -> add a out
+  | none _       -> ()
+
+let add : u8 -> mut (vec u8) -> () / state, alloc, fail oom :=
+  | byte out -> match vec.push byte out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
 
 ```
 
@@ -43,15 +60,17 @@ Open in Playground
 
 ## Run it {#section-1}
 
-With `ABCDE` on standard input, expect `BADCE` and a newline. Within each of the pairs `AB` and `CD`, the two bytes change places. The last `E` stays put.
+With `"ABCDE\n"` in `main`, expect `BADCE` and a newline. Within each of the pairs `AB` and `CD`, the two bytes change places. The last `E` stays put.
 
 ## Stop between reads {#section-2}
 
-The first read saves a byte in `a`. Only a second data byte lets the program write `b` before `a` and start another pair. If that read finds a newline, the waiting `a` is written once and `main` ends the line.
+The first byte becomes `some a`. When the next byte `b` arrives, the program appends `b` and then `a` to the vector. It passes `none` to the next call. At a line feed or the end of the slice, `finish` appends any waiting byte exactly once.
+
+The program rearranges bytes. Try `"é"`. Its two UTF-8 bytes `C3 A9` become `A9 C3`, which cannot form a UTF-8 string. In that case the program shows the bytes in hexadecimal as `A9C3`.
 
 ## Give the last byte a partner {#section-3}
 
-Try `ABCDEF` without a trailing newline. Then use the original output `BADCE` as input.
+Try `"ABCDEF"` without a trailing newline. Then use the original output `BADCE` as input.
 
 :::answer Check your answer
 The new pair `EF` becomes `FE`, giving `BADCFE`. Swapping `BA` and `DC` internally a second time restores `ABCDE`. Both results end with a newline.
@@ -60,5 +79,5 @@ The new pair `EF` becomes `FE`, giving `BADCFE`. Swapping `BA` and `DC` internal
 ## Sources {#section-4}
 
 :::sources
-[S0 · Evaluation](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing)
 :::

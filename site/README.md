@@ -123,10 +123,10 @@ expandable hints, answers and citations. Keep the example files in `guide/exampl
 The site suite checks the printed program against its executable source.
 
 The lessons `hello`, `functions`, `wrappers`, `ex-tree`, `ex-count`, `ex-run`,
-`ex-letter`, `ex-hex`, `ex-rotate` and the eight repair exercises run in the full
-dialect. Their URLs stay the same. In the counting and ASCII workshops, edit
-the string in `main`. The full worker reads the sample from the program, so
-the companion `.in` file is empty.
+`ex-letter`, `ex-hex`, `ex-rotate`, `ex-pair`, `ex-buffer` and the eight repair
+exercises run in the full dialect. Their URLs stay the same. In the counting,
+ASCII and byte workshops, edit the string in `main`. The full worker reads the
+sample from the program, so the companion `.in` file is empty.
 [lessons.js](public/playground/lessons.js) chooses the
 dialect for both the reader and the Playground. Keep this choice when sharing
 an edit. The reader still runs the lessons that need standard input in S0.

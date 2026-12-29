@@ -143,6 +143,20 @@ test('ASCII lessons keep byte boundaries and non-ASCII text', async () => {
   ])
 })
 
+test('byte lessons stop at LF and expose invalid UTF-8 in hex', async () => {
+  await checkLessons([
+    ['ex-pair', 'ABCDE\n', 'BADCE\n', [
+      ['ABCDEF', 'BADCFE\n'], ['BADCE', 'ABCDE\n'], ['', '\n'], ['\nnext', '\n'],
+      ['A', 'A\n'], ['AB\nC', 'BA\n'], ['é', 'A9C3\n'],
+      ['1234567890123456789', '2143658709214365879\n']
+    ]],
+    ['ex-buffer', 'straw\n', 'warts\n', [
+      ['', '\n'], ['q', 'q\n'], ['abc\ndef', 'cba\n'], ['abcd', 'dcba\n'], ['é', 'A9C3\n'],
+      ['abcdefghijklmnop', 'ponmlkjihgfedcba\n'], ['abcdefghijklmnopq', 'ponmlkjihgfedcba\n']
+    ]]
+  ])
+})
+
 // The sample lives in the source. Some exercises also change a guard or argument.
 async function checkLessons(lessons) {
   const { lessonDialect } = await import('../public/playground/lessons.js')
