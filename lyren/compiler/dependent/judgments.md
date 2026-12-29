@@ -1,4 +1,4 @@
-# A model of dependent functions and booleans
+# A model of dependent functions, pairs and booleans
 
 The [checked model](../../../tests/dependent/library/kernel.lyr) uses the dependent
 dialect of Lyren. Run these commands from the repository root after `./x boot`.
@@ -7,18 +7,21 @@ dialect of Lyren. Run these commands from the repository root after `./x boot`.
 lyr check --dependent tests/dependent/library/kernel.lyr
 lyr types --dependent tests/dependent/library/kernel.lyr
 lyr check --dependent tests/dependent/library/wrong_argument.lyr
+lyr check --dependent tests/dependent/library/wrong_projection.lyr
 ```
 
-The first command accepts. The second lists no admitted axioms. The last
-one must fail with E38. See the [CLI replay](../../../tests/dependent/library/transcript.txt).
+The first command accepts. The second lists no admitted axioms. Both negative
+examples must fail with E38.
+See the [CLI replay](../../../tests/dependent/library/transcript.txt).
 
 ## Judgments
 
 A context G is a small type of environments. A type A in G is a function
 from G to `type 0`. The extension G.A consists of pairs (r, x) with r in G
 and x in A(r). For a type B in G.A write Pi(A,B)(r) for the dependent
-function type taking x in A(r) to B(r, x). These are the formation rules
-of the model. Type equality uses conversion in the host language.
+function type taking x in A(r) to B(r, x). Write S for Sigma(A,B). Its
+elements at r are pairs (x, y) with x in A(r) and y in B(r, x). Type
+equality uses conversion in the host language.
 
 The judgment G ⊢ A has a derivation of type `derives G A`. To check a tree,
 check its children at the indicated indices and compare its result indices
@@ -32,11 +35,19 @@ to the expected ones. Each row is one constructor.
 | substitution | G ⊢ A, s maps H into G | H ⊢ A ∘ s | Evaluate in s(r) |
 | bit | x is false or true | G ⊢ bool | Return x |
 | cases | G ⊢ B(-, false), G ⊢ B(-, true) | G.bool ⊢ B | Select the method at the input |
+| pairing | B in G.A | G.A.B ⊢ S ∘ first ∘ first | Map ((r, x), y) to (x, y) |
+| first | G ⊢ S | G ⊢ A | Return x from the interpreted pair (x, y) |
+| second | B in G.A | G.S ⊢ B ∘ unpack | Return y from (r, (x, y)) |
 
 An argument d of type A determines the environment map taking r to
 (r, meaning(d, r)). Thus `apply` derives ordinary dependent application
 from the last-variable application rule and substitution. The environment
 map determines the result type, even when the argument occurs in it.
+
+For a pair z, `unpack` takes (r, (x, y)) to (r, x). Substitution of z into
+the second rule therefore gives a derivation at B(r, meaning(fst z, r)).
+Conversely, `pack` substitutes two derivations into the pairing rule.
+The second must already be typed over the value of the first.
 
 ## Claims and boundary
 
@@ -44,9 +55,15 @@ By induction, `meaning` maps each derivation of G ⊢ A to a function taking
 every r in G to an element of A(r). The corollary `no_empty` uses an actual
 environment to refute a derivation of the impossible order 1 ≤ 0. The
 equations `beta`, `reindex_twice`, `cases_false` and `cases_true` hold
-by computation for arbitrary premises. The final example applies the
+by computation for arbitrary premises. One example applies the
 identity to true in the environment false. Returning the environment
 instead of the argument breaks the test.
+
+The laws `first_beta` and `second_beta` recover both components of a
+constructed pair. The law `pair_eta` reconstructs the value of any pair.
+All three use reflexivity. A client pairs true with false in a family
+selecting bool at true and the impossible order at false. Reading the
+first component in place of the second fails the final equation.
 
 This is a semantic model. Contexts, families and environment maps are
 Lyren values. Only derivations are inductive syntax. Paths express equations

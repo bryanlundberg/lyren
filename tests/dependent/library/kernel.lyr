@@ -15,6 +15,27 @@ let last : ∀ (g : type 0) (a : g -> type 0) -> extended g a -> type 0 :=
 let pi : ∀ (g : type 0) (a : g -> type 0) -> (extended g a -> type 0) -> g -> type 0 :=
   | g a b r -> ∀ (x : a r) -> b (r, x)
 
+let sigma :
+  ∀ (g : type 0) (a : g -> type 0) -> (extended g a -> type 0) -> g -> type 0 :=
+  | g a b r -> (x : a r, b (r, x))
+
+let components :
+  ∀ (g : type 0) (a : g -> type 0) -> (extended g a -> type 0) -> type 0 :=
+  | g a b -> extended (extended g a) b
+
+let pairs : ∀ (g : type 0) (a : g -> type 0) -> (extended g a -> type 0) -> type 0 :=
+  | g a b -> extended g (sigma g a b)
+
+let packed :
+  ∀ (g : type 0) (a : g -> type 0) (b : extended g a -> type 0) ->
+    components g a b -> type 0 :=
+  | g a b r -> sigma g a b r.0.0
+
+let fiber :
+  ∀ (g : type 0) (a : g -> type 0) (b : extended g a -> type 0) ->
+    pairs g a b -> type 0 :=
+  | g a b r -> b (r.0, r.1.0)
+
 let along : ∀ (g h : type 0) -> (g -> type 0) -> (h -> g) -> h -> type 0 :=
   | g h a s r -> a (s r)
 
@@ -41,36 +62,88 @@ let derives : ∀ (g : type 0) -> (g -> type 0) -> type 1 := (
   | substitution {
     g h : type 0
   } {a : g -> type 0} {s : h -> g} (derives g a) : derives h (along g h a s)
-  | bit   {g : type 0} {x : bool} : derives g (| (r : g) -> bool)
-  | cases {
+  | bit     {g : type 0} {x : bool} : derives g (| (r : g) -> bool)
+  | cases   {
     g : type 0
   } {
     a : bits g -> type 0
   } (derives g (side g a false), derives g (side g a true)) : derives (bits g) a
+  | pairing {
+    g : type 0
+  } {
+    a : g -> type 0
+  } {b : extended g a -> type 0} : derives (components g a b) (packed g a b)
+  | first   {
+    g : type 0
+  } {
+    a : g -> type 0
+  } {b : extended g a -> type 0} (derives g (sigma g a b)) : derives g a
+  | second  {
+    g : type 0
+  } {a : g -> type 0} {b : extended g a -> type 0} : derives (pairs g a b) (fiber g a b)
 )
+
+// Named methods keep the interpreter small when substitution unfolds it.
+let eval_variable : ∀ {g : type 0} {a : g -> type 0} (r : extended g a) -> a r.0 :=
+  | r -> r.1
+
+let eval_abstraction :
+  ∀ {g : type 0} {a : g -> type 0} {b : extended g a -> type 0}
+      (d : derives (extended g a) b) (f : ∀ (r : extended g a) -> b r) (r : g)
+      (x : a r) ->
+    b (r, x) :=
+  | d f r x -> f (r, x)
+
+let eval_application :
+  ∀ {g : type 0} {a : g -> type 0} {b : extended g a -> type 0}
+      (d : derives g (pi g a b)) (f : ∀ (r : g) -> pi g a b r) (r : extended g a) ->
+    b r :=
+  | d f r -> f r.0 r.1
+
+let eval_substitution :
+  ∀ {g h : type 0} {a : g -> type 0} {s : h -> g} (d : derives g a)
+      (f : ∀ (r : g) -> a r) (r : h) ->
+    a (s r) :=
+  | d f r -> f (s r)
+
+let eval_bit : ∀ {g : type 0} {x : bool} (r : g) -> bool :=
+  | r -> x
+
+let eval_cases :
+  ∀ {g : type 0} {a : bits g -> type 0}
+      (d : (derives g (side g a false), derives g (side g a true)))
+      (l : ∀ (r : g) -> side g a false r) (h : ∀ (r : g) -> side g a true r)
+      (r : bits g) ->
+    a r :=
+  | d l h r -> elim (| (x : bool) -> a (r.0, x)) (l r.0) (h r.0) r.1
+
+let eval_pairing :
+  ∀ {g : type 0} {a : g -> type 0} {b : extended g a -> type 0}
+      (r : components g a b) ->
+    sigma g a b r.0.0 :=
+  | r -> (r.0.1, r.1)
+
+let eval_first :
+  ∀ {g : type 0} {a : g -> type 0} {b : extended g a -> type 0}
+      (d : derives g (sigma g a b)) (f : ∀ (r : g) -> sigma g a b r) (r : g) ->
+    a r :=
+  | d f r -> (f r).0
+
+let eval_second :
+  ∀ {g : type 0} {a : g -> type 0} {b : extended g a -> type 0} (r : pairs g a b) ->
+    b (r.0, r.1.0) :=
+  | r -> r.1.1
+
+let interpretation : ∀ (g : type 0) (a : g -> type 0) -> derives g a -> type 0 :=
+  | g a d -> ∀ (r : g) -> a r
 
 // Interpret each derivation by induction, with exactly one method per rule.
 // Neither a hypothesis of the conclusion nor an axiom is an input.
 let {pub} meaning :
-  ∀ {g : type 0} {a : g -> type 0} -> derives g a -> ∀ (r : g) -> a r := elim (
-    | (g : type 0) (a : g -> type 0) (d : derives g a) -> ∀ (r : g) -> a r
-  ) (| {g : type 0} {a : g -> type 0} (r : extended g a) -> r.1) (
-    | {g : type 0} {a : g -> type 0} {b : extended g a -> type 0}
-      (d : derives (extended g a) b) (f : ∀ (r : extended g a) -> b r) (r : g)
-      (x : a r) -> f (r, x)
-  ) (
-    | {g : type 0} {a : g -> type 0} {b : extended g a -> type 0}
-      (d : derives g (pi g a b)) (f : ∀ (r : g) -> pi g a b r) (r : extended g a) ->
-        f r.0 r.1
-  ) (
-    | {g h : type 0} {a : g -> type 0} {s : h -> g} (d : derives g a)
-      (f : ∀ (r : g) -> a r) (r : h) -> f (s r)
-  ) (| {g : type 0} {x : bool} (r : g) -> x) (
-    | {g : type 0} {a : bits g -> type 0}
-      (d : (derives g (side g a false), derives g (side g a true)))
-      (l : ∀ (r : g) -> side g a false r) (h : ∀ (r : g) -> side g a true r)
-      (r : bits g) -> elim (| (x : bool) -> a (r.0, x)) (l r.0) (h r.0) r.1
-  )
+  ∀ {g : type 0} {a : g -> type 0} -> derives g a -> ∀ (r : g) -> a r :=
+  elim
+    interpretation eval_variable eval_abstraction eval_application eval_substitution
+    eval_bit eval_cases eval_pairing eval_first eval_second
 
 // Extend an environment by the value of a derived argument.
 let plug : ∀ {g : type 0} {a : g -> type 0} -> derives g a -> g -> extended g a :=
@@ -135,3 +208,57 @@ let {pub} result : derives bool flags :=
   apply {g := bool} {a := flags} {b := last bool flags} identity actual
 
 let computed : meaning result false = true := refl
+
+// Instantiate the last two variables by arbitrary derivations. The second
+// conclusion already contains the value of the first.
+let pack :
+  ∀ {g : type 0} {a : g -> type 0} (b : extended g a -> type 0) (x : derives g a) ->
+    derives g (along (extended g a) g b (plug x)) -> derives g (sigma g a b) :=
+  | b x y -> substitution {g := components g a b} {h := g} {a := packed g a b} {
+    s :=
+      | r -> (plug x r, meaning y r)
+  } (pairing {g := g} {a := a} {b := b})
+
+let fst :
+  ∀ {g : type 0} {a : g -> type 0} (b : extended g a -> type 0) ->
+    derives g (sigma g a b) -> derives g a :=
+  | b -> first {g := g} {a := a} {b := b}
+
+let snd :
+  ∀ {g : type 0} {a : g -> type 0} (b : extended g a -> type 0)
+      (z : derives g (sigma g a b)) ->
+    derives g (along (extended g a) g b (plug (fst b z))) :=
+  | b z ->
+    substitution {g := pairs g a b} {h := g} {a := fiber g a b} {s := plug z} (
+      second {g := g} {a := a} {b := b}
+    )
+
+let first_beta :
+  ∀ {g : type 0} {a : g -> type 0} (b : extended g a -> type 0) (x : derives g a)
+      (y : derives g (along (extended g a) g b (plug x))) (r : g) ->
+    meaning (fst b (pack b x y)) r = meaning x r :=
+  | b x y r -> refl
+
+let second_beta :
+  ∀ {g : type 0} {a : g -> type 0} (b : extended g a -> type 0) (x : derives g a)
+      (y : derives g (along (extended g a) g b (plug x))) (r : g) ->
+    meaning (snd b (pack b x y)) r = meaning y r :=
+  | b x y r -> refl
+
+let pair_eta :
+  ∀ {g : type 0} {a : g -> type 0} (b : extended g a -> type 0)
+      (z : derives g (sigma g a b)) (r : g) ->
+    meaning (pack b (fst b z) (snd b z)) r = meaning z r :=
+  | b z r -> refl
+
+// Only the true branch of the family admits the second component.
+let other : derives bool flags := bit {g := bool} {x := false}
+
+let row : extended bool flags -> type 0 :=
+  | r -> elim (| (x : bool) -> type 0) (1 ≤ 0) bool r.1
+
+let entry : derives bool (sigma bool flags row) := pack row actual other
+
+let {pub} selected : derives bool flags := snd row entry
+
+let observed : meaning selected true = false := refl
