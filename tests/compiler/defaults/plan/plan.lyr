@@ -17,6 +17,7 @@ let {pub} fixture_use := (
 // The length sent back excludes the checker's final newline.
 let {pub} listing := (
   | empty_verdict
+  | malformed_verdict
   | verdict_only u32
   | with_run     u32
 )
@@ -24,13 +25,30 @@ let {pub} listing := (
 let {pub} observation : fixture_use -> bytes -> u32 -> bytes -> listing / diverge :=
   | _ _ 0 _ -> empty_verdict
   | _ said n _ when slice.len said < n -> empty_verdict
-  | only_checked _ n _                 -> verdict_only (n - 1)
-  | run_if_accepted said n accepted when slice.len accepted ≤ n -> (
+  | use said n accepted -> match whole_line said 0 n with
+    | true  -> classify use said n accepted
+    | false -> malformed_verdict
+
+let classify : fixture_use -> bytes -> u32 -> bytes -> listing / diverge :=
+  | use said n accepted when slice.len accepted < n -> (
     match prefix said accepted 0 with
-      | true  -> with_run (n - 1)
       | false -> verdict_only (n - 1)
+      | true when slice.len accepted + 1 < n -> malformed_verdict
+      | true -> match use with
+        | only_checked    -> verdict_only (n - 1)
+        | run_if_accepted -> with_run (n - 1)
   )
   | _ _ n _ -> verdict_only (n - 1)
+
+// The only LF must end the reply. Dropping an unchecked final byte
+// could turn a broken acceptance into permission to run a fixture.
+let whole_line : bytes -> u32 -> u32 -> bool / diverge :=
+  | said i n when i < n ∧ i < slice.len said -> (
+    match said[i] with
+      | 10 -> decide_bool (i + 1 = n)
+      | _  -> whole_line said (i + 1) n
+  )
+  | _ _ _ -> false
 
 let prefix : bytes -> bytes -> u32 -> bool / diverge :=
   | said word i when i < slice.len word ∧ i < slice.len said -> (

@@ -1,13 +1,15 @@
 // Suite 39. Check the comparator itself. A failed run has to name the
 // right row and reason. A crash or an unrelated rejection cannot pass.
 let env.core.(
-  effect.(attempt, fail),
+  effect.(attempt, diverge, fail),
   num.(u8, u32),
   option.(none, option, some),
   result.(err, ok),
   task.(async),
   text.(str, string),
 )
+
+let env.plan.(malformed_verdict, observation, only_checked, run_if_accepted)
 
 let env.std.(
   host.(
@@ -17,7 +19,7 @@ let env.std.(
   process,
 )
 
-let main : () -> exit / async, io, process :=
+let main : () -> exit / async, diverge, io, process :=
   | () -> match argument 0 with
     | none -> failure 1
     | some mode when string.view mode = "--suite" -> (
@@ -29,7 +31,7 @@ let main : () -> exit / async, io, process :=
 
 // Stage the group's binary output before starting the controls. A failed
 // group may already have written valid rows. Never compare that prefix.
-let suite : str -> exit / async, io, process :=
+let suite : str -> exit / async, diverge, io, process :=
   | dir -> (
     let collect :=
       program "${dir}defaults-groups"
@@ -45,7 +47,7 @@ let suite : str -> exit / async, io, process :=
       )
   )
 
-let check_suite : str -> exit / async, io, process :=
+let check_suite : str -> exit / async, diverge, io, process :=
   | dir -> (
     let path    := "${dir}defaults-compare";
     let input   := some "${dir}defaults-input";
@@ -53,7 +55,7 @@ let check_suite : str -> exit / async, io, process :=
     run (string.view path) input request
   )
 
-let run : str -> option string -> option string -> exit / async, io, process :=
+let run : str -> option string -> option string -> exit / async, diverge, io, process :=
   | path input request -> match with attempt (controls path request) with
     | ok ()   -> (
       match input with
@@ -83,7 +85,7 @@ let replay : str -> string -> exit / async, io, process :=
       )
   )
 
-let controls : str -> option string -> () / async, fail str, process :=
+let controls : str -> option string -> () / async, diverge, fail str, process :=
   | path request -> (
     bare_id path;
     verdicts path;
@@ -92,6 +94,7 @@ let controls : str -> option string -> () / async, fail str, process :=
     headers path;
     repeated_row path;
     bounds path;
+    framing ();
     requests request
   )
 
@@ -253,6 +256,21 @@ let double : u32 -> string -> string :=
   | n text -> match n with
     | 0 -> text
     | _ -> double (n - 1) "${text}${text}"
+
+// Neither an extra byte nor a second reply may turn into a run.
+let framing : () -> () / diverge, fail str :=
+  | () -> (
+    let word := str.bytes "accepted";
+    match observation run_if_accepted (str.bytes "accepted!") 9 word with
+      | malformed_verdict -> ()
+      | _                 -> fail "missing verdict LF";
+    match observation run_if_accepted (str.bytes "accepted!\n") 10 word with
+      | malformed_verdict -> ()
+      | _                 -> fail "extended acceptance";
+    match observation only_checked (str.bytes "a\nb\n") 4 word with
+      | malformed_verdict -> ()
+      | _                 -> fail "two verdicts"
+  )
 
 // E and L each require two binary parts. A missing file argument must
 // fail without writing even a request byte. An empty second file is

@@ -33,7 +33,8 @@ The driver assembles the request filter first. The filter then writes
 the parser request for each other full program with `--unit NAME`.
 All four start with `I` and the comparison, list and host modules.
 `check` needs only these modules. `controls`, `groups` and `observe`
-also use time and process, and `observe` imports the observation plan.
+also use time and process. The observer and controls import the
+observation plan.
 The filter closes each package source with its module header. An unknown
 name fails before the first byte. A failed read stops the build before
 the parser can consume a partial unit.
@@ -78,8 +79,11 @@ any stage fails the fixture.
 
 The full program imports the [observation plan](plan/plan.lyr) as
 `env.plan`. It captures the verdict and rejects an empty reply or one
-longer than 256 bytes. The plan gives the length without the final LF
-and decides whether to run the evaluator. The driver appends the whole
+longer than 256 bytes. The plan requires exactly one LF at the end of
+the reply before removing it. Only the complete line `accepted` followed
+by LF permits a run. Previously a reply of `accepted!` without LF lost
+the last byte and ran the fixture. The controls check this reply, an
+extended acceptance with LF and a reply containing two lines. The driver appends the whole
 line only after success. For separate checks, `observe --check DIR/`
 prints the verdict and `observe --run DIR/` runs the last checked image.
 
