@@ -23,7 +23,9 @@ in its image must verify. One more function must give `unsupported size`.
 With 4,079 copies of the single function in [takes.lyr](programs/takes.lyr)
 behind [pieces.lyr](programs/pieces.lyr), both `F` and `FE` must give valid
 modules. They must differ. The last entry of the table holds the end of
-the image, so writing it must leave the request for `E` intact.
+the image, so writing it must leave the request for `E` intact. Keep the low
+byte of that record count (47 for 77,871 records) different from 1. Otherwise
+an overlap would leave the flag set and the test would miss it.
 
 ## Tables
 
