@@ -13,9 +13,8 @@ let env.s0.mem.(bytes, put)
 
 let spells_drop : bytes -> u32 -> bool :=
   | b name -> match node_kind b name with
-    | 1 when node_end b name - node_start b name = 4 ->
-      load_word b (syntax_source_base + node_start b name) = packed 100 114 111 112
-    | _                                              -> false
+    | 1 -> spells_short b name 4 (packed 100 114 111 112)
+    | _ -> false
 
 let plan_cleanups : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b unit node last -> match node with
@@ -28,9 +27,11 @@ let plan_cleanups : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := match owner with
         | 0 -> 0
         | _ -> (
-          let _ := plan_inputs b unit (first_child b unit) name owner;
-          let _ := plan_results b unit (first_child b unit) last name owner;
-          plan_bindings b unit syntax_node_base last name owner
+          let nominal := node_kind b (next_sibling b owner) = 7;
+          let first   := first_child b unit;
+          let _       := plan_inputs b unit first name owner nominal;
+          let _       := plan_results b unit first last name owner nominal;
+          plan_bindings b unit syntax_node_base last name owner nominal
         );
       plan_cleanups b unit (next_sibling b node) last
     )
@@ -67,9 +68,9 @@ let plan_receiver : bytes -> u32 -> u32 -> u32 :=
       | _  -> after;
     match true with
       | _ when receiver = 0 -> 0
-      | _ when opposite (node_kind b receiver = tree_name)            -> 0
-      | _ when opposite (node_kind b clauses = tree_clauses)          -> 0
-      | _ when opposite (name_module b name = name_module b receiver) -> 0
+      | _ when 0 < node_kind b receiver - tree_name            -> 0
+      | _ when 0 < node_kind b clauses - tree_clauses          -> 0
+      | _ when 0 < name_module b name - name_module b receiver -> 0
       | _ -> plan_type b first receiver clauses
   )
 
@@ -100,8 +101,8 @@ let has_cleanup_head : bytes -> u32 -> bool :=
 let local_owner : bytes -> u32 -> u32 :=
   | b binding -> match binding with
     | 0 -> 0
-    | _ when opposite (node_kind b binding = tree_binding) -> 0
-    | _ when 0 < node_detail b binding -> 0
+    | _ when 0 < node_kind b binding - tree_binding -> 0
+    | _ when 0 < node_detail b binding              -> 0
     | _ -> (
       let name := first_child b (first_child b binding);
       match node_kind b name with
@@ -135,113 +136,72 @@ let construction : bytes -> u32 -> u32 -> u32 :=
 // A single clause that returns a fresh construction transfers its
 // cleanup to the caller. Treat calls of that function as constructions.
 // A higher-order use has no such site and fails check_owner_sites.
-let plan_results : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit node last name owner -> match node with
+let plan_results : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit node last name owner nominal -> match node with
     | 0 -> 0
     | _ -> (
       let bound := bound_pattern b node;
-      let _     := match returns_owner b bound owner with
+      let _     := match returns_owner b bound owner nominal with
         | false -> 0
-        | true  -> plan_bindings b unit syntax_node_base last name bound;
-      plan_results b unit (next_sibling b node) last name owner
+        | true  -> plan_bindings b unit syntax_node_base last name bound nominal;
+      plan_results b unit (next_sibling b node) last name owner nominal
     )
 
-// A direct new t declaration (not a record).
-let nominal_owner : bytes -> u32 -> bool :=
-  | b owner -> (
-    let body := next_sibling b owner;
-    match node_kind b body with
-      | 7 -> denoted_word b (first_child b body) = 11
-      | _ -> false
-  )
-
-let holder_word : u32 -> bool :=
-  | code -> match true with
-    | _ when code = 1           -> true
-    | _ when code - word_ok < 2 -> true
-    | _                         -> code - word_inl < 2
-
-let has_nominal_decl : bytes -> u32 -> u32 -> bool :=
-  | b node receiver -> match node with
-    | 0 -> false
-    | _ -> (
-      let bound := bound_pattern b node;
-      match same_owner b bound receiver with
-        | true  -> nominal_owner b bound
-        | false -> has_nominal_decl b (next_sibling b node) receiver
-    )
-
-let holder_target : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b unit head owner -> match holder_word (denoted_word b head) with
-    | false -> false
-    | true  -> has_nominal_decl b (first_child b unit) owner
-
-let returns_owner : bytes -> u32 -> u32 -> bool :=
-  | b bound owner -> (
+let returns_owner : bytes -> u32 -> u32 -> bool -> bool :=
+  | b bound owner nominal -> (
     let signature := next_sibling b bound;
     let clauses   := next_sibling b signature;
     match true with
-      | _ when opposite (node_kind b bound = tree_name)          -> false
-      | _ when spells_short b bound 4 (packed 109 97 105 110)    -> false
-      | _ when opposite (node_kind b signature = tree_signature) -> false
-      | _ when opposite (node_kind b clauses = tree_clauses)     -> false
+      | _ when 0 < node_kind b bound - tree_name              -> false
+      | _ when spells_short b bound 4 (packed 109 97 105 110) -> false
+      | _ when 0 < node_kind b signature - tree_signature     -> false
+      | _ when 0 < node_kind b clauses - tree_clauses         -> false
       | _ when 0 < node_fact b clauses -> false
       | _ -> (
-        let arrow   := written_arrow b (first_child b signature);
-        let clause  := first_child b clauses;
-        let pats    := first_child b clause;
-        let result  := next_sibling b (first_child b arrow);
-        let body    := last_sibling b pats;
-        let value   := construction b body owner;
-        let matched := match value = 0 with
-          | false -> false
-          | true  -> match node_kind b (input_place b body) = tree_match with
-            | true  -> nominal_owner b owner
-            | false -> false;
+        let arrow  := written_arrow b (first_child b signature);
+        let clause := first_child b clauses;
+        let pats   := first_child b clause;
+        let result := next_sibling b (first_child b arrow);
+        let body   := last_sibling b pats;
+        let value  := construction b body owner;
         match true with
           | _ when arrow = 0 -> false
           | _ when opposite (same_owner b result owner)    -> false
           | _ when 0 < next_sibling b clause               -> false
           | _ when 0 < next_sibling b (first_child b pats) -> false
           | _ when has_guard b clause -> false
-          | _ when value = 0 -> match matched with
-            | false -> false
-            | true  -> (
-              let _ := put (b, clauses + 3, cleanup_factory);
-              true
-            )
-          | _ -> (
+          | _ when 0 < value -> (
             let _ := put (b, clauses + 3, cleanup_factory);
             let _ := put (b, value   + 3, cleanup_value);
             true
           )
+          | _ when nominal   -> match node_kind b (input_place b body) with
+            | 17 -> (
+              let _ := put (b, clauses + 3, cleanup_factory);
+              true
+            )
+            | _  -> false
+          | _                -> false
       )
   )
 
-let plan_bindings : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit node last name owner -> match node < last with
+let plan_bindings : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit node last name owner nominal -> match node < last with
     | false -> 0
     | true  -> (
       let _ := match node_kind b node with
         | 10 ->
-          plan_elements b unit (first_child b node) (node_detail b node) name owner
-        | 7  -> plan_explicit     b unit node name owner
-        | 17 -> plan_match_owners b unit node name owner
-        | _  -> 0;
-      plan_bindings b unit (node + 20) last name owner
+          plan_elements b unit (first_child b node) (node_detail b node)
+            name owner nominal
+        | 7  -> plan_explicit b unit node name owner nominal
+        | 17 when nominal -> plan_arm_constructions b
+          (first_child b (next_sibling b (first_child b node))) owner
+        | _               -> 0;
+      plan_bindings b unit (node + 20) last name owner nominal
     )
 
 // A match arm returning a fresh nominal construction leaves cleanup to the
 // receiver of the match result.
-let plan_match_owners : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit node name owner -> (
-    let receiver := cleanup_receiver b (next_sibling b name);
-    match has_nominal_decl b (first_child b unit) receiver with
-      | false -> 0
-      | true  -> plan_arm_constructions b
-        (first_child b (next_sibling b (first_child b node))) owner
-  )
-
 let plan_arm_constructions : bytes -> u32 -> u32 -> u32 :=
   | b clause owner -> match clause with
     | 0 -> 0
@@ -255,8 +215,8 @@ let plan_arm_constructions : bytes -> u32 -> u32 -> u32 :=
     )
 
 // A temporary may go directly to drop or to a function that owns it.
-let plan_explicit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit call name owner -> (
+let plan_explicit : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit call name owner nominal -> (
     let head  := first_child b call;
     let arg   := next_sibling b head;
     let value := construction b arg owner;
@@ -265,7 +225,7 @@ let plan_explicit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let action := match node_kind b head = tree_select with
           | true  -> counted_target b head arg
-          | false -> cleanup_target b unit call name;
+          | false -> cleanup_target b unit call name nominal;
         match action with
           | 0 -> 0
           | _ -> (
@@ -289,8 +249,8 @@ let counted_target : bytes -> u32 -> u32 -> u32 :=
       | _                                                 -> 0
   )
 
-let plan_elements : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit element trailing name owner -> match element with
+let plan_elements : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit element trailing name owner nominal -> match element with
     | 0 -> 0
     | _ -> (
       let next  := next_sibling b element;
@@ -300,21 +260,22 @@ let plan_elements : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           discard_owner b element name owner
         | 0 -> 0
         | _ -> (
-          let value := construction b (local_source b element) owner;
+          let rhs   := local_source b element;
+          let value := construction b rhs owner;
           match value with
-            | 0 when node_kind b (local_source b element) = tree_apply ->
+            | 0 when node_kind b rhs = tree_apply ->
               plan_vec b element local name owner
             | 0 -> plan_array b element local name owner
-            | _ when lone_hole b local ->
-              discard_owner b (local_source b element) name owner
+            | _ when lone_hole b local -> discard_owner b rhs name owner
             | _ -> (
               let _ := put (b, value + 3, cleanup_value);
-              follow_owner b unit name local element (element + 16)
+              follow_owner b unit name local element (element + 16) nominal
             )
         );
       match same_owner b local owner with
         | true  -> 0
-        | false -> plan_elements b unit (next_sibling b element) trailing name owner
+        | false ->
+          plan_elements b unit (next_sibling b element) trailing name owner nominal
     )
 
 // A discarded construction ends before the next statement. Keep its
@@ -345,14 +306,13 @@ let same_owner : bytes -> u32 -> u32 -> bool :=
 let drops_owner : bytes -> u32 -> u32 -> u32 -> bool :=
   | b call name owner -> match call with
     | 0 -> false
-    | _ when opposite (node_kind b call = tree_apply) -> false
+    | _ when 0 < node_kind b call - tree_apply -> false
     | _ -> (
       let head := first_child b call;
       let arg  := next_sibling b head;
-      match true with
-        | _ when opposite (same_owner b head name) -> false
-        | _ when opposite (same_owner b arg owner) -> false
-        | _                                        -> next_sibling b arg = 0
+      match next_sibling b arg with
+        | 0 when same_owner b head name -> same_owner b arg owner
+        | _                             -> false
     )
 
 // A written defer immediately after the let can perform this very call.
@@ -360,8 +320,8 @@ let drops_owner : bytes -> u32 -> u32 -> u32 -> bool :=
 let explicit_cleanup : bytes -> u32 -> u32 -> u32 :=
   | b unit next -> match next with
     | 0 -> 0
-    | _ when opposite (node_kind b next = tree_binding) -> input_place b next
-    | _ when 0 < local_owner b next -> input_place b (local_source b next)
+    | _ when 0 < node_kind b next - tree_binding -> input_place b next
+    | _ when 0 < local_owner b next              -> input_place b (local_source b next)
     | _ when opens_rest b next unit -> (
       let work := kept_by b (local_source b next) unit;
       match work with
@@ -370,40 +330,43 @@ let explicit_cleanup : bytes -> u32 -> u32 -> u32 :=
     )
     | _                             -> 0
 
-let owner_action : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit name owner call -> match call with
+let owner_action : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit name owner call nominal -> match call with
     | 0 -> 0
     | _ when node_kind b call = tree_apply -> (
       let arg := next_sibling b (first_child b call);
       match same_owner b (input_place b arg) owner with
-        | true  -> cleanup_target b unit call name
+        | true  -> cleanup_target b unit call name nominal
         | false -> 0
     )
     | _                                    -> 0
 
 // link is the address of the first step after acquisition, either the
 // sibling of a local binding or the first step of a function's body.
-let follow_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit name owner span link -> (
+let follow_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit name owner span link nominal -> (
     let next   := load_word b link;
     let local  := local_owner b next;
     let call   := explicit_cleanup b unit next;
-    let action := owner_action b unit name owner call;
+    let action := owner_action b unit name owner call nominal;
+    let moved  := match local with
+      | 0 -> false
+      | _ when lone_hole b local -> false
+      | _                        -> same_owner b (local_source b next) owner;
     match true with
       | _ when 0 < action -> put (b, call + 3, action)
       | _ when branches_owner b next ->
         plan_owner_arms b unit name owner
-          (first_child b (next_sibling b (first_child b next)))
-      | _ when local = 0 -> (
-        let prior := before_transfer b unit name owner next;
-        match prior with
+          (first_child b (next_sibling b (first_child b next))) nominal
+      | _ when moved -> follow_owner b unit name local next (next + 16) nominal
+      | _ -> (
+        let found := match local with
+          | 0 -> before_transfer b unit name owner next nominal
+          | _ -> 0;
+        match found with
           | 0 -> schedule_local b unit name span owner link
-          | _ -> transfer_after b unit link prior name owner
+          | _ -> transfer_after b unit link found name owner
       )
-      | _ when lone_hole b local -> schedule_local b unit name span owner link
-      | _ when same_owner b (local_source b next) owner ->
-        follow_owner b unit name local next (next + 16)
-      | _ -> schedule_local b unit name span owner link
   )
 
 // A temporary binding between the owning let and the rest of its sequence.

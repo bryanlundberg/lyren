@@ -6,16 +6,16 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 
-let plan_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit node name owner -> match node with
+let plan_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit node name owner nominal -> match node with
     | 0 -> 0
     | _ -> (
       let bound   := bound_pattern b node;
       let clauses := input_clauses b bound owner;
       let _       := match clauses with
         | 0 -> 0
-        | _ -> plan_input b unit name node clauses;
-      plan_inputs b unit (next_sibling b node) name owner
+        | _ -> plan_input b unit name node clauses nominal;
+      plan_inputs b unit (next_sibling b node) name owner nominal
     )
 
 // One clause, one input of the declared type, no guard. Never schedule
@@ -48,8 +48,8 @@ let input_clauses : bytes -> u32 -> u32 -> u32 :=
 
 // An ignored input needs a name until the call of drop. Include the
 // clause's bar and the pattern in its spelling, which no user name has.
-let plan_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit name span clauses -> (
+let plan_input : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit name span clauses nominal -> (
     let clause   := first_child b clauses;
     let patterns := first_child b clause;
     let binder   := input_name b (first_child b patterns);
@@ -64,7 +64,7 @@ let plan_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := store_word b (binder + 4) (node_start b clause);
         store_word b (binder + 8) (node_end b patterns)
       );
-    follow_body b unit name binder span prior
+    follow_body b unit name binder span prior nominal
   )
 
 // When the final expression branches on a name, the decision itself
@@ -101,23 +101,23 @@ let plain_owner_arms : bytes -> u32 -> bool :=
         | _                       -> false
     )
 
-let plan_owner_arms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit name owner clause -> match clause with
+let plan_owner_arms : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit name owner clause nominal -> match clause with
     | 0 -> 0
     | _ -> (
-      let _ := follow_body b unit name owner clause (first_child b clause);
-      plan_owner_arms b unit name owner (next_sibling b clause)
+      let _ := follow_body b unit name owner clause (first_child b clause) nominal;
+      plan_owner_arms b unit name owner (next_sibling b clause) nominal
     )
 
 // The first step may be a sequence or the entire body of the clause.
-let follow_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit name binder span prior -> (
+let follow_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit name binder span prior nominal -> (
     let body := next_sibling b prior;
     let part := input_place b body;
     match node_kind b part with
-      | 10 -> follow_owner b unit name binder span (part + 12)
+      | 10 -> follow_owner b unit name binder span (part + 12) nominal
       | _  -> (
-        let _       := follow_owner b unit name binder span (prior + 16);
+        let _       := follow_owner b unit name binder span (prior + 16) nominal;
         let pending := next_sibling b prior;
         match planned_cleanup b pending with
           | false -> 0
@@ -130,8 +130,8 @@ let follow_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // A drop consumes the duty here. A function with the same owned input
 // takes it into its own frame, even if its declaration comes later.
-let cleanup_target : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b unit call name -> (
+let cleanup_target : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit call name nominal -> (
     let head := first_child b call;
     let arg  := next_sibling b head;
     match true with
@@ -143,10 +143,22 @@ let cleanup_target : bytes -> u32 -> u32 -> u32 -> u32 :=
         let owner  := cleanup_receiver b (next_sibling b name);
         let target := input_target b (first_child b unit) head owner;
         match target with
-          | 0 when holder_target b unit head owner -> cleanup_holder
-          | _                                      -> target
+          | 0 -> holder_code b head nominal
+          | _ -> target
       )
   )
+
+let holder_code : bytes -> u32 -> bool -> u32 :=
+  | b head nominal -> match nominal with
+    | false -> 0
+    | true  -> (
+      let code := denoted_word b head;
+      match true with
+        | _ when code = 1            -> cleanup_holder
+        | _ when code - word_ok < 2  -> cleanup_holder
+        | _ when code - word_inl < 2 -> cleanup_holder
+        | _                          -> 0
+    )
 
 let input_target : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b node head owner -> match node with
@@ -163,19 +175,20 @@ let input_target : bytes -> u32 -> u32 -> u32 -> u32 :=
 // An intervening call may read the owner. Only cross statements that
 // introduce no bindings. Keep a written drop on the path in until_drop
 // so that even a failure before it runs the cleanup.
-let before_transfer : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit name owner prior -> match prior with
+let before_transfer : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit name owner prior nominal -> match prior with
     | 0 -> 0
     | _ when 0 < node_kind b prior - tree_apply -> 0
     | _ -> (
       let next   := next_sibling b prior;
       let call   := explicit_cleanup b unit next;
-      let action := owner_action b unit name owner call;
+      let action := owner_action b unit name owner call nominal;
       match action with
-        | 0 -> before_transfer b unit name owner next
-        | _ when action = cleanup_transfer -> prior
-        | _ when action = cleanup_holder   -> prior
-        | _                                -> 0
+        | 0  -> before_transfer b unit name owner next nominal
+        // cleanup_transfer = 5, cleanup_holder = 15.
+        | 5  -> prior * 2
+        | 15 -> prior * 2 + 1
+        | _  -> 0
     )
 
 // The caller still owns f if a preceding call fails. Put only the
@@ -188,7 +201,11 @@ let before_transfer : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 //
 // Replace the application in place, also on the right of a binding.
 let transfer_after : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit link prior name owner -> (
+  | b unit link found name owner -> (
+    let prior  := found / 2;
+    let action := match found % 2 with
+      | 0 -> cleanup_transfer
+      | _ -> cleanup_holder;
     let first := load_word b link;
     let next  := next_sibling b prior;
     let call  := explicit_cleanup b unit next;
@@ -200,28 +217,27 @@ let transfer_after : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         before_deferred_call b link first prior next call
       | _ when tight b 21 start -> 0
       | _ -> (
-        let group  := cleanup_steps b first prior;
-        let _      := put (b, first_child b group + 3, cleanup_prefix);
-        let scope  := new_node b tree_scope 0 start (node_end b group);
-        let _      := put (b, scope + 3, cleanup_prefix);
-        let named  := new_word b 40 start;
-        let _      := store_word b (named + 16) group;
-        let _      := hold b scope named;
-        let done   := kept_name b group 0;
-        let moved  := copy_node b call;
-        let action := cleanup_target b unit call name;
-        let _      := put (b, moved + 3, action);
-        let ok     := transfer_arm b word_ok done moved start;
-        let work   := failed_transfer b name owner done prior end;
-        let err    := transfer_arm b word_err (copy_node b done) work at;
-        let _      := put (b, err + 3, cleanup_failure);
-        let _      := store_word b (ok + 16) err;
-        let arms   := new_node b tree_clauses 0 start end;
-        let _      := store_word b (scope + 16) (hold b arms ok);
-        let _      := put (b, call, tree_match);
-        let _      := put (b, call + 1, 0);
-        let _      := put (b, call + 3, cleanup_prefix);
-        let _      := hold b call scope;
+        let group := cleanup_steps b first prior;
+        let _     := put (b, first_child b group + 3, cleanup_prefix);
+        let scope := new_node b tree_scope 0 start (node_end b group);
+        let _     := put (b, scope + 3, cleanup_prefix);
+        let named := new_word b 40 start;
+        let _     := store_word b (named + 16) group;
+        let _     := hold b scope named;
+        let done  := kept_name b group 0;
+        let moved := copy_node b call;
+        let _     := put (b, moved + 3, action);
+        let ok    := transfer_arm b word_ok done moved start;
+        let work  := failed_transfer b name owner done prior end;
+        let err   := transfer_arm b word_err (copy_node b done) work at;
+        let _     := put (b, err + 3, cleanup_failure);
+        let _     := store_word b (ok + 16) err;
+        let arms  := new_node b tree_clauses 0 start end;
+        let _     := store_word b (scope + 16) (hold b arms ok);
+        let _     := put (b, call, tree_match);
+        let _     := put (b, call + 1, 0);
+        let _     := put (b, call + 3, cleanup_prefix);
+        let _     := hold b call scope;
         store_word b link next
       )
   )
