@@ -1,22 +1,45 @@
-// The words of texts. The split of Python's bytes gave the lines of the transcript.
-let env.core.(effect.(log), text.(str, string))
-let env.std.(io.(println), text)
+// Python's bytes.split gives the words, including the non-ASCII blanks inside them.
+let env.core.(
+  effect.(attempt, fail, log),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(io.(println), testing.(expect, it, missed, suite), text)
 
 let main :=
-  | () -> (
-    of "";
-    of " \t\n";
-    of "one";
-    of "  one two  ";
-    of "a\u{b}b\u{c}c\r\nd";
-    of "caf\u{e9}\u{2003}x\u{85} y"
-  )
+  | () -> with suite
+    with it "splits only on ASCII blanks and skips empty words"
+      of ""      ""
+      of " \t\n" ""
+      of "one"   " [one]"
+      of "  one two  " " [one] [two]"
+      of "a\u{b}b\u{c}c\r\nd" " [a] [b] [c] [d]"
+      of "caf\u{e9}\u{2003}x\u{85} y" " [caf\u{e9}\u{2003}x\u{85}] [y]"
+      of "a b c " " [a] [b] [c]"
+    with it "visits a slice in order and stops when the step fails"
+      in_slice ()
 
-let of : str -> () / log :=
-  | whole -> (
-    let boxed := text.words box "" whole;
-    println "words${boxed}"
-  )
+let of : str -> string -> () / missed :=
+  | whole wanted -> expect (text.words box "" whole) wanted
 
 let box : string -> str -> string :=
   | made word -> "${made} [${word}]"
+
+let in_slice : () -> () / log, missed :=
+  | () -> match str.slice 1 12 "x\u{e9} \u{65e5} \u{1f600}y" with
+    | err _   -> expect "bad slice" "a slice"
+    | ok part -> (
+      of part " [\u{e9}] [\u{65e5}] [\u{1f600}]";
+      match with attempt (text.words visit 0 part) with
+        | err n -> expect "${n}" "3"
+        | ok _  -> expect "continued" "stopped"
+    )
+
+let visit : u32 -> str -> u32 / log, fail u32 :=
+  | seen word -> (
+    println "visit ${word}";
+    match seen with
+      | 1 -> fail (str.len word)
+      | _ -> seen + 1
+  )

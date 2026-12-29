@@ -76,6 +76,8 @@ value "[width: 88][title: 1 + 1 = 2]"
 - `split`, `lines` and `words` are folds, so they need no storage. `step` takes what the
   parts before made, and then a part. `text.parts "," line |> text.join "; "` goes the
   way over a list instead.
+  [`words`](../../../tests/next/text/words.lyr) visits non-empty words from left to
+  right. Each word is a view of the input. If the step fails, no later word is visited.
 
 The [programs](../../../tests/next/text/) try chosen texts and the laws. Python's
 bytes give the lines of their [transcript](../../../tests/next/text/transcript.txt).
