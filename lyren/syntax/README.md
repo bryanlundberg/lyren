@@ -17,7 +17,7 @@ Join sources in this order with [join.sh](../../.x/join.sh). Append
    node table, all that a reader of a finished tree image needs.
 2. [tokens.lyr](tokens.lyr) holds the kinds of the tokens, their table, the
    failure and depth registers and the limits, which only a parse uses.
-3. [reorder.lyr](reorder.lyr) lists the characters that reorder text.
+3. [reorder.lyr](reorder.lyr) decodes UTF-8 and lists text ordering controls.
 4. [lexer.lyr](lexer.lyr) splits the source into tokens.
 5. [names.lyr](names.lyr) reads names, the reserved glyphs and their scalars, which
    [composed.lyr](composed.lyr) takes apart for the [checker](../elaborate/names.md).
