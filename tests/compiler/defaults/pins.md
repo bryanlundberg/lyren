@@ -79,13 +79,20 @@ the helper to consume the handle would leave the packet incomplete.
 
 The `unwind` pins distinguish the order of two drops in the same frame.
 The [normal listing](pins.txt) reports `pair,pair,end` in all three.
-The [destruction checks](probes/probes.lyr) compare the declaration names reported by
+The [destruction checks](groups.lyr) compare the declaration names reported by
 [evaluator request D](../../../lyren/interpret/README.md). If both
 fields are explicit or both are omitted, construction acquires left
 then right. Supplying just the second field acquires right before the
 first initializer constructs left. When the final initializer fails,
 [cleanup](../../../lyren/.x/spec/07-defaults.md#products) must reverse
 each order. The failure value is always dropped last.
+
+The group program visits every index in its destruction table before
+checking the staged requests. Each entry holds the pin name, frames,
+destructor names with optional logs and result tag, and the result
+itself. The loop compares the complete line including the final LF.
+When adding a trace, extend the loop bound with the table. A missing
+index fails the suite.
 
 With three owners, a failing explicit argument leaves only the earlier
 arguments for `main` to drop. If the last initializer fails instead,
@@ -201,7 +208,7 @@ The `ahead` pins supply the third field of a
 initializer fails. The third argument logs `arg` before the first default
 logs `first`. Both owners must be released even though the failure comes
 before the third field in declaration order. Supplying the first field
-as well reverses acquisition order. The [destruction checks](probes/probes.lyr)
+as well reverses acquisition order. The [destruction checks](groups.lyr)
 require `early,late` in the first case and `late,early` in the second.
 A failure in the argument leaves just the first owner in the caller.
 Overriding the failing initializer reaches the final field and returns
@@ -211,7 +218,7 @@ The `residual` pins [move fields](../../../lyren/.x/spec/26-destruction.md)
 after a successful construction. Only the left initializer runs. The right
 owner comes from the argument. Moving either field leaves the other in
 the pair, so the two runs have the same drop frames but different
-[declaration names](probes/probes.lyr). Moving both into a tuple leaves
+[declaration names](groups.lyr). Moving both into a tuple leaves
 nothing behind. A failure after moving the left field drops that local
 before the pair and its right field.
 
@@ -224,7 +231,7 @@ The `parcel` pins exercise [recursive cleanup](../../../lyren/.x/spec/26-destruc
 when the third argument is itself a constructed book. The book finishes
 before the parcel's size initializer fails. Its position relative to the
 mark depends on whether the mark was supplied or initialized. In both
-orders, the [destruction trace](probes/probes.lyr) must show the complete
+orders, the [destruction trace](groups.lyr) must show the complete
 book followed by its seal and page. Failure inside the book instead
 releases just the seal and page before either outer default runs.
 Overriding both failures returns the parcel and drops its fields in
