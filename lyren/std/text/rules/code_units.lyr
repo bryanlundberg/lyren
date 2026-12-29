@@ -1,10 +1,11 @@
-// The UTF-16 operations that take words and arbitrary byte regions.
+// UTF-8 and UTF-16 operations that take words and arbitrary byte regions.
 // Keep the inputs wide so a non-scalar or a bad pair can be reported.
 let env.core.(
   arith.(div, mod),
   array.(slice),
   mem.(ref),
   num.(u8, u32),
+  option.(none, option, some),
 )
 
 let {pub} encoded := (
@@ -66,3 +67,70 @@ let {pub} place_of : ref (slice u8) -> u32 -> u32 -> place :=
   )
   | _ start 0 -> at_index start
   | _ _ _     -> past_end
+
+// A missing byte is different from a damaged sequence. The latter consumes
+// just its first byte, so a following scalar still has its own position.
+let {pub} read_scalar : ref (slice u8) -> u32 -> option (u32, u32) :=
+  | text at when at < slice.len text -> some (leading text at (u32 text[at]))
+  | _ _ -> none
+
+// Read only after establishing that all bytes of the sequence fit.
+// A continuation minus 128 must be below 64, even on unsigned underflow.
+let leading : ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
+  | text at lead when at < slice.len text -> (
+    match lead with
+      | _ when lead < 128 -> (lead, at + 1)
+      | _ when lead < 194 -> damaged at
+      | _ when lead < 224 ∧ at + 1 < slice.len text -> (
+        let b := u32 text[at + 1] - 128;
+        checked at 2 128 (div b 64) ((lead - 192) * 64 + b)
+      )
+      | _ when lead < 240 ∧ at + 1 < slice.len text ∧ at + 2 < slice.len text -> (
+        let b := u32 text[at + 1] - 128;
+        let c := u32 text[at + 2] - 128;
+        checked at 3 2048 (div b 64 + div c 64) ((lead - 224) * 4096 + b * 64 + c)
+      )
+      | _
+        when lead < 245
+          ∧ at + 1 < slice.len text
+          ∧ at + 2 < slice.len text
+          ∧ at + 3 < slice.len text -> (
+            let b    := u32 text[at + 1] - 128;
+            let c    := u32 text[at + 2] - 128;
+            let d    := u32 text[at + 3] - 128;
+            let code := (lead - 240) * 262144 + b * 4096 + c * 64 + d;
+            checked at 4 65536 (div b 64 + div c 64 + div d 64) code
+          )
+      | _ -> damaged at
+  )
+  | _ at _ -> damaged at
+
+let damaged : u32 -> (u32, u32) :=
+  | at -> (65533, at + 1)
+
+// A nonzero excess means at least one continuation was out of range.
+let checked : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | at width least excess code -> match excess with
+    | _ when code < least        -> damaged at
+    | _ when code - 55296 < 2048 -> damaged at
+    | _ when 1114111 < code      -> damaged at
+    | 0 -> (code, at + width)
+    | _ -> damaged at
+
+// Check at most the three possible starts before the final byte. A cut
+// through a scalar leaves the last byte on its own.
+let {pub} previous : ref (slice u8) -> u32 -> option u32 :=
+  | text at when 0 < at ∧ at ≤ slice.len text -> (
+    match text[at - 1] with
+      | byte when byte < 128 -> some (at - 1)
+      | _                    -> some (before_from text at 2)
+  )
+  | _ _ -> none
+
+let before_from : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | text at width when width ≤ at ∧ width < 5 -> (
+    match read_scalar text (at - width) with
+      | some (_, next) when next = at -> at - width
+      | _                             -> before_from text at (width + 1)
+  )
+  | _ at _ -> at - 1
