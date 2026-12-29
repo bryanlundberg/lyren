@@ -160,15 +160,45 @@ let {pub} date_output := (
   | dated
 )
 
-// The date command writes one extra byte. As before, check the output
-// length first and apply the calendar rules to the first ten bytes only.
-let {pub} read_date : ref (slice u8) -> date_output :=
-  | raw when slice.len raw = 11 -> (
-    match calendar raw with
-      | true  -> dated
-      | false -> invalid_calendar
+// The workflow supplies YYYY-MM-DDTHH:MM:SSZ. Only its date is used
+// after this call. Validate the complete stamp before changing a byte.
+let {pub} japanese_date : mut (slice u8) -> date_output / state :=
+  | stamp when slice.len stamp = 20 -> (
+    let hour := pair stamp 11;
+    let utc  := decide_bool (stamp[10] = 84) ∧ decide_bool (stamp[19] = 90);
+    let time := decide_bool (stamp[13] = 58) ∧ decide_bool (stamp[16] = 58);
+    match utc ∧ time ∧ hour < 24 ∧ pair stamp 14 < 60 ∧ pair stamp 17 < 60 with
+      | true when calendar stamp -> (
+        match hour with
+          | _ when hour < 15 -> dated
+          | _ -> (
+            let year := pair stamp 0 * 100 + pair stamp 2;
+            tomorrow stamp year (pair stamp 5) (pair stamp 8)
+          )
+      )
+      | _                        -> invalid_calendar
   )
-  | _                           -> wrong_length
+  | _                               -> wrong_length
+
+// Japan is nine hours ahead of UTC. At 15:00 UTC the date advances
+// exactly one day. Reject a year that no longer fits a nightly tag.
+let tomorrow : mut (slice u8) -> u32 -> u32 -> u32 -> date_output / state :=
+  | stamp year month day -> match day with
+    | _ when day < days year month -> set_date stamp year month (day + 1)
+    | _ when month < 12            -> set_date stamp year (month + 1) 1
+    | _ when year < 9999           -> set_date stamp (year + 1) 1 1
+    | _                            -> invalid_calendar
+
+// The three base-ten writes occupy [0,4), [5,7) and [8,10).
+// Their offsets are fixed and the caller has checked the year.
+let set_date : mut (slice u8) -> u32 -> u32 -> u32 -> date_output / state :=
+  | stamp year month day when 10 ≤ slice.len stamp -> (
+    let _ := write_digits stamp 10 4 year  0;
+    let _ := write_digits stamp 10 2 month 5;
+    let _ := write_digits stamp 10 2 day   8;
+    dated
+  )
+  | _ _ _ _ -> wrong_length
 
 let calendar : ref (slice u8) -> bool :=
   | date -> (

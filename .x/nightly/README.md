@@ -43,6 +43,14 @@ that limit by reusing the full [substring reader](../../lyren/std/text/rules/sub
 for byte comparisons and the [word routines](../../lyren/std/num/words/words.lyr)
 for both parsing and writing serial numbers.
 
+The [calendar reader](core/refs.lyr) checks the complete UTC timestamp
+`YYYY-MM-DDTHH:MM:SSZ` from the original run. At 15:00 UTC Japan starts
+the following day. The reader advances the Gregorian date in a private
+copy, rejecting a rollover past year 9999. The result is independent of
+the host clock, time zone and date utility. Run
+`lyr exec --dialect full .x/nightly/core/check_refs.lyr` for midnight,
+month and century boundaries and invalid timestamps.
+
 The [reply reader](core/replies.lyr) belongs to the GitHub adapter.
 Both publishers use it, but the offline test driver only needs the
 [planner](core/refs.lyr). The reader compares the final commit or tag
