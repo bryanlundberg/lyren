@@ -310,6 +310,10 @@ status](imports.md#services-of-the-process), or if the module is for an adapter,
 pages for its own stack. The line `adapter` in front of the module says that. Then each access
 compares its address as before, unless reach.lyr shows that it stays below.
 
+With the line `front` in front of the module nothing of its own is in the first 12 bytes, and
+no host calls more than `_start`. Then a `send` is a call of `fd_write` in its place, without
+anything to give back, and each error is a -1. The module exports `_start` and `memory` alone.
+
 ## A module that is long
 
 A native tool has a [budget](README.md#refusals), and what this file is about needs twice as much

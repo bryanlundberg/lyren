@@ -86,12 +86,16 @@ let main : u32 -> u32 :=
     let first     := read 0;
     let adapts    := first = 97;
     let polls     := first = 112;
+    let spares    := first = 102;
     let n         := behind_request first |> checked_module b;
     let main_name := checked_main b;
     let count     := setting.scan b sizes;
-    let _         := most_whole < n |> setting.be_brief b;
-    let _         := room_inputs.choose b sizes count;
-    let _         := truths.choose b sizes count;
+    let _         := match spares with
+      | true  -> setting.be_front b
+      | false -> 0;
+    let _ := most_whole < n |> setting.be_brief b;
+    let _ := room_inputs.choose b sizes count;
+    let _ := truths.choose b sizes count;
     match polls with
       | true  -> polled_module b count main_name
       | false -> command b count adapts main_name
@@ -108,10 +112,14 @@ let command : bytes -> u32 -> bool -> u32 -> u32 :=
     let has_scratch := wasi_start.need_scratch b;
     let imported    := host_type.number b (streams + wasi_start.wasm_imports b);
     let sender      := imported + count + reads + writes;
-    let stopper     := wasi_start.bind b streams (sender + sends);
-    let _           := setting.set_ends b sender stopper;
-    let pages       := cells.load4 b places.memory;
-    let grows       := match has_scratch with
+    let own         := setting.has_sender b;
+    let stopper     := wasi_start.bind b streams (sender + own);
+    // The function `fd_write` is the last one for the streams.
+    let _ := match own with
+      | 0 -> setting.set_ends b (streams - nonzero streams) stopper
+      | _ -> setting.set_ends b sender stopper;
+    let pages := cells.load4 b places.memory;
+    let grows := match has_scratch with
       | 0 -> adapts
       | _ -> true;
     let _ := user_limit pages grows
@@ -122,11 +130,13 @@ let command : bytes -> u32 -> bool -> u32 -> u32 :=
 let page := 65536
 
 // The line `adapter` in front of the module asks for one that an adapter can make a
-// component of, and `poll` for one of a host that runs it piece by piece. Return the first
-// byte of the module.
+// component of, and `poll` for one of a host that runs it piece by piece. With the line
+// `front` the first 12 bytes of the memory are free for the host, and the module exports only
+// what a command needs. Return the first byte of the module.
 let behind_request : u32 -> u32 :=
   | first -> match first with
     | 97  -> rest_of "adapter\n" 1
+    | 102 -> rest_of "front\n"   1
     | 112 -> rest_of "poll\n"    1
     | _   -> first
 
@@ -140,8 +150,8 @@ let rest_of : bytes -> u32 -> u32 :=
 let emit_module :
   bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes has_scratch grows imported main_name pages -> (
-    let streams     := reads + writes + setting.has_send b;
-    let has_io      := nonzero streams;
+    let streams     := reads + writes + setting.has_sender b;
+    let has_io      := nonzero (streams + setting.has_send b);
     let helpers     := wasi_start.helper_count b;
     let defined     := count + streams + helpers;
     let types       := places.other_code;
@@ -276,10 +286,12 @@ let polled : bytes -> u32 -> u32 -> u32 -> u32 :=
     setting.checked at |> poll_host.poll_body b 0 main_fn |> counted b slot at
 
 let build_code : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b count reads writes scratch codes ->
+  | b count reads writes scratch codes -> (
+    let own := count + reads + writes + setting.has_sender b;
     wasm.bodies b (imports.stop b) sizes codes
       |> helper_bodies b count reads writes scratch
-      |> wasi_start.bodies b sizes (count + reads + writes + setting.has_send b) scratch
+      |> wasi_start.bodies b sizes own scratch
+  )
 
 // Return the work for the module.
 let checked_module : bytes -> u32 -> u32 :=
@@ -351,7 +363,7 @@ let io_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reads writes has_io to ->
     maybe_type b reads 0 1 to
       |> maybe_type b writes 1 0
-      |> maybe_type b (setting.has_send b) 3 1
+      |> maybe_type b (setting.has_sender b) 3 1
       |> maybe_type b has_io 4 1
 
 let maybe_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -396,7 +408,7 @@ let maybe_import : bytes -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let function_section : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count reads writes start_types start_type to -> (
-    let sends := setting.has_send b;
+    let sends := setting.has_sender b;
     let all   := count + reads + writes + sends + wasi_start.helper_count b;
     binary.number b all (setting.checked to)
       |> indices b 0 count
@@ -487,8 +499,8 @@ let maybe_spend_global : bytes -> u32 -> u32 -> u32 :=
 
 let export_section : bytes -> u32 -> u32 -> u32 :=
   | b start_fn to -> (
-    let shown     := cells.load b places.export_count;
-    let has_spend := setting.has_spend b;
+    let shown     := setting.own_exports b;
+    let has_spend := setting.has_spend   b;
     let entries   := shown + 2 + has_spend;
     binary.number b entries (setting.checked to)
       |> export_names b 0 shown
@@ -546,7 +558,7 @@ let helper_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         setting.checked next
           |> wasi_streams.write_body b reads
           |> counted b (count + reads) next;
-    match setting.has_send b with
+    match setting.has_sender b with
       | 0 -> then
       | _ ->
         setting.checked then
