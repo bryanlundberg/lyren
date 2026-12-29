@@ -51,6 +51,15 @@ test('alpha, hidden RGB, and differences that need both mattes', () => {
   compare(b, a, 10, [255, 255, 0, 0])
 })
 
+test('round on either side of half a channel before scoring', () => {
+  // A step of one contributes 127/255 or 128/255. Equal alpha makes
+  // the difference on white the same as on black.
+  const a = [0, 0, 0, 127,  0, 0, 0, 128]
+  const b = [1, 1, 1, 127,  1, 1, 1, 128]
+  compare(a, b, 0, [0, 255])
+  compare(b, a, 1, [0, 0])
+})
+
 test('green and blue changes with the same amplitude have different weights', () => {
   const a = [0, 0, 0, 255,  0, 0, 0, 255]
   const b = [0, 100, 0, 255,  0, 0, 100, 255]

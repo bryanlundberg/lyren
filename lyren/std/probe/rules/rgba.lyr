@@ -1,0 +1,70 @@
+// A straight-alpha RGBA8 pixel is one little-endian word. The caller
+// passes two values, so the mask never crosses the module boundary.
+let env.core.(
+  arith.(div, mod),
+  bool.(bool, false, true),
+  num.(u32),
+  option.(none, option, some),
+)
+
+// Validate the three byte counts before the first mask write.
+// The largest score and limit are both 256 * 255 * 255.
+let {pub} threshold : u32 -> u32 -> u32 -> u32 -> option u32 :=
+  | a b room tolerance
+    when tolerance ≤ 255 ∧ (a = b) ∧ (mod a 4 = 0) ∧ div a 4 ≤ room ->
+      some (256 * tolerance * tolerance)
+  | _ _ _ _ -> none
+
+let {pub} visible : u32 -> u32 -> u32 -> bool :=
+  | a b _ when a = b -> false
+  | a b limit -> (
+    let x := div a 16777216;
+    let y := div b 16777216;
+    match x + y with
+      | 0   -> false
+      | 510 -> above limit (opaque a b)
+      | _ when limit < score a b x y 0 -> true
+      // Equal alpha adds the same amount to both colors on white.
+      | _ when x = y -> false
+      | _            -> above limit (score a b x y 255)
+  )
+
+let above : u32 -> u32 -> bool :=
+  | limit value when limit < value -> true
+  | _ _ -> false
+
+let red : u32 -> u32 :=
+  | pixel -> mod pixel 256
+
+let green : u32 -> u32 :=
+  | pixel -> mod (div pixel 256) 256
+
+let blue : u32 -> u32 :=
+  | pixel -> mod (div pixel 65536) 256
+
+let opaque : u32 -> u32 -> u32 :=
+  | a b -> (
+    let r := square (red   a) (red   b);
+    let g := square (green a) (green b);
+    let k := square (blue  a) (blue  b);
+    54 * r + 183 * g + 19 * k
+  )
+
+let score : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b x y bg -> (
+    let r := channel (red   a) (red   b) x y bg;
+    let g := channel (green a) (green b) x y bg;
+    let k := channel (blue  a) (blue  b) x y bg;
+    54 * r + 183 * g + 19 * k
+  )
+
+let channel : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b x y bg -> (
+    let left  := div (a * x + bg * (255 - x) + 127) 255;
+    let right := div (b * y + bg * (255 - y) + 127) 255;
+    square left right
+  )
+
+let square : u32 -> u32 -> u32 :=
+  | a b when a < b -> (b - a) * (b - a)
+  | a b            -> (a - b) * (a - b)
