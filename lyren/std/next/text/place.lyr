@@ -50,8 +50,7 @@ let {pub} line : u32 -> str -> str :=
 let {pub} mark : u32 -> str -> string :=
   | offset whole -> (
     let front := before 3 offset (str.bytes whole);
-    let from  := line_start (slice.len front) front;
-    mark_from from 0 front ""
+    last_run (slice.len front) 0 front
   )
 
 // A character has at most three continuation bytes and none can stand at 0.
@@ -106,14 +105,32 @@ let trim_return : u32 -> u32 -> bytes -> u32 :=
   )
   | _ to _ -> to
 
-let mark_from : u32 -> u32 -> bytes -> string -> string :=
+// Count back to the last tab while looking for the start of the line. Only the
+// part before that tab needs a forward pass to put earlier tabs in order.
+let last_run : u32 -> u32 -> bytes -> string :=
+  | 0 run _ -> finish run "^" ""
+  | at run data when at - 1 < slice.len data -> (
+    match data[at - 1] with
+      | 10 -> finish run "^" ""
+      | 9  -> (
+        let from := line_start (at - 1) data;
+        let made := through_tab from 0 data[0..at - 1] "";
+        finish run "^" made
+      )
+      | b when b & 192 = 128 -> last_run (at - 1) run data
+      | _                    -> last_run (at - 1) (run + 1) data
+  )
+  | _ run _ -> finish run "^" ""
+
+// The slice ends just before a known tab. Write that tab after the final run.
+let through_tab : u32 -> u32 -> bytes -> string -> string :=
   | at run data made when at < slice.len data -> (
     match data[at] with
-      | 9 -> mark_from (at + 1) 0 data (finish run "\t" made)
-      | b when b & 192 = 128 -> mark_from (at + 1) run data made
-      | _                    -> mark_from (at + 1) (run + 1) data made
+      | 9 -> through_tab (at + 1) 0 data (finish run "\t" made)
+      | b when b & 192 = 128 -> through_tab (at + 1) run data made
+      | _                    -> through_tab (at + 1) (run + 1) data made
   )
-  | _ run _ made -> finish run "^" made
+  | _ run _ made -> finish run "\t" made
 
 let finish : u32 -> str -> string -> string :=
   | n tail made when 64 ≤ n -> finish (n - 64) tail "${made}${spaces}"
