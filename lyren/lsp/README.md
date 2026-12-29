@@ -331,11 +331,11 @@ inferred type on hover and as an inlay hint. The server offers to insert it
 when the [checks on the edit](pattern_types.md) establish that it preserves
 the meaning of the unit. The guide gives examples of read-only hints too.
 
-Definition, references and highlights follow the names of a next-dialect
-source. [occurrences.lyr](occurrences.lyr) finds them with the
-[scope rules](../elaborate/README.md#binding-scopes) of the checker and
-needs no type, so they also work in a document with a type error. A syntax
-error leaves no answer until it is repaired. Take this source:
+For definitions, references and highlights, [occurrences.lyr](occurrences.lyr)
+uses the checker’s [scope rules](../elaborate/README.md#binding-scopes).
+A type error still allows lookup. A syntax error leaves no answer.
+The search stops before any words added for a [template](../elaborate/templates.lyr).
+Take this next-dialect source.
 
 ```lyren
 let env.core.num.(u32)
@@ -355,9 +355,9 @@ let area : shape -> u32 -> u32 :=
 
 | Name | Where its definition is |
 | --- | --- |
-| A local, an input, a letter of a type | At its binder. The last `n` belongs to the last clause. The binder of `(x : t) -> ...` holds for the signature alone |
+| A local, an input, a letter of a type | At its binder. Each clause binds its own `n`, even with a written type. The binder of `(x : t) -> ...` holds for the signature alone |
 | `shape`, `plain`, `area` | At the declaration or the constructor, also when that comes later |
-| The head of a pattern, as `meters` in `(meters n)` for `let meters := new u32` | At that type, or at the import that gives the name |
+| A pattern head such as `meters` in `(meters n)` or in `meters n` in a `let` or `match` arm | At that type, or at the import that gives the name |
 | An operation, as `ask` in a row, in a clause of a handler or in a call | At its declaration |
 | An imported name | At the import in this document, since no other file is read. An import from a module of the same document leads on to its declaration, also under a new name |
 | `option` in `option.map` | At `let env.std.option`. In `option u32` it is the type of the prelude and has none |
@@ -366,12 +366,6 @@ let area : shape -> u32 -> u32 :=
 A word of the prelude, the name after the dot of a selection and the rest of a
 computation, as `k` in `| (ask () k) -> k 1`, give `null`. So do the names of
 a handler whose clauses have a shape that the parse filter does not join.
-
-In a `let` or a written `match` arm, `meters n` and `(meters n)` have the
-same head. In a function clause, `| meters n -> ...` can instead name two
-inputs. Each clause keeps its own input even if two clauses write the same
-`(x : u32)`. References and highlights stop at the end of the document,
-before any words the parser adds for a [template](../elaborate/templates.lyr).
 
 No name of a signature is an input of the clauses below it, so in
 `let next : item -> item := | item -> item + 1` the first two lead to the
