@@ -2,6 +2,8 @@
 
 Use `lyr --b0-wasi WASMTIME MODULE [--lease-ms N] [--lease-store DIR] COMMAND`
 to run each missing B0 compilation in a fresh WASI Preview 1 instance.
+Each dispatch has a 120-second budget by default. Use `--lease-ms N` to
+replace that budget. The timeout and file limits apply with or without a store.
 As with the [native worker](distributed.md#delegate-a-b0-compilation),
 the store requires a lease. Both executable paths must be absolute.
 This option covers the compilation of prepared S0 units. Planning, linking,
@@ -73,15 +75,47 @@ and any required lease checks can admit it. This local protocol relies on
 private streams for one instance. It does not authenticate a network peer.
 
 Failure, a mismatched reply or expiry stops the build without invoking
-native C0 as a retry. A stop also prevents publication. The timer controls
-admission only. A stalled runtime can still block a lane and the driver
-checks the output size after exit. Fuel limits guest computation only.
+native C0 as a retry. A stop also prevents publication.
+
+## Runtime limits
+
+The [driver](worker.lyr) starts the trusted `lyr-guard` sibling. The guard
+closes descriptor 5 to ask for its limits. Only then does the driver sample
+the same monotonic clock used for lease admission. If the budget has run
+out, the driver closes the configuration pipe without writing. The guard
+must read a full record on descriptor 4 before it can start Wasmtime.
+
+The [Linux](native/tools/guard.lyr) and [Darwin](native/tools/darwin_guard.lyr)
+launchers close descriptor 4, restore the default actions for SIGALRM and
+SIGXFSZ and unblock both signals. They set a per-file limit and a one-shot
+real timer, then replace themselves with the runtime. The driver waits for
+that one child. It never signals a PID from a stored lease.
+
+* The [remaining time](lease.lyr) rounds up to whole milliseconds. The
+  timer can interrupt a stalled runtime. The coordinator checks the original
+  nanosecond deadline again after exit and after any staging. An alarm
+  delivered late cannot authorize a late reply.
+* Each of stdout and stderr has its own anonymous file. A maximum B0 has
+  4 header bytes and 557,056 five-byte records. With the 104-byte ticket
+  this allows 2,785,388 bytes per stream. The kernel file limit is one
+  byte higher. That byte makes a short write detectable even if the
+  runtime exits successfully. Reaching it or receiving SIGXFSZ produces
+  `worker.oversize`. A guest failure always prevents installation.
+
+The guard bounds the runtime under the assumption that it preserves the
+timer and signal settings and runs the guest in-process. Fuel separately
+limits guest computation. The launcher's own startup, signal delivery,
+kernel waits, lock contention and cleanup can delay return to the caller.
+This is no deadline for the whole build. A store cancellation still blocks
+publication without interrupting a running guest immediately.
 
 ## Checks
 
 The [native fixture](tests/lease_control.lyr) checks the exact argument list,
 module descriptor, module replacement, stale replies and a failed exit
-after complete output. The [WASI suite](../../.x/lane_tests.lyr) builds
+after complete output. It checks a delayed runtime, both streams over
+budget and a successful exit at each side of the stderr boundary.
+The [WASI suite](../../.x/lane_tests.lyr) builds
 the real guest and compares its image with local C0. Its
 [access probe](../../.x/wasi/worker_access.wat) opens a test file when
 explicitly given the directory. Without that grant it sends a deliberately

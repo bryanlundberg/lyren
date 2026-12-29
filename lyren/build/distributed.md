@@ -127,7 +127,9 @@ diagnostics, publication and execution of tests stay with the client.
 
 For filesystem isolation, replace `--b0-worker FILE` with
 [`--b0-wasi WASMTIME MODULE`](wasi_worker.md). The WASI guest has no
-preopened directory and a failed dispatch stops the build.
+preopened directory. The [runtime limits](wasi_worker.md#runtime-limits)
+bound output and arm a timer for the remaining lease (default 120 s).
+A failed dispatch stops the build.
 
 With `--b0-worker`, the client invokes `FILE --b0-stdio` once per attempt. Both sides use the
 same packed C0 compiler. The worker needs no checkout. It inherits the
@@ -455,7 +457,8 @@ when none is reported. Avoid summing nested events as network transfers.
 | `action.built`, `action.restored` | The driver used the local or worker build path (including replay), or installed a checkpoint or shared image. |
 | `worker.accepted`, `worker.fallback` | The driver accepted a B0 reply or chose local C0. The duration ends before any retry or installation. |
 | `worker.wasi` | Started a WASI dispatch. The byte count is the prepared unit size. |
-| `worker.expired` | A verified reply missed its lease or the coordinator clock regressed. |
+| `worker.expired` | The dispatch exceeded its budget or the coordinator clock regressed. |
+| `worker.oversize` | WASI stdout or stderr exceeded the allowed file size, or the runtime received SIGXFSZ. |
 | `worker.mismatch` | The reply failed the dispatch tag or WASI request key check. |
 | `worker.refused` | An isolated dispatch failed. The driver stops without a native retry. |
 | `lease.revoked`, `lease.claimed` | A new owner revoked an unfinished attempt or recorded a new claim before dispatch. |

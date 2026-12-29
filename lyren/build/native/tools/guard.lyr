@@ -1,0 +1,64 @@
+// Generate the x86-64 Linux launcher for --b0-wasi. The driver gives
+// descriptor 4 a struct rlimit and an itimerval. Keep the module on 3.
+// Install both limits in this process before execve, with no extra waiter.
+let env.core.num.(u32)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _ := elf_header 1 5;
+    let _ := elf_repeat 32 0;
+    let _ := guard_setup   0;
+    let _ := guard_signals 0;
+    let _ := guard_exec    0;
+    let _ := elf_exit_code 127;
+    elf_repeat 51 0
+  )
+
+// Close 5 to ask for the remaining lease, then read(4, data, 48),
+// close(4), setrlimit(RLIMIT_FSIZE, data).
+let guard_setup : u32 -> u32 :=
+  | _ -> (
+    let ready := elf_immediate 191 5 + checked_call 3 0;
+    let fd    := elf_immediate 191 4;
+    let ptr   := elf_immediate 190 (elf_base 1);
+    let len   := elf_immediate 186 48;
+    let take  := checked_call 0 48;
+    let shut  := checked_call 3 0;
+    let kind  := elf_immediate 191 1;
+    let set   := checked_call 160 0;
+    elf_pad (ready + fd + ptr + len + (take + shut + kind + set)) 128
+  )
+
+// Set SIGALRM and SIGXFSZ to SIG_DFL with the zeroed action behind the
+// input. Unblock both even if the driver inherited a blocked signal.
+let guard_signals : u32 -> u32 :=
+  | _ -> (
+    let act   := elf_immediate 190 (elf_base 1 + 48);
+    let none  := elf_two 49 210;
+    let width := elf_one 65 + elf_immediate 186 8;
+    let alarm := elf_immediate 191 14 + checked_call 13 0;
+    let full  := elf_immediate 191 25 + checked_call 13 0;
+    let mask  := elf_two 199 6 + elf_word 16785408;
+    let clear := elf_immediate 191 1 + checked_call 14 0;
+    elf_pad (act + none + width + (alarm + full + mask + clear)) 96
+  )
+
+// setitimer(ITIMER_REAL, data + 16, NULL), then execve(argv[1], argv + 1, NULL).
+let guard_exec : u32 -> u32 :=
+  | _ -> (
+    let kind := elf_two 49 255;
+    let ptr  := elf_immediate 190 (elf_base 1 + 16);
+    let set  := checked_call 38 0;
+    let path := elf_three 72 139 124 + elf_two 36 16;
+    let args := elf_three 72 141 116 + elf_two 36 16;
+    let run  := elf_immediate 184 59 + elf_two 15 5;
+    elf_pad (kind + ptr + set + (path + args + run)) 64
+  )
+
+// Compare the exact return value. Jump to block 4 on any setup error.
+let checked_call : u32 -> u32 -> u32 :=
+  | nr expected -> (
+    let call := elf_immediate 184 nr + elf_two 15 5;
+    let test := elf_three 131 248 expected + elf_two 116 7;
+    call + test + elf_jump (elf_block 4)
+  )

@@ -77,3 +77,66 @@ let after_second := opaque
         + remainder_below (end_ns ns ms) billion refl
         + billion * late
         + billion * at_most (elapsed start now forward fits)
+
+// lease_remaining borrows a second before truncating the fractional
+// difference to milliseconds. s is the forward whole-second difference.
+let borrowed :=
+  | (ns part : nat) : nat -> minus (billion + part) ns
+
+let ticks :=
+  | (s ns part : nat) : nat -> 1000 * s + quotient (borrowed ns part) million
+
+let floor_ticks := opaque
+  | (s ns part : nat) (valid : ns < billion)
+    : million * ticks s ns part + ns ≤ billion * s + part + billion ->
+      quotient_most (borrowed ns part) million refl
+        + at_most (minus_law (billion + part) ns valid)
+
+let next_tick := opaque
+  | (s ns part : nat) (valid : ns < billion)
+    : billion * s + part + billion < million * (ticks s ns part + 1) + ns ->
+      at_least (minus_law (billion + part) ns valid)
+        + quotient_least (borrowed ns part) million refl
+
+let timer_room := opaque
+  | (s ns part ms : nat) (valid : ns < billion)
+    (live : billion * s + part < ns + million * ms) : ticks s ns part < ms + 1000 ->
+      otherwise (ticks s ns part + 1) (ms + 1000) (
+        | (bad : ms + 1000 < ticks s ns part + 1) ->
+          million * bad + floor_ticks s ns part valid + live
+      )
+
+let timer :=
+  | (s ns part ms : nat) : nat -> sub 32 (ms + 1000) (ticks s ns part)
+
+let timer_sum := opaque
+  | (s ns part ms : nat) (valid : ns < billion) (bound : ms < billion)
+    (live : billion * s + part < ns + million * ms)
+    : timer s ns part ms + ticks s ns part = ms + 1000 ->
+      meaning (
+        exact_sub 32 (itself (ms + 1000)) (itself (ticks s ns part)) (
+          timer_room s ns part ms valid live
+        ) bound
+      )
+
+// The one-shot timer stays armed even for one remaining nanosecond.
+// The final admission test still uses the exact, unrounded deadline.
+let armed := opaque
+  | (s ns part ms : nat) (valid : ns < billion) (bound : ms < billion)
+    (live : billion * s + part < ns + million * ms) : 0 < timer s ns part ms ->
+      timer_room s ns part ms valid live
+        + at_least (timer_sum s ns part ms valid bound live)
+
+let covers_remaining := opaque
+  | (s ns part ms : nat) (valid : ns < billion) (bound : ms < billion)
+    (live : billion * s + part < ns + million * ms)
+    : ns + million * ms ≤ billion * s + part + million * timer s ns part ms ->
+      floor_ticks s ns part valid
+        + million * at_least (timer_sum s ns part ms valid bound live)
+
+let rounds_less_than_one := opaque
+  | (s ns part ms : nat) (valid : ns < billion) (bound : ms < billion)
+    (live : billion * s + part < ns + million * ms)
+    : billion * s + part + million * timer s ns part ms < ns + million * (ms + 1) ->
+      next_tick s ns part valid
+        + million * at_most (timer_sum s ns part ms valid bound live)

@@ -338,13 +338,19 @@ let clock_cases : u32 -> u32 -> u32 :=
     let d     := observe_clock c "wrapped_ms" (0, 0) (4294967, 296000000) 1;
     let top   := (4294967295, 0);
     let e     := observe_clock d "near_limit" top top 1000;
-    let f     := observe_clock e "long" (0, 0) (999999, 998999999) 999999999;
+    let near  := observe_clock e "long" (0, 0) (999999, 998999999) 999999999;
+    let max   := observe_clock near "maximum" start start 999999999;
+    let f     := observe_clock max "borrow" start (6, 1) 2300;
     let _     := check_model driver work f;
     let _     := reject_model driver work f "early : part < fraction"
       "early : part \xe2\x89\xa4 fraction" "error[E38]";
     let _ := reject_model driver work f
       "quotient ms 1000 + quotient (end_ns ns ms) billion"
       "quotient ms 1000" "error[E37]";
+    let _ := reject_model driver work f
+      "sub 32 (ms + 1000)" "sub 32 (ms + 999)" "error[E38]";
+    let _ := reject_model driver work f
+      "< ns + million * (ms + 1)" "< ns + million * ms" "error[E38]";
     let _ := expired start (4, 999499999) 1;
     expired top (0, 0) 2000
   )
@@ -356,7 +362,18 @@ let observe_clock : u32 -> bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
       | true  -> cat (timestamp now) (literal " < ") end
       | false -> append (cat end (literal " < ") (timestamp now)) (literal " + 1");
     let head := cat (literal "\nlet ") (literal name) (literal " : ");
-    append model (cat head test (literal " := refl\n"))
+    let base := append model (cat head test (literal " := refl\n"));
+    let ms   := lease_remaining start now ms;
+    let text := cat (literal "\nlet timer_") (literal name) (literal " : ");
+    let wake := cat (timestamp now) (literal " + 1000000 * ") (digits ms);
+    let law  := match ms with
+      | 0 -> cat end (literal " < ") (append wake (literal " + 1 := refl\n"))
+      | _ -> (
+        let lo := cat end  (literal " < ") (append wake (literal " + 1, "));
+        let hi := cat wake (literal " < ") (append end  (literal " + 1000000"));
+        cat (literal "(") (append lo hi) (literal ") := (refl, refl)\n")
+      );
+    cat base text law
   )
 
 let timestamp : (u32, u32) -> u32 :=

@@ -9,6 +9,10 @@ let worker_version  := "lyren-b0-worker-v1\n"
 
 let attempt_version := "lyren-b0-attempt-v1\n"
 
+let b0_limit        := 4 + 5 * 557056
+
+let guest_clock     := new ((u32, u32), u32)
+
 // Capture once, before forking build lanes. The same immutable bytes
 // identify the request and supply the executable to the trusted runtime.
 let wasi_worker : u32 -> u32 -> u32 :=
@@ -112,15 +116,19 @@ let dispatch_unit : u32 -> u32 -> u32 -> u32 :=
 // still holding the lock. A local retry never commits a worker result.
 let leased_unit : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
   | path request key start (state, n) -> (
-    let ms     := load_word (scratch 0) lease_cell;
+    let guest := load_word (scratch 0) guest_cell;
+    let ms    := match load_word (scratch 0) lease_cell with
+      | 0 when 0 < guest -> 120000
+      | n                -> n;
     let issued := match ms with
       | 0 -> (0, 0)
       | _ -> host_monotonic 0;
-    let image := match load_word (scratch 0) guest_cell with
-      | 0     -> match ms with
+    let image := match guest with
+      | 0 -> match ms with
         | 0 -> verified_image key (worker_reply path request 0)
         | _ -> assigned_reply path request key start (attempt_tag n)
-      | guest -> guest_reply path guest request key start (attempt_tag n);
+      | _ -> guest_reply path guest request key start (attempt_tag n)
+        (guest_clock (issued, ms));
     match framed_b0 image with
       | false -> 0
       | true  -> (
@@ -201,19 +209,22 @@ let accepted_worker : u32 -> u32 -> u32 :=
 // The guest reads a 40-byte tag, the stable 64-byte key and the unit.
 // A fresh instance and private streams bind the image to this dispatch.
 // Unlike the native relay this is a local, unshared channel only.
-let guest_reply : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | runtime guest unit key start tag -> match tag with
+let guest_reply : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> guest_clock -> u32 :=
+  | runtime guest unit key start tag clock -> match tag with
     | 0 -> 0
     | _ -> (
       let ticket := append tag key;
       let flags  := literal "run\x00-C\x00cache=n\x00-W\x00fuel=60000000000";
-      let args   := separate (separate runtime flags) (literal "/dev/fd/3");
+      let guard  := sibling_path (literal "lyr-guard");
+      let head   := separate guard (separate runtime flags);
+      let args   := separate head (literal "/dev/fd/3");
       let src    := input_fd (append ticket unit);
       let err    := scratch_file 0;
       let _      := trace_event "worker.wasi" start (length unit);
-      let run    := start_guest (buffer args) src err guest;
       let n      := length ticket;
-      let reply  := finish_worker run src err (image_limit + n);
+      let limit  := b0_limit + n;
+      let run    := start_guest (buffer args) src err guest clock limit;
+      let reply  := finish_guest run src err start limit clock;
       match length reply with
         | k when k < n + 1 -> 0
         | k when same ticket (slice reply 0 n) -> slice reply n k
@@ -223,21 +234,86 @@ let guest_reply : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// Descriptor 3 supplies the runtime's module. No host path, environment
-// or preopened directory is granted to the WASI guest.
-let start_guest : bytes -> u32 -> u32 -> u32 -> tool_run :=
-  | args src err guest -> (
+// The guard closes 5 on entry, then reads its limits on 4. Sample time
+// after that handshake so loading the guard cannot extend the lease.
+// The module on 3 is the only extra descriptor the runtime receives.
+let start_guest : bytes -> u32 -> u32 -> u32 -> guest_clock -> u32 -> tool_run :=
+  | args src err guest clock limit -> (
     let code := input_fd guest;
     let dst  := scratch_file 0;
-    let pid  := io_result (host_fork 0);
-    let _    := match pid with
+    let (note, ready)   := guard_pipe 0;
+    let (config, send)  := guard_pipe 0;
+    let pid := io_result (host_fork 0);
+    let _   := match pid with
       | 0 -> (
-        let _ := io_result (host_dup (code, 3));
-        exec_filter args src dst err
+        let _ := io_result (host_dup (src,    0));
+        let _ := io_result (host_dup (err,    2));
+        let _ := io_result (host_dup (code,   3));
+        let _ := io_result (host_dup (config, 4));
+        let _ := io_result (host_dup (ready,  5));
+        exec_outputs args dst 2
       )
-      | _ -> io_result (host_close code);
+      | _ -> (
+        let _ := host_close code;
+        let _ := host_close ready;
+        let _ := match host_read (note, 0, 1, alloc 1) with
+          | 0 -> arm_guest send clock (limit + 1)
+          | _ -> 0;
+        let _ := host_close note;
+        let _ := host_close send;
+        host_close config
+      );
     tool_run (pid, dst)
   )
+
+let guard_pipe : u32 -> (u32, u32) :=
+  | _ -> (let (r, w) := host_pipe 0; (io_result r, io_result w))
+
+// Linux x86-64 and Darwin arm64 use the same offsets. Set both file
+// limits, leave the repeat interval zero and arm a one-shot real timer.
+// Keep a reader until the one atomic write returns, even on exec failure.
+// A short record or EOF stops the guard. Zero would disarm the timer.
+let arm_guest : u32 -> guest_clock -> u32 -> u32 :=
+  | fd (guest_clock (issued, span)) cap ->
+    match lease_remaining issued (host_monotonic 0) span with
+      | 0  -> 0
+      | ms -> (
+        let b := alloc 48;
+        let _ := store_word b 0 cap;
+        let _ := store_word b 8 cap;
+        let _ := store_word b 32 (ms / 1000);
+        let _ := store_word b 40 ((ms % 1000) * 1000);
+        host_write (fd, 0, 48, b)
+      )
+
+// Allow one sentinel byte past the largest ticket and B0. A short write
+// at the kernel limit must never turn an oversized stream into a winner,
+// even if the runtime exits successfully. Check both anonymous files.
+let finish_guest : tool_run -> u32 -> u32 -> u32 -> u32 -> guest_clock -> u32 :=
+  | (tool_run (pid, dst)) src err start limit (guest_clock (issued, ms)) -> (
+    let _      := host_close src;
+    let status := wait_guest pid;
+    let event  := match status with
+      | 25 -> "worker.oversize" // SIGXFSZ on both hosts
+      | _ when limit < extent dst -> "worker.oversize"
+      | _ when limit < extent err -> "worker.oversize"
+      | _ -> match lease_live issued (host_monotonic 0) ms with
+        | false -> "worker.expired"
+        | true  -> "";
+    let _     := host_close err;
+    let reply := match size event with
+      | 0 -> worker_output status dst limit
+      | _ -> (let _ := trace_event event start 0; 0);
+    let _ := host_close dst;
+    reply
+  )
+
+// Linux wait4 can return -EINTR before the child exits. Keep the
+// descriptors and reap this same child before examining either length.
+let wait_guest : u32 -> u32 :=
+  | pid -> match host_wait pid with
+    | 4294967292 -> wait_guest pid
+    | status     -> status
 
 let worker_reply : u32 -> u32 -> u32 -> u32 :=
   | path request extra -> (
@@ -253,22 +329,25 @@ let finish_worker : tool_run -> u32 -> u32 -> u32 -> u32 :=
   | (tool_run (pid, dst)) src err limit -> (
     let _     := host_close src;
     let _     := host_close err;
-    let reply := match host_wait pid with
-      | 0 -> (
-        let _ := position_fd dst 0;
-        read_entry dst limit (reserve_in_file (scratch 0) 0) 0
-      )
-      | _ -> 0;
-    let _ := host_close dst;
+    let reply := worker_output (host_wait pid) dst limit;
+    let _     := host_close dst;
     reply
   )
+
+let worker_output : u32 -> u32 -> u32 -> u32 :=
+  | status dst limit -> match status with
+    | 0 -> (
+      let _ := position_fd dst 0;
+      read_entry dst limit (reserve_in_file (scratch 0) 0) 0
+    )
+    | _ -> 0
 
 // Framing rules in lyren/bootstrap/b0/README.md. Trust in the worker
 // establishes that the image implements the named compiler on this unit.
 let framed_b0 : u32 -> bool :=
   | image -> match length image with
-    | n when n < 9              -> false
-    | n when 4 + 5 * 557056 < n -> false
+    | n when n < 9        -> false
+    | n when b0_limit < n -> false
     | n when (n - 4) % 5 = 0 -> match starts image "LB0" with
       | false -> false
       | true  -> match record_byte image 3 with

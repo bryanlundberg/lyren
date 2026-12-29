@@ -28,10 +28,11 @@ refuses failed or expired dispatches without a local retry.
 
 The [client](worker.lyr) samples [its own clock](native/README.md) before
 dispatch and again after verifying the reply and staging any stored result.
-This second sample decides admission. The command still waits for the child.
-A stalled child can block the lane. Installation can finish after admission.
-Killing a child, renewing a remote lease and managing a queue are separate
-operations.
+The final sample decides admission. Installation can finish after admission.
+A stalled native child can block the lane. The
+[WASI launcher](wasi_worker.md#runtime-limits) arms a timer from the
+remaining budget before starting the runtime.
+Renewing a remote lease and managing a queue are separate operations.
 
 ## Identify one dispatch
 
@@ -292,8 +293,12 @@ nonces as abstract values and assumes no uniqueness theorem about the host.
 that the echoed request key matches. A native retry requires evidence
 that the backend is trusted. `recover isolated` reduces to refusal.
 The positive control admits the current ticket with time remaining.
-The model assumes a checked child exit, framing, a fresh stream and an
-open store. The [WASI tests](wasi_worker.md#checks) cover host behavior.
+`finish_guest` wraps that admission with evidence of a successful exit
+and both stream lengths below the first disallowed length. A failed
+exit or either stream reaching that length refuses the same ticket.
+The model assumes faithful status and length readings, framing, fresh
+streams and an open store. The [WASI tests](wasi_worker.md#checks)
+cover host behavior.
 
 [lease_policy.lyr](../../tests/dependent/lease_policy.lyr) wraps that
 reply machine. Publication requires evidence for a running generation
@@ -322,6 +327,15 @@ Both remaining cases imply expiry. The native comparison rejects a visible
 clock regression, including seconds wrap. It assumes a single clock origin
 and an interval shorter than a full cycle of the host's u32 seconds. Trace
 milliseconds wrap much sooner and never decide admission.
+
+For a live interval, `armed` proves the remaining millisecond count is
+positive. `covers_remaining` and `rounds_less_than_one` bound the interval
+from the sample to the rounded deadline. It covers the exact time left
+with less than one millisecond of excess. They assume the forward
+whole-second difference and normalized fractional readings. They make
+no claim about scheduling or signal delivery. The native fixture checks
+both inequalities on actual timer arguments, including one nanosecond
+remaining and the largest command-line duration.
 
 The [native fixture](tests/handoff.lyr) runs the checks, changes one
 premise at a time and demands E37 or E38. It uses actual native comparison

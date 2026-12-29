@@ -1,5 +1,5 @@
 // After the reply definitions in lyren/build/leases.md. An open store
-// and a successful child with a framed result are external premises.
+// and correct framing are external premises.
 // Request keys stand for the compiler, guest module and prepared unit.
 let backend : type 0 := (
   | trusted
@@ -62,3 +62,52 @@ let good_guest :
     admit_guest leased (answer 1 0) 1 1
   ) = 1 :=
   refl
+
+// The first disallowed length is one past the largest valid reply.
+// A failed exit or either stream hitting this sentinel must withhold
+// the reply, even if the bytes otherwise pass every admission check.
+let bounded :=
+  | (limit status out err : nat) : type 0 -> (status = 0, (out < limit, err < limit))
+
+let under :=
+  | (n limit : nat) (b : type 0) (no : b) (yes : n < limit -> b) : b ->
+    elim (| (q : order n limit) -> b) yes (| (h : limit ≤ n) -> no) (compare limit n)
+
+let checked :=
+  | (limit status out err : nat) (p : type 0) : type 0 ->
+    change (failure isolated) (bounded limit status out err, p)
+
+let finish_guest :=
+  | (limit status out err : nat) (p : type 0) (reply : change (failure isolated) p)
+    : checked limit status out err p ->
+      if_current status 0 (checked limit status out err p) (pending refuse) (
+        | (ok : status = 0) ->
+          under out limit (checked limit status out err p) (pending refuse) (
+            | (a : out < limit) ->
+              under err limit (checked limit status out err p) (pending refuse) (
+                | (b : err < limit) ->
+                  elim (
+                    | (r : change (failure isolated) p) ->
+                      checked limit status out err p
+                  ) (| (f : failure isolated) -> pending f) (
+                    | (e : p) -> committed ((ok, (a, b)), e)
+                  ) reply
+              )
+          )
+      )
+
+let result := publication leased (answer 1 0) 1 1
+
+let guarded :=
+  | (status out err : nat) : nat ->
+    published (failure isolated) (bounded 3 status out err, result) (
+      finish_guest 3 status out err result (admit_guest leased (answer 1 0) 1 1)
+    )
+
+let fits : guarded 0 2 2 = 1 := refl
+
+let killed : guarded 1 2 2 = 0 := refl
+
+let excess_output : guarded 0 3 2 = 0 := refl
+
+let excess_error : guarded 0 2 3 = 0 := refl

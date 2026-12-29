@@ -63,9 +63,9 @@ path and the selected child bindings locally.
 
 ## Stage trusted siblings
 
-The [workspace builder](../../../../.x/workspace.lyr) installs two siblings
+The [workspace builder](../../../../.x/workspace.lyr) installs three siblings
 alongside lyr, once per package after staging C0 and the filter lowerer.
-`install_system` makes `lyr-sys` and keeps its generator in the private work area.
+`install_system` makes `lyr-sys` and `lyr-guard` in succession.
 `process_unit` names the file with the source of `lyr-tools`, which `./x boot` sends
 [through Coda](../../../../coda/lift/README.md#processes) and the tests to the
 process linker.
@@ -73,6 +73,8 @@ process linker.
 For `lyr-sys`, compile the native backend's `linux_x64.lyr` followed by
 `sys.lyr` with C0. Lower the result with the filter lowerer. Run that
 generator with empty input and save its 771-byte stdout as mode 0700.
+Repeat with [guard.lyr](guard.lyr) as the second source for the 643-byte
+`lyr-guard`. This launcher is private to [WASI B0 dispatch](../../wasi_worker.md#runtime-limits).
 
 For `lyr-tools`, use `tool_source` to combine the common prefix,
 `lyren/std/text/utf8.lyr`, the generated checker binding, `argv.lyr`, `digest.lyr`,
@@ -90,8 +92,19 @@ that executable. On Darwin the builder selects `darwin.lyr` in place
 of `query.lyr`. Both the driver and helper use the host's checker hash
 command for batches. The stdin reply width selects its labeled file option.
 One generator, whose entry is `darwin_shim.lyr`, writes the
-Mach-O shim from `darwin_sys.lyr` and [the loader](../../native_darwin.md#programs-in-memory)
+Mach-O shim from `darwin_sys.lyr`, the [guard](darwin_guard.lyr) on input
+`g` and [the loader](../../native_darwin.md#programs-in-memory)
 `lyr-run` from `darwin_run.lyr`.
+
+On both hosts the guard takes the runtime and its arguments after its own
+name. The driver supplies anonymous files for stdin, stdout, stderr and
+the module (3), then two pipes. Closing 5 asks the parent for the time
+left. The reply on 4 is 48 bytes in the host layout, little endian.
+Two u64 file limits precede a zeroed 16-byte repeat interval, then
+seconds and microseconds in separate eight-byte slots. Darwin uses just
+the low four bytes of the latter field. An expired assignment receives
+EOF. Short reads, setup errors and a failed exec all exit 127. Only
+the module survives exec among the three extra descriptors.
 
 The driver never searches PATH for these siblings. Treat the complete
 installation and its parent directories as trusted, just like the other

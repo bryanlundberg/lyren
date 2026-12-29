@@ -152,6 +152,7 @@ let guest_cases : u32 -> u32 -> u32 -> u32 :=
     let _     := compare_output clean next;
     let _     := save wasm (append first (literal "\x00\x02\x01x"));
     let _     := guest_refusals exe work peer cmd use;
+    let _     := stream_boundary exe work image cmd;
     let _     := save wasm (literal "not a module");
     let _     := refuses cmd peer args "Expected a core WebAssembly module.";
     refuses run peer "\trelative\tbuild" "Expected an absolute WASI module"
@@ -162,7 +163,8 @@ let runtime_script : u32 -> u32 :=
     let head := literal "#!/bin/sh\nset -e\ntest \"$#\" = 6\n";
     let opts := literal "[ \"$*\" = 'run -C cache=n -W fuel=60000000000 /dev/fd/3' ]\n";
     let check := literal "/bin/cat <&3 >module\n/bin/cat >request\n";
-    let echo  := literal "/bin/dd if=request bs=104 count=1\n/bin/cat image\n";
+    let echo  :=
+      literal "/bin/dd if=request bs=104 count=1 2>/dev/null\n/bin/cat image\n";
     cat head opts (append check echo)
   )
 
@@ -184,9 +186,56 @@ let guest_refusals : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       "WASI refusal started local C0.\n";
     let _ := save_mode exe (append (runtime_script 0) (literal "exit 1\n")) 448;
     let _ := refuses cmd bad args "No native retry.";
+    let _ := guest_limits exe bad cmd;
     match file_exists (under bad ".work/dev/app/run.b0") with
       | true  -> fail "Installed an invalid WASI reply.\n"
       | false -> 0
+  )
+
+// A valid image precedes each fault. Rejection after waiting for the
+// unbounded runtime would leave the marker. No elapsed-time assertion.
+let guest_limits : u32 -> u32 -> u32 -> u32 :=
+  | exe peer cmd -> (
+    let late  := append cmd (literal "\t--lease-ms\t200");
+    let stall := literal "/bin/sleep 1\n: >continued\n";
+    let _     := save_mode exe (append (runtime_script 0) stall) 448;
+    let args  := "\tbuild\t//app:run";
+    let _     := refuses (trace_to late peer "late") peer args "No native retry.";
+    let _     := reports (file (under peer "late")) "worker.expired";
+    let _     := match file_exists (under peer "continued") with
+      | true  -> fail "The expired guest kept running.\n"
+      | false -> 0;
+    let large := literal "/bin/dd if=/dev/zero bs=65536 count=48";
+    let out   := append large (literal " 2>/dev/null\n: >continued\n");
+    let err   := append large (literal " >&2 2>/dev/null\n: >continued\n");
+    let _     := save_mode exe (append (runtime_script 0) out) 448;
+    let _     := refuses (trace_to cmd peer "out") peer args "No native retry.";
+    let _     := reports (file (under peer "out")) "worker.oversize";
+    let _     := save_mode exe (append (runtime_script 0) err) 448;
+    let _     := refuses (trace_to cmd peer "err") peer args "No native retry.";
+    let _     := reports (file (under peer "err")) "worker.oversize";
+    match file_exists (under peer "continued") with
+      | true  -> fail "The guest wrote past the file limit.\n"
+      | false -> 0
+  )
+
+// A single write to stderr reaches the sentinel without a second write
+// to trigger SIGXFSZ. The successful exit and valid stdout are the same
+// on both sides. The largest allowed stream is 104 + 4 + 5 * 557056.
+let stream_boundary : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | exe work image cmd -> (
+    let peer := copy_fixture work "packages" "guest boundary";
+    let _    := save (under peer "image") image;
+    let head := append (runtime_script 0) (literal "/bin/dd if=/dev/zero bs=");
+    let tail := literal " count=1 >&2 2>/dev/null\n: >wrote\n";
+    let args := "\tbuild\t//app:run";
+    let _    := save_mode exe (cat head (literal "2785389") tail) 448;
+    let _    := refuses (trace_to cmd peer "sentinel") peer args "No native retry.";
+    let _    := reports (file (under peer "sentinel")) "worker.oversize";
+    let _    := ensure (file_exists (under peer "wrote")) "Missing sentinel write.\n";
+    let _    := save_mode exe (cat head (literal "2785388") tail) 448;
+    let _    := prints (trace_to cmd peer "exact") peer args "";
+    reports (file (under peer "exact")) "worker.accepted"
   )
 
 let check_guest : u32 -> u32 -> u32 -> u32 :=
@@ -200,8 +249,15 @@ let check_guest : u32 -> u32 -> u32 -> u32 :=
       "if_current seen wanted" "if_current seen seen" "error[E37]";
     let _ := reject_model driver work model
       "answer 1 0) 1 2" "answer 1 0) 1 1" "error[E38]";
-    reject_model driver work model
-      "committed (key, p)" "pending (recover isolated)" "error[E38]"
+    let _ := reject_model driver work model
+      "committed (key, p)" "pending (recover isolated)" "error[E38]";
+    let _ := reject_model driver work model
+      "if_current status 0" "if_current status status" "error[E37]";
+    let _ := reject_model driver work model
+      "under err limit" "under out limit" "error[E37]";
+    let _ := reject_model driver work model
+      "(ok, (a, b))" "(ok, (b, a))" "error[E37]";
+    reject_model driver work model "guarded 0 3 2" "guarded 0 2 2" "error[E38]"
   )
 
 let check_control : u32 -> u32 -> u32 -> u32 :=
