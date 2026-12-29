@@ -21,7 +21,7 @@ let replay_library : u32 -> u32 :=
     let _ := replay_transcript driver "tests/next/fmt";
     let _ := replay_transcript driver "tests/next/parse";
     let _ := replay_transcript driver "tests/next/path";
-    let _ := replay_transcript driver "tests/next/fs";
+    let _ := replay_files driver (arg 2);
     let _ := replay_transcript driver "tests/next/tcp";
     let _ := replay_transcript driver "tests/next/net/address";
     let _ := replay_transcript driver "tests/next/net/block";
@@ -53,6 +53,30 @@ let replay_library : u32 -> u32 :=
     let _ := replay_transcript driver "tests/next/queue";
     let _ := replay_transcript driver "tests/next/tree";
     replay_transcript driver "tests/next/map"
+  )
+
+// tree.lyr creates and removes a deep tree below its working directory.
+// The WASI driver copies tests at the same time. Replay the directory in the
+// CLI runner's private scratch space so that the copy sees stable sources.
+let replay_files : u32 -> u32 -> u32 :=
+  | driver work -> (
+    // Stop before the invalid workspace that enclosed_folder puts above us.
+    // Keep the package that selects the full dialect one level above fs.
+    let base := join work (literal "files");
+    let root := join base (literal "next");
+    let _ := ensure (make_directories root = 0) "Cannot create the transcript root.\n";
+    let head := literal "let env.std.build.(workspace)\n\n";
+    let body := literal "let {pub} root := workspace (members := [])\n";
+    let _    := save (join base (literal ".config.lyr")) (append head body);
+    let from := "cp\t-R\ttests/next/.config.lyr\ttests/next/fs\t";
+    let copy := append (literal from) root;
+    let code := capture_in copy 0 (literal ".");
+    match code with
+      | 0 -> replay_in driver (join root (literal "fs"))
+      | _ -> (
+        let _ := log (stream 2);
+        fail "Could not copy the filesystem transcript.\n"
+      )
   )
 
 let replay_encodings : u32 -> u32 :=
