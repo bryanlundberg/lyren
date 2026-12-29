@@ -261,21 +261,19 @@ let documents_command : u32 -> u32 -> bytes -> u32 :=
 let run_suite : u32 -> u32 -> bytes -> u32 :=
   | work tools path -> suite_program work tools (literal path)
 
-// Most suites live beside this file. Each literal byte costs instructions
-// in this program, which sits at C0's limit, so spell the directory once.
-let cli_suite : u32 -> u32 -> bytes -> u32 :=
-  | work tools leaf -> (
-    let path := append (literal "lyren/build/tests/") (literal leaf);
-    suite_program work tools path
+// source_names ends even the final path with TAB. Drop that separator
+// so the join receives the same arguments as a single-file program.
+let named_suite : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | work tools dir names -> (
+    let paths := source_names dir names;
+    suite_program work tools (slice paths 0 (length paths - 1))
   )
 
-// A suite of two files below tests/compiler. The first path ends with TAB.
-let compiler_suite : u32 -> u32 -> bytes -> bytes -> u32 :=
-  | work tools first second -> (
-    let tests  := literal "tests/compiler/";
-    let shared := cat tests (literal first) tests;
-    suite_program work tools (append shared (literal second))
-  )
+let cli_suite : u32 -> u32 -> bytes -> u32 :=
+  | work tools names -> named_suite work tools "lyren/build/tests/" names
+
+let compiler_suite : u32 -> u32 -> bytes -> u32 :=
+  | work tools names -> named_suite work tools "tests/compiler/" names
 
 // What a boot takes over from the install before.
 let boot_suite : u32 -> u32 -> u32 :=
@@ -290,26 +288,6 @@ let mac_suite : u32 -> u32 -> u32 :=
     let lists := literal ".x/darwin_sources.lyr\t.x/darwin_units.lyr\t";
     let own   := literal "lyren/build/tests/darwin_units.lyr";
     suite_program work tools (append lists own)
-  )
-
-// The lyr editor cases run as two programs that share editor.lyr. Together
-// they left no room under C0's instruction limit.
-let editor_suites : u32 -> u32 -> u32 :=
-  | work tools -> (
-    let tests   := literal "lyren/build/tests/";
-    let shared  := cat tests (literal "editor.lyr\t") tests;
-    let setup   := append shared (literal "editor_setup.lyr");
-    let _       := suite_program work tools setup;
-    let bundles := cat shared (literal "editor_bundles.lyr\t") tests;
-    suite_program work tools (append bundles (literal "editor_remove.lyr"))
-  )
-
-// A suite of two files beside this one. The first leaf ends with TAB.
-let cli_pair : u32 -> u32 -> bytes -> bytes -> u32 :=
-  | work tools first second -> (
-    let tests  := literal "lyren/build/tests/";
-    let shared := cat tests (literal first) tests;
-    suite_program work tools (append shared (literal second))
   )
 
 // Change just a scope after a warm build. A name that no longer reaches the
@@ -339,51 +317,50 @@ let narrowed : u32 -> u32 -> bytes -> u32 :=
 // C0 stops after 45 of them, so main cannot name every suite itself.
 let program_suites : u32 -> u32 -> u32 :=
   | work tools -> (
-    let _ := cli_suite work tools "executable.lyr";
-    let _ := cli_suite work tools "hosts.lyr";
-    let _ := cli_suite work tools "join.lyr";
-    let _ := cli_suite work tools "records.lyr";
+    let _ := cli_suite work tools "executable";
+    let _ := cli_suite work tools "hosts";
+    let _ := cli_suite work tools "join";
+    let _ := cli_suite work tools "records";
 
     let scans  := source_names "tests/compiler/fmt/" "controls variants corpus";
     let judged := append scans (literal "tests/compiler/fmt/runner.lyr");
     let _      := suite_program work tools judged;
 
-    let _ := cli_suite work tools "coda.lyr";
-    let _ := run_suite work tools "tests/compiler/binder/input.lyr";
-    let _ := run_suite work tools "tests/compiler/binder/library.lyr";
-    run_suite work tools "tests/compiler/lowering/replay.lyr"
+    let _ := cli_suite work tools "coda";
+    let _ := compiler_suite work tools "binder/input";
+    let _ := compiler_suite work tools "binder/library";
+    compiler_suite work tools "lowering/replay"
   )
 
 let large_suite : u32 -> u32 -> u32 :=
-  | work tools -> run_suite work tools "tests/compiler/workspace/large.lyr"
+  | work tools -> compiler_suite work tools "workspace/large"
 
 let coda_suites : u32 -> u32 -> u32 :=
   | work tools -> (
-    let coda := "coda/built.lyr\t";
-    let _    := compiler_suite work tools coda "program/replay.lyr";
-    compiler_suite work tools coda "files/lifted.lyr"
+    let _ := compiler_suite work tools "coda/built program/replay";
+    compiler_suite work tools "coda/built files/lifted"
   )
 
 let worker_suite : u32 -> u32 -> u32 :=
-  | work tools -> compiler_suite work tools "coda/built.lyr\t" "workers/lifted.lyr"
+  | work tools -> compiler_suite work tools "coda/built workers/lifted"
 
 let package_suites : u32 -> u32 -> u32 :=
   | work tools -> (
-    let _ := cli_pair work tools "requests.lyr\t" "rules.lyr";
-    let _ := cli_suite work tools "projects.lyr";
-    let _ := cli_pair work tools "transcript.lyr\t" "typed.lyr";
-    let _ := cli_pair work tools "copies.lyr\t"     "nested.lyr";
-    let _ := cli_pair work tools "copies.lyr\t"     "modules.lyr";
-    let _ := cli_pair work tools "copies.lyr\t"     "single.lyr";
-    let _ := cli_pair work tools "copies.lyr\t"     "dialects.lyr";
-    let _ := cli_pair work tools "copies.lyr\t"     "layouts.lyr";
-    let _ := cli_pair work tools "copies.lyr\t"     "limits.lyr";
-    let _ := cli_pair work tools "copies.lyr\t"     "budget.lyr";
-    let _ := cli_pair work tools "copies.lyr\t"     "file_budget.lyr";
-    let _ := cli_pair work tools "copies.lyr\t"     "writes.lyr";
-    let _ := cli_pair work tools "copies.lyr\t"     "installs.lyr";
-    let _ := cli_suite work tools "display.lyr";
-    cli_suite work tools "stale.lyr"
+    let _ := cli_suite work tools "requests rules";
+    let _ := cli_suite work tools "projects";
+    let _ := cli_suite work tools "transcript typed";
+    let _ := cli_suite work tools "copies nested";
+    let _ := cli_suite work tools "copies modules";
+    let _ := cli_suite work tools "copies single";
+    let _ := cli_suite work tools "copies dialects";
+    let _ := cli_suite work tools "copies layouts";
+    let _ := cli_suite work tools "copies limits";
+    let _ := cli_suite work tools "copies budget";
+    let _ := cli_suite work tools "copies file_budget";
+    let _ := cli_suite work tools "copies writes";
+    let _ := cli_suite work tools "copies installs";
+    let _ := cli_suite work tools "display";
+    cli_suite work tools "stale"
   )
 
 // The first check needs a checkout that nobody has built in.
@@ -416,19 +393,21 @@ let command_suites : u32 -> u32 -> u32 -> u32 :=
     let _   := memory_suite tools;
     let _   := visibility_suite tools;
     let _   := narrowed_scopes driver work;
-    let _   := cli_suite work tools "docs.lyr";
-    let _   := editor_suites work tools;
-    let _   := cli_suite work tools "editor_matcher.lyr";
-    let _   := cache_suite driver dir tools;
-    let _   := lint_cache driver dir;
-    let _   := diagnostics_suite driver work;
+    let _   := cli_suite work tools "docs";
+    // Together the editor cases exceed C0's instruction limit.
+    let _ := cli_suite work tools "editor editor_setup";
+    let _ := cli_suite work tools "editor editor_bundles editor_remove";
+    let _ := cli_suite work tools "editor_matcher";
+    let _ := cache_suite driver dir tools;
+    let _ := lint_cache driver dir;
+    let _ := diagnostics_suite driver work;
     out (checked_output fuzz (end_child child))
   )
 
 // Keep both builds after the other users of the checkout and suite-runner.
 let last_builds : u32 -> u32 -> u32 :=
   | work tools -> (
-    let _ := cli_suite work tools "division.lyr";
+    let _ := cli_suite work tools "division";
     mac_suite work tools
   )
 
@@ -514,7 +493,7 @@ let reuse_suites : u32 -> u32 -> u32 :=
     let cases := src_path "tests/handoff.lyr\t";
     let more  := src_path "tests/lease_control.lyr";
     let _     := suite_program work tools (cat files cases more);
-    cli_pair work tools "copies.lyr\t" "shared.lyr"
+    cli_suite work tools "copies shared"
   )
 
 let nothing : u32 -> u32 :=
