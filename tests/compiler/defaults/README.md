@@ -295,7 +295,10 @@ Suite 39 uses `controls --suite DIR/` to find these tools in the build
 directory. It runs `groups DIR/ --input` into `DIR/defaults-input` first.
 If the group fails, the program returns its status without comparing
 the incomplete file. A signal that terminates the group becomes 128
-plus the signal number. The driver reports this status under
+plus the signal number. The group passes through the status of each
+fixture and copy command, including signals. A host error without a
+child status gives 1 and names the command that could not run.
+The driver reports this status under
 `defaults replay failed`. It also rejects unexpected stderr when the
 program exits successfully, even if every row matches.
 
@@ -536,6 +539,24 @@ test "$status" = 37
 cmp "$dir/input" "$dir/failed/defaults-input"
 test ! -s "$dir/out"
 test ! -s "$dir/err"
+```
+
+Check the status of a fixture through both the group and controls.
+The second fixture must never start.
+
+```bash
+set -eo pipefail
+trial=$(mktemp -d "$w/fixture.XXXXXXXX")
+ln -s "$(cd "$w" && pwd)/groups" "$trial/defaults-groups"
+printf '%s\n' '#!/bin/sh' 'echo direct literal' > "$trial/defaults-compare"
+printf '%s\n' '#!/bin/sh' 'echo "$3" >> "$2/calls"' 'exit 37' > "$trial/defaults-run"
+chmod 700 "$trial/defaults-compare" "$trial/defaults-run"
+status=0
+"$w/controls" --suite "$trial/" > "$trial/out" 2> "$trial/err" || status=$?
+test "$status" = 37
+test ! -s "$trial/out"
+echo direct | cmp - "$trial/calls"
+echo 'defaults fixture failed: direct' | cmp - "$trial/err"
 ```
 
 Check the copy filter at the last path of a full batch and the first
