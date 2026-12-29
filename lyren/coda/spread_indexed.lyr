@@ -1,0 +1,134 @@
+// A spread whose delay reads the job index. Visit lanes in the order of
+// the library's join, using one reading of the clock for a whole batch.
+// Each lane in the frame holds an i64 deadline and an i32 job number plus
+// one. Both are zero in a free lane. The stride keeps the deadline aligned.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let spread_indexed :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 ->
+    (u32, u32) :=
+  | b e f width count step action at -> (
+    let size := 16 * width;
+    let base := fr_alloc_slot e f size 8 at;
+    let end  := heap_addr_at e f base size at;
+    let zero := emit_const32 e f 0 at;
+    let _    := emit_fill e f base zero (emit_const32 e f size at) at;
+    // The next job, whether any timer remains, the earliest deadline,
+    // the current lane and the clock reading for this batch.
+    let types := load_word f ir_atype_count_off;
+    let _     := ir_push_i32_n e f 2;
+    let _     := ir_push_atype e f coda_i64 at;
+    let _     := ir_push_atype e f coda_i32 at;
+    let _     := ir_push_atype e f coda_i64 at;
+    let visit := ir_new_block e f types 5 at;
+    let move  := ir_new_block e f types 3 at;
+    let keep  := ir_new_i64_i32_block e f;
+    let turn  := ir_new_i32_block e f 2;
+    let _     := spread_batch e f visit base zero (emit_const64 e f 0 0 at) at;
+    let _     := ir_enter_block     f visit;
+    let next  := ir_blk_args_vstart f visit;
+    let lane  := next + 3;
+    let stop  := emit_load64 e f lane at;
+    let job   := emit_load32 e f (heap_addr_at e f lane 8 at) at;
+    let later := emit_binary e f op_lt_u (next + 4) stop at;
+    let _     := ir_end_test e f later keep (command_pair e f stop next) 2 turn (
+      command_pair e f job next
+    ) 2;
+    let _ := spread_turn b e f action step count (turn, keep, move, next) at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let _ := spread_next_lane e f (visit, keep, move) base end at;
+        (0, 0)
+      )
+  )
+
+let spread_batch : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f visit base next now at -> (
+    let args := command_pair e f next (emit_const32 e f 0 at);
+    let _    := ir_vlist_push e f (emit_const64 e f 4294967295 4294967295 at) at;
+    let _    := ir_vlist_push e f base at;
+    let _    := ir_vlist_push e f now  at;
+    ir_end_jump f visit args 5
+  )
+
+// Finish a ready job and take another immediately. A zero duration never
+// submits a request, so the same lane can finish several jobs in its turn.
+let spread_turn :
+  bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 ->
+    (u32, u32, u32, u32) -> u32 -> u32 :=
+  | b e f action step count (turn, keep, move, scan) at -> (
+    let (pat, _, _) := action;
+    let _      := ir_enter_block     f turn;
+    let job    := ir_blk_args_vstart f turn;
+    let next   := job + 1;
+    let lane   := scan + 3;
+    let finish := ir_new_block e f 0 0 at;
+    let take   := ir_new_block e f 0 0 at;
+    let retire := ir_new_block e f 0 0 at;
+    let start  := ir_new_block e f 0 0 at;
+    let one    := emit_const32 e f 1 at;
+    let _      := host_when e f job finish take;
+    let _      := ir_enter_block f finish;
+    let _      := spread_finish b e f action (emit_binary e f op_sub job one at) at;
+    let _      := ir_end_jump f take 0 0;
+    let _      := ir_enter_block f take;
+    let all    := emit_binary e f op_eq next (emit_const32 e f count at) at;
+    let _      := host_when e f all retire start;
+    let _      := ir_enter_block f retire;
+    let zero   := emit_const32 e f 0 at;
+    let _      := emit_fill e f lane zero (emit_const32 e f 16 at) at;
+    let args   := ir_vlist_push e f next at;
+    let _      := ir_vlist_push_seq e f (scan + 1) 2 at;
+    let _      := ir_end_jump f move args 3;
+    let _      := ir_enter_block f start;
+    let _      := ir_bind_node f pat (ir_vlist_push e f next at) 1;
+    let span   := timer_span b e f step at;
+    match ir_goes_on e f with
+      | false -> unsupported e missing_expression at
+      | true  -> (
+        let save  := ir_new_block e f 0 0 at;
+        let after := emit_binary e f op_add next one at;
+        let ready := emit_binary e f op_eq span (emit_const64 e f 0 0 at) at;
+        let again := command_pair e f after after;
+        let _     := ir_end_test e f ready turn again 2 save 0 0;
+        let _     := ir_enter_block f save;
+        let stop  := timer_deadline e f span at;
+        let _     := emit_store64 e f lane stop at;
+        let _     := emit_store32 e f (heap_addr_at e f lane 8 at) after at;
+        ir_end_jump f keep (command_pair e f stop after) 2
+      )
+  )
+
+// Both a new timer and one still waiting contribute to the next wake.
+let spread_next_lane :
+  bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e f (visit, keep, move) base end at -> (
+    let scan   := ir_blk_args_vstart f visit;
+    let _      := ir_enter_block     f keep;
+    let stop   := ir_blk_args_vstart f keep;
+    let soon   := timer_earliest e f (scan + 2) stop at;
+    let args   := command_pair e f (stop + 1) (emit_const32 e f 1 at);
+    let _      := ir_vlist_push e f soon at;
+    let _      := ir_end_jump f move args 3;
+    let _      := ir_enter_block     f move;
+    let next   := ir_blk_args_vstart f move;
+    let lane   := heap_addr_at e f (scan + 3) 16 at;
+    let last   := ir_new_block e f 0 0 at;
+    let wait   := ir_new_block e f 0 0 at;
+    let done   := ir_new_block e f 0 0 at;
+    let more   := ir_vlist_start f;
+    let _      := ir_vlist_push_seq e f next 3 at;
+    let _      := ir_vlist_push e f lane at;
+    let _      := ir_vlist_push e f (scan + 4) at;
+    let at_end := emit_binary e f op_eq lane end at;
+    let _      := ir_end_test e f at_end last 0 0 visit more 5;
+    let _      := ir_enter_block f last;
+    let _      := host_when e f (next + 1) wait done;
+    let _      := ir_enter_block f wait;
+    let now    := timer_until e f (next + 2) at;
+    let _      := spread_batch e f visit base next now at;
+    ir_enter_block f done
+  )

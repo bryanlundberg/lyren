@@ -9,8 +9,7 @@ import { after, test } from 'node:test'
 const lyr = resolve(process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim())
 const dir = mkdtempSync('.work/test-command-')
 after(() => rmSync(dir, { recursive: true, force: true }))
-const coda = ['given', 'moment', 'drawn', 'paired', 'timers', 'lanes']
-const names = [...coda, 'varied']
+const names = ['given', 'moment', 'drawn', 'paired', 'timers', 'lanes', 'varied', 'refill']
 mkdirSync(dir + '/app')
 writeFileSync(dir + '/.config.lyr', `let env.std.build.(full, member, profile, wasip1, workspace)
 
@@ -152,7 +151,7 @@ test('an error of the host for the arguments traps', () => {
 // Node.js 22 loses the memory of a module with 1,024 pages or more once it is hot.
 test('no command has more than 1,023 pages, and none grows', () => {
   assert.equal(withArguments([]).pages, 1023)
-  for (const key of coda) {
+  for (const key of names) {
     const exports = WebAssembly.Module.exports(built[key].module)
     assert.deepEqual(exports.map(({ name }) => name).sort(), ['_start', 'memory'])
   }
@@ -236,6 +235,31 @@ test('a delay that depends on the job can finish out of order', () => {
   const { out, waits } = timers(delay => delay, 'varied')
   assert.equal(out, '1\n0\n')
   assert.deepEqual(waits, [50n, 250n])
+})
+
+test('a late wake resumes both spread lanes in lane order', () => {
+  const { out, waits } = timers(() => 300n, 'varied')
+  assert.equal(out, '0\n1\n')
+  assert.deepEqual(waits, [50n])
+})
+
+test('a refilled lane keeps its place and can finish a job without waiting', () => {
+  const { out, waits } = timers(delay => delay, 'refill', 10n)
+  assert.equal(out, '1\n3\n4\n2\n5\n0\n')
+  assert.deepEqual(waits, [50n, 100n, 20n, 80n])
+})
+
+test('time spent writing cannot add a lane to the current batch', () => {
+  // Only job 1 is ready at 150 ns. Its write makes jobs 0 and 2 ready
+  // together for the next pass, which starts with lane 0 again.
+  const { out, waits } = timers(() => 150n, 'refill', 160n)
+  assert.equal(out, '1\n0\n4\n2\n5\n3\n')
+  assert.deepEqual(waits, [50n])
+})
+
+test('indexed spread fits in one KiB without the general task runtime', () => {
+  for (const name of ['varied', 'refill'])
+    assert.ok(built[name].size < 1024, name + ' ' + built[name].size)
 })
 
 test('a failed clock read traps before a timer can poll', () => {

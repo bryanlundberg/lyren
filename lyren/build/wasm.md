@@ -183,6 +183,9 @@ won
 - In the example with `spread` above, all six jobs sleep for the same duration.
   The command takes 2,343, 3,006 and 2,929 bytes through `next_coda`, down from
   15,450, 15,968 and 15,907 bytes with the generator.
+- In [varied.lyr](../../tests/compiler/wasm/command/varied.lyr) each job computes
+  its delay from its index. The command takes 810, 1,676 and 1,592 bytes through
+  `next_coda`. The generator took 11,876, 12,421 and 12,360 bytes.
 
 #### Connections
 
