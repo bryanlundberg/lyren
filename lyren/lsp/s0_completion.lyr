@@ -1,0 +1,217 @@
+// Complete spellings from top-level S0 declarations even while the
+// partially typed use prevents the checker from returning type rows.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, get, size)
+let env.deps.compiler.dependent.dialect.(dependent_source)
+let env.package.common.(equal, save, word)
+let env.package.docs
+let env.package.message.(envelope, message, running, success, write_state)
+let env.package.response.(point)
+let env.package.tool_reply
+let env.std.io.print
+
+let {package} offer : message -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | request text cursor line col -> (
+    let start := before_name text cursor;
+    let past  := after_name text cursor;
+    match true with
+      | _ when start = cursor -> success request "[]"
+      | _ when opposite (name_lead (get (text, start))) -> success request "[]"
+      | _ when opposite (code_name text start)          -> success request "[]"
+      | _ when dependent_source text 0 (size text)      -> success request "[]"
+      | _ -> (
+        let prefix := (start, cursor, past);
+        let table  := alloc (item_limit * 16);
+        let count  := collect text table prefix 0 0 0;
+        let left   := col - (cursor - start);
+        let range  := (line, left, left + (past - start));
+        show request text table range count
+      )
+  )
+
+let opposite : bool -> bool :=
+  | false -> true
+  | true  -> false
+
+let before_name : bytes -> u32 -> u32 :=
+  | text at -> match at with
+    | 0 -> 0
+    | _ when tool_reply.name_byte (get (text, at - 1)) -> before_name text (at - 1)
+    | _                                                -> at
+
+let after_name : bytes -> u32 -> u32 :=
+  | text at -> match at with
+    | _ when at = size text -> at
+    | _ when tool_reply.name_byte (get (text, at)) -> after_name text (at + 1)
+    | _                                            -> at
+
+let name_lead : u32 -> bool :=
+  | c -> match c with
+    | 95 -> true
+    | _  -> c - 97 < 26
+
+// Reject a selector, declaration head, comment or quoted literal. Only
+// the current line needs a lexical pass here. An S0 string cannot span lines.
+let code_name : bytes -> u32 -> bool :=
+  | text start -> (
+    let line := line_start text start;
+    match dot_before text start with
+      | true  -> false
+      | false -> in_code text line start
+  )
+
+let line_start : bytes -> u32 -> u32 :=
+  | text at -> match at with
+    | 0 -> 0
+    | _ when get (text, at - 1) = 10 -> at
+    | _                              -> line_start text (at - 1)
+
+let dot_before : bytes -> u32 -> bool :=
+  | text at -> match at with
+    | 0 -> false
+    | _ -> get (text, at - 1) = 46
+
+let in_code : bytes -> u32 -> u32 -> bool :=
+  | text i start -> match i with
+    | _ when i = start -> true
+    | _ when start < i -> false
+    | _ -> match get (text, i) with
+      | 108 when at_let text i start               -> false
+      | 47 when tool_reply.comment_at text i start -> false
+      | 34 -> in_code text (tool_reply.after_quote text (i + 1) (start + 1)) start
+      | _  -> in_code text (i + 1) start
+
+// An inline local may have a let after an opening parenthesis or a
+// semicolon. Ignore a suffix such as the let in outlet.
+let at_let : bytes -> u32 -> u32 -> bool :=
+  | text i start -> match tool_reply.let_start text i (start + 1) = start with
+    | false -> false
+    | true  -> match i with
+      | 0 -> true
+      | _ -> opposite (tool_reply.name_byte (get (text, i - 1)))
+
+// The first half holds source spans in declaration order. The second
+// half holds twice as many four-byte slots for exact duplicate checks.
+let item_limit := 1024
+
+let collect :
+  bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | text table prefix line depth count -> match true with
+    | _ when line = size text   -> count
+    | _ when item_limit < count -> count
+    | _ -> (
+      let (level, next) := tool_reply.line_depth text line (size text) depth;
+      let found := match depth with
+        | 0 -> (
+          let at := tool_reply.let_start text line next;
+          consider text table prefix at next count
+        )
+        | _ -> count;
+      collect text table prefix next level found
+    )
+
+// A declaration has a colon after the name, either in := or before its
+// annotation. This excludes dotted imports and the memory directive.
+let consider :
+  bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | text table (start, cursor, past) at next count -> match true with
+    | _ when at = next -> count
+    | _ when opposite (name_lead (get (text, at))) -> count
+    | _ -> (
+      let end   := after_name text at;
+      let width := end - at;
+      let typed := cursor - start;
+      let after := docs.skip_blanks text end next;
+      match true with
+        | _ when after = next -> count
+        | _ when opposite (get (text, after) = 58) -> count
+        | _ when width < typed          -> count
+        | _ when wildcard text at width -> count
+        | _ when width = typed -> match cursor = past with
+          | true  -> count
+          | false -> matching text table at end (start, typed) count
+        | _                    -> matching text table at end (start, typed) count
+    )
+
+let wildcard : bytes -> u32 -> u32 -> bool :=
+  | text at width -> match width with
+    | 1 -> get (text, at) = 95
+    | _ -> false
+
+let matching :
+  bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | text table at end (start, typed) count -> match equal text start text at typed with
+    | false -> count
+    | true  -> (
+      let slot := name_hash text at end 0;
+      let free := free_slot text table at (end - at) slot;
+      match true with
+        | _ when free = 0           -> count
+        | _ when count = item_limit -> count + 1
+        | _ -> (
+          let _ := save table free (count + 1);
+          let _ := save table (8 * count) at;
+          let _ := save table (8 * count + 4) (end - at);
+          count + 1
+        )
+    )
+
+let name_hash : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | text at end mark -> match at with
+    | _ when at = end -> mark % (2 * item_limit)
+    | _               -> name_hash text (at + 1) end (mark * 31 + get (text, at))
+
+let free_slot : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | text table at width slot -> (
+    let index := 8 * item_limit + 4 * slot;
+    match word table index with
+      | 0 -> index
+      | n -> (
+        let row  := (n - 1) * 8;
+        let same := match word table (row + 4) = width with
+          | true  -> equal text at text (word table row) width
+          | false -> false;
+        match same with
+          | true  -> 0
+          | false -> free_slot text table at width ((slot + 1) % (2 * item_limit))
+      )
+  )
+
+let show : message -> bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 :=
+  | request text table range count -> match count with
+    | 0 -> success request "[]"
+    | _ -> (
+      let _ := write_state running;
+      let _ := envelope request;
+      let _ := print.text ",\"result\":{\"isIncomplete\":";
+      let n := match item_limit < count with
+        | true  -> (let _ := print.text "true";  item_limit)
+        | false -> (let _ := print.text "false"; count);
+      let _ := print.text ",\"items\":[";
+      let _ := items text table range 0 n;
+      print.text "]}}"
+    )
+
+let items : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | text table range i n -> match i with
+    | _ when i = n -> 0
+    | _ -> (
+      let (line, left, right) := range;
+      let at  := word table (8 * i);
+      let end := at + word table (8 * i + 4);
+      let _   := match i with
+        | 0 -> 0
+        | _ -> write 44;
+      let _ := print.text "{\"label\":\"";
+      let _ := print.part text at end;
+      let _ := print.text "\",\"textEdit\":{\"range\":{\"start\":";
+      let _ := point (line, left);
+      let _ := print.text ",\"end\":";
+      let _ := point (line, right);
+      let _ := print.text "},\"newText\":\"";
+      let _ := print.part text at end;
+      let _ := print.text "\"}}";
+      items text table range (i + 1) n
+    )

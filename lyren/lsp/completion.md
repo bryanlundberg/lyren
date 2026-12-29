@@ -75,6 +75,31 @@ A line has a name and what it is: `local`, `function`, `constructor`, `type`, `v
 `import`, `field` or `word`. A note on stderr says if the steps ran out. The command
 still exits successfully.
 
+## S0 declarations
+
+While editing S0, type part of a name to complete a top-level declaration
+in the current file. For example, at `coun` below the server offers
+`counter` and `count` even before the use checks.
+
+```text
+let {pub} counter := 0
+
+let main := | _ -> coun
+
+let count : u32 := 1
+```
+
+[Completion](s0_completion.lyr) uses the same column-one `let` and
+parenthesis rules as definition lookup. It looks for the colon of a type
+or of `:=` on the declaration line. It skips dotted imports, comments,
+quoted text and local bindings. The items give spellings in source order.
+They make no claim about which binding a shadowed name will reach.
+
+The prefix before the cursor chooses candidates. Each edit replaces the
+whole word, including a suffix after the cursor. Each spelling appears
+once. More than 1,024 matches set `isIncomplete` on the first 1,024.
+Configurations and dependent sources get no S0 candidates.
+
 ## Math symbols
 
 In either dialect, a backslash followed by lowercase ASCII letters asks for
