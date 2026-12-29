@@ -172,6 +172,13 @@ Request D distinguishes the two drops in `main` on success. The item
 drops before its handle. In the failure arms, `main` drops the reason
 instead. Only the failed initializer drops a handle in `item`.
 
+The `reread` pins lend the same owner to two
+[field initializers](../../../lyren/generate/owners.md#fields-with-a-default).
+Reading the supplied handle twice gives 8 plus 8. Supplying a count of 5
+leaves only the second read and gives 5 plus 8. Both completed packets
+still contain the original handle. In a pure call, both reads must be
+overridden. Supplying just the count leaves the log effect on the total.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -294,3 +301,7 @@ instead. Only the failed initializer drops a handle in `item`.
 | [catch_fill](pins/catch_fill.lyr) | failure | Catch 7 after releasing the handle. |
 | [catch_arg](pins/catch_arg.lyr) | failure | Catch 8 before acquiring the handle. |
 | [catch_done](pins/catch_done.lyr) | override | Keep the supplied limit of 9. |
+| [reread_both](pins/reread_both.lyr) | owned | Lend the same handle twice. |
+| [reread_once](pins/reread_once.lyr) | depend | Add the supplied count to one read. |
+| [reread_skip](pins/reread_skip.lyr) | override | Skip both reads. |
+| [reread_bound](pins/reread_bound.lyr) | effects | The second read needs log. |
