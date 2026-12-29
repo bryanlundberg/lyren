@@ -13,7 +13,7 @@
 // Some editors start every server with --stdio, so lyr lsp --stdio is lyr lsp.
 //
 // The input is the length of the URI in four bytes, the URI and the text.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
@@ -141,35 +141,69 @@ let editor_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let _ := match length found with
           | 0 -> 0
-          | _ -> imported_row files (load_word files at) source found;
+          | _ -> imported_row files at source found;
         editor_rows files parts rows (at + 12) (end + 1)
       )
   )
 
 let imported_row : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | files path source found -> (
+  | files at source found -> (
+    let path := load_word files at;
     let code := byte_after (buffer found) 0 64;
     let seen := rendered path source (append (literal "\x02") found);
-    let from := first_import (buffer (last_source files 0)) 0;
     let line := slice seen 0 (line_end (buffer seen) 0 + 1);
+    let root := files_end files at - 24;
+    let text := buffer (load_word files (root + 4));
+    // A resolved module has its own headers or one supplied by find_file.
+    let close   := load_word files (at + 8);
+    let headers := match length close with
+      | 0 -> source
+      | _ -> close;
+    let (_, own) := links_of (buffer headers) 0 0 0;
+    let from := import_site text 0 (load_word files root) (buffer own) 0;
     out (cat (slice found 0 code) (digits from) (append (literal " ") line))
   )
 
-let last_source : bytes -> u32 -> u32 :=
-  | files at -> match load_word files (at + 12) with
-    | 0 -> load_word files (at + 4)
-    | _ -> last_source files (at + 12)
-
-// Where the env of the first import stands.
-let first_import : bytes -> u32 -> u32 :=
-  | b i -> (
-    let at   := after_env b i (size b);
-    let next := next_let b (i + 1);
-    match at with
-      | 0 when 0 < next -> first_import b next
-      | 0               -> 0
-      | _               -> at - 4
+// Prefer the first import of a module that the file declares. A file
+// reached only through other modules keeps the first import as its place.
+let import_site : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | b i path own first -> (
+    let at := match names_path b i with
+      | true  -> 0
+      | false -> after_env b i (size b);
+    match direct_import b at path own with
+      | true  -> at - 4
+      | false -> (
+        let fallback := match first with
+          | 0 when 0 < at -> at - 4
+          | _             -> first;
+        match next_let b (i + 1) with
+          | 0    -> fallback
+          | next -> import_site b next path own fallback
+      )
   )
+
+// Use the same dotted paths and nested lists as the unit resolver.
+let direct_import : bytes -> u32 -> u32 -> bytes -> bool :=
+  | b at path own -> match at with
+    | 0 -> false
+    | _ -> (
+      let lines := with_import b at (literal "");
+      let names := buffer lines;
+      match asks_package names 0 with
+        | false -> shared_line names 0 own
+        | true  -> shared_line (buffer (in_own_package lines (file_package path))) 0 own
+    )
+
+let shared_line : bytes -> u32 -> bytes -> bool :=
+  | names i own -> match get (names, i) with
+    | 0 -> false
+    | _ -> (
+      let end := line_end names i;
+      match has_line own 0 names i (end - i) with
+        | true  -> true
+        | false -> shared_line names (end + 1) own
+    )
 
 // What is wrong without a place in a file, as in a configuration.
 let editor_failure : u32 -> u32 -> u32 -> u32 :=

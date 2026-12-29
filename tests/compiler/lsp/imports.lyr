@@ -204,6 +204,7 @@ let full_program : client -> bytes -> u32 :=
     let _ := change c uri 4 (replacement text);
     let _ := publishes c "\"version\":4" clean uri;
     let _ := missing_imports c uri module sum;
+    let _ := import_places c uri module;
     close_document c uri
   )
 
@@ -220,6 +221,41 @@ let missing_imports : client -> bytes -> u32 -> u32 -> u32 :=
     let import := "\"start\":{\"line\":0,\"character\":4}";
     let reason := "sums.lyr:1:18  error[N42] Missing import let env.core.num.(u32)";
     publishes c import reason "\"version\":6"
+  )
+
+// The first import leads to a different file. Find the direct import both
+// with an inferred module and with an explicit header. A transitive error
+// keeps the first import as its fallback, and a saved repair clears it.
+let import_places : client -> bytes -> u32 -> u32 :=
+  | c uri module -> (
+    let other := append (arg 2) (literal "/drafts/other.lyr");
+    let _     := write_file other (literal "let {pub} one := 1\n");
+    let bad   := literal "let {pub} next = 1\n";
+    let _     := write_file module bad;
+    let first := literal "let env.other.(one)\\n";
+    let next  := literal "let {pub} env.sums.(next)\\n\\nlet two := next\\n";
+    let _     := change c uri 7 (replacement (exact_copy (append first next)));
+    let begin := literal "\"start\":{\"line\":1,\"character\":10},";
+    let end   := literal "\"end\":{\"line\":1,\"character\":25}";
+    let site  := exact_copy (append begin end);
+    let why   := "/drafts/sums.lyr:1:16  error[N9]";
+    let _     := publishes c site why "\"version\":7";
+
+    let header := literal "\nlet env.module := env.sums\n";
+    let _      := write_file module (append bad header);
+    let group  := literal "let env.(sums.(next))\\n\\nlet two := next\\n";
+    let _      := change c uri 8 (replacement (exact_copy (append first group)));
+    let _ := publishes c "\"start\":{\"line\":1,\"character\":4}" why "\"version\":8";
+
+    let wrap := append (arg 2) (literal "/drafts/wrap.lyr");
+    let _    := write_file wrap (literal "let env.sums.(next)\nlet {pub} a := next\n");
+    let use  := literal "let env.wrap.(a)\\n\\nlet two := a\\n";
+    let text := replacement (exact_copy (append first use));
+    let _    := change c uri 9 text;
+    let _ := publishes c "\"start\":{\"line\":0,\"character\":4}" why "\"version\":9";
+    let _ := write_file module (append (literal "let {pub} next := 1\n") header);
+    let _ := change c uri 10 text;
+    publishes c "\"version\":10" "\"diagnostics\":[]" uri
   )
 
 // The unit of these imports has more than the 131,071 bytes that a parse takes, so it
