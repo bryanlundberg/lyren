@@ -57,8 +57,11 @@ group's fixture ids in replay order. With no argument the comparator
 reads the stream produced by `groups DIR/ --input`. The group program
 asks for `rows` and `cases` once each. It writes the verdicts and runs,
 then both JSONL files, then the sources in the original group order.
-The request filter's `--copy` mode copies each file without a prefix or
-an extra newline.
+The request filter's `--copy` mode reads stdin or copies the paths in its
+arguments in order, without a prefix or an extra newline. The group
+program passes up to 16 source paths at once. The filter reuses one
+buffer across files so the arena need only hold one chunk at a time.
+An unreadable path stops the batch before any later file is read.
 
 `groups DIR/` reads `pins` and checks the pinned fixtures in order.
 Spaces and line breaks separate names. An empty list or one longer
@@ -333,4 +336,8 @@ done
 cmp "$w/input" "$dir/input"
 "$w/groups" "$dir/" > "$dir/pins"
 cmp tests/compiler/defaults/pins.txt "$dir/pins"
+printf 'a\000b' > "$dir/binary"
+: > "$dir/empty"
+"$w/request" --copy "$dir/binary" "$dir/empty" "$dir/binary" > "$dir/joined"
+cat "$dir/binary" "$dir/binary" | cmp - "$dir/joined"
 ```

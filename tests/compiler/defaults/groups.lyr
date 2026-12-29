@@ -69,8 +69,34 @@ let assemble : str -> str -> str -> () / async, diverge, fail (u8, string), proc
     fixtures dir adjacent  "--adjacent" cases 0;
     copy dir "rows"  "lyren/.x/tests/defaults.jsonl";
     copy dir "cases" "tests/compiler/defaults/cases.jsonl";
-    fixtures dir scenarios "--copy" rows  0;
-    fixtures dir adjacent  "--copy" cases 0
+    sources dir scenarios rows  0;
+    sources dir adjacent  cases 0
+  )
+
+// Bound the number of paths in a command, including when a group grows.
+// All files in the batch share the same copy buffer.
+let sources :
+  str -> str -> str -> u32 -> () / async, diverge, fail (u8, string), process :=
+  | dir base names start -> match name_start names start with
+    | i when i < str.len names -> (
+      let command := program "${dir}defaults-prefix" |> with_argument "--copy";
+      let (next, stop) := paths base names i 16 command;
+      match process.run next with
+        | ok 0 -> sources dir base names stop
+        | _    -> fail (1, "${base}")
+    )
+    | _                        -> ()
+
+let paths :
+  str -> str -> u32 -> u32 -> command -> (command, u32) / diverge, fail (u8, string) :=
+  | _ _ at 0 cmd -> (cmd, at)
+  | base names at left cmd -> (
+    let start := name_start names at;
+    let end   := name_end   names start;
+    match str.slice start end names with
+      | err _ -> fail (1, "fixture name")
+      | ok "" -> (cmd, end)
+      | ok id -> paths base names end (left - 1) (with_argument "${base}${id}.lyr" cmd)
   )
 
 let copy : str -> str -> string -> () / async, fail (u8, string), process :=
@@ -86,19 +112,23 @@ let copy : str -> str -> string -> () / async, fail (u8, string), process :=
 
 let fixtures :
   str -> str -> str -> str -> u32 -> () / async, diverge, fail (u8, string), process :=
-  | dir base mode names at -> match str.get at names with
-    | some 32 -> fixtures dir base mode names (at + 1)
-    | some 10 -> fixtures dir base mode names (at + 1)
-    | some _  -> (
-      let end := name_end names at;
-      match str.slice at end names with
-        | err _ -> fail (1, "fixture name")
-        | ok id -> (
-          fixture dir base mode id;
-          fixtures dir base mode names end
-        )
-    )
-    | none    -> ()
+  | dir base mode names at -> (
+    let start := name_start names at;
+    let end   := name_end   names start;
+    match str.slice start end names with
+      | err _ -> fail (1, "fixture name")
+      | ok "" -> ()
+      | ok id -> (
+        fixture dir base mode id;
+        fixtures dir base mode names end
+      )
+  )
+
+let name_start : str -> u32 -> u32 / diverge :=
+  | names at -> match str.get at names with
+    | some 32 -> name_start names (at + 1)
+    | some 10 -> name_start names (at + 1)
+    | _       -> at
 
 let name_end : str -> u32 -> u32 / diverge :=
   | names at -> match str.get at names with
@@ -108,8 +138,7 @@ let name_end : str -> u32 -> u32 / diverge :=
     | _       -> at
 
 let fixture : str -> str -> str -> str -> () / async, fail (u8, string), process :=
-  | dir base "--copy" id -> copy dir id "${base}${id}.lyr"
-  | dir base mode     id -> match process.run (for_id dir base mode id) with
+  | dir base mode id -> match process.run (for_id dir base mode id) with
     | ok 0 -> ()
     | _    -> fail (1, "${id}")
 

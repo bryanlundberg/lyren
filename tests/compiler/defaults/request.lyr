@@ -7,7 +7,7 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(u8),
+  num.(u8, u32),
   option.(none, option, some),
   result.(err, ok, result),
   text.(string),
@@ -16,7 +16,8 @@ let env.core.(
 let env.std.(
   fs,
   host.(
-    argument, exit, failure, io_error, print, read_input_into, success, write_output
+    argument, exit, failure, io_error, print, print_error, read_input_into, success,
+    write_output
   ),
 )
 
@@ -25,7 +26,11 @@ let room := arena 131072
 let main : () -> exit / alloc, fail oom, fs.read, io, state, diverge :=
   | () -> match (argument 0, argument 1) with
     | (none, none) -> request "I" none
-    | (some mode, none) when string.view mode = "--copy" -> request ""  none
+    | (some mode, none) when string.view mode = "--copy"   -> request ""  none
+    | (some mode, some _) when string.view mode = "--copy" -> (
+      let data := mut (vec.empty_in room ());
+      files data 1
+    )
     | (some mode, tail) when string.view mode = "C"      -> request "C" tail
     | (some mode, some path) when string.view mode = "E" -> request "E" (some path)
     | (some mode, some path) when string.view mode = "L" -> request "L" (some path)
@@ -41,17 +46,11 @@ let request :
         | err _ -> failure 1
         | ok () -> match tail with
           | none -> success
-          | some path -> match fs.open path append_file with
-            | ok () -> success
-            | err _ -> failure 1
+          | some path ->
+            match fs.open path (| (file : ref fs.handle) -> copy (some file) data) with
+              | ok () -> success
+              | err _ -> failure 1
     )
-
-let append_file :
-  ref fs.handle -> result () io_error / alloc, fail oom, fs.read, io, state, diverge :=
-  | file -> (
-    let data := mut (vec.empty_in room ());
-    copy (some file) data
-  )
 
 let copy :
   option (ref fs.handle) -> mut (vec u8) ->
@@ -70,3 +69,15 @@ let copy :
           copy source chunk
         )
   )
+
+let files :
+  mut (vec u8) -> u32 -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | data i -> match argument i with
+    | none -> success
+    | some path ->
+      match fs.open path (| (file : ref fs.handle) -> copy (some file) data) with
+        | err _ -> (
+          let _ := print_error "cannot copy ${path}\n";
+          failure 1
+        )
+        | ok () -> files data (i + 1)
