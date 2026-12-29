@@ -55,6 +55,9 @@ In `(apply pick) (u32 7)`, the last argument selects the `u32` input of
 `pick`. Grouping the name alone, as in `((apply) pick) (u32 7)`, preserves
 the choice. The group keeps its arguments and only its name is looked up,
 see [INF.APP.283–286](../.x/tests/inference/application/nested.lyr).
+A local alias `let ap := apply` has its own instance. In `(ap pick) (u32 7)`
+the input of the callback shares an unknown with the next input of that
+instance. See [INF.APP.290–294](../.x/tests/inference/application/functions.lyr).
 A binding ends the choice. In `let bad := apply pick`, the input
 is ambiguous even if every call of `bad` supplies a `u32`. An expected arrow
 can supply that input at the binding, as
