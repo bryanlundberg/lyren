@@ -68,7 +68,9 @@ covers the exact O8 row and the 66-byte limit with six maximum-width values.
 It also checks the expected output of the rejection cases. Invalid requests
 and the wrong leaf key produce no output. An unused ill-typed declaration
 prints `E38@`, the byte offset of its value and LF. All four probes must
-exit with status 1 and leave stderr empty.
+exit with status 1 and leave stderr empty. Before copying stdout into a
+comparison buffer, the report checks its length against the expected
+decimal offset and framing. Silent rejections need no comparison buffer.
 Run `"$lyr" exec --dialect full .x/bench/specialization/core/check_statistics.lyr`.
 
 The [report writer](../core/csv.lyr) appends four setup fields after
