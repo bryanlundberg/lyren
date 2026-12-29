@@ -2,14 +2,14 @@
 // cannot distinguish a missing target from a duplicate of its neighbor.
 let env.core.(
   array.(slice),
-  bool.(decide_bool),
+  bool.(bool, decide_bool, false, true),
   effect.(diverge),
   num.(u32),
   option.(none, option, some),
   text.(bytes),
 )
 
-let env.std.text.rules.substrings.(next_span)
+let env.std.text.rules.substrings.(is_at, next_span)
 
 let {pub} page_count :
   bytes -> bytes -> bytes -> bytes -> u32 -> option u32 / diverge :=
@@ -50,3 +50,95 @@ let anchor_length :
           | _             -> anchor_length draft html (i + 1) (j + 1) end (n + 1)
       )
   | _ _ _ _ _ _ -> none
+
+// Compare rendered text without decoding entities. The cover uses h1,
+// then each h2 starts with an em whose contents can be empty.
+let {pub} headings :
+  bytes -> bytes -> (bytes, bytes, bytes) -> (bytes, bytes, bytes) ->
+    (bytes, bytes, bytes) -> bool / diverge :=
+  | draft html (cover, heading, close) rows labels -> (
+    let (link, _, _) := rows;
+    match (next_span cover draft 0, next_span link html 0) with
+      | (some (_, title), some (at, _)) ->
+        titles draft html (heading, close) rows labels title at true
+      | _                               -> false
+  )
+
+let titles :
+  bytes -> bytes -> (bytes, bytes) -> (bytes, bytes, bytes) -> (bytes, bytes, bytes) ->
+    u32 -> u32 -> bool -> bool / diverge :=
+  | draft html source rows labels i j cover -> (
+    let (heading, close) := source;
+    let (link, quote, tail) := rows;
+    let (open, span, end) := labels;
+    let start := after_id html link quote j;
+    match item draft html (close, open, span) tail i start cover with
+      | some next -> (
+        match next_span heading draft i with
+          | some (_, at) -> titles draft html source rows labels at next false
+          | none         -> is_at end html next
+      )
+      | none -> false
+  )
+
+let after_id : bytes -> bytes -> bytes -> u32 -> option u32 :=
+  | html link quote at when is_at link html at -> (
+    match next_span quote html (at + slice.len link) with
+      | some (_, stop) when stop < slice.len html ∧ decide_bool (u32 html[stop] = 62) ->
+        some (stop + 1)
+      | _ -> none
+  )
+  | _ _ _ _ -> none
+
+let item :
+  bytes -> bytes -> (bytes, bytes, bytes) -> bytes -> u32 -> option u32 -> bool ->
+    option u32 / diverge :=
+  | draft html _ tail i (some j) true -> title_text draft html tail i j
+  | draft html (close, open, span) tail i (some j) false -> (
+    match next_span close draft i with
+      | some (stop, start) when stop = i -> title_text draft html tail start j
+      | some (stop, start) when is_at open html j -> (
+        let number := j + slice.len open;
+        match text_length draft html i number 0 with
+          | some n when decide_bool (i + n = stop) ∧ is_at span html (number + n) ->
+            title_text draft html tail start (number + n + slice.len span)
+          | _ -> none
+      )
+      | _                                         -> none
+  )
+  | _ _ _ _ _ _ _ -> none
+
+let title_text : bytes -> bytes -> bytes -> u32 -> u32 -> option u32 / diverge :=
+  | draft html tail i j -> (
+    match text_length draft html i j 0 with
+      | some n when 0 < n ∧ is_at tail html (j + n) -> some (j + n + slice.len tail)
+      | _                                           -> none
+  )
+
+let text_length : bytes -> bytes -> u32 -> u32 -> u32 -> option u32 / diverge :=
+  | draft html i j n when i < slice.len draft ∧ j < slice.len html -> (
+    match u32 draft[i] with
+      | 60 -> some n
+      | _ when draft[i] = html[j] -> text_length draft html (i + 1) (j + 1) (n + 1)
+      | _                         -> none
+  )
+  | _ _ _ _ _ -> none
+
+// Keep four independently specified numbers and titles in order.
+let {pub} samples : bytes -> (bytes, bytes, bytes, bytes) -> bool :=
+  | html (top, picker, lab, last) -> (
+    let first  := following html top (some 0);
+    let second := following html picker first;
+    let third  := following html lab    second;
+    match following html last third with
+      | some _ -> true
+      | none   -> false
+  )
+
+let following : bytes -> bytes -> option u32 -> option u32 :=
+  | html word (some i) -> (
+    match next_span word html i with
+      | some (_, stop) -> some stop
+      | none           -> none
+  )
+  | _ _ _ -> none
