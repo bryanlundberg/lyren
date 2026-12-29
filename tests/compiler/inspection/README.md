@@ -30,6 +30,12 @@ suite 50.
 | [fib.lyr](fib.lyr) | `fib 10`, 177 calls, and a tail-recursive loop; prints `55` |
 | [trap.lyr](trap.lyr) | Writes `A`, then traps dividing by zero |
 
+The [listing reader](listing/listing.lyr) checks the numbers of runtime,
+body and inlined rows against the [printer](../../../lyren/compiler/inspect/say.lyr).
+Each number needs a digit, no redundant leading zero and a value that
+fits in a word. The last field ends at LF. Only a single space separates
+fields. This keeps a wrapped offset from naming an unrelated range.
+
 The cases cover these observations.
 
 - **Checksum.** [adler_main.lyr](adler_main.lyr) must print the Adler-32

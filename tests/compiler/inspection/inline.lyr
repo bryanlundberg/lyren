@@ -5,23 +5,6 @@ let env.core.bool.(bool, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-// The two numbers after the first occurrence of key.
-let range_after : bytes -> bytes -> (u32, u32) :=
-  | text key -> (
-    let at := find_text text key 0;
-    let _  := require (at < size text) "inspection: range missing";
-    let (start, gap) := number_at text (at + size key) 0;
-    let (stop, _) := number_at text (gap + 1) 0;
-    (start, stop)
-  )
-
-// The decimal number at i and the index after it.
-let number_at : bytes -> u32 -> u32 -> (u32, u32) :=
-  | text i value -> match true with
-    | _ when size text < i + 1      -> (value, i)
-    | _ when 9 < get (text, i) - 48 -> (value, i)
-    | _ -> number_at text (i + 1) (value * 10 + (get (text, i) - 48))
-
 // An image and the sidecar written for it.
 let artifact := new (bytes, bytes)
 
@@ -126,9 +109,16 @@ let body_of : bytes -> bytes -> u32 -> (u32, u32) :=
     let next_subject := find_text sidecar "\nsubject " (at + 1);
     let body_at      := find_text sidecar "\nbody " at;
     let _            := require (body_at < next_subject) "inspection: no body row";
-    let (start, gap) := number_at sidecar (body_at + 6) 0;
-    let (stop, _) := number_at sidecar (gap + 1) 0;
+    let (start, gap) := number_at sidecar (body_at + 6) 32;
+    let (stop, _) := number_at sidecar (gap + 1) 10;
     (start, stop)
+  )
+
+let number_at : bytes -> u32 -> u32 -> (u32, u32) :=
+  | text i delimiter -> (
+    let (ok, value, after) := listing_number text i delimiter;
+    let _ := require ok "inspection: malformed record number";
+    (value, after)
   )
 
 // One inlined row from i on: its start, stop, caller and the index after
@@ -137,9 +127,9 @@ let inlined_row : bytes -> u32 -> (u32, u32, u32, u32) :=
   | answer i -> (
     let at := find_text answer "\ninlined " i;
     let _  := require (at < size answer) "inspection: inlined row missing";
-    let (start, first_gap) := number_at answer (at + 9) 0;
-    let (stop, second_gap) := number_at answer (first_gap + 1) 0;
-    let (caller, after) := number_at answer (second_gap + 1) 0;
+    let (start, first_gap) := number_at answer (at + 9) 32;
+    let (stop, second_gap) := number_at answer (first_gap + 1) 32;
+    let (caller, after) := number_at answer (second_gap + 1) 10;
     (start, stop, caller, after)
   )
 
@@ -211,7 +201,7 @@ let broken_record : bench -> bytes -> bytes -> artifact -> u32 :=
   | place inline adler plain -> (
     let bench (dir, _, _) := place;
     let artifact (image, sidecar) := plain;
-    let (runtime, _) := number_at sidecar (find_text sidecar "runtime 0 " 0 + 10) 0;
+    let runtime  := runtime_end sidecar;
     let broken   := span image 0 (size image);
     let _        := put (broken, 4 + runtime * 5, 26);
     let total    := append_bytes (digits (size broken)) " ";
@@ -219,6 +209,16 @@ let broken_record : bench -> bytes -> bytes -> artifact -> u32 :=
     let forged   := replace_line sidecar "image " (append_bytes "image " identity);
     let input    := inline_input dir "i" forged broken;
     inline_refused place inline "inline_record" input "malformed image"
+  )
+
+// The runtime is the initial range, before any function bodies.
+let runtime_end : bytes -> u32 :=
+  | sidecar -> (
+    let key := "\nruntime 0 ";
+    let at  := find_text sidecar key 0;
+    let _   := require (at < size sidecar) "inspection: runtime missing";
+    let (end, _) := number_at sidecar (at + size key) 10;
+    end
   )
 
 // The checksum that the probe prints for data, without its LF.
