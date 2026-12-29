@@ -46,6 +46,14 @@ median was 43.5 seconds and that of `documents` was 36.5. Run the cache tests
 in `documents` after both children finish and before the Mac units. The
 ungrouped driver also runs them after the documents.
 
+In the next sample of 14 successful runs through
+[52465643812](https://github.com/ubugeeei-prod/lyren/actions/runs/52465643812),
+`commands` still finished last each time. Its median was 41 seconds, against
+37 for `boots` and 39 for each other group. Run the
+[fuzz suite](../../tests/compiler/fuzz/runner.lyr) at the end of `boots`.
+It keeps its own copies of the tools for the failure cases and writes to
+`.work/fuzz` only after the cold and warm checkout checks have finished.
+
 ## Renew the history
 
 [fetch.lyr](fetch.lyr) saves the logs of these jobs from the last 50 completed runs, of
