@@ -3,9 +3,11 @@
 // and diagnostics in the client. A worker can only return an image.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(alloc, bytes, size)
 
-let worker_version := "lyren-b0-worker-v1\n"
+let worker_version  := "lyren-b0-worker-v1\n"
+
+let attempt_version := "lyren-b0-attempt-v1\n"
 
 let worker_command : u32 -> u32 -> u32 :=
   | path next -> (
@@ -69,12 +71,11 @@ let dispatch_unit : u32 -> u32 -> u32 -> u32 :=
       match shared_digest request with
         | 0   -> 0
         | key -> match load_word (scratch 0) store_cell with
-          | 0   -> leased_unit path request key start (0, 0)
+          | 0   -> leased_unit path request key start (0, 1)
           | dir -> coordinate dir path request key start
     )
 
-// The private child and its descriptors identify this one attempt. Only
-// the coordinator samples time. Check after verification and staging,
+// Only the coordinator samples time. Check after verification and staging,
 // still holding the lock. A local retry never commits a worker result.
 let leased_unit : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
   | path request key start (state, n) -> (
@@ -82,7 +83,9 @@ let leased_unit : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
     let issued := match ms with
       | 0 -> (0, 0)
       | _ -> host_monotonic 0;
-    let image := verified_image key (worker_reply path request);
+    let image := match ms with
+      | 0 -> verified_image key (worker_reply path request 0)
+      | _ -> assigned_reply path request key start (attempt_tag n);
     match framed_b0 image with
       | false -> 0
       | true  -> (
@@ -110,6 +113,40 @@ let leased_unit : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
       )
   )
 
+// An attempt number is local to one store and request. Even a new run
+// with the same input and number must not accept a previous reply. On a
+// short random read, fall back locally without sending an untagged request.
+let attempt_tag : u32 -> u32 :=
+  | n -> match host_open (0, 0, "/dev/urandom\x00") with
+    | fd when fd < 2147483648 -> (
+      let body  := alloc 20;
+      let _     := store_word body 0 n;
+      let count := host_read (fd, 4, 16, body);
+      let _     := host_close fd;
+      match count with
+        | 16 -> append (literal attempt_version) (literal body)
+        | _  -> 0
+    )
+    | _                       -> 0
+
+// The echoed tag and the binding must both match this dispatch. Neither
+// the tag nor the lease duration participates in the reusable request key.
+let assigned_reply : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path request key start tag -> match tag with
+    | 0 -> 0
+    | _ -> (
+      let k     := length tag;
+      let reply := worker_reply path (append tag request) k;
+      match length reply with
+        | n when n < k + 65 -> 0
+        | n when same tag (slice reply 0 k) ->
+          verified_image (append tag key) (slice reply k n)
+        | _ -> (
+          let _ := trace_event "worker.mismatch" start 0;
+          0
+        )
+    )
+
 let accepted_worker : u32 -> u32 -> u32 :=
   | image start -> (
     let _ := trace_event "worker.accepted" start (length image);
@@ -118,8 +155,8 @@ let accepted_worker : u32 -> u32 -> u32 :=
 
 // Private descriptors tie the reply to one child. Require success before
 // reading even a complete response. No shell or inherited environment.
-let worker_reply : u32 -> u32 -> u32 :=
-  | path request -> (
+let worker_reply : u32 -> u32 -> u32 -> u32 :=
+  | path request extra -> (
     let args := separate path (literal "--b0-stdio");
     let src  := input_fd request;
     let err  := scratch_file 0;
@@ -129,7 +166,7 @@ let worker_reply : u32 -> u32 -> u32 :=
     let reply := match host_wait pid with
       | 0 -> (
         let _ := position_fd dst 0;
-        read_entry dst (image_limit + 64) (reserve_in_file (scratch 0) 0) 0
+        read_entry dst (image_limit + 64 + extra) (reserve_in_file (scratch 0) 0) 0
       )
       | _ -> 0;
     let _ := host_close dst;
@@ -153,11 +190,22 @@ let framed_b0 : u32 -> bool :=
 // hash the exact header, compiler identity and input they saw.
 let serve_b0 : u32 -> u32 :=
   | _ -> (
-    let _        := nothing_at 2;
-    let offset   := size worker_version + 64;
-    let slot     := reserve_in_file (scratch 0) 0;
-    let request  := read_entry 0 (offset + image_limit) slot 0;
+    let _      := nothing_at 2;
+    let offset := size worker_version + 64;
+    let limit  := offset + image_limit;
+    let slot   := reserve_in_file (scratch 0) 0;
+    let extra  := size attempt_version + 20;
+    let wire   := read_entry 0 (limit + extra) slot 0;
+    let (tag, request) := match starts wire attempt_version with
+      | false -> (0, wire)
+      | true  -> (
+        let _    := ensure (extra < length wire) "Incomplete B0 assignment.";
+        let word := slice wire (size attempt_version) (size attempt_version + 4);
+        let _    := ensure (0 < load_word (buffer word) 0) "Invalid B0 attempt.";
+        (slice wire 0 extra, slice wire extra (length wire))
+      );
     let n        := length request;
+    let _        := ensure (n < limit + 1) "Oversized B0 request.";
     let _        := ensure (offset < n) "Incomplete B0 request.";
     let _        := ensure (starts request worker_version) "Unknown B0 request.";
     let compiler := tool "c0_wide";
@@ -169,8 +217,8 @@ let serve_b0 : u32 -> u32 :=
       | stopped _ -> process_exit 1
       | finished image -> (
         let _     := ensure (framed_b0 image) "Invalid B0 result.";
-        let stamp := shared_digest (append key image);
+        let stamp := shared_digest (cat tag key image);
         let _     := ensure (0 < stamp) "Could not identify the B0 result.";
-        out (append stamp image)
+        out (cat tag stamp image)
       )
   )

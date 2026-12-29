@@ -21,7 +21,8 @@ Expect the program's `A` and, if the checked reply arrived within a minute,
 `worker.accepted`. A late valid reply produces `worker.expired` and then
 `worker.fallback`. The client runs local C0 on the same prepared unit. A
 failed child or invalid reply goes directly to fallback. Only the client
-publishes. The lease changes neither the worker protocol nor the cache key.
+publishes. Lease metadata travels with the request and reply. It stays
+out of cache keys, stored decisions, checkpoints and build products.
 
 The [client](worker.lyr) samples [its own clock](native/README.md) before
 dispatch and again after verifying the reply and staging any stored result.
@@ -29,6 +30,38 @@ This second sample decides admission. The command still waits for the child.
 A stalled child can block the lane. Installation can finish after admission.
 Killing a child, renewing a remote lease and managing a queue are separate
 operations.
+
+## Identify one dispatch
+
+With `--lease-ms`, the driver sends a 40-byte tag before the ordinary
+[worker request](distributed.md#delegate-a-b0-compilation). Both sides
+use the same `--b0-stdio` command. The tag contains the following bytes
+in order.
+
+| Bytes | Meaning |
+| --- | --- |
+| 0–19 | ASCII `lyren-b0-attempt-v1` and LF |
+| 20–23 | Nonzero little-endian u32 attempt number, starting at 1 |
+| 24–39 | Fresh 16-byte nonce from the coordinator's `/dev/urandom` |
+
+The nonce distinguishes independent runs that issue the same number.
+Without a store, each dispatch uses number 1 and a new nonce. If the
+coordinator cannot read all 16 bytes it runs C0 locally. No worker clock,
+path, store identifier or absolute deadline is sent.
+
+Let `K` be the lowercase hex SHA-256 digest of the ordinary request,
+excluding the tag. The worker echoes the tag, then writes the lowercase
+hex SHA-256 digest of `tag || K || image`, then the image. The client
+checks the exact tag and recomputes the digest before staging anything.
+Changing just the echoed tag invalidates the binding. A tag mismatch
+produces `worker.mismatch` followed by `worker.fallback`. A short or
+damaged reply can go directly to fallback. A leased dispatch never
+retries with the tag removed. Older workers can still handle unleased
+requests. A worker that rejects the tagged format causes local fallback.
+
+These checks detect delayed and mixed-up replies under the assumption
+of fresh nonces. They cannot establish worker identity or honesty. A
+trusted relay must forward the entire frame unchanged in both directions.
 
 ## Recover a local decision
 
@@ -56,8 +89,8 @@ Expect `lease.claimed` and `lease.committed` from the writer, then
 `lease.replayed` without a worker call from the reader. The images must
 match. Local, checkpoint and shared hits still skip dispatch altogether.
 
-The [coordinator](coordinator.lyr) keys a directory by the digest of the
-entire [worker request](distributed.md#delegate-a-b0-compilation). The
+The [coordinator](coordinator.lyr) keys a directory by the stable digest
+`K`. A fresh dispatch for the same request keeps that directory. The
 driver takes an exclusive lock on this directory before reading `state`
 and holds it through dispatch and publication. Only the lock holder can
 write. A caller for the same request waits, even if the deadline passes.
@@ -133,13 +166,13 @@ the store enabled. It has no renewal channel.
 
 ## Replay the checks
 
-After boot, run both groups of examples against the same transition
+After boot, run all three groups of examples against the same transition
 function. Separate units bound the dependent checker's conversion work.
 
 ```bash
 lyr=$(cat .work/boot-path)
 trial=$(mktemp -d "$PWD/.work/lease-proof.XXXXXXXX")
-for example in commit renew; do
+for example in commit renew reply; do
   cat tests/dependent/{commit_machine,cache_lease}.lyr \
     "tests/dependent/lease_$example.lyr" > "$trial/$example.lyr"
   "$lyr" check --dependent "$trial/$example.lyr" || exit 1
@@ -149,7 +182,7 @@ cat lyren/std/proof/{numbers,words}.lyr tests/dependent/lease_clock.lyr \
 "$lyr" check --dependent "$trial/clock.lyr"
 ```
 
-Expect three successful checks. [Commit examples](../../tests/dependent/lease_commit.lyr)
+Expect four successful checks. [Commit examples](../../tests/dependent/lease_commit.lyr)
 expire attempt 1 at tick 2. Its delayed answer cannot displace attempt 2.
 [Control examples](../../tests/dependent/lease_renew.lyr) cover renewal,
 cancellation, rollback, restart and stale requests. The `takeover` proof
@@ -157,6 +190,13 @@ quantifies over every prior reading, attempt, deadline and new duration.
 Small tick values bound the examples only. In the temporary `commit.lyr`, replace
 `if_current a.0 r.0` with `if_current a.0 a.0`. Expect E38. Replacing the
 live proof with `refl` must give E37. A capacity error is inconclusive.
+
+[lease_reply.lyr](../../tests/dependent/lease_reply.lyr) adds two equalities
+to the evidence for a commit. The received attempt and nonce must match
+the local dispatch. Even when both match, the original machine must permit
+the finish. This rules out a matching pair for a revoked assignment.
+The proof assumes a checked binding to this request and image. It treats
+nonces as abstract values and assumes no uniqueness theorem about the host.
 
 [lease_clock.lyr](../../tests/dependent/lease_clock.lyr) checks the arithmetic
 of [lease_live](lease.lyr). For normalized seconds and nanoseconds, forward
@@ -172,6 +212,10 @@ premise at a time and demands E37 or E38. It uses actual native comparison
 results to select inequalities over unbounded nanoseconds for the checker.
 It also stops a private driver after staging and after commit. The checker
 replays the observed attempt numbers with abstract ticks and a symbol for
-the byte-checked image. Two clients exercise the same request concurrently.
+the byte-checked image. It feeds an expired reply to the next attempt
+and to another run with the same number. The checker sees the actual
+attempt numbers and whether the 16-byte nonces agree. A separate test
+changes only the tag on an old reply. Two clients also exercise the same
+request concurrently.
 These tests leave host clock correctness, the compiler, storage atomicity,
 concurrency and eventual progress outside the proof.

@@ -1,0 +1,58 @@
+// Append to cache_lease.lyr. The verifier supplies a reply for this
+// request with its tag and image bound together. Model nonces by equality
+// classes. The expected tag comes from the local dispatch.
+// A tag pairs the attempt number with a fresh nonce. The delivery carries
+// the expected tag, the reply tag, the local sample and the verified image.
+let tag      := (nat, nat)
+
+let delivery := (tag, (tag, (instant coordinator, nat)))
+
+let finish_event :=
+  | (m : delivery) : event -> observe (m.1.1.0, finish (m.1.0.0, m.1.1.1))
+
+// A publication must also meet the original lease predicate for the
+// received attempt, the observed local time and the exact image.
+let equal_tag :=
+  | (m : delivery) : type 0 -> (m.1.0.0 = m.0.0, m.1.0.1 = m.0.1)
+
+let admitted :=
+  | (x : state) (m : delivery) (r : receipt) : type 0 -> (
+    equal_tag m,
+    permit x (finish_event m) r
+  )
+
+let reply_edge :=
+  | (x : state) (m : delivery) : type 0 -> change state (y : receipt, admitted x m y)
+
+let receive : machine state delivery receipt admitted :=
+  | x m ->
+    if_current m.1.0.0 m.0.0 (reply_edge x m) (pending x) (
+      | (attempt : m.1.0.0 = m.0.0) ->
+        if_current m.1.0.1 m.0.1 (reply_edge x m) (pending x) (
+          | (nonce : m.1.0.1 = m.0.1) ->
+            elim (
+              | (v : edge x (finish_event m)) -> reply_edge x m
+            ) (| (y : state) -> pending y) (
+              | (p : (y : receipt, permit x (finish_event m) y)) ->
+                committed (p.0, ((attempt, nonce), p.1))
+            ) (lease x (finish_event m))
+        )
+    )
+
+let deliver :=
+  | (old : ledger state receipt) (expected seen : tag) (now image : nat)
+    : ledger state receipt ->
+      advance state delivery receipt admitted receive old (
+        expected,
+        (seen, (local now, image))
+      )
+
+let reply_terminal := terminal state delivery receipt admitted receive
+
+let accepted : deliver retry (2, 1) (2, 1) 2 8 = won := refl
+
+let wrong_attempt : deliver retry (2, 1) (1, 1) 2 8 = retry := refl
+
+let wrong_nonce : deliver retry (2, 1) (2, 0) 2 8 = retry := refl
+
+let revoked_pair : deliver retry (1, 0) (1, 0) 2 8 = retry := refl

@@ -20,6 +20,7 @@ let main : u32 -> u32 :=
     let _        := check_store driver cut copy work;
     let _        := competing_clients driver copy work;
     let _        := check_worker driver copy work;
+    let _        := replay_replies driver work;
     out (literal "Build handoff passed.\n")
   )
 
@@ -365,20 +366,69 @@ let check_deadline : u32 -> u32 -> u32 -> u32 -> u32 :=
     let _      := reports (file (under work "within.jsonl")) "worker.accepted";
     let _      := compare_output clean fast;
     let script := file exe;
-    let _      := save (under late "reply") (file (under fast "reply"));
-    let _ := save_mode exe (literal "#!/bin/sh\n/bin/sleep 0.05\n/bin/cat reply\n") 448;
-    let _ := prints (trace_to short work "expired.jsonl") late args "";
-    let log := file (under work "expired.jsonl");
-    let _   := reports log "worker.expired";
-    let _   := reports log "worker.fallback";
-    let _   := ensure (length log < text_at (buffer log) "worker.accepted" 0)
+    let wait   := literal "#!/bin/sh\n/bin/sleep 0.05\n";
+    let _      := save_mode exe (append wait script) 448;
+    let _      := prints (trace_to short work "expired.jsonl") late args "";
+    let log    := file (under work "expired.jsonl");
+    let _      := reports log "worker.expired";
+    let _      := reports log "worker.fallback";
+    let _      := ensure (length log < text_at (buffer log) "worker.accepted" 0)
       "Accepted an expired reply.\n";
     let _ := compare_output clean late;
     let _ := ensure (length (file (state_file dir)) = 68)
       "An expired reply or local fallback became a winner.\n";
     let _ := refuses cmd late "\t--lease-ms\t0\tbuild" "Expected --lease-ms";
     let _ := refuses cmd late "\t--lease-ms\t1000000000\tbuild" "Expected --lease-ms";
-    save_mode exe script 448
+    let repeat := literal "#!/bin/sh\n/bin/cat > request\n/bin/cat reply\n";
+    let _      := save_mode exe repeat 448;
+    let retry  := cat long (literal "\t--lease-store\t") dir;
+    let old    := file (under late "reply");
+    let _      := stale_reply retry work clean old "after expiry" "retry.jsonl";
+    let _      := reports (file (under work "retry.jsonl")) "lease.revoked";
+    let _      := ensure (length (file (state_file dir)) = 68)
+      "A late result won a subsequent attempt.\n";
+    let _     := stale_reply long work clean old "other run" "other.jsonl";
+    let _     := retagged_reply long work clean exe old;
+    let _     := save_mode exe script 448;
+    let fresh := copy_fixture work "packages" "current reply";
+    let _     := prints (trace_to retry work "third.jsonl") fresh args "";
+    let _     := reports (file (under work "third.jsonl")) "lease.committed";
+    compare_output clean fresh
+  )
+
+// The previous child returned a complete valid reply for this exact unit.
+// Deliver it on the next child's descriptors within the new deadline.
+let stale_reply : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 :=
+  | cmd work clean old name trace -> (
+    let peer := copy_fixture work "packages" name;
+    let _    := save (under peer "reply") old;
+    let _    := prints (trace_to cmd work trace) peer "\tbuild\t//app:run" "";
+    let log  := file (under work trace);
+    let _    := reports log "worker.fallback";
+    let _    := reports log "worker.mismatch";
+    compare_output clean peer
+  )
+
+// Copy the current tag onto the old stamp and image. Comparing just the
+// tag and the stable request key would accept this reply.
+let retagged_reply : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | cmd work clean exe old -> (
+    let peer := copy_fixture work "packages" "retagged";
+    let _    := save (under peer "old") old;
+    let head := literal "#!/bin/sh\nset -e\n/bin/cat > request\n";
+    let tag  := literal "/bin/dd if=request bs=40 count=1 >reply\n";
+    let body := literal "/bin/dd if=old bs=40 skip=1 >>reply\n/bin/cat reply\n";
+    let _    := save_mode exe (cat head tag body) 448;
+    let _    := prints (trace_to cmd work "retag.jsonl") peer "\tbuild\t//app:run" "";
+    let log  := file (under work "retag.jsonl");
+    let _    := reports log "worker.fallback";
+    let _    := ensure (length log < text_at (buffer log) "worker.mismatch" 0)
+      "The replacement tag did not reach verification.\n";
+    let request  := file (under peer "request");
+    let reply    := file (under peer "reply");
+    let expected := append (slice request 0 40) (slice old 40 (length old));
+    let _        := ensure (same reply expected) "Did not replay the original stamp.\n";
+    compare_output clean peer
   )
 
 let reject_requests : u32 -> u32 -> u32 :=
@@ -397,4 +447,69 @@ let reject_requests : u32 -> u32 -> u32 :=
     let _ := reports (stream 2) "B0 compiler does not match";
     let _ := ensure (length (stream 1) = 0) "Unexpected B0 reply.\n";
     save path data
+  )
+
+// Read the real request and response fields. A nonce is zero for the
+// current dispatch and one for a different dispatch. The tests above
+// check the native decisions and compare each image with local C0.
+let replay_replies : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let spec := file (literal "tests/dependent/lease_reply.lyr");
+    let core := append (lease_model 0) spec;
+    let due  := observed_reply work "worker after lease"
+      "expired_wire : deliver live " " 2 8 = free";
+    let old := observed_reply work "after expiry"
+      "previous_wire : deliver retry " " 2 8 = retry";
+    let run := observed_reply work "other run"
+      "another_wire : deliver live " " 1 8 = live";
+    let good := observed_reply work "worker within lease"
+      "current_wire : deliver live " " 1 8 = (committed (1, 8), 1)";
+    // Bound conversion work per unit without accepting a capacity error.
+    let _     := check_model driver work (cat core due good);
+    let proof := cat core old run;
+    let _     := check_model driver work proof;
+    let _     := reject_model driver work proof
+      "if_current m.1.0.0 m.0.0" "if_current m.1.0.0 m.1.0.0" "error[E37]";
+    let _ := reject_model driver work proof
+      "if_current m.1.0.1 m.0.1" "if_current m.1.0.1 m.1.0.1" "error[E37]";
+    let _ := reject_model driver work proof
+      "another_wire : deliver live (1, 0) (1, 1)"
+      "another_wire : deliver live (1, 0) (1, 0)" "error[E38]";
+    reject_tag driver (under work "worker within lease")
+  )
+
+let observed_reply : u32 -> bytes -> bytes -> bytes -> u32 :=
+  | work name head end -> (
+    let dir := under work name;
+    let (wanted, nonce) := wire_tag (file (under dir "request"));
+    let (seen, echoed) := wire_tag (file (under dir "reply"));
+    let kind := match same nonce echoed with
+      | true  -> literal ", 0)"
+      | false -> literal ", 1)";
+    let first := cat (literal "\nlet ") (literal head)     (literal "(");
+    let tags  := cat (digits  wanted)   (literal ", 0) (") (digits  seen);
+    cat first tags (cat kind (literal end) (literal " := refl\n"))
+  )
+
+let wire_tag : u32 -> (u32, u32) :=
+  | wire -> (
+    let _    := ensure (is (slice wire 0 20) "lyren-b0-attempt-v1\n") "Wrong tag.\n";
+    let word := slice wire 20 24;
+    (load_word (buffer word) 0, slice wire 24 40)
+  )
+
+let reject_tag : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let cmd  := append driver (literal "\t--b0-stdio");
+    let path := under dir "invalid";
+    let data := file (under dir "request");
+    let _    := save path (slice data 0 39);
+    let _    := ensure (capture_in cmd path dir = 1) "Accepted a short tag.\n";
+    let _    := reports (stream 2) "Incomplete B0 assignment.";
+    let zero := literal "\x00\x00\x00\x00";
+    let bad  := cat (slice data 0 20) zero (slice data 24 (length data));
+    let _    := save path bad;
+    let _    := ensure (capture_in cmd path dir = 1) "Accepted attempt zero.\n";
+    let _    := reports (stream 2) "Invalid B0 attempt.";
+    ensure (length (stream 1) = 0) "Unexpected tagged reply.\n"
   )

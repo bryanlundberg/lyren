@@ -137,7 +137,10 @@ trust to build the program directly.
    followed by the image, then the raw [B0 image](../bootstrap/b0/README.md).
    Both digests are 64 lowercase hex bytes. The inner digest covers all
    input bytes, including the header. There are no separators in the reply.
-3. The client requires a zero exit status, recomputes the binding and checks
+3. With a lease, [prefix both frames with the dispatch tag](leases.md#identify-one-dispatch)
+   and include it before the request digest when computing the reply digest.
+   The request key still covers precisely the bytes in step 1.
+4. The client requires a zero exit status, recomputes the binding and checks
    B0 framing. A missing executable, failed child, stale or malformed reply
    or oversized input sends the same captured unit to local C0. Only the
    local diagnostic reaches the user on failure. The worker path and trace
@@ -445,6 +448,7 @@ when none is reported. Avoid summing nested events as network transfers.
 | `action.built`, `action.restored` | The driver used the local or worker build path (including replay), or installed a checkpoint or shared image. |
 | `worker.accepted`, `worker.fallback` | The driver accepted a B0 reply or chose local C0. The duration ends before any retry or installation. |
 | `worker.expired` | A verified reply missed its lease or the coordinator clock regressed. Local fallback follows. |
+| `worker.mismatch` | The reply did not echo the current dispatch tag. The driver discards the bytes and falls back locally. |
 | `lease.revoked`, `lease.claimed` | A new owner revoked an unfinished attempt or recorded a new claim before dispatch. |
 | `lease.committed`, `lease.replayed` | The coordinator published an image or reused a verified winner without dispatch. Durations include lock wait. |
 | `cache.hit`, `cache.miss` | A shared B0 lookup returned a checked image or no usable image. A batch can serve several lookups. |
@@ -603,8 +607,9 @@ nor a speedup.
    Test interrupted publication and compare with clean successes and failures.
 3. The [trusted process](#delegate-a-b0-compilation) handles a single request.
    The [local coordinator](leases.md#recover-a-local-decision) exercises
-   expiry, lost acknowledgments and restart. Before adding a network worker,
-   test duplicate remote replies and policy changes during upload. Require at most
+   expiry, lost acknowledgments and restart. The [dispatch tag](leases.md#identify-one-dispatch)
+   rejects old replies even when the input is unchanged. Before adding a
+   network worker, test policy changes during upload. Require at most
    one commit per node and no installation after revocation. Deny unapproved
    reads, writes and platform mismatches. Keep remote execution opt-in.
 4. Add parallel workers, then complete Coda checkpoints, then eligible suite
