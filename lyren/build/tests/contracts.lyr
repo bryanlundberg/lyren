@@ -31,6 +31,8 @@ let link_suite : u32 -> u32 :=
     let _         := reject_link tools 2 lib  twice "2\tE15@68\n";
     let _         := reject_link tools 1 both 0     "2\tE22@0\n";
     let _         := root_imports tools;
+    let _         := duplicate_paths tools;
+    let _         := wide_paths tools;
     let _         := same_tail tools;
     let _         := late_imports tools;
     many_files tools
@@ -63,6 +65,33 @@ let ends_with_unit : u32 -> bytes -> u32 :=
     let n := length text;
     let _ := ensure (size tail < n + 1) "Incomplete unit.\n";
     ensure (is (slice text (n - size tail) n) tail) "Wrong end of the unit.\n"
+  )
+
+// The paths of p1000 and p3662 share a slot. Each names its own module.
+// With both repeated, report the first file with a duplicate and its
+// nearest match, even though p3662 repeats sooner.
+let duplicate_paths : u32 -> u32 :=
+  | tools -> (
+    let a     := literal "B1\t1\t%kit:p1000.lyr\n0\n";
+    let b     := literal "2\t1\t%kit:p3662.lyr\n0\n";
+    let root  := numbered 5 (literal "let env.package.p1000\n");
+    let _     := filter_case tools "interfaces" (cat a b root) 0;
+    let first := cat a b (literal "3\t1\t%kit:p3662/p3662.lyr\n0\n");
+    let again := literal "4\t1\t%kit:p1000/p1000.lyr\n0\n5\t1\t%kit:p1000.lyr\n0\n";
+    let bad   := cat first again root;
+    refused_link (filter_case tools "interfaces" bad 1) "4\tE59@0 p1000.lyr\n"
+  )
+
+// Searching every later file for each path used up the budget with 2,048
+// files and only one import.
+let wide_paths : u32 -> u32 :=
+  | tools -> (
+    let rows    := file_range 0 2047 (literal "let {pub} x := 1\n");
+    let body    := "let main := | (_ : u32) -> 0\n";
+    let source  := append (literal "let env.package.p0\n") (literal body);
+    let last    := numbered 2047 (number_file source);
+    let request := cat (literal "B") rows last;
+    ends_with_unit (filter_case tools "interfaces" request 0) body
   )
 
 // An import by package and one with the full path end in the same name.
@@ -118,9 +147,17 @@ let many_files : u32 -> u32 :=
   )
 
 let rows_between : u32 -> u32 -> u32 :=
-  | n text -> match n with
-    | 159 -> 0
-    | _   -> append (numbered n text) (rows_between (n + 1) text)
+  | n text -> file_range n 159 text
+
+// Each append copies its two parts. Join halves to keep the copies small.
+let file_range : u32 -> u32 -> u32 -> u32 :=
+  | n end text -> match end - n with
+    | 0 -> 0
+    | 1 -> numbered n text
+    | _ -> (
+      let mid := (n + end) / 2;
+      append (file_range n mid text) (file_range mid end text)
+    )
 
 // The file pN.lyr of the package kit.
 let numbered : u32 -> u32 -> u32 :=
