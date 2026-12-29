@@ -78,9 +78,13 @@ Use a private directory on `PATH` with a test double for `gh`. Return one run
 and two job IDs for the two listings. Run the fetch command above with a count
 of 1. Neither listing should get the extra option.
 
+Try both spellings in the help text. One lists `--allow-escape-sequences`
+alone. The other lists `--allow-escape-sequences[=true|false]`, as `gh`
+2.107.0 does. Pass just the flag name in both cases.
+
 | Response from the double | Expected result |
 | --- | --- |
-| Help lists the option as a word | Both log requests have the option. A color escape in the reply reaches the file unchanged and stdout stays empty. |
+| Help lists either spelling | Both log requests have the option. A colour escape in the reply reaches the file unchanged and stdout stays empty. |
 | Help lists only a longer name, or fails | Neither request has the option. |
 | One job writes a timing and exits 1 | The fetcher fails. Only the other job contributes to `--learn` with the glob above. |
 | Both jobs succeed on retry | Only the incomplete job is requested. Its log replaces the partial file. |
