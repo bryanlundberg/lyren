@@ -16,8 +16,8 @@ let env.package.text.copy
 let env.package.text.find
 let env.package.text.list
 let env.package.text.rules.template_marks.(
-  bare, byte_at, closing, close_brace, exhausted, mark_at, open_brace, problem,
-  quoted_close, quoted_open, read_head, same_sort, typed,
+  byte_at, close_brace, end_mark, exhausted, form, head_form, invalid, mark_at,
+  no_sort, open_brace, quoted_close, quoted_open, same_sort, unfinished, with_sort,
 )
 let {pub} env.package.text.rules.template_marks.(
   sort, wants_words, wants_number, wants_rows, flaw, open_hole, lone_brace,
@@ -157,14 +157,20 @@ let step_at : bytes -> u32 -> step :=
 
 let hole_at : bytes -> u32 -> step :=
   | text at ->
+    let (kind, stop) := head_at text at
+    match kind with
+      | unfinished -> misfit (at, open_hole)
+      | invalid    -> misfit (at, bad_name)
+      | end_mark   -> ends (stop + 1)
+      | with_sort  -> sort_at text at (copy.slice (at + 1) stop text) (stop + 1)
+      | no_sort    -> asks (copy.slice (at + 1) stop text, wants_words, stop + 1)
+
+let head_at : bytes -> u32 -> (form, u32) :=
+  | text at ->
     let start := at + 1
     let (valid, stop) := ascii.identifier_run text start
     let reserved := find.is_slice "end" text start stop
-    match read_head text valid reserved stop with
-      | problem why  -> misfit (at, why)
-      | typed stop   -> sort_at text at (copy.slice start stop text) (stop + 1)
-      | closing stop -> ends (stop + 1)
-      | bare stop    -> asks (copy.slice start stop text, wants_words, stop + 1)
+    (head_form text valid reserved stop, stop)
 
 let sort_at : bytes -> u32 -> bytes -> u32 -> step :=
   | text at name start ->
@@ -198,14 +204,14 @@ let past_line : bytes -> u32 -> u32 -> u32 :=
 
 // Where the text in front of a mark stops, without the blanks that go with its line.
 let start_of_mark : bytes -> u32 -> u32 :=
-  | text at -> match hole_at text at with
-    | piece _    -> at
-    | misfit _   -> at
-    | ends after -> start_of_line text at after
-    | asks (_, kind, after) -> match kind with
-      | wants_words  -> at
-      | wants_number -> at
-      | wants_rows   -> start_of_line text at after
+  | text at ->
+    let (kind, stop) := head_at text at
+    match kind with
+      | end_mark  -> start_of_line text at (stop + 1)
+      | with_sort -> match find.after ":rows}" text stop with
+        | find.found after -> start_of_line text at after
+        | find.missing     -> at
+      | _         -> at
 
 let start_of_line : bytes -> u32 -> u32 -> u32 :=
   | text at after -> (
