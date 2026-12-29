@@ -1,9 +1,7 @@
-// Let a load go that nobody reads if the program was at its address before.
-//
-// A copy of a record reads all of its words, and then only one of them is used. Where an
-// earlier load or store of the same address, with as many bytes or more, stands on every way
-// to the load, that one did not trap. The address is the same value and the memory never
-// gets smaller, so the load cannot trap either. See checks.md.
+// Drop an unused load when an earlier load or store proves it safe.
+// The address may be identical, or a different field of the same
+// record. Only successful accesses on every path count. Memory can
+// change between the two accesses without shrinking. See checks.md.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
@@ -17,6 +15,14 @@ let env.package.graph.flow
 
 let env.package.graph.stand
 
+let env.package.graph.affine
+
+let env.package.graph.affine_gaps
+
+let env.package.graph.number.(power)
+
+let env.package.graph.places
+
 // Two bytes for each value: 1 more than the block with the last access at this address, and
 // from this bit on how many bytes that had, or 0.
 let sizes := 8192
@@ -27,6 +33,7 @@ let sizes := 8192
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reached values readers table found -> (
     let _ := cells.clear b table (table + 2 * values);
+    let _ := cells.clear b stand.spare (stand.spare + 2 * values);
     blocks b reached readers table 0 found
   )
 
@@ -58,27 +65,80 @@ let access : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | words.acting -> match code.operation b at |> words.action_of |> kind_of with
       | 0 -> 0
       | _ when stand.is_settled b at -> 0
-      | kind -> (
-        let place := table + 2 * (cells.load b (at + 2) |> stand.carrier b);
-        match cells.load b place |> is_known b n (kind % store) with
-          | false -> note b place n (kind % store)
-          | true  -> drop_unread b at kind (get (b, readers + v))
-      )
+      | kind -> consider b readers table n at v kind
     | _            -> 0
 
-let drop_unread : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at kind reads -> match reads with
-    | 0 when kind < store -> (
-      let _ := stand.settle b at;
-      1
-    )
-    | _                   -> 0
+let consider : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b readers table n at v kind -> (
+    let address := stand.operand b (at + 2);
+    let place   := table + 2 * address;
+    let size    := kind % store;
+    let unused  := match kind < store with
+      | true  -> get (b, readers + v) = 0
+      | false -> false;
+    match is_known b n size (cells.load b place) with
+      | true  -> match unused with
+        | true  -> drop_load b at
+        | false -> 0
+      | false -> (
+        let (base, scale, offset) := affine.field b address;
+        let proven := match unused with
+          | true  -> covered b n table size base scale offset
+          | false -> false;
+        match proven with
+          | true  -> drop_load b at
+          | false -> note b place n size base address
+      )
+  )
 
-// The later ones on the same way tell no more than this one.
-let note : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b place n size -> (
+// Record the exact address first. The per-base slot is only a link
+// to that fact, so it never holds a width from a different block.
+let note : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b place n size base address -> (
     let _ := cells.store b place (sizes * size + n + 1);
+    let _ := match base with
+      | 0 -> 0
+      | _ -> cells.store b (stand.spare + 2 * (base - 1)) (address + 1);
     0
+  )
+
+let drop_load : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := stand.settle b at;
+    1
+  )
+
+// A zero exclusive limit denotes all 2^32 possible starting bytes.
+// An earlier byte access then gives no bound on the index. Never
+// pass that zero as an impossible premise to the field test.
+let {pub} limit : bytes -> u32 -> u32 :=
+  | b width -> cells.load4 b places.memory * 65536 - width + 1
+
+// A successful access implies an unsigned bound on its start even
+// after a write or a call. One address per base names a fact in the
+// exact address table. Recheck its block before using its width.
+let covered : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n table size base scale offset -> (
+    let previous := match base with
+      | 0 -> 0
+      | _ -> cells.load b (stand.spare + 2 * (base - 1));
+    match previous with
+      | 0 -> false
+      | _ -> (
+        let address := previous - 1;
+        let fact    := cells.load b (table + 2 * address);
+        match is_known b n 1 fact with
+          | false -> false
+          | true  -> (
+            let (_, m, p) := affine.field b address;
+            let prior := limit b (power (fact / sizes - 1));
+            let next  := limit b (power (size - 1));
+            match next with
+              | 0                -> true
+              | _ when prior = 0 -> false
+              | _                -> affine_gaps.covers m p prior scale offset next
+          )
+      )
   )
 
 let is_known : bytes -> u32 -> u32 -> u32 -> bool :=

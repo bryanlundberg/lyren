@@ -306,10 +306,35 @@ x = load32 p;  store32 p y;  z = load32 p      nobody reads z
 
 A copy of a record in a loop does this for each field that it does not use. So `nbody` of
 [Are We Fast Yet](../../.x/bench/awfy/README.md) took 43 % fewer instructions on x86-64, and
-`bounce` 18 %. The address has to be the same value. A load at `p + 4` stays, and so does one
-with more bytes, one behind an access that only some ways pass, and the first one of all.
+`bounce` 18 %. A four-byte load at `p + 4` can still trap after
+a four-byte load at p. So can a wider load at p without any alignment
+information. An earlier access on just one path gives no guarantee.
 In a module with [threads](threads.md) all of them stay, since the interpreter tells of a race at
 such a load.
+
+### Bounds from accesses
+
+A successful access of w bytes at p implies `p < size - w + 1`.
+Use this as the first bound of the [field test](#scaled-fields).
+For a byte access to a full 4 GiB memory, the exclusive limit wraps
+to zero. Every address passes, so this access gives no restriction
+on a later address.
+
+First scan the reader counts. If no unused load remains, skip the
+access scan. Otherwise keep the block and width for each address
+value. Reuse the comparison slots for a link from each base to one
+such address. Look up the fact and test dominance before using it.
+An exact match with sufficient width still needs no field calculation.
+
+In [access_fields](../../tests/compiler/coda/graph/modules/access_fields.coda),
+`tail` reads the high half of a word. Moving that half one byte further
+in `after` can cross the end of memory. In `whole`, reading a byte at
+`8*i` guarantees room for a word at `8*i + 4`. The last possible
+multiple of eight is eight bytes below the end. At `8*i + 5` a word
+can trap. Compare the
+[result](../../tests/compiler/coda/graph/modules/access_fields_less.coda),
+[calls](../../tests/compiler/coda/graph/access_actions.txt) and
+[steps](../../tests/compiler/coda/graph/steps.txt).
 
 ### Dominating checks
 

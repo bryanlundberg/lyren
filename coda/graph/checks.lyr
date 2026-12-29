@@ -60,17 +60,34 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
     match get (b, places.threads) with
       | 0 -> match has_check with
         | true  -> joined b reached count values
-            |> accesses.function b reached values readers checked
+            |> check_accesses b reached values
         | false -> match find_one b 1 reached 0 with
           | false -> 0
           | true  -> (
             let same := counted b reached count values;
-            accesses.function b reached values readers checked same
+            check_accesses b reached values same
           )
       | _ -> match has_check with
         | true  -> joined b reached count values
         | false -> 0
   )
+
+// Only unread loads that survived the checks can use a previous
+// access. Scan the reader bytes before building either address table.
+let check_accesses : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached values found -> match has_unread b values with
+    | false -> found
+    | true  -> accesses.function b reached values readers checked found
+
+let has_unread : bytes -> u32 -> bool :=
+  | b left -> match left with
+    | 0 -> false
+    | _ when readers_of b (left - 1) = 0 -> match stand.definition b (left - 1) with
+      | 0 -> has_unread b (left - 1)
+      | at when stand.is_settled b at  -> has_unread b (left - 1)
+      | at when width_of_load b at = 0 -> has_unread b (left - 1)
+      | _                              -> true
+    | _                                  -> has_unread b (left - 1)
 
 let joined : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> (
@@ -328,7 +345,7 @@ let acts : bytes -> u32 -> u32 -> bool :=
 let is_inside : bytes -> u32 -> u32 -> u32 -> bool :=
   | b n at width -> match get (b, places.threads) with
     | 0 -> (
-      let next := cells.load4 b places.memory * 65536 - width + 1;
+      let next := accesses.limit b width;
       let (base, scale, offset) := affine.field b (operand b (at + 2));
       match next with
         | 0                -> true
