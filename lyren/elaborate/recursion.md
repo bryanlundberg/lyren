@@ -406,10 +406,14 @@ function that may diverge before the constructor, as `cons (spin 1,
 ones ())`, is an effect, which the checker requires the signature to
 name.
 
-Its limits are the checker's, 8,192 references between declarations,
-recorded once per declaration, and per group of functions 512 graphs and
-65,536 steps of their closure, each meeting of two graphs, entry and
-comparison in insertion order taking one. The [index](components.lyr)
+The filter records each target once per referring declaration. The
+[reference table](groups.lyr) has one slot for each of the 65,520 possible
+tree nodes. A slot holds the target declaration index in two bytes. Both
+ends of a list, the search position and the reference count take full words.
+
+Each group of functions has 512 graphs and 65,536 steps of their closure,
+each meeting of two graphs, entry and comparison in insertion order taking
+one. The [index](components.lyr)
 uses the first 4,096 bytes of the search frames once the component search
 ends. A slot belongs to one group root and holds a graph number. Only the
 caller and callee determine where probing starts, since settling bounds
@@ -419,8 +423,8 @@ keeps its source position. A hit on graph number `i` costs `i + 1`
 comparisons, counting from zero. A miss costs the number of graphs
 already present. Collisions leave these costs unchanged.
 
-Once recursive components are marked, the reference table is free.
-The filter reuses 12 KiB of it for graph lists by caller and by callee.
+The graph lists by caller and by callee take 12 KiB of the 16 KiB
+before the component stack, where the references used to be.
 Each declaration belongs to just one group. Before processing graph
 `x`, append it to both lists so a self-call can meet itself. Merge the
 list starting at its callee and the one ending at its caller in graph
@@ -431,11 +435,12 @@ and one visit per ordered composition. Each graph still pays for all
 `x + 1` meetings at once, including pairs it skips. All limits during
 closure point at the same group root.
 
-Its own arena takes 87,892 bytes beside the
-syntax arena and the checker's. The search visits each declaration and
-follows each reference once. On Apple silicon, 200 functions naming 40
-others each, 8,000 references, took 0.29 s of user time to read, parse
-and check, and 210 of them end with `limit references`. A chain of 24
+The [group arena](groups.lyr) ends with 131,040 bytes for references.
+The editor stores [occurrences](../lsp/occurrences.lyr) after the table.
+The search visits each declaration and follows each reference once.
+[Suite 43](../../tests/compiler/recursion/README.md) checks that after
+8,192 references to leaves the next edge still forms a recursive group.
+A chain of 24
 member aliases unfolded one inside another ends with `limit depth`,
 while 23 are accepted. A summary that needs another's takes a level of
 depth of its own, so 15 types whose summaries each need the next one's

@@ -4,7 +4,7 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 
 | Limit | Bound |
 | --- | --- |
-| `declarations` | 1,024 in 1,024 name buckets |
+| `declarations` | 1,024 per unit in 1,024 name buckets |
 | `bindings` | 512 in scope, and 512 distinct numerals in a match |
 | `types` | 32,768 records of 16 bytes. A use of a function copies the parts of its type that name a type parameter or an effect variable. The imports of `vec`, `deque`, `heap` and `hash_map` together make 17,574 |
 | `steps` | 400,000 in each filter. A step through a [layout](layouts.md#layout-queries) takes eight of them |
@@ -13,12 +13,18 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 | `nesting` | 16 declarations checked within one another, also in a [second reading](#a-second-reading) |
 | `solutions` | 128 rows in the calls being checked: what was found for an effect variable, or what an argument allows it |
 | `resolutions` | 256 `default` calls in a unit |
-| `references` | 8,192 references between declarations, in the group filter |
+| `references` | 65,520 slots in the [group filter](recursion.md), one per possible tree node |
 | `calls` | 512 size-change graphs and 65,536 steps of their closure per group, in the group filter, where a member asks to be total. Any other group keeps `diverge` |
 | `candidates` | 32 clauses of a function, an overload set or a nominal type's constructors |
 | `checks` | 32,768 checks left to the settling filter, which only a crafted image exceeds |
 | `loans` | 1,024 loans held at once by the values and names in use |
 | `questions` | 1,024 open in a declaration, with those of the declarations checked within it. Each call of a generic function that may give a task what a type parameter or an effect letter stands for asks the end of the declaration whether that may cross, see [crossing.lyr](crossing.lyr) |
+
+The entry file and the [modules it imports](../build/next.md#modules-and-files)
+share these limits. Each constructor counts as a declaration alongside its
+sum. For example, a record, a sum with three constructors and two functions
+use seven slots. With `main`, 146 such groups fit and 147 exceed the bound,
+whether the groups are in one file or split across modules.
 
 A clause compares its input's head with every earlier candidate, and
 each selection scans the candidates, uncounted by `steps`. Without this

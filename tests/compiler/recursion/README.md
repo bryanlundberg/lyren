@@ -57,6 +57,13 @@ When `f` first calls `g`, the checker still has the input `p1210` of `f`
 on the stack. The input of `g`, `p8434`, shares its bucket.
 The reference to `p1210` in `g` must give `rejected scope@81`.
 
+The dense unit has 256 callers, each using the same 32 leaves. The next
+reference, number 8,193, is a call from `last` to itself. With `/ diverge`
+the filter must name the group `diverge last` and the checker must accept.
+Without that row the filter must report `rejected termination@74150`.
+This checks that the [reference table](../../../lyren/elaborate/recursion.md)
+keeps the edge beyond the old limit.
+
 Two functions calling one another with the same input give a loop in each
 direction. The first loop starts at the second call. The group filter
 must print `rejected termination@86`.

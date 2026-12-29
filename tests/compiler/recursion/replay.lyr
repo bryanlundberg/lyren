@@ -449,6 +449,28 @@ let hidden_local : bytes -> bytes -> bytes -> u32 :=
     case_require "hidden local" line right "expected the reference in g to fail"
   )
 
+// Each of 256 callers names the same 32 leaves before the final self-call.
+let dense_tail : u32 -> bytes :=
+  | n -> match n with
+    | 0 -> "\n\n"
+    | _ -> append_bytes (append_bytes " + f" (digits (n - 1)))
+      (append_bytes " x" (dense_tail (n - 1)))
+
+let fan_out : bytes -> bytes -> bytes -> bytes -> check_groups -> bytes -> u32 :=
+  | dir buf said row groups expected -> (
+    let path := append_bytes dir "recursion-dense.lyr";
+    let fd   := checked (open_file path 577 384) path;
+    let head := " : u32 -> u32 :=\n  | x -> ";
+    let _    := write_ring fd 0 0 32 (append_bytes head "x + ") "\n\n";
+    let _    := write_ring fd 32 32 288 head (dense_tail 32);
+    let body := append_bytes row " :=\n  | n -> last n\n";
+    let end  := append_bytes "let last : u32 -> u32" body;
+    let _    := write_part fd end 0 (size end);
+    let _    := checked (host_close fd) path;
+    let line := checked_line dir buf said "dense" (program_image dir buf path) groups;
+    case_require "dense" line (same_bytes line expected) expected
+  )
+
 // Each function calls the next. The last closes the ring.
 let write_ring : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 :=
   | fd first i stop head tail -> (
@@ -627,10 +649,12 @@ let main : u32 -> u32 :=
     let _      := locals_verdict dir buffer said 512 "limit bindings@";
     let _      := collision_verdict dir buffer said;
     let _      := hidden_local dir buffer said;
-    let _      := rings_verdict dir buffer said;
-    let _      := fourth_input dir buffer said;
-    let _      := quotation_verdict dir buffer said;
-    let _      := parse_form_shadowing dir buffer;
+    let _ := fan_out dir buffer said " / diverge" (grouped "diverge last") "accepted";
+    let _ := fan_out dir buffer said "" ungrouped "rejected termination@74150";
+    let _ := rings_verdict dir buffer said;
+    let _ := fourth_input dir buffer said;
+    let _ := quotation_verdict dir buffer said;
+    let _ := parse_form_shadowing dir buffer;
     let recursion_tally (seen, neighbors, legacies, counts) := t;
     let checked_cases := digits (half counts 0);
     let pending_cases := digits (half counts 2);
