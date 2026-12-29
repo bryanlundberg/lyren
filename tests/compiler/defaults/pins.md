@@ -289,6 +289,14 @@ binding, and the first call consumes the function. Putting the record
 in the second position lets both calls supply fresh owners. The two
 limits are 5 and 6, and adding 2 to each gives a total of 15.
 
+The [call rule](../../../lyren/.x/spec/28-computation.md#functions)
+evaluates the later argument before entering the body. If `later ()`
+fails, the saved owner still drops in `main`. Supplying 2 instead
+enters `add`, which fails with the same payload (5 + 2) and drops
+both owners there. In both cases the failure keeps its own `reason`
+until the end. The separate argument function also lets the generator
+handle the failure where an inline `fail` is still unsupported.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -466,11 +474,14 @@ limits are 5 and 6, and adding 2 to each gives a total of 15.
 | [carry_again](pins/carry_again.lyr) | owned | Reject a second call. |
 | [carry_item](pins/carry_item.lyr) | owned | Reject a moved field read. |
 | [carry_fresh](pins/carry_fresh.lyr) | owned | Supply a fresh owner per call. |
+| [carry_arg](pins/carry_arg.lyr) | owned | Fail before entering the saved call. |
+| [carry_body](pins/carry_body.lyr) | owned | Fail after transfer to the body. |
 
 ## Checking destruction
 
-The group program visits every index in its destruction table before
-checking the staged requests. Each entry gives the pin name, guard count
+The [group program](groups.lyr) visits every index in the
+[destruction table](traces/traces.lyr) before checking the staged requests.
+Each entry gives the pin name, guard count
 and selected bodies, frames, destructor names, optional logs, result tag
 and result. The loop compares both lines including their final LFs.
 When adding a trace, extend the loop bound with the table. A missing
