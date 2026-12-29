@@ -30,6 +30,12 @@ with the system linker.
 * [filter_io.lyr](filter_io.lyr) checks copy boundaries, EOF, exit
   status, partial output before a trap and the report of exhausted fuel.
 
+To check the end of the stream, send 65,534 copies of `a` followed by
+`/` to [trim](../native/trim_main.lyr). The slash ends the first chunk. At EOF the
+[scanner](../trim/trim.lyr) must return it in the output span of the
+empty final chunk. Expect all 65,535 bytes and exit zero. Repeat with a NUL
+after the slash. Expect only the 65,534 copies of `a` and exit one.
+
 Three programs of the workspace fixture test tools of the package alone. The
 [binder's](../../../tests/compiler/binder/input.lyr) checks what the input filter
 leaves for C0 and the binder, and
