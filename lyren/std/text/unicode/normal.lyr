@@ -9,6 +9,7 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.cmp.(larger, same)
 let env.package.text.copy
+let env.package.text.rules.hangul
 let env.package.text.scalar
 let env.package.text.unicode.pages
 let env.package.text.unicode.series
@@ -90,19 +91,14 @@ let {pub} decompose : table -> u32 -> (u32, u32) :=
   )
 
 let parts_of : table -> u32 -> (u32, u32) :=
-  | (table (_, list, slots, _)) code -> match code - 44032 < 11172 with
-      | true  -> syllable_parts (code - 44032)
+  | (table (_, list, slots, _)) code ->
+    let (found, parts) := hangul.parts code
+    match found with
+      | true  -> parts
       | false -> (
         let place := entry_of list slots code 0 (slot_of code 0) * 3;
         (series.at list (place + 1), series.at list (place + 2))
       )
-
-// A syllable of Hangul has a first consonant, a vowel and one of 27 last
-// consonants or none.
-let syllable_parts : u32 -> (u32, u32) :=
-  | index -> match index % 28 with
-    | 0 -> (4352 + index / 588, 4449 + index % 588 / 28)
-    | _ -> (44032 + index / 28 * 28, 4519 + index % 28)
 
 // The sign that stands for two code points, if there is one.
 let {pub} composed := (
@@ -111,11 +107,13 @@ let {pub} composed := (
 )
 
 let {pub} compose : table -> u32 -> u32 -> composed :=
-  | (table (numbers, list, slots, _)) first second -> match second with
-      | 0 -> no_sign
-      | _ when second - 4449 < 21 -> open_syllable first (second - 4449)
-      | _ when second - 4520 < 27 -> closed_syllable first (second - 4519)
-      | _ -> (
+  | known first second -> match second with
+    | 0 -> no_sign
+    | _ -> match hangul.join first second with
+      | hangul.syllable code -> sign code
+      | hangul.apart         -> no_sign
+      | hangul.consult_table -> (
+        let table (numbers, list, slots, _) := known;
         let entry := entry_of list slots first second (slot_of first second);
         let code  := series.at list (entry * 3);
         match pages.fact_at numbers 1 code with
@@ -123,19 +121,6 @@ let {pub} compose : table -> u32 -> u32 -> composed :=
           | 254              -> no_sign
           | _                -> sign code
       )
-
-let open_syllable : u32 -> u32 -> composed :=
-  | first vowel -> match first - 4352 < 19 with
-    | true  -> sign (44032 + (first - 4352) * 588 + vowel * 28)
-    | false -> no_sign
-
-let closed_syllable : u32 -> u32 -> composed :=
-  | first last -> (
-    let index := first - 44032;
-    match index % 28 with
-      | 0 when index < 11172 -> sign (first + last)
-      | _                    -> no_sign
-  )
 
 // The mapping of a code point, whose second number is 0 here, or of the two that
 // it stands for. Entry 0 is empty and stands for none.
