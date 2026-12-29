@@ -366,7 +366,7 @@ rows of Unicode 17.0.0 GraphemeBreakTest in the order of the
 [S0 tests](../text/unicode/README.md#tests), plus empty input and a cluster
 with 4,096 marks. The full matrix exceeds the reference evaluator's step limit.
 
-The [sorted runs](text/grapheme/breaks.lyr) keep just the break classes of the
+The [sorted runs](text/grapheme/breaks.lyr) keep the break classes and widths of the
 [pinned table](../text/unicode/tables/clusters.lyr) under the same
 [Unicode license](../text/unicode/tables/LICENSE.txt). To check them from the
 repository root, run the full dialect generator and compare its output.
@@ -375,6 +375,25 @@ repository root, run the full dialect generator and compare its output.
 lyr exec --native tests/next/text/utf8/make_breaks.lyr |
   cmp - lyren/std/next/text/grapheme/breaks.lyr
 ```
+
+## Terminal columns
+
+`env.std.text.grapheme.columns` counts the cells of a `str` using the same
+[width rules](../text/unicode/README.md#columns) as S0. `width` gives the
+cell count for one code point alone. These functions follow one terminal
+convention. They do not expand tabs, interpret escape sequences or predict
+the behavior of every font.
+
+- A combining accent adds no cell to its letter. `日` occupies two cells.
+- A joiner sequence such as 👩‍🍳 can have several pictographs in two cells.
+  U+FE0F can widen a narrow emoji, including a digit in a keycap.
+- Controls and CR LF contribute zero. A fresh view is measured on its own.
+
+Use [fmt.left_cells and fmt.right_cells](fmt.md) to align text. The
+[examples](../../../tests/next/text/utf8/columns.lyr) cover Hangul,
+combining marks, pictographs, flags, controls and wide characters.
+The [scalar check](../../../tests/next/text/utf8/every_width.lyr) compares
+all 17 planes with the aggregate of the S0 suite.
 
 ## Canonical equivalence
 

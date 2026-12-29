@@ -1,7 +1,7 @@
 // Unicode 17 extended grapheme clusters. Each step borrows two views of
 // the same input, with no normalization and no limit on a run of marks.
 let env.core.(
-  arith.(div, mod),
+  arith.(div),
   array.(slice),
   bool.(false, true),
   num.(u8, u32),
@@ -9,7 +9,7 @@ let env.core.(
   result.(err, ok),
   text.(bytes, str),
 )
-let env.std.(text.grapheme.breaks, text.utf8)
+let env.std.(text.grapheme.breaks, text.rules.cluster_width, text.utf8)
 
 let {pub} next : str -> option (str, str) :=
   | ""     -> none
@@ -28,7 +28,7 @@ let part : u32 -> u32 -> str -> str :=
 let boundary : u32 -> u32 -> u8 -> bytes -> u32 :=
   | left at state data when 0 < left ∧ at < slice.len data -> (
     let first := data[at];
-    let kind  := class_of (utf8.code first at data);
+    let kind  := facts (utf8.code first at data) >> 2;
     match str.get kind (row state) with
       | some 46    -> at
       | some later -> boundary (left - 1) (at + utf8.width first) later data
@@ -54,25 +54,74 @@ let row : u8 -> str :=
   | 106 -> ".....o......ooo.ox" // j, pictograph and joiner
   | _   -> ".....o......ooo.o." // o, other
 
-// Hangul syllables repeat the first 28 entries of the table.
-let class_of : u32 -> u32 :=
-  | 13 -> 1
-  | 10 -> 2
-  | code when code < 32  -> 3
-  | code when code < 127 -> 0
-  | code when code - 44032 < 11172 -> (
-    match mod (code - 44032) 28 with
-      | 0 -> 9
-      | _ -> 10
+// A standalone scalar can occupy zero, one or two terminal columns.
+let {pub} width : u32 -> u32 :=
+  | code when code < 1114112 -> cluster_width.shown (facts code & 3)
+  | _                        -> 0
+
+// Count the cells of the original text, without splitting a sequence
+// at a width change. State c forces a break before the first scalar.
+let {pub} columns : str -> u32 :=
+  | source -> measure (str.len source) 0 99 0 0 (str.bytes source)
+
+let measure : u32 -> u32 -> u8 -> u32 -> u32 -> bytes -> u32 :=
+  | left at state lacks cells data when 0 < left ∧ at < slice.len data -> (
+    let context := number state;
+    let (end, _, more) := cluster_width.ascii_span data (slice.len data) context at;
+    match at < end with
+      | true  -> measure (left - 1) end 99 0 (cells + more) data
+      | false -> (
+        let first := data[at];
+        let code  := utf8.code first at data;
+        let next  := at + utf8.width first;
+        let info  := facts code;
+        let kind  := info >> 2;
+        let own   := info & 3;
+        match str.get kind (row state) with
+          | some 46    -> (
+            match str.get kind (row 115) with
+              | some start ->
+                measure (left - 1) next start (div own 3) (
+                  cells + cluster_width.shown own
+                ) data
+              | none -> cells
+          )
+          | some later -> (
+            let (added, rest) := cluster_width.joined context lacks code own;
+            measure (left - 1) next later rest (cells + added) data
+          )
+          | none -> cells
+      )
   )
+  | _ _ _ _ cells _ -> cells
+
+// The shared width rules distinguish only the CR, Prepend, pictograph
+// and pictograph-with-joiner states by their one-based row number.
+let number : u8 -> u32 :=
+  | 114 -> 4
+  | 112 -> 5
+  | 120 -> 12
+  | 106 -> 13
+  | _   -> 0
+
+// The low bits hold 0, 1 or 2 columns, or 3 for a narrow emoji that
+// can grow to two. The high bits select the grapheme transition.
+let facts : u32 -> u32 :=
+  | 13 -> 4
+  | 10 -> 8
+  | code when code < 32 -> 12
+  | 35 -> 3
+  | 42 -> 3
+  | code when code - 48 < 10 -> 3
+  | code when code < 127     -> 1
   | code -> (
     let rows := str.bytes breaks.starts;
-    let at   := locate 32 0 (div (slice.len rows) 5) code rows;
+    let at := locate 32 0 (div (slice.len rows) 5) (cluster_width.page_code code) rows;
     digit (at * 5 + 4) rows
   )
 
 // Last run that starts at or below code. Each row has four base-64
-// digits for the first scalar and one for its break class.
+// digits for the first scalar and one byte for both facts.
 let locate : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
   | left low high code rows when 0 < left ∧ low + 1 < high -> (
     let mid  := (low + high) >> 1;

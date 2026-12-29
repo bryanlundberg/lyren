@@ -43,6 +43,8 @@ value ()
 | `zeros width` | The text with zeros behind its sign, up to `width` characters |
 | `right width` | The text behind blanks, up to `width` characters |
 | `left width` | The text with blanks behind it, up to `width` characters |
+| `right_cells width` | Pad on the left to a terminal width in cells |
+| `left_cells width` | Pad on the right to a terminal width in cells |
 | `wrap width` | The words of a `str` in lines of at most `width` characters |
 
 - `based` takes a number and `wrap` a paragraph. The others take the text of a number
@@ -56,8 +58,11 @@ value ()
   digits behind a point stay as they are: `-1234.5678` gives `-1,234.5678`.
 - `based` writes no prefix and small letters. The hole `0x${...}` adds the prefix and
   `ascii.upper` gives capitals.
-- A width counts characters as `utf8.count` does. A letter that a terminal draws two
-  columns wide counts once.
+- `right`, `left`, `zeros` and `wrap` count characters as `utf8.count` does.
+  For a [price list](../../../tests/next/fmt/cells.lyr) with wide letters and
+  combining marks, `left_cells` and `right_cells` use
+  [terminal columns](text.md#terminal-columns). Give them single-line text
+  without tabs or escape sequences.
 - `based` has no negative number, since the formats do not agree on one. The number of
   digits behind the point of a float is not here yet.
 

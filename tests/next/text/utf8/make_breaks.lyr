@@ -1,6 +1,6 @@
 // Turn the pinned Unicode 17.0.0 cluster runs into a sorted table.
-// Each change of break class contributes a scalar and a class. Discard
-// changes of terminal width, which do not start a cluster.
+// Each change of break class or cell width contributes a scalar and
+// a byte holding both facts. The two low bits hold the width hint.
 let env.core.(
   array.(slice),
   bool.(decide_bool, false, true),
@@ -51,31 +51,35 @@ let changes :
     match page_runs.read_run runs times start at with
       | none -> (code, made)
       | some (count, tag, t, s, i) -> (
-        let kind := class_of 256 kinds 0 tag;
-        let rest := (code + count, kind);
+        let group := fact 256 kinds 0 tag;
+        let cells := fact 256 kinds 0 (256 + tag);
+        let kind  := group * 4 + cells;
+        let rest  := (code + count, kind);
         match decide_bool (kind = last) with
           | true  -> changes (left - 1) (t, s, i) kinds runs rest made
           | false -> (
             let row := "${digit (code >> 18)}${digit (code >> 12)}${digit (code >> 6)}";
-            let more := "${made}${row}${digit code}${digit kind}";
+            let more := "${made}${row}${digit code}${symbol kind}";
             changes (left - 1) (t, s, i) kinds runs rest more
           )
       )
 
-let class_of : u32 -> bytes -> u32 -> u32 -> u32 :=
+let fact : u32 -> bytes -> u32 -> u32 -> u32 :=
   | left facts at tag when 0 < left ∧ at < slice.len facts -> (
     match page_runs.read_run facts 0 0 at with
       | some (count, kind, _, _, _) when tag < count -> kind
-      | some (count, _, _, _, next) -> class_of (left - 1) facts next (tag - count)
+      | some (count, _, _, _, next) -> fact (left - 1) facts next (tag - count)
       | none -> 0
   )
   | _ _ _ _ -> 0
 
 let digit : u32 -> str :=
-  | code -> (
-    let at     := code & 63;
+  | code -> symbol (code & 63)
+
+let symbol : u32 -> str :=
+  | at -> (
     let digits :=
-      raw "0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmno";
+      raw "0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvw";
     match str.slice at (at + 1) digits with
       | ok it -> it
       | err _ -> ""
