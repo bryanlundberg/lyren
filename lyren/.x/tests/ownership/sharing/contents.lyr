@@ -480,3 +480,162 @@ let unpolled_sibling := (
     heap := "2",
   ),
 )
+
+// One child needs a tag and four captures. Its eight siblings need only tags.
+let wide_choice := (
+  id := "MEM.SHARE.631",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let choose :=
+      | flag -> match flag with
+        | true  -> (
+          let x := arc.new (token 1);
+          join (
+            future (
+              x;
+              log "wrong"
+            ),
+            future (),
+            future (),
+            future (),
+            future (),
+            future (),
+            future (),
+            future (),
+            future (),
+          )
+        )
+        | false -> (
+          let y := arc.new (token 2);
+          let z := arc.new (token 3);
+          let a := arc.new (token 4);
+          let b := arc.new (token 5);
+          join (
+            future (
+              y;
+              z;
+              a;
+              b;
+              log "wrong"
+            ),
+            future (),
+            future (),
+            future (),
+            future (),
+            future (),
+            future (),
+            future (),
+            future (),
+          )
+        )
+
+    let main :=
+      | () -> (
+        let one := choose true;
+        let two := choose false;
+        log "end"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("end", "closed 5", "closed 4", "closed 3", "closed 2", "closed 1"),
+    drops := (
+      "drop", "main", "drop", "main", "drop", "main",
+      "drop", "main", "drop", "main",
+    ),
+    destroys := (
+      "token", "arc", "token", "arc", "token", "arc",
+      "token", "arc", "token", "arc",
+    ),
+    native := pass,
+    heap := "5",
+  ),
+)
+
+// The second arm widens a child of the nested race. The third widens
+// the sibling after it without increasing the widest individual capture.
+let widen_after_race := (
+  id := "MEM.SHARE.633",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let choose :=
+      | flag -> match flag with
+        | 0 -> (
+          let a := arc.new (token 1);
+          join (
+            race (
+              future (
+                a;
+                u32 10
+              ),
+              future (u32 0)
+            ),
+            future (u32 11)
+          )
+        )
+        | 1 -> (
+          let b := arc.new (token 2);
+          let c := arc.new (token 3);
+          join (
+            race (
+              future (
+                b;
+                c;
+                u32 20
+              ),
+              future (u32 0)
+            ),
+            future (u32 21)
+          )
+        )
+        | _ -> (
+          let d := arc.new (token 4);
+          let e := arc.new (token 5);
+          join (
+            race (future (u32 30), future (u32 0)),
+            future (
+              d;
+              e;
+              u32 31
+            )
+          )
+        )
+
+    let main :=
+      | () -> (
+        let (x, y) := (choose (u32 0)).await;
+        log "${x} ${y}";
+        let (a, b) := (choose (u32 1)).await;
+        log "${a} ${b}";
+        let (l, r) := (choose (u32 2)).await;
+        log "${l} ${r}"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "closed 1", "10 11", "closed 2", "closed 3", "20 21",
+      "closed 4", "closed 5", "30 31",
+    ),
+    drops := (
+      "drop", "main", "drop", "main", "drop", "main",
+      "drop", "main", "drop", "main",
+    ),
+    destroys := (
+      "token", "arc", "token", "arc", "token", "arc",
+      "token", "arc", "token", "arc",
+    ),
+    native := pass,
+    heap := "5",
+  ),
+)

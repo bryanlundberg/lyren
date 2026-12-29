@@ -9,24 +9,31 @@
 // one instance of a function makes the value of every instance one of a place.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 
 let keeps_choice := 4
 
 let no_choice    := 0
 
-// Read the most recent width requested by this match. An actual
-// captured name is a syntax node and lies above these markers.
+// A selected group has at most row_words leaves: even an empty future
+// takes a tag. The first retry of a match owns a row of widths in leaf
+// order. Its last byte counts their sum, the key for subsequent retries.
+let choice_stride       := row_words + 1
+
+let generate_choice_end := generate_shown_end + generate_taken_limit * choice_stride
+
+// keeps_choice alone asks for ordinary copyable places. A retry gives
+// the address of the first slot instead. The row starts at zero widths.
 let match_choice : bytes -> u32 -> u32 -> u32 :=
   | g first count -> match count with
     | 0 -> no_choice
     | _ -> (
       let row := taken_record (count - 1);
-      let key := load_word g (row + 4);
       match true with
         | _ when opposite (load_word g row = first) -> match_choice g first (count - 1)
-        | _ when key - keeps_choice < row_words + 1 -> key
-        | _                                         -> match_choice g first (count - 1)
+        | _ when load_word g (row + 4) = keeps_choice ->
+          generate_shown_end + (count - 1) * choice_stride
+        | _ -> match_choice g first (count - 1)
     )
 
 // Owned groups keep their concrete children until two arms disagree.
@@ -43,18 +50,51 @@ let needs_choice : u32 -> u32 -> bool :=
     | _ when is_stored ty -> true
     | _                   -> is_function ty
 
-// First try the exact width of each tagged child. If the arms still
-// disagree, give their children room for the widest payload seen so far.
-// A later arm can widen it again. note_taken rejects a repeated request.
+let choice_full : u32 -> bool :=
+  | slot -> match slot < generate_shown_end with
+    | true  -> false
+    | false -> (slot - generate_shown_end) % choice_stride = row_words
+
+// Visit the leaves of a packed group in the order group_parts gives them.
+// With a total, remember the largest width at each position. Without one,
+// just step past a nested group to find the slot of its next sibling.
+let choice_slots : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g ty index slot total -> match index = part_count g ty with
+    | true  -> slot
+    | false -> (
+      let part := part_type g ty index;
+      let next := match true with
+        | _ when 0 < group_word part -> choice_slots g part 0 slot total
+        | _ when total = 0           -> slot + 1
+        | _ -> (
+          let old   := get (g, slot);
+          let width := larger_of old (words_of part);
+          let _     := put (g, slot, width);
+          let _     := put (g, total, get (g, total) + width - old);
+          slot + 1
+        );
+      choice_slots g ty (index + 1) next total
+    )
+
+// First try exact widths. Only a disagreement widens the row. Its total
+// grows with each change, so note_taken stops a retry that made no progress.
 let ask_choice : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g first choice ty expected at -> (
     let words := match true with
       | _ when choice = no_choice -> 0
       | _ when group_word ty = 0  -> 0
-      | _ -> larger_of (widest_part g (product_place ty) (part_count g ty))
-          (widest_part g (product_place expected) (part_count g expected));
-    let _ := store_word g (generate_taken_base + 4) first;
-    let _ := store_word g (generate_taken_base + 8) (keeps_choice + words);
+      | _ -> (
+        let total := choice + row_words;
+        let _     := choice_slots g ty 0 choice total;
+        let _     := choice_slots g expected 0 choice total;
+        get (g, total)
+      );
+    let _ := match row_words < words with
+      | true  -> 0
+      | false -> (
+        let _ := store_word g (generate_taken_base + 4) first;
+        store_word g (generate_taken_base + 8) (keeps_choice + words)
+      );
     lacking g lacking_expression at
   )
 

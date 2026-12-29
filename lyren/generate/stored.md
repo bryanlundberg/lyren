@@ -103,8 +103,8 @@ arm that gives a function tells the arrow.
   [one_of.lyr](one_of.lyr) and [taken.lyr](taken.lyr). A match whose arms give one
   function keeps the code of a direct call.
 - A run finds one such match. There are 32 retry records shared with moves
-  into closures and changes of width in a returned group. The next request
-  gives unsupported `expression`.
+  into closures and increases in the total width of a returned group.
+  The next request gives unsupported `expression`.
 - What a place does not hold is unsupported here too, see below.
 
 A [selected child of a join or race](turns.md#returned-groups) can own

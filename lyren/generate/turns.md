@@ -132,11 +132,20 @@ groups these children by width and result type. A word can hold an
 `arc` on one path and a box on another. The tag identifies the closure
 and therefore the type of each capture on the chosen path.
 
-If the tagged children still have different widths, the match tries again
-with room for the widest child seen so far. Shorter captures get trailing
-zeros. Each new width costs one [retry record](taken.lyr). The whole group
-must fit in [40 words](products.lyr). See [625–626](../.x/tests/ownership/sharing/join_slots.lyr)
-for different handle types and a third arm that widens the first two.
+If the tagged children still have different widths, the match tries again.
+Each position takes the widest capture at that position across the arms,
+with trailing zeros for shorter captures. A position that never captures
+anything takes one tag and needs no drop. In [631](../.x/tests/ownership/sharing/contents.lyr)
+and [632](../.x/tests/ownership/sharing/race_captures.lyr), one child needs
+five words and eight need one each. The group takes 13 words of the
+[40 available](products.lyr).
+
+The generator walks nested groups in input order. The first [retry record](taken.lyr)
+of a match names a row of widths. Each increase of their sum costs another
+record. See [625–626](../.x/tests/ownership/sharing/join_slots.lyr) for
+different handle types and a third arm that widens the first two. In
+[633](../.x/tests/ownership/sharing/contents.lyr), a later arm widens the
+sibling after a race even though the widest child stays the same size.
 
 Both an unopened group and a [frame cancelled before its first poll](resumes.lyr)
 use the [same tag to drop the actual captures](holders.lyr). After a pause the
