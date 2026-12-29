@@ -13,8 +13,9 @@ the subject. [Guards](guards.md) have a page of their own.
   reserves the box, then builds one leaf. Every arm gives the type that
   the match is checked against, or else the first arm's type, as the
   checker checks each arm against the result that earlier arms fixed.
-  A `none` that nothing typed fixes no type, so the next arm with a value
-  tells what it holds: `| false -> none | true -> some n` gives an option of
+  A `none` that nothing typed, also one that ends an arm after other steps,
+  fixes no type, so the next arm with a value tells what it holds:
+  `| false -> none | true -> some n` gives an option of
   the type of `n`. Such a none is as many zeros as one of a word, which a
   payload of one word that copies and holds nothing takes as well. Any other
   option, of a text, a box or a pair, needs other words for the none, so the
