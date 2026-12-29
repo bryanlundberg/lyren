@@ -1,0 +1,97 @@
+// The time and the random bytes of a program for a processor, see native_files.lyr for the
+// letters that name the system. Both give what the generator's program does: the time of the
+// clock that never goes back, and random bytes from /dev/urandom.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// `struct timespec` of both systems has the seconds and then the nanoseconds, each in 8
+// bytes. It stands in the buffer of err_rt.lyr.
+let native_time_at := 16
+
+// CLOCK_MONOTONIC is 1 on Linux and 6 on macOS.
+let native_time : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let _ := lower_expr b e f arg false;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let clock := match native_on_mac f with
+          | true  -> 6
+          | false -> 1;
+        let place := emit_const32 e f native_time_at at;
+        let vl    := ir_vlist_push e f (emit_const32 e f clock at) at;
+        let _     := ir_vlist_push e f place at;
+        let _     := ir_vlist_push e f (emit_const32 e f 16 at) at;
+        let _     := emit_rt_call_n e f native_clock vl 3 1 at;
+        let rest  := emit_const32 e f (native_time_at + 8) at;
+        coda_two_i32 e f (emit_load32 e f place at) (emit_load32 e f rest at) at
+      )
+  )
+
+// rt_drawn(to, count) -> i32: fill a range with random bytes, and give 0 or the number of
+// an error. An empty range opens nothing, as that of the generator does.
+let native_emit_drawn : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let from   := ir_begin_words e f 2 1;
+    let some   := ir_new_block e f 0 0 0;
+    let none   := ir_new_block e f 0 0 0;
+    let lost   := ir_new_block e f 0 0 0;
+    let good   := ir_new_block e f 0 0 0;
+    let loop   := ir_new_i32_block e f 2;
+    let more   := ir_new_block e f 0 0 0;
+    let next   := ir_new_block e f 0 0 0;
+    let ended  := ir_new_i32_block e f 1;
+    let _      := host_when e f (from + 1) some none;
+    let _      := ir_enter_block f none;
+    let _      := host_return e f (emit_const32 e f 0 0);
+    let _      := ir_enter_block f some;
+    let path   := native_drawn_path e f;
+    let zero   := emit_const32 e f 0 0;
+    let vl     := ir_vlist_push e f path 0;
+    let _      := ir_vlist_push e f zero 0;
+    let _      := ir_vlist_push e f zero 0;
+    let _      := ir_vlist_push e f (emit_const32 e f 13 0) 0;
+    let opened := emit_rt_call_n e f native_open vl 4 1 0;
+    let file   := match native_on_mac f with
+      | true  -> opened
+      | false -> emit_unary e f op_wrap opened 0;
+    let _   := host_when e f (file_below_zero e f file) lost good;
+    let _   := ir_enter_block f lost;
+    let why := match native_on_mac f with
+      | true  -> emit_rt_call_n e f native_why 0 0 1 0
+      | false -> file;
+    let _     := host_return e f (file_minus e f why);
+    let _     := ir_enter_block f good;
+    let _     := ir_end_jump f loop (command_pair e f from (from + 1)) 2;
+    let _     := ir_enter_block     f loop;
+    let at    := ir_blk_args_vstart f loop;
+    let left  := at + 1;
+    let _     := ir_end_test e f left more 0 0 ended (ir_vlist_push e f zero 0) 1;
+    let _     := ir_enter_block f more;
+    let came  := file_next e f file at left;
+    let empty := ir_vlist_push e f (emit_const32 e f host_no_progress 0) 0;
+    let _     := ir_end_test e f came next 0 0 ended empty 1;
+    let _     := ir_enter_block f next;
+    let fail  := ir_vlist_push e f (file_minus e f came) 0;
+    let taken := command_pair e f (emit_binary e f op_add at came 0)
+      (emit_binary e f op_sub left came 0);
+    let _ := ir_end_test e f (file_below_zero e f came) ended fail 1 loop taken 2;
+    let _ := ir_enter_block f ended;
+    let _ := file_close_now e f file;
+    let _ := host_return e f (ir_blk_args_vstart f ended);
+    file_print b e o f rt_drawn
+  )
+
+// "/dev/urandom" as words of four bytes, and its zero behind it.
+let native_drawn_path : bytes -> bytes -> u32 :=
+  | e f -> (
+    let path := emit_const32 e f native_path_at 0;
+    let _    := emit_store32 e f path (emit_const32 e f 1986356271 0) 0;
+    let _    := emit_store32 e f (file_plus e f path 4)
+      (emit_const32 e f 1634891055 0) 0;
+    let _ := emit_store32 e f (file_plus e f path 8)
+      (emit_const32 e f 1836016750 0) 0;
+    let _ := emit_store8 e f (file_plus e f path 12) (emit_const32 e f 0 0) 0;
+    path
+  )

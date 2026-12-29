@@ -3,9 +3,10 @@
 // coda/lift/origins.lyr, and an 'M' for functions of the library of C on macOS. Without
 // either letter a module names no system, so it reads nothing.
 //
-// Three imports are enough. The parts of files_rt.lyr that load a text and fill a vec call
-// the functions here, as they call those of files_rt.lyr in a command. Each gives 0 minus
-// the number that the system has for an error.
+// Three imports are enough to read. The parts of files_rt.lyr that load a text and fill a
+// vec call the functions here, as they call those of files_rt.lyr in a command. Each gives
+// 0 minus the number that the system has for an error. The time needs a fourth, see
+// native_figures.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -17,7 +18,9 @@ let native_close := 119
 
 let native_read  := 120
 
-let native_why   := 121
+let native_clock := 121
+
+let native_why   := 122
 
 // The path goes to the buffer of err_rt.lyr, in which nothing waits while an operation runs.
 // It has 4,096 bytes, as many as a path of Linux has with the zero behind it.
@@ -25,14 +28,16 @@ let native_path_at   := 4
 
 let native_path_most := 4095
 
-// 1 if the module may ask the system of a processor for files. fr_bflag_pos of frames.lyr
-// leaves the word free.
+// 1 if the module may ask Linux for files, and 2 if it may ask macOS. fr_bflag_pos of
+// frames.lyr leaves the word free.
 let fr_native_off := fr_meta_base + 120
 
 // Tell the lowering that the system is known.
 let native_begin : bytes -> bytes -> u32 :=
   | o f -> match host_on_native o with
-    | true  -> store_word f fr_native_off 1
+    | true  -> store_word f fr_native_off (match host_on_mac o with
+      | true  -> 2
+      | false -> 1)
     | false -> 0
 
 let host_on_native : bytes -> bool :=
@@ -40,7 +45,7 @@ let host_on_native : bytes -> bool :=
     | true  -> true
     | false -> host_on_mac o
 
-// Whether the operations that read files have a lowering.
+// Whether the operations that read files, the time and random bytes have a lowering.
 let reads_files : bytes -> bool :=
   | f -> match is_command f with
     | true  -> true
@@ -49,17 +54,23 @@ let reads_files : bytes -> bool :=
 let is_native : bytes -> bool :=
   | f -> 0 < load_word f fr_native_off
 
+// The same as host_on_mac for the lowering of a body, which has no `o`.
+let native_on_mac : bytes -> bool :=
+  | f -> load_word f fr_native_off = 2
+
 let native_origin : bytes -> u32 -> host_origin :=
   | o id -> match host_on_mac o with
     | false -> match id with
       | 118 -> host_system 2
       | 119 -> host_system 3
       | 120 -> host_system 0
+      | 121 -> host_system 228
       | _   -> host_origin_of id
     | true  -> match id with
       | 118 -> host_symbol "open"
       | 119 -> host_symbol "close"
       | 120 -> host_symbol "read"
+      | 121 -> host_symbol "clock_gettime"
       | _   -> host_origin_of id
 
 // In the letters of host_types_of. The path has as many bytes as the last input says, which
@@ -69,22 +80,26 @@ let native_import_types : bytes -> u32 -> (bytes, bytes) :=
     | false -> match id with
       | 118 -> ("3iih", "l")
       | 119 -> ("i",    "l")
+      | 121 -> ("iph",  "l")
       | _   -> ("ipi",  "l")
     | true  -> match id with
       | 118 -> ("3iih", "i")
       | 119 -> ("i",    "i")
+      | 121 -> ("iph",  "i")
       | _   -> ("ipl", "l")
 
 let lower_native_operation :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f code arg at -> match asked_operation code with
-    | op_pour_input -> lower_filled b e f fill_input arg     at
-    | op_pour_open  -> lower_filled b e f fill_file  arg     at
-    | op_open_file  -> lower_file   b e f arg        rt_open at
-    | op_close_file -> lower_closed b e f arg at
-    | op_pour_file  -> lower_file b e f arg rt_pour at
-    | op_take_text  -> lower_file b e f arg rt_load at
-    | _             -> (unsupported e missing_expression at, 0)
+    | op_pour_input  -> lower_filled b e f fill_input arg     at
+    | op_pour_open   -> lower_filled b e f fill_file  arg     at
+    | op_open_file   -> lower_file   b e f arg        rt_open at
+    | op_close_file  -> lower_closed b e f arg at
+    | op_pour_file   -> lower_file b e f arg rt_pour at
+    | op_take_text   -> lower_file b e f arg rt_load at
+    | op_take_time   -> native_time b e f arg at
+    | op_pour_random -> lower_filled b e f fill_random arg at
+    | _              -> (unsupported e missing_expression at, 0)
 
 // The standard input is the file 0 here, and its errors have their own numbers.
 let native_input : bytes -> bytes -> u32 -> u32 :=

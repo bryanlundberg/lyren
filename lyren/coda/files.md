@@ -18,6 +18,7 @@ reads it again 3,070. As [components](#a-component) of WASI 0.3 they take 1,239 
 | [kept_files.lyr](kept_files.lyr) | A file that is open while a function runs |
 | [component_files.lyr](component_files.lyr) | What the four above ask of the host in a component |
 | [native_files.lyr](native_files.lyr) | What reading asks of Linux or macOS |
+| [native_figures.lyr](native_figures.lyr) | The time and the random bytes on Linux or macOS |
 
 What a program sees is that of the [generator](../generate/program.md), and
 [wasm.md](../build/wasm.md#files) has the rules. The [WASI checks](../../.x/command_tests.lyr)
@@ -27,20 +28,27 @@ of Preview 1 and in components of WASI 0.2 and 0.3.
 ## A program for a processor
 
 Behind an `E` or an `M` in the [request](README.md), a program reads files and the standard
-input. The module imports three functions of the system, each only if something calls it:
+input, the time and random bytes. The module imports four functions of the system, each only
+if something calls it:
 
 | | `E`, Linux on x86-64 | `M`, macOS |
 | --- | --- | --- |
 | Open a file | `linux 2` | `c "open"` |
 | Close it | `linux 3` | `c "close"` |
 | Read | `linux 0` | `c "read"` |
+| The clock | `linux 228` | `c "clock_gettime"` |
 
 Coda has had both [kinds of import](../../coda/graph/imports.md) before, and the
 [lifted](../../coda/lift/README.md) programs of the generator use the same numbers. Other
 processors have other numbers in Linux, so a bare `P` still refuses with `unsupported effects`
-or `unsupported expression`. Listing a folder, looking at a file, writing one, the time and
-random bytes are refused with each letter, and `lyr build` takes such a program through the
+or `unsupported expression`. Listing a folder, looking at a file and writing one are refused
+with each letter, and `lyr build` takes such a program through the
 [generator](../generate/program.md).
+
+[native_figures.lyr](native_figures.lyr) reads `CLOCK_MONOTONIC`, and random bytes come from
+`/dev/urandom`, which is opened for each request for them, as in the generator's program. A
+request for more bytes than a vec can hold gives the error 12 and opens nothing. A task that
+[waits for a time](../std/next/process.md) still needs the generator.
 
 [native_files.lyr](native_files.lyr) has these calls, and the rest is that of a command. So
 no call of the system reads single bytes:

@@ -506,6 +506,8 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    `read_wrong_paths` each error is a value of a program that ends with status 0.
    `read_then_fails` ends with a failure of its own. What such a program may not ask for
    yet stands in [read_refusals.txt](read_refusals.txt).
+   [figure_programs.txt](figure_programs.txt) has the same for the time and random bytes,
+   among them more bytes than one read gives and counts that no vec holds.
    [Transcripts](../../../next/host/transcript.txt) run `written` and `words` both ways: with
    `--memory` a program goes through the generator.
    [commands.lyr](commands.lyr) lowers each program of Program mode once more, as a

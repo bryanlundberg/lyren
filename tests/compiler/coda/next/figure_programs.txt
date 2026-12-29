@@ -1,0 +1,133 @@
+=== figure_time
+//? 0
+//> value (1, 1, 1)
+// The clock never goes back, and the nanoseconds are less than a second. The evaluator has
+// no clock.
+let take_time : () -> (u32, u32) / clock
+
+let not_before : (u32, u32) -> (u32, u32) -> u32 :=
+  | (a, _) (c, _) when a < c -> 1
+  | (_, b) (_, d) when d < b -> 0
+  | (a, _) (c, _) when a = c -> 1
+  | _ _                      -> 0
+
+let short : u32 -> u32 :=
+  | n when n < 1000000000 -> 1
+  | _ -> 0
+
+let main : () -> (u32, u32, u32) / clock :=
+  | () -> (
+    let first  := take_time ();
+    let second := take_time ();
+    let (_, a) := first;
+    let (_, b) := second;
+    (not_before first second, short a, short b)
+  )
+
+=== figure_random
+//? 0
+//> value (ok 0, ok 32, 33, 97, 1)
+//= pour_random 0 = ok (bytes "")
+//= pour_random 32 = ok (bytes "0123456789abcdef0123456789abcdef")
+// The bytes go behind the one that the vec has. 32 equal ones would be no chance.
+let pour_random : u32 -> mut (vec u8) -> result u32 u32 / alloc, random, state
+
+let equal : u8 -> u8 -> u32 :=
+  | a b when a = b -> 1
+  | _ _            -> 0
+
+let differ : ref (vec u8) -> u32 -> u32 / diverge, fail bounds :=
+  | data i when i < vec.len data -> (
+    match equal data[i] data[1] with
+      | 1 -> differ data (i + 1)
+      | _ -> 1
+  )
+  | _ _ -> 0
+
+let main :
+  () -> (result u32 u32, result u32 u32, u32, u8, u32)
+    / alloc, diverge, fail bounds, random, state :=
+  | () -> (
+    let data := mut (vec.empty ());
+    let _    := vec.push (u8 97) data;
+    let none := pour_random 0 data;
+    let some := pour_random 32 data;
+    (none, some, vec.len data, data[0], differ data 2)
+  )
+
+=== figure_long_random
+//? 0
+//> value (ok 3000000, ok 3000000, 6000000, 1)
+// More bytes than one read of the system gives.
+let pour_random : u32 -> mut (vec u8) -> result u32 u32 / alloc, random, state
+
+let zeros : ref (vec u8) -> u32 -> u32 -> u32 / diverge, fail bounds :=
+  | data i sum when i < vec.len data -> (
+    match data[i] with
+      | 0 -> zeros data (i + 1) (sum + 1)
+      | _ -> zeros data (i + 1) sum
+  )
+  | _ _ sum -> sum
+
+// About one byte in 256 is zero.
+let likely : u32 -> u32 :=
+  | n when 20000 < n && n < 27000 -> 1
+  | _ -> 0
+
+let main :
+  () -> (result u32 u32, result u32 u32, u32, u32)
+    / alloc, diverge, fail bounds, random, state :=
+  | () -> (
+    let data := mut (vec.empty ());
+    let a    := pour_random 3000000 data;
+    let b    := pour_random 3000000 data;
+    (a, b, vec.len data, likely (zeros data 0 0))
+  )
+
+=== figure_no_room
+//? 0
+//> value (err 12, err 12, err 12, 1)
+//= pour_random 9 = err 12
+//= pour_random 4294967295 = err 12
+//= pour_random 4294967288 = err 12
+// An arena of 8 bytes, and counts that no vec holds: with the byte that is there, the
+// first of them passes what a word holds.
+let pour_random : u32 -> mut (vec u8) -> result u32 u32 / alloc, random, state
+
+let desk := arena 8
+
+let main :
+  () -> (result u32 u32, result u32 u32, result u32 u32, u32) / alloc, random, state :=
+  | () -> (
+    let few := mut (vec.empty_in desk ());
+    let _   := vec.push (u8 97) few;
+    let a   := pour_random 9 few;
+    let b   := pour_random 4294967295 few;
+    let c   := pour_random 4294967288 few;
+    (a, b, c, vec.len few)
+  )
+
+=== figure_names
+//? 0
+//> value (8, ok 1)
+// The names of what the module adds stay free for a program.
+let take_time : () -> (u32, u32) / clock
+
+let pour_random : u32 -> mut (vec u8) -> result u32 u32 / alloc, random, state
+
+let clock_gettime : u32 -> u32 :=
+  | n -> n + 1
+
+let rt_sys_clock : u32 -> u32 :=
+  | n -> n * 2
+
+let rt_drawn : u32 -> u32 :=
+  | n -> n
+
+let main :
+  () -> (u32, result u32 u32) / alloc, clock, random, state :=
+  | () -> (
+    let data := mut (vec.empty ());
+    let _    := take_time ();
+    (rt_drawn (rt_sys_clock (clock_gettime 3)), pour_random 1 data)
+  )
