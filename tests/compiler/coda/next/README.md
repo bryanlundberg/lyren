@@ -442,6 +442,10 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    kind of place in `exchange_places`, the old array beside a write to its place in
    `exchange_arrays`, the order of the inputs and one that fails in `exchange_order`, and
    boxes and vecs that change hands in `exchange_owners`, also in 20,000 turns in one page.
+   In `inline_places` an arm writes into a generic sum, keeping the tag and
+   its other fields. In `sole_place` the caller writes through a returned
+   loan into a sum with no tag. In `outcome_places` the tuple is on opposite
+   sides in a result and an anonymous sum. Both use the same alignment.
    In `exchange_frame`, three 20-byte arrays fit in 64 bytes. Copying the old
    array again needs 80. In `exchange_bounds`, a piped box must drop once when
    the index fails. Each turn reads 3 from the untouched element and 4 and 5

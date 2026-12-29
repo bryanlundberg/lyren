@@ -145,6 +145,4 @@ among those that `next_coda` refuses.
   writes for its own effects.
 - A closure that owns something, and a lambda that captures the name of a [function that can
   fail](#functions-that-can-fail).
-- A name with `mut` in an arm of a sum without nodes. In `some (n : mut u32)` it is fine, and
-  so is `element (_, (later : mut list))`.
 - A [part](parts.lyr) that moves out of a record with more than 64 owning leaves.

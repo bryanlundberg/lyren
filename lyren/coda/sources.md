@@ -169,6 +169,10 @@
     `x?`, and tagged-return calling/propagation conventions.
 28. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
     [arm_names.lyr](arm_names.lyr) lets the name of a clause mean an input that lends.
+    A `mut` name inside a sum pattern points into that input. In an inline sum
+    the payload follows the tag at the alignment of all alternatives. A single
+    constructor needs no tag. The word offsets for testing patterns in
+    [matches.lyr](matches.lyr) are not byte offsets into the input.
     [match_cases.lyr](match_cases.lyr) merges the two halves of a switch
     in signed word order. Each half keeps the first arm of each key. On a tie across halves
     the earlier arm is on the left. Adjacent halves already in strict order need no copying.
