@@ -5,7 +5,7 @@ let env.package.cmp.(same)
 let env.package.encoding.html
 let env.package.encoding.percent
 let env.package.encoding.quote
-let env.package.encoding.quoted.(all_bytes, wrong_at)
+let env.package.encoding.quoted.(agrees, all_bytes, wrong_at)
 let env.package.encoding.quoted.octets
 let env.package.num.digits
 let env.package.text.copy
@@ -15,10 +15,8 @@ let is : bytes -> bytes -> u32 :=
     | true  -> 1
     | false -> 0
 
-let means : bytes -> quote.decoded -> u32 :=
-  | wanted seen -> match seen with
-    | quote.means data -> is wanted data
-    | quote.wrong _    -> 0
+let reads : bytes -> bytes -> u32 :=
+  | input wanted -> agrees input wanted (quote.decode input)
 
 let quoted_between : u32 -> u32 -> bytes -> bytes -> u32 :=
   | start stop data wanted -> (
@@ -118,12 +116,21 @@ env.test (
     | expect (every_byte 0 |> quote.encode |> is all_quoted) to_be 1
 
   | it "reads what a text in quotes means"
-    | expect (quote.decode "\"a b\"" |> means "a b") to_be 1
-    | expect (quote.decode "\"\""    |> means "")    to_be 1
-    | expect (quote.decode "\"\\\"\\\\\\n\"" |> means "\"\\\n") to_be 1
-    | expect (quote.decode "\"\\x4a\\xC3\""  |> means "J\xc3")  to_be 1
+    | expect (reads "\"a b\"" "a b") to_be 1
+    | expect (reads "\"\""    "")    to_be 1
+    | expect (reads "\"\\\"\\\\\\n\"" "\"\\\n") to_be 1
+    | expect (reads "\"\\x4a\\xC3\""  "J\xc3")  to_be 1
     | expect (every_byte 0 |> quote.encode |> quote.decode |> all_bytes) to_be 1
-    | expect (quote.decode all_quoted |> means (every_byte 0)) to_be 1
+    | expect (reads all_quoted (every_byte 0)) to_be 1
+
+  | it "checks decoded bytes and both ends of the input"
+    | expect (agrees "\"ab\""  "ab" (quote.means "a"))   to_be 0
+    | expect (agrees "\"ab\""  "ab" (quote.means "abc")) to_be 0
+    | expect (agrees "\"ab\""  "ab" (quote.means "ac"))  to_be 0
+    | expect (agrees "\"ab\""  "ac" (quote.means "ab"))  to_be 0
+    | expect (agrees "xab\""   "ab" (quote.means "ab"))  to_be 0
+    | expect (agrees "\"abx"   "ab" (quote.means "ab"))  to_be 0
+    | expect (agrees "\"ab\"x" "ab" (quote.means "ab"))  to_be 0
 
   | it "reads every byte from uppercase hexadecimal escapes"
     | expect (uppercase 0 |> quote.decode |> all_bytes) to_be 1
@@ -132,20 +139,20 @@ env.test (
     | expect (quote.means (alloc 256) |> all_bytes) to_be 0
 
   | it "reads adjacent escapes of different lengths"
-    | expect (quote.decode mixed |> means "a\x00\t\xff\"\\") to_be 1
+    | expect (reads mixed "a\x00\t\xff\"\\") to_be 1
 
   | it "stops only at a bare quote"
-    | expect (quote.decode "\"\\\"\""   |> means    "\"") to_be 1
-    | expect (quote.decode "\"\\x22\""  |> means    "\"") to_be 1
-    | expect (quote.decode "\"\\\""     |> wrong_at 3)    to_be 1
-    | expect (quote.decode "\"\\x22"    |> wrong_at 5)    to_be 1
-    | expect (quote.decode "\"\\\"\"x"  |> wrong_at 4)    to_be 1
-    | expect (quote.decode "\"\\x22\"x" |> wrong_at 6)    to_be 1
+    | expect (reads "\"\\\"\""  "\"") to_be 1
+    | expect (reads "\"\\x22\"" "\"") to_be 1
+    | expect (quote.decode "\"\\\""     |> wrong_at 3) to_be 1
+    | expect (quote.decode "\"\\x22"    |> wrong_at 5) to_be 1
+    | expect (quote.decode "\"\\\"\"x"  |> wrong_at 4) to_be 1
+    | expect (quote.decode "\"\\x22\"x" |> wrong_at 6) to_be 1
 
   | it "keeps error offsets distinct from decoded text"
-    | expect (quote.decode "\"no3\"" |> means    "no3") to_be 1
-    | expect (quote.decode "\"no3\"" |> wrong_at 3)     to_be 0
-    | expect (quote.decode "\"a\"b"  |> means    "no3") to_be 0
+    | expect (reads "\"no3\"" "no3") to_be 1
+    | expect (quote.decode "\"no3\"" |> wrong_at 3) to_be 0
+    | expect (quote.decode "\"a\"b" |> agrees "\"no3\"" "no3") to_be 0
 
   | it "names the first byte that means nothing in quotes"
     | expect (quote.decode ""         |> wrong_at 0) to_be 1
@@ -159,10 +166,10 @@ env.test (
     | expect (quote.decode "\"\\x"    |> wrong_at 3) to_be 1
 
   | it "accepts only printable ASCII between escapes"
-    | expect (quote.decode "\" ~\""    |> means    " ~") to_be 1
-    | expect (quote.decode "\"\x1f\""  |> wrong_at 1)    to_be 1
-    | expect (quote.decode "\"~\x7f\"" |> wrong_at 2)    to_be 1
-    | expect (quote.decode "\"\\x1f\\x7f\"" |> means "\x1f\x7f") to_be 1
+    | expect (reads "\" ~\"" " ~") to_be 1
+    | expect (quote.decode "\"\x1f\""  |> wrong_at 1) to_be 1
+    | expect (quote.decode "\"~\x7f\"" |> wrong_at 2) to_be 1
+    | expect (reads "\"\\x1f\\x7f\"" "\x1f\x7f") to_be 1
     | expect (quote.decode "\"~\x7f\"" |> wrong_at 1) to_be 0
 
   | it "counts error offsets in the input after a hexadecimal escape"
