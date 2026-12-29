@@ -170,6 +170,12 @@ can reuse a handle. Before reading the scenarios the program probes three
 colliding pairs across that boundary, fills the table and checks that a failed
 insertion leaves the original handles available.
 
+The model replays both builds with the cache slots after the event log.
+It returns one bit per miss of the second build and a final bit for
+publication. The JSON boolean `publish` must agree with the actual product.
+The `must` and `skip` lists can also name `publish`. B001 publishes and
+B007 withholds its image. Neither decision adds a letter or takes a cache slot.
+
 The cache stores the most recently used event first. Each slot holds
 the event number plus one, leaving zero for an unused slot. A hit must
 agree with the fresh result in all four bytes. [Suite 65](compiler/native/models.lyr)

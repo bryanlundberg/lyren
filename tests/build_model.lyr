@@ -6,7 +6,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(alloc, bytes, get, put)
+let env.s0.mem.(alloc, bytes)
 let env.package.build_model.cache
 let env.std.cmp
 let env.std.collections.words
@@ -50,16 +50,24 @@ let scenario : json.document -> u32 -> u32 -> u32 :=
     let edit   := needed "edit" doc row;
     let _      := build (round (doc, base, old, old, pairs, events, 0));
     let made   := build (round (doc, base, old, edit, pairs, events, cache.stages));
-    let public := json.text_of doc (needed "publish" doc row);
-    let _      := ensure (cmp.same public (label made));
-    let names  := needed "stages" doc base;
-    let ran    := replay events 32;
-    let _      := all_are 1 ran doc names (needed "must" doc row);
-    let _      := all_are 0 ran doc names (needed "skip" doc row);
-    let _      := replay events 0;
-    let _      := replay events 1;
-    let _      := replay events 4;
-    let _      := replay events 16;
+    let flag   := needed "publish" doc row;
+    let _      := match json.is_string doc flag with
+      | true  -> write 256
+      | false -> 0;
+    let public        := json.text_of doc flag;
+    let _             := ensure (cmp.same public (label made));
+    let names         := needed "stages" doc base;
+    let _             := ensure (position "publish" doc names = cache.stages);
+    let published_now := match made with
+      | published -> true
+      | withheld  -> false;
+    let ran := replay events published_now 32;
+    let _   := all_are 1 ran doc names (needed "must" doc row);
+    let _   := all_are 0 ran doc names (needed "skip" doc row);
+    let _   := replay events published_now 0;
+    let _   := replay events published_now 1;
+    let _   := replay events published_now 4;
+    let _   := replay events published_now 16;
     write 10
   )
 
@@ -106,6 +114,7 @@ let query : bytes -> round -> u32 -> u32 -> u32 :=
   | name this args result -> (
     let round (doc, base, _, _, _, events, first) := this;
     let number   := position name doc (needed "stages" doc base);
+    let _        := ensure (number < cache.stages);
     let compiler := option "compiler" this;
     let key      := pair this number args |> pair this compiler;
     let answer   := pair this number result;
@@ -219,52 +228,39 @@ let label : product -> bytes :=
     | published -> "true"
     | withheld  -> "false"
 
-// The first build fills the cache. The second prints a letter per miss
-// and marks the corresponding stage for the must and skip checks.
-let replay : bytes -> u32 -> bytes :=
-  | events limit -> (
-    let slots := copy.filled 0 limit;
-    let ran   := copy.filled 0 (cache.stages + 1);
-    let _     := play events slots ran 0;
-    let _     := write 124;
+// Emit the prefix up to a stale result. Publication has its own mark
+// for must and skip, but is never a letter of the cache trace.
+let replay : bytes -> bool -> u32 -> u32 :=
+  | events made limit -> (
+    let (valid, ran) := cache.replay events limit made;
+    let _ := letters ran 0;
+    let _ := ensure valid;
+    let _ := write 124;
     ran
   )
 
-let play : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | events slots ran event -> match event with
-    | _ when event = cache.stages * 2 -> 0
+let letters : u32 -> u32 -> u32 :=
+  | ran i -> match i with
+    | _ when i = cache.stages -> 0
     | _ -> (
-      let _ := match cache.lookup events slots event with
-        | cache.absent       -> 0
-        | cache.inconsistent -> write 256
-        | cache.hit  at      -> ensure (cache.promote slots at event)
-        | cache.miss at -> (
-          let _ := run_stage ran event;
-          ensure (cache.promote slots at event)
-        );
-      play events slots ran (event + 1)
-    )
-
-let run_stage : bytes -> u32 -> u32 :=
-  | ran event -> match event with
-    | _ when event < cache.stages -> 0
-    | _ -> (
-      let _ := put (ran, event - cache.stages, 1);
-      write (65 + event - cache.stages)
+      let _ := match ran % 2 with
+        | 0 -> 0
+        | _ -> write (65 + i);
+      letters (ran / 2) (i + 1)
     )
 
 // Compare the mark of each stage in a list.
-let all_are : u32 -> bytes -> json.document -> u32 -> u32 -> u32 :=
+let all_are : u32 -> u32 -> json.document -> u32 -> u32 -> u32 :=
   | mark ran doc names list -> (
     let (first, end) := json.inside doc list;
     each_is mark ran doc names end first
   )
 
-let each_is : u32 -> bytes -> json.document -> u32 -> u32 -> u32 -> u32 :=
+let each_is : u32 -> u32 -> json.document -> u32 -> u32 -> u32 -> u32 :=
   | mark ran doc names end item -> match item with
       | _ when item = end -> 0
       | _ -> (
         let number := position (json.text_of doc item) doc names;
-        let _      := ensure (get (ran, number) = mark);
+        let _      := ensure (cache.mark ran number = mark);
         json.after doc item |> each_is mark ran doc names end
       )

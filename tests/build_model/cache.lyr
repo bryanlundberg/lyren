@@ -13,9 +13,63 @@ let env.core.(
 // The last name of the list, publish, is no stage.
 let {pub} stages : u32 := 16
 
-let {pub} event_bytes : u32 := stages * 2 * 8
+// Keep the slots after the events in one writable buffer across the S0
+// boundary. The largest replay has room for both builds.
+let start : u32 := stages * 2 * 8
 
-let {pub} action := (
+let {pub} event_bytes : u32 := start + stages * 2
+
+// One bit per miss of the second build, lowest stage first. Put the
+// publication decision above those bits. It never takes a cache slot.
+// Keep earlier misses even when the next lookup finds a stale result.
+let {pub} replay : mut (slice u8) -> u32 -> bool -> (bool, u32) / state :=
+  | events limit made when (slice.len events = event_bytes) ∧ limit ≤ stages * 2 -> (
+    let _ := clear events limit;
+    play events limit made (stages * 2)
+  )
+  | _ _ _ -> (false, 0)
+
+let clear : mut (slice u8) -> u32 -> () / state :=
+  | _ 0 -> ()
+  | events n -> (
+    let at := start + n - 1;
+    match at with
+      | _ when at < slice.len events -> (
+        events[at] := 0;
+        clear events (n - 1)
+      )
+      | _                            -> ()
+  )
+
+let play : mut (slice u8) -> u32 -> bool -> u32 -> (bool, u32) / state :=
+  | _ _ made 0 -> (
+    match made with
+      | true  -> (true, 1)
+      | false -> (true, 0)
+  )
+  | events limit made left -> (
+    let event := stages * 2 - left;
+    let (valid, bit) := match lookup events limit event with
+      | absent                -> (true,  0)
+      | inconsistent          -> (false, 0)
+      | hit at                -> (promote events at event, 0)
+      | miss _ when limit = 0 -> (true, 1)
+      | miss at               -> (promote events at event, 1);
+    match valid with
+      | false -> (false, 0)
+      | true  -> (
+        let (ok, rest) := play events limit made (left - 1);
+        match event with
+          | _ when event < stages -> (ok, rest)
+          | _                     -> (ok, 2 * rest + bit)
+      )
+  )
+
+let {pub} mark : u32 -> u32 -> u32 :=
+  | ran 0 -> mod ran 2
+  | ran i -> mark (div ran 2) (i - 1)
+
+let action := (
   | absent
   | miss u32
   | hit  u32
@@ -24,26 +78,20 @@ let {pub} action := (
 
 // The number with a hit or miss is how many slots to shift. With no
 // capacity a miss still runs the stage but leaves no entry behind.
-let {pub} lookup : ref (slice u8) -> ref (slice u8) -> u32 -> action :=
-  | events slots event when event < stages * 2 ∧ (slice.len events = event_bytes) -> (
-    let key := word events (event * 8);
-    match key with
-      | 0 -> absent
-      | _ -> find (slice.len slots) events slots key event
-  )
-  | _ _ _ -> inconsistent
+let lookup : ref (slice u8) -> u32 -> u32 -> action :=
+  | events limit event -> match word events (event * 8) with
+    | 0   -> absent
+    | key -> find limit events limit key event
 
-let find : u32 -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> action :=
-  | 0 _ slots _ _ -> (
-    match slice.len slots with
-      | 0 -> miss 0
-      | n -> miss (n - 1)
-  )
-  | left events slots key event -> (
-    let at := slice.len slots - left;
-    match at < slice.len slots with
+let find : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> action :=
+  | 0 _ 0     _ _ -> miss 0
+  | 0 _ limit _ _ -> miss (limit - 1)
+  | left events limit key event -> (
+    let at   := limit - left;
+    let slot := start + at;
+    match slot < slice.len events with
       | false -> inconsistent
-      | true  -> match u32 slots[at] with
+      | true  -> match u32 events[slot] with
         | 0                -> miss at
         | n when event < n -> inconsistent
         | n when word events ((n - 1) * 8) = key -> (
@@ -52,7 +100,7 @@ let find : u32 -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> action :=
             | _ when previous = word events (event * 8 + 4) -> hit at
             | _                                             -> inconsistent
         )
-        | _ -> find (left - 1) events slots key event
+        | _ -> find (left - 1) events limit key event
   )
 
 // Compare all four bytes of the handles that the model interns.
@@ -64,17 +112,20 @@ let word : ref (slice u8) -> u32 -> u32 :=
   )
   | _ _ -> 0
 
-let {pub} promote : mut (slice u8) -> u32 -> u32 -> bool / state :=
-  | slots 0 _ when slice.len slots = 0 -> true
-  | slots 0 event when 0 < slice.len slots ∧ event < stages * 2 -> (
-    slots[0] := u8 (event + 1);
-    true
+let promote : mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | events at event -> (
+    let slot := start + at;
+    match slot with
+      | _ when slot < slice.len events ∧ (at = 0) ∧ event < stages * 2 -> (
+        events[slot] := u8 (event + 1);
+        true
+      )
+      | _ when slot < slice.len events ∧ 0 < slot ∧ 0 < at -> (
+        events[slot] := events[slot - 1];
+        promote events (at - 1) event
+      )
+      | _                                                  -> false
   )
-  | slots at event when 0 < at ∧ at < slice.len slots -> (
-    slots[at] := slots[at - 1];
-    promote slots (at - 1) event
-  )
-  | _ _ _ -> false
 
 // A scenario interns up to 256 ordered pairs. Keep an occupancy byte
 // beside each pair so even two zero handles are an ordinary entry.
