@@ -46,32 +46,34 @@ let stray : bytes -> u32 -> u32 :=
 
 let empty := branches.jump_if_zero 1 count
 
+// The later start plus the common count bounds both ends. Choose that
+// start unsigned and keep the addition in 64 bits, even for an empty copy.
 // Only the long copies need a direction. Subtraction in 64 bits puts a target
 // below the source above every possible count.
 let copy : bytes -> u32 -> u32 -> u32 :=
   | b outside to -> (
     let one := finish b to;
     let (short, middle) := short_copy b to one;
-    let down := encoder.sub_number b 1 count count 16 middle
+    let down := below b 16 short middle
+      |> encoder.sub_number b 1 count count 16
       |> packed.load b 29 source 0
       |> packed.load_at b 30 source count
       |> packed.store b 29 target 0
       |> packed.store_at b 30 target count
       |> finish b;
-    let (backward, up) := copy_down b down;
-    let (forward, start) := copy_up b up;
+    let (backward, start) := copy_down b down;
     let _ := cells.store4 b tables.copy start;
     save b start
-      |> inside b outside target
-      |> inside b outside source
+      |> encoder.compare b 1 target source
+      |> encoder.choose b 0 target source encoder.above
+      |> inside b outside 0
       |> encoder.add b 1 target target bank.memory
       |> encoder.add b 1 source source bank.memory
-      |> below b 16 short
       |> below b 33 middle
       |> encoder.operation b words.sub 1 0 target source
       |> encoder.compare b 1 0 count
       |> branches.back b (branches.jump_if encoder.below) backward
-      |> branches.back b branches.jump forward
+      |> copy_up b
   )
 
 // Both loads precede either store. The first and last words may overlap each
@@ -111,7 +113,7 @@ let short_copy : bytes -> u32 -> u32 -> (u32, u32) :=
 // After each block count is the distance to the saved block. Continue
 // only on unsigned above, so the last subtraction leaves zero or a deficit
 // of 1 to 31 bytes. Add that difference to the forward store pointer.
-let copy_up : bytes -> u32 -> (u32, u32) :=
+let copy_up : bytes -> u32 -> u32 :=
   | b forward -> (
     let loop := encoder.sub_number b 1 count count 32 forward
       |> encoder.add b 1 0 source count
@@ -121,11 +123,10 @@ let copy_up : bytes -> u32 -> (u32, u32) :=
       |> packed.store_next b 29 30 target;
     let last := encoder.take_number b 1 count count 32 test
       |> branches.back b (branches.jump_if encoder.above) loop;
-    let next := encoder.add b 1 target target count last
+    encoder.add b 1 target target count last
       |> packed.store b 31 target 0
       |> encoder.store_two b 0 1 target 2
-      |> finish b;
-    (forward, next)
+      |> finish b
   )
 
 // In reverse, subtract the difference from the pointer to get just past

@@ -342,9 +342,9 @@ in the 16 KiB between the buffers and the memory. Each has x26 and x29 for itsel
 [access.lyr](access.lyr) has the accesses of two and eight bytes as well. In a comparison they
 add 1 and 7 to the address first. They need no aligned address.
 
-`copy` and `fill` each have one [routine](ranges.lyr). They take their operands in
-x15 to x17 and save x0 and x1 together on the stack. Both compare the ends of all
-ranges in 64 bits before writing, even for a count of zero.
+The [routines](ranges.lyr) take x15 to x17 and save x0 and x1 on the stack.
+Before writing, even for zero bytes, `fill` checks its end in 64 bits and `copy`
+checks the later start plus the common count in 64 bits to cover both ends.
 
 For more than 32 bytes, `copy` saves the final block in copy order in q31, x0
 and x1. The loop loads 32 bytes into q29 and q30 before storing either half.
