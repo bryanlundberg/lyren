@@ -4,7 +4,8 @@ let env.core.(
   arith.(div, mod),
   array.(slice),
   bool.(bool, false, true),
-  mem.(ref),
+  effect.(state),
+  mem.(mut, ref),
   num.(u8, u32),
   option.(none, option, some),
 )
@@ -124,3 +125,41 @@ let {pub} add_difference : u32 -> u32 -> u32 -> u32 :=
 
 let {pub} take_difference : u32 -> u32 -> u32 -> u32 :=
   | code low high -> div code 65536 * 65536 + mod (code - low - high * 256) 65536
+
+// The generator keeps the hints in the last plane starting at base.
+// A property contributes its value once at each code point in the
+// range. A short plane or byte overflow leaves the earlier sums intact.
+let {pub} add_hints : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool / state :=
+  | _ _ _ code stop when stop ≤ code -> true
+  | facts base value code stop       -> add_from (stop - code) facts base value code
+
+let add_from : u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
+  | 0 _ _ _ _ -> true
+  | left facts base value code
+    when 0 < left
+      ∧ value < 256
+      ∧ base < slice.len facts
+      ∧ code < slice.len facts - base -> (
+        match u32 facts[base + code] + value with
+          | sum when sum < 256 -> (
+            facts[base + code] := u8 sum;
+            add_from (left - 1) facts base value (code + 1)
+          )
+          | _                  -> false
+      )
+  | _ _ _ _ _ -> false
+
+// Visit expanded mappings in code point order, using the same
+// threshold as the consumer when it chooses a simple image.
+let {pub} next_expansion : ref (slice u8) -> u32 -> u32 -> option u32 :=
+  | facts base code when base < slice.len facts ∧ code < slice.len facts - base ->
+    expansion_from facts base (base + code)
+  | _ _ _ -> none
+
+let expansion_from : ref (slice u8) -> u32 -> u32 -> option u32 :=
+  | facts base at when at < slice.len facts -> (
+    match simple_image (u32 facts[at]) with
+      | true  -> expansion_from facts base (at + 1)
+      | false -> some (at - base)
+  )
+  | _ _ _ -> none
