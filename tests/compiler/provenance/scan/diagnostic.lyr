@@ -1,5 +1,5 @@
-// C0 counts bytes. The caller has checked the E11@ prefix and leaves
-// the closing LF outside the decimal span.
+// C0 counts bytes. After the E11@ prefix it writes at least one decimal
+// digit and a final LF. The buffer can extend past the bytes read.
 let env.core.(
   array.(slice),
   effect.(diverge),
@@ -8,6 +8,14 @@ let env.core.(
   text.(bytes),
 )
 
+let {pub} reported_offset : bytes -> u32 -> option u32 / diverge :=
+  | text n when 5 < n ∧ n ≤ slice.len text -> (
+    match u32 text[n - 1] with
+      | 10 -> decimal_offset text 4 (n - 1)
+      | _  -> none
+  )
+  | _ _ -> none
+
 let {pub} decimal_offset : bytes -> u32 -> u32 -> option u32 / diverge :=
   | text start stop -> decimal_from text start stop 0
 
@@ -15,8 +23,14 @@ let decimal_from : bytes -> u32 -> u32 -> u32 -> option u32 / diverge :=
   | _ i stop value when i = stop -> some value
   | text i stop value when i < stop ∧ i < slice.len text -> (
     match u32 text[i] with
-      | byte when 48 ≤ byte ∧ byte ≤ 57 ->
-        decimal_from text (i + 1) stop (value * 10 + (byte - 48))
+      | byte when 48 ≤ byte ∧ byte ≤ 57 -> (
+        let digit := byte - 48;
+        // The largest u32 is 429496729 followed by 5.
+        match value with
+          | _ when 429496729 < value -> none
+          | 429496729 when 5 < digit -> none
+          | _ -> decimal_from text (i + 1) stop (value * 10 + digit)
+      )
       | _                               -> none
   )
   | _ _ _ _ -> none
