@@ -94,6 +94,9 @@ The [shard check](parse/check_shards.lyr) distinguishes the final zero byte
 from a zero inside a path. Each path must end with LF. The first space on a
 T row separates its case ID from the claims. A row without a space retains
 the whole ID and fails the missing-claims check.
+The [case row check](parse/check_case_rows.lyr) distinguishes the final
+zero byte from a read past it. Detail text after the last claim is allowed.
+The same text by itself leaves the case without claims.
 
 The [claim reader](parse/claims.lyr) pairs a phase with a complete
 `pass` or `pending` word before a space, semicolon or LF in a T row.

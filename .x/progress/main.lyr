@@ -1,6 +1,6 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(bytes, size)
 
 // One snapshot of the working tree. The launcher only publishes stdout after
 // the case reader, the unique-ID check and the rule report all succeed.
@@ -84,36 +84,34 @@ let write_cases : u32 -> u32 :=
   )
 
 let case_rows : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 0 -> 0
-    | _ -> (
-      let (gap, end) := case_offsets b i;
+  | b i -> match read_case b i with
+    | cases_done -> 0
+    | past_cases -> fail ""
+    | case_record (gap, detail, end, next) -> (
       let _ := comma i;
       let _ := raw "{\"id\":";
       let _ := quoted b i gap;
       let _ := raw ",\"claims\":{";
-      let _ := case_claims b (gap + 1) end 0;
+      let _ := case_claims b detail end 0;
       let _ := raw "},\"detail\":";
-      let _ := quoted b (gap + 1) end;
+      let _ := quoted b detail end;
       let _ := raw "}";
-      case_rows b (end + 1)
+      case_rows b next
     )
 
 // In a T row a phase is the word immediately before pass or pending.
 // The summary below comes independently from U.
 let case_claims : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end n -> (
-    let (first, gap, stop) := next_claim b i end "pass" "pending";
-    match first = end with
-      | true  -> ensure (0 < n) "Case without claims\n"
-      | false -> (
-        let _ := comma n;
-        let _ := quoted b first gap;
-        let _ := raw ":";
-        let _ := quoted b (gap + 1) stop;
-        case_claims b (stop + 1) end (n + 1)
-      )
-  )
+  | b i end n -> match read_claim b i end n "pass" "pending" with
+    | claims_end    -> 0
+    | missing_claim -> fail "Case without claims\n"
+    | claim_entry (first, gap, status, stop) -> (
+      let _ := comma n;
+      let _ := quoted b first gap;
+      let _ := raw ":";
+      let _ := quoted b status stop;
+      case_claims b (stop + 1) end (n + 1)
+    )
 
 let totals : bytes -> u32 :=
   | b -> (
