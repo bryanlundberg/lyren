@@ -407,7 +407,10 @@ model. The production cache is unchanged.
 
 [Suite 59](../compiler/models/README.md) runs the same [implication and
 witness checks](contracts.lyr) with the [cache model](../../lyren/.x/tests/models.md#cache-model).
-The suite joins the source as S0, so check this module in both dialects.
+The suite lowers the full module before joining it to the S0 model.
+Its conjunction mutation still replaces the rule for two surviving proofs.
+The witness search includes its starting index. At or beyond the 27
+functions it returns 27 without subtracting the starting index.
 Each row of the inclusion table marks which outputs are allowed with
 ones and zeros. The independent search still numbers the 27 functions in
 base three, with the output at zero in the least significant digit.
