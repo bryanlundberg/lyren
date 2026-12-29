@@ -185,7 +185,8 @@ same letter for the effects of the call. Each use of `via` then opens that
 letter once, so a pure call and a logging call can occur in either order.
 If a local holds the partial application `twice f`, [inferred_row](effects.lyr)
 keeps the row of the input rigid while the local is in use. See
-[INF.NAME.265–286](../.x/tests/inference/names/forwarded.lyr) and the
+[INF.NAME.265–286](../.x/tests/inference/names/forwarded.lyr), the
+[local cases](../.x/tests/inference/names/callbacks.lyr) and the
 [partial application](../../tests/soundness/effects/forwarded_partial.lyr).
 Other inferred callbacks still need a written row to admit effects.
 
