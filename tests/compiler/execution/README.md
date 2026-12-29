@@ -455,7 +455,8 @@ Each case changes one thing next to a row or another case.
 | [box_levels](cases/box_levels.lyr) | depth_records | Boxes nest at most 64 deep, and a cell between two of them hides none: the 65th ends with `limit 7`. |
 | [partial_levels](cases/partial_levels.lyr) | box_levels | Partial applications that own one another are levels too: the 65th ends with `limit 7`. Before, 120 of them ran out of native frames and printed nothing. |
 | [partial_wide](cases/partial_wide.lyr) | partial_levels | The arguments that a partial application keeps take no level: 12 of 20 arguments each run. Before, they ran out of native frames and printed nothing. |
-| [box_float](cases/box_float.lyr) | float_literals | The numeral in `box 0.1` takes no width from `box (fast f32)`: `unsupported 1`, where the run gave `box other`. |
+| [box_float](cases/box_float.lyr) | float_literals | The result type `box (fast f32)` rounds the payload of `box 0.1` to `0x1.99999ap-4`. |
+| [box_unsized](cases/box_unsized.lyr) | box_float | A generic call leaves the format unwritten, so the box still ends the run with `unsupported 1`. |
 | [stage_failure](cases/stage_failure.lyr) | execution_shift | `comptime (at_least 0)` fails and has no value, so `main` never runs: `comptime failed "zero"` at the `fail`. |
 | [stage_unreached](cases/stage_unreached.lyr) | stage_failure | The same expression in a function that `main` never calls stops the build too. |
 | [stage_kept](cases/stage_kept.lyr) | stage_failure | The same function gives 7 for 7, so `main` holds it and has no effect. |

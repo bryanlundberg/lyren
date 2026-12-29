@@ -17,7 +17,9 @@ through a machine float.
 The checker tells the evaluator the [type of a numeral](operators.md) that
 its uses gave, as in `0.5 + 1 < x`. The evaluator learns that of any other one
 where a type is written: from the constructor `f32` or `f64`, a signature, an
-input, a result, a field, a payload or the type of a local. Until then a
+input, a result, a field, a payload or the type of a local. A written
+`box (fast f32)` gives its payload the single precision format even when
+the checker leaves the width of the literal open. Until then a
 numeral is a number without a scalar. If one leaves `main` like that in a unit
 that names a floating type, the run is unsupported 1, since the number may be
 a floating one that nothing rounded. A unit that names none runs as before.

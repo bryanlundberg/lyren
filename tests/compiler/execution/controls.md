@@ -299,8 +299,9 @@ Each of these changes made the replay fail when its cases were added.
   does. RUN.STORE.041 and 044 then end `invalid 1`, and 042 and 043
   `invalid 3`.
 - Passing `attempt` as such a scope. RUN.STORE.045 then ends `invalid 3`.
-- Asking no box for a number without a type in it. Case box_float then
-  gives `box other`.
+- Skipping boxes when applying a written result type. Case box_float
+  then stops with `unsupported 1`. Skipping the final check for unrounded
+  numbers instead lets box_unsized print `box other`.
 - Not restoring the surrounding provider after an `alloc` scope.
   RUN.STORE.006, 007 and 011 then fail with `oom`.
 - Before options printed, cases option_wide, option_nested and
