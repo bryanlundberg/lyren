@@ -177,6 +177,41 @@ let release_counted : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
+let cleanup_arrow : bytes -> u32 -> u32 :=
+  | b ty -> (
+    let inner := first_child b ty;
+    match node_kind b ty with
+      | _ when ty = 0 -> 0
+      | 6 -> match node_detail b ty with
+        | 10 -> ty
+        | 47 -> cleanup_arrow b inner
+        | _  -> 0
+      | 8 when node_detail b ty = 40 -> cleanup_arrow b inner
+      | _                            -> 0
+  )
+
+let counted_destructor : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b owner name value -> match true with
+    | _ when opposite (node_kind b value = tree_clauses)         -> false
+    | _ when opposite (node_fact b value = cleanup_type)         -> false
+    | _ when opposite (name_module b owner = name_module b name) -> false
+    | _ -> (
+      let after    := next_sibling b name;
+      let receiver := match node_kind b after with
+        | 19 -> (
+          let arrow := cleanup_arrow b (first_child b after);
+          match arrow with
+            | 0 -> 0
+            | _ -> first_child b arrow
+        )
+        | 12 -> input_type b (first_child b (first_child b (first_child b after)))
+        | _  -> 0;
+      match node_kind b receiver = tree_name with
+        | false -> false
+        | true  -> one_spelling b (node_start b owner) (node_end b owner)
+          (node_start b receiver) (node_end b receiver)
+    )
+
 // The checker verified the receiver in this module. A local named
 // drop cannot shadow the registered function.
 let payload_drop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -185,6 +220,55 @@ let payload_drop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when counted_destructor b name (run_declaration_name v i)
         (run_declaration_value v i) -> i + 1
     | _ -> payload_drop b v name (i + 1) at
+
+// A nominal resource whose custom destructor has already been entered.
+// Still live for pattern destructuring, but dropped structurally on exit.
+let resource_dropping := 3
+
+let nominal_drop : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v owner i -> match true with
+    | _ when i = run_declaration_count v -> 0
+    | _ when counted_destructor b owner (run_declaration_name v i)
+        (run_declaration_value v i) -> i + 1
+    | _ -> nominal_drop b v owner (i + 1)
+
+let drop_nominal_value : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v value at -> (
+    let resource := value_third v value;
+    let state    := match resource = no_resource with
+      | true  -> 0
+      | false -> resource_state v resource;
+    let action := match true with
+      | _ when resource = no_resource           -> 0
+      | _ when opposite (state = resource_live) -> 0
+      | _ when value_kind v (value_second v value) = value_record -> 0
+      | _ -> nominal_drop b v (run_declaration_name v (value_first v value)) 0;
+    match true with
+      | _ when 0 < action -> match load_word v 40 = action with
+        | true  -> end_nominal b v value resource state at
+        | false -> (
+          let _ := set_resource v resource resource_dropping;
+          destroy_payload b v value action at
+        )
+      | _                 -> end_nominal b v value resource state at
+  )
+
+let end_nominal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v value resource state at -> (
+    let _ := match true with
+      | _ when resource = no_resource    ->
+        observe v event_drop value (load_word v 40) at
+      | _ when state = resource_live     -> (
+        let _ := set_resource v resource resource_dropped;
+        observe v event_drop value (load_word v 40) at
+      )
+      | _ when state = resource_dropping -> (
+        let _ := set_resource v resource resource_dropped;
+        observe v event_drop value (load_word v 40) at
+      )
+      | _                                -> broken v broken_dropped at;
+    drop_value b v (value_second v value) at
+  )
 
 // The receiver belongs to the call from here. Its ordinary frame drops
 // any fields left by the body. Preserve a failure already unwinding.
