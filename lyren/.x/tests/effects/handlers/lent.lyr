@@ -429,3 +429,167 @@ let given_sequence := (
     native := pass,
   ),
 )
+
+// A handler is a value, 28. The plain binding gives h the function caught, so the
+// scope of h answers the request right there as that of caught does in EFF.HANDLE.192.
+let local_handler := (
+  id := "EFF.HANDLE.272",
+  source := raw """
+    let stop : str -> a / stop
+
+    let caught : (() -> u32 / (stop, e)) -> result u32 str / e :=
+      | (stop cause _) -> err cause
+      | x              -> ok x
+
+    let main : () -> u32 :=
+      | () -> (
+        let text : string := "kept";
+        let h := caught;
+        match with h (stop (string.view text)) with
+          | ok n  -> n
+          | err s -> str.len s
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "4",
+    native := pass,
+  ),
+)
+
+// The control of EFF.HANDLE.272: main gives the answer back, whose view outlives the
+// text.
+let local_answer_outlives := (
+  id := "EFF.HANDLE.273",
+  source := raw """
+    let stop : str -> a / stop
+
+    let caught : (() -> u32 / (stop, e)) -> result u32 str / e :=
+      | (stop cause _) -> err cause
+      | x              -> ok x
+
+    let main : () -> result u32 str :=
+      | () -> (
+        let text : string := "gone";
+        let h := caught;
+        with h
+          stop (string.view text)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 11, text := "with h"),
+    message := "The answer keeps the view of text, which main drops.",
+  ),
+)
+
+// A local given its first inputs holds them and nothing that a call made, so it
+// outlasts each scope that installs it, in either form, as caught 10 does in
+// EFF.HANDLE.198 and 200. Each text stands around its own scope.
+let local_given_twice := (
+  id := "EFF.HANDLE.274",
+  source := raw """
+    let stop : str -> a / stop
+
+    let caught : u32 -> (() -> u32 / (stop, e)) -> u32 / e :=
+      | d (stop cause _) -> d + str.len cause
+      | _ x              -> x
+
+    let main : () -> u32 :=
+      | () -> (
+        let h     := caught 10;
+        let first := (
+          let text : string := "first";
+          with h
+            stop (string.view text)
+        );
+        let second := (
+          let text : string := "second";
+          let _ := with h;
+          stop (string.view text)
+        );
+        first * 100 + second
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "1516",
+    native := pass,
+  ),
+)
+
+// Whatever the computation holds has ended when the clause runs, also under a local
+// handler, so the request may not lend a text of its own, as in EFF.HANDLE.124.
+let local_computation_lends := (
+  id := "EFF.HANDLE.275",
+  source := raw """
+    let stop : str -> a / stop
+
+    let caught : (() -> u32 / (stop, e)) -> result u32 str / e :=
+      | (stop cause _) -> err cause
+      | x              -> ok x
+
+    let main : () -> result u32 str :=
+      | () -> (
+        let h := caught;
+        with h
+          let text : string := "gone"
+          stop (string.view text)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 12, text := "(string.view text)"),
+    message := "The request leaves the scope of the text that it lends.",
+  ),
+)
+
+// Pending: a match chooses the handler. Each arm names a function of the unit whose
+// answer keeps no loan, so the text may stand around the scope, but the checker reads
+// only the value of a plain binding and leaves this unsupported. The generator alone
+// gives 14.
+let chosen_handler := (
+  id := "EFF.HANDLE.276",
+  source := raw """
+    let stop : str -> a / stop
+
+    let caught : (() -> u32 / (stop, e)) -> u32 / e :=
+      | (stop cause _) -> str.len cause + 10
+      | x              -> x
+
+    let quiet : (() -> u32 / (stop, e)) -> u32 / e :=
+      | (stop _ _) -> 0
+      | x          -> x
+
+    let main : () -> u32 :=
+      | () -> (
+        let text : string := "kept";
+        let loud := true;
+        let h    := match loud with
+          | true  -> caught
+          | false -> quiet;
+        with h
+          stop (string.view text)
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+)

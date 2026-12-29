@@ -53,12 +53,16 @@ unit gets wrong.
   right in `body`, outside of a clause value or a future, and `h` is a function of the
   unit, maybe given its first inputs as in `caught 10`, that takes the computation next
   and answers the operation. No given input keeps a loan, and the answer shows no
-  function. The answer then holds the loan in any part, as
-  [EFF.HANDLE.192–194 and 198–200](../.x/tests/effects/handlers/lent.lyr) show. Any
-  other loan there, or such an operation as a value, is unsupported. What a request
-  that comes back lends may have ended after `k`, so to name it there is rejected
-  `region`. The work after `k` names nothing else of its clause whose type has room for
-  a loan. See [settled.lyr](settled.lyr).
+  function. `h` may also be a local whose plain binding gives it such a value, as in
+  `let h := caught 10;`, if each clause of the function has an input left after the
+  given ones: then the local holds the arguments and nothing that a call made, so it
+  can outlast the scope. The answer then holds the loan in any part, as
+  [EFF.HANDLE.192–194, 198–200 and 272–275](../.x/tests/effects/handlers/lent.lyr)
+  show. Any other loan there, as under a handler that a `match` chooses, or such an
+  operation as a value, is unsupported. What a request that comes back lends may have
+  ended after `k`, so to name it there is rejected `region`. The work after `k` names
+  nothing else of its clause whose type has room for a loan. See
+  [settled.lyr](settled.lyr).
 - A clause can return the loan from a request directly, even when the request
   input shadows an outer loan. If it returns a captured `str` or `bytes` input
   directly and the computation returns a type parameter, the checker rejects
