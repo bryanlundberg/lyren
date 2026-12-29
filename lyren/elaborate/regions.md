@@ -55,6 +55,14 @@ that leaves the local arena:
   A sum notes that arena beside its kind, so a
   [tree](../.x/tests/ownership/allocation/trees.lyr) that a constructor built in
   the arena leaves it too, alone or as the child of a node in another one.
+- The same value in an option, or on one side of a result whose other side keeps
+  no storage, as the `ok` of `with attempt oom` does beside `oom`. A result holds one
+  side, so it keeps what that side keeps: a box or a tree of the arena leaves in `ok`,
+  in `err` or in the result of an attempt, also where `let catch := attempt oom;` and
+  `let h := alloc a;` are values, as
+  [MEM.ALLOC.780–788](../.x/tests/ownership/allocation/results.lyr) show. See
+  `stored_side` in [regions.lyr](regions.lyr), which `held_storage`, `under_options`
+  and `sum_needs` follow.
 - A call that builds such a tree: its head is a function of the unit whose clauses, or
   the arms of their match, each give a constructor with a payload of a sum with handles,
   as `sample` in MEM.ALLOC.580. The scope's provider serves the outermost slot, by
@@ -405,6 +413,14 @@ unsupported `region`, also in some correct programs:
 - A call gives a box that may lie in the arena or not: it takes several
   providers, gives back a box that it was given, requests from the scope
   around it, or gives a result, an option or a sum of a box.
+- A result both of whose sides may keep storage, as `result (box u32) (box u32)`,
+  or whose error type is not known yet, as that of an `ok` without a signature. Which
+  side the value holds is open, see
+  [MEM.ALLOC.790](../.x/tests/ownership/allocation/results.lyr).
+- A function with a written result type gives a tree of a local arena. The type that
+  its sequence is checked against notes no arena, so behind
+  `make : () -> result tree oom / alloc` the result of MEM.ALLOC.786 is unsupported,
+  as a plain `tree` is.
 - Two values with boxes from different providers share a type, as where the arms of a
   match that the call cannot decide give `(box in r, box in s)` and `(box in s, box in r)`. The same holds for two
   arguments of a generic function, and for a write or an exchange of a place. The type

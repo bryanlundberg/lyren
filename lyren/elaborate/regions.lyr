@@ -238,17 +238,58 @@ let forget_regions : bytes -> u32 -> u32 :=
       )
   )
 
-// The owner of storage or the provider itself, also under options and cells.
+// The owner of storage or the provider itself, also under options and cells, and on
+// the side of a result that alone may keep some, see stored_side.
 let held_storage : bytes -> u32 -> u32 :=
   | e ty -> (
     let t := resolve e ty;
     match type_kind e t with
-      | 7 when elaborate_step e 0         -> held_storage e (type_first e t)
-      | 15 when elaborate_step e 0        -> held_storage e (type_first e t)
+      | 7 when elaborate_step e 0  -> held_storage e (type_first e t)
+      | 15 when elaborate_step e 0 -> held_storage e (type_first e t)
+      | 33 when elaborate_step e 0 -> match stored_side e t with
+        | 0    -> 0
+        | side -> held_storage e side
       | _ when has_region (type_kind e t) -> t
       | 31 -> t
       | 32 -> t
       | _  -> 0
+  )
+
+// The side of a result, or of a sum without a name, that may keep storage or an arena
+// where the other one keeps neither, or zero. A value holds one of the sides, so what
+// it keeps is what that side keeps, as for the payload of an option.
+let stored_side : bytes -> u32 -> u32 :=
+  | e t -> match can_keep e (type_second e t) with
+    | false -> type_first e t
+    | true  -> match can_keep e (type_first e t) with
+      | true  -> 0
+      | false -> type_second e t
+
+// held_storage gives the owner in a type, and this rebuilds the type around another
+// one, along the same parts.
+let under_options : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty held at -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 7 when elaborate_step e at  -> (
+        let inner := under_options e (type_first e t) held at;
+        rebuilt e t (noted_word e t) inner (type_second e t) at
+      )
+      | 15 when elaborate_step e at -> (
+        let inner := under_options e (type_first e t) held at;
+        rebuilt e t (noted_word e t) inner (type_second e t) at
+      )
+      | 33 when elaborate_step e at -> match stored_side e t with
+        | 0 -> t
+        | side when side = type_first e t -> (
+          let inner := under_options e side held at;
+          rebuilt e t (noted_word e t) inner (type_second e t) at
+        )
+        | side -> (
+          let inner := under_options e side held at;
+          rebuilt e t (noted_word e t) (type_first e t) inner at
+        )
+      | _                           -> held
   )
 
 // Whether a type is that of an owner whose second word is a region.

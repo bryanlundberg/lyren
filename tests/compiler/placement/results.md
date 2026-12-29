@@ -64,5 +64,6 @@ and their runs give the same values and logs, and `failed` with the same value f
 result_fail and dropped. The run of result_loop reaches limit 7, so its value comes
 from the rules, as do the values and events of those two and the events of the
 others. It rejects result_cover, foreign, plain, payload, moved and served with the same
-rules and accepts result_untyped, items, field, tree, captured, twofold and shown,
-which run there. It leaves result_left, mixed and operand unsupported.
+rules, and result_left for region at its attempt, and accepts result_untyped, items,
+field, tree, captured, twofold and shown, which run there. It leaves result_mixed and
+operand unsupported.

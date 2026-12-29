@@ -1,0 +1,330 @@
+// MEM.ALLOC - chapter 25, Regions and checking, with 28, Handler values: a value of a
+// result holds one of its sides. Where one side can keep no storage, as the oom of
+// attempt oom, the value keeps what the other side keeps. So a box or a tree of a local
+// arena in ok, in err or in the result of an attempt may not leave the sequence of that
+// arena, nor may an option of such a tree. Taken apart inside, the result leaves only
+// what its arms give, and the slots go back to the arena after success and failure.
+
+// The generator rejects tests/compiler/placement/values/result_left at the arena too.
+let attempt_left := (
+  id := "MEM.ALLOC.780",
+  source := raw """
+    let make : u32 -> result (box u32) oom / alloc :=
+      | n -> (
+        let r := arena 2;
+        with attempt oom
+          with alloc r
+            box n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 4, text := "with attempt oom"),
+    message := "The attempt keeps the box of r, which ends with the sequence.",
+  ),
+)
+
+// The control of MEM.ALLOC.780: the results stay in the sequences of their arenas.
+// wide serves the tree and gives its three slots back after the match, the newest
+// first. narrow refuses the node, so its two leaves go back before the arm for err.
+let attempt_inside := (
+  id := "MEM.ALLOC.781",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let sample : () -> tree / alloc, fail oom :=
+      | () -> node (leaf 1, leaf 2)
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let main : () -> u32 / alloc :=
+      | () -> (
+        let wide := arena 3;
+        let fits := match with (attempt oom) (with (alloc wide) (sample ())) with
+          | ok t  -> total t
+          | err _ -> 100;
+        let narrow := arena 2;
+        let full   := match with (attempt oom) (with (alloc narrow) (sample ())) with
+          | ok t  -> total t
+          | err _ -> 100;
+        fits + full
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "103", native := pass),
+)
+
+// The result leaves the sequence of spare, which its box does not need, and r outlives
+// main's read.
+let attempt_outer := (
+  id := "MEM.ALLOC.782",
+  source := raw """
+    let inside : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main : () -> u32 / alloc :=
+      | () -> (
+        let r    := arena 2;
+        let kept := (
+          let spare := arena 1;
+          with attempt oom
+            with alloc r
+              box 3
+        );
+        match kept with
+          | ok b  -> inside b
+          | err _ -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// The same with r bound in the inner sequence: main would read the box after r ended.
+let attempt_inner := (
+  id := "MEM.ALLOC.783",
+  source := raw """
+    let inside : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let main : () -> u32 / alloc :=
+      | () -> (
+        let kept := (
+          let r := arena 2;
+          with attempt oom
+            with alloc r
+              box 3
+        );
+        match kept with
+          | ok b  -> inside b
+          | err _ -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 8, text := "with attempt oom"),
+    message := "The result keeps the box of r, which ends with the inner sequence.",
+  ),
+)
+
+// ok needs no attempt: the signature says that err holds a number.
+let ok_left := (
+  id := "MEM.ALLOC.784",
+  source := raw """
+    let make : u32 -> result (box u32) u32 / alloc, fail oom :=
+      | n -> (
+        let r := arena 2;
+        ok (
+          with alloc r
+            box n
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 4, text := "ok ("),
+    message := "ok keeps the box of r, which ends with the sequence.",
+  ),
+)
+
+// Nor does err keep its box any shorter.
+let err_left := (
+  id := "MEM.ALLOC.785",
+  source := raw """
+    let make : u32 -> result u32 (box u32) / alloc, fail oom :=
+      | n -> (
+        let r := arena 2;
+        err (
+          with alloc r
+            box n
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 4, text := "err ("),
+    message := "err keeps the box of r, which ends with the sequence.",
+  ),
+)
+
+// A tree keeps the arena that served its constructors, and the result keeps the tree.
+let tree_left := (
+  id := "MEM.ALLOC.786",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let sample :=
+      | () -> node (leaf 1, leaf 2)
+
+    let make :=
+      | () -> (
+        let a := arena 3;
+        with attempt oom
+          with alloc a
+            sample ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 12, text := "with attempt oom"),
+    message := "The result keeps the tree of a, which ends with the sequence.",
+  ),
+)
+
+// An option keeps the tree as well.
+let option_tree_left := (
+  id := "MEM.ALLOC.787",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let sample :=
+      | () -> node (leaf 1, leaf 2)
+
+    let make :=
+      | () -> (
+        let a := arena 3;
+        some (
+          with alloc a
+            sample ()
+        )
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 12, text := "some ("),
+    message := "The option keeps the tree of a, which ends with the sequence.",
+  ),
+)
+
+// Both handlers are values, as in EFF.HANDLE.189, and the scope of catch gives the tree
+// that h served.
+let handlers_left := (
+  id := "MEM.ALLOC.788",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let sample :=
+      | () -> node (leaf 1, leaf 2)
+
+    let make :=
+      | () -> (
+        let a     := arena 3;
+        let h     := alloc a;
+        let catch := attempt oom;
+        with catch
+          with h
+            sample ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 14, text := "with catch"),
+    message := "The result keeps the tree that h served from a, which ends first.",
+  ),
+)
+
+// The control of MEM.ALLOC.788: h serves a, which outlives the inner sequence. The
+// evaluator does not take attempt oom as a value yet.
+let handlers_outer := (
+  id := "MEM.ALLOC.789",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let sample : () -> tree / alloc, fail oom :=
+      | () -> node (leaf 1, leaf 2)
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let main : () -> u32 / alloc :=
+      | () -> (
+        let a    := arena 3;
+        let kept := (
+          let spare := arena 1;
+          let h     := alloc a;
+          let catch := attempt oom;
+          with catch
+            with h
+              sample ()
+        );
+        match kept with
+          | ok t  -> total t
+          | err _ -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pending, value := "3", native := pass),
+)
+
+// Pending: either side keeps a box of r, so the result does in every run. The checker
+// follows one side only where the other keeps no storage, so this is unsupported.
+let both_sides_left := (
+  id := "MEM.ALLOC.790",
+  source := raw """
+    let make : bool -> result (box u32) (box u32) / alloc, fail oom :=
+      | early -> (
+        let r := arena 2;
+        match early with
+          | true  -> ok (with (alloc r) (box 1))
+          | false -> err (with (alloc r) (box 2))
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := region,
+    at := (line := 4, text := "match early with"),
+    message := "Either side of the result keeps a box of r, which ends first.",
+  ),
+)
