@@ -6,6 +6,8 @@ let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
+let env.x.lint.core.width.(byte_columns, closes, code, follow, mode)
+
 let limit := 88
 
 let main : u32 -> u32 :=
@@ -99,13 +101,6 @@ let block : u32 -> u32 -> language -> u32 -> u32 -> u32 :=
         )
     )
 
-// The mark of the block ends it, at least as often and alone on its line.
-let closes : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | mark count found n after -> match true with
-    | _ when n < count    -> false
-    | _ when found = mark -> after < 14
-    | _                   -> false
-
 // Skip the spaces of a line and count the marks behind them. Return the mark,
 // their number, the byte behind them and its column.
 let fence : u32 -> u32 -> (u32, u32, u32, u32) :=
@@ -133,19 +128,10 @@ let rest : u32 -> u32 :=
   | 10 -> next 0
   | _  -> rest (next 0)
 
-let state := (
-  | code
-  | string
-  | character
-  | string_escape
-  | character_escape
-  | ignore
-)
-
 // One byte of lookahead distinguishes a slash at column 89 from a comment.
 // The byte 0 ends the file, so nothing looks behind it. CR ends a line too.
-let scan : state -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | mode x line col before -> match x with
+let scan : mode -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | state x line col before -> match x with
     | 0 -> 0
     | _ -> (
       let ahead := next 0;
@@ -155,48 +141,13 @@ let scan : state -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 10                 -> ahead
         | _ -> (
           let width := before + byte_columns x;
-          let after := follow mode x ahead line col width;
+          let (after, wide) := follow state x ahead width limit;
+          let _ := match wide with
+            | true  -> report line col
+            | false -> 0;
           scan after ahead line (col + 1) width
         )
     )
-
-// The columns that a character takes, counted at its first byte: two from
-// U+3000 on. lyren/fmt/table.lyr reads the whole character. The bytes that
-// continue one take none.
-let byte_columns : u32 -> u32 :=
-  | x -> match true with
-    | _ when x - 128 < 64 -> 0
-    | _ when x < 227      -> 1
-    | _                   -> 2
-
-let follow : state -> u32 -> u32 -> u32 -> u32 -> u32 -> state :=
-  | mode x ahead line col width -> match mode with
-    | code             -> outside x ahead line col width
-    | ignore           -> ignore
-    | string_escape    -> string
-    | character_escape -> character
-    | string    -> match x with
-      | 34 -> code
-      | 92 -> string_escape
-      | _  -> string
-    | character -> match x with
-      | 39 -> code
-      | 92 -> character_escape
-      | _  -> character
-
-// The report counts bytes, as those of all rules do, and the limit columns.
-let outside : u32 -> u32 -> u32 -> u32 -> u32 -> state :=
-  | x ahead line col width -> match x with
-    | 47 when ahead = 47 -> ignore
-    | 34                 -> string
-    | 39                 -> character
-    | 9  -> code
-    | 32 -> code
-    | _ when limit < width -> (
-      let _ := report line col;
-      ignore
-    )
-    | _                    -> code
 
 let report : u32 -> u32 -> u32 :=
   | line column -> (
