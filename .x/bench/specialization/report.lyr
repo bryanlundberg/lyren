@@ -6,23 +6,16 @@ let env.s0.mem.(alloc, bytes)
 // Building the native driver, replaying the specializer with it and comparing
 // it with other languages each take a large share of the budget. Comparing two
 // files costs about 700 instructions for each byte.
-let part := (
-  | building
-  | replaying
-  | comparing
-)
-
 let main : u32 -> u32 :=
   | _ -> (
-    let _   := initialize_driver 0;
-    let tmp := arg 1;
-    let _   := in_child tmp building;
-    let _   := in_child tmp replaying;
-    let _   := in_child tmp comparing;
-    specialization_scale (isolated (join tmp (literal "native-lyr/lyr"))) tmp
+    let _ := initialize_driver 0;
+    in_child (arg 1) building
   )
 
-let in_child : u32 -> part -> u32 :=
+// A process has a fixed instruction budget and a fork keeps what is left of
+// it. So each heavy part runs in a child of a process that spends little.
+// The children append to the record store that they share.
+let in_child : u32 -> native_part -> u32 :=
   | tmp p -> (
     let pid := io_result (host_fork 0);
     match pid with
@@ -30,10 +23,14 @@ let in_child : u32 -> part -> u32 :=
         let _ := do_part tmp p;
         process_exit 0
       )
-      | _ -> finish_part pid (part_failure p)
+      | _ -> match after_child p (io_result (host_wait pid)) with
+        | child_failed    -> fail (part_failure p)
+        | next_child next -> in_child tmp next
+        | start_scale     ->
+          specialization_scale (isolated (join tmp (literal "native-lyr/lyr"))) tmp
   )
 
-let do_part : u32 -> part -> u32 :=
+let do_part : u32 -> native_part -> u32 :=
   | tmp p -> (
     let dir := join tmp (literal "native-lyr");
     let exe := join dir (literal "lyr");
@@ -46,13 +43,7 @@ let do_part : u32 -> part -> u32 :=
 let isolated : u32 -> u32 :=
   | exe -> append (literal "env\t-i\tPATH=\t") exe
 
-// A process has a fixed instruction budget and a fork keeps what is left of
-// it. So each heavy part runs in a child of a process that spends little.
-// The children append to the record store that they share.
-let finish_part : u32 -> bytes -> u32 :=
-  | pid message -> ensure (io_result (host_wait pid) = 0) message
-
-let part_failure : part -> bytes :=
+let part_failure : native_part -> bytes :=
   | building  -> "Native driver failed.\n"
   | replaying -> "Specialization replay failed.\n"
   | comparing -> "Native probes failed.\n"
@@ -205,7 +196,8 @@ let scale_depths : (u32, u32, u32, u32) -> u32 -> u32 :=
           process_exit 0
         )
         | _ -> (
-          let _ := finish_part pid "Specialization cases failed.\n";
+          let status := io_result (host_wait pid);
+          let _      := ensure (status = 0) "Specialization cases failed.\n";
           scale_depths tools next
         )
     )
