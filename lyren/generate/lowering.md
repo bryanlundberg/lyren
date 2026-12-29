@@ -38,11 +38,10 @@ its value. Status 1 means it failed and already dropped what it held.
   gives the number of outer entries still live at that step. Since the entries can only
   leave, this count and the move order tell which drops the caller still owes. Each
   stays in its original place on the unwind stack. See [the four exits of one
-  attempt](../../tests/compiler/program/count_attempt.lyr). When arms of a match inside
-  an attempt or `defer` move an outer owner, the outermost enclosing attempt replays
-  with a non-owning tracking cell initialized to 1 before the group, cleared to 0 on
-  move, and read and dropped right after the group to guard the caller's drop in its
-  original unwind position.
+  attempt](../../tests/compiler/program/count_attempt.lyr). If arms of a match, or an
+  attempt inside this one, move an owner from outside, the outermost attempt around
+  lowers its body again. A cell that owns nothing is 1 before the group and 0 after the
+  move. Read and dropped right behind the group, it guards the caller's drop in its place.
 - **Ownership.** A use of an owned local moves it and clears its entry,
   and a second use is rejected. An owned local still held when its scope
   ends is dropped there. A discarded owned value is dropped at once.
