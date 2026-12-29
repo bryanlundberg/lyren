@@ -68,7 +68,7 @@ filters. The other profiles for WebAssembly refuse such a target.
 | Time and random bytes | `now` of [`env.std.host`](../std/next/host.md) reads a clock of the host that never goes back, and `random_bytes_into` gives bytes that nobody can guess. All three profiles have them |
 | [Timers](#timers) | `sleep`, `join`, `race` and `spread` with all three profiles |
 | [Connections](#connections) | With `wasip3`. `wasip1` and `wasip2` refuse a program that uses them |
-| Other programs, workers, channels | Refused with a message, and no file is written |
+| Names of hosts, other programs, workers, channels | Refused with a message, and no file is written |
 | A program that does not end | Runs until its host stops it |
 
 A numbered scope that sends tasks to workers needs the host. An unnumbered
