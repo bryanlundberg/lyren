@@ -109,6 +109,8 @@ value (2, 2, 7, 11)
   names are `rows`. If `tmp` is still in scope when the row type becomes
   known, the generator updates `tmp` first. It then passes that type back
   through the loan so that a later read of `rows[i]` sees it too.
+  In `let other := tmp`, the checker marks the use of `tmp` when it
+  transfers the exclusive loan. Follow that mark just as for `mut tmp`.
   A fresh local hides the outer vec. The index runs once.
 - **Growing.** A push takes the element, then lends the vec. A full vec of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
