@@ -1,9 +1,12 @@
 // The comments at the head of an attack, which tests/soundness/README.md describes.
-let env.core.bool.(true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, size)
 let env.package.compiler.native.texts.(slice)
-let env.package.compiler.soundness.texts.(concat, line_at, starts_with)
+let env.package.compiler.soundness.comparison.headers.(
+  classify, ending, field, proof, refusal, unknown, verdict
+)
+let env.package.compiler.soundness.texts.(concat, same_text)
 
 // What has to become of a program. The words of a verdict are those that stand before
 // the @ of its line, and an end is what a run says last, as in value 3 or failed oom.
@@ -15,18 +18,33 @@ let {super} expectation := (
   | no_expectation
 )
 
+// A misspelling must not select a weaker expectation. The last
+// comment can end at EOF, including after a CRLF line.
+let {super} checks_heads : () -> bool :=
+  | () -> match unknown_head "// expect: refusedX\n" with
+    | false -> false
+    | true  -> match unknown_head "// expect: accepted extra\n" with
+      | false -> false
+      | true  -> match unknown_head "// expect: failed \t" with
+        | false -> false
+        | true  -> same_text (modules "// with: a\r\n// with: b" 0) "a b "
+
+let unknown_head : bytes -> bool :=
+  | text -> match expected text with
+    | no_expectation -> true
+    | _              -> false
+
 let {super} expected : bytes -> expectation :=
   | text -> (
     let words := head_value text "expect" 0;
-    match true with
-      | _ when starts_with words "refused"      -> any_refusal
-      | _ when starts_with words "accepted"     -> a_proof
-      | _ when starts_with words "rejected "    -> this_verdict words
-      | _ when starts_with words "unsupported " -> this_verdict words
-      | _ when starts_with words "limit "       -> this_verdict words
-      | _ when starts_with words "value "       -> this_end     words
-      | _ when starts_with words "failed "      -> this_end     words
-      | _                                       -> no_expectation
+    let plain := ("refused", "accepted");
+    let named := ("rejected ", "unsupported ", "limit ");
+    match classify words plain named ("value ", "failed ") with
+      | refusal -> any_refusal
+      | proof   -> a_proof
+      | verdict -> this_verdict words
+      | ending  -> this_end     words
+      | unknown -> no_expectation
   )
 
 // What a head lacks, or nothing.
@@ -41,23 +59,21 @@ let {super} missing : bytes -> bytes :=
 // line that is no comment.
 let {super} head_value : bytes -> bytes -> u32 -> bytes :=
   | text key at -> (
-    let line  := line_at text at;
-    let start := concat ["// ", key, ": "];
-    match true with
-      | _ when starts_with line start -> slice line (size start) (size line)
-      | _ when starts_with line "//"  -> head_value text key (at + size line + 1)
-      | _                             -> ""
+    let prefix := concat ["// ", key, ": "];
+    let (found, span) := field text prefix at;
+    match found with
+      | true  -> (let (start, end, _) := span; slice text start end)
+      | false -> ""
   )
 
-// The modules that a program imports, which stand before it. Each line of the head
-// that starts with this key names some.
+// Each with line names one or more modules in command line order.
 let {super} modules : bytes -> u32 -> bytes :=
   | text at -> (
-    let line := line_at text at;
-    let next := at + size line + 1;
-    match true with
-      | _ when starts_with line "// with: " ->
-        concat [slice line 9 (size line), " ", modules text next]
-      | _ when starts_with line "//" -> modules text next
-      | _                            -> ""
+    let (found, span) := field text "// with: " at;
+    match found with
+      | true  -> (
+        let (start, end, next) := span;
+        concat [slice text start end, " ", modules text next]
+      )
+      | false -> ""
   )
