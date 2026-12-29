@@ -1,0 +1,68 @@
+// The UTF-16 operations that take words and arbitrary byte regions.
+// Keep the inputs wide so a non-scalar or a bad pair can be reported.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+let {pub} encoded := (
+  | unit u32
+  | pair (high : u32, low : u32)
+  | no_scalar
+)
+
+let {pub} encode : u32 -> encoded :=
+  | code when code - 55296 < 2048 -> no_scalar
+  | code when code < 65536        -> unit code
+  | code when code < 1114112 -> (
+    let above := code - 65536;
+    pair (high := 55296 + div above 1024, low := 56320 + mod above 1024)
+  )
+  | _                        -> no_scalar
+
+let {pub} decoded := (
+  | scalar u32
+  | no_pair
+)
+
+let {pub} decode : u32 -> u32 -> decoded :=
+  | high low when high - 55296 < 1024 ∧ low - 56320 < 1024 ->
+    scalar (65536 + (high - 55296) * 1024 + low - 56320)
+  | _ _ -> no_pair
+
+// Count a scalar at its first byte, even when the range ends before the
+// next one. The S0 caller checks the upper bound of nonempty ranges.
+let {pub} count : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | text start stop -> units_from text stop start 0
+
+let units_from : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | text stop at sum when at < stop ∧ at < slice.len text ->
+    units_from text stop (at + 1) (sum + units_of (u32 text[at]))
+  | _ _ _ sum -> sum
+
+let {pub} units_of : u32 -> u32 :=
+  | byte when byte < 128 -> 1
+  | byte when byte < 192 -> 0
+  | byte when byte < 240 -> 1
+  | _                    -> 2
+
+let {pub} place := (
+  | at_index u32
+  | inside   u32
+  | past_end
+)
+
+// Even at zero remaining units, skip continuation bytes to find the
+// boundary. One unit into a pair points back to its leading byte.
+let {pub} place_of : ref (slice u8) -> u32 -> u32 -> place :=
+  | text start left when start < slice.len text -> (
+    match units_of (u32 text[start]) with
+      | 0               -> place_of text (start + 1) left
+      | _ when left = 0 -> at_index start
+      | width when left < width -> inside start
+      | width -> place_of text (start + 1) (left - width)
+  )
+  | _ start 0 -> at_index start
+  | _ _ _     -> past_end

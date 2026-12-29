@@ -1,71 +1,17 @@
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
-
-// UTF-16, the text of JavaScript, Windows and language servers. A scalar
-// from 65536 on takes two units, a high and a low one.
-let {pub} encoded := (
-  | unit u32
-  | pair (high : u32, low : u32)
-  | no_scalar
+let env.package.text.rules.code_units.(count)
+let {pub} env.package.text.rules.code_units.(
+  at_index, decode, decoded, encode, encoded, inside, no_pair, no_scalar, pair,
+  past_end, place, place_of, scalar, unit, units_of,
 )
 
-let {pub} encode : u32 -> encoded :=
-  | code -> match code with
-    | _ when code - 55296 < 2048 -> no_scalar
-    | _ when code < 65536        -> unit code
-    | _ when code < 1114112 -> (
-      let above := code - 65536;
-      pair (high := 55296 + above / 1024, low := 56320 + above % 1024)
-    )
-    | _                     -> no_scalar
-
-let {pub} decoded := (
-  | scalar u32
-  | no_pair
-)
-
-let {pub} decode : u32 -> u32 -> decoded :=
-  | high low -> match high with
-    | _ when 1023 < high - 55296 -> no_pair
-    | _ when 1023 < low - 56320  -> no_pair
-    | _                          -> scalar (65536 + (high - 55296) * 1024 + low - 56320)
-
-// How many units the UTF-8 bytes from start up to stop take.
+// Preserve the bounds trap of get when a nonempty range runs past the
+// buffer. An empty or reversed range reads no bytes.
 let {pub} units : bytes -> u32 -> u32 -> u32 :=
-  | text start stop -> units_from text stop start 0
-
-let units_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | text stop at sum -> match at with
-    | _ when at < stop ->
-      units_from text stop (at + 1) (sum + units_of (get (text, at)))
-    | _                -> sum
-
-// The first byte of a scalar counts all its units, the others none.
-let {pub} units_of : u32 -> u32 :=
-  | byte -> match byte with
-    | _ when byte < 128 -> 1
-    | _ when byte < 192 -> 0
-    | _ when byte < 240 -> 1
-    | _                 -> 2
-
-// Where a count of units ends in UTF-8 bytes: at an index, inside the scalar
-// that starts at an index, or past the end of the text.
-let {pub} place := (
-  | at_index u32
-  | inside   u32
-  | past_end
-)
-
-let {pub} place_of : bytes -> u32 -> u32 -> place :=
-  | text start count -> match start with
-    | _ when start < size text -> (
-      let first := units_of (get (text, start));
-      match first with
-        | 0                -> place_of text (start + 1) count
-        | _ when count = 0 -> at_index start
-        | _ when count < first -> inside start
-        | _                    -> place_of text (start + 1) (count - first)
-    )
-    | _ -> match count with
-      | 0 -> at_index start
-      | _ -> past_end
+  | text start stop -> match start < stop with
+    | false -> 0
+    | true  -> match size text < stop with
+      | true  -> get (text, size text)
+      | false -> count text start stop
