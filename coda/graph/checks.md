@@ -55,10 +55,10 @@ block 2: store32 a y, jump 3          block 2: store32 a y, jump 3 (y)
 block 3: v = load32 a                 block 3 (v):
 ```
 
-A `store32` to a literal address inside of the memory goes if the same block writes that word
-again and nothing between the two can read the memory. A check or a charge may stand between
-them: what the memory holds [after a trap](../.x/spec/semantics.md) is no part of a run. A
-store outside of the memory stays, since it has to trap before the charge takes its units.
+In a module without threads, a plain store to a literal range in memory goes if a
+[later store covers it](../../tests/compiler/coda/graph/forward.md#covered-stores)
+in the same block before a possible read. Both stores must fit. A check or charge
+can intervene since memory [after a trap](../.x/spec/semantics.md) is unobservable.
 A generated function hands on all but two words of its results at fixed addresses, so its
 caller gets these words without the memory once [`embed`](embed.md) has joined the two.
 

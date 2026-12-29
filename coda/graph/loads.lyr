@@ -18,12 +18,12 @@
 //   Copies, fills and atomic forms, including a relaxed one and a fence,
 //   leave nothing known.
 
-// A `store32` that cannot trap goes if another one writes the same word behind it in its
-// block and nothing between them reads the memory. What the memory holds after a trap is no
-// part of a run, so a check or a charge may stand there.
+// A plain store that cannot trap goes if a later store covers all its bytes
+// in the same block without a possible read between them (M7). After a trap
+// the memory is unobservable, so a check or a charge may stand there.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -74,8 +74,8 @@ let states := rows + 6 * places.block_room
 // How many facts there are, with those of blocks that are not above this one.
 let height := states + 4
 
-// The places of the last stores to literal addresses whose words nothing has read since, in
-// four bytes each, and how many came so far.
+// The places of the last stores to literal addresses whose bytes nothing has read since, in
+// four bytes each, and the next slot to use.
 let unread      := height + 4
 
 let unread_room := 4
@@ -95,7 +95,7 @@ let mixed := 1
 let row : u32 -> u32 :=
   | n -> rows + 6 * n
 
-// Return how many loads were forwarded.
+// Return how many loads were forwarded and stores were covered.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> match find_access b reached 0 with
     | false -> 0
@@ -145,15 +145,15 @@ let find_access : bytes -> u32 -> u32 -> bool :=
         | false -> find_access b reached (k + 1)
     )
 
-// Whether there is a plain load or a store of 32 bits.
+// Whether there is a plain load or store.
 let has_access : bytes -> u32 -> u32 -> bool :=
   | b at last -> match at with
     | _ when at = last -> false
     | _ -> match code.operation b at with
-      | 34 -> true
-      | 98 -> true
       | op when op - 27 < 2 -> true
-      | op when op - 40 < 2 -> true
+      | op when op - 33 < 2 -> true
+      | op when op - 40 < 4 -> true
+      | op when op - 98 < 2 -> true
       | _                   -> has_access b (code.after b at) last
 
 let {pub} new_state : bytes -> u32 :=
@@ -222,6 +222,7 @@ let effect : bytes -> u32 -> u32 :=
   | b at -> (
     let op := code.operation b at;
     match op with
+      | 99             -> 2
       | 27             -> 1
       | 28             -> 1
       | 31             -> 0
@@ -345,10 +346,8 @@ let other : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | false -> instructions b n next last more state count found
         | width -> (
           let after := new_state b;
-          let gone  := match width with
-            | 4 -> overwrite b at
-            | _ -> 0;
           let addr  := operand b (at + 2);
+          let gone  := overwrite b at addr width;
           let still := count - carried_from count
             |> carry b addr (width - 1) state after count;
           let total := on_store b at after still width addr;
@@ -455,43 +454,51 @@ let other_address : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let read_all : bytes -> u32 :=
   | b -> cells.clear b unread (unread_next + 4)
 
-// A store to a literal address. The one before it to the same word goes if nothing has read
-// that. Return how many go.
-let overwrite : bytes -> u32 -> u32 :=
-  | b at -> match operand b (at + 2) |> cannot_trap b with
-    | false -> 0
-    | true  -> overwrite_from b at 0
-
-// Whether an address is a literal whose four bytes are inside of the memory. A store that
-// traps has to do that in front of a charge, which else would take its units first.
-let cannot_trap : bytes -> u32 -> bool :=
-  | b v -> match is_constant b v with
-    | false -> false
-    | true  -> (
-      let last := cells.load4 b places.memory * 65536 - 4;
-      match last < (stand.resolve b v |> stand.low b) with
-        | true  -> false
-        | false -> true
+// Remember only literal ranges inside the memory. The last start for
+// width bytes is the size minus width, even at 65536 pages. An earlier
+// store that can trap must still do so before an intervening charge.
+let overwrite : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at addr width -> match get (b, places.threads) with
+    | 0 when is_constant b addr -> (
+      let start := stand.constant_low b addr;
+      let last  := cells.load4 b places.memory * 65536 - width;
+      match last < start with
+        | true  -> 0
+        | false -> overwrite_from b at start width 0 0
     )
+    | _                         -> 0
 
-let overwrite_from : bytes -> u32 -> u32 -> u32 :=
-  | b at k -> match k with
+// A wider store can cover several earlier stores. Clear every such
+// slot before recording the new one so none can be counted twice.
+let overwrite_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at start width k gone -> match k with
     | _ when k = unread_room -> (
       let next := cells.load4 b unread_next % unread_room;
       let _    := cells.store4 b (unread + 4 * next) at;
       let _    := cells.store4 b unread_next (next + 1);
-      0
+      gone
     )
     | _ -> (
-      let before := cells.load4 b (unread + 4 * k);
-      match before with
-        | 0 -> overwrite_from b at (k + 1)
-        | _ when same_addr b (operand b (at + 2)) (operand b (before + 2)) -> (
+      let slot := unread + 4 * k;
+      let more := match cells.load4 b slot with
+        | 0 -> gone
+        | before when covered b start width before -> (
           let _ := stand.settle b before;
-          let _ := cells.store4 b (unread + 4 * k) at;
-          1
+          let _ := cells.store4 b slot 0;
+          gone + 1
         )
-        | _ -> overwrite_from b at (k + 1)
+        | _                                        -> gone;
+      overwrite_from b at start width (k + 1) more
+    )
+
+// Both ranges fit. A start below the new one wraps to a difference
+// greater than width - size, since start is at most 2^32 - width.
+let covered : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b start width before -> match store_width (code.operation b before) with
+    | size when width < size -> false
+    | size -> (
+      let old := operand b (before + 2) |> stand.constant_low b;
+      old - start < width - size + 1
     )
 
 // Take the last facts through a store when their bytes are disjoint

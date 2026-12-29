@@ -80,6 +80,28 @@ Check its [result](modules/vector_stores_less.coda) and [calls](vector_loops.txt
 with the interpreter. The instruction counter does not run vectors.
 The [edits](forwarding.txt) move each width across the boundary.
 
+## Covered stores
+
+[Loads](../../../../coda/graph/loads.lyr) keeps the last four plain stores
+to literal ranges inside memory. Each block starts empty. A possible read,
+call or synchronization forgets them all. In a module with threads this
+optimization stays off.
+
+A store of w bytes at x covers a previous store of n bytes at y if
+n ≤ w and the unsigned difference y − x is at most w − n. If y < x,
+the wrapped difference is at least w because x ≤ 2³² − w. Both stores
+must fit even when the memory takes all 65,536 pages. A trap must still
+precede the next charge.
+
+In [covered_stores](modules/covered_stores.coda), one eight-byte store
+replaces four writes including the last byte of the page. Moving either
+end of a halfword outside a word leaves an observable byte. Compare
+[the result](modules/covered_stores_less.coda), [calls](field_actions.txt),
+[edits](forwarding.txt) and [instruction counts](steps.txt).
+[Covered vectors](modules/covered_vectors.coda) checks a store in the
+upper half of a vector and the reverse order. See
+[the result](modules/covered_vectors_less.coda) and [calls](vector_loops.txt).
+
 ## Five widths
 
 A plain access covers 1, 2, 4, 8 or 16 bytes. Record that count with
