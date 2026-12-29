@@ -5,6 +5,8 @@ For incremental builds, see the [synthetic DAG](scale.md) and the
 against generated packages and checks cache reuse and failure behavior.
 The [lowering probe](retries.md) counts retries per match and the bytes
 restored or cleared before each new pass.
+The [dependent conversion probe](conversion.md) counts comparisons,
+substitutions and peak records for nested pairs and shared path bodies.
 The [library probe](std/README.md) times programs that use `lyren/std`.
 The [JSON Lines probe](json_lines.md) reads a stream of usage records and sums
 two counters with the scanner, JSON reader and JSON Pointer lookup.

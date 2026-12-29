@@ -351,9 +351,12 @@ let start : ∀ (a : type 0) -> itself a 0 = a :=
   also moves the proof that switching twice returns the input. It leaves
   `law_moves` transparent. When comparing two paths with matching faces,
   [conversion](substitution.lyr) first tries to [pair their bound
-  dimensions](composition.lyr) and compare the shared parts in place. A match
-  is good only under the same pairing and in the same kernel round. On a miss
-  it still opens the paths at a fresh dimension.
+  dimensions](composition.lyr) and compare the shared parts in place. For
+  example, in `f v v` both arguments can name the same application. Its two
+  spare words can remember a successful match with the same right application
+  under the same pairing and in the same kernel round. Reusing scratch starts
+  a new round. If the walk cannot establish equality, conversion still opens
+  the paths at a fresh dimension. See the [counts and controls](../../../.x/bench/conversion.md).
 - **Joined paths.** A path joined to another one between types is a box of types. A value
   moves along it by both maps, as [an example](../examples/dependent/joined.lyr) shows for
   lights and flags. Such a box prints as a glued type too. Its sides have a line of types

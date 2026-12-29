@@ -373,6 +373,13 @@ and lines of types. Each accepted case stands before the changes to it.
 | 43 | Replace `mk`'s parameter domain `type 0` with `(refl, refl)` | 1, E38@4 and LF |
 | 44 | Pair of points `(h i, h i)` along one path `h : a = b` with erased `a @ 0` | 0, K |
 | 45 | Use unreduced `\| k -> (refl, refl)` and `\| k -> h k` under tag-65 points to hide `a @ 0` | 1, E38@4 and LF |
+| 46 | Match 16 shared levels of `f v v` over points `p i` and `p j` under paired dimensions | 0, K |
+| 47 | Refuse a different right argument on the second visit to the left application | 0, K |
+| 48 | Refuse the same bodies after pairing i with k instead of j | 0, K |
+| 49 | As 48, reusing the old pairing's address in a new kernel round | 0, K |
+
+Bytes 46–49 check the structural comparison before replaying the unchanged
+`let main : nat := 3`. An unexpected comparison result stops the probe before K.
 
 A dimension is a list of cells, each a list of atoms, as in
 [faces.md](../../../lyren/compiler/dependent/faces.md). The first walk over the
