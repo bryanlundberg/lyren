@@ -1,11 +1,13 @@
 let env.memory := 4
 
+let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, get)
 let env.deps.compiler.backends.native.process.(select_output)
 let env.deps.driver.native.host.(append_bytes)
 let env.package.compiler.json.event.(wide_handler)
-let env.package.compiler.native.checks.(path_arg)
+let env.package.compiler.json.frames.parser.(parser_run)
+let env.package.compiler.native.checks.(fail, path_arg, require)
 let env.package.compiler.native.run.(observe)
 let env.package.compiler.native.units.(join)
 
@@ -52,12 +54,27 @@ let parser_actions : bytes -> bytes -> u32 :=
     observe dir program run_input 0 (append_bytes live text)
   )
 
-// A full four-byte length reaches the input limit before syntax checking.
+// NUL fails at byte zero until the application size limit takes priority.
+// Spell out the echoed headers independently of the event writer.
 let large_parser_input : bytes -> bytes -> u32 :=
   | dir program -> (
-    let field := append_bytes "\x01\x00\x01\x00" (alloc 65537);
-    let input := append_bytes "\x00" (append_bytes field "\x00\x00\x00\x00");
-    let limit := "\xe5\x85\xa5\xe5\x8a\x9b\xe4\xb8\x8a\xe9\x99\x90";
-    let reply := append_bytes "\x07\x00\x00\x00invalid" limit;
+    let short := alloc 10;
+    let _     := match parser_run short 2 with
+      | true  -> fail "Accepted a short parser event"
+      | false -> 0;
+    let _      := require (get (short, 1) = 0) "Wrote a short parser event";
+    let syntax := "byte 0  value";
+    let _      := check_size dir program 65535 "\xff\xff\x00\x00" syntax;
+    let _      := check_size dir program 65536 "\x00\x00\x01\x00" syntax;
+    let limit  := "\xe5\x85\xa5\xe5\x8a\x9b\xe4\xb8\x8a\xe9\x99\x90";
+    check_size dir program 65537 "\x01\x00\x01\x00" limit
+  )
+
+let check_size : bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
+  | dir program n header reason -> (
+    let input := alloc (n + 9);
+    let _     := require (parser_run input n) "Parser Run event";
+    let field := append_bytes header (alloc n);
+    let reply := append_bytes "\x07\x00\x00\x00invalid" reason;
     observe dir program input 0 (append_bytes field reply)
   )
