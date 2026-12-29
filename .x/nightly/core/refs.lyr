@@ -1,5 +1,5 @@
 let env.core.(
-  arith.(checked, div, rem),
+  arith.(div, rem),
   array.(slice),
   bool.(bool, decide_bool, false, true),
   effect.(state),
@@ -11,7 +11,9 @@ let env.std.text.rules.substrings.(is_at, is_slice)
 
 let env.std.(
   num.words.hex.(hex_digit),
-  num.words.(decimal_span, no_digit, places, read_decimal, spells, too_large),
+  num.words.(
+    decimal_span, no_digit, places, read_decimal, spells, too_large, write_digits
+  ),
 )
 
 // The maximum matters only until a row matches the requested commit. Keep
@@ -54,6 +56,18 @@ let {pub} tag_layout : ref (slice u8) -> u32 -> option (u32, u32) :=
       let digits := places 1 10 serial;
       some (19 + digits, digits)
     )
+
+// Complete a tag_layout buffer after the prefix and date. Check the
+// entire suffix fits exactly before writing even the separator.
+let {pub} write_suffix : mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | buf at n
+    when 0 < n ∧ at < slice.len buf ∧ (slice.len buf - at = 1 + places 1 10 n) -> (
+      buf[at] := 46;
+      match write_digits buf 10 (slice.len buf - at - 1) n (at + 1) with
+        | some stop -> decide_bool (stop = slice.len buf)
+        | none      -> false
+    )
+  | _ _ _ -> false
 
 // A valid row takes at least 72 bytes. With two slots per row and one
 // spare, a probe always reaches a free slot or an earlier occurrence.
@@ -121,9 +135,9 @@ let insert : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
 // Only the planner boundary uses zero for a failed or exhausted lookup.
 let {pub} finish : search -> (u32, bool) :=
   | retry serial -> (serial, true)
-  | looking high -> match checked.add high 1 with
-    | some next -> (next, false)
-    | none      -> (0,    false)
+  | looking high -> match high with
+    | 4294967295 -> (0, false)
+    | _          -> (high + 1, false)
 
 // Reject calendar errors as well as noncanonical spellings of YYYY-MM-DD.
 let {pub} valid_date : ref (slice u8) -> bool :=

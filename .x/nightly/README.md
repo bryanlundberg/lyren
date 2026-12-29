@@ -126,8 +126,9 @@ alongside another buffer at the S0 boundary.
 `record_serial` checks for duplicates through the last row.
 For a valid tag, `tag_layout` counts the 19 bytes of `nightly-YYYY-MM-DD.`
 and the decimal digits. The adapter allocates the final buffer once and
-writes the serial after the dot. The digit writer must end at the buffer
-length. Check the prefix, first row, tag sizes and two-slot table with
+copies the prefix and date. `write_suffix` checks the remaining length
+before writing the dot and serial. The final digit must end at the
+buffer length. Check the prefix, first row, tag sizes and two-slot table with
 `lyr exec --dialect full .x/nightly/core/check_refs.lyr`.
 The [offline tests](spec.lyr) cover collisions, both orders of a retry,
 the largest possible serial and failures after a match.

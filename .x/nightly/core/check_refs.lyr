@@ -11,13 +11,15 @@ let env.core.(
 
 let env.refs.(
   read_row, valid_sha, daily_row, first_result, invalid, looking, record_serial, retry,
-  row, tag_layout
+  row, tag_layout, write_suffix
 )
 let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
 
-let storage      := arena 128
+let storage        := arena 128
 
-let tail_storage := arena 128
+let tail_storage   := arena 128
+
+let suffix_storage := arena 128
 
 // The bad cursor must not claim a slot. Both odd serials start in the
 // second slot, so accepting the last one requires a probe across the end.
@@ -56,10 +58,35 @@ let partial_slots : () -> exit / alloc, fail problem, state :=
         let full := record_serial (mut b[0..11]) 5 144 144 (retry 1);
         let tail := (u32 b[8], u32 b[9], u32 b[10]);
         match (left, last, full, u32 b[0], u32 b[4], tail) with
-          | (none, some (1, true), some (0, false), 3, 1, (255, 0, 0)) -> tags ()
+          | (none, some (1, true), some (0, false), 3, 1, (255, 0, 0)) -> suffixes ()
           | _                                                          -> failure 6
       )
       | _  -> failure 7
+  )
+
+// A rejected suffix must not even write the dot. Leave the byte before
+// the offset untouched on a successful write too.
+let suffixes : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in suffix_storage ());
+    put_u32 little 255 b;
+    match vec.len b with
+      | 4 -> (
+        let short := write_suffix (mut b[0..3]) 1 10;
+        let long  := write_suffix (mut b[0..4]) 1 9;
+        let zero  := write_suffix (mut b[0..3]) 1 0;
+        let past  := write_suffix (mut b[0..4]) 4294967295 1;
+        let clean := (u32 b[0], u32 b[1], u32 b[2], u32 b[3]);
+        match (short, long, zero, past, clean) with
+          | (false, false, false, false, (255, 0, 0, 0)) -> (
+            let ok := write_suffix (mut b[0..4]) 1 10;
+            match (ok, u32 b[0], u32 b[1], u32 b[2], u32 b[3]) with
+              | (true, 255, 46, 49, 48) -> tags ()
+              | _                       -> failure 11
+          )
+          | _                                            -> failure 10
+      )
+      | _ -> failure 9
   )
 
 // The result holds both the complete length and the decimal width.
