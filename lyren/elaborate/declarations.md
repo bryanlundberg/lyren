@@ -23,13 +23,11 @@ overload sets. The [other rules](rules.md) hold inside them.
   than the signature has. Of several clauses the signature chooses those whose first
   input has the head that it accepts, as of an overload set, and says nothing about the
   others. For a name without a signature, see [polymorphic inputs](#polymorphic-inputs)
-  and [what the uses and the other clauses tell](awaited.md). At a declaration or a
-  local, constructors of one type at an input give it that type, and a name beside them
-  takes the rest: in [TYP.CLAUSE.070](../.x/tests/types/clauses/values.lyr), 147 and
-  [180–188](../.x/tests/types/clauses/inputs.lyr), `none` and `some _` give `option a`,
-  and each call chooses `a`. Beside a pattern, names can differ between
-  clauses. In [TYP.CLAUSE.192–195](../.x/tests/types/clauses/inputs.lyr), the names
-  bind separately in each arm and share one input type across the clauses.
+  and [what the uses and the other clauses tell](awaited.md).
+  In declarations and locals, `none` and `some _` give an input `option a`, and each
+  call chooses `a`. Other inputs can have different names in each arm and still share
+  one type. See [TYP.CLAUSE.070](../.x/tests/types/clauses/values.lyr), 147 and
+  [180–189 and 192–195](../.x/tests/types/clauses/inputs.lyr).
 - **Clause values without a type.** A name alone also takes its type from a function type
   that the checker knows and no signature writes beside it, as in `twice (| x -> x + 1)`
   for `twice : (u32 -> u32) -> u32`, in a field of a record or under a signature that is
