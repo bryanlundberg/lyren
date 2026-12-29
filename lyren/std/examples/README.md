@@ -16,6 +16,7 @@ lyr run lyren/std/examples/photos.lyr
 | [strangers](strangers.lyr) | Finds the addresses in a log that are in no allowed network | [regex](../regex/README.md), [address and block](../next/address.md) |
 | [expenses](s0/expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/README.md#tables), [digits](../num/README.md#numerals), [table](../text/README.md#tables) |
 | [notes](s0/notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../encoding/README.md#json), [csv](../encoding/README.md#tables), [table](../text/README.md#tables) |
+| [appointments](appointments.lyr) | Confirms daily appointments that have a single UTC time | [calendar](../time/README.md#the-calendar), [clock](../time/README.md), [zone](../time/zone.md) |
 | [photos](photos.lyr) | Gives files a name that starts with their date, and tells of dates that do not exist | [regex](../regex/README.md), [calendar](../time/README.md#the-calendar), [path](../fs/path.md) |
 | [ignored](ignored.lyr) | Applies the last matching ignore rule, as in the [S0 example](s0/ignored.lyr) | [pattern](../next/text.md#globs), [text](../next/text.md) |
 | [setting](setting.lyr) | Changes the first matching setting or adds it, then shows a unified diff with one line of context | [diff](../next/diff.md), [text](../next/text.md) |
@@ -187,6 +188,26 @@ ending in a bare return gets an extra CRLF before the fold so that
 [`text.lines`](../next/text.md) removes only the added line ending.
 [Whole-file checks](setting_spec.lyr) cover blank lines, missing keys,
 duplicate definitions and returns both with and without a line feed.
+
+## Keep an appointment at the same local time
+
+[Appointments](appointments.lyr) uses a clock whose offset changes from zero
+to one hour at 02:00 UTC on March 28 and back at 02:00 UTC on October 31.
+These are the rules of the example. It reads no time zone from the host.
+
+Try a daily appointment at 02:30. The program visits each date in the
+inclusive span, combines it with the requested reading and asks
+[`zone.resolve`](../time/zone.md#readings) for a unique instant. On March 28
+the clock skips 02:30. On October 31 it shows 02:30 twice. The two choices
+are 01:30 UTC and 02:30 UTC. Only dates with exactly one choice contribute
+to the confirmed count.
+
+Change both appointments to `03:00`. Each span now has three confirmations.
+Find the two consecutive appointments that are only 23 hours apart.
+[Boundary cases](appointments_spec.lyr) use a half-hour shift at midnight
+and check the last nanosecond of the affected interval.
+
+## Run the examples
 
 [transcript.txt](transcript.txt) and [s0/transcript.txt](s0/transcript.txt) have the
 output of all of them. The

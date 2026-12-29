@@ -1,0 +1,91 @@
+// Book one appointment per day at the same local reading. Confirm only
+// unambiguous times. A repeated hour needs a choice from the customer.
+let env.core.(
+  effect.(log),
+  mem.(ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  host.(success),
+  io.(println),
+  list.(cons, nil),
+  time, time.calendar, time.clock, time.zone,
+)
+
+let main :=
+  | () -> (
+    let forward := time.read "2027-03-28T02:00:00Z";
+    let back    := time.read "2027-10-31T02:00:00Z";
+    let offsets := (time.of time.hours 0, time.of time.hours 1);
+    match (forward, back, offsets) with
+      | (ok a, ok b, (some winter, some summer)) -> (
+        let spring  := zone.transition (at := a, offset := summer);
+        let initial := time.duration (nanoseconds := winter.nanoseconds,);
+        let autumn  := zone.transition (at := b, offset := winter);
+        let changes := cons (spring, cons (autumn, nil));
+        let rules   := zone.changing (initial, changes);
+        schedule rules "2027-03-27" "2027-03-29" "02:30";
+        schedule rules "2027-10-30" "2027-11-01" "02:30"
+      )
+      | _                                        -> println "invalid clock";
+    success
+  )
+
+let {package} schedule : ref zone.rules -> str -> str -> str -> () / log :=
+  | rules first last start -> (
+    let dates := (calendar.read first, calendar.read last);
+    match (dates, clock.read start) with
+      | ((ok a, ok b), ok reading) when a.day ≤ b.day -> (
+        let days   := calendar.span (first := a, last := b);
+        let booked := calendar.fold (book rules (ref reading)) 0 days;
+        println "confirmed ${booked} at ${start}"
+      )
+      | ((err _, _), _) -> println "invalid date ${first}"
+      | ((_, err _), _) -> println "invalid date ${last}"
+      | (_, err _)      -> println "invalid time ${start}"
+      | _               -> println "end precedes start"
+  )
+
+let book : ref zone.rules -> ref clock.reading -> u32 -> calendar.date -> u32 / log :=
+  | rules reading n date -> (
+    let label := calendar.show date;
+    match clock.on date reading with
+      | none -> (
+        println "${label} outside the clock";
+        n
+      )
+      | some wall -> match zone.resolve zone.reject rules wall with
+        | ok z -> (
+          println "${label} booked ${time.show z.instant}";
+          n + 1
+        )
+        | err zone.gap     -> (
+          println "${label} skipped time";
+          n
+        )
+        | err zone.overlap -> (
+          offer rules wall label;
+          n
+        )
+        | err zone.invalid_rules -> (
+          println "invalid clock";
+          n
+        )
+        | err zone.unfit -> (
+          println "${label} outside the clock";
+          n
+        )
+  )
+
+let offer : ref zone.rules -> time.local -> ref string -> () / log :=
+  | rules wall label -> (
+    let early := zone.resolve zone.earlier rules wall;
+    match (early, zone.resolve zone.later rules wall) with
+      | (ok a, ok b) -> (
+        println "${label} choose ${time.show a.instant} or ${time.show b.instant}"
+      )
+      | _            -> println "outside the clock"
+  )
