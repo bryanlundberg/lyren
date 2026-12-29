@@ -162,6 +162,12 @@ A constant of another type, as a record with an array, is made again at each loa
 
 ## Supported fragment
 
+For a [range-restricted integer conversion](../.x/spec/30-execution.md#operation-preconditions)
+with a handler for `out_of_range`, [keep both halves](long_ints.lyr) of a
+128-bit operand until the check succeeds. Between signed types the discarded
+bits must all copy the new sign. Otherwise only nonnegative values fit, and
+all bits beyond the available magnitude must be zero.
+
 | Next dialect | Coda |
 | --- | --- |
 | `bool` | `i32` (`0` = `false`, `1` = `true`) |

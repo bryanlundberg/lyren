@@ -415,6 +415,10 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    payload, the overflow flag and the clamped result. `long_bounds` in
    [long_programs.txt](long_programs.txt) takes borrowed operands and crosses
    the limit with a carry from the low product.
+   `long_distance` subtracts two unsigned counts in `i128` and catches a
+   difference beyond either end of `i64`. The [`long_range` exports](failure_programs.txt)
+   check changes of sign, narrow widths and inputs whose low word would fit
+   by itself. The [cases](cases.txt) require a zero payload on failure.
    [long_programs.txt](long_programs.txt) divides numbers of 128 bits. `long_quotients`
    has divisors of one word and of two on both sides of a number, and `long_numbers`
    numerals and patterns that take more than 64 bits. `signed_quotients` checks
