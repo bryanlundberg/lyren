@@ -93,6 +93,18 @@ The types can lie in different universes. When they share a level,
 [Exchanging the factors of a pair](../../../tests/dependent/library/swap.lyr)
 works for arbitrary types and transport along its path swaps the entries.
 
+[Equivalence induction](univalence.lyr) fixes the source `a`. A point
+of `space a` packages a target at the same level, a map to that target
+and a proof that it is an equivalence. The path of types from univalence
+carries each input to its image, so both the target and map can vary
+along the path. Uniqueness of the proof fills the remaining component.
+
+The resulting space contracts to `base a`, the identity equivalence.
+To prove a family `p` there, `induction a p` needs only a proof at
+`base a`. This gives `reverse` and `compose`. The
+[client](../../../tests/dependent/library/composition.lyr) uses the same
+principle to show that an equivalence induces an equivalence on paths.
+
 ## Families of sets
 
 [families.lyr](families.lyr) works with a family `b : a -> type v` over
