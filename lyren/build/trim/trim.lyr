@@ -94,6 +94,20 @@ let {pub} word_end : u32 -> option u32 :=
   | written when written ≤ 65536 -> some (written - rem written 4)
   | _                            -> none
 
+// Keep the native stream result flat. A public sum with a multiword
+// payload retains a new allocation for every chunk in S0. A missing
+// outer value rejects the span. Only EOF lacks a continuation.
+let {pub} trim_output :
+  mut (array u8 65536) -> u32 -> scanner -> bool ->
+    option (u32, u32, option scanner) / state :=
+  | buf stop current eof -> match trim_stream buf stop current eof with
+    | none -> none
+    | some (written, next) -> match word_end written with
+      | none -> none
+      | some words -> match eof with
+        | true  -> some (words, written, none)
+        | false -> some (words, written, some next)
+
 // Validate the entire span before the adapter can write any of it.
 // Only a nonfinal block needs a scanner for the next read.
 let {pub} block := (
@@ -104,13 +118,11 @@ let {pub} block := (
 
 let {pub} trim_block :
   mut (array u8 65536) -> u32 -> scanner -> bool -> block / state :=
-  | buf stop current eof -> match trim_stream buf stop current eof with
+  | buf stop current eof -> match trim_output buf stop current eof with
     | none -> rejected_block
-    | some (written, next) -> match word_end written with
-      | none -> rejected_block
-      | some words -> match eof with
-        | true  -> final_block (words := words, stop := written)
-        | false -> more_blocks (words := words, stop := written, next := next)
+    | some (words, written, none) -> final_block (words := words, stop := written)
+    | some (words, written, some next) ->
+      more_blocks (words := words, stop := written, next := next)
 
 let {pub} tail_byte : ref (array u8 65536) -> u32 -> u32 -> option u8 :=
   | buf at stop when at < stop ∧ at < 65536 -> some buf[at]

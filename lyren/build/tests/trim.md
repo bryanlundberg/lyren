@@ -48,3 +48,20 @@ For a reference, divide the same join at the start of a top-level
 in the first part. Trim each part separately and concatenate the replies
 without inserting a separator. Repeat with a split after the first third.
 Both references and the single run must agree byte for byte and exit zero.
+
+## Space retained between reads
+
+Compare `trim_output` with the `trim_block` compatibility interface in
+[the full module](../trim/trim.lyr). Use separate native callers with
+the default S0 arena. Allocate one 65,536-byte buffer, fill offsets
+1 through 65,535 with `a` and start at `initial ()`. Pass stop 65,536
+and EOF false. Require a continuation and 65,535 output bytes. Reuse
+the scanner and the same buffer without copying it. All bytes remain
+`a`, including the last input byte.
+
+After 0, 1, 8 and 22 calls, find the largest final `alloc` that succeeds
+in a fresh run. Write its size modulo 256 and retry with one more byte.
+The extra byte must fail. With the current native lowering, `trim_block`
+leaves 24 fewer bytes per call for that allocation. The stream path
+must leave the same space as at zero calls. Repeat with stop 2 and
+24,000 calls to separate allocation growth from per-byte fuel use.
