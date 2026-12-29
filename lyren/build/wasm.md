@@ -61,7 +61,7 @@ filters. The other profiles for WebAssembly refuse such a target.
 | | |
 | --- | --- |
 | Memory | 32 MiB for a program that allocates, all from the start. One for the host has more, so `oom` comes earlier here |
-| Streams | The three of the process. `wasip2` imports only those that the program uses. A read gives one byte, and one that fails is a trap |
+| Streams | The three of the process. `wasip2` imports only those that the program uses. A read that fails is a failure of the program, as on the host |
 | Status | That of `main` with `wasip1`. A component of WASI 0.2 can only tell success from failure, so each status above 0 is 1 |
 | Arguments | With `wasip1`. A `wasip2` profile refuses a program that asks for them |
 | [Files](#files) | With `wasip1`. A `wasip2` profile refuses a program that uses them |
@@ -110,15 +110,16 @@ settings that it chose for each compiler. The first two are those of
 
 | Program | `wasip1` | `wasip2` | Wado | C | MoonBit | Zig | Rust |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [hello](../../tests/next/commands/hello.lyr), a line of text | 230 | 879 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
-| [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 5,066 | 6,008 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
-| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 18,207 | 19,528 | 26,106 | 36,316 | | 47,393 | 91,141 |
+| [hello](../../tests/next/commands/hello.lyr), a line of text | 198 | 780 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
+| [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 4,678 | 5,420 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
+| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 8,878 | 9,943 | 26,106 | 36,316 | | 47,393 | 91,141 |
 
 Its page says that Wado makes components of Preview 3, and that the C, Zig, Rust and MoonBit
 programs are modules for Preview 1. So `wasip2` stands beside the first and `wasip1` beside
 the others. It has MoonBit 0.10.14, the last one that its package for WASI builds with. The
 programs do the same work, each in its own language and with its own library. That comparison
 also has a highlighter for SQL, which has no counterpart here.
+[commands.md](../../.x/bench/commands.md) has more programs beside MoonBit, and how fast they are.
 
 The [WASI checks](../../.x/command_tests.lyr) build these programs for both and for the host,
 hold the output, the error output and the status of all three together in Wasmtime, and fail if

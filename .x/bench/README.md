@@ -12,6 +12,8 @@ What each [newer pass](optimizer.md) of the optimizer brings has two pages, of w
 [fewer calls](calls.md), the [time that the passes take](optimize.md), the [time of a check](checker.md) and the
 [time of lyr itself](driver.md).
 Another one has a loop that takes [four items a round](window.md).
+[Commands for WebAssembly](commands.md) are held against those of MoonBit and Wado, in bytes and
+in milliseconds.
 What changed for [containers in place](containers.md) and for programs with
 [other workers](workers.md) stands on pages of their own.
 
