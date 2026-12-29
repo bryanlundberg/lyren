@@ -53,7 +53,7 @@ must name the reference on stderr and leave stdout empty. The runtime
 control ends a 65538-byte sample in NUL and LF, then checks the
 separator and all following bytes.
 
-The [builder controls](groups.lyr) run in `groups DIR/ --destruction`
+The [builder controls](seed.lyr) run in `groups DIR/ --destruction`
 after the saved image checks. The request filter uses
 `--seed-trial DIR/` to make a new `defaults-seed-N` directory under DIR
 and link only `defaults-prefix` from its parent. On an occupied name
@@ -374,6 +374,14 @@ surplus argument. The missing and empty file controls start at `E`,
 since `C` alone reads the checker input. Keep the explicit end after
 `D` so a gap fails the suite. Sharing each process call across modes
 leaves room for both consumers under the generator's output limit.
+
+In a fresh [trial](seed.lyr), give the request filter a missing name,
+a different valid unit name (`check`) and a surplus argument after
+`--generate DIR/ observe`. Also try surplus arguments on `--bind`,
+`--verify-seed` and `--seed-trial`. Each invocation must fail quietly
+and leave the NUL inside the original `defaults-source` intact. An
+accidental launch could still exit 1 because there is no parser in
+this directory. It would overwrite that file before trying to parse.
 
 Binary requests copy stdin before any file arguments. A single
 file for `C`, `E`, `L` or `D` fails quietly on a read error. A batch

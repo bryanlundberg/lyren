@@ -35,7 +35,8 @@ The driver builds the request filter first. Its `--unit NAME` writes
 time and process. The observer and controls import the observation plan
 and [settling helper](stages/stages.lyr). Both `controls` and `groups`
 import the [binary request checks](probes/probes.lyr) as `env.probes`.
-Only `groups` imports the [destruction table](traces/traces.lyr).
+Only `groups` imports the [seed controls](seed.lyr) and the
+[destruction table](traces/traces.lyr).
 The filter closes each package source with its module header. An unknown
 name fails before the first byte. A failed read stops the build before
 the parser can consume a partial unit.
