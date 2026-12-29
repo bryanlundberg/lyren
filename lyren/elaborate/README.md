@@ -306,9 +306,11 @@ writes the image of its source, and request `C` of the checker the checked
 image `LTC1`, which [settle.lyr](settle.lyr) describes. Request `M` writes the
 same image under the name `LTM1` and behind it the [marks](marks.lyr): for each
 node its type and what a name denotes, so a filter that comes later computes no
-type again. A unit with a verdict has no marks, and `M` gives it the image of `C`.
-Where an index is no numeral or a value enters a refinement, both requests write the marks, since the prover reads
-them, also beside a verdict.
+type again. After a refusal, `M` gives the image of `C`.
+Both requests keep marks even beside a verdict when a check needs them.
+The prover reads them for symbolic indexes and refinements. The
+[linear capture check](usages.md#passing-a-callback-to-a-traversal) uses
+them to follow each callback to the input that must invoke it.
 
 ### Index trace format
 

@@ -1,0 +1,211 @@
+// A partial application that owns a linear input must run. The first filter
+// already limits it to one call. Here the marks identify the local and the
+// callback parameter independently of their spellings.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Find the binding whose initializer is this prefix. The parser writes
+// children before parents. Check the actual child link as well as the order.
+let prefix_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e prefix node -> match true with
+    | _ when opposite (node < load_word b 20) -> 0
+    | _ when opposite (elaborate_step e 0)    -> 0
+    | _ when node_with b node tree_binding 0 -> match binding_value b node = prefix with
+      | true  -> node
+      | false -> 0
+    | _ when node_with b node tree_group 40  ->
+      prefix_binding b e prefix (node + 20)
+    | _                                      -> 0
+
+let binding_value : bytes -> u32 -> u32 :=
+  | b node -> unwrapped b (last_sibling b (first_child b node))
+
+let direct_clause : bytes -> bytes -> u32 -> u32 :=
+  | b e call -> match node_kind b call = tree_apply with
+    | false -> 0
+    | true  -> (
+      let head    := unwrapped b (first_child b call);
+      let meaning := marked_meaning e head;
+      match true with
+        | _ when opposite (node_kind b head = tree_name) -> 0
+        | _ when opposite (names_declaration meaning)    -> 0
+        | _ -> match only_clause b (declared_value e meaning) with
+          | 0 -> 0
+          | clause when clause_guard b clause = 0 -> clause
+          | _                                     -> 0
+    )
+
+// Pair the supplied arguments with the clause inputs. Only the last
+// explicit input may still be waiting for a value.
+let one_left : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e pattern argument -> match true with
+    | _ when pattern = 0      -> false
+    | _ when braced b pattern -> false
+    | _ when argument = 0     -> next_sibling b pattern = 0
+    | _ when opposite (elaborate_step e 0) -> false
+    | _ -> one_left b e (next_sibling b pattern) (next_sibling b argument)
+
+// Only values that cannot fail or suspend before the call. A checked
+// array access below needs a known length and an in-bounds numeral.
+let ready_value : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node with
+    | 1  -> 0 < local_binder e node
+    | 2  -> true
+    | 8  -> unit_group b node
+    | 29 -> ready_elements b e (first_child b node)
+    | _  -> false
+
+let ready_elements : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match true with
+    | _ when node = 0 -> true
+    | _ when opposite (elaborate_step e 0)  -> false
+    | _ when node_kind b node = tree_number -> ready_elements b e (next_sibling b node)
+    | _ when storage_name b e node = 0      -> false
+    | _                                     -> ready_elements b e (next_sibling b node)
+
+let ready_operand : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node = tree_index with
+    | false -> ready_value b e node
+    | true  -> (
+      let array := first_child b node;
+      let index := place_index b node;
+      let ty    := marked_type b e array;
+      match true with
+        | _ when storage_name b e array = 0              -> false
+        | _ when opposite (plain_count b index)          -> false
+        | _ when 0 < next_sibling b index                -> false
+        | _ when opposite (type_kind e ty = type_array)  -> false
+        | _ when opposite (closed_index (index_of e ty)) -> false
+        | _ -> word_value b index < index_of e ty
+    )
+
+// A local directly called with its last argument consumes the prefix.
+// A traversal can instead take it as an input and do the calling.
+let require_call : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e prefix at -> match true with
+    // A prior refusal can leave the call without marks. Keep that verdict.
+    | _ when 0 < load_word e checker_verdict -> 0
+    | _ when opposite (runs_of e (marked_type b e prefix) = runs_once) ->
+      unsupported e missing_generic at
+    | _ -> (
+      let bound := prefix_binding b e prefix (prefix + 20);
+      match direct_clause b e prefix with
+        | 0                -> unsupported e missing_generic at
+        | _ when bound = 0 -> unsupported e missing_generic at
+        | clause -> (
+          let patterns := first_child b (first_child b clause);
+          let args     := next_sibling b (first_child b prefix);
+          match one_left b e patterns args with
+            | true  -> require_bound_call b e bound at
+            | false -> unsupported e missing_generic at
+        )
+    )
+
+let require_bound_call : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e bound at -> (
+    let name := plain_name b (first_child b bound);
+    let step := next_sibling b bound;
+    let call := match node_with b step tree_binding 0 with
+      | true  -> binding_value b step
+      | false -> unwrapped b step;
+    match true with
+      | _ when name = 0        -> unsupported e missing_generic at
+      | _ when wildcard b name -> reject_because e reason_unused 0 rule_ownership at
+      | _ when step = 0        -> reject_because e reason_unused 0 rule_ownership at
+      | _ when calls_bound b e name call -> 0
+      | _ when 0 < next_sibling b step   -> require_visit b e name call step at
+      | _ when node_kind b call = tree_number ->
+        reject_because e reason_unused 0 rule_ownership (node_start b name)
+      | _ when unit_group b call ->
+        reject_because e reason_unused 0 rule_ownership (node_start b name)
+      | _                        -> require_visit b e name call step at
+  )
+
+let calls_bound : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e name call -> match only_argument b call with
+    | 0 -> false
+    | argument -> match storage_name b e (unwrapped b (first_child b call)) = name with
+      | false -> false
+      | true  -> ready_value b e argument
+
+// Match actuals to formals, keeping the callback by binding identity.
+// Nothing before or after it may leave early. A remaining pattern means
+// that the body does not run yet.
+let visit_input : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) ->
+  (u32, u32, u32) :=
+  | b e name pattern given (found, use) -> match true with
+    | _ when given = 0        -> (found, pattern, use)
+    | _ when pattern = 0      -> (0, 0, 0)
+    | _ when braced b pattern -> (0, 0, 0)
+    | _ when opposite (elaborate_step e 0) -> (0, 0, 0)
+    | _ -> (
+      let arg  := unwrapped b given;
+      let more := next_sibling b given;
+      let rest := next_sibling b pattern;
+      match true with
+        | _ when storage_name b e arg = name ->
+          visit_input b e name rest more (input_name b pattern, arg)
+        | _ when ready_value b e arg -> visit_input b e name rest more (found, use)
+        | _                          -> (0, 0, 0)
+    )
+
+// A strict visit ends in f x. With one more input it only holds f,
+// so the new local must itself be invoked before anything can intervene.
+let require_visit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e name call step at -> match direct_clause b e call with
+    | 0 -> unsupported e missing_generic at
+    | clause -> (
+      let patterns := first_child b (first_child b clause);
+      let args     := next_sibling b (first_child b call);
+      let (input, rest, use) := visit_input b e name patterns args (0, 0);
+      let body := unwrapped b (clause_body b clause);
+      match true with
+        | _ when input = 0               -> unsupported e missing_generic at
+        | _ when rest = 0                -> visit_body b e input body (node_start b use)
+        | _ when braced b rest           -> unsupported e missing_generic at
+        | _ when 0 < next_sibling b rest -> unsupported e missing_generic at
+        | _ when opposite (node_with b step tree_binding 0) ->
+          unsupported e missing_generic at
+        | _ when opposite (runs_of e (marked_type b e call) = runs_once) ->
+          unsupported e missing_generic at
+        | _ when elaborate_step e at -> (
+          let _ := visit_body b e input body (node_start b use);
+          match elaborate_failed e with
+            | true  -> 0
+            | false -> require_bound_call b e step at
+        )
+        | _                          -> 0
+    )
+
+// Each arm must invoke the same input. An ordinary result leaves the
+// capture unused. A result that could itself carry it needs another proof.
+let visit_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e input body at -> (
+    let head := first_child b body;
+    match true with
+      | _ when opposite (elaborate_step e at) -> 0
+      | _ when node_kind b body = tree_match  -> match ready_value b e head with
+        | false -> unsupported e missing_generic at
+        | true  -> visit_arms b e input (first_child b (next_sibling b head)) at
+      | _ when node_kind b body = tree_number ->
+        reject_because e reason_unused 0 rule_ownership at
+      | _ when unit_group b body -> reject_because e reason_unused 0 rule_ownership at
+      | _ when only_argument b body = 0 -> unsupported e missing_generic at
+      | _ when opposite (ready_operand b e (only_argument b body)) ->
+        unsupported e missing_generic at
+      | _ when storage_name b e (unwrapped b head) = input -> 0
+      | _ -> unsupported e missing_generic at
+  )
+
+let visit_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e input arm at -> match true with
+    | _ when arm = 0                -> unsupported e missing_generic at
+    | _ when 0 < clause_guard b arm -> unsupported e missing_generic at
+    | _ -> (
+      let _ := visit_body b e input (unwrapped b (clause_body b arm)) at;
+      match next_sibling b arm with
+        | _ when elaborate_failed e -> 0
+        | 0    -> 0
+        | more -> visit_arms b e input more at
+    )

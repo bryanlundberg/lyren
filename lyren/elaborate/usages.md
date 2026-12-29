@@ -97,11 +97,24 @@ once per element of a fixed array. An empty visit drops a captured ticket. A vis
 with one element lets the callback consume the ticket, and a visit with two elements
 requires a callback that can run twice (INF.USE.036–039).
 
-A linear capture also requires a call on every path. The [call count](calls.md#inputs)
-bounds how often a callback may run, so it cannot by itself rule out a skipped call.
-[close_duties](duties.lyr) stops at the partial application that would capture a
-linear value, before the visit can take it (INF.USE.017–019). Passing the linear
-state explicitly lets the checker follow each use in the body (INF.USE.029–031).
+A partial application that holds a linear input must run exactly once.
+The [call count](calls.md#inputs) rules out a second call.
+[close_duties](duties.lyr) leaves the other question to the settling filter.
+[linear_calls.lyr](linear_calls.lyr) checks the uses of the local that holds
+the prefix and the input that receives it, by their binding identities.
+
+- The prefix needs one more argument. The next step calls it directly or
+  passes it to a single unguarded clause. The clause must call the input
+  on every path. The arms of a match count separately. A visit that returns
+  zero without calling the input leaves the duty unused (INF.USE.017–019).
+- If the visit still needs one argument, its body has not run. The local
+  that holds this second prefix has to run in turn. See INF.USE.020 and
+  [the skipped and repeated calls](../.x/tests/inference/usage/prefixes.lyr).
+- This check follows adjacent steps with simple arguments such as locals,
+  numerals and arrays of them. A callback may take an element at a known
+  in-bounds index. Guards, intervening computations and arguments that
+  could leave early still need a proof of use. Passing the linear state
+  explicitly lets the checker follow it in the body (INF.USE.029–031).
 
 ## In a type
 
