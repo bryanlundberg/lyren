@@ -1,10 +1,10 @@
 // Texts in quotes, as a Lyren source holds them. A quote, a backslash and
 // every byte that is not printable ASCII stand behind a backslash, so any
 // region of bytes becomes one line.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
-let env.package.encoding.quoted.(decoded_width, read_byte, write_byte)
+let env.package.encoding.quoted.(decoded_width, delimiter, read_byte, write_byte)
 let {pub} env.package.encoding.quoted.(decoded, means, width, wrong)
 
 let {pub} encode : bytes -> bytes :=
@@ -16,22 +16,19 @@ let {pub} encode : bytes -> bytes :=
 
 // The S0 adapter walks both buffers and keeps the bounds trap of put.
 let {pub} into : bytes -> bytes -> u32 -> u32 :=
-  | region text at -> (
-    let _    := put (region, at, 34);
-    let stop := put_from region text 0 (at + 1);
-    let _    := put (region, stop, 34);
-    stop + 1
-  )
+  | region text at -> put_from region text 0 (delimiter region at)
 
-let put_from : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | region text from at -> match from with
-    | _ when from < size text -> (
-      let (fits, stop) := write_byte region (get (text, from)) at;
-      match fits with
-        | true  -> put_from region text (from + 1) stop
-        | false -> put (region, size region, 0)
-    )
-    | _                       -> at
+// At the input length write the closing quote. One step later return its stop.
+let put_from : bytes -> bytes -> u32 -> (bool, u32) -> u32 :=
+  | region text from (fits, at) -> match fits with
+    | false -> put (region, size region, 0)
+    | true  -> match from with
+      | _ when from < size text -> (
+        let next := write_byte region (get (text, from)) at;
+        put_from region text (from + 1) next
+      )
+      | _ when from = size text -> put_from region text (from + 1) (delimiter region at)
+      | _                       -> at
 
 // What a text in quotes means, or the index of the first byte that has no
 // meaning there. The index is the end of the text if the last quote is
