@@ -35,11 +35,11 @@ let tell_applied : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> rest;
     let domain := arrow_domain b (result_node g b code);
     let shown  := match true with
-      | _ when applied = 0 -> 0
-      | _ when domain = 0  -> 0
+      | _ when domain = 0 -> 0
       | _ when opposite (free_letter g b domain) -> 0
       | _ when 0 < known_type g b row domain     -> 0
-      | _ -> shown_domain g b (unwrapped b applied);
+      | _ when applied = 0 -> callback_domain g node
+      | _                  -> shown_domain g b (unwrapped b applied);
     match true with
       | _ when shown = 0               -> 0
       | _ when function_or_arrow shown -> 0
@@ -63,3 +63,70 @@ let arrow_domain : bytes -> u32 -> u32 :=
       | true  -> first_child b arrow
       | false -> 0
   )
+
+// A call passed as a callback can learn the same domain as an applied head.
+// Keep it on that call alone, even when its arguments contain further calls.
+let generate_callback := 58976
+
+let callback_domain : bytes -> u32 -> u32 :=
+  | g node -> match load_word g generate_callback = node with
+    | true  -> load_word g (generate_callback + 4)
+    | false -> 0
+
+let callback_argument :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, bool) :=
+  | g b row pattern argument expected early -> (
+    let shared := written_ref b (input_written b pattern);
+    let node   := unwrapped b argument;
+    let domain := match true with
+      | _ when row = 0 -> 0
+      | _ when ran_early b argument early               -> 0
+      | _ when opposite (node_kind b node = tree_apply) -> 0
+      | _ -> arrow_domain b (input_written b pattern);
+    match domain with
+      | 0 -> argument_value_for g b argument expected early shared
+      | _ -> (
+        let shown := match known_type g b row domain with
+          | 0  -> later_domain g b domain (next_sibling b pattern)
+            (next_sibling b argument)
+          | ty -> ty;
+        let saved := load_word g generate_callback;
+        let prior := load_word g (generate_callback + 4);
+        let _     := store_word g generate_callback node;
+        let _     := store_word g (generate_callback + 4) shown;
+        let (ty, value, temp) := lower_argument_for g b argument expected shared;
+        let _ := store_word g generate_callback saved;
+        let _ := store_word g (generate_callback + 4) prior;
+        (ty, value, temp)
+      )
+  )
+
+// Read only the shared letter. The call still matches the whole argument when
+// it runs, including any other parameters of the same sum.
+let later_domain : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b domain pattern argument -> match true with
+    | _ when pattern = 0  -> 0
+    | _ when argument = 0 -> 0
+    | _ when opposite (free_letter g b domain) -> 0
+    | _ -> (
+      let written := unwrapped b (input_written b pattern);
+      let shown   := match mentions_letter g b written domain with
+        | false -> 0
+        | true  -> shown_domain g b (unwrapped b argument);
+      match true with
+        | _ when shown = 0 ->
+          later_domain g b domain (next_sibling b pattern) (next_sibling b argument)
+        | _ when free_letter g b written -> shown
+        | _                              -> instance_domain g b domain written shown
+    )
+
+let instance_domain : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b domain written shown -> match applied_template g b written with
+    | 0 -> 0
+    | code when instance_of g shown (code - 1) -> (
+      let first := next_sibling b (first_child b written);
+      match letter_at g b first domain (declared_meaning g (code - 1)) with
+        | 0         -> 0
+        | parameter -> applied_argument g b shown parameter
+    )
+    | _                                        -> 0
