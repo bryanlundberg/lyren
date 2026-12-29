@@ -107,8 +107,10 @@ the same mutation left both the edges and walks transcripts unchanged.
 
 ## [4072](https://github.com/ubugeeei-prod/lyren/issues/4072) · Window validation
 
-[window.lyr](window.lyr) emits a five-block graph and the proposed replacement
-of `x + 3 < n` by 1. Remove each required true edge in turn and search for a
+[The full Lyren generator](run/window.lyr) gives [the runner](run/graphs.lyr)
+a five-block graph and the proposed replacement of `x + 3 < n` by 1.
+The same terminators drive the assembly text and the reachability check.
+Remove each required true edge in turn and search for a
 path to the use. In G both tests dominate. M branches on a flag instead of
 `3 < n`. In J the flag can bypass that test and join the other path.
 Separately, over all byte pairs, `x < n - 3` admits 759 counterexamples to
@@ -119,8 +121,11 @@ the input in M and J byte for byte. Verify all nine modules. Compare eight
 executions per graph, including wrap boundaries. At `x = n = 0` and flag 1, both bad
 proposals change 0 to 1. An inconclusive run stops the experiment.
 The byte sweep alone cannot establish a theorem for 32 bits.
-[Suite 52](../compiler/coda/graph/README.md#passes) uses the same generator
-in CI and checks the expected results of all eight runs in both wire formats.
+[Suite 52](../compiler/coda/graph/README.md#passes) compiles the standalone
+[S0 generator](window.lyr) with C0 in a copy containing only the suite inputs.
+It checks the expected results of all eight runs in both wire formats.
+Keep the two generators in agreement for each shape (`G`, `M`, `J`) and
+request (`I` for input, `P` for proposal, `V` for validation).
 
 ## [4073](https://github.com/ubugeeei-prod/lyren/issues/4073) · Mutation of library laws
 
