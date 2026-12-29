@@ -5,7 +5,7 @@
 // would ask for storage, and it never wraps.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 
 // a + b, a - b or a * b at node, whose operands are first and second.
 let exact_operation :
@@ -26,6 +26,27 @@ let matched_bits := 58964
 
 let matched_name := 49328
 
+// Measure before pushing the local so a name in the initializer still
+// denotes its outer binding. Only an immutable, direct exact value keeps
+// a bound. A place may be overwritten and a wildcard pushes no local.
+let bind_initial :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b pattern value ty operand marks rest -> (
+    let bits := match true with
+      | _ when opposite (is_exact ty) -> exact_bits
+      | _ when 0 < marks              -> exact_bits
+      | _ when generation_failed g    -> exact_bits
+      | _                             -> magnitude_bits g b value;
+    let index := local_count g;
+    let bound := bind_lowered g b pattern ty operand marks rest;
+    let _     := match true with
+      | _ when opposite (bits < exact_bits)     -> 0
+      | _ when opposite (index < local_count g) -> 0
+      | _ when local_type g index = ty -> put (g, local_record index + 15, bits)
+      | _                              -> 0;
+    bound
+  )
+
 // How many bits the number of an expression has at most, apart from its sign. What the
 // source does not tell may fill the words of its type.
 let magnitude_bits : bytes -> bytes -> u32 -> u32 :=
@@ -38,7 +59,7 @@ let magnitude_within : bytes -> bytes -> u32 -> u32 :=
     let left  := child_of b node;
     let named := explicit_number g b node;
     match true with
-      | _ when numeral_node b node -> spelled_bits b (unsigned_number b node)
+      | _ when numeral_node b node -> spelled_bits g b (unsigned_number b node)
       | _ when node_kind b node = tree_infix -> (
         let first  := magnitude_bits g b left;
         let second := magnitude_bits g b (sibling_of b left);
@@ -52,7 +73,9 @@ let magnitude_within : bytes -> bytes -> u32 -> u32 :=
         | 0 -> exact_bits
         | i when local_name g (i - 1) = load_word g matched_name ->
           load_word g matched_bits
-        | _                                                      -> exact_bits
+        | i -> match get (g, local_record (i - 1) + 15) with
+          | 0    -> exact_bits
+          | bits -> bits
       | _ when named = 0                 -> exact_bits
       | _ when opposite (is_exact named) -> integer_bits named
       | _ -> (
@@ -65,16 +88,21 @@ let magnitude_within : bytes -> bytes -> u32 -> u32 :=
       )
   )
 
-// The bits that so many digits can fill: four for one in hex and less than 10 / 3 for a
-// decimal one. The x of a hex numeral counts as a digit. A longer numeral counts as one
-// that is too great, so that no sum of such counts wraps.
-let spelled_bits : bytes -> u32 -> u32 :=
-  | b number -> (
-    let digits := node_end b number - node_start b number;
-    let bits   := match source_byte b (node_start b number + 1) with
-      | 120 -> digits * 4
-      | _   -> digits * 10 / 3 + 1;
-    match digits < exact_bits with
-      | true  -> bits
-      | false -> exact_bits * 4
-  )
+// An exponent can contribute many more bits than its spelling. Read
+// the unsigned magnitude through the same digit reader as the operand.
+let spelled_bits : bytes -> bytes -> u32 -> u32 :=
+  | g b number -> match read_number g b number with
+    | 0 -> magnitude_words g generate_number_words
+    | _ -> exact_bits
+
+let magnitude_words : bytes -> u32 -> u32 :=
+  | g words -> match words with
+    | 0 -> 1
+    | _ -> match number_word_at g (words - 1) with
+      | 0   -> magnitude_words g (words - 1)
+      | top -> magnitude_top top ((words - 1) * 32)
+
+let magnitude_top : u32 -> u32 -> u32 :=
+  | word bits -> match word with
+    | 0 -> bits
+    | _ -> magnitude_top (word / 2) (bits + 1)

@@ -22,9 +22,17 @@ A `nat` is 160 bits and an `int` 160 with its sign, inline and without storage, 
 holds every number of a fixed width here. Nothing wraps: `+`, `-` and `*` count the bits
 that their result can have, from
 
-- the digits of a numeral, including one bound by matching `some` on a literal,
+- the decoded magnitude of a numeral, including one matched under `some`,
 - the width of `x` under `nat x` or `int x`,
-- the operands of an operator inside.
+- the operands of an operator inside,
+- an immutable local whose initializer has a bound.
+
+A short spelling such as `1e19` needs 64 bits. Its square fits, but its cube needs
+190 bits. The generator reads the magnitude before applying a sign. It saves a
+bound with the local after reading the initializer in the outer scope, so a new
+binding of the same name cannot use the old bound by mistake. See the
+[placement examples](../../tests/compiler/placement/lists/exact.txt) and
+[grid capacity](../../tests/programs/grid_capacity.lyr).
 
 Any other operand may fill its words. A result that may need more is unsupported
 `expression`. So `nat 18446744073709551615 + nat 1` runs, and so does `nat x * nat x` of
@@ -45,5 +53,5 @@ shows.
 ## Not yet
 
 - Integers of more than 128 bits, unsupported `name`.
-- Sums of exact numbers behind a let binding, as `y + 1` after `let y := nat x;`.
+- Bounds across mutable places and calls whose result type alone gives no range.
 - A cell of a `nat` or an `int`, as of a `u128`.
