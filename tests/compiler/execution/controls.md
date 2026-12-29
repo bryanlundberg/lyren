@@ -334,6 +334,8 @@ Each of these changes made the replay fail when its cases were added.
   `(7, (7, 1))`.
 - Ending no origin on a conflicting access. Cases ptr_stale_shared,
   ptr_owner_read, ptr_callee_write and ptr_kept_loan then complete.
+- Deriving a loan from the value alone loses its path. Case ptr_element_changed
+  then stops as `unsupported 3` before the conflicting pointer read.
 - Not asking whether the storage lives. Cases ptr_ended_input, ptr_new_input,
   ptr_ended_write and ptr_lent_temporary then complete.
 - Giving the pointer at the start of the place for every address. Cases ptr_past_read

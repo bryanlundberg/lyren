@@ -511,6 +511,7 @@ Each case changes one thing next to a row or another case.
 | [ptr_part_pushed](cases/ptr_part_pushed.lyr) | ptr_part_moved | A push may grow the vec and move its elements: `invalid 9`. |
 | [ptr_part_record](cases/ptr_part_record.lyr) | ptr_part_array | `p := e;` writes the field too: `invalid 9`. |
 | [ptr_part_lent](cases/ptr_part_lent.lyr) | ptr_part_record | The `mut` loan of the record takes its field along: `invalid 9`. |
+| [ptr_element_changed](cases/ptr_element_changed.lyr) | ptr_other_element | Lending the same element for writing ends its shared pointer even when the callee ignores it: `invalid 9`. |
 | [ptr_part_ended](cases/ptr_part_ended.lyr) | ptr_part_array | The array ends with its group: `invalid 8`. |
 | [ptr_payload_ended](cases/ptr_payload_ended.lyr) | ptr_bound_payload | The copy `n` ends with its arm: `invalid 8`. |
 | [ptr_box](cases/ptr_box.lyr) | ptr_bound_payload | A pointer to a value with an owner in it is not followed yet: `unsupported 1`. |

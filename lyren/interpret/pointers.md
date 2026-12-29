@@ -40,8 +40,10 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   local and the steps from there, as `rows`, 1, `left` for `q.rows[1].left`. The indices
   run when the pointer is made, and one past the length fails as `xs[i]` does. Two
   places overlap if the steps of one begin with those of the other, and only then does
-  an access of one conflict with a pointer to the other. A push, a pop and a call that
-  takes a `mut` loan count as a write of the whole, and so does a move.
+  an access of one conflict with a pointer to the other. Lending a scalar field or
+  element to a `ref` or `mut` input keeps its path, including the index evaluated once
+  at the call. A `mut` loan counts as a write of the place it takes, even if the callee
+  never writes. A push, a pop and a move count as writes of the whole.
 - **Names in patterns.** `n` of `some n` is a copy with a scope of its own, by
   [chapter 26](../.x/spec/26-destruction.md). A pointer to it lasts as long as the arm, and a
   write of the option does not reach it.
