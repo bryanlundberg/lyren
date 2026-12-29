@@ -47,10 +47,10 @@ let env.package.capacity.entries.(
 let env.package.capacity.weights.(
   add_candidate, b0_library, b0_program, binary_target, complete_lines, empty,
   field_start, file_owner, full_order, graph_target, include_size, library_target,
-  merge_step, native_program, note_layout, order_for, package_target, profile_target,
-  progress, release_pending, release_ranked, request_bounds, reset_marks, retained_use,
-  runs, select_row, standing_of, start_merge, start_release, target_layout, totals,
-  use_run, wasm_program,
+  merge_step, native_program, note_layout, order_for, package_target, product_row,
+  profile_target, progress, release_pending, release_ranked, request_bounds,
+  reset_marks, retained_use, runs, save_prefix, select_row, standing_of, start_merge,
+  start_release, target_layout, totals, use_run, wasm_program,
 )
 let env.std.doc.buffer.(add_byte, add_range, add_text, copy_range)
 let env.std.io.input.(all, fill, more)
@@ -80,7 +80,7 @@ let answer : bytes -> u32 -> bytes -> u32 :=
     let _       := add_files entries linked root width files n;
     let limit   := add_notes entries (end + 1) last 1;
     let tags    := ("profile", "package", "library", "binary", "suite");
-    let seen    := add_graph entries rows end [] "" root_rows tags;
+    let seen    := add_graph entries rows end [] (0, "") root_rows tags;
     let (pending, tally) := weigh entries budget seen;
     let current := start_release tally;
     let mode    := order_for tally budget;
@@ -203,12 +203,12 @@ let mark_row : bytes -> entry_mark -> bool -> u32 -> u32 :=
       | false -> write 256
 
 // The files that a profile can produce.
-let output := new (profile : bytes, kind : products)
+let output := new (profile : bytes, kind : products, prefix : bytes)
 
 // The graph names the products of each target in each profile, and the rows of
 // each module. Its profiles come before its packages.
 let add_graph :
-  table -> u32 -> u32 -> [output] -> bytes -> view ->
+  table -> u32 -> u32 -> [output] -> (u32, bytes) -> view ->
     (bytes, bytes, bytes, bytes, bytes) -> view :=
   | entries at end outputs package seen tags -> match at with
     | _ when at = end -> seen
@@ -227,7 +227,7 @@ let add_graph :
           match tag with
             | profile_target -> (
               let kind := products_of input (second + 1) third;
-              let made := output (profile := name, kind := kind);
+              let made := output (profile := name, kind := kind, prefix := alloc 8);
               add_graph entries next end [made, ..outputs] package seen tags
             )
             | package_target -> (
@@ -236,7 +236,7 @@ let add_graph :
               let path   := alloc (size prefix + size name);
               let _      := add_text path (add_text path 0 prefix) name;
               let _      := mark entries active_target path;
-              add_graph entries next end outputs name scope tags
+              add_graph entries next end outputs (first, name) scope tags
             )
             | library_target -> (
               let _ := add_targets entries outputs package name true;
@@ -249,12 +249,13 @@ let add_graph :
         )
     )
 
-let add_targets : table -> [output] -> bytes -> bytes -> bool -> u32 :=
+let add_targets : table -> [output] -> (u32, bytes) -> bytes -> bool -> u32 :=
   | entries outputs package target library -> match outputs with
     | [] -> 0
-    | [output (profile := profile, kind := kind), ..rest] -> (
-      let (made, (form, length)) :=
-        target_layout kind library (size profile) (size package) (size target);
+    | [output (profile := profile, kind := kind, prefix := cache), ..rest] -> (
+      let (position, folder) := package;
+      let (made, (form, _)) :=
+        target_layout kind library (size profile) (size folder) (size target);
       let _ := match made with
         | false -> 0
         | true  -> (
@@ -263,12 +264,12 @@ let add_targets : table -> [output] -> bytes -> bytes -> bool -> u32 :=
             | b0_library     -> ".b0lib"
             | wasm_program   -> ".wasm"
             | native_program -> "";
-          let path := alloc (length + size ending);
-          let i    := add_text path 0 profile;
-          let j    := add_text path (add_byte path i 47) package;
-          let k    := add_text path (add_byte path j 47) target;
-          let _    := add_text path k ending;
-          mark entries active_target path
+          let table (input := input, cells := cells, rows := rows) := entries;
+          let ((found, row), seed) := product_row cells input rows profile folder
+            target ending position cache;
+          match save_prefix cache position seed with
+            | true  -> mark_row cells active_target found row
+            | false -> write 256
         );
       add_targets entries rest package target library
     )

@@ -184,6 +184,20 @@ listed product and key accordingly. Expect the same answer. Change
 `suite` to `library` and all four `.b0` suffixes to `.b0lib`. Only the
 dev profile produces libraries. The reply now has 49 bytes.
 
+Repeat the six-profile binary case with 100,000 targets ending at
+`x99999`. Keep the last target and its key and expect the same 43 bytes
+for `y`. Building a path for every pair of profile and target could exhaust
+the filter before the last binary even at 80,000 targets.
+
+For a long prefix use the first two profiles above, then `wasip0` through
+`wasip13`, each with backend `wasip1`. Replace `app` throughout with 96
+copies of `a`. Use 25,000 binaries and list the product of `x24999`, its
+key, the product of `y` and its key as above. Expect only the latter two
+paths, 229 bytes in all. Hashing the package again at every target could
+exhaust the instruction budget. Each profile can reuse its prefix only
+within one package row. The [budget suite](budget.lyr) repeats the same
+target name in successive packages to check that boundary.
+
 ## Alternating notes
 
 Use the [two products with a shared prefix](#deep-keys-and-repeated-notes)

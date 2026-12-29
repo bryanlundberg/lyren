@@ -1,6 +1,7 @@
 // The total includes files that the current graph keeps. Only the
 // remaining space can save a candidate from eviction.
 let env.core.(
+  arith.(div, rem),
   array.(slice),
   bool.(bool, false, true),
   effect.(state),
@@ -455,4 +456,85 @@ let {pub} request_bounds : ref (slice u8) -> u32 -> option (u32, u32, u32, u32, 
           | none      -> n;
         some (root, width, rows, end, last)
       )
+  )
+
+// Probe PROFILE/PACKAGE/TARGET plus its extension without allocating
+// a path for every pair of a profile and a graph target.
+let {pub} product_row :
+  ref (slice u8) -> ref (slice u8) -> u32 -> ref (slice u8) -> ref (slice u8) ->
+    ref (slice u8) -> ref (slice u8) -> u32 -> ref (slice u8) -> (option u32, u32) :=
+  | cells input rows profile package target ending position cache
+    when 0 < rows
+      ∧ rows ≤ div (slice.len cells) (entries.columns * 4)
+      ∧ 8 ≤ slice.len cache -> (
+        // A profile owns one saved prefix. Each new package begins at a
+        // different byte. Zero denotes the root before the first package.
+        let prefix := match position with
+          | 0 -> product_prefix profile package
+          | _ when position = entries.word_at cache 0 -> entries.word_at cache 4
+          | _                                         -> product_prefix profile package;
+        let t    := entries.hash_from (slice.len target) target 0 prefix;
+        let hash := entries.hash_from (slice.len ending) ending 0 t;
+        let home := rem hash rows;
+        let row  :=
+          probe_product rows cells input rows home profile package target ending;
+        (row, prefix)
+      )
+  | _ _ _ _ _ _ _ _ _ -> (none, 0)
+
+// Keep the write separate from the lookup that borrows the table and path.
+let {pub} save_prefix : mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | cache position seed when 8 ≤ slice.len cache -> (
+    entries.put_word cache 0 position;
+    entries.put_word cache 4 seed;
+    true
+  )
+  | _ _ _ -> false
+
+let product_prefix : ref (slice u8) -> ref (slice u8) -> u32 :=
+  | profile package -> folder_hash package (folder_hash profile entries.hash_start)
+
+// Include the slash after each directory in the same FNV-1a stream.
+let folder_hash : ref (slice u8) -> u32 -> u32 :=
+  | name seed ->
+    (entries.hash_from (slice.len name) name 0 seed ^ 47) * entries.hash_prime
+
+let probe_product :
+  u32 -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> ref (slice u8) ->
+    ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> option u32 :=
+  | left cells input rows row profile package target ending
+    when 0 < left ∧ 0 < rows -> (
+      let at := entries.entry_word cells row entries.name_start;
+      match entries.entry_word cells row entries.name_size with
+        | 0 -> some row
+        | n when same_product input at n profile package target ending -> some row
+        | _ -> (
+          let next := rem (row + 1) rows;
+          probe_product (left - 1) cells input rows next profile package target ending
+        )
+    )
+  | _ _ _ _ _ _ _ _ _ -> none
+
+// Check both separators even on collisions between equal-length paths.
+let same_product :
+  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    ref (slice u8) -> bool :=
+  | input at n profile package target ending -> (
+    let first  := at + slice.len profile;
+    let second := first + 1 + slice.len package;
+    let suffix := second + 1 + slice.len target;
+    match n with
+      | _
+        when (n = suffix - at + slice.len ending)
+          ∧ first < slice.len input
+          ∧ second < slice.len input -> (
+            match (input[first], input[second]) with
+              | (47, 47) ->
+                entries.matches_name (slice.len profile) input at profile 0
+                  ∧ entries.matches_name (slice.len package) input (first + 1) package 0
+                  ∧ entries.matches_name (slice.len target) input (second + 1) target 0
+                  ∧ entries.matches_name (slice.len ending) input suffix ending 0
+              | _        -> false
+          )
+      | _ -> false
   )
