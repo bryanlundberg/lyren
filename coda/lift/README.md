@@ -201,6 +201,15 @@ failure comes first.
 | A later allocation of 0 bytes, as for a text without letters | The `load32` of the place where the arena goes on |
 | The units that the records take | One `spend` for each segment, or nothing behind an `F` |
 
+For a copy the lifter tests the sign of the bitwise OR of the differences.
+Each part must fit and the distance in copy order must cover the extent.
+The distance still wraps as a word before widening. The extent is the count
+times one or four in 64 bits, so even the largest end is below 2^35.
+Each difference is negative exactly when its check fails. Any failure selects
+the original loop, including its order of reads and writes. The
+[word cases](../../tests/compiler/coda/lift/programs/copied_wide.lyr) distinguish
+an overlap that repeats a word from an extent that would wrap to four bytes.
+
 No function of an image says how many words it gives back. The lifter follows
 its records to the end, starting with the last function. A call with an
 unknown result stops one path. The [sweep](functions.lyr) records the lowest
