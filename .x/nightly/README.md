@@ -36,6 +36,13 @@ and the scheduled Mac slot when selected. Pull requests exercise the
 The test process uses the [local command helpers](local.lyr) directly.
 This keeps the GitHub launcher out of the joined test unit. The offline
 publisher still exercises that launcher against the fixture CLI.
+
+The ordinary first-stage binder reads the entire joined unit, including
+unused functions in each imported module. Keep the offline suite within
+that limit by reusing the full [substring reader](../../lyren/std/text/rules/substrings.lyr)
+for byte comparisons and the [word routines](../../lyren/std/num/words/words.lyr)
+for both parsing and writing serial numbers.
+
 Only the final job for a push to the upstream main branch has write access.
 Its last step supplies the job token to the [publisher](publish.lyr).
 The [host](host.lyr) passes explicit arguments to programs. Only the
