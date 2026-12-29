@@ -360,8 +360,8 @@ stage). Write `string -> bool` to take an owner. See the
 ## A clause applied where it stands
 
 A call may apply a clause value where it stands, as `(| n -> n + 1) (u32 2)` does.
-Then [told.lyr](told.lyr) gives each input that is a name the type that its argument
-tells, as a callback takes the domain of its callee, if that type is whole. So `n` is a
+Then [applied_inputs.lyr](applied_inputs.lyr) gives each named input the whole type
+that [told.lyr](told.lyr) finds for its argument, as for a callback. So `n` is a
 `u32` there, `(| x -> x) true` gives `true`, and `(| n -> n + 1) true` is a type error
 at `n + 1`. A [character literal](../.x/spec/14-data.md#text-representations)
 gives its input the type `char`, so `(| c -> u32 c) 'λ'` gives 955. The argument
@@ -373,6 +373,17 @@ A [text with a hole](../.x/spec/14-data.md#literal-ownership) gives its input
 the type `string`. The hole is checked at the argument. The clause may borrow
 the owner but cannot move it twice (INF.APP.189–190). Without a hole the text
 still waits for context to choose between `str` and `string`.
+
+An open input can wait for another argument. In
+`((| n m -> n + m) 255) (u8 1)`, the second group tells `m` its type.
+The sum then proves that `n` is a byte too. The first argument still has to
+fit. Both groups are part of
+[one application](../.x/spec/42-inference.md#inference-across-an-application).
+Only the input types travel back. The clause keeps its own effects,
+and its arguments run in source order. A choice among clauses still
+needs a matching head. See
+[later domains](../.x/tests/inference/application/domains.lyr).
+
 For fixed-width addition, subtraction and multiplication, the operand that
 sets the width gives the input its type. In `(| n -> n + 1) (1 + u8 254)`
 the right operand sets it to `u8`. The result wraps to zero. Two bare

@@ -361,86 +361,6 @@ let told_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
       told_tuple b e (next_sibling b part) start made depth applied
     )
 
-// Only the keyed head reads its hint. A clause value takes an arrow of input
-// types at applied_goal. A call takes the next argument node at meet_returned.
-let applied_head := 86064
-
-let applied_hint := 86068
-
-// A clause value that a call applies where it stands takes, for its inputs, the types
-// that the arguments tell, as a callback takes the domain of its callee: in
-// (| n -> n + 1) (u32 2) the input n is a u32. Chapter 42 lets the type go back, but no
-// move and no loan, and each argument is checked where it stands, after the head. Only
-// what whole_told takes tells, so each input after one that nothing tells waits as
-// before. goal_choice gives the inputs alone, so the body keeps its own effects and
-// result.
-let synth_applied : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e head argument -> (
-    let inner := unwrapped b head;
-    let (key, hint) := match true with
-      | _ when node_with b inner tree_apply 0 -> (inner, argument)
-      | _ when node_is b inner tree_clauses   -> (
-        let told := told_domains b e (first_pattern b inner) argument told_depth;
-        (applied_by e inner told, told)
-      )
-      | _                                     -> (0, 0);
-    let outer := load_word e applied_head;
-    let saved := load_word e applied_hint;
-    let _     := store_word e applied_head key;
-    let _     := store_word e applied_hint hint;
-    let ty    := synth b e head (use_of_head b e head);
-    let _     := store_word e applied_head outer;
-    let _     := store_word e applied_hint saved;
-    ty
-  )
-
-// The inputs from this pattern on, each with what its argument tells, as an arrow to
-// an unknown, or zero where the first of them tells nothing. A written input keeps its
-// type, so the arrow has an unknown there. Only a name or a tuple of names is told, see
-// told_pattern. room bounds how many inputs tell.
-let told_domains : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e pattern argument room -> (
-    let at   := node_start b pattern;
-    let told := match true with
-      | _ when pattern = 0      -> 0
-      | _ when argument = 0     -> 0
-      | _ when room = 0         -> 0
-      | _ when braced b pattern -> 0
-      | _ when opposite (elaborate_step e at)    -> 0
-      | _ when 0 < input_type b pattern          -> fresh_meta e at
-      | _ when opposite (told_pattern b pattern) -> 0
-      | _                                        -> whole_told b e argument;
-    match told with
-      | 0  -> 0
-      | ty -> (
-        let next  := next_sibling b pattern;
-        let later := next_sibling b argument;
-        let rest  := match told_domains b e next later (room - 1) with
-          | 0     -> fresh_meta e at
-          | inner -> inner;
-        new_type e type_arrow ty rest 0 at
-      )
-  )
-
-// Whether an input takes a told type as it would take a written one: a name, or a
-// tuple of such inputs, which takes the type apart and chooses nothing, as in
-// (| (a, b) -> a + b) (u32 1, u32 2). The parse filter has made a match of each clause
-// whose patterns choose, see join_arguments in arms.lyr, so no other input is told.
-let told_pattern : bytes -> u32 -> bool :=
-  | b pattern -> (
-    let input := unwrapped b pattern;
-    match true with
-      | _ when node_is b input tree_name  -> true
-      | _ when node_is b input tree_tuple -> told_parts b (first_child b input)
-      | _                                 -> false
-  )
-
-let told_parts : bytes -> u32 -> bool :=
-  | b part -> match part with
-    | 0 -> true
-    | _ when told_pattern b part -> told_parts b (next_sibling b part)
-    | _                          -> false
-
 // For a clause applied directly, a product, an array or an arithmetic
 // expression can tell the input. Leave the ordinary check to take values
 // in order, and the whole-type test to whole_told.
@@ -604,31 +524,4 @@ let whole_told : bytes -> bytes -> u32 -> u32 :=
       match told with
         | true  -> ty
         | false -> 0
-    )
-
-// The first input of the first clause.
-let first_pattern : bytes -> u32 -> u32 :=
-  | b clauses -> first_child b (first_child b (first_child b clauses))
-
-// The clause value, where an argument told one of its inputs.
-let applied_by : bytes -> u32 -> u32 -> u32 :=
-  | e clauses told -> match tells_input e told with
-    | true  -> clauses
-    | false -> 0
-
-let tells_input : bytes -> u32 -> bool :=
-  | e arrow -> match type_kind e arrow = type_arrow with
-    | false -> false
-    | true  -> match stands_free e (resolve e (type_first e arrow)) with
-      | false -> true
-      | true  -> tells_input e (type_second e arrow)
-
-// What a call that applies this clause value where it stands tells of its inputs, see
-// synth_applied, or nothing.
-let applied_goal : bytes -> u32 -> clause_goal :=
-  | e node -> match load_word e applied_head = node with
-    | false -> goal_open
-    | true  -> (
-      let _ := store_word e applied_head 0;
-      goal_choice (load_word e applied_hint)
     )

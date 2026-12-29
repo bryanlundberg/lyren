@@ -1,0 +1,141 @@
+// Input types that later arguments tell an immediate clause, by chapter 42.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Only the keyed head reads its hint. A clause value takes an arrow of input
+// types at applied_goal. A call takes the next argument node at meet_returned.
+let applied_head := 86064
+
+let applied_hint := 86068
+
+// In ((| n m -> n + m) 255) (u8 1), keep the second group until
+// the first reaches the clause. Each list cell holds the first argument
+// of a later group and the remaining list. The tree stays intact. When
+// the head is a named call, meet_returned still gets the argument node.
+let synth_applied : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head argument -> (
+    let inner := unwrapped b head;
+    let outer := load_word e applied_head;
+    let saved := load_word e applied_hint;
+    let (key, hint) := match true with
+      | _ when node_is b inner tree_clauses   -> (
+        let groups := match outer = inner with
+          | true  -> saved
+          | false -> 0;
+        let first := first_pattern b inner;
+        let told  := told_domains b e first argument groups told_depth;
+        (applied_by e inner told, told)
+      )
+      | _ when node_with b inner tree_apply 0 -> (
+        let clauses := immediate_clauses b inner told_depth;
+        match clauses with
+          | 0 -> (inner, argument)
+          | _ -> (
+            let groups := match outer = clauses with
+              | true  -> saved
+              | false -> 0;
+            (clauses, new_type e 0 argument groups 0 (node_start b argument))
+          )
+      )
+      | _                                     -> (0, 0);
+    let _  := store_word e applied_head key;
+    let _  := store_word e applied_hint hint;
+    let ty := synth b e head (use_of_head b e head);
+    let _  := store_word e applied_head outer;
+    let _  := store_word e applied_hint saved;
+    ty
+  )
+
+// Stop at implicit arguments or any head other than a plain application.
+let immediate_clauses : bytes -> u32 -> u32 -> u32 :=
+  | b inner room -> match true with
+    | _ when room = 0 -> 0
+    | _ when node_is b inner tree_clauses   -> inner
+    | _ when node_with b inner tree_apply 0 -> (
+      let head := first_child b inner;
+      match next_sibling b head with
+        | 0 -> 0
+        | argument when braced b argument -> 0
+        | _ -> immediate_clauses b (unwrapped b head) (room - 1)
+    )
+    | _                                     -> 0
+
+// Only whole types tell. Leave an unknown for a written input or for
+// one that the clause may prove once it knows the later domains.
+// Each argument is still checked once in its original place.
+let told_domains : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern argument groups room -> (
+    let at   := node_start b pattern;
+    let told := match true with
+      | _ when pattern = 0       -> 0
+      | _ when argument = 0      -> 0
+      | _ when room = 0          -> 0
+      | _ when braced b pattern  -> 0
+      | _ when braced b argument -> 0
+      | _ when opposite (elaborate_step e at)    -> 0
+      | _ when 0 < input_type b pattern          -> fresh_meta e at
+      | _ when opposite (told_pattern b pattern) -> 0
+      | _ -> match whole_told b e argument with
+        | 0 when 0 < groups -> fresh_meta e at
+        | 0 when 0 < next_sibling b argument -> fresh_meta e at
+        | ty -> ty;
+    match told with
+      | 0  -> 0
+      | ty -> (
+        let next := next_sibling b pattern;
+        let (later, tail) := match next_sibling b argument with
+          | 0 when 0 < groups -> (type_first e groups, type_second e groups)
+          | node              -> (node, groups);
+        let rest := match told_domains b e next later tail (room - 1) with
+          | 0     -> fresh_meta e at
+          | inner -> inner;
+        new_type e type_arrow ty rest 0 at
+      )
+  )
+
+// Whether an input takes a told type as it would take a written one: a name, or a
+// tuple of such inputs, which takes the type apart and chooses nothing, as in
+// (| (a, b) -> a + b) (u32 1, u32 2). The parse filter has made a match of each clause
+// whose patterns choose, see join_arguments in arms.lyr, so no other input is told.
+let told_pattern : bytes -> u32 -> bool :=
+  | b pattern -> (
+    let input := unwrapped b pattern;
+    match true with
+      | _ when node_is b input tree_name  -> true
+      | _ when node_is b input tree_tuple -> told_parts b (first_child b input)
+      | _                                 -> false
+  )
+
+let told_parts : bytes -> u32 -> bool :=
+  | b part -> match part with
+    | 0 -> true
+    | _ when told_pattern b part -> told_parts b (next_sibling b part)
+    | _                          -> false
+
+// The first input of the first clause.
+let first_pattern : bytes -> u32 -> u32 :=
+  | b clauses -> first_child b (first_child b (first_child b clauses))
+
+// The clause value, where an argument told one of its inputs.
+let applied_by : bytes -> u32 -> u32 -> u32 :=
+  | e clauses told -> match tells_input e told with
+    | true  -> clauses
+    | false -> 0
+
+let tells_input : bytes -> u32 -> bool :=
+  | e arrow -> match type_kind e arrow = type_arrow with
+    | false -> false
+    | true  -> match stands_free e (resolve e (type_first e arrow)) with
+      | false -> true
+      | true  -> tells_input e (type_second e arrow)
+
+// What a call that applies this clause value where it stands tells of its inputs, see
+// synth_applied, or nothing.
+let applied_goal : bytes -> u32 -> clause_goal :=
+  | e node -> match load_word e applied_head = node with
+    | false -> goal_open
+    | true  -> (
+      let _ := store_word e applied_head 0;
+      goal_inputs (load_word e applied_hint)
+    )

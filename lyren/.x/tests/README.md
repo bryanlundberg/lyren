@@ -169,7 +169,9 @@ Moving a case between shards preserves its ID.
 
 ## Authoring
 
-Use the products in [constraints.lyr](inference/application/constraints.lyr). A function
+Use the products in [constraints.lyr](inference/application/constraints.lyr).
+For a prefix, compare both groupings as in
+[domains.lyr](inference/application/domains.lyr). A function
 has a signature and names its inputs in the clause. A type stays there, as in `(x : u8)`,
 only if the case is about that or about an inferred result. Each source is self-contained
 but for the modules of the [library](../../std/next/README.md) that it imports, and
