@@ -60,7 +60,7 @@ stdin. The filter writes `P`, the byte 0x18 (16 MiB), the tree, its
 declaration table and the checker's solutions. Only the request filter
 itself uses the seed writer in [replay.lyr](replay.lyr). The driver
 checks the exit status and stderr before passing the bytes to the generator.
-Once linked, the filter must [replay both inputs](listings.md#seed-inputs)
+Once linked, the filter must [replay all five inputs](listings.md#seed-inputs)
 before the observer build can reuse the generator and binder files.
 
 After building the request filter and the observer, the native driver

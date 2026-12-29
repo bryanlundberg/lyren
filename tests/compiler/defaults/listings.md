@@ -35,17 +35,26 @@ before the driver copies the result. Neither file doubles as an
 observer input.
 
 The [driver](replay.lyr) builds the request filter before it can use
-the full writer. Keep the six `defaults-` files from that first build.
-Use the `observer-` prefix for the corresponding files while building
-the [observer](observe.lyr). Once linked, `observe --verify-seed DIR/`
-replays both inputs before the next build can reuse their files.
+the full writer. Its [native writer](../native/checker.lyr) normally
+reuses `next-request`. Give the three requests different prefixes and
+keep the checked image as `defaults-known`. The [observer](observe.lyr)
+build uses `next-request` and `observer-known` instead. Once linked,
+`observe --verify-seed DIR/` checks all five inputs in order, before
+further builds can reuse the files. Stop on the first failing pipeline
+and preserve its exit status.
 
-1. Run `P` with `defaults-tree` on stdin, then `defaults-table` and
+1. Run `C` with `defaults-tree` on stdin. Compare with `check-next-request`.
+2. Run `C defaults-tree` with `defaults-known` on stdin. Compare with
+   `settle-next-request`. The settler can accept the checked image
+   without reading the tree. The comparison must reach the end.
+3. Run `E defaults-tree` with the same stdin. Compare with
+   `solve-next-request`. Only the first byte differs from step 2.
+4. Run `P` with `defaults-tree` on stdin, then `defaults-table` and
    `defaults-solved` as file arguments. Pipe the result to `--verify`
    against `defaults-generate.in`. Compare the header byte `P`, the
    memory exponent 24, every NUL in the tree, table and solutions,
    and the exact end of input.
-2. Run `--runtime defaults-runtime.lyr` on `defaults-program.lyr`.
+5. Run `--runtime defaults-runtime.lyr` on `defaults-program.lyr`.
    Pipe the result to `--verify` against `defaults-full.lyr`, the
    original input to the wide binder. The [seed join](../native/units.lyr)
    inserts one LF even if the runtime already ends in LF.
@@ -56,6 +65,29 @@ two equal-length parts after a tree containing NUL. Each mismatch
 must name the reference on stderr and leave stdout empty. The runtime
 control ends a 65538-byte sample in NUL and LF, then checks the
 separator and all following bytes.
+
+To test early failure, use the [local build](README.md#run-on-apple-silicon)
+and a fresh directory. Supply the complete checker request and only
+the checked image after the second header. The comparison must fail
+there, before looking for the missing solve request.
+
+```bash
+set -eo pipefail
+trial=$(mktemp -d "$w/seed.XXXXXXXX")
+ln -s "$(cd "$w" && pwd)/request" "$trial/defaults-prefix"
+printf 't\0ree' > "$trial/defaults-tree"
+printf 'known' > "$trial/defaults-known"
+{ printf C; cat "$trial/defaults-tree"; } > "$trial/check-next-request"
+printf Cknown > "$trial/settle-next-request"
+status=0
+"$w/observe" --verify-seed "$trial/" > "$trial/out" 2> "$trial/err" || status=$?
+test "$status" = 1
+test ! -s "$trial/out"
+{
+  echo "listing differs from $trial/settle-next-request"
+  echo 'defaults settle-next-request pipeline failed'
+} | cmp - "$trial/err"
+```
 
 ## Boundary checks
 
