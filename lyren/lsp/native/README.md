@@ -293,6 +293,30 @@ covers the member, including its type or default, and selects its name.
 The [outline](../document_symbols.lyr) reserves room for top-level bindings
 before filling the rest of the 4,096 symbols with children in source order.
 
+## Call hierarchy
+
+In the full dialect, ask \`textDocument/prepareCallHierarchy\` at the
+declaration or use of a top-level function. The returned item has the
+function's whole range and selects its name. Pass the item to
+\`callHierarchy/incomingCalls\` to see callers or to
+\`callHierarchy/outgoingCalls\` to see callees in the same open document.
+
+For example, in \`let twice := | x -> step (step x)\`, both uses of
+\`step\` appear in the \`fromRanges\` of a single outgoing call. The
+[scope walk](../occurrences.lyr) resolves the head of each direct
+application, including a pipeline. Passing a function as a value adds
+no edge. A shadowing local, an imported function or an indirect call
+has no item here.
+
+The [filter](../call_hierarchy.lyr) reads G for preparation and I or O
+for a follow-up. The ID, the name's byte offset, its end for I and O,
+and the encoded URI travel separated by tabs. The router checks the
+selection against the current name. A stale name or range returns
+\`null\`. Peers follow declaration order and the first 4,096 call sites
+follow source order within each group. Names over 128 bytes and encoded
+URIs over 4,096 bytes have no item, keeping each returned name exact
+and bounding the space for repeated URIs.
+
 ## Signature help
 
 Invoke `textDocument/signatureHelp` at an argument of a direct call in the

@@ -463,8 +463,8 @@ reorders text, as the formatter never writes one.
 The same tree, even a recovered one, answers `textDocument/documentSymbol`,
 `textDocument/foldingRange`, `textDocument/selectionRange` and
 `textDocument/codeAction`. For a source in S0 they answer `null`. The [document
-outline](native/README.md#document-symbols) selects declaration names and can
-include children for constructors and fields.
+outline](native/#document-symbols) selects names and can show constructors and fields.
+The [call hierarchy](native/#call-hierarchy) groups direct calls in this document.
 
 A declaration over several lines folds after its first line, as do
 multiline strings and groups in matching parentheses, brackets or braces inside

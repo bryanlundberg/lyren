@@ -61,6 +61,8 @@ let outline_form := (
   | fixes
   | local_rename
   | type_target
+  | prepare_calls
+  | related_calls u32
   | no_outline
 )
 
@@ -68,16 +70,18 @@ let outline_form := (
 // null.
 let {package} offers_outline : message -> bool :=
   | request -> match outline_of request with
-    | symbols      -> true
-    | folds        -> true
-    | tokens       -> true
-    | token_range  -> true
-    | token_delta  -> true
-    | selections   -> true
-    | fixes        -> true
-    | local_rename -> true
-    | type_target  -> true
-    | no_outline   -> false
+    | symbols         -> true
+    | folds           -> true
+    | tokens          -> true
+    | token_range     -> true
+    | token_delta     -> true
+    | selections      -> true
+    | fixes           -> true
+    | local_rename    -> true
+    | type_target     -> true
+    | prepare_calls   -> true
+    | related_calls _ -> true
+    | no_outline      -> false
 
 let outline_of : message -> outline_form :=
   | request -> match true with
@@ -87,11 +91,20 @@ let outline_of : message -> outline_form :=
     | _ when about "documentSymbol" request            -> symbols
     | _ when about "foldingRange" request              -> folds
     | _ when about "selectionRange" request            -> selections
+    | _ when about "prepareCallHierarchy" request      -> prepare_calls
     | _ when about "codeAction" request                -> fixes
     | _ when about "typeDefinition" request            -> type_target
     | _ when about "prepareRename" request             -> local_rename
     | _ when about "rename" request -> local_rename
-    | _                             -> no_outline
+    | _ -> match call_direction request with
+      | 0    -> no_outline
+      | kind -> related_calls kind
+
+let {package} call_direction : message -> u32 :=
+  | (message (method := method, ..)) -> match true with
+    | _ when find.is_slice "callHierarchy/incomingCalls" method 0 (size method) -> 73
+    | _ when find.is_slice "callHierarchy/outgoingCalls" method 0 (size method) -> 79
+    | _                                                                         -> 0
 
 let {package} outline : message -> reader -> bytes -> u32 -> u32 :=
   | request dialect text uri -> (
@@ -124,12 +137,14 @@ let places_of : outline_form -> message -> bytes -> position.locations :=
 // range and the URI. A .config.lyr has no tree.
 let tree_request : message -> outline_form -> bytes -> u32 -> bytes -> u32 :=
   | request form points uri text -> match form with
-    | symbols      -> symbol_request request
-    | folds        -> tree_head 82 request
-    | tokens       -> full_tokens request (alloc 0)
-    | token_delta  -> delta_tokens request
-    | local_rename -> rename request text uri
-    | type_target  -> send_name 90 request text uri
+    | symbols            -> symbol_request request
+    | folds              -> tree_head 82 request
+    | tokens             -> full_tokens request (alloc 0)
+    | token_delta        -> delta_tokens request
+    | local_rename       -> rename request text uri
+    | type_target        -> send_name 90 request text uri
+    | prepare_calls      -> send_name 71 request text uri
+    | related_calls kind -> hierarchy_request kind request text uri
     | token_range -> (
       let _ := tree_head 84 request;
       position_offsets points 0
@@ -148,6 +163,54 @@ let tree_request : message -> outline_form -> bytes -> u32 -> bytes -> u32 :=
         json.print_source (doc_of request) uri
       )
     | no_outline -> 0
+
+// An editor can hold an item across changes. Check the name at the
+// selected range again before asking for the calls of its declaration.
+let hierarchy_request : u32 -> message -> bytes -> u32 -> u32 :=
+  | kind request text uri -> (
+    match value_at "/params/item/kind" request with
+      | json.missing     -> failure request 32602 "Expected a function item"
+      | json.found value -> match json.integer_of (doc_of request) value with
+        | json.natural n  -> match n with
+          | 12 -> item_range kind request text uri
+          | _  -> success request "null"
+        | json.negative _ -> success request "null"
+        | json.other -> failure request 32602 "Expected a function item"
+  )
+
+let item_range : u32 -> message -> bytes -> u32 -> u32 :=
+  | kind request text uri -> (
+    let start := "/params/item/selectionRange/start";
+    let end   := "/params/item/selectionRange/end";
+    match position.locate_at start request text with
+      | position.malformed -> invalid_position request
+      | position.outside   -> success request "null"
+      | position.inside at -> match position.locate_at end request text with
+        | position.malformed   -> invalid_position request
+        | position.outside     -> success request "null"
+        | position.inside past -> item_name kind request text uri at past
+  )
+
+let item_name : u32 -> message -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | kind request text uri at past -> match string_at "/params/item/name" request with
+    | json.missing    -> failure request 32602 "Expected a function name"
+    | json.found name -> (
+      let doc := doc_of request;
+      match true with
+        | _ when past < at -> invalid_position request
+        | _ when past = at -> success request "null"
+        | _ when 128 < json.text_width doc name -> success request "null"
+        | _ when find.is_slice (json.text_of doc name) text at past -> (
+          let _ := tree_head kind request;
+          let _ := write 9;
+          let _ := print.decimal at;
+          let _ := write 9;
+          let _ := print.decimal past;
+          let _ := write 9;
+          json.print_source doc uri
+        )
+        | _ -> success request "null"
+    )
 
 // Result IDs are decimal strings of at most ten digits. Any other
 // string can only name an unknown result, so send a fresh full list.

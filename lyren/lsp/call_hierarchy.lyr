@@ -1,0 +1,194 @@
+// G prepares an item. I and O group direct calls by caller or callee.
+// Only written functions of the open document can own an item. Use the
+// same origins as references, so a shadowing binder has its own identity.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, size)
+
+let hierarchy : bytes -> bytes -> bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 :=
+  | b e g uri request (at, past, root) -> (
+    let origin := origin_of g at;
+    let index  := alloc (2 * syntax_end_step);
+    let rows   := alloc (12 * (declaration_count e + 1));
+    let _      := index_functions b e g index 0;
+    let _      := index_bodies b index rows (first_declaration b root);
+    let row    := load_half index (2 * origin);
+    match true with
+      | _ when 4096 < size uri        -> say_text "null" 0
+      | _ when load_word rows row = 0 -> say_text "null" 0
+      | _ when request = 71 -> (
+        let _ := write 91;
+        let _ := call_item b uri (alloc 12) (load_word rows row);
+        write 93
+      )
+      | _ when opposite (at = origin)                -> say_text "null" 0
+      | _ when opposite (at + length_at g at = past) -> say_text "null" 0
+      | _ -> (
+        let sites := alloc (16 * (occurrence_limit + 1));
+        let _     := mark_calls b g index syntax_node_base;
+        let _     := gather_calls b g index rows sites (request, row) 12;
+        let _     := write 91;
+        let _     := call_groups b uri rows sites (alloc 12) request 12;
+        write 93
+      )
+  )
+
+// One half word per source offset holds the row of a function at its
+// declaration and later at its calls. The row holds the declaration node
+// and the first and last links of the ranges that mention this peer.
+let index_functions : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g index i -> match i = declaration_count e with
+    | true  -> 0
+    | false -> (
+      let name := declaration_name e i;
+      let at   := node_start b name;
+      let _    := match true with
+        | _ when opposite (form_of g i = form_function) -> 0
+        | _ when 128 < node_end b name - at             -> 0
+        | _ -> store_half index (2 * at) (12 * (i + 1));
+      index_functions b e g index (i + 1)
+    )
+
+let index_bodies : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b index rows node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let name := symbol_name b node;
+      let row  := match name with
+        | 0 -> 0
+        | _ -> load_half index (2 * node_start b name);
+      let _ := match row with
+        | 0 -> 0
+        | _ -> store_word rows row node;
+      index_bodies b index rows (next_sibling b node)
+    )
+
+let call_item : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b uri cursor node -> (
+    let _ := start_symbol b cursor node (symbol_name b node) 12;
+    let _ := say_text ",\"uri\":" 0;
+    let _ := say_text uri 0;
+    write 125
+  )
+
+// Mark the written name at the head of each application. The parser
+// moves a pipeline input to the end, so visit the marks in source order
+// later. Passing a function as an argument is not a call to that function.
+let mark_calls : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b g index node -> match node = load_word b 20 with
+    | true  -> 0
+    | false -> (
+      let head := first_child b node;
+      let at   := node_start b head;
+      let _    := match true with
+        | _ when opposite (node_kind b node = tree_apply) -> 0
+        | _ when opposite (node_kind b head = tree_name)  -> 0
+        | _ when opposite (stands_at g at)                -> 0
+        | _ when at = origin_of g at -> 0
+        | _ -> store_half index (2 * at) (load_half index (2 * origin_of g at));
+      mark_calls b g index (node + 20)
+    )
+
+let gather_calls :
+  bytes -> bytes -> bytes -> bytes -> bytes -> (u32, u32) -> u32 -> u32 :=
+  | b g index rows sites query row -> (
+    let (kind, chosen) := query;
+    match true with
+      | _ when row = size rows -> 0
+      | _ when load_word sites 12 = occurrence_limit -> 0
+      | _ -> (
+        let node := load_word rows row;
+        let _    := match true with
+          | _ when node = 0     -> 0
+          | _ when kind = 73    -> gather_body b g index rows sites node (chosen, row)
+          | _ when chosen = row -> gather_body b g index rows sites node (0, 0)
+          | _                   -> 0;
+        gather_calls b g index rows sites query (row + 12)
+      )
+  )
+
+let gather_body :
+  bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> (u32, u32) -> u32 :=
+  | b g index rows sites node query -> (
+    let body := declaration_body b (symbol_name b node);
+    let span := (node_start b body, node_end b node);
+    gather_sites b g index rows sites span query
+  )
+
+// The incoming query restricts the callee and records each caller.
+// The outgoing query visits only the chosen caller, keeping all callees.
+let gather_sites :
+  bytes -> bytes -> bytes -> bytes -> bytes -> (u32, u32) -> (u32, u32) -> u32 :=
+  | b g index rows sites (at, end) query -> (
+    let (target, caller) := query;
+    match true with
+      | _ when opposite (at < end) -> 0
+      | _ when load_word sites 12 = occurrence_limit -> 0
+      | _ -> (
+        let called := load_half index (2 * at);
+        let _      := match true with
+          | _ when called = 0      -> 0
+          | _ when target = 0      -> keep_site b g rows sites called at
+          | _ when called = target -> keep_site b g rows sites caller at
+          | _                      -> 0;
+        gather_sites b g index rows sites (at + 1, end) query
+      )
+  )
+
+// Keep a cursor and count in the first 16 bytes. Each link stores the
+// next link and the line and columns of a single-line function name.
+// A second cursor prints the items in declaration order.
+let keep_site : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b g rows sites row at -> (
+    let number := load_word sites 12 + 1;
+    let link   := 16 * number;
+    let (line, col) := position_of b sites at;
+    let (_, past)   := position_of b sites (at + length_at g at);
+    let _ := store_word sites 12 number;
+    let _ := store_word sites (link + 4)  line;
+    let _ := store_word sites (link + 8)  col;
+    let _ := store_word sites (link + 12) past;
+    let _ := match load_word rows (row + 8) with
+      | 0        -> store_word rows (row + 4) link
+      | previous -> store_word sites previous link;
+    store_word rows (row + 8) link
+  )
+
+let call_groups : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b uri rows sites cursor kind row -> match row = size rows with
+    | true  -> 0
+    | false -> (
+      let node := load_word rows row;
+      let link := load_word rows (row + 4);
+      let _    := match true with
+        | _ when node = 0 -> 0
+        | _ when link = 0 -> 0
+        | _ -> (
+          let _ := match load_word cursor 0 with
+            | 0 -> 0
+            | _ -> write 44;
+          let _ := match kind with
+            | 73 -> say_text "{\"from\":" 0
+            | _  -> say_text "{\"to\":"   0;
+          let _ := call_item b uri cursor node;
+          let _ := say_text ",\"fromRanges\":[" 0;
+          let _ := site_ranges sites link;
+          say_text "]}" 0
+        );
+      call_groups b uri rows sites cursor kind (row + 12)
+    )
+
+let site_ranges : bytes -> u32 -> u32 :=
+  | sites link -> (
+    let line := load_word sites (link + 4);
+    let from := load_word sites (link + 8);
+    let past := load_word sites (link + 12);
+    let _    := say_range line from line past;
+    match load_word sites link with
+      | 0    -> 0
+      | next -> (
+        let _ := write 44;
+        site_ranges sites next
+      )
+  )

@@ -1,0 +1,83 @@
+// The item returned at a use selects the declaration. Reuse it to ask
+// about both directions. Group repeated calls, skip passed functions
+// and local binders, and keep columns in UTF-16 even after a non-BMP scalar.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let call_hierarchy : bytes -> u32 :=
+  | path -> (
+    let c      := launch path;
+    let hello  := next_initialize c "{\"dialect\":\"full\"}";
+    let _      := contains hello "\"callHierarchyProvider\":true";
+    let first  := literal "let f := | x -> x\\r\\nlet g := | x -> f (f x)\\r\\n";
+    let second := literal "let h := | x -> x |> g\\nlet k := | f -> f 1\\n";
+    let last   := literal "let v := | x -> (x, f)\\nlet r := | x -> r x\\n";
+    let emoji  := literal "let p := | x -> (\\\"\\ud83d\\ude00\\\", f x)";
+    let _      := open_document c "x" "1" (cat first second (append last emoji));
+    let _      := receive c;
+    let f      := function_item "f" 0 17;
+    let g      := function_item "g" 1 23;
+    let h      := function_item "h" 2 22;
+    let r      := function_item "r" 5 19;
+    let p      := function_item "p" 6 27;
+    let _      := prepared_call c 1 19 f;
+    let _      := prepared_call c 1 4  g;
+    let _      := prepared_call c 3 16 0;
+    let _      := prepared_call c 6 23 f;
+    let from   := "incomingCalls";
+    let to     := "outgoingCalls";
+    let pair   := cat (line_span 1 16 17) (literal ",") (line_span 1 19 20);
+    let calls  := related_item "from" g pair;
+    let extra  := related_item "from" p (line_span 6 23 24);
+    let both   := cat calls (literal ",") extra;
+    let _      := related c from f both;
+    let _      := related c to   f 0;
+    let _      := related c to g (related_item "to" f pair);
+    let _      := related c from g (related_item "from" h (line_span 2 21 22));
+    let _      := related c to   r (related_item "to"   r (line_span 5 16 17));
+    let edit   := patch (point (0, 4)) (point (0, 5)) "a";
+    let _      := change c "x" 2 edit;
+    let _      := receive c;
+    let _      := exact (call_links c from f) (outline_result "7" (literal "null"));
+    let _      := related c to g 0;
+    finish c 0
+  )
+
+let function_item : bytes -> u32 -> u32 -> u32 :=
+  | name line width -> (
+    let range  := line_span line 0 width;
+    let symbol := next_symbol name "12" range (line_span line 4 5);
+    append (slice symbol 0 (length symbol - 1)) (literal ",\"uri\":\"x\"}")
+  )
+
+let prepared_call : client -> u32 -> u32 -> u32 -> u32 :=
+  | c line col item -> (
+    let head := document ("prepareCallHierarchy", "x", "\"id\":7,");
+    let args := append head (literal "},\"position\":");
+    let _    := submit c (cat args (point (line, col)) (literal "}}"));
+    let body := match item with
+      | 0 -> literal "null"
+      | _ -> cat (literal "[") item (literal "]");
+    exact (receive c) (outline_result "7" body)
+  )
+
+let related_item : bytes -> u32 -> u32 -> u32 :=
+  | key item ranges -> (
+    let head := cat (literal "{\"") (literal key) (literal "\":");
+    let list := cat (literal ",\"fromRanges\":[") ranges (literal "]}");
+    cat head item list
+  )
+
+let related : client -> bytes -> u32 -> u32 -> u32 :=
+  | c direction item items -> (
+    let body := cat (literal "[") items (literal "]");
+    exact (call_links c direction item) (outline_result "7" body)
+  )
+
+let call_links : client -> bytes -> u32 -> u32 :=
+  | c direction item -> (
+    let head := literal "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"callHierarchy/";
+    let args := cat head (literal direction) (literal "\",\"params\":{\"item\":");
+    let _    := submit c (cat args item (literal "}}"));
+    receive c
+  )
