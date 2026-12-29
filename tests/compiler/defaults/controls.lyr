@@ -2,7 +2,7 @@
 // right row and reason. A crash or an unrelated rejection cannot pass.
 let env.core.(
   effect.(attempt, fail),
-  num.(u8),
+  num.(u8, u32),
   option.(none, some),
   result.(err, ok),
   task.(async),
@@ -51,12 +51,19 @@ let replay : str -> string -> exit / async, io, process :=
 
 let controls : str -> () / async, fail str, process :=
   | path -> (
+    bare_id path;
+    verdicts path;
+    headers path;
+    bounds path
+  )
+
+let verdicts : str -> () / async, fail str, process :=
+  | path -> (
     let said     := "x accepted\n";
     let row      := "{\"id\":\"x\",\"status\":\"accepted\"}\n";
     let adjacent := "{\"id\":\"x\",\"neighbor\":\"y\",\"status\":\"accepted\"}\n";
     let source   := "// row x: example\nlet main := 1\n";
     let done     := "defaults: every fixture checked against its row\n";
-    bare_id path;
     check path "missing fixture" "${row}" 0 "x pending\n${done}";
     check
       path "missing verdict" "${row}${source}" 1
@@ -100,6 +107,53 @@ let fields : str -> str -> () / async, fail str, process :=
       path "unterminated status" "${start}\"status\":\"rejected\n${source}" 1
       "x replay FAIL rows: unterminated string\n"
   )
+
+// The order of the sources need not be the order of the rows. Only a
+// whole id at the start of a fixture counts, even when ids share a prefix.
+let headers : str -> () / async, fail str, process :=
+  | path -> (
+    let row   := "{\"id\":\"x\",\"neighbor\":\"y\",\"status\":\"accepted\"}\n";
+    let other := "{\"id\":\"xy\",\"neighbor\":\"y\",\"status\":\"accepted\"}\n";
+    let both  := "xy accepted\nx accepted\n${row}\n${other}";
+    let extra := "replay FAIL fixtures: a fixture has no row or two rows\n";
+    check
+      path "shared prefix" "x accepted\n${row}// row xy: longer\n" 1
+      "x pending\n${extra}";
+    check
+      path "repeated header" "x accepted\n${row}// row x: a\n// row x: b\n" 1
+      "x accepted\n${extra}";
+    check
+      path "reordered" "${both}// row xy: longer\nx // row x: body\n// row x last\n" 0
+      "x accepted\nxy accepted\ndefaults: every fixture checked against its row\n"
+  )
+
+// The last byte completes the fixture id. Dropping even that byte
+// makes this row pending. Another byte must fail before any row prints.
+let bounds : str -> () / async, fail str, process :=
+  | path -> (
+    let said := "x accepted\n";
+    let row  := "{\"id\":\"x\",\"neighbor\":\"y\",\"status\":\"accepted\"}";
+    let last := "\n// row x";
+    let head := "${said}${row}";
+    let fill := double 16 "   ";
+    let size := str.len (string.view head) + str.len last;
+    match str.slice size 196608 (string.view fill) with
+      | err _     -> fail "padding"
+      | ok spaces -> (
+        let input := "${head}${spaces}${last}";
+        check
+          path "at limit" "${input}" 0
+          "x accepted\ndefaults: every fixture checked against its row\n";
+        check
+          path "past limit" "${input}\n" 1
+          "replay FAIL input: longer than 196608 bytes\n"
+      )
+  )
+
+let double : u32 -> string -> string :=
+  | n text -> match n with
+    | 0 -> text
+    | _ -> double (n - 1) "${text}${text}"
 
 let check : str -> str -> string -> u8 -> string -> () / async, fail str, process :=
   | path name input status expected -> (

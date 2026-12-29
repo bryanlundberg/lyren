@@ -154,6 +154,10 @@ on success or sends the partial listing to stderr on failure, so the log
 includes the failing row and reason.
 The inputs distinguish a pending row from a missing verdict and a
 checked neighbor from a scenario with a missing or completed run.
+They also check ids with a shared prefix, repeated headers and reordered
+fixtures with a marker in the middle of a line. In the input of exactly
+196608 bytes, the last byte completes the fixture id. Dropping it would
+leave the row pending. Adding a newline must fail before any row prints.
 
 A quoted word such as `"status"` used as a value before the key does not
 select the field. A key needs a following colon, with optional spaces.
