@@ -16,7 +16,7 @@ in any language there. A tool that stays in the repository is in Lyren.
 
    ```bash
    gh api -X GET repos/ubugeeei-prod/lyren/issues -f labels=bug -f state=all \
-     -f per_page=100 --jq '.[] | "\(.number) \(.state) \(.title)"'
+     -f per_page=100 --paginate --jq '.[] | "\(.number) \(.state) \(.title)"'
    ```
 
 2. Pick one stage and what tells that its answer is wrong. Prefer a pair that
@@ -24,10 +24,11 @@ in any language there. A tool that stays in the repository is in Lyren.
 
    | Input | It is wrong if |
    | --- | --- |
-   | A program that `lyr check` accepts | the evaluator says N37, or the native program traps |
+   | A program that `lyr check` accepts | the evaluator says N37, or the native program traps where its contract names no trap |
    | One program in both backends | the value, the log, the failure or the exit differs |
    | Owners whose [destructor](../../../lyren/.x/spec/26-destruction.md) logs | one is not closed exactly once, or the backends close in another order |
    | A program rewritten without a change in meaning: declarations in reverse, other names, more parentheses, a local for a part | the verdict or the value changes |
+   | Two accepted programs in one file, their names kept apart | the verdict or a value is not what each has alone, as in [#6707](https://github.com/ubugeeei-prod/lyren/issues/6707) |
    | A program behind 0 to 200 unused declarations | the verdict depends on their number, as in [#6502](https://github.com/ubugeeei-prod/lyren/issues/6502) |
    | A program that a rule refuses, with one place changed | it is accepted and still breaks the rule |
    | A function of the [library](../../../lyren/std/README.md) | an independent implementation or all small inputs say something else |
@@ -48,8 +49,9 @@ in any language there. A tool that stays in the repository is in Lyren.
    "$lyr" exec --dialect full --native "$file"
    ```
 
-4. Shrink what differs. Keep a step only if the same code and the same message
-   stay, or the program slips into another refusal. Then change one fact at a
+4. Shrink what differs. Keep a step only if the program still fails in the same
+   way: the same code and message, or the same disagreement of two backends. It
+   slips into another refusal otherwise. Then change one fact at a
    time until it goes right. Those programs are the controls, and they point at
    the cause. If the verdict depends on code that has nothing to do with it, look
    for tables that share addresses.
