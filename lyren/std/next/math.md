@@ -119,6 +119,17 @@ A product, a quotient and a root round each part once, also where its terms near
 cancel. This holds while the parts are zero or between 2^-400 and 2^400. A quotient by
 zero has two NaN parts. The functions take loans, so a number serves for several steps.
 
+For a [square root](../../../tests/next/complex/scaled_roots.lyr), both inputs
+can have any finite magnitude. The larger component uses scaled squares. The
+smaller one comes from the original imaginary part, so even when that part
+disappears from the sum of squares it can still affect the answer. For
+example, the root of `2^1000 + 2^-500 i` rounds to `2^500 + 2^-1001 i`.
+
+The [logarithm](../../../tests/next/complex/log_range.lyr) rescales both
+coordinates when their length would overflow or be subnormal. For two
+parts equal to the greatest finite number, the real part of the logarithm
+is finite even though the length rounds to infinity.
+
 Against 100,100 answers of 80 digits each product, quotient and root was the nearest
 number in both parts. `exp` was off by up to 1.92 units in the last place and the real
 part of `log` by up to 1.71, since they round more than once. The parts lay between
