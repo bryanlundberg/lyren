@@ -42,6 +42,12 @@ before the slashes should appear, in order, with exit zero. Repeat with
 65,528 copies of `a` before each input to put the tail near the chunk
 boundary. A partial word must never include bytes of the comment.
 
+An incomplete input pair can end the stream or fill the chunk.
+Send 65,533, 65,534, 65,535 and 65,536 copies of `a` to the trimmer.
+Expect the original bytes each time. Append a byte of value 255 to
+each input and repeat. All four must exit one. The first two write
+nothing and the last two write exactly 65,535 copies of `a`.
+
 Three programs of the workspace fixture test tools of the package alone. The
 [binder's](../../../tests/compiler/binder/input.lyr) checks what the input filter
 leaves for C0 and the binder, and
