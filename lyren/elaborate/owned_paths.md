@@ -32,9 +32,18 @@ still resolves to the prelude and that the nominal receiver's destructor
 has no effect beyond `log`, charging that effect wherever the owner or its
 holder ends normally, is discarded or unwinds on failure. Both the
 evaluator and the native generator run the nominal destructor once on each
-live arm and skip it on non-owning arms or moved values. See
-[RUN.PROG.424](../.x/tests/evaluation/programs/owned_paths.lyr) and
-[RUN.PROG.752–764](../.x/tests/evaluation/programs/owned_holders.lyr).
+live arm and skip it on non-owning arms or moved values. Heap storage
+(boxes, cells, vecs, reference-counted blocks, declared and recursive
+sums) preserves these drop rows eagerly, while unplanned arrays of
+non-scalar nominal owners are refused by the generator rather than
+silently skipping destructors. Generic calls, capturing closures and
+owned nominal patterns all charge the destructor's effect row, and
+constructors inside a destructor or its helpers are tracked in the
+termination call graph so wrapped owners cannot bypass Chapter 26's
+non-divergence rule. See
+[RUN.PROG.424](../.x/tests/evaluation/programs/owned_paths.lyr),
+[RUN.PROG.752–764](../.x/tests/evaluation/programs/owned_holders.lyr) and
+[RUN.PROG.765–780](../.x/tests/evaluation/programs/owned_holder_edges.lyr).
 
 For a final match on a Boolean name with unguarded Boolean or wildcard
 patterns, [owned_inputs.lyr](owned_inputs.lyr) gives each arm the incoming

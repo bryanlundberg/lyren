@@ -369,6 +369,9 @@ let member_found : bytes -> u32 -> u32 :=
 let walk_apply_node : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e g node returned -> (
     let head := first_child b node;
+    let _    := match node_fact b node = cleanup_value with
+      | true  -> refer_owner_drop b e g node head
+      | false -> 0;
     match node_kind b head with
       | 26 -> match labels_field b e node with
         | true  -> (
@@ -379,6 +382,68 @@ let walk_apply_node : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | _  -> match laid_type b e node with
         | 0    -> walk_apply b e g node returned
         | laid -> walk_children b e g laid
+  )
+
+// Creating a nominal owner implicitly reaches its custom destructor, so
+// recursive or helper-mediated creation inside drop is caught by termination.
+let refer_owner_drop : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g node head -> (
+    let pass := load_word g 28;
+    match pass_calls < pass with
+      | true  -> 0
+      | false -> (
+        let found := find_declaration b e head;
+        match true with
+          | _ when found = 0 -> 0
+          | _ when opposite (form_of g (found - 1) = form_nominal) -> 0
+          | _ -> (
+            let owner := declaration_name e (found - 1);
+            let drop  := find_owner_drop b e owner 0;
+            match drop with
+              | 0 -> 0
+              | _ when pass = pass_references  ->
+                refer_to e g (drop - 1) (node_start b node)
+              | _ when 0 < member_found g drop -> keep_failure g node
+              | _                              -> 0
+          )
+      )
+  )
+
+let find_owner_drop : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e owner i -> match i < declaration_count e with
+    | false -> 0
+    | true  -> match is_owner_drop b e owner (declaration_name e i)
+        (declaration_value e i) with
+      | true  -> i + 1
+      | false -> find_owner_drop b e owner (i + 1)
+
+let is_owner_drop : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e owner name value -> match true with
+    | _ when opposite (node_kind b value = tree_clauses)         -> false
+    | _ when opposite (node_fact b value = cleanup_type)         -> false
+    | _ when opposite (name_module b owner = name_module b name) -> false
+    | _ -> (
+      let after    := next_sibling b name;
+      let receiver := match node_kind b after with
+        | 19 -> drop_arrow_input b (first_child b after)
+        | 12 -> input_type b (first_child b (first_child b (first_child b after)))
+        | _  -> 0;
+      match node_kind b receiver = tree_name with
+        | false -> false
+        | true  -> spelling b e owner = spelling b e receiver
+    )
+
+let drop_arrow_input : bytes -> u32 -> u32 :=
+  | b ty -> (
+    let inner := first_child b ty;
+    match node_kind b ty with
+      | _ when ty = 0 -> 0
+      | 6 -> match node_detail b ty with
+        | 10 -> inner
+        | 47 -> drop_arrow_input b inner
+        | _  -> 0
+      | 8 when node_detail b ty = 40 -> drop_arrow_input b inner
+      | _                            -> 0
   )
 
 let walk_apply_plain : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
