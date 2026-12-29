@@ -295,6 +295,12 @@ block. The factor can be 2, 4 or 8, also as a shift. [scales.lyr](scales.lyr) fi
 array of words has one for each element with a computed index. This took 6 % to 8 % off
 the time of the [engine for the plane](../../../lyren/examples/realworld/physics/README.md).
 
+Both targets [recognise rotations](../../machine/rotations.lyr) in the same
+walk. An or of a left shift and a logical right shift of one word becomes
+`ror` by the count of the right shift. Both shifts must be in this block,
+used only here and have the width of the or. The literal counts, taken
+modulo that width, must add to it. A turn by one needs no immediate byte.
+
 ### Distances
 
 An instruction adds a number to the address of its access. So `load8 (add p 4)` needs no sum
@@ -543,7 +549,7 @@ the files of the unit.
 | [behind.lyr](behind.lyr) | [Numbers](#large-literals) and repairs of NaNs behind the code of a function |
 | [early.lyr](early.lyr) | Non-zero float literals of call-free loops that `flt`/`fle` read in a register |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
-| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), and sums with a [factor](#scaled-sums) |
+| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr) | Accesses that add a literal to their [address](#distances), [scaled sums](#scaled-sums) and rotations |
 | [covers.lyr](covers.lyr) | Checks that an [access](#checks-that-an-access-makes) makes as well |
 | [cpu.lyr](cpu.lyr) | Which [features](#avx2) the processor has |
 | [joins.lyr](joins.lyr), [vex.lyr](vex.lyr) | Two vectors in one register, and the instructions of AVX |

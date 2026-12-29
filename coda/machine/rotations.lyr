@@ -1,0 +1,90 @@
+// Only a logical shift can supply the low part of a rotation. The two shifts
+// may have lost extend_u, so compare their operation widths as well as their inputs.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.machine.constants
+
+let env.package.machine.tables
+
+let distance : bytes -> u32 -> u32 :=
+  | b at -> (
+    let first := cells.load b (at + 2) |> constants.definition b;
+    let other := cells.load b (at + 4) |> constants.definition b;
+    match first with
+      | 0                -> 0
+      | _ when other = 0 -> 0
+      | _ -> match code.operation b first with
+        | 11 -> pair b at first other
+        | 12 -> pair b at other first
+        | _  -> 0
+  )
+
+let pair : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left right -> match code.operation b left with
+    | 11 -> match code.operation b right with
+      | 12 -> same b at left right
+      | _  -> 0
+    | _  -> 0
+
+let same : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left right -> (
+    let type   := code.type b at;
+    let source := cells.load b (left + 2);
+    match type with
+      | _ when constants.is_known b source -> 0
+      | _ when type = code.type b left     -> match code.type b right with
+        | width when width = type -> match cells.load b (right + 2) with
+          | x when x = source -> counts b left right (32 * type + 32)
+          | _                 -> 0
+        | _                       -> 0
+      | _                                  -> 0
+  )
+
+let counts : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b left right width -> (
+    let x := cells.load b (left  + 4);
+    let y := cells.load b (right + 4);
+    match constants.is_known b x with
+      | false -> 0
+      | true  -> match constants.is_known b y with
+        | false -> 0
+        | true  -> (
+          let k := constants.count b right y;
+          match constants.count b left x + k with
+            | n when n = width -> k
+            | _                -> 0
+        )
+  )
+
+// The scale pass of each target counts reads in the space of the wishes.
+// Keep the right shift's literal so that the second operand needs no
+// register and distinguishes a rotation from a shifted or on AArch64.
+// The low bit keeps the width. The rest holds the nonzero reduced count.
+let {pub} join : bytes -> u32 -> u32 -> u32 :=
+  | b start at -> match distance b at with
+    | 0    -> 0
+    | turn -> (
+      let x      := cells.load b (at + 2);
+      let y      := cells.load b (at + 4);
+      let first  := constants.definition b x;
+      let second := constants.definition b y;
+      match first with
+        | _ when first < start  -> 0
+        | _ when second < start -> 0
+        | _ when 1 < cells.load b (tables.wishes + 2 * x) -> 0
+        | _ when 1 < cells.load b (tables.wishes + 2 * y) -> 0
+        | _ -> (
+          let right := match code.operation b first with
+            | 12 -> first
+            | _  -> second;
+          let _ := cells.load b (right + 2) |> cells.store b (at + 2);
+          let _ := cells.load b (right + 4) |> cells.store b (at + 4);
+          let _ := put (b, at + 1, code.type b at + 2 * turn);
+          turn
+        )
+    )

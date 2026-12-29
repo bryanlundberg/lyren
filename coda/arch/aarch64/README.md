@@ -632,7 +632,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [bank.lyr](bank.lyr) | Which registers there are, and what each is for |
 | [branches.lyr](branches.lyr) | Branches, and how one gets its distance |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
-| [scales.lyr](scales.lyr) | Shifted operands and signed comparisons |
+| [scales.lyr](scales.lyr) | Shifted operands, signed comparisons and [rotations](../../machine/rotations.lyr) |
 | [patterns.lyr](patterns.lyr) | Runs of ones that `and`, `orr` and `eor` can hold |
 | [forms.lyr](forms.lyr) | Which literals an instruction can hold, and switches on flags |
 | [encoder.lyr](encoder.lyr) | The instructions as numbers |
