@@ -650,7 +650,7 @@ its value. Status 1 means it failed and already dropped what it held.
   ([pointer_addresses.lyr](pointer_addresses.lyr)); `ptr.address`, `ptr.offset`,
   `ptr.with_address`, `ptr.map_address` and `ptr.as_const` check `[0, stride]` and raise
   `fail bounds`. With address observation, declarations deriving or forwarding pointers
-  from a concrete scalar `ref t` carry its place records ([fillers.lyr](fillers.lyr)),
+  from a concrete scalar `ref t` carry its place records ([sharers.lyr](sharers.lyr)),
   while other `ref` inputs stay by value. Invalid accesses ([evaluator](../interpret/pointers.md))
   are unchecked; tuples, records and options hold pointers, `ptr a` tells `a`, and
   unaligned accesses match aligned ones. Unsupported: non-scalar/unnamed pointees,
