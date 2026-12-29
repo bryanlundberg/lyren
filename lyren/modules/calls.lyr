@@ -24,13 +24,15 @@ let say_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 let say_select : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e o head argument at -> (
     let family := first_child b head;
-    match prelude_code b e family with
+    let form   := prelude_code b e family;
+    match form with
       | 27 -> match text_member_of b family with
         | gives_octets -> say_octets b e o argument at
         | _            -> unsupported e missing_expression at
       | 44 -> say_slice b e o family argument at
-      | 60 -> say_bounded b e o family argument at false
-      | 61 -> say_bounded b e o family argument at true
+      | 60 -> say_bounded b e o family argument at form
+      | 61 -> say_bounded b e o family argument at form
+      | 62 -> say_bounded b e o family argument at form
       | _  -> unsupported e missing_expression at
   )
 
@@ -107,10 +109,13 @@ let say_length : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // Bits 1, 2 and 4 request checked operations. The same three bits starting at
 // 128 request just their overflow tests, after the helpers for bit operations.
+// Starting at 32768 they request saturation at either end of the u32 range.
 let overflow_bit := 128
 
-let say_bounded : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b e o family argument at flag -> (
+let saturate_bit := 32768
+
+let say_bounded : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o family argument at form -> (
     let member := next_sibling b family;
     let bit    := match bounded_operator b member with
       | 43 -> 1
@@ -123,35 +128,27 @@ let say_bounded : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     match bit with
       | 0 -> unsupported e missing_expression at
       | _ when integer_form e t = 32 -> (
-        let _ := match flag with
-          | true  -> (
-            let _ := use_helper o (bit * overflow_bit);
-            say o (overflow_name bit)
-          )
-          | false -> (
-            let _ := use_helper o bit;
-            let _ := say o "checked_";
-            let _ := say_spelled b o member;
-            say o "_at0"
-          );
+        let (weight, prefix) := match form with
+          | 60 -> (1, "checked_")
+          | 61 -> (overflow_bit, "overflowing_")
+          | _  -> (saturate_bit, "saturating_");
+        let _ := use_helper o (bit * weight);
+        let _ := say o prefix;
+        let _ := say_spelled b o member;
+        // No source name keeps the suffix _at0, even at the public border.
+        let _ := say o "_at0";
         say_arguments b e o argument
       )
       | _ when is_fixed_word e t     -> (
-        let _ := say_bounds e o t bit flag;
+        let _ := say_bounds e o t bit form;
         say_arguments b e o argument
       )
       | _                            -> unsupported e missing_expression at
   )
 
-// No name from the source keeps a suffix of _at0, even at the public border.
-let overflow_name : u32 -> bytes :=
-  | 1 -> "overflowing_add_at0"
-  | 2 -> "overflowing_sub_at0"
-  | _ -> "overflowing_mul_at0"
-
 // For a signed word the half span fits even when the whole span does not.
-let say_bounds : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
-  | e o t bit flag -> (
+let say_bounds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e o t bit form -> (
     let (low, high) := match is_signed e t with
       | false -> (0, word_span e t - 1)
       | true  -> (
@@ -159,9 +156,13 @@ let say_bounds : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
         (0 - half, half - 1)
       );
     let _ := use_helper o 4096;
-    let _ := match flag with
-      | true  -> say o "word_fails_at0 "
-      | false -> (
+    let _ := match form with
+      | 61 -> say o "word_fails_at0 "
+      | 62 -> (
+        let _ := use_helper o 16384;
+        say o "saturating_word_at0 "
+      )
+      | _  -> (
         let _ := use_helper o 8192;
         say o "checked_word_at0 "
       );
@@ -342,10 +343,11 @@ let say_helpers : bytes -> u32 :=
     // The sign-extended value plus 2^31 is unsigned. The divisor divides
     // that bias exactly, so subtracting its share rounds toward minus infinity.
     let _ := say_word_op o 1024 "shr" "(a + 2147483648) / b - 2147483648 / b";
-    let _ := say_word_divide  o;
-    let _ := say_word_fails   o;
-    let _ := say_checked_word o;
-    let _ := say_word_and     o;
+    let _ := say_word_divide     o;
+    let _ := say_word_fails      o;
+    let _ := say_checked_word    o;
+    let _ := say_saturating_word o;
+    let _ := say_word_and        o;
     say_word_power o
   )
 
@@ -407,16 +409,50 @@ let say_checked_word : bytes -> u32 :=
       say o "| 1 -> x + y | 2 -> x - y | _ -> x * y))\n"
     )
 
+// On overflow, the wrapped result cannot tell us which end to use.
+// Addition follows the sign of y, subtraction its opposite. A product
+// goes below the minimum only when the operands have different signs.
+let say_saturating_word : bytes -> u32 :=
+  | o -> match mask_has (load_word o 8) 16384 with
+    | false -> 0
+    | true  -> (
+      let _ := say o "\nlet saturating_word_at0 :=\n";
+      let _ := say o "  | (op low high x y : u32) : u32 -> ";
+      let _ := say o "match word_fails_at0 op low high x y with\n";
+      let _ := say o "    | false -> match op with ";
+      let _ := say o "| 1 -> x + y | 2 -> x - y | _ -> x * y\n";
+      let _ := say o "    | true  -> match op with\n";
+      let _ := say o "      | 1 when y < 2147483648 -> high\n      | 1 -> low\n";
+      let _ := say o "      | 2 when y < 2147483648 -> low\n      | 2 -> high\n";
+      let _ := say o "      | _ when x / 2147483648 = y / 2147483648 -> high\n";
+      say o "      | _ -> low\n"
+    )
+
 let say_helper : bytes -> u32 -> bytes -> bytes -> bytes -> u32 :=
   | o bit word fails gives -> (
     let used := load_word o 8;
     let _    := match mask_has used (bit * overflow_bit) with
       | false -> 0
       | true  -> (
-        let _ := say o "\nlet ";
-        let _ := say o (overflow_name bit);
-        let _ := say o " :=\n  | (a b : u32) : bool -> ";
+        let _ := say o "\nlet overflowing_";
+        let _ := say o word;
+        let _ := say o "_at0 :=\n  | (a b : u32) : bool -> ";
         let _ := say o fails;
+        put_byte o 10
+      );
+    let _ := match mask_has used (bit * saturate_bit) with
+      | false -> 0
+      | true  -> (
+        let _ := say o "\nlet saturating_";
+        let _ := say o word;
+        let _ := say o "_at0 :=\n  | (a b : u32) : u32 -> match ";
+        let _ := say o fails;
+        let _ := say o " with\n    | true  -> ";
+        let _ := match bit with
+          | 2 -> say o "0"
+          | _ -> say o "4294967295";
+        let _ := say o "\n    | false -> ";
+        let _ := say o gives;
         put_byte o 10
       );
     match mask_has used bit with

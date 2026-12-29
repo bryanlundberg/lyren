@@ -53,6 +53,7 @@ place of the form, as `unsupported type@40`. The writer never guesses.
 | `(x @ 1 : t)` | An input. How often the body uses it says nothing to S0. |
 | `checked.add`, `checked.sub` and `checked.mul` through 32 bits | A private helper such as `checked_add_at0` on first use. The suffix keeps `checked_add` free for the public API. |
 | `overflowing.add`, `overflowing.sub` and `overflowing.mul` through 32 bits | The same overflow test as in the corresponding `checked` function, returning only the flag |
+| `saturating.add`, `saturating.sub` and `saturating.mul` through 32 bits | The exact result if it fits and the nearest endpoint otherwise |
 | `div`, `mod`, `quot` and `rem` of unsigned numbers | `/` and `%` |
 | [Signed division](../.x/spec/16-division.md) through 32 bits | `word_divide_at0` divides magnitudes, adjusts `div` and `mod` for floor and wraps narrow quotients. The checker proves the divisor nonzero. |
 | A name of a type for another one | Nothing, unless it is public |
@@ -71,17 +72,21 @@ checks the decoded bytes and refuses a computed string or another member of `str
 
 A call in last position stays one, so C0 makes a loop of it.
 
-Either operand of a `checked` or `overflowing` operation can be a
+Either operand of a `checked`, `overflowing` or `saturating` operation can be a
 [shared loan](../.x/spec/26-destruction.md#numbers-behind-a-loan). The checker
 establishes the common number type. The writer passes the word to the helper
 once per operand. For narrower or signed words, `word_fails_at0` compares
 the magnitude of the second operand with the distance to the relevant endpoint
 for addition and subtraction. For a nonzero multiplier it divides the allowed
 magnitude by the magnitude of the multiplier, including when the result can
-be the least signed value.
+be the least signed value. On overflow the operands determine the direction
+of saturation. A sum follows the sign of its second operand, a difference
+the opposite sign and a product the signs of both operands. For a full
+unsigned word only subtraction can go below zero.
 [Suite 67](../../tests/compiler/modules/README.md) checks
-[`u32` boundaries](../../tests/compiler/modules/cases/values.txt) and
-[other widths and signs](../../tests/compiler/modules/cases/matches.txt).
+[`u32` boundaries](../../tests/compiler/modules/cases/values.txt),
+[other widths and signs](../../tests/compiler/modules/cases/matches.txt) and
+[clipping across modules](../../tests/compiler/modules/cases/imports.txt).
 
 Tuples of S0 lie in the frame, and two modules agree on their types. A sum of S0 whose
 payload has several words takes memory for each value until the program ends. So a loop

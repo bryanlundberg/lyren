@@ -77,6 +77,7 @@ Each of these changes to the writer made the suite fail:
 | Leave the trailing value undiscarded in a unit block | `discarded_attempt` |
 | Bypass record updates or match joins in a failing block | `failing_record_updates` |
 | Use the bounds of a full unsigned word for a smaller or signed one | `bounded_words` |
+| Choose the saturation endpoint from the wrapped result | `shared_levels`, `clipped_sample` |
 | Call the greatest sum or product too great | `checked_words` |
 | Note no module as one that the text imports | `modules_named_alike` |
 | Let two modules end alike | `modules_named_alike` |
