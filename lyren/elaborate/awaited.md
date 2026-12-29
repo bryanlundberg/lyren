@@ -224,9 +224,12 @@ the call `twice (u32 4)` makes `n` a `u32`, and the numerals are checked where t
 declaration ends, see [TYP.TERM.072–076](../.x/tests/types/terms/inputs.lyr).
 Each input waiting outside the clause, as `b` and `c` in
 `| a -> (| b -> (| c -> a + b + c))`, needs such a type by then too. Nothing
-would refuse it once the first took its type. The checker keeps up to five
+would refuse it once the first took its type. If the clause asks nothing of one that it
+gives back, as of `m` in `let keep := | n -> (| m -> n + 1)`, that one takes a letter
+beside the number of `n`, as in `| n m -> n + 1`. The checker keeps up to five
 such names and leaves the first waiting if it cannot check all of them, see
-[TYP.TERM.082–090](../.x/tests/types/terms/returned.lyr).
+[TYP.TERM.082–090](../.x/tests/types/terms/returned.lyr) and
+[TYP.TERM.099–113](../.x/tests/types/terms/returned_free.lyr).
 A type that holds a function or a loan other than a text needs a written type.
 The stages after this one read from it how often a function runs and whether an
 input lends.
@@ -250,7 +253,7 @@ See [INF.NAME.209–228](../.x/tests/inference/names/numbers.lyr).
 | --- | --- |
 | `dbl (u32 3) true` and `dbl 4 "b"` | Accepted, with a letter for `m` at each call |
 | `dbl true true` | A type error at the first `true` |
-| None, or only `dbl 3 true` | `unsupported binder` at `n`, since nothing chooses a width |
+| None, or only `dbl 3 true` | `unsupported binder` at `n`, since nothing chooses a width, also [behind a free input](../../tests/next/untyped/behind.lyr) |
 | `dbl (u32 3) true` and `dbl (u16 4) true` | `unsupported generic`, also from two declarations |
 | `dbl (u32 3) true` and `u8 300`, in any order | A type error at `300`, which has nothing to do with `dbl` |
 

@@ -57,7 +57,7 @@ let told_inputs : bytes -> bytes -> u32 -> u32 -> told_widths -> u32 :=
       | _ when opposite (node_kind b value = tree_clauses) -> false
       | _ when 0 < next_sibling b clause -> false
       | _ when opposite (clause_around b e name (name + 20) = clause) -> false
-      | _ when opposite (others_told e other widths) -> false
+      | _ when opposite (others_told e other widths 0)                -> false
       | _ -> each_told b e (first_child b (first_child b clause)) ty widths;
     match proved with
       | false -> ty
@@ -97,9 +97,11 @@ let await_elsewhere : bytes -> bytes -> u32 -> u32 :=
   )
 
 // Nothing would refuse one of these inputs after the first takes its type.
-// Require the same evidence as each_told for every one of them.
-let others_told : bytes -> u32 -> told_widths -> bool :=
-  | e end widths -> match end with
+// Require the same evidence as each_told for every one of them. An unknown that is a
+// part of found is enough too, unless found is zero, since each such part takes a
+// letter, see waits_in.
+let others_told : bytes -> u32 -> told_widths -> u32 -> bool :=
+  | e end widths found -> match end with
     | 0 -> true
     | 1 -> false
     | _ when end = untold_others -> true
@@ -108,12 +110,15 @@ let others_told : bytes -> u32 -> told_widths -> bool :=
       let sure := match true with
         | _ when ty = 0          -> false
         | _ when told_whole e ty -> true
+        | _ when type_kind e ty = type_meta -> match found with
+          | 0 -> false
+          | _ -> holds e found ty
         | _ -> match widths with
           | whole_types -> false
           | open_widths -> is_open e ty;
       match sure with
         | false -> false
-        | true  -> others_told e (end - 4) widths
+        | true  -> others_told e (end - 4) widths found
     )
 
 // Whether each input from this pattern on has a type that the clause tells in full.
@@ -203,31 +208,35 @@ let close_held : bytes -> bytes -> u32 -> u32 :=
         close_numerals b e elaborate_type_base
       )
     | _ -> (
-      let ty    := declaration_type e index;
-      let value := unwrapped b (declaration_value e index);
-      let first := match node_kind b value = tree_clauses with
-        | false -> 0
-        | true  -> first_child b (first_child b (first_child b value));
+      let ty    := declaration_type  e index;
+      let value := declaration_value e index;
       let whole := match parameters_of e index with
         | 0 -> ty
         | _ -> 0;
-      match refuse_open b e first ty whole with
+      match refuse_open b e value 0 ty whole with
         | true  -> 0
         | false -> close_held b e (index + 1)
     )
 
-// Whether an input from this pattern on has an open number, which refuses it. whole is
-// the type of the clause, or zero where a letter stands for another input, which needs no
-// written type.
-let refuse_open : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e pattern ty whole -> (
-    let t    := resolve e ty;
-    let held := type_first e t;
+// Whether an input from this pattern on, or one of a clause that body gives behind the
+// last, has an open number, which refuses it. whole is the type of the clause, or zero
+// where a letter stands for another input, which needs no written type.
+let refuse_open : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e body pattern ty whole -> (
+    let t      := resolve e ty;
+    let held   := type_first e t;
+    let given  := unwrapped b body;
+    let clause := first_child b given;
     match true with
-      | _ when pattern = 0 -> false
+      | _ when pattern = 0 -> match node_kind b given = tree_clauses with
+        | false -> false
+        | true  -> (
+          let first := first_child b (first_child b clause);
+          refuse_open b e (clause_body b clause) first ty whole
+        )
       | _ when opposite (type_kind e t = type_arrow) -> false
       | _ when opposite (leaves_part e held type_numeral) ->
-        refuse_open b e (next_sibling b pattern) (type_second e t) whole
+        refuse_open b e body (next_sibling b pattern) (type_second e t) whole
       | _ -> (
         let _ := forget_verdict e;
         let _ := clear_words e untold_at (untold_checks + 4);
