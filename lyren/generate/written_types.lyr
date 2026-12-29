@@ -30,9 +30,10 @@ let value_type : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let shaped_type : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b node feature -> (
-    let at := node_start b node;
+    let at    := node_start b node;
+    let arrow := arrow_of b node;
     match true with
-      | _ when 0 < arrow_of b node   -> type_arrow_base + arrow_of b node
+      | _ when 0 < arrow             -> type_arrow_base + arrow
       | _ when 0 < first_part b node -> product_type g b node feature
       | _ when chains_bars b node    -> lacking g feature at
       | _ when node_with b node tree_infix infix_bar ->
@@ -52,21 +53,19 @@ let headed_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when 0 < declared -> declared_type g b (declared - 1) argument feature at
       | _ when writes_unit g b head -> type_unit
       | _ -> (
-        let prelude := plain_type g b head;
+        let code    := prelude_code b head;
+        let prelude := plain_type g b head code;
         match prelude with
-          | 0 -> built_type g b node head argument feature
-          | _ when prelude = type_int -> match argument with
-            | 0 -> prelude
-            | _ -> built_type g b node head argument feature
-          | _ -> match argument with
-            | 0 -> prelude
-            | _ -> lacking g feature at
+          | 0 -> built_type g b node head argument feature code
+          | _ when argument = 0       -> prelude
+          | _ when prelude = type_int -> built_type g b node head argument feature code
+          | _                         -> lacking g feature at
       )
   )
 
 // The type of the prelude that a word is without an argument, or zero.
-let plain_type : bytes -> bytes -> u32 -> u32 :=
-  | g b head -> match prelude_code b head with
+let plain_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b head code -> match code with
     | 5   -> type_bool
     | 7   -> type_string
     | 27  -> type_str
@@ -81,13 +80,13 @@ let plain_type : bytes -> bytes -> u32 -> u32 :=
     | _   -> noted_type g (number_word b head)
 
 // The type that a word of the prelude makes of its arguments, or that a letter is.
-let built_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b node head argument feature -> (
+let built_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b node head argument feature code -> (
     let at   := node_start b node;
     let lone := match argument with
       | 0 -> false
       | _ -> next_sibling b argument = 0;
-    let known := match prelude_code b head with
+    let known := match code with
       | 0 when spelled b head 4 (packed 102 97 115 116) 0 -> match lone with
         | false -> lacking g feature at
         | true  -> (
@@ -96,41 +95,42 @@ let built_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             | true  -> type_fast_base + (ty - type_f32)
             | false -> lacking g feature at
         )
-      | 0 when mutex_name b head -> match lone with
-        | true  -> written_lock g b argument type_mutex_base feature at
-        | false -> lacking g feature at
-      | 0 when rw_name b head    -> match lone with
-        | true  -> written_lock g b argument type_rw_base feature at
-        | false -> lacking g feature at
-      | 0 when reads_shared_guard b head -> match lone with
-        | true  -> written_lock g b argument type_reader_base feature at
-        | false -> lacking g feature at
-      | 0 when guard_name b head -> match lone with
-        | true  -> written_lock g b argument type_guard_base feature at
-        | false -> lacking g feature at
-      | 0 when lock_error_name b head    -> match lone with
-        | true  -> (
-          let guard := written_lock g b argument type_guard_base feature at;
-          lock_error_type g guard at
-        )
-        | false -> lacking g feature at
-      | 0 when 0 < counted_family b head -> match lone with
-        | true  -> written_counted g b head argument feature at
-        | false -> lacking g feature at
-      // The checker discharges the linear duty on each exit. It adds
-      // no word to the payload, including at function boundaries.
-      | 0 when linear_name b head -> match lone with
-        | true  -> value_type g b argument feature
-        | false -> lacking g feature at
+      | 0  -> (
+        let base := match true with
+          | _ when mutex_name b head         -> type_mutex_base
+          | _ when rw_name b head            -> type_rw_base
+          | _ when reads_shared_guard b head -> type_reader_base
+          | _ when guard_name b head         -> type_guard_base
+          | _                                -> 0;
+        match true with
+          | _ when 0 < base -> match lone with
+            | true  -> written_lock g b argument base feature at
+            | false -> lacking g feature at
+          | _ when lock_error_name b head    -> match lone with
+            | true  -> (
+              let guard := written_lock g b argument type_guard_base feature at;
+              lock_error_type g guard at
+            )
+            | false -> lacking g feature at
+          | _ when 0 < counted_family b head -> match lone with
+            | true  -> written_counted g b head argument feature at
+            | false -> lacking g feature at
+          // The checker discharges the linear duty on each exit. It adds
+          // no word to the payload, including at function boundaries.
+          | _ when linear_name b head -> match lone with
+            | true  -> value_type g b argument feature
+            | false -> lacking g feature at
+          | _                         -> 0
+      )
       | 8  -> match lone with
         | false -> lacking g feature at
         | true  -> option_type g (element_type g b argument feature) feature at
       | 9  -> match lent_node b head argument with
-        | 0 -> 0
-        | _ -> lent_type g b (lent_node b head argument) feature at
+        | 0     -> 0
+        | inner -> lent_type g b inner feature at
       | 10 -> match lent_node b head argument with
-        | 0 -> 0
-        | _ -> changed_type g b (lent_node b head argument) feature at
+        | 0     -> 0
+        | inner -> changed_type g b inner feature at
       | 22 when lone -> written_cell g b argument feature
       | 81 when lone -> written_cell g b argument feature
       | 31           -> written_array g b argument feature at
@@ -145,14 +145,11 @@ let built_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 57 -> match lone with
         | false -> lacking g feature at
         | true  -> match float_width b argument with
-          | 0 -> lacking g feature at
-          | _ -> noted_type g (float_width b argument)
+          | 0  -> lacking g feature at
+          | ty -> noted_type g ty
       | 68 -> match result_arguments g b node with
-        | 0 -> 0
-        | _ -> (
-          let first := result_arguments g b node;
-          written_result_type g b first outcome_owner feature at
-        )
+        | 0     -> 0
+        | first -> written_result_type g b first outcome_owner feature at
       | 94 when lone -> type_evidence
       | 72           -> written_width g b node
       | 73           -> written_width g b node
@@ -165,7 +162,7 @@ let built_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when parameter_letter b head -> match argument with
         | 0 -> letter_type g b head at
         | _ -> lacking g feature at
-      | _ -> match prelude_code b head with
+      | _ -> match code with
         | 1  -> refuse g violated_scope at
         | 12 -> refuse g violated_scope at
         | 84 -> lacking g feature at
@@ -227,8 +224,8 @@ let declared_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let value := declared_value g index;
         match arrow_of b value with
           | 0 when 0 < first_part b value -> product_type g b value feature
-          | 0 -> known_width g (written_width g b value) feature at
-          | _ -> type_arrow_base + arrow_of b value
+          | 0     -> known_width g (written_width g b value) feature at
+          | arrow -> type_arrow_base + arrow
       )
       | _                          -> lacking g feature at
   )
