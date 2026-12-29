@@ -292,6 +292,11 @@ reuse its saved bindings if every name, value, state and mark still agrees.
 A move, an arena or pointer tracking requires a fresh save. See
 [RUN.UNIT.679](../.x/tests/evaluation/units/times.lyr).
 
+An await can pause while evaluating its receiver. Once the receiver gives
+a future, group or task, that value takes over. Later turns continue its
+work without repeating the await. A failed or cancelled receiver never
+starts the future. See [RUN.UNIT.690–695](../.x/tests/evaluation/units/await_turns.lyr).
+
 Both operands of an infix operation can pause. Once the left operand has
 finished, the step keeps the value read from it and any known width. Only
 the right operand resumes. If it supplies the width, the operation uses it

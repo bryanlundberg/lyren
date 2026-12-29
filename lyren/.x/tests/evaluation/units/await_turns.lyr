@@ -1,0 +1,196 @@
+// RUN.UNIT - Chapters 28 and 29. The receiver of await can itself yield.
+
+// The receiver yields twice before the future starts. Its body yields too.
+let twice := (
+  id := "RUN.UNIT.690",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let worker :=
+      | () -> (
+        log "choose";
+        give_turn ();
+        give_turn ();
+        future (
+          log "body";
+          give_turn ();
+          u8 9
+        )
+      ).await
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (worker ()))
+        let _ := spawn (future (log "peer"))
+        t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("choose", "peer", "body"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Each call supplies its own future to the waiting child.
+let returned := (
+  id := "RUN.UNIT.691",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let choose :=
+      | (x : u8) -> (
+        give_turn ();
+        future (
+          give_turn ();
+          x + 1
+        )
+      )
+
+    let main :=
+      | () -> (join (future (choose 4).await, future (choose 6).await)).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(5, 7)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A cancelled receiver releases its owner without starting the future.
+let lost := (
+  id := "RUN.UNIT.692",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let token := new u8
+
+    let work :=
+      | () -> (
+        let held := token 1;
+        log "held";
+        give_turn ();
+        future (
+          log "never";
+          u8 9
+        )
+      ).await
+
+    let main :=
+      | () -> (
+        race (
+          future (work ()),
+          future (
+            log "won";
+            u8 5
+          ),
+        )
+      ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("held", "won"),
+    drops := ("work",),
+    destroys := ("token",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failure while constructing the future reaches the surrounding attempt.
+let failed := (
+  id := "RUN.UNIT.693",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work :=
+      | (x : result u8 u8) -> (
+        give_turn ();
+        let n := x?;
+        future (n + 1)
+      ).await
+
+    let run :=
+      | (x : result u8 u8) -> with attempt
+        work x
+
+    let main :=
+      | () -> (join (future (run (err 3)), future (run (ok 4)))).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(err 3, ok 5)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The group can pause after the receiver has finished.
+let group := (
+  id := "RUN.UNIT.694",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let work :=
+      | () -> (
+        give_turn ();
+        join (
+          future (
+            give_turn ();
+            u8 7
+          ),
+          future (u8 2)
+        )
+      ).await
+
+    let main :=
+      | () -> with scope
+        let t := spawn (future (work ()))
+        t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(7, 2)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The submitted task can run before its handle reaches await.
+let submitted := (
+  id := "RUN.UNIT.695",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let worker :=
+      | () -> with scope
+        let t := spawn (
+          future (
+            give_turn ();
+            u8 5
+          )
+        )
+        (
+          give_turn ();
+          t
+        ).await
+
+    let main :=
+      | () -> with scope
+        let a := spawn (future (worker ()))
+        a.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "5",
+    native := pass,
+    heap := "0",
+  ),
+)
