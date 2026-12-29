@@ -1,0 +1,52 @@
+// Run with lyr exec --dialect full .x/lint/core/check_rows.lyr.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(fail, state),
+  mem.(alloc, arena, mut),
+  num.(u8),
+  option.(some),
+)
+let env.tokens.(claim_name, clear_names, open_row)
+let env.std.(
+  encoding.binary.(little, problem, put_u32, u32_at),
+  host.(exit, failure, success),
+)
+
+let storage := arena 1024
+
+// A duplicate keeps its own link. Clearing it must leave the first
+// owner's slot intact even after reusing a previously named row.
+let main : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in storage ());
+    put_u32 little 258 b;
+    put_u32 little 12  b;
+    put_u32 little 13  b;
+    put_u32 little 1   b;
+    put_u32 little 3   b;
+    put_u32 little 7   b;
+    put_u32 little 0   b;
+    match vec.len b with
+      | 28 -> (
+        let missing := open_row (mut b[0..24]) 4 513 514 1;
+        let one     := open_row (mut b[0..25]) 4 513 514 1;
+        let two     := open_row (mut b[0..26]) 4 513 514 1;
+        let three   := open_row (mut b[0..27]) 4 513 514 1;
+        let before  := u32_at little 24 b[0..28];
+        let full    := open_row (mut b[0..28]) 4 513 514 1;
+        let owner   := claim_name (mut b[0..28]) 259 24 0 258;
+        let link    := u32_at little 24 b[0..28];
+        let left    := clear_names (mut b[0..28]) 1 24 24;
+        let slot    := u32_at little 0 b[0..28];
+        let start   := u32_at little 4 b[0..28];
+        match (missing, one, two, three, before) with
+          | (false, false, false, false, some 0) -> (
+            match (full, owner, link, left, slot, start) with
+              | (true, 258, some 4, 0, some 258, some 0) -> success
+              | _                                        -> failure 1
+          )
+          | _                                    -> failure 3
+      )
+      | _  -> failure 2
+  )

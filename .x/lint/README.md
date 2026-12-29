@@ -39,8 +39,13 @@ done | "$lyr" exec .x/lint/code_width.lyr | cmp - <(printf '\0%.0s' {1..39})
 
 For individual transitions run
 `"$lyr" exec --dialect full .x/lint/core/check_width.lyr`.
-The [order rule](order.lyr) has a corresponding
-[reader test](core/check_tokens.lyr).
+Run the [order rule](order.lyr) reader and row lifecycle cases separately
+so both fit the default checker budget.
+
+```bash
+"$lyr" exec --dialect full .x/lint/core/check_tokens.lyr
+"$lyr" exec --dialect full .x/lint/core/check_rows.lyr
+```
 
 ## Replay long caller labels
 
