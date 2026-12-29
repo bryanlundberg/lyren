@@ -454,6 +454,31 @@ MEM.ALLOC.794 in [builders.lyr](../.x/tests/ownership/allocation/builders.lyr).
   destructuring pattern reads.
 - Only an argument that brought an arena makes the checker read the callee.
 
+## Callees that select a provider
+
+Chapter 25 has nested calls inherit the nearest provider unless they explicitly select
+another. A callee whose every clause is a scope `with alloc r` around its whole body,
+for an arena `r` of the top level, selects one for everything that it builds. Its call
+keeps what its arguments bring and nothing of the provider that serves the call.
+`clauses_select` in [storage.lyr](storage.lyr) checks the clauses, also the arms of the
+match that clauses with patterns become by chapter 04, and `made_by_call` leaves out
+what serves the call. So `other ()` with `other := | () -> with alloc r (leaf 3)` gives
+a leaf that outlives the scope of a local arena around the call, also where `other`
+calls a builder that inherits `r`, see
+[selected_providers.lyr](../.x/tests/ownership/allocation/selected_providers.lyr).
+
+- `r` names a declaration whose value is `arena n`, and no pattern of the clause, or of
+  the clause whose match it is an arm of, names `r` or `alloc`. An input `r` serves
+  from its argument instead, so MEM.ALLOC.845 is rejected.
+- The scope is the whole body. A guard, a binding before the scope as in MEM.ALLOC.846,
+  a subject of a match other than a name, and a clause without such a scope as in
+  MEM.ALLOC.847 run under the provider around the call, which the checker keeps.
+- The call of a callee whose row asks the host or a handler of the program keeps what
+  serves it, since a handler around the call could answer with storage of it.
+- The walk has the bounds of `clauses_most` clauses and of `hides` for each pattern.
+  MEM.ALLOC.813 calls such a callee through a local name, inside a builder of the
+  provider that it is given, and stays unsupported.
+
 ## What is unsupported
 
 Where a type does not say which region holds the storage, the use is

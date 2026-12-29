@@ -125,7 +125,9 @@ let storage_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // patterns take each input whole and whose body names one of them, gives back the
 // argument for it, if the call gives every input and no more. pass_unread forgot what
 // the arguments for the others brought, so the result keeps exactly what is left, and
-// nothing that serves the call.
+// nothing that serves the call. Nor does the call of a callee that serves its whole
+// body from an arena of the top level, see clauses_select, unless its row asks what a
+// handler around the call may answer.
 let made_by_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e head ty brought -> (
     let maybe := loosened (join_arenas brought (served_word e));
@@ -157,11 +159,16 @@ let made_by_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           | _ when nth_argument b inputs (beyond - 1) = 0 -> false
           | _ -> 0 < whole_inputs b inputs true pattern_nodes
       );
+    let apart := match true with
+      | _ when clause = 0 -> false
+      | _ when call_requests e effect_asks -> false
+      | _                                  -> clauses_select b e 0 clause clauses_most;
     match true with
       | _ when builds_anew b e head ty -> join_arenas (loosened brought) (served_word e)
       | _ when clause = 0              -> maybe
       | _ when applies_part b e head ty -> maybe
-      | _ when back -> brought
+      | _ when back  -> brought
+      | _ when apart -> loosened brought
       | _ -> match built_by_input b e 0 clause head ty 0 clauses_most with
         | 0    -> maybe
         | word -> join_arenas maybe word
@@ -191,6 +198,55 @@ let whole_inputs : bytes -> u32 -> bool -> u32 -> u32 :=
       match rest with
         | 0 -> 0
         | _ -> whole_inputs b (next_sibling b pattern) top rest
+    )
+
+// Whether this clause and those after it, so many at most, each have no guard and a
+// body that is a scope, 28, of alloc q and nothing else, where q is a declaration of
+// the top level whose value is arena n and no pattern of the clause, nor one of around,
+// names alloc or q. A body may also be a match on a name whose arms all are such
+// clauses, as the clauses of a function with patterns become, see arms.lyr. around
+// holds the patterns of the clause whose match they are arms of, or zero. Chapter 25
+// has nested calls inherit the nearest provider unless they select another, so such a
+// callee serves every request of its body from q, whose arena outlives each call, and
+// none from the scope around the call. What runs before the scope, a guard, a binding
+// or a subject that computes, would request from that one.
+let clauses_select : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e around clause left -> match true with
+    | _ when clause = 0 -> true
+    | _ when left = 0   -> false
+    | _ when opposite (node_kind b clause = tree_clause) -> false
+    | _ when guarded_clause b clause -> false
+    | _ -> (
+      // first is the handler of a scope or the subject of a match.
+      let patterns := first_child b clause;
+      let body     := unwrapped b (clause_body b clause);
+      let first    := unwrapped b (first_child b body);
+      let arms     := next_sibling b (first_child b body);
+      let alloc    := first_child b first;
+      let provider := next_sibling b alloc;
+      let declared := match node_kind b provider = tree_name with
+        | true  -> find_declaration b e provider
+        | false -> 0;
+      let selects := match true with
+        | _ when node_kind b body = tree_match    -> match true with
+          | _ when 0 < around -> false
+          | _ when opposite (node_kind b first = tree_name)   -> false
+          | _ when opposite (node_kind b arms = tree_clauses) -> false
+          | _ -> clauses_select b e patterns (first_child b arms) left
+        | _ when opposite (node_kind b body = 28) -> false
+        | _ when runs_kept b body -> false
+        | _ when opposite (node_kind b first = tree_apply)    -> false
+        | _ when opposite (prelude_head b e alloc word_alloc) -> false
+        | _ when 0 < next_sibling b provider -> false
+        | _ when declared = 0                -> false
+        | _ when hides b patterns alloc      -> false
+        | _ when hides b patterns provider   -> false
+        | _ when hides b around alloc        -> false
+        | _ when hides b around provider     -> false
+        | _ -> makes_arena b e (declaration_value e (declared - 1));
+      match selects with
+        | false -> false
+        | true  -> clauses_select b e around (next_sibling b clause) (left - 1)
     )
 
 // Whether a call surely gives a value whose outermost slot the provider around it
