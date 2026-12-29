@@ -5,6 +5,7 @@ let env.core.(
   bool.(bool, false, true),
   mem.(ref),
   num.(u8, u32),
+  option.(none, option, some),
 )
 
 let {pub} mark := (
@@ -107,3 +108,53 @@ let {pub} head_form : ref (slice u8) -> bool -> bool -> u32 -> form :=
     | 58 when valid     -> with_sort
     | 125 when valid    -> no_sort
     | _                 -> invalid
+
+// Both lookahead and parsing supply the ASCII identifier bounds.
+// Only the exact spelling {end} closes a row section.
+let {pub} name_form : ref (slice u8) -> bool -> u32 -> u32 -> form :=
+  | text valid start stop -> head_form text valid (is_end text start stop) stop
+
+let is_end : ref (slice u8) -> u32 -> u32 -> bool :=
+  | text at stop
+    when (stop - at = 3)
+      ∧ (byte_at text at = 101)
+      ∧ (byte_at text (at + 1) = 110)
+      ∧ (byte_at text (at + 2) = 100) -> true
+  | _ _ _ -> false
+
+// Lookahead needs only the exact rows spelling and its closing brace.
+// The caller has already recognized the colon.
+let {pub} rows_after : ref (slice u8) -> u32 -> option u32 :=
+  | text colon when colon < slice.len text ∧ 5 < slice.len text - colon -> (
+    match read_sort text (colon + 1) (colon + 5) with
+      | some wants_rows -> some (colon + 6)
+      | _               -> none
+  )
+  | _ _ -> none
+
+// The name scan stops at the delimiter. Accept the entire word only.
+let {pub} read_sort : ref (slice u8) -> u32 -> u32 -> option sort :=
+  | text start stop when start ≤ stop ∧ (byte_at text stop = 125) ->
+    sort_name text start (stop - start)
+  | _ _ _ -> none
+
+let sort_name : ref (slice u8) -> u32 -> u32 -> option sort :=
+  | text at 4
+    when (byte_at text at = 114)
+      ∧ (byte_at text (at + 1) = 111)
+      ∧ (byte_at text (at + 2) = 119)
+      ∧ (byte_at text (at + 3) = 115) -> some wants_rows
+  | text at 5
+    when (byte_at text at = 119)
+      ∧ (byte_at text (at + 1) = 111)
+      ∧ (byte_at text (at + 2) = 114)
+      ∧ (byte_at text (at + 3) = 100)
+      ∧ (byte_at text (at + 4) = 115) -> some wants_words
+  | text at 6
+    when (byte_at text at = 110)
+      ∧ (byte_at text (at + 1) = 117)
+      ∧ (byte_at text (at + 2) = 109)
+      ∧ (byte_at text (at + 3) = 98)
+      ∧ (byte_at text (at + 4) = 101)
+      ∧ (byte_at text (at + 5) = 114) -> some wants_number
+  | _ _ _ -> none

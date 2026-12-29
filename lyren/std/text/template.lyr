@@ -13,11 +13,11 @@ let env.package.num.digits
 
 let env.package.text.ascii
 let env.package.text.copy
-let env.package.text.find
 let env.package.text.rules.byte_runs.(repeat_range)
 let env.package.text.rules.template_marks.(
-  byte_at, close_brace, end_mark, exhausted, form, head_form, invalid, literal_run,
-  mark_at, no_sort, open_brace, same_sort, unfinished, with_sort,
+  close_brace, end_mark, exhausted, form, invalid, literal_run,
+  mark_at, name_form, no_sort, open_brace, read_sort, rows_after, same_sort,
+  unfinished, with_sort,
 )
 let {pub} env.package.text.rules.template_marks.(
   sort, wants_words, wants_number, wants_rows, flaw, open_hole, lone_brace,
@@ -173,28 +173,26 @@ let hole_at : bytes -> u32 -> step :=
       | unfinished -> misfit (at, open_hole)
       | invalid    -> misfit (at, bad_name)
       | end_mark   -> ends (stop + 1)
-      | with_sort  -> sort_at text at (copy.slice (at + 1) stop text) (stop + 1)
+      | with_sort  -> sort_at text at stop
       | no_sort    -> asks (copy.slice (at + 1) stop text, wants_words, stop + 1)
 
 let head_at : bytes -> u32 -> (form, u32) :=
   | text at ->
     let start := at + 1
     let (valid, stop) := ascii.identifier_run text start
-    let reserved := find.is_slice "end" text start stop
-    (head_form text valid reserved stop, stop)
+    (name_form text valid start stop, stop)
 
-let sort_at : bytes -> u32 -> bytes -> u32 -> step :=
-  | text at name start ->
-    let stop := scan.past_name text start
-    match byte_at text stop with
-      | 256 -> misfit (at, open_hole)
-      | 125 when find.is_slice "words" text start stop  ->
-        asks (name, wants_words, stop + 1)
-      | 125 when find.is_slice "number" text start stop ->
-        asks (name, wants_number, stop + 1)
-      | 125 when find.is_slice "rows" text start stop   ->
-        asks (name, wants_rows, stop + 1)
-      | _                                               -> misfit (at, bad_sort)
+let sort_at : bytes -> u32 -> u32 -> step :=
+  | text at colon ->
+    let start := colon + 1
+    let stop  := scan.past_name text start
+    match stop with
+      | _ when stop = size text -> misfit (at, open_hole)
+      | _ ->
+        let (found, kind) := read_sort text start stop
+        match found with
+          | false -> misfit (at, bad_sort)
+          | true  -> asks (copy.slice (at + 1) colon text, kind, stop + 1)
 
 // The start or end of rows with the rest of its line, if it stands alone there.
 let with_line : bytes -> u32 -> step -> step :=
@@ -219,9 +217,11 @@ let start_of_mark : bytes -> u32 -> u32 :=
     let (kind, stop) := head_at text at
     match kind with
       | end_mark  -> start_of_line text at (stop + 1)
-      | with_sort -> match find.after ":rows}" text stop with
-        | find.found after -> start_of_line text at after
-        | find.missing     -> at
+      | with_sort ->
+        let (found, after) := rows_after text stop
+        match found with
+          | true  -> start_of_line text at after
+          | false -> at
       | _         -> at
 
 let start_of_line : bytes -> u32 -> u32 -> u32 :=
