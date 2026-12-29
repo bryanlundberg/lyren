@@ -327,6 +327,16 @@ a divisor eight constants from its numeral is accepted
 a divisor 119 constants from its numeral is unsupported
 ```
 
+A unit that uses a type which this stage does not take is unsupported. Behind that
+verdict the checker once read the types of all declarations, also those that it had not
+made. What lay there depended on the number of declarations, and behind 128, 132 or 148
+constants it trapped without a verdict. The suite writes such a unit behind each number of
+constants from 120 to 151.
+
+```text
+a refused unit ends with its verdict behind any number of constants
+```
+
 ## Text verdicts
 
 Then the suite checks three cases next to
