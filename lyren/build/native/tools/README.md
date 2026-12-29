@@ -227,7 +227,11 @@ and the action digest to the remote store.
 
 For operation 26 a leading equals byte distinguishes an empty value from
 an absent variable. Only ENOENT yields the missing kind for operation 27.
-Operation 31 walks the store in one process. It skips names with a
+Operation 31 walks the store in one process. On Linux it orders each
+directory by keeping a min-heap of offsets into the output of `find`.
+Comparisons start after the shared directory prefix and treat LF as
+the end of a name. Darwin uses the order from `find -s`.
+The walk skips names with a
 newline and entries that break the tool name or version rules, then
 prints a tab-separated tool, version and executable for each release
 whose directory, `bin` directory and executable pass the operation 27

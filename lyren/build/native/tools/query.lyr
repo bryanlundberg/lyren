@@ -70,50 +70,73 @@ let entry_names : u32 -> u32 :=
       | 0 -> 0
       | _ -> invalid path "Cannot list tool directory.";
     let rows := io_result (host_memfd "names\x00");
-    let _    := write_names (buffer data) none_yet (length path + 1) rows;
+    let _    := write_names (buffer data) (length path + 1) rows;
     read_fd rows
   )
 
-// Before the first name, which starts at another place.
-let none_yet := 4294967295
-
-// find lists the entries in the order of the directory. Take the smallest one behind the
-// last row until none is left. skip is the length of the directory in front of a name.
-let write_names : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b last skip fd -> (
-    let next := smallest_behind b last 0 none_yet;
-    match next = none_yet with
-      | true  -> 0
-      | false -> (
-        let end := line_end b next + 1;
-        let _   := write_all fd b (next + skip) (end - next - skip);
-        write_names b next skip fd
-      )
+// Every entry has the same directory prefix, a nonempty name and an LF.
+// Keep only name offsets in a one-based min-heap, with room for the shortest rows.
+let write_names : bytes -> u32 -> u32 -> u32 :=
+  | b skip fd -> (
+    let heap := alloc ((size b / (skip + 2) + 1) * 4);
+    let n    := collect_names b skip heap 0 0;
+    let _    := heapify_names b heap n (n / 2);
+    emit_names b heap n fd
   )
 
-let smallest_behind : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b last i best -> match get (b, i) with
-    | 0 -> best
+let collect_names : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b skip heap i n -> match get (b, i) with
+    | 0 -> n
     | _ -> (
-      let better := match behind b last i with
-        | false -> best
-        | true  -> match true with
-          | _ when best = none_yet -> i
-          | _ when behind b i best -> i
-          | _                      -> best;
-      smallest_behind b last (line_end b i + 1) better
+      let start := i + skip;
+      let _     := store_word heap ((n + 1) * 4) start;
+      collect_names b skip heap (line_end b start + 1) (n + 1)
     )
 
-// Whether the line at j comes behind the one at i, as every line does behind none.
-let behind : bytes -> u32 -> u32 -> bool :=
-  | b i j -> match i with
-    | _ when i = none_yet -> true
-    | _ when i = j        -> false
-    | _ -> match get (b, i) - get (b, j) with
-      | 0 -> behind b (i + 1) (j + 1)
-      | _ when get (b, i) = 10 -> true
-      | _ when get (b, j) = 10 -> false
-      | _                      -> get (b, i) < get (b, j)
+let heapify_names : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b heap n i -> match i with
+    | 0 -> 0
+    | _ -> (
+      let _ := sink_name b heap n i (load_word heap (i * 4));
+      heapify_names b heap n (i - 1)
+    )
+
+let emit_names : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b heap n fd -> match n with
+    | 0 -> 0
+    | _ -> (
+      let start := load_word heap 4;
+      let _     := write_all fd b start (line_end b start + 1 - start);
+      let _     := sink_name b heap (n - 1) 1 (load_word heap (n * 4));
+      emit_names b heap (n - 1) fd
+    )
+
+let sink_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b heap n i name -> match i * 2 with
+    | left when n < left -> store_word heap (i * 4) name
+    | left -> (
+      let child := match left with
+        | _ when left = n -> left
+        | _ when name_before b (load_word heap (left * 4 + 4))
+            (load_word heap (left * 4)) -> left + 1
+        | _ -> left;
+      let next := load_word heap (child * 4);
+      match name_before b next name with
+        | false -> store_word heap (i * 4) name
+        | true  -> (
+          let _ := store_word heap (i * 4) next;
+          sink_name b heap n child name
+        )
+    )
+
+// A shorter name precedes every extension, even one starting with a tab.
+let name_before : bytes -> u32 -> u32 -> bool :=
+  | b i j -> match get (b, i) with
+    | 10 when get (b, j) = 10 -> false
+    | 10 -> true
+    | x when x = get (b, j)  -> name_before b (i + 1) (j + 1)
+    | _ when get (b, j) = 10 -> false
+    | x -> x < get (b, j)
 
 // readlink takes these options everywhere. It may answer for a path whose last part is
 // missing, so look that up too.
