@@ -63,6 +63,10 @@ retry and check for gaps or overlap before summing. The sum must match
 the full run, whose total is 8⁶ = 262144. Each ID has equal weight.
 These counts do not estimate failure probabilities or build throughput.
 
+To run the two halves as separate containers, follow the
+[AWS Batch Spot trial](aws_batch_spot.md). Its local comparison works
+without an AWS account.
+
 ## Evidence and limits
 
 The input `?` followed by LF returns 112 raw successor bytes in row
