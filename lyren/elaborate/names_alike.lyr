@@ -26,8 +26,7 @@ let number_names : bytes -> u32 -> u32 :=
   | b last -> match holds_mark b 0 (source_length b) with
     | false -> 0
     | true  -> (
-      let table := alloc (composed_limit * 4);
-      let _     := load_compositions table 0;
+      let table := composition_table 0;
       let room  := source_length b * 6 + 16;
       let loose := alloc room;
       let forms := alloc room;
@@ -77,7 +76,7 @@ let form_names : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
           let at    := form_of b node;
           let start := node_start b node;
           let stop  := spread_scalars b table loose at start (node_end b node);
-          order_marks loose forms at stop at
+          order_marks table loose forms at stop at
         );
       form_names b table loose forms (node + 20) last
     )
@@ -96,41 +95,44 @@ let spread_scalars : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Copy the scalars from i up to stop to p on, the marks of each letter by their classes,
 // and a zero behind them.
-let order_marks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | loose forms i stop p -> match i < stop with
+let order_marks : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | table loose forms i stop p -> match i < stop with
     | false -> store_word forms p 0
-    | true  -> match mark_class (load_word loose i) with
-      | 0 ->
-        order_marks loose forms (i + 4) stop (hold_scalar forms p (load_word loose i))
+    | true  -> match mark_class table (load_word loose i) with
+      | 0 -> (
+        let next := hold_scalar forms p (load_word loose i);
+        order_marks table loose forms (i + 4) stop next
+      )
       | _ -> (
-        let end := marks_end loose i stop;
-        order_marks loose forms end stop (copy_classes loose forms i end p 1)
+        let end  := marks_end table loose i stop;
+        let next := copy_classes table loose forms i end p 1;
+        order_marks table loose forms end stop next
       )
 
-let marks_end : bytes -> u32 -> u32 -> u32 :=
-  | loose i stop -> match i < stop with
+let marks_end : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | table loose i stop -> match i < stop with
     | false -> stop
-    | true  -> match mark_class (load_word loose i) with
+    | true  -> match mark_class table (load_word loose i) with
       | 0 -> i
-      | _ -> marks_end loose (i + 4) stop
+      | _ -> marks_end table loose (i + 4) stop
 
-let copy_classes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | loose forms i end p class -> match class < mark_classes + 1 with
+let copy_classes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | table loose forms i end p class -> match class < mark_classes + 1 with
     | false -> p
     | true  -> (
-      let next := copy_class loose forms i end p class;
-      copy_classes loose forms i end next (class + 1)
+      let next := copy_class table loose forms i end p class;
+      copy_classes table loose forms i end next (class + 1)
     )
 
-let copy_class : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | loose forms i end p class -> match i < end with
+let copy_class : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | table loose forms i end p class -> match i < end with
     | false -> p
     | true  -> (
       let x    := load_word loose i;
-      let next := match mark_class x = class with
+      let next := match mark_class table x = class with
         | true  -> hold_scalar forms p x
         | false -> p;
-      copy_class loose forms (i + 4) end next class
+      copy_class table loose forms (i + 4) end next class
     )
 
 let form_sum : bytes -> u32 -> u32 -> u32 :=

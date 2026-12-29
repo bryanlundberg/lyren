@@ -20,10 +20,9 @@ let main : u32 -> u32 :=
   | _ -> (
     let _     := check_digits (unicode.prepare 0) 128;
     let known := normal.prepare 0;
-    let table := alloc (composed_limit * 4);
-    let _     := load_compositions table 0;
+    let table := composition_table 0;
     let parts := walk_scalars known table (alloc 64) (alloc 64) 128 0;
-    let pairs := walk_marks known 768 0;
+    let pairs := walk_marks known table 768 0;
     let _     := print.text    "composed: ";
     let _     := print.decimal parts;
     let _     := print.text    " letters, ";
@@ -62,6 +61,7 @@ let walk_scalars : normal.table -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 
     | _ -> match in_names x with
       | false -> walk_scalars known table ours theirs (x + 1) count
       | true  -> (
+        let _    := check_class table x;
         let end  := spread_letter table ours   0 x;
         let stop := spread_known  known theirs 0 x;
         let _    := match end = stop with
@@ -73,6 +73,17 @@ let walk_scalars : normal.table -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 
           | _                           -> 1;
         walk_scalars known table ours theirs (x + 1) (count + more)
       )
+
+// A pairwise comparison alone cannot tell if a letter took a mark's
+// class, or if a mark got a class outside the passes of copy_classes.
+let check_class : bytes -> u32 -> u32 :=
+  | table x -> match mark_class table x with
+    | 0 when is_mark x -> stop_at x
+    | 0                -> 0
+    | k when mark_classes < k -> stop_at x
+    | _ -> match is_mark x with
+      | true  -> 0
+      | false -> stop_at x
 
 // A syllable of Hangul stands for consonants and vowels, but no name has these letters,
 // so it has one spelling.
@@ -108,26 +119,29 @@ let same_scalars : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _                                                        -> stop_at x
 
 // Compare how two marks stand to each other, for each pair of them.
-let walk_marks : normal.table -> u32 -> u32 -> u32 :=
-  | known first count -> match first with
+let walk_marks : normal.table -> bytes -> u32 -> u32 -> u32 :=
+  | known table first count -> match first with
     | 12443 -> count
     | _     -> match is_mark first with
-      | false -> walk_marks known (first + 1) count
-      | true  -> walk_marks known (first + 1) (walk_others known first 768 count)
+      | false -> walk_marks known table (first + 1) count
+      | true  -> (
+        let next := walk_others known table first 768 count;
+        walk_marks known table (first + 1) next
+      )
 
-let walk_others : normal.table -> u32 -> u32 -> u32 -> u32 :=
-  | known first second count -> match second with
+let walk_others : normal.table -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | known table first second count -> match second with
     | 12443 -> count
     | _     -> match is_mark second with
-      | false -> walk_others known first (second + 1) count
+      | false -> walk_others known table first (second + 1) count
       | true  -> (
-        let ours   := order_of (mark_class first) (mark_class second);
+        let ours   := order_of (mark_class table first) (mark_class table second);
         let class  := normal.combining_class known first;
         let theirs := order_of class (normal.combining_class known second);
         let _      := match theirs with
           | _ when ours = theirs -> 0
           | _                    -> stop_at first;
-        walk_others known first (second + 1) (count + 1)
+        walk_others known table first (second + 1) (count + 1)
       )
 
 let order_of : u32 -> u32 -> u32 :=
