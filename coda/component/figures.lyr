@@ -6,8 +6,11 @@
 //   wasi_random get_random_u64               `get-random-u64` of `wasi:random/random`
 //   wasi_clocks monotonic_clock_wait_until   `wait-until` of the same clock in WASI 0.3
 //
+//   wasi_environment variable              a name or value of the environment
+//
 // The first two take nothing and give an i64, and the last one takes an i64 and gives
-// nothing. So no function of the host needs the memory, and the module gets it as it is.
+// nothing. The last reads a number from a separate memory, see environment.lyr.
+// None needs the memory of the program.
 //
 // The clock of WASI 0.2 does not wait. It gives an event for a time, the `pollable` of
 // `subscribe-instant`, and `wasi:io/poll` waits for that. A module of glue.lyr does both and
@@ -39,7 +42,7 @@ let env.package.component.glue
 
 let env.package.component.wasi
 
-let {pub} count := 3
+let {pub} count := 4
 
 let wait_name   := "wait-until"
 
@@ -52,19 +55,22 @@ let row : u32 -> (bytes, bytes) :=
   | k -> match k with
     | 0 -> ("wasi_clocks", "monotonic_clock_now")
     | 1 -> ("wasi_random", "get_random_u64")
-    | _ -> ("wasi_clocks", "monotonic_clock_wait_until")
+    | 2 -> ("wasi_clocks", "monotonic_clock_wait_until")
+    | _ -> ("wasi_environment", "variable")
 
 let {pub} interface_of : u32 -> world.interface :=
   | k -> match k with
     | 1 -> world.random
+    | 3 -> world.environment
     | _ -> world.clock
 
 let {pub} is_figure : bytes -> u32 -> bool :=
   | b at -> (
     let module := host_type.module_name b at;
-    match is_from b module 0 with
-      | true  -> true
-      | false -> is_from b module 1
+    match true with
+      | _ when is_from b module 0 -> true
+      | _ when is_from b module 1 -> true
+      | _                         -> is_from b module 3
   )
 
 let is_from : bytes -> u32 -> u32 -> bool :=
@@ -73,7 +79,7 @@ let is_from : bytes -> u32 -> u32 -> bool :=
     preview1.is_word b module from 0
   )
 
-// The number of what an import names, or `count` for a name that neither module has.
+// The number of what an import names, or `count` for a name that no module has.
 let {pub} number_of : bytes -> u32 -> u32 :=
   | b at -> number_from b (host_type.module_name b at) 0
 
@@ -92,6 +98,7 @@ let number_from : bytes -> u32 -> u32 -> u32 :=
 let {pub} has_types : bytes -> u32 -> u32 -> bool :=
   | b at k -> match k with
     | 2 -> preview1.has_types b at "8" false
+    | 3 -> preview1.has_types b at "44" true
     | _ -> match imports.inputs b at with
       | 0 -> imports.result b at = words.i64
       | _ -> false
@@ -103,12 +110,17 @@ let {pub} note : bytes -> u32 -> u32 :=
 let calls : bytes -> u32 -> u32 :=
   | b k -> get (b, room.figures + k)
 
+let {pub} variables : bytes -> u32 :=
+  | b -> calls b 3
+
 let {pub} taken : bytes -> u32 :=
-  | b -> calls b 0 + calls b 1 + calls b 2
+  | b -> calls b 0 + calls b 1 + calls b 2 + variables b
 
 // The module of inner.lyr knows a function by one letter.
 let {pub} letter : u32 -> u32 :=
-  | k -> 116 + k
+  | k -> match k with
+    | 3 -> 121
+    | _ -> 116 + k
 
 // Return the first of the core functions, that of the one that waits, and the instance of the
 // clock. ALSO is 1 if another part of the component waits with this clock and else 0.

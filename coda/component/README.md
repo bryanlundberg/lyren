@@ -330,6 +330,17 @@ does on every other system, and with the same traps. The host has them as a list
 - `start exit` takes the lowest eight bits of its input and ends as `stop` does. With WASI 0.3
   the host gets all eight.
 
+A command can also read the environment. It imports
+`wasi_environment variable (i32, i32) -> i32` in its core module.
+[variables.wat](glue/variables.wat) asks the same interface for
+`get-environment` once and keeps its list of name and value pairs on a
+separate shelf with the same limit. A first input of -1 gives the pair
+count. Otherwise the first input names a string, twice the pair index
+for a name and one more for its value. The second input is -1 for the
+byte length or an offset for a single byte. An index outside the list or
+the string traps. A command that asks only for arguments imports no
+`get-environment` and needs no second shelf.
+
 ## Calls
 
 The host keeps an instance between two calls. Each call starts with all of the `room`, and
@@ -352,7 +363,7 @@ world.
 | `W6@N` | There are too many functions, inputs or letters |
 | `W7@NAME` | The module or the world of the source does not export the function |
 | `W8@NAME` | The function has other types there than in the world, or an import takes a range or a hidden length |
-| `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send`, `stop` and `arguments` stand for the interfaces that they use. A function of `wasi_filesystem`, `wasi_sockets`, `wasi_clocks` or `wasi_random` has its own name, also if that module has none like it |
+| `W9@NAME` | The module imports the function, and the world does not. `read`, `write`, `send`, `stop` and `arguments` stand for the interfaces that they use. A function of `wasi_filesystem`, `wasi_sockets`, `wasi_clocks`, `wasi_environment` or `wasi_random` has its own name, also if that module has none like it |
 | `W10@NAME` | The function has a string, and the module has no memory |
 | `W11@NAME` | The function reaches a stream of WASI 0.3, and the world does not say `async func` |
 | `P...`, `G...` | The [module](../graph/README.md) is wrong. N counts from the start of the world here too |
@@ -376,7 +387,7 @@ world.
 | [interface_types.lyr](interface_types.lyr) | The types of the interfaces for files and for connections |
 | [figures.lyr](figures.lyr) | The interfaces of the time, of a wait and of random bits |
 | [inner.lyr](inner.lyr) | The module of a program that shares its memory with the host |
-| [environment.lyr](environment.lyr) | The interface of the arguments, and the modules that keep and find them |
+| [environment.lyr](environment.lyr) | The arguments and environment variables, and the modules that keep and find them |
 | [part.lyr](part.lyr) | One section, and the numbers of its things |
 
 [abi]: https://github.com/WebAssembly/component-model/blob/main/design/mvp/CanonicalABI.md

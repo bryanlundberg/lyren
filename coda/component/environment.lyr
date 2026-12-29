@@ -1,6 +1,7 @@
-// The arguments of a program from `wasi:cli/environment`. The host gives them as a list of
+// The arguments and variables from `wasi:cli/environment`. Each has its own list of
 // texts, which stands in the memory of `glue/shelf.wat`. The module `glue/arguments.wat`
-// finds an argument there. A program that asks for none gets nothing of this file.
+// finds an argument there. For the environment the strings come in pairs, a
+// name and its value. Only the lists the program uses get a shelf.
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.binary
@@ -15,11 +16,30 @@ let env.package.component.wasi
 
 let get_name := "get-arguments"
 
+let variables := "get-environment"
+
 // Return the first of the core functions `n`, `s` and `b`, as many as the module asks for.
 let {pub} connect : bytes -> u32 :=
   | b -> match services.taken b with
     | 0 -> 0
-    | _ -> interface b |> with_shelf b
+    | _ -> interface b 1 0 |> arguments b
+
+// A command may need either call or both from a single instance.
+let {pub} command : bytes -> u32 -> (u32, u32) :=
+  | b pairs -> match pairs with
+    | 0 -> (connect b, 0)
+    | _ -> (
+      let args  := wasi.least_one (services.taken b);
+      let given := interface b args 1;
+      let first := match args with
+        | 0 -> 0
+        | _ -> arguments b given;
+      let reader := with_shelf b given variables (glue.shelf b) (glue.variables b);
+      let _      := binary.byte b 1 part.open
+        |> wasi.core_export b 0 reader "y"
+        |> part.close b part.alias;
+      (first, part.fresh b part.a_core_function 1)
+    )
 
 // The functions from the first one on, in an instance for the module.
 let {pub} named : bytes -> u32 -> u32 -> u32 :=
@@ -31,22 +51,32 @@ let {pub} named : bytes -> u32 -> u32 -> u32 :=
       |> wasi.named_function b (services.has_copy b) "b" (first + counts + sizes)
   )
 
-// Ask for the interface. Its first type is a list of texts, and the second one is that of a
-// function without an input that gives such a list. Return the instance.
-let interface : bytes -> u32 :=
-  | b ->
-    wasi.types_of b 3
-      |> part.text b "\x01\x70\x73\x01\x40\x00\x00\x00"
-      |> wasi.exported b get_name
-      |> wasi.function b 1
-      |> wasi.asked b "wasi:cli/environment@0."
+// Each function follows its result types. get-arguments needs a list of
+// strings, get-environment a tuple of two strings and a list of those.
+let interface : bytes -> u32 -> u32 -> u32 :=
+  | b args pairs -> (
+    let start := wasi.types_of b (3 * args + 4 * pairs);
+    let at    := match args with
+      | 0 -> start
+      | _ -> part.text b "\x01\x70\x73\x01\x40\x00\x00\x00" start
+        |> wasi.exported b get_name
+        |> wasi.function b 1;
+    let base := 2 * args;
+    let end  := match pairs with
+      | 0 -> at
+      | _ -> part.text b "\x01\x6f\x02\x73\x73\x01\x70" at
+        |> binary.number b base
+        |> part.text b "\x01\x40\x00\x00"
+        |> binary.number b (base + 1)
+        |> wasi.exported b variables
+        |> wasi.function b (base + 2);
+    wasi.asked b "wasi:cli/environment@0." end
+  )
 
 // A host function that gives a list needs a memory and room in it before anything can call
 // it, so both are in a module of their own.
-let with_shelf : bytes -> u32 -> u32 :=
-  | b given -> (
-    let shelf  := glue.shelf     b;
-    let finder := glue.arguments b;
+let with_shelf : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b given name shelf finder -> (
     let _      := part.text b "\x01\x00" part.open
       |> binary.number b shelf
       |> binary.byte   b 0
@@ -55,7 +85,7 @@ let with_shelf : bytes -> u32 -> u32 :=
     let _      := binary.byte b 3 part.open
       |> wasi.core_export   b 2 shared "m"
       |> wasi.core_export   b 0 shared "a"
-      |> wasi.function_from b given get_name
+      |> wasi.function_from b given name
       |> part.close b part.alias;
     let memory := part.fresh b part.a_core_memory   1;
     let room   := part.fresh b part.a_core_function 1;
@@ -75,12 +105,17 @@ let with_shelf : bytes -> u32 -> u32 :=
       |> wasi.named_function b 1 "g" host
       |> wasi.instantiated   b 1 finder (shared + 1)
       |> part.close b part.core_instance;
-    let both  := part.fresh b part.a_core_instance 2;
+    part.fresh b part.a_core_instance 2 + 1
+  )
+
+let arguments : bytes -> u32 -> u32 :=
+  | b given -> (
+    let reader := with_shelf b given get_name (glue.shelf b) (glue.arguments b);
     let count := services.taken b;
     let _     := binary.number b count part.open
-      |> wasi.maybe_core_function b (services.has_count b) (both + 1) "n"
-      |> wasi.maybe_core_function b (services.has_size  b) (both + 1) "s"
-      |> wasi.maybe_core_function b (services.has_copy  b) (both + 1) "b"
+      |> wasi.maybe_core_function b (services.has_count b) reader "n"
+      |> wasi.maybe_core_function b (services.has_size  b) reader "s"
+      |> wasi.maybe_core_function b (services.has_copy  b) reader "b"
       |> part.close b part.alias;
     part.fresh b part.a_core_function count
   )

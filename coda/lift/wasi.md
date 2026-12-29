@@ -66,6 +66,11 @@ only as long as the host does. For another system than WASI the table is a
 ### Components
 
 A program for a component has the table LRPG, with four more places behind those of LRPF.
+LRPK adds a last entry for `wasi_variable` to the component table, with or
+without the entries for TCP. The lifter gives this row the logical number
+54 and imports `variable` from `wasi_environment` only when used.
+See [the component interface](../component/README.md#arguments).
+
 Its module leaves the first 12 bytes of the memory to the host, and only
 [`compile_component`](../component/README.md) knows what it imports. The generator has two
 texts for such a program:

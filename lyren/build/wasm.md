@@ -95,7 +95,7 @@ filters. The other profiles for WebAssembly refuse such a target.
 | Streams | The three of the process. A component imports only those that the program uses. A read that fails is a failure of the program, as on the host |
 | Status | That of `main` with `wasip1` and `wasip3`. A component of WASI 0.2 can only tell success from failure, so each status above 0 is 1 |
 | Arguments | Those that the host passes, up to 64 MiB of them in a component. A module has 8 MiB for them and for a copy of each one that it asks for |
-| Environment | `variable` of [`env.std.host`](../std/next/host.md) with `wasip1`. The names, values, separators, terminators and four bytes per entry must fit in 64 KiB. Components refuse this operation |
+| Environment | `variable` of [`env.std.host`](../std/next/host.md) on all three profiles. Preview 1 needs the names, values, separators, terminators and four bytes per entry to fit in 64 KiB. Components read the [host's list](../../coda/component/README.md#arguments) on first use |
 | [Files](#files) | With `wasip1` and `wasip3`. `wasip2` refuses a program that uses them |
 | Time and random bytes | `now` of [`env.std.host`](../std/next/host.md) reads a clock of the host that never goes back, and `random_bytes_into` gives bytes that nobody can guess. All three profiles have them |
 | [Timers](#timers) | `sleep`, `join`, `race` and `spread` with all three profiles |
