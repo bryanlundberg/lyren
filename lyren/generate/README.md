@@ -355,7 +355,7 @@ x` reads `x` from `v2`, as [Lowering](lowering.md) describes for options.
 | `let f := \| (p : provider) (t : tree u32) -> body` | A function with typed inputs. |
 | `let f := \| (n : u32) : tree u32 -> body` | A function that writes its result type, so a call may lead back to it. |
 | `let f : u32 -> string := \| n -> body` | A function whose signature types its one clause, so a call may lead back to it too. |
-| `let same := \| (x : a) : a -> x` | A generic function, written once for each set of types that calls use it at. |
+| `let same := \| (x : a) : a -> x` | A generic function, written once for each set of types that calls use it at. A `linear a` lies as `a` does, so `forward : linear a -> linear a` has an instance for each type whose duty it hands on. |
 | `let apply := \| (f : a -> b) (x : a) : b -> f x` | A function that takes one, written once for each function that calls pass it. |
 | `let r := arena 3` | A preallocated counting provider with three slots. |
 | `let header := (magic : u32, flags : u8 := 0)` | A record, whose fields hold what a part of a tuple may. |
