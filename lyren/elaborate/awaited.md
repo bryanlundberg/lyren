@@ -58,7 +58,13 @@ can supply that input at the binding, as
 [INF.APP.011 and 012](../.x/tests/inference/application/constraints.lyr) show.
 The [grouped calls](../.x/tests/inference/application/shapes.lyr) also check the
 order of captures and moves across more than one pair of parentheses.
-A call nested in a head or argument can still receive an input from outside.
+A call nested in a head or argument can still receive an input from outside. A clause
+value that is the first argument of a call in front takes its input from a later
+argument, as `| x -> x + 1` does in `apply_to (compose (| x -> x + 1) g) (u32 2)`: that
+argument meets the input that the call fills, and the call meets its result with that
+input before it checks its own arguments, see
+[INF.APP.260–265](../.x/tests/inference/application/nested.lyr). At the head, as in
+`(compose (| x -> x + 1) g) (u32 2)`, the input still waits.
 Where the checker cannot carry that information, as in
 [run (apply pick) (u32 7)](../../tests/compiler/inference/cases/prefix_argument.lyr),
 it reports `unsupported clauses` at `pick` and leaves the choice open.
