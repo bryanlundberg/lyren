@@ -2,6 +2,9 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
+let env.package.corpus.escapes.(
+  encoded_scalar, invalid_scalar, next_escape, other_syntax, raw_octet,
+)
 let env.package.corpus.rounding.integers.(fits_integer, int_width)
 let env.package.corpus.rounding.decimal.(scale_at, scan_digits, skip_minus)
 
@@ -15,25 +18,23 @@ let verdict := (
 let literal_form := (
   | bytes_literal
   | text_literal
+  | invalid_literal
 )
 
 // A trailing zero is reserved for scanning. Embedded zeroes are still data.
 let observe : bytes -> u32 :=
   | s -> match size s with
-    | _ when starts s 0 "(u8 "                 -> increment_byte s
-    | _ when starts s 0 "bytes \"\\x"          -> byte_escape s 9  bytes_literal
-    | _ when starts s 0 "let s : str := \"\\x" -> byte_escape s 18 text_literal
-    | _ when starts s 0 "bytes \"\\u{"         -> scalar_escape s 10 bytes_literal
-    | _ when starts s 0 "let s : str := \"\\u{" -> scalar_escape s 19 text_literal
-    | _ when ends s 0 "let s : str := \"\\0\""  -> answer accepted
-    | _ when starts s 0 "let n : i"             -> integer_literal s
-    | _ when starts s 0 "let n : u"             -> integer_literal s
-    | _ when starts s 0 "quot ("                -> division s 1 6
-    | _ when starts s 0 "rem ("                 -> division s 2 5
-    | _ when starts s 0 "div ("                 -> division s 3 5
-    | _ when starts s 0 "mod ("                 -> division s 4 5
-    | _ when starts s 0 "bits ("                -> float_literal s
-    | _                                         -> unsupported 0
+    | _ when starts s 0 "(u8 "                -> increment_byte s
+    | _ when starts s 0 "bytes \"\\"          -> escape_run s 7  bytes_literal
+    | _ when starts s 0 "let s : str := \"\\" -> escape_run s 16 text_literal
+    | _ when starts s 0 "let n : i"           -> integer_literal s
+    | _ when starts s 0 "let n : u"           -> integer_literal s
+    | _ when starts s 0 "quot ("              -> division s 1 6
+    | _ when starts s 0 "rem ("               -> division s 2 5
+    | _ when starts s 0 "div ("               -> division s 3 5
+    | _ when starts s 0 "mod ("               -> division s 4 5
+    | _ when starts s 0 "bits ("              -> float_literal s
+    | _                                       -> unsupported 0
 
 let starts : bytes -> u32 -> bytes -> bool :=
   | s i pattern -> match i with
@@ -75,33 +76,30 @@ let answer : verdict -> u32 :=
     | accepted -> emit "{\"status\":\"accepted\"}\n"
     | rejected -> emit "{\"status\":\"rejected\"}\n"
 
-let byte_escape : bytes -> u32 -> literal_form -> u32 :=
-  | s i form -> (
-    let (end, x) := hex_number s i 0;
-    match end - i with
-      | 2 when ends s end "\"" -> match form with
-        | text_literal  -> answer rejected
-        | bytes_literal -> (
-          let b := alloc 1;
-          let _ := put (b, 0, x);
-          hexadecimal b 1
-        )
-      | _                      -> unsupported 0
-  )
+// Each octet consumes four source bytes, and even a four-byte scalar
+// takes more space in escape notation. Only emit after the closing quote.
+let escape_run : bytes -> u32 -> literal_form -> u32 :=
+  | s i form -> escaped_bytes s i form (alloc (size s)) 0
 
-let hex_number : bytes -> u32 -> u32 -> (u32, u32) :=
-  | s i n -> (
-    let x     := get (s, i);
-    let digit := match x with
-      | _ when x - 48 < 10 -> x - 48
-      | _ when x - 97 < 6  -> x - 87
-      | _ when x - 65 < 6  -> x - 55
-      | _                  -> 16;
-    match digit with
-      | 16                 -> (i, n)
-      | _ when 1114111 < n -> hex_number s (i + 1) n
-      | _                  -> hex_number s (i + 1) (16 * n + digit)
-  )
+let escaped_bytes : bytes -> u32 -> literal_form -> bytes -> u32 -> u32 :=
+  | s i form b n -> match i with
+    | _ when ends s i "\"" -> match form with
+      | bytes_literal   -> hexadecimal b n
+      | text_literal    -> answer accepted
+      | invalid_literal -> answer rejected
+    | _ -> (
+      let (kind, next, x) := next_escape s i;
+      match kind with
+        | other_syntax   -> unsupported 0
+        | invalid_scalar -> escaped_bytes s next invalid_literal b n
+        | encoded_scalar -> escaped_bytes s next form b (encode b n x)
+        | raw_octet -> match form with
+          | bytes_literal -> (
+            let _ := put (b, n, x);
+            escaped_bytes s next form b (n + 1)
+          )
+          | _             -> escaped_bytes s next invalid_literal b n
+    )
 
 let hexadecimal : bytes -> u32 -> u32 :=
   | b n -> (
@@ -118,24 +116,6 @@ let hex_bytes : bytes -> u32 -> u32 -> u32 :=
       let _ := hex_out (x % 16);
       hex_bytes b (i + 1) end
     )
-
-let scalar_escape : bytes -> u32 -> literal_form -> u32 :=
-  | s i form -> (
-    let (end, x) := hex_number s i 0;
-    match end - i with
-      | 0 -> unsupported 0
-      | _ when ends s end "}\"" -> match x with
-        | _ when 6 < end - i      -> answer rejected
-        | _ when 1114111 < x      -> answer rejected
-        | _ when x - 55296 < 2048 -> answer rejected
-        | _ -> match form with
-          | text_literal  -> answer accepted
-          | bytes_literal -> (
-            let b := alloc 4;
-            hexadecimal b (encode b 0 x)
-          )
-      | _                       -> unsupported 0
-  )
 
 // The type after the name is i or u and its width without a leading zero.
 let integer_literal : bytes -> u32 :=

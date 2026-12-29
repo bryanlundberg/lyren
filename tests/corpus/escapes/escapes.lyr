@@ -1,0 +1,68 @@
+// An adapter source ends with a spare zero. Each escape returned here
+// advances past its own digits, leaving a following escape for the caller.
+let env.core.(
+  array.(slice),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+let {pub} escape_kind := (
+  | raw_octet
+  | encoded_scalar
+  | invalid_scalar
+  | other_syntax
+)
+
+let {pub} next_escape : ref (slice u8) -> u32 -> (escape_kind, u32, u32) :=
+  | b i when i < slice.len b ∧ (b[i] = 92) ∧ i + 1 < slice.len b -> (
+    let start := i + 2;
+    match b[i + 1] with
+      | 120 -> octet b start
+      | 117 when start < slice.len b ∧ (b[start] = 123) -> scalar b (start + 1) 0 0
+      | 48  -> (encoded_scalar, start, 0)
+      | 110 -> (encoded_scalar, start, 10)
+      | 114 -> (encoded_scalar, start, 13)
+      | 116 -> (encoded_scalar, start, 9)
+      | 34  -> (encoded_scalar, start, 34)
+      | 39  -> (encoded_scalar, start, 39)
+      | 36  -> (encoded_scalar, start, 36)
+      | 92  -> (encoded_scalar, start, 92)
+      | _   -> (other_syntax, i, 0)
+  )
+  | _ i -> (other_syntax, i, 0)
+
+let octet : ref (slice u8) -> u32 -> (escape_kind, u32, u32) :=
+  | b i when i < slice.len b ∧ i + 1 < slice.len b -> (
+    let high := digit (u32 b[i]);
+    let low  := digit (u32 b[i + 1]);
+    match high with
+      | _ when high < 16 ∧ low < 16 -> (raw_octet, i + 2, high * 16 + low)
+      | _                           -> (other_syntax, i, 0)
+  )
+  | _ i -> (other_syntax, i, 0)
+
+let digit : u32 -> u32 :=
+  | x when x - 48 < 10 -> x - 48
+  | x when x - 97 < 6  -> x - 87
+  | x when x - 65 < 6  -> x - 55
+  | _                  -> 16
+
+// A scalar has one to six digits. Consume excess digits without
+// multiplying again so even thousands of leading zeroes stay invalid.
+let scalar : ref (slice u8) -> u32 -> u32 -> u32 -> (escape_kind, u32, u32) :=
+  | b i count value when i < slice.len b -> (
+    let d := digit (u32 b[i]);
+    match d with
+      | _ when d < 16 ∧ count < 6 -> scalar b (i + 1) (count + 1) (value * 16 + d)
+      | _ when d < 16             -> scalar b (i + 1) 7 value
+      | _ when b[i] = 125 -> (
+        match count with
+          | 0 -> (invalid_scalar, i + 1, 0)
+          | 7 -> (invalid_scalar, i + 1, 0)
+          | _ when 1114111 < value      -> (invalid_scalar, i + 1, 0)
+          | _ when value - 55296 < 2048 -> (invalid_scalar, i + 1, 0)
+          | _                           -> (encoded_scalar, i + 1, value)
+      )
+      | _                 -> (other_syntax, i, 0)
+  )
+  | _ i _ _ -> (other_syntax, i, 0)
