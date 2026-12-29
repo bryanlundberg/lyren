@@ -247,6 +247,16 @@ second move of the input, is `unsupported binder`, see
 [told_owner_twice](../../tests/soundness/ownership/told_owner_twice.lyr). So is a
 function that calls itself, whose recursion needs a signature as before.
 
+A clause value in the value of a local, as each of `fs` in
+`let fs := cons ((| n -> n + 1), cons ((| n -> n * 2), nil))`, takes its number from
+the uses of the local the same way, where the type of the local holds that number, see
+told_within in [told_inputs.lyr](told_inputs.lyr) and
+[TYP.TERM.120–134](../.x/tests/types/terms/held.lyr). So does one in a field or in
+`some`, and one that a partial call keeps, as in `map (| n -> n * 10)`. The local is not
+general, so uses at two widths would be a type error in full Lyren, and they are
+`unsupported generic` here. A clause whose number nothing in the type of the local
+holds, as in `keep (| n -> n + 1)`, waits on, as before.
+
 ## A number that the calls fix
 
 The number of `n` in `let dbl := | n m -> n * 2` stays open past the end of `dbl`, see

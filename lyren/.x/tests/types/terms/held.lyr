@@ -1,0 +1,325 @@
+// TYP.TERM - 10, From source to an explicit term: a clause value in the value of a
+// local, as each of fs in let fs := cons ((| n -> n + 1), cons ((| n -> n * 2), nil));,
+// takes the types of its inputs from the uses of the local. No use states a polymorphic
+// type, and the local is no clause value itself, so it is not general: its uses share
+// one type, which ordinary monomorphic inference finds. The clause proves that n is a
+// number, and the uses fix which one, as they fix the number of a local's input in
+// inputs.lyr. A clause whose type the local does not hold waits on.
+//
+// Each source is a fresh module, and a check covers its entire unit.
+
+// The callback gives each clause of the list a u32.
+let listed_clauses := (
+  id := "TYP.TERM.120",
+  source := raw """
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b / e) -> list a -> list b / e, alloc, fail :=
+      | _ nil               -> nil
+      | f (cons (x, later)) -> cons (f x, map f later)
+
+    let sum : list u32 -> u32 :=
+      | nil             -> 0
+      | cons (x, later) -> x + sum later
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let fs := cons ((| n -> n + 1), cons ((| n -> n * 2), nil));
+        sum (map (| f -> f (u32 5)) fs)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "16", native := pass),
+)
+
+// Each clause of the pair has an input of its own, and the calls fix both.
+let paired_clauses := (
+  id := "TYP.TERM.121",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (
+        let fs := ((| n -> n + 1), (| n -> n * 2));
+        let (f, g) := fs;
+        f (g (u32 5))
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "11", native := pass),
+)
+
+// Both inputs of each clause wait for the callback, which fixes them as one u32.
+let listed_curried := (
+  id := "TYP.TERM.122",
+  source := raw """
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b / e) -> list a -> list b / e, alloc, fail :=
+      | _ nil               -> nil
+      | f (cons (x, later)) -> cons (f x, map f later)
+
+    let sum : list u32 -> u32 :=
+      | nil             -> 0
+      | cons (x, later) -> x + sum later
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let ks := cons ((| m -> (| n -> n * m)), nil);
+        sum (map (| k -> k 3 (u32 5)) ks)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "15", native := pending),
+)
+
+// The clauses capture nothing, so the pair copies.
+let copied_pair := (
+  id := "TYP.TERM.123",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (
+        let fs := ((| n -> n + 1), u32 5);
+        let (f, x) := fs;
+        let (g, y) := fs;
+        f x + g y
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "12", native := pass),
+)
+
+// The clause gives k away beside n, and end destroys it once.
+let captured_owner := (
+  id := "TYP.TERM.124",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let k  := first (box 1);
+        let fs := ((| n -> (n + 1, end k)), u32 5);
+        let (f, x) := fs;
+        let (a, b) := f x;
+        a + b
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "11",
+    drops := ("end", "end"),
+    destroys := ("first", "box"),
+    native := pending,
+  ),
+)
+
+let captured_twice := (
+  id := "TYP.TERM.125",
+  source := raw """
+    let first := new (box u32)
+
+    let end : first -> u32 :=
+      | _ -> 5
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let k  := first (box 1);
+        let fs := ((| n -> (n + 1, end k)), u32 5);
+        let (f, x) := fs;
+        let _ := f x;
+        let (a, b) := f x;
+        a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 12, text := "f"),
+    message := "The first call of f gave k away, so f runs once.",
+  ),
+)
+
+// The use makes n a u8, and 300 of the clause does not fit.
+let paired_range := (
+  id := "TYP.TERM.126",
+  source := raw """
+    let main : () -> u8 :=
+      | () -> (
+        let fs := ((| n -> n + 300), u8 5);
+        let (f, x) := fs;
+        f x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := out_of_range,
+    at := (line := 3, text := "300"),
+    message := "300 does not fit in a u8.",
+  ),
+)
+
+// n is a number, and x is a bool.
+let paired_bool := (
+  id := "TYP.TERM.127",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (
+        let fs := ((| n -> n + 1), true);
+        let (f, x) := fs;
+        f x
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := argument_type,
+    at := (line := 5, text := "x"),
+    message := "f takes a number, and x is a bool.",
+  ),
+)
+
+// f is no clause value of a let, so its uses share one type, and the first fixes it.
+let paired_widths := (
+  id := "TYP.TERM.128",
+  source := raw """
+    let main : () -> (u32, u8) :=
+      | () -> (
+        let fs := ((| n -> n + 1), u32 5);
+        let (f, _) := fs;
+        (f (u32 5), f (u8 5))
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := argument_type,
+    at := (line := 5, text := "u8 5"),
+    message := "f takes a u32, and u8 5 is a u8.",
+  ),
+)
+
+// Nothing fixes the number, which takes its default where a run needs one.
+let listed_unused := (
+  id := "TYP.TERM.129",
+  source := raw """
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let fs := cons ((| n -> n + 1), nil);
+        u32 0
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "0"),
+)
+
+// The local holds what keep gives, not the clause, so its uses cannot fix n.
+let called_clause := (
+  id := "TYP.TERM.130",
+  source := raw """
+    let keep : (a -> a) -> u32 :=
+      | f -> 7
+
+    let main : () -> u32 :=
+      | () -> (
+        let r := keep (| n -> n + 1);
+        r
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "7"),
+)
+
+// s may have any type, which the use gives as a bool.
+let paired_same := (
+  id := "TYP.TERM.131",
+  source := raw """
+    let main : () -> bool :=
+      | () -> (
+        let fs := ((| s -> s), true);
+        let (f, x) := fs;
+        f x
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "true"),
+)
+
+// A field of the record holds the clause, and the call through the field fixes n.
+let record_field := (
+  id := "TYP.TERM.132",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (
+        let r := (name := "inc", step := (| n -> n + 1));
+        r.step (u32 3)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "4", native := pass),
+)
+
+// some holds the clause, and the arm that takes it out fixes n.
+let optional_clause := (
+  id := "TYP.TERM.133",
+  source := raw """
+    let main : () -> u32 :=
+      | () -> (
+        let maybe := some (| n -> n + 1);
+        match maybe with
+          | some f -> f (u32 3)
+          | none   -> 0
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "4", native := pass),
+)
+
+// map takes the clause alone, and what it gives holds n, so the use of scaled fixes it.
+let partial_map := (
+  id := "TYP.TERM.134",
+  source := raw """
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b / e) -> list a -> list b / e, alloc, fail :=
+      | _ nil               -> nil
+      | f (cons (x, later)) -> cons (f x, map f later)
+
+    let sum : list u32 -> u32 :=
+      | nil             -> 0
+      | cons (x, later) -> x + sum later
+
+    let main : () -> u32 / alloc, fail :=
+      | () -> (
+        let xs     := cons (u32 1, cons (u32 2, nil));
+        let scaled := map (| n -> n * 10);
+        sum (scaled xs)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "30", native := pass),
+)
