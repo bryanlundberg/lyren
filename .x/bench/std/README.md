@@ -91,6 +91,13 @@ The reports tell what changed it for
 [items that move](../containers.md#items-that-move--2026-12-27) and for
 [regular expressions](../performance.md#searches-with-an-expression--2026-12-27).
 
+The report checks Go and Rust source paths and built MoonBit executables
+with [standing_kind](../../../lyren/build/native/records.lyr). This follows
+links without launching a process for each path. A missing target leaves
+an empty cell. An existing target still goes to the compiler or launcher.
+Check this distinction with
+`"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_ports.lyr`.
+
 The default report reads [programs.txt](programs.txt) in order. Explicit
 names bypass the list and keep their order, including repeats. To add a
 program, write it here, append its lowercase source stem followed by LF
