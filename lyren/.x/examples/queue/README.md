@@ -38,6 +38,11 @@ input stops on round one.
 The [native tests](../../../../tests/compiler/queue/schedules.lyr) derive
 per-round counts from elapsed time and available space. They cover every
 length and delay with a repeating alphabet, plus separate boundary cases.
+At delay 50 the tests also replace the last byte of each nonempty input
+with every byte from 0 to 255. This puts every printable character in
+each ring slot, including after wraparound. The [oracle](../../../../tests/compiler/queue/oracle/schedule.lyr)
+checks the output and the entire history for those inputs. The other
+161 byte values must each give invalid input.
 
 ## Inspect the Japanese trace
 
