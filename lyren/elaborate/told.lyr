@@ -34,7 +34,8 @@ let told_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when node_is b given tree_text  -> match first_child b given with
         | 0 -> 0
         | _ -> prim type_string
-      | _ when node_is b given tree_name  -> told_name b e given
+      | _ when node_is b given tree_name  ->
+        told_name b e given (find_declaration b e given)
       | _ when node_is b given tree_apply -> told_application b e given 0 (depth - 1)
       | _ when node_is b given tree_match ->
         told_match b e given (depth - 1)
@@ -43,27 +44,20 @@ let told_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                                 -> 0
   )
 
-// A name of a constructor, or of a function whose check has ended, has the type that its
-// use instantiates, as to_scored : rule -> scored has in map to_scored rules.
-let told_name : bytes -> bytes -> u32 -> u32 :=
-  | b e name -> match told_constructor b e name with
-    | 0    -> match find_declaration b e name with
-      | 0        -> 0
-      | declared -> told_function b e (declared - 1) (node_start b name)
-    | made -> made
-
-// Each use of a constructor instantiates it, as constructor_value does, without the
-// questions of a task crossing, which belong to the use. A name that the unit does not
-// declare may be a word of the prelude.
-let told_constructor : bytes -> bytes -> u32 -> u32 :=
-  | b e name -> (
-    let declared := find_declaration b e name;
-    match true with
-      | _ when declared = 0 -> told_word b e name
-      | _ when opposite (declaration_kind e (declared - 1) = kind_constructor) -> 0
-      | _ when opposite (declaration_state e (declared - 1) = 2)               -> 0
-      | _ -> told_instance e (declaration_type e (declared - 1)) (node_start b name)
-  )
+// A name instantiates its constructor or checked function as at a use.
+// A grouped call can use the same declaration to look up a named type
+// if the name is no function. Without a declaration, try the prelude.
+let told_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name declared -> match declared with
+    | 0 -> told_word b e name
+    | _ -> (
+      let index := declared - 1;
+      let at    := node_start b name;
+      match declaration_state e index with
+        | 2 when declaration_kind e index = kind_constructor ->
+          told_instance e (declaration_type e index) at
+        | _ -> told_function b e index at
+    )
 
 // some, none, ok and err make the types that prelude_value gives them, each with
 // unknowns of its own, and true and false are a bool. ref and mut lend what they take,
@@ -132,6 +126,8 @@ let told_application : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           | _ when opposite (elaborate_step e (node_start b head)) -> 0
           | _ -> told_application b e head (told_group b e arg groups) (depth - 1)
       )
+      | _ when node_is b head tree_clauses   ->
+        told_return b e head (returned_arguments (next_sibling b written, groups)) depth
       | _                                    -> told_head b e written head groups depth
   )
 
@@ -139,30 +135,20 @@ let told_head : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e written head groups depth -> (
     // Parentheses own the arguments. Look up the name inside them,
     // keeping the local binding ahead of a declaration of the same name.
-    let named := node_is b head tree_name;
-    let local := match named with
-      | true  -> find_local b e head
-      | false -> 0;
-    let global := match named with
-      | true  -> local = 0
-      | false -> false;
+    let local  := find_local b e head;
+    let global := match local with
+      | 0 -> node_is b head tree_name
+      | _ -> false;
     let declared := match global with
       | true  -> find_declaration b e head
       | false -> 0;
-    let made := match global with
-      | true  -> told_constructor b e head
-      | false -> 0;
     let called := match true with
-      | _ when 0 < made        -> made
+      | _ when global          -> told_name b e head declared
       | _ when 0 < local       -> told_local e (local - 1)
-      // A field or element can hold a function. Read its type without
-      // taking the receiver or checking the index ahead of the call.
+      // Read a stored function without taking its receiver or checking an index.
       | _ when projects b head -> applied_argument b e head depth
-      | _ when declared = 0    -> 0
-      | _                      -> told_function b e (declared - 1) (node_start b head);
+      | _                      -> 0;
     match true with
-      | _ when node_is b head tree_clauses ->
-        told_return b e head (returned_arguments (next_sibling b written, groups)) depth
       | _ when type_kind e called = type_candidate ->
         told_overload b e called (first_argument b written) groups depth
       | _ when 0 < called ->
@@ -226,7 +212,7 @@ let told_function : bytes -> bytes -> u32 -> u32 -> u32 :=
 let told_local : bytes -> u32 -> u32 :=
   | e index -> (
     let ty := resolve e (binding_type e index);
-    match type_kind e ty = type_arrow with
+    match is_arrow e ty with
       | true  -> ty
       | false -> 0
   )
@@ -259,8 +245,8 @@ let tell_round : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> told_round -> u32
   | b e f argument groups depth round -> (
     let t := resolve e f;
     match true with
-      | _ when argument = 0 -> t
-      | _ when opposite (type_kind e t = type_arrow) -> 0
+      | _ when argument = 0            -> t
+      | _ when opposite (is_arrow e t) -> 0
       | _ -> (
         let input := type_first e t;
         let _     := match in_round b e input argument round with
@@ -276,9 +262,9 @@ let tell_round : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> told_round -> u32
 // last round takes the names among the arguments for function inputs again.
 let in_round : bytes -> bytes -> u32 -> u32 -> told_round -> bool :=
   | b e input argument round -> match round with
-    | other_inputs    -> opposite (type_kind e input = type_arrow)
-    | function_inputs -> type_kind e input = type_arrow
-    | named_functions -> match type_kind e input = type_arrow with
+    | other_inputs    -> opposite (is_arrow e input)
+    | function_inputs -> is_arrow e input
+    | named_functions -> match is_arrow e input with
       | true  -> node_is b (unwrapped b argument) tree_name
       | false -> false
 
@@ -355,9 +341,9 @@ let record_named : bytes -> bytes -> u32 -> u32 :=
 // The result of a function type after one input for each pattern from this one on.
 let result_after : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e ty pattern -> match true with
-    | _ when pattern = 0      -> ty
-    | _ when braced b pattern -> 0
-    | _ when opposite (type_kind e ty = type_arrow)             -> 0
+    | _ when pattern = 0              -> ty
+    | _ when braced b pattern         -> 0
+    | _ when opposite (is_arrow e ty) -> 0
     | _ when opposite (elaborate_step e (node_start b pattern)) -> 0
     | _ -> result_after b e (resolve e (type_second e ty)) (next_sibling b pattern)
 
