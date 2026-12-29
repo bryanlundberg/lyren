@@ -17,37 +17,52 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// In the sole clause | f x -> f x of a declaration without a signature,
+// In the sole clause | f x -> f x of a binding without a signature,
 // the call contributes exactly the effects of f. Give f a row before
 // checking the call, so the usual effect checks also see that row.
 // The parser puts a bare pipeline stage in the same call shape.
 let forwarded_row : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e clause at -> match true with
-    | _ when clause = 0 -> 0
-    | _ -> (
-      let name   := declaration_name e (load_word e top_declaration);
-      let inputs := first_child b clause;
-      let f      := first_child b inputs;
-      let x      := next_sibling b f;
-      let call   := unwrapped b (next_sibling b inputs);
-      match true with
-        | _ when 0 < declaration_signature b name       -> 0
-        | _ when opposite (f = load_word e untold_name) -> 0
-        | _ when opposite (node_kind b f = tree_name)   -> 0
-        | _ when opposite (node_kind b x = tree_name)   -> 0
-        | _ when 0 < next_sibling b x -> 0
-        | _ when opposite (node_kind b call = tree_apply) -> 0
-        | _ -> (
-          let head := first_child b call;
-          let arg  := next_sibling b head;
-          match true with
-            | _ when arg = 0                -> 0
-            | _ when 0 < next_sibling b arg -> 0
-            | _ when opposite (names_input b f (forwarded_name b head)) -> 0
-            | _ when opposite (names_input b x (forwarded_name b arg))  -> 0
-            | _ -> introduce_effect e f at
-        )
-    )
+  | b e top at -> (
+    // A local supplies its own row only while bind_unwritten checks its
+    // clause value. A declaration checked on demand can have another root.
+    let local := match load_word e bound_root with
+      | 0 -> 0
+      | root when node_kind b root = tree_clauses ->
+        match first_pattern b root = load_word e untold_name with
+          | true  -> only_clause b root
+          | false -> 0
+      | _                                         -> 0;
+    let name   := declaration_name e (load_word e top_declaration);
+    let clause := match local with
+      | 0 -> match declaration_signature b name with
+        | 0 -> top
+        | _ -> 0
+      | _ -> local;
+    match clause with
+      | 0 -> 0
+      | _ -> (
+        let inputs := first_child b clause;
+        let f      := first_child b inputs;
+        let x      := next_sibling b f;
+        let call   := unwrapped b (next_sibling b inputs);
+        match true with
+          | _ when opposite (f = load_word e untold_name) -> 0
+          | _ when opposite (node_kind b f = tree_name)   -> 0
+          | _ when opposite (node_kind b x = tree_name)   -> 0
+          | _ when 0 < next_sibling b x -> 0
+          | _ when opposite (node_kind b call = tree_apply) -> 0
+          | _ -> (
+            let head := first_child b call;
+            let arg  := next_sibling b head;
+            match true with
+              | _ when arg = 0                -> 0
+              | _ when 0 < next_sibling b arg -> 0
+              | _ when opposite (names_input b f (forwarded_name b head)) -> 0
+              | _ when opposite (names_input b x (forwarded_name b arg))  -> 0
+              | _ -> introduce_effect e f at
+          )
+      )
+  )
 
 // A use of a declaration has given its parameters, from this one on, their unknowns.
 let hand_forwarded : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
