@@ -397,3 +397,30 @@ so each has its own step budget. Both use [the same endpoints](samples.lyr).
 Also check 282,880 progressions starting at −64 through 63 with magnitudes
 0 through 64 in both directions and 1 through 17 steps. Compare the test
 for 1..15 with direct enumeration, including the starting value.
+
+## Trip peaks
+
+Run `ahead abreast` on [trip_peaks](modules/trip_peaks.coda). The
+[result](modules/trip_peaks_less.coda) keeps five of the ten copies.
+Compare [the edits](remaining.txt), [original calls](remaining_actions.txt)
+and [rewritten calls](vectors.txt).
+
+In `fall` the start is `-7*x` and the limit is `7 - 8*x` for x in
+0..15. At most seven rounds run. In `rise` only x = 0 enters, from
+zero to seven. A limit of eight in `edge` justifies a copy. With an
+early exit, three rounds in `early` are too few but four in `late`
+suffice. In `high`, shifting the base interval −16..−1 to start at
+zero gives the same two expressions as in `rise`.
+
+In `middle`, from `2*x - 8` to `x + 4`, neither endpoint enters.
+At x = 4 the first expression wraps to zero and eight rounds run.
+In `before`, from `6 - 2*x` to `11 - x` for x in 0..7, the maximum
+is eight at x = 3, just before the wrap. Reducing either limit by
+one drops the copy.
+
+In `even`, doubling the two scales gives 4 and 0 modulo 2^32.
+Even inputs take at most seven rounds and odd inputs at most five.
+In `twice`, the doubled steps still span more than a word. Keep
+the copy. [distances.lyr](distances.lyr) compares the maximum with
+repeated addition for all 10,000 combinations of two scales and two
+offsets from the ten endpoints at widths 0..17, giving 180,000 cases.

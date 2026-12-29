@@ -263,6 +263,27 @@ For a countdown take zero as the lower end. This keeps the bound
 available when [`hoist`](reduction.md#a-counter-that-only-stops-the-loop)
 removes the comparison.
 
+When both ends depend on the same base, [maximize the distance](affine_gaps.lyr)
+over its whole entry interval. Start at the least base and advance
+both expressions by their scales. Compare the two unsigned words at
+each candidate, taking zero rounds when the lower word is at least
+the upper one.
+
+Use the shorter direction for each scale. If each step magnitude
+times the interval width fits in a word, each expression can wrap at
+most once. Starting at p with positive step m, the last index before
+a wrap is `(2^32 - 1 - p) / m`. With step −m it is `p / m`. Between
+wraps the difference is linear. Check both ends of the interval and
+the two neighboring indices at each wrap inside it.
+
+If either width overflows, try the even and odd indices separately.
+Both steps double modulo 2^32, so a scale near 2^31 can become small.
+The even indices take at least as many steps as the odd ones. Checking
+the even width suffices for both. This takes at most twelve candidate
+pairs in all. See [trip peaks](../../tests/compiler/coda/graph/loops.md#trip-peaks).
+If the doubled steps still cover too much ground, or the bases differ,
+use the interval bounds below.
+
 For either end, [`affine.interval`](affine.lyr) uses the definition
 of the base and its literal operands. It needs no branch facts.
 Apply the [interval rules](bounds.lyr) to the operation. Map its range

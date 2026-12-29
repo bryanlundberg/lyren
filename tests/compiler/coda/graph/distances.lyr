@@ -6,6 +6,8 @@ let env.memory := 4
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
+let env.deps.coda.graph.affine_gaps
+
 let env.deps.coda.graph.bounds
 
 let env.deps.coda.graph.number.(misses, truth)
@@ -17,9 +19,50 @@ let env.package.compiler.coda.graph.samples.(end, ends)
 // Visit the same pairs as bounds.lyr in a separate run. The reach
 // ranges over 1..17 independently of the number of operations.
 let main : u32 -> u32 :=
-  | _ -> match pairs 0 0 0 0 0 + strides 0 0 1 0 with
+  | _ -> match pairs 0 0 0 0 0 + strides 0 0 1 0 + peaks 0 0 0 with
     | 0 -> 0
     | _ -> write 256
+
+// All sampled scales become small at least after doubling. Require
+// the exact largest distance for every pair of scales and offsets.
+let peaks : u32 -> u32 -> u32 -> u32 :=
+  | i width faults -> match true with
+    | _ when width = 18 -> faults + wide 0
+    | _ when i = ends * ends * ends * ends -> peaks 0 (width + 1) faults
+    | _ -> (
+      let m     := end (i % ends);
+      let p     := end (i / ends % ends);
+      let n     := end (i / ends / ends % ends);
+      let q     := end (i / ends / ends / ends);
+      let best  := repeated width m p n q 0;
+      let wrong := match affine_gaps.peak width m p n q = best with
+        | true  -> 0
+        | false -> report m p n q width;
+      peaks (i + 1) width (faults + wrong)
+    )
+
+let repeated : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | left m x n y best -> (
+    let high := match y < x with
+      | true  -> best
+      | false -> bounds.greater best (y - x);
+    match left with
+      | 0 -> high
+      | _ -> repeated (left - 1) m (x + m) n (y + n) high
+  )
+
+let wide : u32 -> u32 :=
+  | _ -> (
+    let top      := bounds.most;
+    let up       := affine_gaps.peak top 0   5 1 8;
+    let opposite := affine_gaps.peak top top 0 1 0;
+    let unknown  := affine_gaps.peak 8 1073741824 0 1 0;
+    match true with
+      | _ when misses (up = top - 5)       -> report 0   5 1 8 top
+      | _ when misses (opposite = top - 1) -> report top 0 1 0 top
+      | _ when misses (unknown = top)      -> report 1073741824 0 1 0 8
+      | _                                  -> 0
+  )
 
 // Hit or jump over the window in either direction around zero.
 let strides : u32 -> u32 -> u32 -> u32 -> u32 :=
