@@ -118,7 +118,12 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   that type alone, every other one leaves the scope, and two such handlers are of one
   type where their types `e` unify, see
   [EFF.HANDLE.222–241](../.x/tests/effects/handlers/selected.lyr). A public binding
-  whose handler takes a private type exposes it. A function of the type
+  whose handler takes a private type exposes it. A signature writes the same types,
+  `attempt u32` and `attempt`, for an input or a result, as
+  `run : attempt u32 -> bool -> u32` installs what its caller passes in
+  [EFF.HANDLE.264–271](../.x/tests/effects/handlers/typed.lyr): `type_name` and
+  `type_application` in [forms.lyr](forms.lyr) read them as `attempt_value` reads a
+  value. A function of the type
   `a -> attempt a` gives each call the handler of what that call takes for `a`, see
   `renewed_attempt`. Where that type is unknown at the scope, as for a number that
   nothing fixes yet, the scope is unsupported. A function takes `e` as its last input,
