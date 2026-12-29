@@ -100,7 +100,9 @@ precede the next charge.
 
 In [covered_stores](modules/covered_stores.coda), one eight-byte store
 replaces four writes including the last byte of the page. Moving either
-end of a halfword outside a word leaves an observable byte. Compare
+end of a halfword outside a word leaves an observable byte. In `low`,
+run the overlap edit of `literal` above. The word 0x01020304 gives 4,
+and 256 gives zero. Returning the old byte or the whole word fails. Compare
 [the result](modules/covered_stores_less.coda), [calls](field_actions.txt),
 [edits](forwarding.txt) and [instruction counts](steps.txt).
 [Covered vectors](modules/covered_vectors.coda) checks a store in the
