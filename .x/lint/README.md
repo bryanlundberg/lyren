@@ -126,16 +126,19 @@ done
 
 The [order rule](order.lyr) must answer every path, including names shorter
 than the extension. Subtracting four from their lengths used to stop the
-rule before it reached the source. Expect four empty answers in Bash.
-The last path has a more specific rule than its parent and must report L9.
+rule before it reached the source. Expect five empty answers in Bash.
+Only the last path has a more specific rule than its parent and must
+report L9. The name `replax.lyr` has the same length and last byte as
+`replay.lyr` but must keep the parent rule.
 
 ```bash
 set -eo pipefail
 lyr=$(cat .work/boot-path)
-for name in x ab abc tests/compiler/program/a.lyr tests/compiler/program/replay.lyr; do
+dir=tests/compiler/program
+for name in x ab abc "$dir/a.lyr" "$dir/replax.lyr" "$dir/replay.lyr"; do
   printf '%s\0let f := | x -> x\nlet m := | x -> f x\n\0' "$name"
 done | "$lyr" exec .x/lint/order.lyr | cmp - <(
-  printf '\0\0\0\0L9@1:1 Function above its first caller\t'
+  printf '\0\0\0\0\0L9@1:1 Function above its first caller\t'
   printf 'Move it below m, which calls it first.\n\0'
 )
 ```
