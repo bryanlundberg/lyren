@@ -92,6 +92,11 @@ The [phase check](parse/check_phases.lyr) covers both entries in
 `syntax 86 pass and 0 pending, run 1 pass and 20 pending` and distinguishes
 a truncated field from a wrong pass or pending label.
 
+The [evidence check](parse/check_evidence.lyr) exercises the four counts
+and the two witness columns of the [coverage report](../coverage.lyr).
+A header beginning with `Rule` is skipped. A row starting with `R` and a
+digit must include both pipe separators, even if a witness is absent.
+
 The [case scanner](parse/cases.lyr) feeds the same hash to insertion and
 lookup. The [collector unit](report.files) joins it with the record store
 and JSON writer. The check below splits both an ID and its claims across
