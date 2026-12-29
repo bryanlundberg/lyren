@@ -1,0 +1,122 @@
+# Await named host operations
+
+With [`lyr build --wasm-poll`](poll.md), declare a function with a signature
+and no body. The name selects a host callback. The compiler takes its argument
+and result types from that signature. Adding a new callback only needs a
+declaration and a host implementation.
+
+The [example](../../../tests/compiler/wasm/poll/imports.lyr) joins two
+different calls. Its declarations are:
+
+```lyren
+let fetch_text : ref string -> result string u32 / async, net
+
+let count_after : u32 -> u32 -> u32 / async, io
+```
+
+This extension is specific to poll builds. Ordinary `lyr check`, the
+interpreter and native builds do not provide these callbacks. Use a unique
+name containing lowercase ASCII letters, digits and underscores. Include
+`async` and one host effect such as `io`, `net` or `fs.read`. Existing
+[built-ins](../../elaborate/host.md) retain their own types and bindings.
+Operations of the program whose rows name themselves still need handlers.
+The host supplies the implementation and decides which resources it may
+access. The effect alone grants no access.
+
+## Generate JavaScript
+
+Run the [setup](poll.md#prepare-the-example) first. This host uses a fixed
+data URL to make the example work offline.
+
+```bash
+input=tests/compiler/wasm/poll/imports.lyr
+"$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/named.wasm"
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+import { run } from './named.js'
+
+const wasm = await readFile('./named.wasm')
+const imports = {
+  async fetch_text(path, { signal }) {
+    if (path !== '/test') return { errno: 2 }
+    const response = await fetch('data:text/plain,hello', { signal })
+    return response.text()
+  },
+  async count_after(a, b) { return a + b },
+}
+process.stdout.write(await run({ wasm, imports }))
+JS
+)
+```
+
+Expect `value (ok "hello", 13)`. The emitted `HostImports` type lists
+the reachable callbacks. The same JS driver works with different modules.
+Each callback receives the following arguments in declaration order, then
+`{ signal: AbortSignal }`. It may return a value or a Promise of that value.
+
+| Lyren type | JS representation |
+| --- | --- |
+| `()` | No argument, or `undefined` on return |
+| `u32`, `i32` | Integer in the declared range |
+| `bool` | Boolean |
+| `string` | String copied as UTF-8 |
+| `ref string` | String argument copied before suspension |
+| `result t u32` | Return a value of type `t` for `ok` or `{ errno: n }` for `err`, with `n` between 1 and 2147483647 |
+
+A result payload can be unit, an integer from the table, a boolean or text.
+The [file adapters](files.md) also accept byte replies. A reply is limited
+to 16 KiB and text must fit the remaining guest text storage. Overflow
+gives `err 27` for a result and rejects `run` for a plain reply.
+
+A missing callback, an invalid reply or a thrown or rejected error rejects
+`run` when the guest consumes the call. A losing `race` releases its request
+and aborts pending work through `signal`. Late replies are ignored. The
+[worker ABI](workers.md) runs the callbacks on the parent, also when
+`maxWorkers` is zero.
+
+## Supply a host
+
+The first build produces only Wasm. The second adds `PollImports`,
+`PollExports` and `HostImports` for use in your own host. Compare with
+the JS build above.
+
+```bash
+"$lyr" build --dialect full --wasm-poll "$input" --out "$out/namedOnly.wasm"
+"$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/bareImports.wasm"
+cmp "$out/named.wasm" "$out/namedOnly.wasm"
+cmp "$out/named.wasm" "$out/bareImports.wasm"
+```
+
+Import `env.write(byte)` and synchronous `env.control(op, a, b) -> i32`.
+The only export without workers is `poll(ticket) -> i32`. The
+[file example](files.md#supply-a-host) implements a complete single call.
+See the [tests](../../../tests/compiler/wasm/poll/imports.mjs) for
+an unsigned scalar reply and the [JS driver](poll_promises.js) for a queue.
+
+Use a fresh argument list at operation 14. Both names and text arguments
+arrive as UTF-8 bytes. Tag 1 denotes `u32`, 2 bytes, 3 text, 4 a boolean
+(0 or 1), 5 unit and 6 `i32`. Add 10 for a plain return type. Tags below
+10 allow an errno. All operands are i32. Return zero unless specified.
+
+| Op | Action |
+| --- | --- |
+| 14 | Start request `a` with reply tag `b`. |
+| 15 | Append byte `a` to the current string. |
+| 21 | Take the string as the callback name and clear it. |
+| 22 | Append the string to the arguments and clear it. |
+| 23 | Append scalar `a` of tag `b`. Interpret a `u32` as `a >>> 0`. |
+| 16 | Submit request `a`. Schedule the callback outside the import. |
+| 1 | If `b < 1000000000`, wait for a reply or a timer of `a >>> 0` seconds and `b` ns. Otherwise wait for any reply if `a = 0` or the direct file call if `a = -1`. |
+| 17 | Return the ready request ID or 0 for a timer. Direct calls skip this step. |
+| 18 | Return a negated errno, byte length or 0 for a scalar or unit. |
+| 19 | Return byte `b` of reply `a`. |
+| 24 | Return the scalar word for reply `a`. |
+| 20 | Release or cancel request `a`. Its ID can be reused immediately. |
+
+Only operation 1 suspends for timers or host calls. Keep each request
+separate from the [single-use poll ticket](poll.md#host-contract). Resume
+once with the ticket after a reply or timer is ready. A reply leaves
+the guest clock unchanged. Keep other replies queued and release only the
+call named by operation 20. Never reenter `poll` from an import.

@@ -1,0 +1,102 @@
+// The poll parser marks named host calls with word_promise. Emit the same
+// codecs in the signature consumed by the CLI and in the guest's submission.
+// 2 is reserved for raw byte replies to the file adapters. A plain result
+// adds 10 to its tag. Only result t u32 can receive a guest-visible errno.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let promise_tag : bytes -> u32 -> u32 -> u32 :=
+  | g ty at -> match true with
+    | _ when ty = type_word   -> 1
+    | _ when ty = type_string -> 3
+    | _ when ty = type_bool   -> 4
+    | _ when ty = type_unit   -> 5
+    | _ when ty = type_i32    -> 6
+    | _                       -> lacking g lacking_import at
+
+let promise_reply : bytes -> u32 -> u32 -> u32 :=
+  | g ty at -> match is_outcome ty with
+    | false -> 10 + promise_tag g ty at
+    | true  -> match true with
+      | _ when is_either g ty               -> lacking g lacking_import at
+      | _ when part_type g ty 1 = type_word -> promise_tag g (part_type g ty 0) at
+      | _                                   -> lacking g lacking_import at
+
+// One line per reachable declaration. The name is safe both in a quoted
+// S0 literal and in a quoted TypeScript property.
+let emit_imports : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> match true with
+    | _ when generation_failed g      -> 0
+    | _ when index = declared_count g -> 0
+    | _ -> (
+      let _ := match true with
+        | _ when opposite (main_reaches g index) -> 0
+        | _ when operation_word g b index = word_promise -> (
+          let name := declared_name g index;
+          let at   := node_start b name;
+          let _    := distinct_import g b name index;
+          let tag  := promise_reply g (declared_meaning g index) at;
+          let _    := emit_text g "//+";
+          let _    := emit_name g b name;
+          let _    := emit_byte g 32;
+          let _    := emit_byte g (48 + tag / 10);
+          let _    := emit_byte g (48 + tag % 10);
+          let _    := promise_inputs g b (first_input g b (index + 1)) 0 true;
+          emit_byte g 10
+        )
+        | _                                              -> 0;
+      emit_imports g b (index + 1)
+    )
+
+// A JS property has no module qualifier. Do not silently bind two
+// different operations to a single callback.
+let distinct_import : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b name count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let i := count - 1;
+      match true with
+        | _ when opposite (main_reaches g i) -> distinct_import g b name i
+        | _ when opposite (operation_word g b i = word_promise) ->
+          distinct_import g b name i
+        | _ when same_spelling b name (declared_name g i) ->
+          lacking g lacking_import (node_start b name)
+        | _                                               -> distinct_import g b name i
+    )
+
+// Each argument is copied synchronously before the task can suspend.
+let emit_promise : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b index ty start -> (
+    let name := declared_name g index;
+    let at   := node_start b name;
+    match s0_name b name with
+      | false -> lacking g lacking_import at
+      | true  -> (
+        let tag := promise_reply g ty at;
+        let _   := emit_text g "(let r := promise_begin m (loop_submit m 0 0) \"";
+        let _   := emit_name g b name;
+        let _   := emit_text    g "\" ";
+        let _   := emit_decimal g tag;
+        let _   := promise_inputs g b (first_input g b (index + 1)) start false;
+        emit_text g "; promise_submit m r)"
+      )
+  )
+
+let promise_inputs : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | g b pattern entry signature -> match true with
+    | _ when pattern = 0         -> 0
+    | _ when generation_failed g -> 0
+    | _ -> (
+      let (_, ty) := typed_input g b pattern;
+      let tag := promise_tag g (owner_of ty) (node_start b pattern);
+      let _   := match true with
+        | _ when tag = 5   -> 0
+        | _ when signature -> emit_byte g (48 + tag)
+        | _ -> (
+          let _ := emit_text    g "; let _ := promise_input m ";
+          let _ := emit_decimal g tag;
+          emit_arguments g b entry (entry + 1)
+        );
+      promise_inputs g b (next_sibling b pattern) (entry + words_of ty) signature
+    )

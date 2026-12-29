@@ -613,7 +613,7 @@ keeps [rule 7](../.x/spec/35-abi.md#foreign-functions): it leaves the mark of
 | Verdict | Detail |
 | --- | --- |
 | `rejected` | `scope`, `type`, `ownership`, `effect`, `region`, `syntax` or `coverage` |
-| `unsupported` | `tree`, `declaration`, `recursion`, `input`, `field`, `expression`, `instance`, `entry`, `result`, `name` or `handler` |
+| `unsupported` | `tree`, `declaration`, `recursion`, `input`, `field`, `expression`, `instance`, `entry`, `result`, `name`, `handler` or [`poll import`](../build/web/promises.md) |
 | `limit` | the number of the exceeded [limit](limits.md) |
 
 ## Limits and cost

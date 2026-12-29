@@ -1,52 +1,84 @@
 // Requests belong to the parent instance. A direct call waits for itself
-// without taking a turn. Its ID cannot be a block handle. See build/web/files.md.
+// without taking a turn. Its ID cannot be a block handle. See build/web/promises.md.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put)
+let env.s0.mem.(bytes, get, put, size)
 
 let direct_read := 4294967295
 
 let host_end : bytes -> u32 :=
   | _ -> 0
 
-let send_path : bytes -> u32 -> u32 -> u32 :=
+// No application code runs during submission. The host copies every
+// argument before it starts the Promise outside the synchronous import.
+let send_text : bytes -> u32 -> u32 -> u32 :=
   | m start end -> match start = end with
     | true  -> 0
     | false -> (
       let _ := host_call 15 (get (m, start)) 0;
-      send_path m (start + 1) end
+      send_text m (start + 1) end
     )
 
-let begin_read : bytes -> u32 -> u32 -> u32 :=
+let promise_open : u32 -> bytes -> u32 -> u32 :=
+  | id name kind -> (
+    let _ := host_call 14 id kind;
+    let _ := send_text name 0 (size name);
+    host_call 21 0 0
+  )
+
+let promise_begin : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | m request name kind -> (
+    let _ := block_put m request 5 kind;
+    let _ := promise_open request name kind;
+    request
+  )
+
+let promise_input : bytes -> u32 -> u32 -> u32 :=
+  | m kind value -> match kind with
+    | 3 -> (
+      let (start, length) := text_span m value;
+      let _ := send_text m start (start + length);
+      host_call 22 0 0
+    )
+    | _ -> host_call 23 value kind
+
+let promise_submit : bytes -> u32 -> u32 :=
+  | m request -> (
+    let _ := host_call 16 request 0;
+    let _ := block_put m request 6 4294967295;
+    request
+  )
+
+// Both file operations bind to the same byte-returning import. The
+// guest chooses how to consume its bytes, including UTF-8 validation.
+let file_arguments : bytes -> u32 -> u32 -> u32 :=
   | m id path -> (
-    let (start, length) := text_span m path;
-    let _ := host_call 14 id length;
-    let _ := send_path m start (start + length);
-    host_call 16 id 0
+    let _ := promise_open id "readFile" 2;
+    promise_input m 3 path
   )
 
 let driver_file : bytes -> u32 -> u32 -> u32 :=
   | m request path -> (
-    let _ := begin_read m request path;
-    block_put m request 6 4294967295
+    let _ := file_arguments m request path;
+    promise_submit m request
   )
 
-// Only reads have a pending descriptor in a poll module. Consult the
+// Only imports have a pending descriptor in a poll module. Consult the
 // same live list as loop_next so cancellation cannot leave a stale count.
-let pending_read : bytes -> u32 -> bool :=
+let pending_import : bytes -> u32 -> bool :=
   | m at -> match at with
     | 0 -> false
     | _ when block_word m at 6 = 4294967295 -> true
-    | _                                     -> pending_read m (block_word m at 4)
+    | _                                     -> pending_import m (block_word m at 4)
 
 // A host ID is untrusted. Follow the live list, never a supplied pointer.
-let wake_read : bytes -> u32 -> u32 -> u32 :=
+let wake_import : bytes -> u32 -> u32 -> u32 :=
   | m at id -> match at with
-    | 0 -> machine_fault m "unknown read"
+    | 0 -> machine_fault m "unknown import"
     | _ when at = id -> match block_word m at 6 with
       | 4294967295 -> block_put m at 6 0
-      | _          -> machine_fault m "read is not pending"
-    | _              -> wake_read m (block_word m at 4) id
+      | _          -> machine_fault m "import is not pending"
+    | _              -> wake_import m (block_word m at 4) id
 
 // Read only on the winning task's turn. A cancelled task drops the
 // host result without changing a borrowed vec or allocating a text.
@@ -62,9 +94,12 @@ let driver_finish : bytes -> u32 -> (u32, u32, u32) :=
       let vec := match kind with
         | 2 -> block_word m request 10
         | _ -> 0;
-      let (tag, value) := read_answer m request kind vec;
+      let (tag, value) := promise_answer m request (kind % 10) vec;
       let _ := driver_cancel m request;
-      (tag, value, 0)
+      match true with
+        | _ when kind < 10 -> (tag,   value, 0)
+        | _ when tag = 0   -> (value, 0,     0)
+        | _                -> (machine_fault m "invalid import result", 0, 0)
     )
 
 let host_text : bytes -> u32 -> (u32, u32) :=
@@ -76,23 +111,31 @@ let host_pour_file : bytes -> u32 -> u32 -> (u32, u32) :=
 // One billion is outside the range of a normalized timer fraction.
 let direct_file : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | m path kind vec -> (
-    let _ := begin_read m direct_read path;
-    let _ := host_call 1 direct_read 1000000000;
-    let (tag, value) := read_answer m direct_read kind vec;
+    let _ := file_arguments m direct_read path;
+    let _ := host_call 16 direct_read 0;
+    let _ := host_call 1  direct_read 1000000000;
+    let (tag, value) := promise_answer m direct_read kind vec;
     let _ := host_call 20 direct_read 0;
     (tag, value)
   )
 
 // The host returns a length or a negated errno. Bound the length before
 // any address arithmetic. Errno 27 is a file too large, 84 invalid UTF-8.
-let read_answer : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+let promise_answer : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | m id kind vec -> (
     let length := host_call 18 id 0;
     match true with
       | _ when 2147483647 < length       -> (1, 0 - length)
       | _ when built_capacity m < length -> (1, 27)
       | _ when kind = 2 -> receive_bytes m id vec length
-      | _               -> receive_text m id length
+      | _ when kind = 3 -> receive_text m id length
+      | _ when kind = 5 -> (0, 0)
+      | _ -> (
+        let value := host_call 24 id 0;
+        match true with
+          | _ when kind = 4 -> (0, value % 2)
+          | _               -> (0, value)
+      )
   )
 
 let receive_bytes : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -100,7 +143,7 @@ let receive_bytes : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     | 0 -> (
       let used  := vec_length m vec;
       let start := part_start m (vec_buffer m vec) used length;
-      let _     := copy_read m id start length 0;
+      let _     := copy_reply m id start length 0;
       let _     := block_put m vec 1 (used + length);
       (0, length)
     )
@@ -114,35 +157,35 @@ let receive_text : bytes -> u32 -> u32 -> (u32, u32) :=
       | true  -> (1, 27)
       | false -> (
         let start := machine_built_bytes + used;
-        let _     := copy_read m id start length 0;
+        let _     := copy_reply m id start length 0;
         match utf8_end m start (start + length) = start + length with
           | true  -> (0, text_over m start length)
           | false -> (1, 84)
       )
   )
 
-let copy_read : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let copy_reply : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | m id start length i -> match i = length with
     | true  -> 0
     | false -> (
       let _ := put (m, start + i, host_call 19 id i);
-      copy_read m id start length (i + 1)
+      copy_reply m id start length (i + 1)
     )
 
-// A completed read wakes its task without advancing the logical clock.
+// A completed import wakes its task without advancing the logical clock.
 let driver_wait : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m seconds nanos idle -> match idle with
     | 0 -> 0
     | 1 -> (
       let _      := poll_timer m seconds nanos;
-      let winner := match pending_read m (word_at m machine_loop_base) with
+      let winner := match pending_import m (word_at m machine_loop_base) with
         | false -> 0
         | true  -> host_call 17 0 0;
       match winner with
         | 0 -> advance_timer m seconds nanos
-        | _ -> wake_read m (word_at m machine_loop_base) winner
+        | _ -> wake_import m (word_at m machine_loop_base) winner
     )
     | _ -> (
       let _ := host_call 1 0 1000000000;
-      wake_read m (word_at m machine_loop_base) (host_call 17 0 0)
+      wake_import m (word_at m machine_loop_base) (host_call 17 0 0)
     )

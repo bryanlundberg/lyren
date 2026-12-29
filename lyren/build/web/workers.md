@@ -63,7 +63,8 @@ return up to two plain words. Tasks using timers, logging, owned captures,
 value-carrying failures or nested workers stay local. Units with counted
 handles also stay local. The parent handles timers through the same
 `wait(seconds, nanos)` Promise hook as an ordinary poll build. The parent
-also handles [file reads](files.md) through `readFile(path, { signal })`.
+also handles all [Promise imports](promises.md), including [file
+reads](files.md). An import can use the same callback with or without workers.
 
 Each child gets a fresh Worker and a private 17-page memory snapshot
 including both stacks. The host shares the compiled module and a separate
@@ -116,8 +117,8 @@ Return zero from control unless the table specifies another reply.
 
 | Op | Action |
 | --- | --- |
-| 1 | Wait for a timer or a [file completion](files.md#supply-a-host). |
-| 14–20 | [Submit, consume or cancel a read](files.md#supply-a-host) on the parent. |
+| 1 | Wait for a timer or a [host reply](promises.md#supply-a-host). |
+| 14–24 | [Submit, consume or cancel a call](promises.md#supply-a-host) on the parent. |
 | 12 | Return 1 if a child can start, otherwise 0. Always return 0 in a child. |
 | 3 | Snapshot the parent and launch a child. Return a fresh positive job ID. |
 | 4 | Wait for job `a` to finish. |

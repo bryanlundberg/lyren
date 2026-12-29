@@ -133,6 +133,18 @@ are complete, see [connections beside the tasks](../generate/turns.md#connection
 The number of an error is that of the system, so nobody at a port is `err 111` on Linux and
 `err 61` on macOS. `named` of `env.std.host` knows both.
 
+## Poll imports
+
+[Poll builds](../build/web/promises.md) use request `J` of the parse filter.
+An otherwise unknown operation with `async` and one host effect can then
+name a callback supplied by the host. [operations.lyr](operations.lyr)
+supplies `word_promise` (239) with a copy of the declared name below it.
+[host.lyr](host.lyr) checks the row and uses the declared type for this
+word. The [generator](../generate/promises.lyr) checks the transport types.
+Built-in operations and operations whose row names themselves take
+precedence. Ordinary request `I` keeps the original rules. These poll
+bindings do not enter the native operation table or recorded runs.
+
 ## Handlers and recorded runs
 
 A clause for `run_command`, `pour_file` or `take_text` answers it with and without

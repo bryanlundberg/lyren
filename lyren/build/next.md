@@ -540,8 +540,8 @@ In an S0 workspace put `--dialect full` before `--wasm-poll`.
 
 Add [`--workers`](web/workers.md) to let numbered scopes start parallel
 tasks with shared mutexes. With `--js` this also writes `NAME.worker.js`.
-The host acknowledges timer waits and can supply [file reads](web/files.md)
-through a Promise. The module has fixed memory and stacks,
+The host acknowledges timer waits and can supply [named Promise
+imports](web/promises.md), including [file reads](web/files.md). The module has fixed memory and stacks,
 so the native sizing options do not apply. See the [two hosting
 examples](web/poll.md) for the JS Promise API and the raw Wasm contract.
 

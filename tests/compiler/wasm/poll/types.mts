@@ -10,14 +10,14 @@ const options: RunOptions = {
   },
 }
 const result: Promise<string> = run(options)
-const imports: PollImports = {
+const envImports: PollImports = {
   env: {
     wait(s, ns) { console.log(s >>> 0, ns) },
     write(byte) { console.log(byte) },
   },
 }
 declare const module: WebAssembly.Module
-const instance = new WebAssembly.Instance(module, imports)
+const instance = new WebAssembly.Instance(module, envImports)
 const { poll } = instance.exports as PollExports
 const ticket: number = poll(0)
 // @ts-expect-error Poll tickets must be numbers.
@@ -78,3 +78,26 @@ files.memory
 fileHost.env.control(3, 0, 0)
 // @ts-expect-error Await the Promise outside of the raw Wasm import.
 fileHost.env.control = async () => 0
+
+import { run as named, type HostImports } from './named.js'
+import type { HostImports as BareImports } from './bareImports.d.ts'
+
+const imports: HostImports = {
+  async fetch_text(path, { signal }) {
+    if (signal.aborted) return { errno: 125 }
+    return path.toUpperCase()
+  },
+  count_after: (a, b) => a + b,
+}
+const manualImports: BareImports = imports
+const joined: Promise<string> = named({ imports })
+// @ts-expect-error Required host operations come from the Lyren declarations.
+named()
+// @ts-expect-error A synchronous result still has to match the declaration.
+named({ imports: { ...imports, count_after: () => 'oops' } })
+// @ts-expect-error A result string u32 needs text or an errno.
+named({ imports: { ...imports, fetch_text: async () => false } })
+// @ts-expect-error Missing count_after.
+named({ imports: { fetch_text: imports.fetch_text } })
+// @ts-expect-error Only the declared host operations are available.
+imports.undeclared()

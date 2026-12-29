@@ -210,6 +210,7 @@ let turn_kind := (
   | waits_command
   | waits_file
   | waits_text
+  | waits_promise
   | waits_take
   | waits_call
   | waits_tell
@@ -222,6 +223,7 @@ let submitted_by : turn_kind -> bytes :=
   | waits_command -> "(3, loop_command m"
   | waits_file    -> "(3, loop_pour m"
   | waits_text    -> "(3, loop_file m 3"
+  | waits_promise -> "(3, "
   | waits_take    -> "(3, loop_net m 4 0 0"
   | waits_call    -> "(3, loop_net m 5 0"
   | waits_tell    -> "(3, loop_net m 7"
@@ -234,19 +236,14 @@ let register_wait : bytes -> turn_kind -> u32 :=
     | waits_command -> note_asked g commands_register
     | waits_file    -> note_asked g files_register
     | waits_text    -> note_asked g files_register
+    | waits_promise -> (
+      let _ := note_poll_import g;
+      note_loop g loops_register
+    )
     | waits_take    -> note_asked g net_register
     | waits_call    -> note_asked g net_register
     | waits_tell    -> note_asked g net_register
     | waits_pour    -> note_asked g net_register
-
-let note_asked : bytes -> u32 -> u32 :=
-  | g register -> (
-    let _ := match register = files_register with
-      | true  -> note_file_read g
-      | false -> store_word g generate_asks 1;
-    let _ := note_loop g loops_register;
-    note_loop g register
-  )
 
 let note_loop : bytes -> u32 -> u32 :=
   | g register -> set_pause_register g register 1
@@ -258,10 +255,11 @@ let answer_after : bytes -> turn_kind -> u32 -> u32 :=
     | waits_command -> answer_type g op_run_command at
     | waits_file    -> answer_type g op_pour_file   at
     | waits_text    -> answer_type g op_take_text   at
-    | waits_take    -> answer_type g op_take_peer   at
-    | waits_call    -> answer_type g op_call_peer   at
-    | waits_tell    -> answer_type g op_tell_peer   at
-    | waits_pour    -> answer_type g op_pour_peer   at
+    | waits_promise -> load_word g 112
+    | waits_take    -> answer_type g op_take_peer at
+    | waits_call    -> answer_type g op_call_peer at
+    | waits_tell    -> answer_type g op_tell_peer at
+    | waits_pour    -> answer_type g op_pour_peer at
 
 let lower_turn : bytes -> bytes -> u32 -> turn_kind -> u32 -> (u32, u32) :=
   | g b argument kind at -> (
@@ -288,7 +286,9 @@ let lower_turn : bytes -> bytes -> u32 -> turn_kind -> u32 -> (u32, u32) :=
       | false -> emit_text g "(3, 0, 0)"
       | true  -> (
         let _ := emit_text g (submitted_by kind);
-        let _ := emit_arguments g b (last - count) last;
+        let _ := match kind with
+          | waits_promise -> emit_promise g b index ty (last - count)
+          | _             -> emit_arguments g b (last - count) last;
         emit_text g ", 0)"
       );
     let _ := meet_pause g b paused direct false status value at;

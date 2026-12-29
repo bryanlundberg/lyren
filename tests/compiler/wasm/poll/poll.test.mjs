@@ -8,6 +8,7 @@ import { after, test } from 'node:test'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
+import { testImports } from './imports.mjs'
 
 const dir = mkdtempSync('.work/test-poll-')
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -199,6 +200,8 @@ test('a unit that Coda refuses gets the machine of a test', async () => {
   assert.equal(await run({ wasm: bytes('refused') }), 'value 42\n')
 })
 
+testImports({ build, bytes, file, lyr })
+
 const read = 'tests/compiler/wasm/poll/read.lyr'
 
 test('the raw file ABI uses the same bytes and accepts one completion', async () => {
@@ -215,8 +218,10 @@ test('the raw file ABI uses the same bytes and accepts one completion', async ()
   const { poll } = (await WebAssembly.instantiate(module, { env: {
     control(op, a, b) {
       switch (op) {
-        case 14: id = a; assert.equal(b, 9); break
+        case 14: id = a; assert.equal(b, 2); break
         case 15: path.push(a); break
+        case 21: assert.equal(Buffer.from(path.splice(0)).toString(), 'readFile'); break
+        case 22: break
         case 16: assert.equal(a, id); break
         case 1: assert.deepEqual([a, b], [0, 1_000_000_000]); break
         case 17: return id
@@ -323,7 +328,7 @@ test('a completed read leaves the pending deadline in place', async () => {
   assert.equal(waits, 1)
 })
 
-test('a read stays on the parent beside a real worker', async t => {
+test('a read and a named call stay on the parent beside a real worker', async t => {
   const { run } = await readTasks('parent', `with (scope 3) (
     let a := fork (future (read "test"));
     let b := fork (future (u32 10));
@@ -338,6 +343,15 @@ test('a read stays on the parent beside a real worker', async t => {
       readFile: async () => ({ errno: 2 }) }), 'value 12\n')
     assert.equal(count, maxWorkers ? 1 : 0)
   }
+  const source = readFileSync(file('parent.lyr'), 'utf8')
+    .replace('let main :=', 'let increment : u32 -> u32 / async, io\n\nlet main :=')
+    .replace('read "test"', 'increment (read "test")')
+  writeFileSync(file('mixed.lyr'), source)
+  build(file('mixed.lyr'), 'mixed', '--js', null, true)
+  const mixed = await import(pathToFileURL(file('mixed.js')))
+  const imports = { readFile: () => new Uint8Array(), increment: async n => n + 1 }
+  assert.equal(await mixed.run({ wasm: bytes('mixed'), imports }), 'value 18\n')
+  assert.equal(count, 2)
 })
 
 test('a direct read waits for its own reply and preserves empty text', async () => {
@@ -392,7 +406,7 @@ let put_text : ref string -> ref string -> result () u32 / fs.write
 let main :=
   | () -> (${calls.join(', ')})
 `)
-    build(file(name + '.lyr'), name, '--js', /external I\/O beyond file reads/)
+    build(file(name + '.lyr'), name, '--js', /external I\/O without a poll binding/)
     calls.reverse()
   }
 })

@@ -1,4 +1,4 @@
-export type RunOptions = {
+type Options = {
   /** Omit in a browser to fetch the sibling .wasm. */
   wasm?: ArrayBuffer | Uint8Array
   /** Called after suspension. Resolving acknowledges the whole interval. */
@@ -10,5 +10,12 @@ export type RunOptions = {
   maxWorkers?: number
 }
 
+type Imports = HostImports & Pick<Options, 'readFile'>
+export type RunOptions = Options & (keyof HostImports extends never
+  ? { imports?: Imports }
+  : { imports: Imports })
+
 /** Run a fresh group and return its UTF-8 transcript, including the value. */
-export function run(options?: RunOptions): Promise<string>
+export function run(
+  ...args: keyof HostImports extends never ? [options?: RunOptions] : [options: RunOptions]
+): Promise<string>

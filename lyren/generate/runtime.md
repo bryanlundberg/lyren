@@ -29,15 +29,18 @@ reads.
 The rest depends on who runs it. [runtime_events.lyr](runtime_events.lyr) supplies
 the bounded machine. Tests join [runtime_trace.lyr](runtime_trace.lyr) to show
 what happened to each slot. The [Wasm poll build](../build/web/poll.md) joins
-[runtime_rest.lyr](runtime_rest.lyr) for Coda and
-[runtime_poll.lyr](runtime_poll.lyr) instead. When all external requests
-are file reads, [emit_title](functions.lyr) writes `// Only file reads.`
-on the second line. The [poll driver](../cli/poll.lyr) selects
-[poll_reads.lyr](poll_reads.lyr) for these units and
-[poll_timer.lyr](poll_timer.lyr) for units without external requests.
+[runtime_rest.lyr](runtime_rest.lyr) for Coda or
+[runtime_poll.lyr](runtime_poll.lyr) for host calls, workers and units
+Coda refuses. When all external requests
+have poll bindings, [emit_title](functions.lyr) writes `// Poll imports.`
+on the second line. [promises.lyr](promises.lyr) adds one `//+` line per
+reachable named import. The CLI keeps these signatures with the cached
+Wasm for [declaration generation](../build/web/promises.md). The [poll driver](../cli/poll.lyr) selects
+[poll_promises.lyr](poll_promises.lyr) for these units and
+[poll_timer.lyr](poll_timer.lyr) for the other units using runtime_poll.lyr.
 This page describes the test machine, and
-[Programs of a user](program.md) what [program_machine.lyr](program_machine.lyr) does instead. Either file lays
-out the tables of the machine, grants and drops the slots and defines
+[Programs of a user](program.md) what [program_machine.lyr](program_machine.lyr) does instead.
+Either file lays out the tables of the machine, grants and drops the slots and defines
 `machine_write`, `log_start`, `log_end`, `print_part`, `machine_fault` for a broken rule
 and `machine_full` for a full table, which the shared files and the helpers of
 [cells.lyr](cells.lyr) call. So a change of the shared part needs both. A test whose

@@ -10,8 +10,9 @@ resumes it. Both hosts use the same Wasm bytes.
 | None | `app.wasm` | Your host |
 | `--types` | `app.wasm`, `app.d.ts` | Your host, with types for the Wasm boundary |
 
-For `take_text` and `pour_file`, see [reading files through a Promise](files.md).
-Those modules use a synchronous control import to receive bytes or an errno.
+Declare [named host operations](promises.md) to await JS Promises from Lyren.
+The [file adapters](files.md) for `take_text` and `pour_file` use the same
+control import and support the `readFile` shorthand.
 Add [`--workers`](workers.md) for parallel tasks and shared mutexes. This
 selects a different Wasm ABI. With `--js` it also writes `app.worker.js`.
 The examples and host contract below use the default single-threaded ABI.
@@ -188,10 +189,10 @@ clock advances to that deadline on acknowledgment. Time spent computing
 or extra time in a late callback does not advance it. A Promise represents
 one host wait. Several futures can become ready together.
 
-Long computations can occupy
-the calling thread until the next wait or completion. The [file
-ABI](files.md#supply-a-host) accepts bytes from a host Promise. Commands,
-file writes and guest socket operations remain unsupported.
+Long computations can occupy the calling thread until the next wait or
+completion. For programs with host operations see the
+[Promise ABI](promises.md#supply-a-host). Built-in commands, file writes
+and sockets remain unsupported.
 
 ## What the module holds
 
@@ -204,7 +205,7 @@ Nothing counts the steps of the program or the depth of its calls. A program tha
 runs until its host stops it. If too many calls nest, the engine throws, in Node.js a
 `RangeError`. The memory has 15 MiB and does not grow. A program that needs more traps.
 
-For file reads, units Coda refuses or builds with [`--workers`](workers.md), the [poll
+For host imports, units Coda refuses or builds with [`--workers`](workers.md), the [poll
 emitter](../../compiler/backends/wasm/poll.lyr) makes the module from the [machine of a
 test](../../generate/runtime_poll.lyr) instead. Such a module takes 60 KB and more.
 
@@ -222,6 +223,10 @@ input=tests/compiler/wasm/poll/read.lyr
 "$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/read.wasm"
 "$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/files.wasm"
 cmp "$out/read.wasm" "$out/files.wasm"
+input=tests/compiler/wasm/poll/imports.lyr
+"$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/named.wasm"
+"$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/bareImports.wasm"
+cmp "$out/named.wasm" "$out/bareImports.wasm"
 node --test tests/compiler/wasm/poll/poll.test.mjs
 cp tests/compiler/wasm/poll/types.mts "$out/"
 tsc --strict --noEmit --module nodenext --target es2022 "$out/types.mts"

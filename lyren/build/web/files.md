@@ -14,6 +14,9 @@ first. The following commands use the same shell.
 
 ## Generate JavaScript
 
+Both operations use the [Promise ABI](promises.md) with the import name
+`readFile` and a byte reply. `run({ wasm, readFile })` is shorthand for
+`run({ wasm, imports: { readFile } })`. The shorthand wins if both are set.
 Only the function you supply can open a file or make a network request.
 Here the host allows exactly one name and fetches a data URL, so the example
 works offline. In a browser you can use a fixed URL relative to your module.
@@ -84,8 +87,17 @@ const { instance } = await WebAssembly.instantiate(wasm, { env: {
   control(op, a, b) {
     // This example accepts one asynchronous file read and no timer.
     switch (op) {
-      case 14: id = a; break
+      case 14:
+        if (b !== 2) throw new Error('Expected bytes')
+        id = a
+        break
       case 15: path.push(a); break
+      case 21:
+        if (Buffer.from(path.splice(0)).toString() !== 'readFile') {
+          throw new Error('Unexpected import')
+        }
+        break
+      case 22: break
       case 16: break
       case 1:
         if (a !== 0 || b !== 1_000_000_000) throw new Error('Unexpected wait')
@@ -111,22 +123,6 @@ JS
 )
 ```
 
-The output is again `value ok "hello"`. Keep request IDs separate from
-[poll tickets](poll.md#host-contract). All arguments and replies are i32.
-Return zero unless a reply is specified. Never reenter the guest from an
-import. Only operation 1 suspends for a file or timer.
-
-| Op | Action |
-| --- | --- |
-| 14 | Start a path for request `a`, with `b` UTF-8 bytes. |
-| 15 | Append byte `a` to that path. |
-| 16 | Submit request `a`. Schedule the callback outside the import. |
-| 1 | For `b < 1000000000`, wait for a read or the timer of `a >>> 0` seconds and `b` ns. Otherwise wait for any read if `a = 0`, or the direct read if `a = -1`. |
-| 17 | Return the ready request ID, or 0 if the timer fired. Direct calls skip this step. |
-| 18 | Return the length of reply `a` or a negated errno. |
-| 19 | Return byte `b` of reply `a`. |
-| 20 | Release or cancel request `a`. Its ID can be reused immediately. |
-
-The [generated host](poll_files.js) checks the identity of each outstanding
-job before accepting its result. See the [guest driver](../../generate/poll_reads.lyr)
-for the other side of these operations.
+The output is again `value ok "hello"`. This example takes exactly one
+call. See [the protocol](promises.md#supply-a-host) for a host that can
+serve several calls and timers at once.
