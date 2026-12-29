@@ -1,11 +1,11 @@
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 let env.package.cmp.(same)
 let env.package.encoding.html
 let env.package.encoding.percent
 let env.package.encoding.quote
-let env.package.encoding.quoted.(agrees, all_bytes, wrong_at)
+let env.package.encoding.quoted.(agrees, all_bytes, write_byte, wrong_at)
 let env.package.encoding.quoted.octets
 let env.package.num.digits
 let env.package.text.copy
@@ -23,7 +23,16 @@ let quoted_between : u32 -> u32 -> bytes -> bytes -> u32 :=
     let row := alloc (size wanted);
     let _   := octets.fill row start stop;
     let end := quote.into row data start;
-    octets.spans start stop end (quote.width data) * is wanted row
+    octets.spans start stop end (quote.width data) (same wanted row)
+  )
+
+// The byte writer can refuse a write. The public S0 adapter traps instead.
+let spelling : u32 -> u32 -> (bool, u32) -> bytes -> u32 :=
+  | byte start expected wanted -> (
+    let row    := alloc (size wanted);
+    let _      := octets.fill row start (size row);
+    let result := write_byte row byte start;
+    octets.written expected result (same wanted row)
   )
 
 let adjacent : u32 -> u32 :=
@@ -31,11 +40,11 @@ let adjacent : u32 -> u32 :=
     let row   := alloc 14;
     let _     := octets.frame row 2 12;
     let at    := quote.into row "" 2;
-    let first := octets.spans 2 4 at (quote.width "");
-    let saved := is "<<\"\"????????>>" row;
+    let saved := same "<<\"\"????????>>" row;
+    let first := octets.spans 2 4 at (quote.width "") saved;
     let stop  := quote.into row "\x00\n" at;
-    let last  := octets.spans at 12 stop (quote.width "\x00\n");
-    first * saved * last * is "<<\"\"\"\\x00\\n\">>" row
+    let final := same "<<\"\"\"\\x00\\n\">>" row;
+    first * octets.spans at 12 stop (quote.width "\x00\n") final
   )
 
 let undone : bytes -> bytes :=
@@ -107,6 +116,21 @@ env.test (
     | expect (quoted_between 1 4  "?"       "<\"?\">")         to_be 1
     | expect (quoted_between 1 7  "\xff"    "<\"\\xff\">")     to_be 1
     | expect (adjacent 0) to_be 1
+
+  | it "fits one spelling exactly without reserving a closing quote"
+    | expect (spelling 63  1 (true, 2) "<?")      to_be 1
+    | expect (spelling 10  1 (true, 3) "<\\n")    to_be 1
+    | expect (spelling 0   1 (true, 5) "<\\x00")  to_be 1
+    | expect (spelling 255 2 (true, 6) "<<\\xff") to_be 1
+
+  | it "refuses a short spelling without leaving a backslash or digit"
+    | expect (spelling 65 0 (false, 0) "")      to_be 1
+    | expect (spelling 65 1 (false, 0) "<")     to_be 1
+    | expect (spelling 10 1 (false, 0) "<\xff") to_be 1
+    | expect (spelling 0  1 (false, 0) "<\xff") to_be 1
+    | expect (spelling 0 1 (false, 0) "<\xff\xff")     to_be 1
+    | expect (spelling 0 1 (false, 0) "<\xff\xff\xff") to_be 1
+    | expect (spelling 0 4294967295 (false, 0) "<<") to_be 1
 
   | it "counts the quotes and spells the edges of printable ASCII"
     | expect (quote.width (every_byte 0)) to_be 737
