@@ -143,6 +143,14 @@ end, contain at least one byte and fit its source. Compare each preceding
 gap and the final suffix byte for byte. Tags must match and lie in 0–5.
 The two bodies at a given position can have different lengths.
 
+The [body filter](../../compiler/body_key.lyr) uses C0's worklist to propose
+unused bodies. An empty table costs no second scan. Before publishing any
+row, the [independent scan](../../compiler/suite_closure.lyr) checks that
+`main` is marked and each marked function ends at a Return. Calls and
+branches leaving a marked body must reach a marked entry or the trusted
+runtime. This check reads the original instructions and does not rely on
+the worklist's recognition of tail calls. A failed check drops every row.
+
 In the [consumer proof](../../../tests/dependent/cache_consumers.lyr)
 each text identifier denotes exact bytes and length. On a hit,
 `compare_units` supplies equality of the retained gaps, tags and suffix.
@@ -154,6 +162,16 @@ relates the two clean outcomes through the same erased unit.
 index. A miss asks for the full current key. Both preserve the generation
 and clean outcome for every history of checked replies.
 
+The [reachability proof](../../../tests/dependent/cache_reachability.lyr)
+uses [`covers_calls`](../../../tests/dependent/cache_results.lyr) to show
+that every finite path from the root ends at a marked entry, even with
+cycles. In `compile_live` each read of a function requires such a path.
+`isolated` assigns each removal an unmarked entry and requires that it
+leave all other entries unchanged after earlier removals. `marks_sound`
+derives `removable` for any writer restricted to those reads. Given the
+same logical call relation and fixed inputs, `marked_edits` supplies the
+`obligations` of `consumer_delta` with separate mark sets for the two units.
+
 After `./x boot`, check the common lookup proof and consumer in one unit.
 The lane proofs use a separate checker arena.
 
@@ -161,18 +179,26 @@ The lane proofs use a separate checker arena.
 unit=$(mktemp -d "$PWD/.work/consumer.XXXXXXXX")/consumer.lyr
 sed '/^\/\/ End of the common prefix/,$d' tests/dependent/shared_cache.lyr > "$unit"
 cat tests/dependent/cache_consumers.lyr >> "$unit"
+sed -n '/^let route : type 0/,/^\/\/ End of call coverage/p' \
+  tests/dependent/cache_results.lyr >> "$unit"
+cat tests/dependent/cache_reachability.lyr >> "$unit"
 "$(cat .work/boot-path)" check --dependent "$unit"
 ```
 
-[inline_results.lyr](inline_results.lyr) exercises the native comparison
-and changes the proof inputs one at a time. Reading an erased body in the
-example must invalidate the removal witness. The model starts with decoded
-segments. It assumes the [C0 analysis](../../compiler/body_key.lyr) chose
-removable bodies. It does not verify reachability, native byte offsets or
-the origin of the saved product. The [shared directory test](shared.lyr)
+[inline_results.lyr](inline_results.lyr) changes the proof inputs one at
+a time. In a private copy of the filter it disables the worklist edge for
+tail calls. For `main` calling `middle` and `middle` jumping to `leaf`, the
+packaged filter must return exactly one unrelated body. The altered filter
+must return nothing. The [shared directory test](shared.lyr)
 changes two bodies in opposite length directions, corrupts the local
 image and then changes an inferred result type. It expects local reuse,
 restoration and a fresh build in that order.
+
+The proof starts with decoded segments and logical function identities.
+It assumes that the native scan represents the relevant edges, that each
+source span belongs to the stated entry and that erasure preserves other
+entries. Relating actual C0 emission and relocation to `compile_live`, byte
+offsets to segments and the saved image to its original build remains open.
 
 ## Test reports
 

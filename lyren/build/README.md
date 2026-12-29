@@ -286,7 +286,8 @@ After an S0 library edit a [linked program or suite](body_keys.lyr) can reuse
 its product if only unused bodies changed. Its source, plan, tools and
 full-dialect inputs must still match. After linking and suite expansion
 a [C0 pass](../compiler/body_key.lyr) follows calls from `main` without
-leaf inlining. Compare all bytes outside unreachable bodies and inferred
+leaf inlining. A [second scan](../compiler/suite_closure.lyr) checks the root
+and outgoing edges. Compare all bytes outside unreachable bodies and inferred
 scalar results. Keep whole declarations for inferred composite results.
 The driver rechecks the key and product under lock without updating them.
 A hit skips the shared lookup. Libraries and dependent programs need an

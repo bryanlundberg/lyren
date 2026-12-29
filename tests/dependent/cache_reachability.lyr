@@ -1,0 +1,106 @@
+// After cache_consumers.lyr and the call coverage proof in cache_results.lyr.
+// The caller supplies a path starting at main for every body it observes.
+// Calls, escaping jumps and escaping conditional branches all count as edges.
+let relation := nat -> nat -> type 0
+
+let access :=
+  | (root : nat) (edge : relation) : type 0 -> (p : route, follows root edge p)
+
+let closed_marks :=
+  | (root : nat) (edge : relation) (live : nat -> type 0) : type 0 -> (
+    live root,
+    ∀ (u v : nat) -> live u -> edge u v -> live v
+  )
+
+let apart_pc :=
+  | (u v : nat) : type 0 -> u = v -> 1 = 0
+
+let outside := opaque
+  | (root : nat) (edge : relation) (live : nat -> type 0)
+    (ok : closed_marks root edge live) (pc : nat) (absent : live pc -> 1 = 0)
+    (a : access root edge) : apart_pc (endpoint root a.0) pc ->
+      | (e : endpoint root a.0 = pc) ->
+        absent (elim (| (v : nat) (h : endpoint root a.0 = v) -> live v)
+          (covers_calls root edge live ok.0 ok.1 a.0 a.1) e)
+
+// A cell stands for all bytes observed at one function entry. The compiler
+// can use any reachable cells, in any order, and the fixed inputs.
+let cells := segments -> nat -> nat
+
+let writer :=
+  | (image : type 0) (root : nat) (edge : relation) : type 0 ->
+    (access root edge -> nat) -> outcome image
+
+let compile_live :=
+  | (image : type 0) (root : nat) (edge : relation) (write : writer image root edge)
+    (read : cells) (s : segments) : outcome image ->
+      write (| (a : access root edge) -> read s (endpoint root a.0))
+
+let next_cells :=
+  | (read : cells) (gap : (nat, nat)) (tail : segments) : (nat -> nat) ->
+    read (omit (gap, (0, tail)))
+
+// Each erased body belongs to an unmarked entry. Erasing it can change
+// only that entry. Check the next row under the already erased prefix.
+let isolated :=
+  | (live : nat -> type 0) (s : segments) : (cells -> type 0) ->
+    elim (| (t : segments) -> cells -> type 0) (
+      | (last : nat) (read : cells) -> 0 = 0
+    ) (
+      | (p : segment) (rest : cells -> type 0) (read : cells) -> (
+        pc : nat,
+        (
+          live pc -> 1 = 0,
+          (
+            ∀ (
+              v : nat
+            ) -> apart_pc v pc -> read (omit p) v = next_cells read p.0 p.1.1 v,
+            rest (next_cells read p.0)
+          )
+        )
+      )
+    ) s
+
+let by_marks :=
+  | (image : type 0) (root : nat) (edge : relation) (live : nat -> type 0)
+    (write : writer image root edge) (s : segments) : type 0 ->
+      ∀ (
+        read : cells
+      ) -> isolated live s read -> removable image s (
+        compile_live image root edge write read
+      )
+
+let marks_sound := opaque
+  | (image : type 0) (root : nat) (edge : relation) (live : nat -> type 0)
+    (ok : closed_marks root edge live) (write : writer image root edge) (s : segments)
+    : by_marks image root edge live write s ->
+      elim (by_marks image root edge live write) (
+        | (last : nat) (read : cells) (h : 0 = 0) -> refl
+      ) (
+        | (p : segment) (ih : by_marks image root edge live write p.1.1) (read : cells)
+          (h : isolated live (omit p) read) -> (
+            (
+              | i ->
+                write (
+                  | (a : access root edge) ->
+                    h.1.1.0 (endpoint root a.0) (
+                      outside root edge live ok h.0 h.1.0 a
+                    ) i
+                )
+            ),
+            ih (next_cells read p.0) h.1.1.1
+          )
+      ) s
+
+// The same logical calls may have different mark tables on each build.
+// An extra mark may forfeit reuse, but it cannot invalidate this conclusion.
+let marked_edits := opaque
+  | (image : type 0) (root : nat) (edge : relation) (write : writer image root edge)
+    (read : cells) (now old : segments) (a b : nat -> type 0)
+    (current : closed_marks root edge a) (prior : closed_marks root edge b)
+    (left : isolated a now read) (right : isolated b old read)
+    : obligations image (compile_live image root edge write read) now old ->
+      | h -> (
+        marks_sound image root edge a current write now read left,
+        marks_sound image root edge b prior write old read right
+      )

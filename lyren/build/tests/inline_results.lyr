@@ -19,6 +19,7 @@ let check_products : u32 -> u32 -> bool -> u32 :=
   | tools work darwin -> (
     let driver := under tools "lyr";
     let _      := check_body_parts 0;
+    let _      := check_body_filter tools work darwin;
     let _      := check_consumer_proof driver work;
     let _      := result_proof driver work;
     let _      := check_call_marks 0;
@@ -81,6 +82,34 @@ let reject_parts : u32 -> u32 -> u32 -> u32 -> u32 :=
 let invalid_spans : u32 -> u32 -> u32 :=
   | unit rows -> reject_parts unit unit rows rows
 
+// main calls middle, which jumps to leaf in tail position. Disable only
+// that worklist edge in a private filter. It would otherwise return leaf
+// as well as unused. Even the first, valid row must disappear.
+let check_body_filter : u32 -> u32 -> bool -> u32 :=
+  | tools work darwin -> (
+    let header := literal "let env.core.num.(u32)\n\n";
+    let first  := append header (literal "let unused : u32 -> u32 :=\n  | x ->");
+    let body   := literal " x + 9";
+    let leaf   := literal "\n\nlet leaf : u32 -> u32 :=\n  | x -> x + 1\n";
+    let next   := literal "\nlet middle : u32 -> u32 :=\n  | x -> leaf x\n";
+    let last   := literal "\nlet main : u32 -> u32 :=\n  | x -> middle x + 2\n";
+    let unit   := cat first body (cat leaf next last);
+    let span   := body_span (length first) (length first + length body) 1;
+    let (name, paths) := filter_spec 26;
+    let rows  := run_filter (under tools name) unit;
+    let _     := ensure (same rows span) "Wrong unused body.\n";
+    let head  := literal "lyren/compiler/backends/native/process.lyr\t";
+    let code  := unit_text_with tools (append head paths);
+    let path  := under work "missed.lyr";
+    let _     := save path code;
+    let _     := edit work "missed.lyr" "12 when gives_frame b (p - 5)" "12 when false";
+    let exe   := under work "missed";
+    let image := compile_unit (literal name) (under tools "bind") (file path);
+    let _     := ensure (is (slice image 0 4) "LRP1") "Expected a filter.\n";
+    let _     := link_replay_code tools darwin name image exe;
+    ensure (length (run_filter exe unit) = 0) "Missed a reachable tail call.\n"
+  )
+
 // Repeat the edits above with the same demand to skip the index. The
 // checker has to compute ask, even when the next gap or the suffix agrees.
 let check_consumer_proof : u32 -> u32 -> u32 :=
@@ -91,6 +120,7 @@ let check_consumer_proof : u32 -> u32 -> u32 :=
     let stop  := text_at (buffer base) "// End of the common prefix" 0;
     let _     := ensure (stop < length base) "Missing shared lookup proof.\n";
     let model := append (slice base 0 stop) parts;
+    let _     := check_reachability driver work model;
     let _     := save (under work "plan.lyr") model;
     let _     := prints driver work "\tcheck\t--dependent\tplan.lyr" "";
     let edit  := "two_bodies 0 1 2 1 6 7";
@@ -111,6 +141,29 @@ let check_consumer_proof : u32 -> u32 -> u32 :=
     let _ := reject_plan driver work model "run (omit p) = under_gap image run p.0 p.1.1"
       "run (omit p) = run (omit p)" "error[E37]";
     reject_plan driver work model "k (compare_units now old)," "k miss," "error[E38]"
+  )
+
+let check_reachability : u32 -> u32 -> u32 -> u32 :=
+  | driver work base -> (
+    let src   := file (literal "tests/dependent/cache_results.lyr");
+    let text  := buffer src;
+    let first := text_at text "let route : type 0" 0;
+    let end   := text_at text "// End of call coverage" 0;
+    let _     := ensure (first < end) "Missing call coverage proof.\n";
+    let _     := ensure (end < length src) "Missing end of call coverage.\n";
+    let proof := file (literal "tests/dependent/cache_reachability.lyr");
+    let model := cat base (slice src first end) proof;
+    let _     := save (under work "plan.lyr") model;
+    let _     := prints driver work "\tcheck\t--dependent\tplan.lyr" "";
+    let _     := reject_plan driver work model "live root," "live 0," "error[E37]";
+    let _     := reject_plan driver work model "edge u v -> live v\n"
+      "edge u v -> live u\n" "error[E37]";
+    let _ := reject_plan driver work model "live pc -> 1 = 0,"
+      "live pc -> 1 = 1," "error[E37]";
+    let _ := reject_plan driver work model "next_cells read p.0 p.1.1 v"
+      "read (omit p) v" "error[E38]";
+    reject_plan driver work model "prior write old read right"
+      "prior write old read left" "error[E37]"
   )
 
 // Use raw rows, not the enumeration under test. Two packages can have
