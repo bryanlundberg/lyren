@@ -5,6 +5,7 @@ let env.core.(
   bool.(bool, false, true),
   mem.(ref),
   num.(u8, u32),
+  option.(none, option, some),
 )
 
 // The distance from start to at is the column in bytes. For an editor,
@@ -64,3 +65,60 @@ let {pub} end_of : ref (slice u8) -> u32 -> u32 :=
       | _  -> end_of text (at + 1)
   )
   | _ at -> at
+
+// A search from a place in this text returns a cursor at the line start.
+// Only an out-of-bounds read gives none. Missing lines give some missing.
+let {pub} search := (
+  | found place
+  | missing
+)
+
+// A request for a line above the cursor is missing.
+let {pub} descend : ref (slice u8) -> place -> u32 -> option search :=
+  | _ from wanted when wanted < from.line -> some missing
+  | _ from wanted when wanted = from.line -> some (beginning from.start wanted)
+  | text from wanted when from.at ≤ slice.len text ->
+    some (below text from.at (wanted - from.line) wanted)
+  | _ _ _ -> none
+
+let below : ref (slice u8) -> u32 -> u32 -> u32 -> search :=
+  | _ at 0 wanted -> beginning at wanted
+  | text at count wanted -> (
+    let stop := end_of text at;
+    match stop with
+      | _ when stop < slice.len text -> (
+        match text[stop] with
+          | 13 when ¬stands_alone text stop -> below text (stop + 2) (count - 1) wanted
+          | _                               -> below text (stop + 1) (count - 1) wanted
+      )
+      | _                            -> missing
+  )
+
+let beginning : u32 -> u32 -> search :=
+  | start line -> found (place (at := start, line := line, start := start))
+
+// A request for a line below the cursor is missing.
+let {pub} ascend : ref (slice u8) -> place -> u32 -> option search :=
+  | _ from wanted when from.line < wanted -> some missing
+  | _ from wanted when wanted = from.line -> some (beginning from.start wanted)
+  | text from wanted when from.start ≤ slice.len text ∨ from.start ≤ 1 ->
+    some (above text from.start (from.line - wanted) wanted)
+  | _ _ _ -> none
+
+let above : ref (slice u8) -> u32 -> u32 -> u32 -> search :=
+  | _ start 0 wanted -> beginning start wanted
+  | text start count wanted -> (
+    let higher := start_of text (before_break text start);
+    above text higher (count - 1) wanted
+  )
+
+// Cross both bytes of CR LF before finding the preceding line's start.
+let before_break : ref (slice u8) -> u32 -> u32 :=
+  | _ 0 -> 0
+  | _ 1 -> 0
+  | text start when start ≤ slice.len text -> (
+    match text[start - 1] with
+      | 10 when text[start - 2] = 13 -> start - 2
+      | _                            -> start - 1
+  )
+  | _ start -> start - 1
