@@ -351,7 +351,14 @@ is shared by all calls, as for a number in the body. A constructor alone still l
 each call choose the type of its payload.
 
 A character pattern tells the input of a declaration its type, even in
-a guard before that pattern. A [text pattern](guards.md#text-patterns)
+a guard before that pattern. In a [match](guards.md), a character
+pattern also fixes an unknown subject or payload to `char`. In
+`| n 'λ' -> u32 1 + n` the literal tells the type of the second input,
+while the addition tells the type of the first. In `| ok 'λ' -> none`
+the success type is `char`. An error payload taken by another arm
+can still have a different type at each call.
+
+A [text pattern](guards.md#text-patterns)
 takes its type from the comparison in the guard. The unannotated
 `let red := | "red" -> true | _ -> false` takes a view (`str` at this
 stage). Write `string -> bool` to take an owner. See the
