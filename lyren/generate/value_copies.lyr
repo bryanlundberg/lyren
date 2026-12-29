@@ -109,27 +109,28 @@ let leads_from : bytes -> bytes -> u32 -> bool -> u32 -> bool :=
     | _ when index = local_count g -> false
     | _ when same_spelling b (local_name g index) name ->
       leads_from g b name given (index + 1)
-    | _ when local_stored g index     -> true
-    | _ when both_given g given index -> leads_from g b name given (index + 1)
+    | _ when local_stored g index -> true
     | _ -> (
-      let ty   := local_type g index;
-      let held := match is_storage ty with
-        | true  -> owned_in ty
-        | false -> ty;
-      let safe := match sum_kind held with
-        | true  ->
-          sum_leads_nowhere g (sum_index g held)
-            (constructor_after g (sum_index g held) (sum_index g held))
-        | false -> leads_nowhere g held;
-      match safe with
+      let skip := match given with
+        | true  -> is_input g index
+        | false -> false;
+      match skip with
         | true  -> leads_from g b name given (index + 1)
-        | false -> true
+        | false -> (
+          let ty   := local_type g index;
+          let held := match is_storage ty with
+            | true  -> owned_in ty
+            | false -> ty;
+          let safe := match sum_kind held with
+            | true  ->
+              sum_leads_nowhere g (sum_index g held)
+                (constructor_after g (sum_index g held) (sum_index g held))
+            | false -> leads_nowhere g held;
+          match safe with
+            | true  -> leads_from g b name given (index + 1)
+            | false -> true
+        )
     )
-
-let both_given : bytes -> bool -> u32 -> bool :=
-  | g given index -> match given with
-    | true  -> is_input g index
-    | false -> false
 
 // Whether each payload of a sum holds all that it says, from one constructor on.
 let sum_leads_nowhere : bytes -> u32 -> u32 -> bool :=
@@ -159,7 +160,10 @@ let named_after : bytes -> bytes -> u32 -> u32 -> bool :=
         | true  -> true
         | false -> named_beside g b (next_sibling b own) name true
       | _ when node_kind b node = tree_group    -> named_after g b own name
-      | _ when binds_step b node -> named_after g b own name
+      | _ when node_kind b node = tree_assignment ->
+        match node_detail b node = role_update with
+          | false -> named_after g b own name
+          | true  -> named_within g b node name true
       | _ when opposite (node_kind b node = tree_match) ->
         named_within g b node name true
       | _ when own = first -> named_within g b node name true
@@ -167,11 +171,6 @@ let named_after : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ when lies_in b last name              -> named_after g b last name
       | _                                       -> named_within g b node name true
   )
-
-let binds_step : bytes -> u32 -> bool :=
-  | b node -> match node_kind b node = tree_assignment with
-    | false -> false
-    | true  -> opposite (node_detail b node = role_update)
 
 // Whether a value that is gone would have copied by the rule of the checker, also the
 // inputs that a function value holds. A loan of one with owners, as a part of a lent

@@ -267,9 +267,11 @@ let put_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let lower_index : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> match passes_loan g b (unwrapped b (first_child b node)) with
       | true  -> lend_place g b node
-      | false -> match reads_item g b node with
-        | true  -> read_item_part g b node
-        | false -> read_index     g b node
+      | false -> match selects_element b node with
+        | false -> read_index g b node
+        | true  -> match 0 < inner_type g b (first_child b (unwrapped b node)) with
+          | true  -> read_item_part g b node
+          | false -> read_index     g b node
 
 // A scalar owner occupies one ordinary word. Its destructor takes the
 // word, and the surrounding binding still releases the array block.
@@ -432,20 +434,25 @@ let emit_limit : bytes -> bytes -> index_limit -> u32 :=
 // chapter 30 has it. Any integer that is below a length fits a word, the low one of a
 // number of 64 bits, which comes first.
 let lower_proved : bytes -> bytes -> u32 -> u32 -> index_limit -> u32 :=
-  | g b node index limit -> match index_proved b node with
-      | true  -> (
-        let (_, operand) := lower_bound g b index;
-        operand
-      )
-      | false -> match numeral_node b (unwrapped b index) with
-        | true  -> check_numeral g b (unwrapped b index) limit (node_start b index)
-        | false -> (
-          let (ty, operand) := lower_bound g b index;
-          match true with
-            | _ when generation_failed g            -> 0
-            | _ when stays_below g b index ty limit -> operand
-            | _ -> check_bound g b ty operand limit (node_start b index)
-        )
+  | g b node index limit -> match true with
+    | _ when index_proved b node -> (
+      let (_, operand) := lower_bound g b index;
+      operand
+    )
+    | _ when numeral_node b (unwrapped b index) ->
+      check_numeral g b (unwrapped b index) limit (node_start b index)
+    | _ -> (
+      let (ty, operand) := lower_bound g b index;
+      let fits := match generation_failed g with
+        | true  -> false
+        | false -> match limit with
+          | fixed_limit length -> known_below g b index ty length
+          | named_limit _      -> false;
+      match true with
+        | _ when generation_failed g -> 0
+        | _ when fits                -> operand
+        | _ -> check_bound g b ty operand limit (node_start b index)
+    )
 
 // A length known only after instantiation can put a checked numeral
 // outside the array. That fails with bounds when the read runs.
@@ -458,11 +465,6 @@ let check_numeral : bytes -> bytes -> u32 -> index_limit -> u32 -> u32 :=
         | true  -> 0
         | false -> check_bound g b type_word word limit at
     )
-
-let stays_below : bytes -> bytes -> u32 -> u32 -> index_limit -> bool :=
-  | g b index ty limit -> match limit with
-    | fixed_limit length -> known_below g b index ty length
-    | named_limit _      -> false
 
 // The type of a bound and its operand.
 let lower_bound : bytes -> bytes -> u32 -> (u32, u32) :=

@@ -34,18 +34,16 @@ let sweep_cleanups : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when load_word e first_cleanup = declaration_count e -> 0
       | _ when opposite (i < limit) -> 0
       | _ -> (
-        let _ := match stop with
-          | 0 -> match name_state e i % state_perhaps with
-            | 1 -> 0
-            | _ -> put (e, unwind_marks + i, 1)
-          | _ -> (
-            let dropped := match name_state e i % state_perhaps with
-              | 1 -> get (e, unwind_marks + i) = 1
-              | _ -> true;
-            match dropped with
-              | true  -> counted_effect b e (binding_type e i) at 1
-              | false -> 0
-          );
+        let moved   := name_state e i % state_perhaps = 1;
+        let dropped := match moved with
+          | false -> true
+          | true  -> get (e, unwind_marks + i) = 1;
+        let _ := match true with
+          | _ when stop = 0 -> match moved with
+            | true  -> 0
+            | false -> put (e, unwind_marks + i, 1)
+          | _ when dropped  -> counted_effect b e (binding_type e i) at 1
+          | _               -> 0;
         sweep_cleanups b e (i + 1) stop at
       )
   )
@@ -145,26 +143,22 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let kind  := type_kind  e t;
       let first := type_first e t;
       let shape := match kind with
+        | 10 -> 4
+        | 14 -> 4
         | 17 -> 3
         | 33 -> 2
         | 44 -> 2
         | 48 -> 2
         | 7  -> 1
-        | 15 -> 1
-        | 16 -> 1
+        | _ when kind - 15 < 2 -> 1
         | 27 -> 1
-        | 29 -> 1
-        | 30 -> 1
+        | _ when kind - 29 < 2 -> 1
         | 43 -> 1
         | 46 -> 1
         | 58 -> 1
         | 68 -> 1
         | 77 -> 1
         | _  -> 0;
-      let log_leaf := match kind with
-        | 10 -> mode = 1
-        | 14 -> mode = 1
-        | _  -> false;
       match true with
         | _ when kind - type_rc < 2 -> (
           let next := match mode with
@@ -193,9 +187,9 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when kind = 42 -> match mode with
           | 0 -> 0
           | _ -> note_param_dropped e t 0
-        | _ when log_leaf  -> match drops_log_flag e t 0 with
-          | 0 -> 0
-          | _ -> add_effect_word e effect_log
+        | _ when shape = 4 -> match mode * drops_log_flag e t 0 with
+          | 1 -> add_effect_word e effect_log
+          | _ -> 0
         | _ when shape = 0 -> 0
         | _ when shape = 1 -> counted_effect b e first at mode
         | _ -> (
@@ -254,9 +248,7 @@ let check_owner_sites : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let fact   := node_fact b node;
       let head   := first_child b node;
       let builds := builds_owner b e head owner;
-      let same_o := match ty with
-        | 0 -> false
-        | _ -> destroyed_index e ty = owner;
+      let same_o := destroyed_index e ty = owner;
       let call_c := match fact = cleanup_call with
         | true  -> true
         | false -> match fact = cleanup_failure with
@@ -275,21 +267,12 @@ let check_owner_sites : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when builds -> true
         | 7 when fact = cleanup_transfer -> opposite (makes_owner b e head 0)
         | 7 when fact = cleanup_holder   -> (
-          let code  := word_code b head;
-          let known := match true with
-            | _ when code = 1           -> true
-            | _ when code - word_ok < 2 -> true
-            | _                         -> code - word_inl < 2;
           let dty   := resolve e (declaration_type e index);
           let input := resolve e (type_first e dty);
-          let eff   := type_effects e dty;
           match true with
-            | _ when opposite known -> true
-            | _ when opposite (prelude_head b e head code)       -> true
+            | _ when opposite (holder_prelude_head b e head)     -> true
             | _ when opposite (type_kind e input = type_nominal) -> true
-            | _ when eff = 0          -> false
-            | _ when eff = effect_log -> false
-            | _                       -> true
+            | _ -> 1 < type_effects e dty
         )
         | 7 when call_c -> match same_global b head (declaration_name e index) with
           | true  ->
@@ -326,10 +309,9 @@ let wrong_field_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ -> (
       let kind    := type_kind e (first_type e ty);
       let allowed := match true with
-        | _ when kind = type_box  -> true
-        | _ when kind = type_ref  -> true
-        | _ when kind = type_bool -> true
-        | _                       -> kind = type_u32;
+        | _ when kind = type_box -> true
+        | _ when kind = type_ref -> true
+        | _                      -> kind - type_bool < 2;
       match allowed with
         | false -> true
         | true  ->
@@ -341,16 +323,14 @@ let wrong_field_inputs : bytes -> bytes -> u32 -> u32 -> bool :=
 // Inspect both links to names. Only the head of a planned construction
 // may have this type.
 let builds_owner : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e name owner -> match name with
-    | 0 -> false
+  | b e name owner -> match true with
+    | _ when name = 0 -> false
     | _ when opposite (node_kind b name = tree_name) -> false
     | _ -> (
       let ty := noted_type e name;
-      match ty with
-        | 0 -> false
-        | _ when type_kind e ty = type_arrow ->
-          destroyed_index e (resolve e (type_second e ty)) = owner
-        | _                                  -> false
+      match type_kind e ty = type_arrow with
+        | true  -> destroyed_index e (resolve e (type_second e ty)) = owner
+        | false -> false
     )
 
 // The constructor itself, a planned factory (when owner > 0), or a direct
@@ -408,11 +388,9 @@ let judge_destructor : bytes -> bytes -> u32 -> u32 -> u32 :=
                 distinct_parameters e (type_first e input)
               | _                              -> true;
             let ok := match true with
-              | _ when head = 0                 -> false
-              | _ when copyable e input         -> false
-              | _ when row_has row effect_fail  -> false
-              | _ when row_has row effect_async -> false
-              | _ when row_has row effect_diverge -> false
+              | _ when head = 0         -> false
+              | _ when copyable e input -> false
+              | _ when 0 < effect_bits row / 4 % 8 -> false
               | _ when opposite
                   (name_module b (declaration_name e (head - 1))
                    = name_module b (declaration_name e index)) -> false

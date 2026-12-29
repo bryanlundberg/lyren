@@ -32,6 +32,11 @@ let cleanup_subject : bytes -> u32 -> u32 :=
     | 22 -> unwrapped b (declaration_body b (first_child b node))
     | _  -> 0
 
+let refers_binding : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node name -> match node_kind b node = tree_name with
+    | false -> false
+    | true  -> meaning_mark e node = (name - syntax_node_base) / 20 + 1
+
 let opens_owner : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e index node -> (
     let (pat, body, chain) := match node_kind b node with
@@ -53,18 +58,11 @@ let opens_owner : bytes -> bytes -> u32 -> u32 -> bool :=
       | _  -> (0, 0, 2);
     match chain with
       | 2 -> false
-      | 1 -> (
-        let src := cleanup_subject b body;
-        match true with
-          | _ when body = 0 -> false
-          | _ when node_kind b src = tree_name -> (
-            let want := (pat - syntax_node_base) / 20 + 1;
-            match meaning_mark e src = want with
-              | true  -> opens_owner b e index body
-              | false -> false
-          )
-          | _                                  -> false
-      )
+      | 1 -> match body with
+        | 0 -> false
+        | _ when refers_binding b e (cleanup_subject b body) pat ->
+          opens_owner b e index body
+        | _                                                      -> false
       | _ -> (
         let (head, sub) := pattern_parts b pat;
         match true with
@@ -82,18 +80,9 @@ let spends_owner : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when step = 0 -> false
     | _ when opposite (elaborate_step e (node_start b step)) -> false
     | _ -> (
-      let part  := unwrapped b step;
-      let head  := first_child b part;
-      let arg   := next_sibling b head;
-      let want  := (name - syntax_node_base) / 20 + 1;
-      let uarg  := unwrapped b arg;
-      let src   := cleanup_subject b part;
-      let m_arg := match node_kind b uarg = tree_name with
-        | true  -> meaning_mark e uarg = want
-        | false -> false;
-      let m_src := match node_kind b src = tree_name with
-        | true  -> meaning_mark e src = want
-        | false -> false;
+      let part := unwrapped b step;
+      let head := first_child b part;
+      let arg  := next_sibling b head;
       match node_kind b part with
         | 10 -> spends_owner b e index name head
         | 17 -> spends_in_arms b e index name (first_child b arg)
@@ -102,12 +91,13 @@ let spends_owner : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
           match true with
             | _ when opposite (node_kind b binder = tree_name) -> false
             | _ when 0 < next_sibling b binder                 -> false
-            | _ when m_src -> spends_owner b e index binder (next_sibling b step)
-            | _            -> false
+            | _ when refers_binding b e (cleanup_subject b part) name ->
+              spends_owner b e index binder (next_sibling b step)
+            | _                                                       -> false
         )
         | 7  -> (
           let hit := match true with
-            | _ when opposite m_arg         -> 0
+            | _ when opposite (refers_binding b e (unwrapped b arg) name) -> 0
             | _ when 0 < next_sibling b arg -> 2
             | _ when opposite (node_kind b head = tree_name) -> 2
             | _ when makes_owner b e head 0 -> 1
