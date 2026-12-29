@@ -291,6 +291,7 @@ E38 at the position that [damaged.lyr](damaged.lyr) lists and LF, apart from cas
 | 42 | Make the second prefix its own head |
 | 43 | Record the preceding lambda as the next one |
 | 44 | Change the result to the other value of the right type |
+| 45–46 | Change `p.1` to `p.2` on a neutral pair, or replace it with `(0, true).2` |
 
 Case 0 starts from a rule `p k -> q k` for each k and a proof of `p k` for one k.
 It makes a new key for k and stores it in the older application `p k`.
@@ -313,7 +314,8 @@ record below the end. The walk looks at them, so most of these cases fail before
 the first declaration, at offset 0. A limb counts modulo a billion. Otherwise the
 sum of two could wrap around, which case 3 needs for its small type. A rule that
 takes a value and its type from a record asks whether it is an entry. Each case
-from 3 on gives K without the one check that it is for.
+from 3 to 44 gives K without its check; cases 45–46 fail in both `prepare_term`
+and `derive_projection`.
 
 Another filter holds the
 [evidence of paths](../../../lyren/compiler/dependent/tests/cases.paths.lyr). Its
