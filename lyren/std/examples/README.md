@@ -148,6 +148,14 @@ The first has one byte after decoding. The second has two because the
 space was encoded. In `a= \t\r\nb` the padded soft break contributes no
 bytes, leaving two. A broken escape such as `=Z0` prints `damaged`.
 
+[photos](photos.lyr) prints a proposed name. Only a date at the start of the
+last path component can change. Use one or two digits each for the day and
+month, then exactly four for the year, with dots between the fields. A fifth
+ASCII digit makes the whole prefix ineligible. In the [cases](photos_spec.lyr),
+`31.2.2027.png` reports an impossible date but `31.2.20270.png` prints nothing.
+The directory prefix and everything after the year stay byte for byte the
+same, including repeated slashes and the first character of the caption.
+
 [ignored](ignored.lyr) keeps each path in its own array slot, as the
 [S0 program](s0/ignored.lyr) does with a list. It also tries
 `out/old copy.txt`. The rule `out/**` excludes the whole path. Splitting it

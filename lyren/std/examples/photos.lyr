@@ -2,6 +2,7 @@
 // 2026-12-24 tree.jpg, and a day that does not exist is told.
 let env.core.(
   array.(slice),
+  bool.(bool, false),
   effect.(diverge, fail, log, state),
   failure.(oom),
   mem.(alloc, arena, mut),
@@ -16,14 +17,16 @@ let env.std.(
   io.(println),
   regex,
   regex.(hit, regex),
-  time.calendar,
+  text.ascii, time.calendar,
 )
 
 let desk := arena 100000
 
+let {package} pattern : str := raw "^(\d{1,2})\.(\d{1,2})\.(\d{4})"
+
 let main :=
   | () -> (
-    let day := mut (regex.parse_in desk raw "^(\d{1,2})\.(\d{1,2})\.(\d{4})");
+    let day := mut (regex.parse_in desk pattern);
     rename "trip/24.12.2026 tree.jpg" day;
     rename "31.02.2026 lake.jpg" day;
     rename "notes.txt" day;
@@ -31,22 +34,32 @@ let main :=
     success
   )
 
-let rename : str -> mut regex -> () / alloc, diverge, fail oom, log, state :=
+let {package} rename : str -> mut regex -> () / alloc, diverge, fail oom, log, state :=
   | file day -> (
     let name := path.name file;
     match regex.first name day with
       | none -> ()
+      | some found when more_digits name found.to -> ()
       | some found -> (
         let date := date_in name (regex.groups_of found name day);
         match calendar.read (string.view date) with
           | err _ -> println "${file} has no such day"
           | ok _  -> (
             let rest := regex.part (hit (from := found.to, to := str.len name)) name;
-            let next := "${date}${rest}";
-            println "${file} -> ${path.folder file |> path.join (string.view next)}"
+            // Replace only the date. Rejoining the folder can lose slashes.
+            let start  := str.len file - str.len name;
+            let prefix := regex.part (hit (from := 0, to := start)) file;
+            println "${file} -> ${prefix}${date}${rest}"
           )
       )
   )
+
+// The expression matches four digits even at the start of a longer year.
+// Use the same ASCII digit class as \d, without consuming any of the suffix.
+let more_digits : str -> u32 -> bool :=
+  | name at -> match slice.get at (str.bytes name) with
+    | some byte -> u32 byte - 48 < 10
+    | none      -> false
 
 // The date by ISO 8601, whose groups are the day, the month and the year.
 let date_in : str -> slice u32 -> string :=
