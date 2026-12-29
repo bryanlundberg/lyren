@@ -4,13 +4,16 @@
 // rules.html. Each tool is one C0 unit, whose files stand in the list
 // that a boot reads too.
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(bytes, size)
 let env.deps.compiler.backends.native.host_process.(host_close, host_fork)
 let env.deps.compiler.backends.native.process.(process_exit)
 let env.deps.driver.native.host.(append_bytes, open_file)
 let env.package.compiler.book.anchors
 let env.package.compiler.book.content.(find_text, whole_file)
 let env.package.compiler.book.scan.(occurrences)
+let env.package.compiler.book.spelling.(
+  double_quote, line_break, literal_field, next_escape, verbatim
+)
 let env.package.compiler.native.checks.(checked, expect_exit, identical, require)
 let env.package.compiler.native.run.(compile, compile_wide)
 let env.package.compiler.native.run.(observe_file, run)
@@ -34,8 +37,7 @@ let write_field : u32 -> bytes -> bytes -> u32 -> u32 :=
   | fd index key at -> (
     let start := find_text index key at + size key;
     let end   := find_text index "\"" start;
-    let _     := require (occurrences index "\\" start end 0 = 0) key;
-    let _     := require (occurrences index "$"  start end 0 = 0) key;
+    let _     := require (literal_field index start end) key;
     let _     := write_part fd index start end;
     end
   )
@@ -73,20 +75,19 @@ let rule_unit : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   )
 
 // The observer spells a line break in a text as \n and a quote as \".
-let write_spelled : u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | fd html i start end -> match i with
-    | _ when i = end -> write_part fd html start end
-    | _ when get (html, i) = 10 -> (
+let write_spelled : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | fd html start end -> match next_escape html start end with
+    | verbatim     -> write_part fd html start end
+    | line_break i -> (
       let _ := write_part fd html start i;
       let _ := write_text fd "\\n";
-      write_spelled fd html (i + 1) (i + 1) end
+      write_spelled fd html (i + 1) end
     )
-    | _ when get (html, i) = 34 -> (
+    | double_quote i -> (
       let _ := write_part fd html start i;
       let _ := write_text fd "\\\"";
-      write_spelled fd html (i + 1) (i + 1) end
+      write_spelled fd html (i + 1) end
     )
-    | _                         -> write_spelled fd html (i + 1) start end
 
 // Write left items of rules.html from offset at, each without the LF
 // after it, one comma apart as the observer lists log entries.
@@ -94,7 +95,7 @@ let write_items : u32 -> bytes -> u32 -> u32 -> u32 :=
   | fd html at left -> (
     let start := find_text html "<li>" at;
     let end   := find_text html "</li>" start + 5;
-    let _     := write_spelled fd html start start end;
+    let _     := write_spelled fd html start end;
     match left with
       | 1 -> end
       | _ -> (
