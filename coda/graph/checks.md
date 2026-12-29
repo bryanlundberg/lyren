@@ -28,7 +28,7 @@ state. A load can take the value of an earlier load or store if
 - both have [equal addresses](../../tests/compiler/coda/graph/forward.md#equal-fields)
   and the same width,
 - the earlier one dominates it,
-- and both have the same state.
+- and the states agree or every intervening definition is provably disjoint.
 
 A block starts with the state that all its edges bring. It starts with a new one if they
 disagree, even if each way did the same store. The first block of a loop does so too, since
@@ -38,16 +38,16 @@ The earlier access could not have succeeded outside the memory. This works for
 [all five widths](../../tests/compiler/coda/graph/forward.md#five-widths).
 The [discarded bits](../../tests/compiler/coda/graph/forward.md#stored-bits) must be zero.
 
-A plain store leaves [disjoint fields](../../tests/compiler/coda/graph/forward.md#disjoint-fields)
-as they were. Keep up to four recent facts when [residues](../../tests/compiler/coda/graph/forward.md#separate-slots) and
-[both widths](../../tests/compiler/coda/graph/forward.md#store-widths) prove separation.
+A plain store keeps up to four recent facts about [disjoint fields](../../tests/compiler/coda/graph/forward.md#disjoint-fields).
+For older facts, [memory_versions.lyr](memory_versions.lyr) follows up to eight
+store links and checks [both widths](../../tests/compiler/coda/graph/forward.md#store-widths)
+at each step. A missing link or possible overlap stops that query.
 
-The ways into a block can know different values for one address. The first `load32` from a
-literal address in a block then becomes an input of it, if nothing in front of the load
-changes the memory and every way in knows the word. [joined.lyr](joined.lyr) has the notes
-for the new code. The first block of a loop has no such load, since the way back has not had
-its turn. Neither has a block with 128 inputs, which is as many as it can have. A block that
-ends gives only one value of this kind:
+A block can turn a `load32` into an input when all incoming edges know
+its word and nothing before it changes memory. Prefer a literal address,
+then an input. For a block parameter, [translate the address](../../tests/compiler/coda/graph/forward.md#memory-versions)
+through each edge. [Joined](joined.lyr) records one value per predecessor.
+Skip loop headers with unvisited backedges and blocks with 128 inputs:
 
 ```text
 block 1: store32 a x, jump 3          block 1: store32 a x, jump 3 (x)
@@ -62,7 +62,7 @@ can intervene since memory [after a trap](../.x/spec/semantics.md) is unobservab
 A generated function hands on all but two words of its results at fixed addresses, so its
 caller gets these words without the memory once [`embed`](embed.md) has joined the two.
 
-Each address has a list of its own accesses, and a load looks at the last two. A pass that
+Each address has a list of its own accesses, and a load looks at up to five. A pass that
 goes through all accesses in front of a load pays for each of them. In a module whose loads
 take turns at 64 addresses that was so dear that the tool spent its budget and gave no
 answer, although it had taken the [request](README.md#size-of-a-request).

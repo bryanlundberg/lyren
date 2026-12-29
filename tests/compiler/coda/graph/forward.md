@@ -35,7 +35,7 @@ In [disjoint_loads](modules/disjoint_loads.coda), `next` writes at x and
 then at x+4. A reload at x can take the first value. With x+3 in
 `partial`, one byte may have changed. In `chain`, keep the first two
 fields through the third write. In `merge`, two different states reach
-the reload, so neither branch can give the answer on its own.
+the reload. Pass 12 or 3 into the block according to the edge taken.
 
 In `literal`, moving the word to address 3 covers the byte stored there.
 The pass removes the byte store and keeps the byte load to read the low
@@ -62,6 +62,42 @@ See the [result](modules/disjoint_loads_less.coda), [calls](loop_actions.txt),
 [edits](remaining.txt) and [instruction counts](steps.txt). A repeat
 can replace a load by a local read. Saving that local can add one
 instruction before a trapping store.
+
+## Memory versions
+
+[These examples](modules/memory_versions.coda) test two ways to recover
+a known value when a single memory state does not suffice. Compare
+the [result](modules/memory_versions_less.coda) with the
+[requests](forwarding.txt) and [runs](field_actions.txt).
+
+- For `paths`, look up the address actually passed on each edge. For
+  `common`, the address is the same but the stored values differ. Each
+  predecessor supplies the appropriate word as an extra block argument.
+  Both original stores still run, so an invalid address traps on the
+  selected path. In `ambiguous` one predecessor would need to supply
+  two different words. Keep the load.
+- In `series` and `distant`, the first word has fallen out of the last
+  four facts. A [definition](../../../../coda/graph/memory_versions.lyr)
+  records the new state, the incoming state and the byte range of a
+  plain store. To reuse a dominating fact of equal width and address,
+  walk back to its state. Every intervening range must be disjoint.
+  `overlap`, `potential` and `blocked` keep the load because a byte
+  overlaps, the offsets may coincide or a fence breaks the chain.
+
+The table holds 32 recent definitions. An overwritten slot cannot answer
+for the old state because the query compares its full number. Only plain
+stores link states. Unknown writes, synchronization, mixed states and
+loop entries have no link. Stop after eight links. In `versions_eight`
+four early stores carry the fact eagerly and the remaining eight require
+the walk. One more store in `versions_nine` leaves the load in place.
+
+Suite 52 counts [Wasm instructions](remaining_steps.txt). On `series`,
+the unoptimized code takes 21, the old passes took 20 and the new ones
+take 16. The trapping path takes 12 throughout. In the existing
+[`many` case](modules/bits_carried.coda), the same pass list went from
+328 to 304 [steps](steps.txt) while the Wasm module grew from 1783 to
+1791 bytes. The eight extra substitutions of long literals save loads
+at a small code size cost.
 
 ## Store widths
 

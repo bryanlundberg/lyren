@@ -403,10 +403,10 @@ block unless its body can define both the comparison and a later value.
 [Suite 55](../tests/compiler/coda/machine/README.md#wrong-lowerers) checks
 the final block with exactly one sum after the comparison.
 
-The [Coda passes](../coda/graph/README.md#optimize-a-module) reuse dominating
-quotients and recognize two integer reductions. `inputs` revisits users of changed
-values, keeps one argument per agreeing prefix and shortens chains in reverse.
-Keep shortcuts separate from edge links. [Suite 52](../tests/compiler/coda/graph/apart.lyr)
+[Coda](../coda/graph/README.md#optimize-a-module) reuses dominating quotients and
+[traces stores](../tests/compiler/coda/graph/forward.md#memory-versions). `inputs`
+revisits changed uses, keeps one argument per agreeing prefix and shortens chains
+in reverse. Separate shortcuts from edges. [Suite 52](../tests/compiler/coda/graph/apart.lyr)
 drops 3,200 inputs in one chain and 3,001 in each of eight with a common exit.
 [Three results](../tests/compiler/coda/graph/modules/join_inputs.coda) test what stays.
 [Case 1](../tests/compiler/coda/graph/modules/paired_prefix.coda) gives
