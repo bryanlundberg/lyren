@@ -61,6 +61,9 @@ to check the field boundaries and rejection of malformed rows.
 Both reports [compare the first line](core/answers.lyr) after stopping
 the timer. The comparison ends at LF, NUL or the end of the buffer.
 Later lines can contain timing output. A CR before LF still counts.
+AWFY version commands use the same first-line boundary. A specialization
+verifier row must end at its first delimiter, before the host buffer's
+extra NUL.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_answers.lyr`
 to check line endings, unequal lengths and raw bytes.
 
