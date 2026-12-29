@@ -29,6 +29,15 @@ checker as the fixtures, [generator request P](../../../lyren/generate/program.m
 the host runtime, a wide binder and the process linker. The comparator no
 longer links the parser or the shared guard reader.
 
+The driver assembles the request filter first. The filter then writes
+the parser request for each other full program with `--unit NAME`.
+All four start with `I` and the comparison, list and host modules.
+`check` needs only these modules. `controls`, `groups` and `observe`
+also use time and process, and `observe` imports the observation plan.
+The filter closes each package source with its module header. An unknown
+name fails before the first byte. A failed read stops the build before
+the parser can consume a partial unit.
+
 The [group program](groups.lyr) runs `observe --scenario DIR/ ID` for scenarios and pins and
 `observe --adjacent DIR/ ID` for adjacent cases, with the fixture on stdin.
 The program writes the tree to `defaults-image` and the checked
@@ -184,7 +193,11 @@ An input path adds the real replay. A third path selects the request filter.
 Suite 39 uses `controls --suite DIR/` to find these tools in the build
 directory. It runs `groups DIR/ --input` into `DIR/defaults-input` first.
 If the group fails, the program returns its status without comparing
-the incomplete file.
+the incomplete file. A signal that terminates the group becomes 128
+plus the signal number. The driver reports this status under
+`defaults replay failed`. It also rejects unexpected stderr when the
+program exits successfully, even if every row matches.
+
 For both `E` and `L`, omitting the second file must fail with no output.
 An empty second file must preserve the first part, including a NUL byte.
 Once the controls pass, the program feeds the input file to the comparator.
@@ -298,6 +311,17 @@ set -eo pipefail
 lyr=${LYREN:-$(cat .work/boot-path)}
 "$lyr" build --dialect full tests/compiler/defaults/observe.lyr --out "$w/observe"
 "$lyr" build --dialect full tests/compiler/defaults/request.lyr --out "$w/request"
+{
+  printf I
+  cat lyren/std/next/{cmp,list,host}.lyr
+  cat tests/compiler/defaults/check.lyr
+} > "$w/check-source"
+"$w/request" --unit check | cmp - "$w/check-source"
+status=0
+"$w/request" --unit request > "$w/unit" 2> "$w/error" || status=$?
+test "$status" = 1
+test ! -s "$w/unit"
+printf 'cannot assemble unknown defaults program\n' | cmp - "$w/error"
 "$w/controls" "$w/compare" "$w/input" "$w/request" > "$w/listing"
 cmp tests/compiler/defaults/rows.txt "$w/listing"
 tools=$(dirname "$lyr")/workspace-tools

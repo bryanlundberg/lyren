@@ -47,40 +47,40 @@ let build_programs : bytes -> bytes -> u32 :=
     let binder   := wide_binder dir;
     let runtime  := next_filter dir "defaults-runtime.lyr" "generate/program";
     let tools    := (collect, generate, binder, runtime);
-    let _        := build_program dir buffer tools "check"    "defaults-compare"  basic;
-    let _        := build_program dir buffer tools "request"  "defaults-prefix"   files;
-    let _        := build_program dir buffer tools "controls" "defaults-controls" jobs;
-    let _        := build_program dir buffer tools "groups"   "defaults-groups"   jobs;
-    build_program dir buffer tools "observe" "defaults-run" fixtures
+    let input    := request_source dir buffer;
+    let _        := compile_program dir buffer tools "request" "defaults-prefix" input;
+    let _        := build_program dir buffer tools "check"    "defaults-compare";
+    let _        := build_program dir buffer tools "controls" "defaults-controls";
+    let _        := build_program dir buffer tools "groups"   "defaults-groups";
+    build_program dir buffer tools "observe" "defaults-run"
   )
 
-// Keep the process and filesystem imports in separate parser inputs.
-let library := (
-  | basic
-  | files
-  | jobs
-  | fixtures
-)
-
-let build_program :
-  bytes -> bytes -> (bytes, bytes, bytes, bytes) -> bytes -> bytes -> library -> u32 :=
-  | dir buffer (collect, generate, binder, runtime) name exe imports -> (
+// Only the request filter has to be assembled before --unit is available.
+let request_source : bytes -> bytes -> bytes :=
+  | dir buffer -> (
     let input := append_bytes dir "defaults-source";
     let fd    := checked (open_file input 577 384) input;
     let _     := write_part fd "I" 0 1;
     let _     := source_parts fd buffer "lyren/std/next/" "cmp list host" 0;
-    let _     := match imports with
-      | basic    -> 0
-      | files    -> file_sources fd buffer
-      | jobs     -> process_sources fd buffer
-      | fixtures -> (
-        let end := "\nlet env.module := env.plan\n\n";
-        let _   := process_sources fd buffer;
-        let _   := source_part fd buffer "tests/compiler/defaults/plan/plan.lyr";
-        write_part fd end 0 (size end)
-      );
-    let _       := source_parts fd buffer "tests/compiler/defaults/" name 0;
-    let _       := checked (host_close fd) input;
+    let _     := file_sources fd buffer;
+    let _     := source_part fd buffer "tests/compiler/defaults/request.lyr";
+    let _     := checked (host_close fd) input;
+    input
+  )
+
+let build_program :
+  bytes -> bytes -> (bytes, bytes, bytes, bytes) -> bytes -> bytes -> u32 :=
+  | dir buffer tools name exe -> (
+    let source := append_bytes dir "defaults-source";
+    let prefix := append_bytes dir "defaults-prefix";
+    let args   := arg (prefix, arg ("--unit", arg (name, no_args)));
+    let _      := capture dir args "/dev/null" source name;
+    compile_program dir buffer tools name exe source
+  )
+
+let compile_program :
+  bytes -> bytes -> (bytes, bytes, bytes, bytes) -> bytes -> bytes -> bytes -> u32 :=
+  | dir buffer (collect, generate, binder, runtime) name exe input -> (
     let image   := append_bytes dir "defaults-tree";
     let _       := run dir (append_bytes dir "defaults-parse") input image 0;
     let reply   := append_bytes dir "defaults-checked";
@@ -107,17 +107,6 @@ let file_sources : u32 -> bytes -> u32 :=
     let _    := write_part fd path 0 (size path);
     let _    := source_part fd buffer "lyren/std/fs/fs.lyr";
     write_part fd fs 0 (size fs)
-  )
-
-let process_sources : u32 -> bytes -> u32 :=
-  | fd buffer -> (
-    let calendar := "\nlet env.module := env.std.time.calendar\n\n";
-    let time     := "\nlet env.module := env.std.time\n\n";
-    let _        := source_part fd buffer "lyren/std/time/calendar.lyr";
-    let _        := write_part fd calendar 0 (size calendar);
-    let _        := source_part fd buffer "lyren/std/time/time.lyr";
-    let _        := write_part fd time 0 (size time);
-    source_part fd buffer "lyren/std/next/process.lyr"
   )
 
 // Request P takes a memory exponent, the tree, its declarations and

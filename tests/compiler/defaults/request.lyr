@@ -4,13 +4,13 @@
 // E uses the same pair. L takes the tree on stdin and the solutions file.
 let env.core.(
   array.(vec),
-  effect.(diverge, fail, state),
+  effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(u8, u32),
   option.(none, option, some),
   result.(err, ok, result),
-  text.(string),
+  text.(str, string),
 )
 
 let env.std.(
@@ -26,7 +26,8 @@ let room := arena 131072
 let main : () -> exit / alloc, fail oom, fs.read, io, state, diverge :=
   | () -> match (argument 0, argument 1) with
     | (none, none) -> request "I" none
-    | (some mode, none) when string.view mode = "--copy"   -> request ""  none
+    | (some mode, some name) when string.view mode = "--unit" -> unit (string.view name)
+    | (some mode, none) when string.view mode = "--copy"      -> request "" none
     | (some mode, some _) when string.view mode = "--copy" -> (
       let data := mut (vec.empty_in room ());
       files data 1
@@ -81,3 +82,68 @@ let files :
           failure 1
         )
         | ok () -> files data (i + 1)
+
+// The native driver builds this filter first. It can then use the same
+// binary copier to assemble the parser input for each remaining program.
+let unit : str -> exit / alloc, fail oom, fs.read, io, state, diverge :=
+  | name -> (
+    let data := mut (vec.empty_in room ());
+    match with attempt (sources name data) with
+      | ok ()   -> success
+      | err why -> (
+        let _ := print_error "cannot assemble ${why}\n";
+        failure 1
+      )
+  )
+
+let sources :
+  str -> mut (vec u8) -> () / alloc, fail string, fs.read, io, state, diverge :=
+  | name data -> (
+    match name with
+      | "check"    -> ()
+      | "controls" -> ()
+      | "groups"   -> ()
+      | "observe"  -> ()
+      | _          -> fail "unknown defaults program";
+    emit "I";
+    source data "lyren/std/next/cmp.lyr";
+    source data "lyren/std/next/list.lyr";
+    source data "lyren/std/next/host.lyr";
+    match name with
+      | "check" -> ()
+      | _       -> process_sources data;
+    match name with
+      | "observe" -> (
+        source data "tests/compiler/defaults/plan/plan.lyr";
+        emit "\nlet env.module := env.plan\n\n"
+      )
+      | _         -> ();
+    let path := "tests/compiler/defaults/${name}.lyr";
+    source data path
+  )
+
+// Package sources need closing headers. The files of std/next already
+// close their modules.
+let process_sources :
+  mut (vec u8) -> () / alloc, fail string, fs.read, io, state, diverge :=
+  | data -> (
+    source data "lyren/std/time/calendar.lyr";
+    emit "\nlet env.module := env.std.time.calendar\n\n";
+    source data "lyren/std/time/time.lyr";
+    emit "\nlet env.module := env.std.time\n\n";
+    source data "lyren/std/next/process.lyr"
+  )
+
+let source :
+  mut (vec u8) -> string -> () / alloc, fail string, fs.read, io, state, diverge :=
+  | data path ->
+    match with attempt (
+      fs.open path (| (file : ref fs.handle) -> copy (some file) data)
+    ) with
+      | ok (ok ()) -> ()
+      | _          -> fail path
+
+let emit : string -> () / fail string, io :=
+  | text -> match print text with
+    | ok () -> ()
+    | err _ -> fail "parser input"
