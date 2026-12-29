@@ -51,9 +51,15 @@ let empty := branches.jump_if_zero 1 count
 let copy : bytes -> u32 -> u32 -> u32 :=
   | b outside to -> (
     let one := finish b to;
-    let (short, down) := short_copy b to one;
-    let (backward, up) := copy_down b to short down;
-    let (forward, start) := copy_up b to short up;
+    let (short, middle) := short_copy b to one;
+    let down := encoder.sub_number b 1 count count 16 middle
+      |> packed.load b 29 source 0
+      |> packed.load_at b 30 source count
+      |> packed.store b 29 target 0
+      |> packed.store_at b 30 target count
+      |> finish b;
+    let (backward, up) := copy_down b down;
+    let (forward, start) := copy_up b up;
     let _ := cells.store4 b tables.copy start;
     save b start
       |> inside b outside target
@@ -61,6 +67,7 @@ let copy : bytes -> u32 -> u32 -> u32 :=
       |> encoder.add b 1 target target bank.memory
       |> encoder.add b 1 source source bank.memory
       |> below b 16 short
+      |> below b 33 middle
       |> encoder.operation b words.sub 1 0 target source
       |> encoder.compare b 1 0 count
       |> branches.back b (branches.jump_if encoder.below) backward
@@ -99,49 +106,46 @@ let short_copy : bytes -> u32 -> u32 -> (u32, u32) :=
     (short, next)
   )
 
-// A whole 32-byte block fits in two scratch registers. Read it before
-// writing any of it, even when the ranges are only one byte apart.
-// A remaining 16 bytes still use the pair of general registers.
-let pair : bytes -> u32 -> u32 -> u32 :=
-  | b offset to ->
-    encoder.load_two b 0 1 source offset to
-      |> encoder.store_two b 0 1 target offset
-
-let copy_up : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b done short loop -> (
-    let forward := packed.load_next b 29 30 source loop
+// Save the last 32 bytes in copy order before moving whole blocks. They can
+// overlap the last block moved by the loop. Both stores then agree there.
+// After each block count is the distance to the saved block. Continue
+// only on unsigned above, so the last subtraction leaves zero or a deficit
+// of 1 to 31 bytes. Add that difference to the forward store pointer.
+let copy_up : bytes -> u32 -> (u32, u32) :=
+  | b forward -> (
+    let loop := encoder.sub_number b 1 count count 32 forward
+      |> encoder.add b 1 0 source count
+      |> packed.load b 31 0 0
+      |> encoder.load_two b 0 1 0 2;
+    let test := packed.load_next b 29 30 source loop
       |> packed.store_next b 29 30 target;
-    let next := lines b loop done forward
-      |> below b 16 short
-      |> pair b 0
-      |> encoder.add_number b 1 target target 16
-      |> encoder.add_number b 1 source source 16
-      |> encoder.sub_number b 1 count count 16
-      |> branches.back b empty done
-      |> branches.back b branches.jump short;
+    let last := encoder.take_number b 1 count count 32 test
+      |> branches.back b (branches.jump_if encoder.above) loop;
+    let next := encoder.add b 1 target target count last
+      |> packed.store b 31 target 0
+      |> encoder.store_two b 0 1 target 2
+      |> finish b;
     (forward, next)
   )
 
-// The pointers start just past the last byte. Move them back over the
-// remaining prefix before using the same short copy as in the other direction.
-let copy_down : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b done short first -> (
-    let loop := encoder.operation b words.sub 1 source source count first
-      |> encoder.operation b words.sub 1 target target count
-      |> branches.back b branches.jump short;
+// In reverse, subtract the difference from the pointer to get just past
+// the saved block. Its first byte is 32 bytes earlier.
+let copy_down : bytes -> u32 -> (u32, u32) :=
+  | b backward -> (
+    let loop := packed.load b 31 source 0 backward
+      |> encoder.load_two b 0 1 source 2
+      |> encoder.add b 1 target target count
+      |> encoder.add b 1 source source count
+      |> encoder.sub_number b 1 count count 32;
     let test := packed.load_previous b 29 30 source loop
       |> packed.store_previous b 29 30 target;
-    let backward := lines b loop done test
-      |> below b 16 first
-      |> pair b (0 - 2)
-      |> encoder.sub_number b 1 target target 16
-      |> encoder.sub_number b 1 source source 16
-      |> encoder.sub_number b 1 count count 16
-      |> branches.back b empty done
-      |> branches.back b branches.jump first;
-    let next := encoder.add b 1 target target count backward
-      |> encoder.add b 1 source source count
-      |> branches.back b branches.jump test;
+    let last := encoder.take_number b 1 count count 32 test
+      |> branches.back b (branches.jump_if encoder.above) loop;
+    let next := encoder.operation b words.sub 1 target target count last
+      |> encoder.sub_number b 1 target target 32
+      |> packed.store b 31 target 0
+      |> encoder.store_two b 0 1 target 2
+      |> finish b;
     (backward, next)
   )
 

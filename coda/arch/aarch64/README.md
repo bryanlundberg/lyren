@@ -346,14 +346,14 @@ add 1 and 7 to the address first. They need no aligned address.
 x15 to x17 and save x0 and x1 together on the stack. Both compare the ends of all
 ranges in 64 bits before writing, even for a count of zero.
 
-Each turn of `copy` loads 32 bytes into q29 and q30 before storing either half.
-The addresses advance after each access, or retreat before each access when
-the target starts inside the source. A tail of 16 to 31 bytes starts with a
-pair of eight-byte words in the same direction. `fill` stores two such pairs.
-For two to fifteen bytes the first and last words of two, four or eight bytes
-cover the range. They can overlap, so both loads precede either store. A single
-byte needs just one access on each side. For `fill` the low byte repeats in each
-word and the first and last stores may overlap even for a pair.
+For more than 32 bytes, `copy` saves the final block in copy order in q31, x0
+and x1. The loop loads 32 bytes into q29 and q30 before storing either half.
+It runs backwards when the target starts inside the source. The saved block
+can overlap the last store of the loop, where both write the same bytes.
+For two to 32 bytes the first and last words of two, four, eight or sixteen
+bytes cover the range. Both loads precede either store. A single byte needs
+just one access on each side. For `fill` the low byte repeats in each word
+and the first and last stores may overlap even for a pair.
 
 [Suite 64](../../../tests/compiler/coda/machine/programs.txt) checks individual
 ranges and the bytes left after a trap. To sweep counts 0 to 260, 4096 and 65536

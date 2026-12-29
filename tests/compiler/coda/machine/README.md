@@ -234,8 +234,11 @@ toward zero, loses subnormal numbers and has one NaN for all. The model stops if
 computes with a float before it has set its own way, and if it returns or calls a function of
 the system without giving that back. It hands on the bits of a NaN, as the processor does
 if the code has not asked for one NaN, and stops at a conversion to a word that does not have the number.
-It keeps all sixteen bytes of each v register for the pairs moved by
-[copy](../../../../coda/arch/aarch64/README.md#wide-accesses-and-ranges).
+It keeps all sixteen bytes of each v register for the single and paired loads
+and stores in [copy](../../../../coda/arch/aarch64/README.md#wide-accesses-and-ranges).
+For copies of 33 to 64 bytes, both blocks are loaded before either is stored.
+The direction mutations use 65 bytes so that the first store can change the
+next load when the loop runs the wrong way.
 Operations on [vector lanes](../../../../coda/graph/vectors.md) run in the
 [suite for Linux](../linux/README.md) on aarch64.
 
