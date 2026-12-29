@@ -45,9 +45,10 @@ without a row fails the replay.
   dropped exactly once. Where a row names `entries` or `body`, the guard
   entries and the body of the one selected arm must match.
 
-Each fixture contributes one verdict line. An extra line fails even when
-the first verdict already matched. The reader checks the order of the
-fields printed by request `R`. Entry counts and offsets inside a guard
+Each fixture contributes one verdict line. Each matched row claims its
+verdict once. Repeated rows cannot hide a missing fixture, and an extra
+line fails even when the first verdict already matched. The reader checks
+the field order printed by request `R`. Entry counts and guard offsets
 must be complete decimal u32 values without leading zeros. The replay
 also feeds synthetic lines directly to the comparator to test these
 boundaries independently of the final listing comparison.
