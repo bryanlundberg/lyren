@@ -2,6 +2,7 @@
 // bounds, and a list of notes about the numbers that it is not. A note also
 // keeps the bounds from before it. So what holds in a block and the blocks
 // that it dominates can be taken back after them.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -25,8 +26,8 @@ let limits := places.notes
 let heads := limits + 131072
 
 // Twenty bytes for each note, from number 1 on: the value, what the note says,
-// the value's note before it, two free bytes, the bounds from before it, and
-// the number or the switch that it is about.
+// the value's previous note, the most recent checked comparison, the old
+// bounds and the number or switch that the note is about.
 let rows       := heads + 32768
 
 let most_notes := 10000
@@ -58,6 +59,7 @@ let {pub} exclusion := (
 let {pub} begin : bytes -> u32 :=
   | b -> (
     let _ := cells.store4 b patience 0;
+    let _ := cells.store b (rows + 6) 0;
     cells.store4 b last_note 0
   )
 
@@ -165,6 +167,7 @@ let write_note : bytes -> u32 -> exclusion -> u32 -> space :=
         let _ := cells.store b (row n) x;
         let _ := cells.store b (row n + 2) kind;
         let _ := cells.load b (heads + 2 * x) |> cells.store b (row n + 4);
+        let _ := cells.load b (row (n - 1) + 6) |> cells.store b (row n + 6);
         let _ := cells.store4 b (row n + 8)  (least    b x);
         let _ := cells.store4 b (row n + 12) (greatest b x);
         let _ := cells.store4 b (row n + 16) what;
@@ -176,6 +179,35 @@ let write_note : bytes -> u32 -> exclusion -> u32 -> space :=
 
 // How many steps lead from a result to the operands of its operands.
 let {pub} far := 5
+
+// A successful chk can narrow its condition and then several operands.
+// The first new note belongs to the condition. Link to it from the end of
+// the group. Only complete groups are visible when entering another block.
+let {pub} confirm : bytes -> u32 -> u32 :=
+  | b v -> (
+    let first := cells.load4 b last_note + 1;
+    let _     := learn b v 1 bounds.most far;
+    let last  := cells.load4 b last_note;
+    match last < first with
+      | true  -> 0
+      | false -> match stand.is_operation b (checked_at b first) 16 with
+        | false -> 0
+        | true  -> cells.store b (row last + 6) first
+  )
+
+let checked_at : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 0 -> 0
+    | _ -> cells.load b (row n) |> stand.definition b
+
+// Taking back the notes of a sibling also restores these links.
+let {pub} checks : bytes -> (u32, u32) :=
+  | b -> match cells.load b (row (cells.load4 b last_note) + 6) with
+    | 0 -> (0, 0)
+    | n -> (
+      let previous := cells.load b (row (n - 1) + 6);
+      (checked_at b n, checked_at b previous)
+    )
 
 // Learn that a value lies between two numbers.
 let {pub} learn : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=

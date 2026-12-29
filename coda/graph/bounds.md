@@ -636,7 +636,7 @@ the body and 11 on exit. Only the body may drop a check for less than 10.
 
 ## Items of a window
 
-[window.lyr](window.lyr) uses earlier switches to prove x < n, also for
+[window.lyr](window.lyr) uses switches and successful checks to prove x < n for
 [division and remainder](../../tests/compiler/coda/graph/runs.md#guarded-parts).
 
 ```text
@@ -648,9 +648,9 @@ x + 3 < n    1, and so are x < n, x + 1 < n and x + 2 < n
 If `x < n - c` holds and n is at least c, then `x + d < n` holds for each d from 0
 to c, and the sum does not wrap. Without the first test `n - 3` can wrap, and the
 other tests stay. Compare both pairs of [affine forms](#scalar-evolution) with
-a walk of at most four operations per side. The pass looks at the switches of
-up to 32 blocks above. It does not learn from a
-`check` in this way, nor from `x + 3 < n` that x is below n, since that sum can wrap.
+a walk of at most four operations per side. Try switches in up to 32 blocks,
+then the last two [checked comparisons](../../tests/compiler/coda/graph/runs.md#checked-orders)
+on this path. From `x + 3 < n` alone, x can exceed n since the sum can wrap.
 
 ## A word between two others
 

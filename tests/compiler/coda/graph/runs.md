@@ -330,3 +330,29 @@ whose signed quotient is −9.
 
 Compare the [result](modules/guarded_parts_less.coda), [edits](forwarding.txt),
 [calls](arithmetic.txt) and [counts](steps.txt).
+
+## Checked orders
+
+The [notes](../../../../coda/graph/notes.lyr) for a successful `chk` start with
+the condition, followed by what it implies about the operands. Use two bytes
+in each note to remember the last checked unsigned comparison. Copy the link
+when adding a note. After learning the whole group, point its last note at
+the condition. The link just before the group gives the previous comparison.
+When the budget admits no new note, keep the earlier links.
+
+The [window](../../../../coda/graph/window.lyr) can try both comparisons
+even after looking at 32 blocks. In [checked_orders](modules/checked_orders.coda)
+`inside` needs one check, `via` needs two and `branch` uses a switch and a
+check together. In `again` the check precedes the loop. A halfword in `safe`
+leaves room for both additions. In `near`, 8 + 2 reaches 10. In `wrap`,
+adding 3 to the divisor can give zero.
+
+A comparison alone in `unchecked` gives no order. Neither does the signed
+test in `signed`. In `late` the division can trap before the check. On
+leaving a block, undo its notes and links together. In `sibling` this keeps
+the outer check alone. In `merge`, the path that skips the check can
+return 7 modulo 4 or trap on division by zero.
+
+Both modules contain `chk`, so the [calls](field_actions.txt) run as actions.
+Compare the [result](modules/checked_orders_less.coda), [edits](forwarding.txt)
+and [counts](remaining_steps.txt).
