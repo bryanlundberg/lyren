@@ -240,20 +240,19 @@ let scalar_at : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
+let byte_columns : bytes -> u32 -> u32 -> u32 :=
+  | text i x -> match x with
+    | _ when x < 128 -> 1
+    | _ when x < 192 -> 0
+    | _ when 253 < x -> 0
+    | _              -> scalar_columns (scalar_at text i x)
+
 // The columns of the text from i to end, and the n before it. The bytes that
 // continue a character, 128 to 191, take none, and neither does a mark.
 let {package} measure : bytes -> u32 -> u32 -> u32 -> u32 :=
   | text i end n -> match i = end with
     | true  -> n
-    | false -> (
-      let x     := get (text, i);
-      let cells := match x with
-        | _ when x < 128 -> 1
-        | _ when x < 192 -> 0
-        | _ when 253 < x -> 0
-        | _              -> scalar_columns (scalar_at text i x);
-      measure text (i + 1) end (n + cells)
-    )
+    | false -> measure text (i + 1) end (n + byte_columns text i (get (text, i)))
 
 // The end of a name, a number or a literal at i, or i before anything else.
 let {package} atom_end : bytes -> u32 -> u32 :=
@@ -427,19 +426,21 @@ let widen_columns : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _    := put (columns, column * 2 + 1, high);
     match stop = end with
       | true  -> 0
-      | false ->
-        widen_columns text columns (scan.past 32 text stop) end (column + 1)
+      | false -> widen_columns text columns (scan.past 32 text stop) end (column + 1)
   )
 
 // The width of a part with one space between its words.
 let {package} spaced_width : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | text i end width -> (
-    let stop  := word_end text i end;
-    let after := measure text i stop width;
-    match stop = end with
-      | true  -> after
-      | false -> spaced_width text (scan.past 32 text stop) end (after + 1)
-  )
+  | text i end width -> match i < end with
+    | false -> width
+    | true  -> match get (text, i) with
+      | 32 -> spaced_width text (scan.past 32 text (i + 1)) end (width + 1)
+      | 34 -> spaced_span text i (smaller (scan.past_quoted text (i + 1)) end) end width
+      | 255 -> spaced_span text i (smaller (fence_end text (i + 1)) end) end width
+      | x   -> spaced_width text (i + 1) end (width + byte_columns text i x)
+
+let spaced_span : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | text i stop end width -> spaced_width text stop end (measure text i stop width)
 
 let {package} write_spaced : bytes -> u32 -> u32 -> u32 :=
   | text i end -> (
@@ -460,8 +461,7 @@ let pair_fits : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     let stop := word_end text i end;
     match true with
       | _ when stop = end -> true
-      | _ when pair_room < high_width columns column - low_width columns column ->
-        false
+      | _ when pair_room < high_width columns column - low_width columns column -> false
       | _ -> pair_fits text columns (scan.past 32 text stop) end (column + 1)
   )
 
@@ -509,9 +509,8 @@ let {package} part_of : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // labels.
 let is_row : bytes -> u32 -> u32 -> u32 -> bool :=
   | rows count row kind -> match true with
-    | _ when cell rows row 3 = 0 -> false
-    | _ when kind = header_table ->
-      row_kind rows row = arm_row
+    | _ when cell rows row 3 = 0            -> false
+    | _ when kind = header_table            -> row_kind rows row = arm_row
     | _ when 0 < cell rows row label_spaces -> false
     | _ when body_follows rows count row    -> false
     | _ -> depth_after rows row = cell rows row depth
@@ -545,65 +544,66 @@ let {package} next_row : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _                      -> row + 1
 
 let {package} find : (bytes, bytes, bytes, u32, u32, u32) -> u32 :=
-  | (text, rows, columns, count, row, kind) -> match row < count with
-    | false -> 0
-    | true  -> match is_row rows count row kind with
-      | false -> find (text, rows, columns, count, row + 1, kind)
-      | true  -> (
-        let (i, end) := part_of text rows row kind;
-        let _        := start_columns text columns i end 0;
-        let limit    := room_for text rows row kind;
-        let last     := last_row (text, rows, columns, count, row, kind) limit;
-        let is_table := match last = next_row text rows count row with
-          | true  -> pair_fits text columns i end 0
-          | false -> row < last;
-        let _ := match is_table with
-          | true  -> mark (text, rows, columns, row, last, kind) row
-          | false -> 0;
-        find (text, rows, columns, count, last + 1, kind)
-      )
+  | (text, rows, columns, count, row, kind) -> match true with
+    | _ when count < row + 1 -> 0
+    | _ when is_row rows count row kind ->
+      find (text, rows, columns, count,
+        table_at (text, rows, columns, count, row, kind) + 1, kind)
+    | _ -> find (text, rows, columns, count, row + 1, kind)
 
-// Widen the columns by each line that continues the table. Every line of it
-// must keep to the room that the fullest one leaves.
-let last_row : (bytes, bytes, bytes, u32, u32, u32) -> u32 -> u32 :=
-  | (text, rows, columns, count, row, kind) room -> (
+let table_at : (bytes, bytes, bytes, u32, u32, u32) -> u32 :=
+  | (text, rows, columns, count, row, kind) -> (
     let next := next_row text rows count row;
-    match next < count with
+    match pair_matches text rows count row next kind with
       | false -> row
       | true  -> (
-        let limit := smaller room (room_for text rows next kind);
-        match continues (text, rows, columns, count, row, kind) next limit with
-          | false -> row
-          | true  -> (
-            let (i, end) := part_of text rows next kind;
-            let _ := widen_columns text columns i end 0;
-            last_row (text, rows, columns, count, next, kind) limit
-          )
+        let (i, end) := part_of text rows row kind;
+        let _    := start_columns text columns i end 0;
+        let room := room_for text rows row kind;
+        let last := last_row (text, rows, columns, count, row, kind) next room;
+        let fits := match last = next with
+          | true  -> pair_fits text columns i end 0
+          | false -> row < last;
+        match fits with
+          | true  -> (let _ := mark (text, rows, columns, row, last, kind) row; last)
+          | false -> last
       )
   )
 
-let continues : (bytes, bytes, bytes, u32, u32, u32) -> u32 -> u32 -> bool :=
-  | (text, rows, columns, count, row, kind) next limit ->
-    match is_row rows count next kind with
-    | false -> false
-    | true  -> match same_place rows row next with
+// What follows a name behind a bar can start with anything.
+let pair_matches : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | text rows count row next kind -> match true with
+    | _ when count < next + 1 -> false
+    | _ when is_row rows count next kind -> match same_place rows row next with
       | false -> false
       | true  -> (
         let (i, end)  := part_of text rows row kind;
         let (j, stop) := part_of text rows next kind;
         let last  := before_separator text end;
         let other := before_separator text stop;
-        // What follows a name behind a bar can start with anything.
-        let kin := match row_kind rows row = bar_row with
-          | true  -> true
-          | false -> related text i j;
-        let alike := match kin with
-          | true  -> same_shape text i last j other false
-          | false -> false;
-        match alike with
-          | false -> false
-          | true  -> shared_width text columns j stop 0 0 limit < limit
+        match true with
+          | _ when row_kind rows row = bar_row -> same_shape text i last j other false
+          | _ when related text i j            -> same_shape text i last j other false
+          | _                                  -> false
       )
+    | _                                  -> false
+
+// Widen the columns by each line that continues the table. Every line of it
+// must keep to the room that the fullest one leaves.
+let last_row : (bytes, bytes, bytes, u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | (text, rows, columns, count, row, kind) next room -> (
+    let (j, stop) := part_of text rows next kind;
+    let limit := smaller room (room_for text rows next kind);
+    match shared_width text columns j stop 0 0 limit < limit with
+      | false -> row
+      | true  -> (
+        let _     := widen_columns text columns j stop 0;
+        let ahead := next_row text rows count next;
+        match pair_matches text rows count next ahead kind with
+          | false -> next
+          | true  -> last_row (text, rows, columns, count, next, kind) ahead limit
+      )
+  )
 
 // Mark the lines of a table. A blank line between two of them has no parts.
 let mark : (bytes, bytes, bytes, u32, u32, u32) -> u32 -> u32 :=
