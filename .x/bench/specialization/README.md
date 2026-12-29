@@ -176,7 +176,9 @@ a bad trailing declaration and an incorrect key before sampling.
   The [schedule check](core/check_schedule.lyr) covers the 105 names and
   the order `r R d D O u U` at depths 3, 5 and 8. Each depth runs in a
   separate process. Both `D` and `O` use the body of `d` for comparison.
-  Missing that body fails the report. Run it from the root after boot with
+  Missing that body fails the report. The [contract](core/contract.lyr)
+  selects the next column and its comparison target. The driver copies
+  each label before reusing its two bytes. Run the check after boot with
   `"$(cat .work/boot-path)" exec --dialect full .x/bench/specialization/core/check_schedule.lyr`.
 * Zero reported RSS is NA. Initial guards allow 16 MiB for the pass,
   64 KiB allocated for the S0 file and 32 KiB plus 20 bytes per S0 byte
