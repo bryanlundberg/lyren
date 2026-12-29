@@ -1,0 +1,55 @@
+// Keep claim bytes before the slots. Each line and each fixture owns
+// one slot, so a table twice that size always has a vacant one.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get)
+
+let row_index : bytes -> u32 -> u32 -> u32 -> u32 -> (bytes, u32) :=
+  | input rows fixtures n verdicts -> (
+    let count := count_fixtures input fixtures n 0;
+    let table := alloc (rows + (count + verdicts) * 8 + 4);
+    let _     := record_lines input table 0 rows;
+    let _     := record_sources input table fixtures n rows;
+    (table, count)
+  )
+
+let record_lines : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | input table i rows -> match i with
+    | _ when i < rows -> (
+      let end  := line_end input i rows;
+      let hash := id_hash input i (name_end input i end);
+      match record_id table rows hash i with
+        | true  -> record_lines input table (end + 1) rows
+        | false -> fail_replay "verdict" "incomplete line"
+    )
+    | _               -> 0
+
+let record_sources : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | input table i n rows -> match i with
+    | _ when i < n -> (
+      let start := i + 7;
+      let hash  := id_hash input start (name_end input start n);
+      match record_id table rows hash start with
+        | true  -> record_sources input table (fixture_end input i n) n rows
+        | false -> fail_replay "fixture" "index is full"
+    )
+    | _            -> 0
+
+// A verdict must have a space between the name and the reply. A
+// fixture starts seven bytes before its name, at the row comment.
+let row_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | input table rows n id end -> (
+    let hash   := id_hash input id end;
+    let source := first_id input table rows n hash id end true;
+    let found  := match source with
+      | _ when source = n -> n
+      | _                 -> source - 7;
+    let line  := first_id input table rows n hash id end false;
+    let last  := line_end input line rows;
+    let after := line + (end - id);
+    match after with
+      | _ when after < last -> match get (input, after) with
+        | 32 -> (found, after + 1, last)
+        | _  -> (found, last, last)
+      | _                   -> (found, last, last)
+  )

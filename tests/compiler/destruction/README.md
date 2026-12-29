@@ -43,7 +43,10 @@ The comparator reads those lines, the scenario rows, the adjacent
 [rows.txt](rows.txt). It never chooses a program or an answer by id: for
 each row it reads `expect` and the line of the program whose first line
 names that id. A row without a program is listed as pending, and a
-program without a row fails the replay.
+program without a row fails the replay. The [shared index](../guards/index.lyr)
+matches complete ids even when fixtures and verdicts arrive in different
+orders. Each row with a program must claim one verdict. A duplicate row
+cannot claim it again, and a surplus verdict fails the replay.
 
 - The verdict must spell the status. A recovered tree, a missing feature
   and an exhausted limit never pass as a rejection.

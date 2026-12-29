@@ -7,9 +7,16 @@ with the [next-dialect checker](../../../lyren/elaborate/) and the
 builds six programs: the parse filter, the checker's two filters, the
 evaluator's two filters and a comparator made of the parser,
 the [full Lyren observation reader](observations/observations.lyr),
-[rows.lyr](rows.lyr) and [check.lyr](check.lyr). Only the parse filter and
-the comparator carry the parser. Each unit goes through `trim_main.lyr`,
-which drops comments and needless blanks.
+[row reader](rows.lyr), [index](index.lyr) and [check.lyr](check.lyr).
+Only the parse filter and the comparator carry the parser. Each unit
+goes through `trim_main.lyr`, which drops comments and needless blanks.
+
+Suites 38, 45, 48 and 49 share [index.files](index.files). The reader
+indexes the starts of verdict and fixture names in input order. A hash
+chooses the first slot to try. The lookup compares the whole id in the
+requested part of the input, so collisions and reversed listings keep
+their meaning. A row always sees the first verdict for its id. Claiming
+that verdict twice fails even when the total line count is right.
 
 For every [scenario program](../../../lyren/.x/tests/guards/) and
 [adjacent program](cases/), the suite writes its tree image with request

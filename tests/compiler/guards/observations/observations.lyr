@@ -1,10 +1,11 @@
 // The comparator owns a single buffer with many lines. All spans are
 // bounded by the current line, including the end of a decimal field.
 let env.core.(
+  arith.(div, mod),
   array.(slice),
   bool.(bool, false, true),
   effect.(diverge, state),
-  mem.(mut),
+  mem.(mut, ref),
   num.(u8, u32),
   option.(none, option, some),
   text.(bytes),
@@ -38,6 +39,114 @@ let partition_rows : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) / diverge :
       | _                  -> partition_rows input (i + 1) n start count
   )
   | _ _ n _ count -> (n, count)
+
+// Store name offsets plus one in a zeroed table after the claims. Insert
+// in input order, so duplicate ids always find their first line. No two
+// rows can use that line even if the second reply is identical.
+let {pub} record_id : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state, diverge :=
+  | table rows hash start when rows < slice.len table -> (
+    let slots := div (slice.len table - rows) 4;
+    match slots with
+      | 0 -> false
+      | _ -> insert_line table rows slots (mod hash slots) slots (start + 1)
+  )
+  | _ _ _ _ -> false
+
+let insert_line :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool / state, diverge :=
+  | _ _ _ _ 0 _ -> false
+  | _ _ 0 _ _ _ -> false
+  | table rows slots slot left pos -> (
+    let at := rows + 4 * slot;
+    match at with
+      | _ when 4 ≤ slice.len table ∧ at ≤ slice.len table - 4 -> (
+        match line_slot table at with
+          | 0 -> (
+            let mid  := div pos 256;
+            let high := div pos 65536;
+            table[at] := u8 (mod pos 256);
+            table[at + 1] := u8 (mod mid 256);
+            table[at + 2] := u8 (mod high 256);
+            table[at + 3] := u8 (div pos 16777216);
+            true
+          )
+          | _ -> insert_line table rows slots (mod (slot + 1) slots) (left - 1) pos
+      )
+      | _                                                     -> false
+  )
+
+let {pub} id_hash : bytes -> u32 -> u32 -> u32 / diverge :=
+  | input i end -> hash_from input i end 0
+
+let hash_from : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | input i end hash when i < end ∧ i < slice.len input ->
+    hash_from input (i + 1) end (hash * 31 + u32 input[i])
+  | _ _ _ hash -> hash
+
+// The hash only chooses a starting slot. Compare the complete id within
+// the requested part of the buffer. A missing id returns that part's end.
+let {pub} first_id :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 / diverge :=
+  | input table rows n hash id end source -> (
+    let (first, stop) := match source with
+      | true  -> (rows, n)
+      | false -> (0, rows);
+    match rows with
+      | _ when rows < slice.len table ∧ id < end ∧ end ≤ slice.len input -> (
+        let slots := div (slice.len table - rows) 4;
+        match slots with
+          | 0 -> stop
+          | _ ->
+            seek_line input table rows (first, stop) (id, end) slots (
+              mod hash slots
+            ) slots
+      )
+      | _                                                                -> stop
+  )
+
+let seek_line :
+  bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 -> u32 -> u32 ->
+    u32 / diverge :=
+  | _ _ _ (_, stop) _ _ _ 0 -> stop
+  | _ _ _ (_, stop) _ 0 _ _ -> stop
+  | input table rows (first, stop) (id, end) slots slot left -> (
+    match line_slot table (rows + 4 * slot) with
+      | 0   -> stop
+      | pos -> (
+        let same := match pos with
+          | _ when first < pos ∧ pos ≤ stop -> same_id input (pos - 1) stop id end
+          | _                               -> false;
+        match same with
+          | true  -> pos - 1
+          | false -> (
+            let next := mod (slot + 1) slots;
+            seek_line input table rows (first, stop) (id, end) slots next (left - 1)
+          )
+      )
+  )
+
+let line_slot : ref (slice u8) -> u32 -> u32 :=
+  | table at when 4 ≤ slice.len table ∧ at ≤ slice.len table - 4 -> (
+    let low  := u32 table[at] + 256 * u32 table[at + 1];
+    let high := u32 table[at + 2] + 256 * u32 table[at + 3];
+    low + high * 65536
+  )
+  | _ _ -> 0
+
+let same_id : bytes -> u32 -> u32 -> u32 -> u32 -> bool / diverge :=
+  | _ i stop j end when (i = stop) ∧ (j = end) -> true
+  | input i stop j end when i < stop ∧ i < slice.len input -> (
+    match input[i] with
+      | c when (c = 10) ∨ (c = 32) ∨ (c = 58) -> (
+        match j with
+          | _ when j = end -> true
+          | _              -> false
+      )
+      | _ when j < end ∧ j < slice.len input ∧ (input[j] = input[i]) ->
+        same_id input (i + 1) stop (j + 1) end
+      | _                                                            -> false
+  )
+  | _ _ _ _ _ -> false
 
 // The same id always finds the same first verdict. Claim its byte offset
 // in a zeroed buffer, so two rows cannot use one verdict to hide a missing
