@@ -148,8 +148,14 @@ for a cache large enough for both builds, then 0, 64, 256 and 1024 bytes.
 Each group ends in a vertical bar. A through P follow the stages array in
 build-defaults.jsonl. An empty group means all queries hit.
 
-The model interns exact pairs within each scenario. The [cache](build_model/cache.lyr)
-in full Lyren stores the most recently used event first. Each slot holds
+The [full Lyren model](build_model/cache.lyr) interns exact pairs within
+each scenario. Both builds use the same 256 slots. A collision advances
+to the next slot, wrapping at the end. Only a match on both 32-bit words
+can reuse a handle. Before reading the scenarios the program probes three
+colliding pairs across that boundary, fills the table and checks that a failed
+insertion leaves the original handles available.
+
+The cache stores the most recently used event first. Each slot holds
 the event number plus one, leaving zero for an unused slot. A hit must
 agree with the fresh result in all four bytes. [Suite 65](compiler/native/models.lyr)
 changes the high byte of the second result for the unchanged resolve key

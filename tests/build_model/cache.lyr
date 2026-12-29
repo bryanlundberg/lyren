@@ -1,11 +1,13 @@
 // Each build records one key and result per stage. The cache holds event
 // numbers plus one in order of last use, with zero for a vacant slot.
 let env.core.(
+  arith.(div, mod),
   array.(slice),
   bool.(bool, false, true),
   effect.(state),
   mem.(mut, ref),
   num.(u8, u32),
+  option.(none, option, some),
 )
 
 // The last name of the list, publish, is no stage.
@@ -73,3 +75,90 @@ let {pub} promote : mut (slice u8) -> u32 -> u32 -> bool / state :=
     promote slots (at - 1) event
   )
   | _ _ _ -> false
+
+// A scenario interns up to 256 ordered pairs. Keep an occupancy byte
+// beside each pair so even two zero handles are an ordinary entry.
+let {pub} pair_bytes : u32 := 256 * 9
+
+// A handle is a slot number above the JSON row range. The initial
+// slot only chooses where to start comparing both words in full.
+let {pub} intern : mut (slice u8) -> u32 -> u32 -> option u32 / state :=
+  | table a b when slice.len table = pair_bytes -> (
+    let first := mod (a * 31 + b) 256;
+    probe 256 table a b first
+  )
+  | _ _ _ -> none
+
+let probe : u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> option u32 / state :=
+  | 0 _ _ _ _ -> none
+  | left table a b slot -> (
+    let at := slot * 9;
+    match at with
+      | _ when at < slice.len table -> (
+        match u32 table[at] with
+          | 0 -> (
+            table[at] := 1;
+            let _ := put_word table (at + 1) a;
+            let _ := put_word table (at + 5) b;
+            some (1048576 + slot)
+          )
+          | _ when (word table (at + 1) = a) ∧ (word table (at + 5) = b) ->
+            some (1048576 + slot)
+          | _ -> probe (left - 1) table a b (mod (slot + 1) 256)
+      )
+      | _                           -> none
+  )
+
+let put_word : mut (slice u8) -> u32 -> u32 -> () / state :=
+  | table at value when 4 ≤ slice.len table ∧ at ≤ slice.len table - 4 -> (
+    table[at] := u8 (mod value 256);
+    table[at + 1] := u8 (mod (div value 256) 256);
+    table[at + 2] := u8 (mod (div value 65536) 256);
+    table[at + 3] := u8 (div value 16777216);
+    ()
+  )
+  | _ _ _ -> ()
+
+// These three pairs all start probing at the last slot. Only the
+// high byte of one word changes. The search must wrap and compare it.
+let {pub} check_pairs : mut (slice u8) -> bool / state :=
+  | table -> (
+    let keys := collisions table;
+    match keys with
+      | (some x, some y, some z) -> (
+        match x with
+          | _ when x = y -> false
+          | _ when x = z -> false
+          | _ when y = z -> false
+          | _            -> retained table x y z
+      )
+      | _                        -> false
+  )
+
+let collisions : mut (slice u8) -> (option u32, option u32, option u32) / state :=
+  | table -> (
+    let first := intern table 0        255;
+    let left  := intern table 16777216 255;
+    let right := intern table 0        16777471;
+    (first, left, right)
+  )
+
+// Fill the other 253 slots. One more distinct key must fail without
+// replacing any of the three colliding entries.
+let retained : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
+  | table x y z -> match fill_pairs table 2 with
+    | false -> false
+    | true  -> match intern table 0 0 with
+      | some _ -> false
+      | none   -> match collisions table with
+        | (some a, some b, some c) when (a = x) ∧ (b = y) ∧ (c = z) -> true
+        | _                                                         -> false
+
+let fill_pairs : mut (slice u8) -> u32 -> bool / state :=
+  | _ 255 -> true
+  | table i when i < 255 -> (
+    match intern table 0 i with
+      | none   -> false
+      | some _ -> fill_pairs table (i + 1)
+  )
+  | _ _ -> false
