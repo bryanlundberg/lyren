@@ -292,7 +292,21 @@ let {pub} scan_byte : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, bool) :=
       | _           -> (after, width, false)
   )
 
+// From ( through DEL, every byte adds one column. A slash may start a
+// comment. A separate r can start raw text. Check both before pairing.
+// A prefix already in progress still needs the ordinary state transitions.
 let {pub} scan_bytes : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, scan_action) :=
+  | code x ahead before limit when x - 40 < 88 ∧ before + 1 < limit -> (
+    let width := before + 1;
+    match ahead with
+      | 47 when x = 47  -> (ignore, width, skip_comment)
+      | 47              -> (code,   width, advance)
+      | 97 when x = 114 -> (code, width + 1, check_prefix)
+      | 114             -> lookahead x ahead width
+      | 32              -> (code, width + 1, advance_pair)
+      | _ when ahead - 40 < 88 -> (code, width + 1, advance_pair)
+      | _                      -> lookahead x ahead width
+  )
   | state x ahead before limit -> match x with
     | 13 when ahead = 10 -> (crlf,    0, finish_crlf)
     | 13                 -> (newline, 0, keep_next)
@@ -305,6 +319,19 @@ let {pub} scan_bytes : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, scan_acti
         | _ when x < 227 -> before + 1
         | _              -> before + 2;
       match state with
+        | string   -> (
+          match x with
+            | 34 -> (code, width, advance)
+            | 36 when ahead = 123 -> (code, width + 1, interpolation)
+            | 92                -> quoted string_escape ahead width
+            // Keep a dollar pending. Only the byte after it tells whether
+            // to start a hole. A quote or backslash takes effect at once.
+            | _ when ahead = 34 -> (code, width + 1, advance_pair)
+            | _ when ahead = 36 -> (string, width, advance)
+            | _ when ahead = 92 -> (string_escape, width + 1, advance_pair)
+            | _ when ahead - 32 < 96 -> (string, width + 1, advance_pair)
+            | _                      -> quoted string ahead width
+        )
         | crlf     -> (crlf,    0, finish_crlf)
         | newline  -> (newline, 0, keep_next)
         | raw_text -> (
@@ -315,13 +342,6 @@ let {pub} scan_bytes : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, scan_acti
         | ignore   -> (ignore, width, skip_comment)
         | string_escape    -> quoted string    ahead width
         | character_escape -> quoted character ahead width
-        | string    -> (
-          match x with
-            | 34 -> (code, width, advance)
-            | 36 when ahead = 123 -> (code, width + 1, interpolation)
-            | 92 -> quoted string_escape ahead width
-            | _  -> quoted string ahead width
-        )
         | character -> (
           match x with
             | 39 -> (code, width, advance)

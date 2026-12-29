@@ -119,17 +119,17 @@ done
 The [full scanner](core/width.lyr) can consume two code bytes when the
 second fits and cannot change how the line is parsed. The next byte after
 a pair can still start a comment or trigger a finding. Run this in Bash
-to exercise both outcomes at column 89 after 375 files in one process.
+to exercise both outcomes at column 89 after 420 files in one process.
 
 ```bash
 set -eo pipefail
 lyr=$(cat .work/boot-path)
 printf -v line 'let input := readonly_key item 800\n%.0s' {1..285}
 {
-  for i in {1..375}; do printf 'a.lyr\0%s\0' "$line"; done
+  for i in {1..420}; do printf 'a.lyr\0%s\0' "$line"; done
   printf 'end.lyr\0%86sxy//ok\n%86sxy/\0' '' ''
 } | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
-  printf '\0%.0s' {1..375}
+  printf '\0%.0s' {1..420}
   printf 'L8@2:89 Code exceeds 88 columns\t'
   printf 'Break the expression at an argument boundary.\n\0'
 )
@@ -147,10 +147,10 @@ lyr=$(cat .work/boot-path)
 printf -v marks '(),+-.*%.0s' {1..11}
 printf -v rows "$marks\n%.0s" {1..129}
 {
-  for i in {1..375}; do printf 'a.lyr\0%s\0' "$rows"; done
+  for i in {1..450}; do printf 'a.lyr\0%s\0' "$rows"; done
   printf 'end.lyr\0%86sx.//ok\r\n%86sx.\t x\0' '' ''
 } | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
-  printf '\0%.0s' {1..375}
+  printf '\0%.0s' {1..450}
   printf 'L8@2:91 Code exceeds 88 columns\t'
   printf 'Break the expression at an argument boundary.\n\0'
 )
@@ -166,17 +166,17 @@ escape the closing quote. An ordinary interpolation can contain its own
 quotes and braces. The scanner counts their width inside the outer string.
 
 The previous native rule stopped after 298 complete files. This Bash
-replay checks 375 files and a final comment and finding after a quote.
+replay checks 450 files and a final comment and finding after a quote.
 
 ```bash
 set -eo pipefail
 lyr=$(cat .work/boot-path)
 printf -v quoted '"%77s"\n' {1..125}
 {
-  for i in {1..375}; do printf 'a.lyr\0%s\0' "$quoted"; done
+  for i in {1..450}; do printf 'a.lyr\0%s\0' "$quoted"; done
   printf 'end.lyr\0"%86s"//ok\r\n"%86s"x\0' '' ''
 } | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
-  printf '\0%.0s' {1..375}
+  printf '\0%.0s' {1..450}
   printf 'L8@2:89 Code exceeds 88 columns\t'
   printf 'Break the expression at an argument boundary.\n\0'
 )

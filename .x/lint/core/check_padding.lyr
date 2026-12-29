@@ -4,7 +4,7 @@ let env.width.(
   text_width, ends_text, count_quotes, input_byte, advance, advance_pair, code, ignore,
   report_here, scan_byte, scan_bytes, block_line, check_line, foreign, leave_block,
   lyren, mark_column, skip_line, hole_bytes, string, string_escape, character, raw_gap,
-  raw_text, prefix_mode, prefix_ra, check_prefix, interpolation
+  raw_text, prefix_mode, prefix_ra, check_prefix, interpolation, skip_comment
 )
 let env.std.host.(exit, failure, success)
 
@@ -140,8 +140,40 @@ let braces : () -> exit :=
     match (pair, open, end) with
       | ((code, 89, advance, 1), (code, 90, advance, 2), (code, 93, advance, 0)) -> (
         match (text, char) with
-          | ((string, 91, advance, 2), (character, 92, advance, 2)) -> success
+          | ((string, 91, advance, 2), (character, 92, advance, 2)) -> paired_code ()
           | _                                                       -> failure 14
       )
       | _ -> failure 13
+  )
+
+// A pending slash belongs to the next step unless it completes a comment.
+// Check the first and last byte in the ordinary range at the column limit.
+let paired_code : () -> exit :=
+  | () -> (
+    let first := scan_bytes code 40  127 86 88;
+    let last  := scan_bytes code 127 40  86 88;
+    let slash := scan_bytes code 48  47  86 88;
+    let both  := scan_bytes code 47  47  86 88;
+    match (first, last, slash, both) with
+      | (
+        (code,   88, advance_pair),
+        (code,   88, advance_pair),
+        (code,   87, advance),
+        (ignore, 87, skip_comment)
+      ) -> paired_text ()
+      | _ -> failure 15
+  )
+
+let paired_text : () -> exit :=
+  | () -> (
+    let close := scan_bytes string 120 34 90 88;
+    let start := scan_bytes string 120 92 90 88;
+    let plain := scan_bytes string 120 32 90 88;
+    match (close, start, plain) with
+      | (
+        (code, 92, advance_pair),
+        (string_escape, 92, advance_pair),
+        (string, 92, advance_pair)
+      ) -> success
+      | _ -> failure 16
   )
