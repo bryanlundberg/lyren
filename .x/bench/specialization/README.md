@@ -35,7 +35,7 @@ of benchmark sources except for the pass, which uses repository paths.
 
 | Executable | Sources, in order |
 |---|---|
-| generate | `case.lyr`, `generate.lyr` |
+| generate | [generate.lyr](generate.lyr) alone in full Lyren |
 | pass | Dependent checker, specializer and function entry as shown below |
 | program | `operations.lyr`, `body.lyr`, `entry.lyr` |
 | checked | `case.lyr`, `operations.lyr`, `body.lyr`, `verify.lyr` |
@@ -49,10 +49,11 @@ previous one succeeds.
 ```
 w=$(mktemp -d /private/tmp/lyren-scale.XXXXXXXX)
 sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
-tools=$(dirname "$(cat .work/boot-path)")/workspace-tools
+lyr=$(cat .work/boot-path)
+tools=$(dirname "$lyr")/workspace-tools
 b=.x/bench/specialization
 d=lyren/compiler/dependent
-cat "$b"/{case,generate}.lyr > "$w/generate.lyr"
+"$lyr" build --dialect full "$b/generate.lyr" --out "$w/generate"
 bash .x/join.sh "$d"/{arena,syntax,terms,faces,substitution,arithmetic}.lyr \
   "$d"/{monomials,products,composition,transport,glue,rows,kernel{,_paths,_sums}}.lyr \
   "$d"/{higher,kernel_{glue,ends,uses,calls},calls,uses,numbers,paths,univalence}.lyr \
@@ -62,11 +63,11 @@ bash .x/join.sh "$d"/{arena,syntax,terms,faces,substitution,arithmetic}.lyr \
   "$d/tests/function_entry.lyr" > "$w/pass.lyr"
 ```
 
-Compile each named unit with these commands, starting with `generate` and
-`pass`. Repeat for `program` and `checked` after emitting the body.
+Compile the remaining units with these commands, starting with `pass`.
+Repeat for `program` and `checked` after emitting the body.
 
 ```
-name=generate
+name=pass
 "$tools/c0_wide" < "$w/$name.lyr" > "$w/$name.b0"
 "$tools/darwin_arm64" < "$w/$name.b0" > "$w/$name.o"
 /usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
@@ -109,16 +110,20 @@ LRP7 process. It builds the standalone compiler once and shares it between
 the native comparison and specialization cases.
 
 Run the integrated probes’ `native` command with a fresh absolute
-scratch directory containing the current `bind` and `link` executables,
+scratch directory containing the current `bind`, `link`, packed `lyr` and
+its adjacent `workspace-tools` as in the [native probe](../README.md),
 a path without spaces and a writable `reports/`. Use the native
 probe's GNU time, Hyperfine and jq. Run serially because the existing timing
-helpers reuse `result.bin` and `peak.txt`. The hook checks invalid depth,
+helpers reuse `result.bin` and `peak.txt`. The hook checks invalid depth, trailing input,
 a bad trailing declaration and an incorrect key before sampling.
 
 * `reports/specialization-setup.csv` measures the first native build of
   each tool and each source generation once. Wall time includes GNU time
-  and capture through the report driver. Saving and measuring the resulting
-  file happen afterwards. Bootstrap and verifier builds are outside the timer.
+  and capture through the report driver. The `generate` row now includes the
+  packed compiler writing the executable with `--out`. Earlier builds used
+  the standalone S0 compiler and saved its stdout after the timer. The pass
+  build and source generation still save stdout afterwards. Bootstrap and
+  verifier builds are outside the timer.
 * `reports/specialization.csv` measures the pass from process launch through
   output, including parsing, checking and normalization. The checked warmup
   supplies the reference for five single-run Hyperfine launches and five

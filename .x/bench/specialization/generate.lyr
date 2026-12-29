@@ -1,102 +1,164 @@
-let env.core.num.(u32)
-let env.s0.io.(read, write)
+// Generate the dependent source only after reading one complete request.
+let env.core.(
+  arith.(div, rem),
+  array.(vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32, u64),
+  option.(none, some, option),
+  result.(err, ok),
+  text.(str),
+)
 
-let main : u32 -> u32 :=
-  | _ -> (
-    let (kind, form, depth, leaves) := workload 0;
-    let _     := require (read 0 = 4294967295);
-    let count := declarations kind form leaves;
-    let _     := emit "let main :=\n";
-    let _     := emit "  | (step join : u32 -> u32 -> u32) (x : u32) : u32 ->\n";
-    let _     := tree kind form 1 count 2;
-    write 10
+let env.std.(
+  host.(exit, failure, read_input_into, success, write_output),
+  text.builder.(add, add_u64, builder, empty_in, view),
+)
+
+let storage := arena 262144
+
+let main : () -> exit / alloc, fail oom, io, state, diverge :=
+  | () -> (
+    let request : vec u8 := mut (vec.empty_in storage ());
+    read_case request
   )
 
-let declarations : shape -> version -> u32 -> u32 :=
-  | kind form n -> (
-    let _ := prelude form;
+// Read at most one byte past LF. A short read can split a valid request.
+let read_case : mut (vec u8) -> exit / alloc, fail oom, io, state, diverge :=
+  | input when vec.len input < 4 -> (
+    match read_input_into (4 - vec.len input) input with
+      | ok 0 when vec.len input = 3 -> generate input[0] input[1] input[2]
+      | ok 0  -> failure 1
+      | ok _  -> read_case input
+      | err _ -> failure 1
+  )
+  | _                            -> failure 1
+
+let shape := (
+  | repeated
+  | distinct
+  | overloaded
+  | unused
+)
+
+let version := (
+  | generic
+  | concrete
+)
+
+let generate : u8 -> u8 -> u8 -> exit / alloc, fail oom, io, state, diverge :=
+  | mode depth 10 -> (
+    match (scenario mode, leaves depth) with
+      | (some (kind, form), some n) -> (
+        let source := mut (empty_in storage);
+        let count  := declarations kind form n source;
+        add "let main :=\n" source;
+        add "  | (step join : u32 -> u32 -> u32) (x : u32) : u32 ->\n" source;
+        tree kind form 1 count 2 source;
+        add "\n" source;
+        match write_output (str.bytes (view source)) with
+          | ok () -> success
+          | err _ -> failure 1
+      )
+      | _                           -> failure 1
+  )
+  | _ _ _ -> failure 1
+
+// O has the same consecutive keys as d, selected by two overloads.
+let scenario : u8 -> option (shape, version) :=
+  | 82  -> some (repeated,   generic)
+  | 68  -> some (distinct,   generic)
+  | 79  -> some (overloaded, generic)
+  | 85  -> some (unused,     generic)
+  | 114 -> some (repeated,   concrete)
+  | 100 -> some (distinct,   concrete)
+  | 117 -> some (unused,     concrete)
+  | _   -> none
+
+let leaves : u8 -> option u32 :=
+  | 51 -> some 8
+  | 53 -> some 32
+  | 56 -> some 256
+  | _  -> none
+
+let declarations :
+  shape -> version -> u32 -> mut builder -> u32 / alloc, fail oom, state :=
+  | kind form n out -> (
+    match form with
+      | concrete -> ()
+      | generic  -> (
+        add "let apply :=\n" out;
+        add "  | (a : type 0) (f : a -> a -> a) (x y : a) : a -> f x y\n\n" out
+      );
     match kind with
       | repeated   -> n
       | distinct   -> n
       | overloaded -> (
-        let _ := overload 0;
+        add "let or_default :=\n" out;
+        add "  | (fallback value : u32)            : u32 -> value\n" out;
+        add "  | (fallback : u32) (missing : bool) : u32 -> fallback\n\n" out;
         n
       )
       | unused     -> (
-        let _ := match form with
-          | generic  -> idle_bindings n
-          | concrete -> 0;
+        match form with
+          | generic  -> idle_bindings n out
+          | concrete -> ();
         1
       )
   )
 
-let prelude : version -> u32 :=
-  | concrete -> 0
-  | generic  -> (
-    let _ := emit "let apply :=\n";
-    emit "  | (a : type 0) (f : a -> a -> a) (x y : a) : a -> f x y\n\n"
+let idle_bindings : u32 -> mut builder -> () / alloc, fail oom, state :=
+  | 0 _   -> ()
+  | i out -> (
+    add "let idle" out;
+    add_u64 (u64 i) out;
+    add " :=\n  | (f : u32 -> u32 -> u32) -> apply u32 f 0 " out;
+    add_u64 (u64 i) out;
+    add "\n\n" out;
+    idle_bindings (i - 1) out
   )
 
-let overload : u32 -> u32 :=
-  | _ -> (
-    let _ := emit "let or_default :=\n";
-    let _ := emit "  | (fallback value : u32)            : u32 -> value\n";
-    emit "  | (fallback : u32) (missing : bool) : u32 -> fallback\n\n"
-  )
-
-let idle_bindings : u32 -> u32 :=
-  | 0 -> 0
-  | i -> (
-    let _ := emit "let idle";
-    let _ := emit i;
-    let _ := emit " :=\n  | (f : u32 -> u32 -> u32) -> apply u32 f 0 ";
-    let _ := emit i;
-    let _ := emit "\n\n";
-    idle_bindings (i - 1)
-  )
-
-// Print both halves even when they are identical. Sharing must come from
-// specialization, not from references to an already shared source binding.
-let tree : shape -> version -> u32 -> u32 -> u32 -> u32 :=
-  | kind form first n level -> (
-    let _ := indent level;
-    let _ := match n with
-      | 1 -> leaf kind form first
+// Spell out both halves so only specialization can share a subtree.
+let tree :
+  shape -> version -> u32 -> u32 -> u32 -> mut builder ->
+    () / alloc, fail oom, state, diverge :=
+  | kind form first n level out -> (
+    indent level out;
+    match n with
+      | 1 -> leaf kind form first out
       | _ -> (
-        let half := n / 2;
-        let _    := emit "(join\n";
-        let _    := tree kind form first half (level + 1);
-        let _    := write 10;
-        tree kind form (first + half) half (level + 1)
+        let half := div n 2;
+        add "(join\n" out;
+        tree kind form first half (level + 1) out;
+        add "\n" out;
+        tree kind form (first + half) half (level + 1) out
       );
-    write 41
+    add ")" out
   )
 
-let indent : u32 -> u32 :=
-  | 0 -> 0
-  | n -> (
-    let _ := emit "  ";
-    indent (n - 1)
+let indent : u32 -> mut builder -> () / alloc, fail oom, state :=
+  | 0 _   -> ()
+  | n out -> (
+    add "  " out;
+    indent (n - 1) out
   )
 
-let leaf : shape -> version -> u32 -> u32 :=
-  | kind form i -> (
-    let _ := match form with
-      | generic  -> emit "(apply u32 step x "
-      | concrete -> emit "(step x ";
+let leaf : shape -> version -> u32 -> mut builder -> () / alloc, fail oom, state :=
+  | kind form i out -> (
+    match form with
+      | generic  -> add "(apply u32 step x " out
+      | concrete -> add "(step x " out;
     match kind with
-      | repeated   -> emit 1
-      | distinct   -> emit i
-      | overloaded -> selected_key i
-      | unused     -> emit 1
-  )
-
-let selected_key : u32 -> u32 :=
-  | i -> (
-    let (prefix, suffix) := match i % 2 with
-      | 0 -> ("(or_default 0 ", ")")
-      | _ -> ("(or_default ", " true)");
-    let _ := emit prefix;
-    let _ := emit i;
-    emit suffix
+      | repeated   -> add "1" out
+      | unused     -> add "1" out
+      | distinct   -> add_u64 (u64 i) out
+      | overloaded -> (
+        let (prefix, suffix) := match rem i 2 with
+          | 0 -> ("(or_default 0 ", ")")
+          | _ -> ("(or_default ", " true)");
+        add prefix out;
+        add_u64 (u64 i) out;
+        add suffix out
+      )
   )

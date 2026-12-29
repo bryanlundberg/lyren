@@ -58,52 +58,68 @@ let part_failure : part -> bytes :=
 
 let specialization_scale : u32 -> u32 -> u32 :=
   | lyr tmp -> (
-    let dir       := join tmp (literal "specialization");
-    let _         := run (append (literal "mkdir\t") dir) 0;
-    let setup     := literal "case,wall_us,peak_kib,bytes,disk_kib\n";
-    let _         := record ("specialization-setup.csv", setup);
-    let counts    := literal "case,n,roots,steps,joins,locals,";
-    let sizes     := literal "s0_bytes,elf_bytes,elf_disk_kib,s0_disk_kib,";
-    let times     := literal "median_ns,min_ns,max_ns,peak_kib\n";
-    let _         := record ("specialization.csv", cat counts sizes times);
-    let build     := append lyr (literal "\tbuild\t");
-    let generator := append (scale_source "case.lyr") (scale_source "generate.lyr");
-    let gen       := scale_tool dir build "generate" generator;
-    let unit      := specializer_unit "tests/function_entry.lyr";
-    let pass      := scale_tool dir build "scale-pass" unit;
-    let _         := scale_failures dir build gen pass;
-    let _         := scale_depth dir build gen pass "3";
-    let _         := scale_depth dir build gen pass "5";
-    let _         := scale_depth dir build gen pass "8";
+    let dir    := join tmp (literal "specialization");
+    let _      := run (append (literal "mkdir\t") dir) 0;
+    let setup  := literal "case,wall_us,peak_kib,bytes,disk_kib\n";
+    let _      := record ("specialization-setup.csv", setup);
+    let counts := literal "case,n,roots,steps,joins,locals,";
+    let sizes  := literal "s0_bytes,elf_bytes,elf_disk_kib,s0_disk_kib,";
+    let times  := literal "median_ns,min_ns,max_ns,peak_kib\n";
+    let _      := record ("specialization.csv", cat counts sizes times);
+    let build  := append lyr (literal "\tbuild\t");
+    let gen    := scale_generator dir (join tmp (literal "lyr"));
+    let unit   := specializer_unit "tests/function_entry.lyr";
+    let pass   := scale_tool dir build "scale-pass" unit;
+    let _      := scale_failures dir build gen pass;
+    let _      := scale_depth dir build gen pass "3";
+    let _      := scale_depth dir build gen pass "5";
+    let _      := scale_depth dir build gen pass "8";
     out (file (probe_path "specialization.csv"))
   )
 
-let scale_source : bytes -> u32 :=
-  | name -> file (join (literal ".x/bench/specialization") (literal name))
+// The packed compiler writes its executable directly. The standalone
+// compiler and the generator both give their output on stdout.
+let scale_output := (
+  | written_file
+  | captured_bytes u32
+)
+
+let scale_generator : u32 -> u32 -> u32 :=
+  | dir packed -> (
+    let dest := join dir (literal "generate");
+    let full := append packed (literal "\tbuild\t--dialect\tfull\t");
+    let args := literal ".x/bench/specialization/generate.lyr\t--out\t";
+    scale_construct (literal "generate") (cat full args dest) 0 dest written_file
+  )
 
 let scale_tool : u32 -> u32 -> bytes -> u32 -> u32 :=
   | dir build name source -> (
     let src  := stage_file dir "build.lyr" source;
     let dest := join dir (literal name);
-    scale_construct (literal name) (append build src) 0 dest 448
+    scale_construct (literal name) (append build src) 0 dest (captured_bytes 448)
   )
 
 // The first build of each tool and the generation of each input run once.
-// Include GNU time and process startup here. Stop before saving the output.
-let scale_construct : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | label cmd input dest permissions -> (
+// Include GNU time and process startup. Save captured output after the timer.
+let scale_construct : u32 -> u32 -> u32 -> u32 -> scale_output -> u32 :=
+  | label cmd input dest output -> (
     let rss  := probe_path "scale.rss";
     let argv := rss_command rss (append (literal "\t") cmd);
     let (start, ns) := host_monotonic 0;
     let data := run argv input;
     let (stop, end) := host_monotonic 0;
-    let _       := ensure (stop - start < 3600) "Invalid construction time.\n";
-    let later   := (stop - start) * 1000000 + end / 1000;
-    let us      := later - ns / 1000;
-    let peak    := number (buffer (file rss)) 0 0;
-    let _       := save_mode dest data permissions;
+    let _     := ensure (stop - start < 3600) "Invalid construction time.\n";
+    let later := (stop - start) * 1000000 + end / 1000;
+    let us    := later - ns / 1000;
+    let peak  := number (buffer (file rss)) 0 0;
+    let size  := match output with
+      | written_file -> bytes_at dest
+      | captured_bytes permissions -> (
+        let _ := save_mode dest data permissions;
+        length data
+      );
     let row     := cat label (csv_cell us) (peak_cell peak);
-    let storage := append (csv_cell (length data)) (csv_cell (scale_disk dest));
+    let storage := append (csv_cell size) (csv_cell (scale_disk dest));
     let _       := extend "specialization-setup.csv" (cat row storage (lf 0));
     dest
   )
@@ -116,7 +132,8 @@ let scale_disk : u32 -> u32 :=
 
 let scale_failures : u32 -> u32 -> u32 -> u32 -> u32 :=
   | dir build gen pass -> (
-    let _        := scale_reject dir gen (literal "R9\n") 0;
+    let _        := scale_reject dir gen (literal "R9\n")  0;
+    let _        := scale_reject dir gen (literal "R3\nx") 0;
     let request  := literal "U8\n";
     let selector := stage_file dir "case.in" request;
     let source   := run gen selector;
@@ -148,6 +165,9 @@ let scale_verifier : u32 -> u32 -> u32 -> u32 :=
     let unit := cat head body (scale_source "verify.lyr");
     build_from build dir "checked" unit
   )
+
+let scale_source : bytes -> u32 :=
+  | name -> file (join (literal ".x/bench/specialization") (literal name))
 
 let scale_payload : u32 -> u32 -> u32 -> u32 -> u32 :=
   | request sample source body -> (
@@ -184,7 +204,7 @@ let scale_case : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 -> u32 :=
     let _        := out request;
     let selector := stage_file dir "case.in" request;
     let src      := join dir (literal "source.lyr");
-    let input    := scale_construct id gen selector src 384;
+    let input    := scale_construct id gen selector src (captured_bytes 384);
     let body     := run pass input;
     let _        := match twin with
       | 0 -> 0
