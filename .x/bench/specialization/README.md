@@ -50,6 +50,10 @@ using the packed `lyr` below.
 The [statistics writer](core/statistics.lyr) formats six unsigned decimal
 fields with five commas and a final LF. Its [check](core/check_statistics.lyr)
 covers the exact O8 row and the 66-byte limit with six maximum-width values.
+It also checks the expected output of the rejection cases. Invalid requests
+and the wrong leaf key produce no output. An unused ill-typed declaration
+prints `E38@`, the byte offset of its value and LF. All four probes must
+exit with status 1 and leave stderr empty.
 Run `"$lyr" exec --dialect full .x/bench/specialization/core/check_statistics.lyr`.
 
 The [report writer](../core/csv.lyr) appends four setup fields after

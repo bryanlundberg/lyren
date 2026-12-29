@@ -5,10 +5,11 @@ let env.core.(
   failure.(oom),
   mem.(alloc, arena, mut),
   num.(u8, u32),
+  option.(none, some),
   result.(err, ok),
   text.(str),
 )
-let env.statistics.(stats_into)
+let env.statistics.(rejection_into, silent_rejection, stats_into, unused_error)
 let env.std.host.(exit, failure, success)
 
 let storage := arena 2048
@@ -17,7 +18,7 @@ let main : () -> exit / alloc, fail oom, state, diverge :=
   | () -> (
     let row : vec u8 := mut (vec.empty_in storage ());
     fill row;
-    match example row ∧ widest row with
+    match example row ∧ widest row ∧ controls () with
       | true  -> success
       | false -> failure 1
   )
@@ -54,3 +55,28 @@ let widest : mut (vec u8) -> bool / state :=
       | _                   -> false
   )
   | _                         -> false
+
+let controls : () -> bool / state :=
+  | () -> (
+    let row    := mut [u8 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 88, 89];
+    let silent := rejection_into silent_rejection (mut row[0..0]);
+    let small  := rejection_into (unused_error 0) (mut row[0..6]);
+    let zero   := match str.from_utf8 row[0..6] with
+      | ok text -> decide_bool (text = "E38@0\n")
+      | err _   -> false;
+    let count := rejection_into (unused_error 16605) (mut row[0..10]);
+    let exact := match str.from_utf8 row[0..10] with
+      | ok text -> decide_bool (text = "E38@16605\n")
+      | err _   -> false;
+    let wide  := unused_error 4294967295;
+    let short := rejection_into wide (mut row[0..14]);
+    let guard := row[14];
+    let last  := rejection_into wide (mut row[0..15]);
+    match (silent, small, count, short, guard, last, row[15]) with
+      | (some 0, some 6, some 10, none, 88, some 15, 89) -> (
+        match str.from_utf8 row[0..15] with
+          | ok text -> zero ∧ exact ∧ decide_bool (text = "E38@4294967295\n")
+          | err _   -> false
+      )
+      | _                                                -> false
+  )

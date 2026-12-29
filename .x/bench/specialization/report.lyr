@@ -142,30 +142,32 @@ let prepare_verifier : u32 -> u32 :=
 
 let scale_failures : u32 -> u32 -> u32 -> u32 -> u32 :=
   | dir build gen pass -> (
-    let _        := scale_reject dir gen (literal "R9\n")  0;
-    let _        := scale_reject dir gen (literal "R3\nx") 0;
+    let _        := scale_reject dir gen (literal "R9\n")  silent_rejection;
+    let _        := scale_reject dir gen (literal "R3\nx") silent_rejection;
     let request  := literal "U8\n";
     let selector := stage_file dir "case.in" request;
     let source   := run gen selector;
     // A bad, unused declaration must still fail after the reachable root.
     let prefix  := append source (literal "let bad : u32 := ");
     let invalid := append prefix (literal "false\n");
-    let offset  := digits (length prefix);
-    let error   := cat (literal "E38@") offset (lf 0);
-    let _       := scale_reject dir pass invalid error;
+    let _       := scale_reject dir pass invalid (unused_error (length prefix));
     // The right counts and size do not excuse a different leaf key.
     let wrong := literal "let specialized :=\n  | (x2 : u32) : u32 -> op0 x2 2\n";
     let exe   := scale_verifier dir build wrong;
     let data  := scale_payload request (literal "\x01") source wrong;
-    scale_reject dir exe data 0
+    scale_reject dir exe data silent_rejection
   )
 
-let scale_reject : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | dir exe data expected -> (
-    let path   := stage_file dir "reject.in" data;
-    let status := capture exe path;
-    let _      := ensure (status = 1) "Expected a specialization rejection.\n";
-    let _      := ensure (same (stream 1) expected) "Unexpected rejection output.\n";
+let scale_reject : u32 -> u32 -> u32 -> rejection -> u32 :=
+  | dir exe data reason -> (
+    let row := alloc 15;
+    let (valid, end) := rejection_into reason row;
+    let _        := ensure valid "Incomplete rejection output.\n";
+    let expected := record_bytes row 0 end;
+    let path     := stage_file dir "reject.in" data;
+    let status   := capture exe path;
+    let _        := ensure (status = 1) "Expected a specialization rejection.\n";
+    let _        := ensure (same (stream 1) expected) "Unexpected rejection output.\n";
     ensure (length (stream 2) = 0) "Unexpected rejection diagnostic.\n"
   )
 
