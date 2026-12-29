@@ -44,7 +44,9 @@ broken declarations.
 
 The large signature checks that each line stays in a constant-space loop.
 Fewer than 9,099 calls [can nest](../../../lyren/.x/spec/s0/nested-calls.md), so
-the page would end early if a line kept its frame.
+the page would end early if a line kept its frame. Both the source and the
+expected page [repeat the first type line](lines/lines.lyr) 9,098 times
+including the first copy. A buffer one byte short must stay unchanged.
 
 ## Type boundaries
 
