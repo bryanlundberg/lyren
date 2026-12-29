@@ -43,17 +43,32 @@ let initial : ref (slice u8) -> ref (slice u8) -> u32 -> option (u32, bool) :=
       | 0 -> some (1, false)
       | _ -> none
 
-// Keep the first row until the caller can lend a fresh serial table.
-// Return no decision only for a valid first row with more input.
+// The first gap leaves a table to allocate, the contiguous range already
+// seen and the first row to insert. A complete result needs no table.
 let {pub} open_listing :
   ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
-    (option (u32, bool), step) :=
+    (option (u32, bool), u32, u32, step) :=
   | refs base date sha -> match initial date sha (slice.len refs) with
-    | some result -> (some result, invalid)
-    | none -> (
-      let first := daily_row refs base date 0 sha (looking 0);
-      (first_result first (slice.len refs), first)
-    )
+    | some result -> (some result, 0, 0, invalid)
+    | none        -> ordered (slice.len refs) refs base date sha 0 0 (looking 0)
+
+// Every serial from one through high occurred exactly once. No other
+// serial has been seen. A successful read consumes at least its LF.
+let ordered :
+  u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> u32 ->
+    u32 -> search -> (option (u32, bool), u32, u32, step) :=
+  | left refs base date sha at high prior when 0 < left -> (
+    let item := daily_row refs base date at sha prior;
+    match item with
+      | advance (n, next, state) when high < n -> (
+        match first_result item (slice.len refs) with
+          | some result            -> (some result, 0, 0, invalid)
+          | none when n = high + 1 -> ordered (left - 1) refs base date sha next n state
+          | none -> (none, table_size (slice.len refs - at), high, item)
+      )
+      | _                                      -> (some (0, false), 0, 0, invalid)
+  )
+  | _ _ _ _ _ _ _ _ -> (some (0, false), 0, 0, invalid)
 
 let {pub} valid_tag : ref (slice u8) -> u32 -> bool :=
   | date serial -> 0 < serial ∧ valid_date date
@@ -85,8 +100,8 @@ let {pub} write_suffix : mut (slice u8) -> u32 -> u32 -> bool / state :=
 let {pub} table_size : u32 -> u32 :=
   | length -> (div length 36 + 1) * 4
 
-// Only a valid first row followed by more input needs a serial table.
-// Keep that row for insertion before reading the next one.
+// Finish a row when no bytes follow. The caller checks uniqueness first,
+// including for a retry on the last row.
 let {pub} first_result : step -> u32 -> option (u32, bool) :=
   | item end -> match item with
     | invalid -> some (0, false)
@@ -95,11 +110,12 @@ let {pub} first_result : step -> u32 -> option (u32, bool) :=
       | false -> none
 
 // A retry stays provisional until even the last serial is unique.
+// Check the prefix before the table, which only holds later serials.
 // Return no decision only when another row remains to be read.
 let {pub} record_serial :
-  mut (slice u8) -> u32 -> u32 -> u32 -> search -> option (u32, bool) / state :=
-  | seen serial next end state -> (
-    match next ≤ end ∧ remember seen serial with
+  mut (slice u8) -> u32 -> u32 -> u32 -> search -> u32 -> option (u32, bool) / state :=
+  | seen serial next end state high -> (
+    match high < serial ∧ next ≤ end ∧ remember seen serial with
       | false -> some (0, false)
       | true  -> match decide_bool (next = end) with
         | true  -> some (finish state)

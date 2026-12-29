@@ -22,15 +22,17 @@ let env.std.(
   text.rules.substrings.(is_slice),
 )
 
-let dates          := arena 2048
+let listing_storage := arena 2048
 
-let id_storage     := arena 256
+let dates           := arena 2048
 
-let storage        := arena 128
+let id_storage      := arena 256
 
-let tail_storage   := arena 128
+let storage         := arena 128
 
-let suffix_storage := arena 128
+let tail_storage    := arena 128
+
+let suffix_storage  := arena 128
 
 // Compare every possible last byte with the standard numeric decoder.
 let main : () -> exit / alloc, fail problem, state :=
@@ -40,7 +42,7 @@ let main : () -> exit / alloc, fail problem, state :=
     match vec.append text id with
       | ok _ when vec.len id = 40 -> (
         match last_byte (mut id[0..40]) 256 with
-          | 0 -> serials ()
+          | 0 -> consecutive ()
           | _ -> failure 17
       )
       | _                         -> failure 16
@@ -58,6 +60,39 @@ let last_byte : mut (slice u8) -> u32 -> u32 / state :=
   )
   | _ left -> left
 
+// Consecutive serials need no table, even when a retry was found early.
+// A gap with a row behind it allocates only for the two remaining rows.
+let consecutive : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let base := str.bytes "refs/tags/nightly-";
+    let date := str.bytes "2026-12-26";
+    let sha  := str.bytes "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let data : vec u8 := mut (vec.empty_in listing_storage ());
+    let other := str.bytes "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let _     := vec.append (str.bytes "refs/tags/nightly-2026-12-26.1 ") data;
+    let _     := vec.append sha data;
+    let _     := vec.append (str.bytes "\nrefs/tags/nightly-2026-12-26.2 ") data;
+    let _     := vec.append other data;
+    let _     := vec.append (str.bytes "\nrefs/tags/nightly-2026-12-26.5 ") data;
+    let _     := vec.append other data;
+    let _     := vec.append (str.bytes "\nrefs/tags/nightly-2026-12-26.3 ") data;
+    let _     := vec.append other data;
+    let _     := vec.append (str.bytes "\n") data;
+    match vec.len data with
+      | 288 -> (
+        let prefix := open_listing data[0..144] base date sha;
+        let sparse := open_listing data[0..288] base date sha;
+        match prefix with
+          | (some (1, true), 0, 0, invalid) -> (
+            match sparse with
+              | (none, 20, 2, advance (5, 216, retry 1)) -> serials ()
+              | _                                        -> failure 40
+          )
+          | _                               -> failure 42
+      )
+      | _   -> failure 41
+  )
+
 // The bad cursor must not claim a slot. Both odd serials start in the
 // second slot, so accepting the last one requires a probe across the end.
 let serials : () -> exit / alloc, fail problem, state :=
@@ -67,11 +102,11 @@ let serials : () -> exit / alloc, fail problem, state :=
     put_u32 little 0 b;
     match vec.len b with
       | 8 -> (
-        let over  := record_serial (mut b[0..8]) 1 3 2 (retry   1);
-        let first := record_serial (mut b[0..8]) 1 1 2 (retry   1);
-        let again := record_serial (mut b[0..8]) 1 2 2 (retry   1);
-        let last  := record_serial (mut b[0..8]) 3 2 2 (retry   1);
-        let full  := record_serial (mut b[0..8]) 2 2 2 (looking 3);
+        let over  := record_serial (mut b[0..8]) 1 3 2 (retry   1) 0;
+        let first := record_serial (mut b[0..8]) 1 1 2 (retry   1) 0;
+        let again := record_serial (mut b[0..8]) 1 2 2 (retry   1) 0;
+        let last  := record_serial (mut b[0..8]) 3 2 2 (retry   1) 0;
+        let full  := record_serial (mut b[0..8]) 2 2 2 (looking 3) 0;
         match (over, first, again, last, full) with
           | (some (0, false), none, some (0, false), some (1, true), some (0, false)) ->
             partial_slots ()
@@ -90,9 +125,9 @@ let partial_slots : () -> exit / alloc, fail problem, state :=
     put_u32 little 255 b;
     match vec.len b with
       | 12 -> (
-        let left := record_serial (mut b[0..11]) 1 72  144 (retry 1);
-        let last := record_serial (mut b[0..11]) 3 144 144 (retry 1);
-        let full := record_serial (mut b[0..11]) 5 144 144 (retry 1);
+        let left := record_serial (mut b[0..11]) 1 72  144 (retry 1) 0;
+        let last := record_serial (mut b[0..11]) 3 144 144 (retry 1) 0;
+        let full := record_serial (mut b[0..11]) 5 144 144 (retry 1) 0;
         let tail := (u32 b[8], u32 b[9], u32 b[10]);
         match (left, last, full, u32 b[0], u32 b[4], tail) with
           | (none, some (1, true), some (0, false), 3, 1, (255, 0, 0)) -> suffixes ()
@@ -226,17 +261,17 @@ let opening : () -> exit :=
     let extra :=
       str.bytes
         "refs/tags/nightly-2026-12-26.9 0123456789abcdef0123456789ABCDEF01234567\nx";
-    let (done, first) := open_listing extra base date sha;
-    let (fresh, _) := open_listing empty base date sha;
-    let (bad, _) := open_listing empty base date empty;
-    match (done, first, fresh, bad) with
-      | (none, advance (9, 72, retry 9), some (1, false), some (0, false)) -> (
+    let (done, room, high, first) := open_listing extra base date sha;
+    let (fresh, _, _, _) := open_listing empty base date sha;
+    let (bad, _, _, _) := open_listing empty base date empty;
+    match (done, room, high, first, fresh, bad) with
+      | (none, 12, 0, advance (9, 72, retry 9), some (1, false), some (0, false)) -> (
         match (prepare date sha 0, prepare date sha 73, prepare empty sha 0) with
           | (complete (1, false), scan_with (12, looking 0), complete (0, false)) ->
             runs ()
           | _ -> failure 14
       )
-      | _                                                                  -> failure 13
+      | _ -> failure 13
   )
 
 let runs : () -> exit :=

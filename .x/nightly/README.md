@@ -139,15 +139,18 @@ of a digit. [The planner test](core/check_refs.lyr) compares every
 possible final byte with the [numeric decoder](../../lyren/std/num/words/hex.lyr).
 Only 40 or 64 digits immediately followed by LF complete a row, including
 after a match. An overlong field fails without scanning its remainder.
-`first_result` finishes a single row or rejects a malformed first row.
-Only a valid first row with more input needs a zeroed table. The
-[planner](version.lyr) sizes that table on demand and passes the saved
-row straight to the insertion loop. The length-only `prepare` entry point
-shares the same validation and empty-list decision.
-The loop stays there because the
-[module writer](../../lyren/modules/border.lyr) rejects a writable buffer
-alongside another buffer at the S0 boundary.
-`record_serial` checks for duplicates through the last row.
+The full reader counts consecutive serials starting at one. Every number
+through that count has appeared exactly once, even when a retry has already
+matched. A repeat in that range is invalid. The last row can finish without
+a table if it is the first gap. Empty and single-row inputs also need no table.
+
+At the first gap with more rows to read, the [adapter](version.lyr)
+allocates a zeroed table sized for the remaining bytes, including the gap
+row. It inserts that saved row before reading another. `record_serial`
+checks each serial against the initial range and the table through the last
+row. The [module writer](../../lyren/modules/border.lyr) requires the
+writable table to cross the S0 boundary separately from the listing.
+The length-only `prepare` entry point still gives a worst-case size.
 For a valid tag, `tag_layout` counts the 19 bytes of `nightly-YYYY-MM-DD.`
 and the decimal digits. The adapter allocates the final buffer once and
 copies the prefix and date. `write_suffix` checks the remaining length
