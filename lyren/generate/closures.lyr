@@ -483,7 +483,34 @@ let bind_held_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // runs before it.
 let apply_value : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b node -> (
-    let head  := first_child b node;
+    let head   := first_child b node;
+    let prefix := unwrapped b head;
+    let callee := first_child b prefix;
+    let join   := match true with
+      | _ when opposite (node_with b prefix tree_apply 0) -> false
+      | _ when 0 < node_detail b node -> false
+      | _ when 0 < node_fact b prefix -> false
+      | _ -> match node_kind b (unwrapped b callee) with
+        // A prelude member has its own calling convention.
+        | 26 -> 0 < find_local g b (first_child b (unwrapped b callee))
+        | 30 -> true
+        | _  -> false;
+    match join with
+      | false -> apply_head g b node head
+      | true  -> (
+        // A stored function needs all inputs at dispatch. Read (p.f x) y
+        // as p.f x y, then restore the prefix even on failure. A pipeline
+        // keeps its own order of evaluation.
+        let last   := last_sibling b callee;
+        let _      := store_word b (last + 16) (next_sibling b head);
+        let result := apply_head g b node callee;
+        let _      := store_word b (last + 16) 0;
+        result
+      )
+  )
+
+let apply_head : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b node head -> (
     let at    := node_start b node;
     let whole := load_word g 100;
     let kind  := node_kind b (unwrapped b head);
@@ -493,21 +520,14 @@ let apply_value : bytes -> bytes -> u32 -> (u32, u32) :=
       | _                          -> run_early g b (piped_input b node) 0 0 at;
     let (ty, operand) := lower_applied_head g b head;
     let _ := store_word g 100 whole;
-    match true with
-      | _ when generation_failed g -> (0, 0)
-      | _ when is_arrow ty         -> failed_pair (lacking g lacking_recursion at)
-      | _ when is_stored ty   ->
-        call_kept g b ty operand (next_sibling b head) early node
-      | _ when is_function ty -> (
-        let argument := next_sibling b head;
-        call_function g b ty operand (shape_code g ty) argument early node
-      )
-      | _                     -> not_lowered g at
+    apply_rest g b ty operand (next_sibling b head) early node lacking_expression
   )
 
-// Arguments left over apply to the function that a call gives, after it.
-let apply_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b ty operand rest early node -> (
+// Apply a head or the result of a call to the remaining arguments. A non-callable
+// head is an unsupported expression, a non-callable result has an extra input.
+let apply_rest :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b ty operand rest early node reason -> (
     let at := node_start b node;
     match true with
       | _ when generation_failed g -> (0, 0)
@@ -515,7 +535,30 @@ let apply_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
       | _ when is_stored ty        -> call_kept g b ty operand rest early node
       | _ when is_function ty ->
         call_function g b ty operand (shape_code g ty) rest early node
-      | _                     -> failed_pair (lacking g lacking_input at)
+      | _                     -> failed_pair (lacking g reason at)
+  )
+
+// Direct calls and dispatchers pass on the same remaining arguments. If
+// the result is called, the tail position and any piped input go to that call.
+let finish_call :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 ->
+    u32 -> (u32, u32) :=
+  | g b index given pattern argument count ran named node whole rest -> (
+    let at := node_start b node;
+    let (now, later) := match rest with
+      | 0 -> (whole, whole)
+      | _ when whole = argument -> (0, rest)
+      | _                       -> (0, whole);
+    let left := match rest with
+      | 0 -> ran
+      | _ -> 0;
+    let _ := store_word g 100 now;
+    let (result, value) :=
+      step_into g b index given pattern argument count left named at;
+    let _ := store_word g 100 later;
+    match rest with
+      | 0 -> (result, value)
+      | _ -> apply_rest g b result value rest ran node lacking_input
   )
 
 // Walk inputs and arguments together. What is left is the first input that

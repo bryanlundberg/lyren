@@ -161,8 +161,10 @@ point. Count its obligations separately from the number of samples.
 
 Keep a family's shards in `<domain>/<family>/`, where the domain is the
 word after its code above, such as `inference/application/` for INF.APP.
-Name shards for shared behavior, as in `boundaries.lyr`. Keep IDs, verdicts
-and serials out of file names. Moving a case between shards preserves its ID.
+Name shards for shared behavior, as in [boundaries.lyr](inference/application/boundaries.lyr)
+or [selections.lyr](inference/application/selections.lyr) for calls through fields
+and array elements. Keep IDs, verdicts and serials out of file names.
+Moving a case between shards preserves its ID.
 
 ## Authoring
 

@@ -371,6 +371,10 @@ a slice or vec. In `(| n -> n + 1) xs[0]` for `xs : ref (vec u8)`, the input
 is a byte. Reading it can still fail with `bounds`. A range names a view
 and cannot supply the element type this way. See
 [INF.APP.356–372](../.x/tests/inference/application/loans.lyr).
+A call through a field or an array element can tell its result type.
+For `p.f : () -> u8`, the addition in `(| n -> n + 1) (p.f ())` wraps
+at 256. The call still checks its arguments and runs once, before the
+clause body. See [INF.APP.409–414](../.x/tests/inference/application/selections.lyr).
 Bitwise `&`, `|` and `^` take the width in the same way. For `<<` and `>>` only
 the left operand sets it. The shift count must still fit the width, see
 [INF.APP.235–242](../.x/tests/inference/application/boundaries.lyr).
