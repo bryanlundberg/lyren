@@ -1,0 +1,89 @@
+// A transition may update pending state or commit a result with evidence.
+// The runner owns the publication count and the terminal state.
+let env.core.num.(nat)
+
+let env.core.proof.(elim, refl)
+
+let env.core.universe.(type)
+
+let change :=
+  | (s r : type 0) : type 0 -> (
+    | pending   s
+    | committed r
+  )
+
+let machine :=
+  | (s e r : type 0) (permit : s -> e -> r -> type 0) : type 0 ->
+    ∀ (x : s) (msg : e) -> change s (y : r, permit x msg y)
+
+let history :=
+  | (e : type 0) : type 0 -> (
+    | begin
+    | then_step (history e, e)
+  )
+
+let ledger :=
+  | (s r : type 0) : type 0 -> (change s r, nat)
+
+let record :=
+  | (s r : type 0) (ok : r -> type 0) (n : nat) (op : change s (y : r, ok y))
+    : ledger s r ->
+      elim (
+        | (v : change s (y : r, ok y)) -> ledger s r
+      ) (| (x : s) -> (pending x, n)) (
+        | (p : (y : r, ok y)) -> (committed p.0, n + 1)
+      ) op
+
+let advance :=
+  | (s e r : type 0) (ok : s -> e -> r -> type 0) (step : machine s e r ok)
+    (old : ledger s r) (msg : e) : ledger s r ->
+      elim (| (v : change s r) -> ledger s r) (
+        | (x : s) -> record s r (ok x msg) old.1 (step x msg)
+      ) (| (y : r) -> (committed y, old.1)) old.0
+
+let run :=
+  | (s e r : type 0) (ok : s -> e -> r -> type 0) (step : machine s e r ok) (start : s)
+    (xs : history e) : ledger s r ->
+      elim (| (ys : history e) -> ledger s r) (pending start, 0) (
+        | (p : (history e, e)) (old : ledger s r) -> advance s e r ok step old p.1
+      ) xs
+
+// Count publication effects independently. Pending has zero, committed one.
+let count :=
+  | (s r : type 0) (v : change s r) : nat ->
+    elim (| (w : change s r) -> nat) (| (x : s) -> 0) (| (y : r) -> 1) v
+
+let balanced :=
+  | (s r : type 0) (l : ledger s r) : type 0 -> l.1 = count s r l.0
+
+let record_balanced := opaque
+  | (s r : type 0) (ok : r -> type 0) (n : nat) (empty : n = 0)
+    (op : change s (y : r, ok y)) : balanced s r (record s r ok n op) ->
+      elim (
+        | (v : change s (y : r, ok y)) -> balanced s r (record s r ok n v)
+      ) (| (x : s) -> empty) (| (p : (y : r, ok y)) -> (| i -> empty i + 1)) op
+
+let preserves := opaque
+  | (s e r : type 0) (ok : s -> e -> r -> type 0) (step : machine s e r ok) (msg : e)
+    (v : change s r) (n : nat)
+    : (balanced s r (v, n) -> balanced s r (advance s e r ok step (v, n) msg)) ->
+      elim (
+        | (w : change s r) ->
+          balanced s r (w, n) -> balanced s r (advance s e r ok step (w, n) msg)
+      ) (
+        | (x : s) (h : n = 0) -> record_balanced s r (ok x msg) n h (step x msg)
+      ) (| (y : r) (h : n = 1) -> h) v
+
+let once := opaque
+  | (s e r : type 0) (ok : s -> e -> r -> type 0) (step : machine s e r ok) (start : s)
+    (xs : history e) : balanced s r (run s e r ok step start xs) ->
+      elim (| (ys : history e) -> balanced s r (run s e r ok step start ys)) refl (
+        | (p : (history e, e)) (ih : balanced s r (run s e r ok step start p.0)) ->
+          preserves s e r ok step p.1 (
+            run s e r ok step start p.0
+          ).0 (run s e r ok step start p.0).1 ih
+      ) xs
+
+let terminal :=
+  | (s e r : type 0) (ok : s -> e -> r -> type 0) (step : machine s e r ok) (y : r)
+    (msg : e) : advance s e r ok step (committed y, 1) msg = (committed y, 1) -> refl

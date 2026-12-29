@@ -8,16 +8,25 @@ let env.s0.mem.(bytes, size)
 let worker_version := "lyren-b0-worker-v1\n"
 
 let worker_command : u32 -> u32 -> u32 :=
-  | path cmd -> (
-    let _ := ensure (0 < path) "Expected an absolute worker path.";
-    let _ := ensure (record_byte path 0 = 47) "Expected an absolute worker path.";
+  | path next -> (
+    let _   := ensure (0 < path) "Expected an absolute worker path.";
+    let _   := ensure (record_byte path 0 = 47) "Expected an absolute worker path.";
+    let b   := scratch 0;
+    let cmd := match matches next "--lease-ms" with
+      | false -> next
+      | true  -> (
+        let ms := read_count (option 4) 0 0;
+        let _  := ensure (0 < ms) "Expected --lease-ms N from 1 to 999999999.";
+        let _  := store_word b lease_cell ms;
+        let _  := store_word b command_cell (load_word b command_cell + 2);
+        option 3
+      );
     let _ := match cmd with
       | _ when build_request cmd                 -> 0
       | _ when matches cmd "--build-trace"       -> 0
       | _ when matches cmd "--save-checkpoint"   -> 0
       | _ when matches cmd "--resume-checkpoint" -> 0
       | _ -> fail "Expected a build command after --b0-worker FILE.";
-    let b := scratch 0;
     let _ := store_word b worker_cell path;
     let _ := store_word b command_cell (load_word b command_cell + 2);
     cli_main 0
@@ -30,7 +39,7 @@ let worker_unit : u32 -> u32 -> u32 :=
     | 0    -> c0_unit target unit
     | path -> (
       let start := trace_time 0;
-      match dispatch_unit path unit with
+      match leased_unit path unit start (load_word (scratch 0) lease_cell) with
         | 0     -> (
           let _ := trace_event "worker.fallback" start 0;
           c0_unit target unit
@@ -38,6 +47,23 @@ let worker_unit : u32 -> u32 -> u32 :=
         | image -> (
           let _ := trace_event "worker.accepted" start (length image);
           image
+        )
+    )
+
+// The private child and its descriptors identify this one attempt. Only
+// the coordinator samples time. Admission follows verification, even when
+// no timer event ran during compilation. A local retry has its own authority.
+let leased_unit : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path unit start ms -> match ms with
+    | 0 -> dispatch_unit path unit
+    | _ -> (
+      let issued := host_monotonic 0;
+      match dispatch_unit path unit with
+        | 0 -> 0
+        | image when lease_live issued (host_monotonic 0) ms -> image
+        | _ -> (
+          let _ := trace_event "worker.expired" start 0;
+          0
         )
     )
 

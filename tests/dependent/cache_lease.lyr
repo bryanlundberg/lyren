@@ -1,0 +1,209 @@
+// After commit_machine.lyr. One run, node and generation. Only the
+// coordinator observes time. The wire carries no absolute timestamp.
+let domain : type 0 := (
+  | coordinator
+  | remote
+)
+
+let instant :=
+  | (owner : domain) : type 0 -> (d : domain, (d = owner, nat))
+
+let local :=
+  | (n : nat) : instant coordinator -> (coordinator, (refl, n))
+
+let ticks :=
+  | (t : instant coordinator) : nat -> t.1.1
+
+// An assignment pairs the attempt number with an exclusive deadline.
+// A receipt pairs the attempt with an independently verified result.
+let assignment := (nat, nat)
+
+let receipt    := (nat, nat)
+
+let phase : type 0 := (
+  | ready nat
+  | held  assignment
+)
+
+let state := (nat, phase)
+
+let command : type 0 := (
+  | tick
+  | claim  nat
+  | renew  (nat, instant coordinator)
+  | cancel nat
+  | finish receipt
+)
+
+let event : type 0 := (
+  | restart
+  | observe (instant coordinator, command)
+)
+
+// Every publishing edge must supply the old lease, the exact finish event
+// and all three comparisons. Changing a branch cannot weaken this type.
+let permit :=
+  | (old : state) (msg : event) (r : receipt) : type 0 -> (
+    a : assignment,
+    (
+      old.1 = held a,
+      (
+        t : instant coordinator,
+        (msg = observe (t, finish r), (old.0 ≤ ticks t, (ticks t < a.1, a.0 = r.0)))
+      )
+    )
+  )
+
+let edge :=
+  | (x : state) (msg : event) : type 0 -> change state (y : receipt, permit x msg y)
+
+// Compute the guard with evidence on both sides. Equality means due.
+let order :=
+  | (x y : nat) : type 0 -> (
+    | early (x < y)
+    | due   (y ≤ x)
+  )
+
+let raise_order :=
+  | (x y : nat) (p : order x y) : order (x + 1) (y + 1) ->
+    elim (
+      | (q : order x y) -> order (x + 1) (y + 1)
+    ) (| (h : x < y) -> early h) (| (h : y ≤ x) -> due h) p
+
+let compare : ∀ (y x : nat) -> order x y := elim (
+  | (y : nat) -> ∀ (x : nat) -> order x y
+) (| (x : nat) -> due refl) (
+  | (y : nat) (prev : ∀ (x : nat) -> order x y) ->
+    elim (| (x : nat) -> order x (y + 1)) (early refl) (
+      | (x : nat) (ih : order x (y + 1)) -> raise_order x y (prev x)
+    )
+)
+
+let comparison :=
+  | (x y : nat) : type 0 -> (
+    | different
+    | same (x = y)
+  )
+
+let matches :=
+  | (x : nat) : type 0 -> ∀ (y : nat) -> comparison x y
+
+let zero : matches 0 := elim (| (y : nat) -> comparison 0 y) (same refl) (
+  | (y : nat) (ih : comparison 0 y) -> different
+)
+
+let successor :=
+  | (x : nat) (prev : matches x) : matches (x + 1) ->
+    elim (| (y : nat) -> comparison (x + 1) y) different (
+      | (y : nat) (ih : comparison (x + 1) y) ->
+        elim (
+          | (v : comparison x y) -> comparison (x + 1) (y + 1)
+        ) different (| (h : x = y) -> same (| i -> h i + 1)) (prev y)
+    )
+
+let check : ∀ (x : nat) -> matches x := elim matches zero successor
+
+let if_current :=
+  | (x y : nat) (b : type 0) (no : b) (yes : x = y -> b) : b ->
+    elim (| (v : comparison x y) -> b) no yes (check x y)
+
+let timed :=
+  | (last : nat) (a : assignment) (t : instant coordinator) (cmd : command) : type 0 ->
+    edge (last, held a) (observe (t, cmd))
+
+let accept :=
+  | (last : nat) (a : assignment) (t : instant coordinator) (r : receipt)
+    (forward : last ≤ ticks t) (live : ticks t < a.1) : timed last a t (finish r) ->
+      if_current a.0 r.0 (timed last a t (finish r)) (pending (ticks t, held a)) (
+        | (id : a.0 = r.0) ->
+          committed (r, (a, (refl, (t, (refl, (forward, (live, id)))))))
+      )
+
+// The coordinator chooses a deadline within its run budget. A duplicate
+// extension cannot accumulate time. A reordered extension cannot shorten it.
+let extend :=
+  | (end : nat) (proposal : instant coordinator) : nat ->
+    elim (| (v : order end (ticks proposal)) -> nat) (
+      | (longer : end < ticks proposal) -> ticks proposal
+    ) (| (older : ticks proposal ≤ end) -> end) (compare (ticks proposal) end)
+
+let released :=
+  | (a : assignment) : phase -> ready (a.0 + 1)
+
+let active :=
+  | (last : nat) (a : assignment) (t : instant coordinator) (forward : last ≤ ticks t)
+    (live : ticks t < a.1) (cmd : command) : timed last a t cmd ->
+      elim (timed last a t) (pending (ticks t, held a)) (
+        | (ttl : nat) -> pending (ticks t, held a)
+      ) (
+        | (p : (nat, instant coordinator)) ->
+          if_current a.0 p.0 (timed last a t (renew p)) (pending (ticks t, held a)) (
+            | (id : a.0 = p.0) -> pending (ticks t, held (a.0, extend a.1 p.1))
+          )
+      ) (
+        | (n : nat) ->
+          if_current a.0 n (timed last a t (cancel n)) (pending (ticks t, held a)) (
+            | (id : a.0 = n) -> pending (ticks t, released a)
+          )
+      ) (| (r : receipt) -> accept last a t r forward live) cmd
+
+let start :=
+  | (n now : nat) (cmd : command) : phase ->
+    elim (| (c : command) -> phase) (ready n) (| (ttl : nat) -> held (n, now + ttl)) (
+      | (p : (nat, instant coordinator)) -> ready n
+    ) (| (i : nat) -> ready n) (| (r : receipt) -> ready n) cmd
+
+let sample :=
+  | (last : nat) (p : phase) (t : instant coordinator) (cmd : command)
+    (forward : last ≤ ticks t) : edge (last, p) (observe (t, cmd)) ->
+      elim (| (q : phase) -> edge (last, q) (observe (t, cmd))) (
+        | (n : nat) -> pending (ticks t, start n (ticks t) cmd)
+      ) (
+        | (a : assignment) ->
+          elim (| (v : order (ticks t) a.1) -> timed last a t cmd) (
+            | (live : ticks t < a.1) -> active last a t forward live cmd
+          ) (
+            | (expired : a.1 ≤ ticks t) -> pending (ticks t, released a)
+          ) (compare a.1 (ticks t))
+      ) p
+
+let revoke :=
+  | (p : phase) : phase ->
+    elim (| (q : phase) -> phase) (| (n : nat) -> ready n) released p
+
+// On regression revoke the live attempt. Only restart can reset the clock
+// origin. The next unused attempt survives restart in this model.
+let lease : machine state event receipt permit :=
+  | x msg ->
+    elim (edge x) (pending (0, revoke x.1)) (
+      | (p : (instant coordinator, command)) ->
+        elim (| (v : order (ticks p.0) x.0) -> edge x (observe p)) (
+          | (back : ticks p.0 < x.0) -> pending (x.0, revoke x.1)
+        ) (
+          | (forward : x.0 ≤ ticks p.0) -> sample x.0 x.1 p.0 p.1 forward
+        ) (compare x.0 (ticks p.0))
+    ) msg
+
+let initial : state := (0, ready 1)
+
+let replay := run state event receipt permit lease initial
+
+let unique :=
+  | (xs : history event) : balanced state receipt (replay xs) ->
+    once state event receipt permit lease initial xs
+
+// Each equality checks an edge of the same run, including the old finish
+// arriving after retry. Small tick values limit conversion work only.
+let step := advance state event receipt permit lease
+
+let live : ledger state receipt := (pending (1, held (1, 2)), 0)
+
+let free : ledger state receipt := (pending (2, ready 2), 0)
+
+let retry : ledger state receipt := (pending (2, held (2, 3)), 0)
+
+let won : ledger state receipt := (committed (2, 8), 1)
+
+let at :=
+  | (x : ledger state receipt) (n : nat) (cmd : command) : ledger state receipt ->
+    step x (observe (local n, cmd))

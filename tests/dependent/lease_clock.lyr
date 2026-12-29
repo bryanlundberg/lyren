@@ -1,0 +1,79 @@
+// After lyren/std/proof/{numbers,words}.lyr. Name the intermediates in
+// build/lease.lyr. Normalized fractions count nanoseconds within a second.
+let billion : nat := 1000000000
+
+let million : nat := 1000000
+
+let end_ns :=
+  | (ns ms : nat) : nat -> ns + million * remainder ms 1000
+
+let limit :=
+  | (ns ms : nat) : nat -> quotient ms 1000 + quotient (end_ns ns ms) billion
+
+let fraction :=
+  | (ns ms : nat) : nat -> remainder (end_ns ns ms) billion
+
+let split_deadline := opaque
+  | (ns ms : nat) : billion * limit ns ms + fraction ns ms = ns + million * ms ->
+    same_number (billion * limit ns ms + fraction ns ms) (ns + million * ms) (
+      at_most (parts (end_ns ns ms) billion refl)
+        + million * at_most (parts ms 1000 refl)
+    ) (
+      at_least (parts (end_ns ns ms) billion refl)
+        + million * at_least (parts ms 1000 refl)
+    )
+
+let fits_end := opaque
+  | (ns ms : nat) (valid : ns < billion) : end_ns ns ms < two 32 ->
+    valid + million * remainder_below ms 1000 refl
+
+let fits_limit := opaque
+  | (ns ms : nat) (valid : ns < billion) (bound : ms < billion)
+    : limit ns ms < two 32 ->
+      otherwise (limit ns ms) 4294967295 (
+        | (bad : 4294967295 < limit ns ms) ->
+          billion * bad + at_most (split_deadline ns ms) + valid + million * bound
+      )
+
+let elapsed := opaque
+  | (start now : nat) (forward : start ≤ now) (fits : now < two 32)
+    : sub 32 now start + start = now ->
+      meaning (exact_sub 32 (itself now) (itself start) forward fits)
+
+// The two accepting branches, expressed against an unbounded deadline.
+let before_second := opaque
+  | (start now ns part ms : nat) (forward : start ≤ now) (fits : now < two 32)
+    (valid : part < billion) (early : sub 32 now start < limit ns ms)
+    : billion * now + part < billion * start + ns + million * ms ->
+      billion * at_least (elapsed start now forward fits)
+        + valid
+        + billion * early
+        + at_most (split_deadline ns ms)
+
+let within_second := opaque
+  | (start now ns part ms : nat) (forward : start ≤ now) (fits : now < two 32)
+    (equal : sub 32 now start = limit ns ms) (early : part < fraction ns ms)
+    : billion * now + part < billion * start + ns + million * ms ->
+      billion * at_least (elapsed start now forward fits)
+        + billion * at_most equal
+        + early
+        + at_most (split_deadline ns ms)
+
+// After ruling out clock regression, the complementary branches expire.
+let on_boundary := opaque
+  | (start now ns part ms : nat) (forward : start ≤ now) (fits : now < two 32)
+    (equal : sub 32 now start = limit ns ms) (late : fraction ns ms ≤ part)
+    : billion * start + ns + million * ms ≤ billion * now + part ->
+      at_least (split_deadline ns ms)
+        + billion * at_least equal
+        + late
+        + billion * at_most (elapsed start now forward fits)
+
+let after_second := opaque
+  | (start now ns part ms : nat) (forward : start ≤ now) (fits : now < two 32)
+    (late : limit ns ms < sub 32 now start)
+    : billion * start + ns + million * ms ≤ billion * now + part ->
+      at_least (split_deadline ns ms)
+        + remainder_below (end_ns ns ms) billion refl
+        + billion * late
+        + billion * at_most (elapsed start now forward fits)

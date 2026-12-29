@@ -114,7 +114,9 @@ done
 
 Expect `worker.accepted` then `action.built` on the first run. The second
 has `action.exact` and no worker event. The option applies to `build`, `test`,
-`task` and `ci`. Only a binary or suite that still needs C0 after the enabled
+`task` and `ci`. Add [`--lease-ms N`](leases.md) immediately after the worker
+path to reject replies at or after the client's monotonic deadline.
+Only a binary or suite that still needs C0 after the enabled
 reuse checks can start a worker. Linking, specialization, suite expansion,
 diagnostics, publication and execution of tests stay with the client.
 
@@ -122,7 +124,7 @@ The client invokes `FILE --b0-stdio` once per request. Both sides use the
 same packed C0 compiler. The worker needs no checkout. It inherits the
 current directory and process permissions, with an empty environment.
 The protocol discloses the complete prepared S0 unit. There is no sandbox,
-authentication, timeout or network transport. A stalled child can block a
+authentication, forced timeout or network transport. A stalled child can block a
 lane. A dishonest child can supply arbitrary code. Use only tools you would
 trust to build the program directly.
 
@@ -279,6 +281,8 @@ compiler passes, semantic budgets or whether a test passed.
 Use a single coordinator per run before attempting failover. A worker
 pulls work. Only the coordinator can change a node's state. The following
 operations describe the proposed protocol, independent of transport.
+The [checked lease machine](leases.md#checked-transitions) covers one node
+of one generation with serialized coordinator decisions.
 
 | Operation | Decision |
 | --- | --- |
@@ -438,6 +442,7 @@ when none is reported. Avoid summing nested events as network transfers.
 | `action.exact`, `action.consumer` | The S0 product matched locally by full inputs or after comparing the reachable program. |
 | `action.built`, `action.restored` | The driver compiled the product locally or through a worker, or installed a checkpoint or shared image. |
 | `worker.accepted`, `worker.fallback` | The driver accepted a B0 reply or chose local C0. The duration ends before any retry or installation. |
+| `worker.expired` | A verified reply missed its lease or the coordinator clock regressed. Local fallback follows. |
 | `cache.hit`, `cache.miss` | A shared B0 lookup returned a checked image or no usable image. A batch can serve several lookups. |
 | `checkpoint.saved`, `checkpoint.sealed` | One object was written or the manifest was published. |
 | `checkpoint.opened`, `checkpoint.invalid` | The reader accepted the inventory or ignored it. Inventory events count row bytes. |
@@ -547,12 +552,12 @@ require E37 if the generation and attempt are compared to themselves.
   the generation and outcome. Request identities are abstract naturals.
   The proof assumes the check on the payload is sound.
 
-These are conditional laws for a sequential cut and a single admission.
-They assume sound stage checks and a current lease supplied by the caller.
-They do not prove input completeness, worker honesty, lease expiry, atomic
-commit, concurrent joins, eventual progress or the native implementation.
-The next proof should show that consuming a lease once prevents two commits
-in any interleaving of expiry, cancellation, retry and recovery.
+These laws assume sound stage checks and a current lease supplied by the
+caller. The [lease model](leases.md#replay-the-checks) separately checks
+expiry and at most one commit across finite histories. Connecting the
+models to a durable transaction still requires a refinement proof. No proof
+here establishes input completeness, worker honesty, concurrent joins,
+eventual progress or the full native implementation.
 
 ## Two workspaces
 
@@ -593,8 +598,8 @@ nor a speedup.
 2. The [local B0 checkpoint](#save-and-resume-b0) works across workspaces.
    Test interrupted publication and compare with clean successes and failures.
 3. The [trusted process](#delegate-a-b0-compilation) handles a single request.
-   Simulate the coordinator before adding an isolated network worker.
-   Expire leases, duplicate results, lose acknowledgments,
+   Replay the [lease machine](leases.md) against a coordinator before adding
+   an isolated network worker. Expire leases, duplicate results, lose acknowledgments,
    restart the coordinator and change policy during upload. Require at most
    one commit per node and no installation after revocation. Deny unapproved
    reads, writes and platform mismatches. Keep remote execution opt-in.
