@@ -63,6 +63,16 @@ is merely inhabited. Here `h` proves that the target is a set. A
 [example](../../../tests/dependent/library/choice.lyr) applies it to the
 predecessor on naturals and checks that unique choice computes.
 
+At a single universe level, choice for sets is equivalent to the mere
+existence of a right inverse for every surjection of sets.
+[Splitting](splitting.lyr) proves `set_choice u u = splitting u`.
+For the converse, project the total space of a family onto its index
+set. Inhabited fibers make this projection surjective. A section gives
+an element over an index equal to the requested one. The function
+`pick` transports that element along the section law. See the
+[Boolean example](../../../tests/dependent/library/projection.lyr)
+and the [missing transport](../../../tests/dependent/library/wrong_section.lyr).
+
 [Diaconescu's argument](diaconescu.lyr) gives
 `by_choice u : set_choice (u + 1) u -> excluded_middle u`.
 For a proposition p, take two subsets of a two-point set. Each contains
