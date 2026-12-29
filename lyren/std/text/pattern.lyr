@@ -16,6 +16,9 @@ let env.package.text.find
 
 let env.package.text.list.(reversed)
 
+let env.package.text.rules.glob_signs.(
+  character_next, class_start, ending, has_end, literal_at, name_next, nothing, sign_at,
+)
 let env.package.text.scan
 
 // The sign * or one character of a set.
@@ -75,9 +78,9 @@ let {pub} for_path : bytes -> reading :=
 let read_names : bytes -> u32 -> [name] -> reading :=
   | text at done ->
     let stop := scan.until 47 text at
-    let next := match true with
-      | _ when find.is_slice "**" text at stop -> listed []
-      | _                                      -> read_items text stop at []
+    let next := match find.is_slice "**" text at stop with
+      | true  -> listed []
+      | false -> read_items text stop at []
     match next with
       | stops problem -> wrong problem
       | listed items  ->
@@ -129,25 +132,15 @@ let items_ahead : [item] -> [item] -> [item] :=
 
 // The character at an index of a pattern, which can have a \ in front of it.
 let character : bytes -> u32 -> u32 -> place :=
-  | text stop at -> match get (text, at) with
-    | 92 when at + 1 = stop -> missing
-    | 92 -> characters.decode text (at + 1) |> stands
-    | _  -> characters.decode text at |> stands
+  | text stop at -> match literal_at text stop at with
+    | start when start = stop -> missing
+    | start -> characters.decode text start |> stands
 
 // A character and the index after it.
 let place := (
   | stands (u32, u32)
   | missing
 )
-
-// Behind the [ and the sign that turns the class around.
-let class_start : bytes -> u32 -> u32 -> u32 :=
-  | text stop open -> match open + 1 with
-    | _ when open + 1 = stop -> stop
-    | _ -> match get (text, open + 1) with
-      | 33 -> open + 2
-      | 94 -> open + 2
-      | _  -> open + 1
 
 let set_of : [characters.range] -> u32 -> u32 -> characters.set :=
   | ranges open start -> match start with
@@ -160,7 +153,7 @@ let class := (
 )
 
 let read_class : bytes -> u32 -> u32 -> u32 -> [characters.range] -> class :=
-  | text stop open at done -> match sign_at text stop at done with
+  | text stop open at done -> match sign_at text stop at (is_first done) with
       | nothing   -> flawed (at := open, flaw := open_class)
       | ending    -> closed (ranges := done, after := at + 1)
       | name_next -> match characters.class_at text at with
@@ -172,24 +165,10 @@ let read_class : bytes -> u32 -> u32 -> u32 -> [characters.range] -> class :=
         | bounds (range := next, after := after) ->
           read_class text stop open after [next, ..done]
 
-// What stands next in a class. A ] in front of every other member is one
-// itself.
-let sign := (
-  | nothing
-  | ending
-  | name_next
-  | character_next
-)
-
-let sign_at : bytes -> u32 -> u32 -> [characters.range] -> sign :=
-  | text stop at done -> match at with
-    | _ when at = stop -> nothing
-    | _ -> match get (text, at) with
-      | 91 when find.is_at "[:" text at -> name_next
-      | 93 -> match done with
-        | []       -> character_next
-        | [_, .._] -> ending
-      | _  -> character_next
+let is_first : [characters.range] -> bool :=
+  | done -> match done with
+    | []       -> true
+    | [_, .._] -> false
 
 let interval := (
   | bounds (range : characters.range, after : u32)
@@ -208,12 +187,9 @@ let read_range : bytes -> u32 -> u32 -> interval :=
 // The last character of a range. Without a - in front of another member, the
 // range has the one character.
 let range_end : bytes -> u32 -> u32 -> u32 -> place :=
-  | text stop at low -> match at + 1 with
-    | _ when at + 1 < stop -> match get (text, at) with
-      | 45 when get (text, at + 1) = 93 -> stands (low, at)
-      | 45 -> character text stop (at + 1)
-      | _  -> stands (low, at)
-    | _                    -> stands (low, at)
+  | text stop at low -> match has_end text stop at with
+    | true  -> character text stop (at + 1)
+    | false -> stands (low, at)
 
 let joined : [characters.range] -> [characters.range] -> [characters.range] :=
   | more done -> match more with
