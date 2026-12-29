@@ -28,3 +28,31 @@ For individual transitions run
 `"$lyr" exec --dialect full .x/lint/core/check_width.lyr`.
 The [order rule](order.lyr) has a corresponding
 [reader test](core/check_tokens.lyr).
+
+## Replay long caller labels
+
+Seventy helpers share one 80-byte caller name. Compute its visible end
+once per finding. A separate decision for every byte used to stop this
+batch in file 72. Compare all 5,180 findings and all 74 terminators in
+Bash with the normal execution budget.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+printf -v caller 'm%.0s' {1..80}
+printf -v helpers 'let f%d := | a -> a\n' {0..69}
+printf -v calls ' f%d' {0..69}
+order_answers() {
+  for i in {1..74}; do
+    for line in {1..70}; do
+      printf 'L9@%d:1 Function above its first caller\t' "$line"
+      printf 'Move it below %s, which calls it first.\n' "$caller"
+    done
+    printf '\0'
+  done
+}
+for i in {1..74}; do
+  printf 'lyren/document/file.lyr\0%s' "$helpers"
+  printf 'let %s := | a ->%s a\n\0' "$caller" "$calls"
+done | "$lyr" exec .x/lint/order.lyr | cmp - <(order_answers)
+```
