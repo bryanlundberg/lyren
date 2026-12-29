@@ -260,6 +260,21 @@ the rejection of `recover_lost` isolates the failure branch.
 Supplying seal 8 through a fallible helper instead returns page 3 and
 drops the old book before the marker. The catch log stays absent.
 
+The `pure` pins measure
+[sharing](../../../lyren/.x/spec/07-defaults.md) in the reference evaluator
+without adding a log effect to the initializer. Its helper has one guard.
+The [observer](../../../lyren/interpret/observe.lyr) counts guard entries
+and names the selected body. The result stays 6 with zero entries for an
+override, one for a shared binding and two for separate constructions.
+Even the unused binding enters the guard once. A record with a ticket
+cannot be passed twice. These are direct record calls. The count describes
+the reference run and makes no claim about optimized code.
+
+The [destruction checks](groups.lyr) distinguish lending one sample
+twice from passing two fresh owners. Two loans leave one sample and
+one ticket for the caller to release. Two moves give the callee both
+samples and both tickets. Each sample drops before its ticket.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -417,3 +432,10 @@ drops the old book before the marker. The catch log stays absent.
 | [recover_fixed](pins/recover_fixed.lyr) | owned | Restore the saved field. |
 | [recover_new](pins/recover_new.lyr) | override | Return the new book. |
 | [recover_lost](pins/recover_lost.lyr) | owned | Reject a hole on failure. |
+| [pure_given](pins/pure_given.lyr) | override | Skip the guard. |
+| [pure_shared](pins/pure_shared.lyr) | shared | Enter one guard for two reads. |
+| [pure_twice](pins/pure_twice.lyr) | shared | Enter the guard for each call. |
+| [pure_unused](pins/pure_unused.lyr) | shared | Evaluate the unused binding. |
+| [pure_owned](pins/pure_owned.lyr) | owned | Reject a second move. |
+| [pure_lent](pins/pure_lent.lyr) | owned | Lend one sample twice. |
+| [pure_fresh](pins/pure_fresh.lyr) | owned | Drop both samples in the callee. |
