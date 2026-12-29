@@ -381,6 +381,10 @@ function flat(text, open, front, list, i, c, depth, part, rows) {
     if (!open) return "let " text
     front = substr(text, 1, open - 1)
     list = substr(text, open + 2)
+    # Plain names in a module all import that module. A package may name
+    # a different module in each position, so keep expanding those lists.
+    if (front !~ /^env([.](core|std|deps))?$/ &&
+        list ~ /^[a-z0-9_]+(,[a-z0-9_]+)*,?[)]$/) return "let " front
     for (i = 1; i <= length(list) && depth >= 0; i++) {
         c = substr(list, i, 1)
         if (c == "(") depth++
@@ -628,17 +632,23 @@ END {
                 needs = needs "needs " key " " name[j] "\n"
             }
             if (lowered != "") {
-                kept = lowered "/" key
-                cmd = "bash .x/join.sh --store-module " sq(lowered) " " sq(tools_dir)
-                if (!exists(kept) && system(cmd " " sq(key) deps) != 0) exit 1
-                cmd = "cat " sq(kept)
+                # Read a kept module directly. Close a failed probe before
+                # the writer publishes the missing file under the same name.
+                cmd = lowered "/" key
+                if (!exists(cmd)) {
+                    close(cmd)
+                    store = "bash .x/join.sh --store-module " sq(lowered)
+                    if (system(store " " sq(tools_dir) " " sq(key) deps) != 0) exit 1
+                }
             } else {
                 cmd = "bash .x/join.sh --lower-file " sq(tools_dir) " " sq(name[i]) deps
+                # Some awk versions return zero from close even if the writer failed.
+                # Signal failure on a line with only an ASCII unit separator, outside S0.
+                cmd = cmd " || printf " sq("\\n\\037\\n")
             }
-            # Some awk versions return zero from close even if the writer failed.
-            # Report failure on a line with just the ASCII unit separator, outside S0.
-            cmd = cmd " || printf " sq("\\n\\037\\n")
-            while ((rc = (cmd | getline row)) > 0) {
+            for (;;) {
+                rc = lowered == "" ? (cmd | getline row) : (getline row < cmd)
+                if (rc <= 0) break
                 if (row == "\037") exit 1
                 if (row ~ /^[ \t]*\/\//) print ""
                 else print row
