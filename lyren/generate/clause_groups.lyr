@@ -8,7 +8,7 @@
 //     | (_ : u32)            -> false
 //
 // Before each run the group becomes the clause | v : u32 -> match v with | n when n = 0
-// -> true | _ -> false, as the clauses of a type do, see sealed.lyr. Where each clause
+// -> true | _ -> false, as the clauses of a type do, see sealed.lyr. Where a clause
 // writes the result : bool, that clause writes it once. A group whose one input is a
 // tuple of such parts, | (x : u32, y : u32) when x < y -> x, matches v : (u32, u32)
 // with | (x, y) when x < y -> x. Clauses of several types stay an overload set, see
@@ -38,9 +38,9 @@ let join_groups : bytes -> bytes -> u32 -> u32 :=
     )
 
 // Two clauses or more, each with one input (p : t) of the type that the first spells,
-// or each with one tuple of such parts and no result written. One input may have the
-// result that the first clause writes written by each, as | (t : str) : u32 when c -> 1
-// | (t : str) : u32 -> 2 does. Another value is no node, or no group of clauses.
+// or each with one tuple of such parts and no result written. Clauses of one input may
+// write a result, the same one where several do, as | (t : str) : u32 when c -> 1
+// | (t : str) -> 2 does. Another value is no node, or no group of clauses.
 let form_of : bytes -> u32 -> set_form :=
   | b value -> (
     let first := match value - syntax_node_base < syntax_node_limit * 20 with
@@ -57,13 +57,21 @@ let typed_form : bytes -> u32 -> set_form :=
   | b first -> (
     let tuple  := tuple_of b first;
     let input  := input_type b (clause_input b first);
-    let result := result_of b first;
+    let result := first_result b first;
     match true with
       | _ when joins_from b input result first 0 -> one_typed
       | _ when tuple = 0 -> no_join
       | _ when tuples_from b (first_child b tuple) first 0 -> tuple_typed
       | _                                                  -> no_join
   )
+
+// The result that the first clause from this one on writes, or zero where none does.
+let first_result : bytes -> u32 -> u32 :=
+  | b clause -> match clause with
+    | 0 -> 0
+    | _ -> match result_of b clause with
+      | 0      -> first_result b (next_sibling b clause)
+      | result -> result
 
 // The result that a clause writes, as the node after its patterns, or zero.
 let result_of : bytes -> u32 -> u32 :=
@@ -82,7 +90,7 @@ let joins_from : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     | _ -> joins_from b ty result (next_sibling b clause) (count + 1)
 
 // What arm_pattern of sealed.lyr asks of a clause, without a verdict, but for the
-// result of the first clause, which each clause writes then, see without_results.
+// result that the group writes, which a clause may write too, see without_results.
 let joins_as_arm : bytes -> u32 -> u32 -> u32 -> bool :=
   | b ty result clause -> (
     let input := clause_input b clause;
@@ -95,12 +103,13 @@ let joins_as_arm : bytes -> u32 -> u32 -> u32 -> bool :=
       | _ -> same_spelling b (next_sibling b (first_child b place)) ty
   )
 
-// Whether two results are both missing or spell one type.
+// Whether a clause writes no result, as the checker then asks its body for the one of
+// the group, or the result that the group writes.
 let same_result : bytes -> u32 -> u32 -> bool :=
-  | b result first -> match true with
-    | _ when result = 0 -> first = 0
-    | _ when first = 0  -> false
-    | _                 -> same_spelling b (first_child b result) (first_child b first)
+  | b result written -> match true with
+    | _ when result = 0  -> true
+    | _ when written = 0 -> false
+    | _ -> same_spelling b (first_child b result) (first_child b written)
 
 // The group of the one clause | v : t -> match v with ..., with the detail of the set.
 // A result that the clauses write goes to that clause, and the arms lose it.
@@ -126,9 +135,9 @@ let without_results : bytes -> bytes -> u32 -> u32 :=
       node_like g b clause 0 head (without_results g b (next_sibling b clause))
     )
 
-// body behind the result that the first clause writes, or body alone.
+// body behind the result that the clauses write, or body alone.
 let joined_result : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b first body -> match result_of b first with
+  | g b first body -> match first_result b first with
     | 0      -> body
     | result -> node_like g b result (node_detail b result) (first_child b result) body
 
