@@ -332,10 +332,50 @@ let note_input : bytes -> bytes -> u32 -> u32 -> u32 :=
     | true  -> (
       let own := input_type b pattern;
       match input_name b pattern with
-        | 0                -> note_binder s bound_otherwise 0
+        | 0 -> match spread_input_type b pattern given (load_word s spread_name) with
+          | 0  -> note_binder s bound_otherwise 0
+          | ty -> note_binder s bound_with_type ty
         | _ when 0 < own   -> note_binder s bound_with_type own
         | _ when 0 < given -> note_binder s bound_with_type given
         | _                -> note_binder s bound_otherwise 0
+    )
+
+// In (p, n) against (point, u8), p has type point. Walk only products
+// written on both sides. A field label names a slot, never a binder.
+let spread_input_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pattern given name -> (
+    let place := input_place b pattern;
+    let ty    := input_place b given;
+    match true with
+      | _ when given = 0 -> 0
+      | _ when node_kind b place = tree_tuple -> match node_kind b ty = tree_tuple with
+        | true  -> spread_input_types b (first_child b place) (first_child b ty) name
+        | false -> 0
+      | _ when input_name b pattern = 0            -> 0
+      | _ when alike b (input_name b pattern) name -> given
+      | _                                          -> 0
+  )
+
+let spread_input_types : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b part slot name -> match true with
+    | _ when part = 0 -> 0
+    | _ when slot = 0 -> 0
+    | _ -> (
+      let field := first_child b part;
+      let label := first_child b slot;
+      let found := match true with
+        | _ when node_kind b part = tree_assignment -> match true with
+          | _ when opposite (node_kind b slot = tree_ascription) -> 0
+          | _ when opposite (alike b field label)                -> 0
+          | _ -> (
+            let value := next_sibling b field;
+            spread_input_type b value (next_sibling b label) name
+          )
+        | _ when node_kind b slot = tree_ascription -> 0
+        | _ -> spread_input_type b part slot name;
+      match found with
+        | 0 -> spread_input_types b (next_sibling b part) (next_sibling b slot) name
+        | _ -> found
     )
 
 let note_binding : bytes -> bytes -> u32 -> u32 :=

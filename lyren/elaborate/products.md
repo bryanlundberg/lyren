@@ -187,7 +187,11 @@ No source spells `a` and `b`, the names that the filter gives.
 The filter reads no types. It takes the labels from the source, in
 [shown_labels.lyr](shown_labels.lyr): from the product or the call of a record that a
 name is bound to, or from the type at the name, in its signature or of the function
-that is called. A record, `ref` and `mut` lead to it, and so does a path as `p.from`.
+that is called. A product pattern in a clause input follows the product in the
+signature, one position or matching label at a time. In `(p, n)` against
+`(point, u8)`, `..p` spreads the fields of `point`. A label never binds the name
+of a field, as [TYP.PROD.224–226](../.x/tests/types/products/labeled_patterns.lyr)
+show. A record, `ref` and `mut` lead to the product, and so does a path as `p.from`.
 Everything else stays an unsupported expression: a value that is no name and no path,
 as in `(..f (), x := 1)`, a name from a pattern without a type, a generic value and a
 product without labels after a component that runs something.
