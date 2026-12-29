@@ -401,12 +401,15 @@ join_local_set in parse.lyr and TYP.CLAUSE.150–154. A tuple that holds them ap
 none of them where it stands, so they still need a name and a match, as
 [nameless.lyr](../../tests/next/untyped/nameless.lyr) shows.
 
-An overloaded call with one argument can also give the input type.
+An overloaded call can also give the input type.
 In `(| n -> n + 1) (pick (u8 254))`, the byte selects the clause of
 `pick` and its result tells the type of `n`. With a bare numeral the
 result is available only if exactly one candidate takes a number.
-The ordinary call still checks its range. See
-[INF.APP.421–426](../.x/tests/inference/application/order.lyr).
+The ordinary call still checks its range. After the first argument selects
+a clause, its remaining inputs and result work as for an ordinary call.
+So `pick (u8 254) 1` and `(pick (u8 254)) 1` give the same type. A later
+argument cannot resolve an ambiguous first argument. See
+[INF.APP.421–426 and 433–436](../.x/tests/inference/application/order.lyr).
 
 ## A blocked choice
 
