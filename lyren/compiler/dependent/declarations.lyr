@@ -111,11 +111,12 @@ let check_modules : bytes -> bytes -> u32 -> u32 -> u32 :=
     let gap    := read_module b from n 0;
     let limit  := load32 b 20;
     let after  := arena.here b;
-    // A part that nobody could read rejects the unit. So the kernel does not look at the
-    // theorems, since the records of that part are no evidence.
+    // A gap already rejects this unit. Still reclaim proof records in a brief
+    // check so the arena can reach the gap. The kernel must see no partial unit.
     let _ := match gap with
       | 0 -> 0
-      | _ -> store32 b (arena.brief b) 0;
+      | _ when load32 b (arena.brief b) = 1 -> store32 b (arena.brief b) 2
+      | _                                   -> 0;
     let _     := store32 b 16 0;
     let _     := check_unit b kernel evidence_first 0 start limit;
     let _     := check_unit b kernel in_order 0 start limit;
@@ -131,7 +132,10 @@ let check_modules : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _ := store32 b 8 after;
         check_modules b kernel after n
       )
-      | _ -> error
+      | _ -> (
+        let _ := store32 b (arena.brief b) 0;
+        error
+      )
   )
 
 // Mark the theorems and the constructors of an accepted module, as the kernel marked them
@@ -470,9 +474,8 @@ let statement : bytes -> u32 -> u32 -> u32 -> u32 :=
     entry
   )
 
-// Let the kernel see the proof at the type that the statement has, then go back to the
-// place behind the statement. A new record takes the mark of the kernel along. A type in
-// front of the proof is not read again, since the statement is that type.
+// Check the proof against the statement already read. Keep the kernel mark
+// when reclaiming the proof, except in an unreadable module.
 let proved_apart : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b kernel item id entry -> (
     let ty    := closed_type b item (second b entry);
@@ -481,12 +484,20 @@ let proved_apart : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> definition b 0 0 (second b item)
       | _ -> below b 0 ty (second b item);
     let seal := node b 67 0 (first b proof) ty id;
-    let _    := match arena.failed b with
-      | true  -> 0
-      | false -> prove b kernel;
-    match arena.failed b with
-      | true  -> 0
-      | false -> (
+    let gap  := load32 b (arena.brief b) = 2;
+    let _    := match true with
+      | _ when arena.failed b -> 0
+      | _ when gap            -> 0
+      | _                     -> prove b kernel;
+    match true with
+      | _ when arena.failed b -> 0
+      | _ when gap -> (
+        // Keep the statement for diagnostics only, without a kernel mark.
+        let kept := bare_theorem b place ty id 0;
+        let _    := next_round b;
+        typed b kept ty
+      )
+      | _ -> (
         let mark := arena.braces kernel seal;
         let _    := bare_theorem kernel place ty id mark;
         let kept := bare_theorem b place ty id mark;

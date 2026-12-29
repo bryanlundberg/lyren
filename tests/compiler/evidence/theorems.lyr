@@ -18,6 +18,7 @@ let verify_theorems : bytes -> u32 :=
 
 let theorem_cases : bytes -> bytes -> u32 :=
   | dir cli -> (
+    let _ := late_error dir cli;
     let _ := number_cases dir cli;
     path_cases dir cli
   )
@@ -108,3 +109,37 @@ let long_text : bytes -> bytes :=
     let n    := checked (read_file path text) path;
     slice text 0 n
   )
+
+// Keeping every proof fills the arena before the reader's error in the last line.
+// The same statements must fit with or without that line.
+let late_error : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let names := "let env.core.(num.(nat), universe.(type))\n";
+    let left  := "let holds : type 0 := (f0 : nat -> nat, f1 : nat -> nat, ";
+    let mid   := "f2 : nat -> nat, f3 : nat -> nat, f4 : nat -> nat, f5 : nat -> nat, ";
+    let right := "f6 : nat -> nat, f7 : nat -> nat, f0 0 = f7 0)\n";
+    let head  := append_bytes names (append_bytes left (append_bytes mid right));
+    let text  := alloc 32768;
+    let end   := many_proofs text (copy_into text 0 head 0) 1;
+    let unit  := slice text 0 end;
+    let _     := require_row "many proofs" (cli_status dir cli "D" unit = 0);
+    let bad   := append_bytes unit "let last : 0 = 1 := refl\n";
+    let _     := refused_at_end dir cli "false claim" bad "E38@" "refl\n";
+    let gap   := "let next : 0 = := refl\n";
+    let late  := append_bytes unit gap;
+    let _     := refused_at_end dir cli "missing endpoint" late "E31@" ":= refl\n";
+    let both  := append_bytes bad gap;
+    refused_at_end dir cli "earlier mismatch" both "E38@" (append_bytes "refl\n" gap)
+  )
+
+let many_proofs : bytes -> u32 -> u32 -> u32 :=
+  | text at i -> match i with
+    | 221 -> at
+    | _   -> (
+      let id    := copy_into text at "let same" 0;
+      let start := copy_into text id (digits i) 0;
+      let ty    := " : forall (t : holds) -> t.0 0 = t.1.1.1.1.1.1.1.0 0 := opaque\n";
+      let body  := "  | t -> t.1.1.1.1.1.1.1.1\n";
+      let end   := copy_into text (copy_into text start ty 0) body 0;
+      many_proofs text end (i + 1)
+    )
