@@ -48,8 +48,6 @@ let {package} follows_case : bytes -> u32 -> u32 -> bool :=
 let scan_to : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b base i stop top -> match get (b, i) with
     | _ when stop < i + 1 -> (i, top)
-    | 34 -> scan_to b base (quoted b (i + 1) 34) stop top
-    | 39 -> scan_to b base (quoted b (i + 1) 39) stop top
     | 40 -> (
       let _ := put (b, top + 1, 0);
       scan_to b base (i + 1) stop (top + 1)
@@ -64,33 +62,75 @@ let scan_to : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       let _ := put (b, top, 1);
       scan_to b base (i + 1) stop top
     )
-    | _                       -> scan_to b base (i + 1) stop top
+    | _                       -> scan_to b base (past_item b i) stop top
+
+// Each bar scan consumes a literal as a unit. A raw prefix belongs to a
+// whole word and can be separated from the quote by spaces and tabs.
+let {package} past_item : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 34 -> quoted b (i + 1) 34 (escape_byte b i)
+    | 39 -> quoted b (i + 1) 39 92
+    | _  -> i + 1
+
+let raw_word := 7823730
+
+// A zero escape byte disables escapes because zero already ends the input.
+let escape_byte : bytes -> u32 -> u32 :=
+  | b i -> (
+    let last := before_blanks b i;
+    match get (b, last) with
+      | _ when last < 2 -> 92
+      | 119 when little.load b (last - 2) % 16777216 = raw_word -> (
+        match last - 2 with
+          | x when x = after_bom b             -> 0
+          | x when 127 < get (b, x - 1)        -> 92
+          | x when ascii.name (get (b, x - 1)) -> 92
+          | _                                  -> 0
+      )
+      | _                                                       -> 92
+  )
+
+// The leading UTF-8 mark is trivia. The zero padding in ended covers
+// even a partial mark or an empty file in the middle of a batch.
+let {package} after_bom : bytes -> u32 :=
+  | b -> match little.load b 0 % 16777216 with
+    | 12565487 -> 3
+    | _        -> 0
 
 // The end of a literal, after its closing quote. A line ending ends it too,
 // even behind a backslash.
-let {package} quoted : bytes -> u32 -> u32 -> u32 :=
-  | b i quote -> match get (b, i) with
-    | 0  -> i
-    | 10 -> i
-    | 13 -> i
-    | 92 -> match get (b, i + 1) with
-      | 0  -> i + 1
-      | 10 -> i + 1
-      | 13 -> i + 1
-      | _  -> quoted b (i + 2) quote
-    | _ when get (b, i) = quote -> i + 1
-    | _                         -> quoted b (i + 1) quote
-
-// A bar that no value stands before on its line.
-let opens_case : bytes -> u32 -> bool :=
-  | b bar -> (
-    let last := before_blanks b bar;
-    match get (b, last) with
-      | 10 -> true
-      | 40 -> true
-      | 61 -> true
-      | _  -> follows_with b last
+let quoted : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i quote escape -> (
+    let x := get (b, i);
+    match line_end x with
+      | true  -> i
+      | false -> match x with
+        | _ when x = escape -> match line_end (get (b, i + 1)) with
+          | true  -> i + 1
+          | false -> quoted b (i + 2) quote escape
+        | _ when x = quote  -> i + 1
+        | _                 -> quoted b (i + 1) quote escape
   )
+
+let {package} line_end : u32 -> bool :=
+  | x -> match x with
+    | 0  -> true
+    | 10 -> true
+    | 13 -> true
+    | _  -> false
+
+// The saved first token already excludes indentation and any leading
+// byte order mark. It works at offset zero and after either line ending.
+let opens_case : bytes -> u32 -> bool :=
+  | b bar -> match little.load b (size b - room) = bar + 1 with
+    | true  -> true
+    | false -> (
+      let last := before_blanks b bar;
+      match get (b, last) with
+        | 40 -> true
+        | 61 -> true
+        | _  -> follows_with b last
+    )
 
 let follows_with : bytes -> u32 -> bool :=
   | b last -> match last with
@@ -104,5 +144,7 @@ let with_word := 1752459639
 let before_blanks : bytes -> u32 -> u32 :=
   | b i -> match i with
     | 0 -> 0
-    | _ when get (b, i - 1) = 32 -> before_blanks b (i - 1)
-    | _                          -> i - 1
+    | _ -> match get (b, i - 1) with
+      | 32 -> before_blanks b (i - 1)
+      | 9  -> before_blanks b (i - 1)
+      | _  -> i - 1

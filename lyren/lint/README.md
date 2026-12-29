@@ -123,6 +123,14 @@ spaces back to LF or the start of the source. A tab or a bare CR breaks that
 indentation. A comma inside a line can still end a block and restore the depth
 of the surrounding expression.
 
+L3 uses the first token of the line to recognize a leading case bar,
+including at the start of a file or after a bare CR. Spaces and tabs
+can separate a bar from the preceding token. An arrow on the next line
+cannot turn a trailing operator into a case. A comment ends the scan
+even inside a group. A closing parenthesis inside a comment cannot
+make a clause that continues on the next line count as a single-line
+function.
+
 For several bars on a line, L3 continues from the last bar it checked. Each open
 parenthesis saves one byte to tell a case from a value. A group restores the
 surrounding expression only if its closing parenthesis leaves at least one byte
@@ -161,7 +169,15 @@ file cannot be opened or read in full, the reports for earlier files come first.
 | L5 | Source larger than 65535 bytes |
 | L6 | Code past byte column 88 (opt in per file) |
 
-The token scanner skips quoted text and line comments. A let that opens a sequence
+The token scanner skips quoted text and line comments. A separate `raw`
+before a quote allows spaces and tabs between the word and the quote.
+A backslash in that text cannot escape the closing quote. The checks for
+bars and width resume at the following byte. In a multiline string,
+a run of the opening length followed by a word still belongs to the
+text. After any indentation the closing run must end at whitespace,
+expression-ending punctuation or the end of the file.
+
+A let that opens a sequence
 begins a fresh expression context, in parentheses or in a
 [block](../compiler/README.md#steps-of-a-block). Behind the sequence the
 expression around it goes on. Match alignment uses the indentation of the source.

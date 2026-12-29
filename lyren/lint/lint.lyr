@@ -5,7 +5,7 @@ let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.deps.compiler.steps
 let env.package.bars
-let env.package.bars.(quoted)
+let env.package.bars.(after_bom, past_item)
 let env.std.encoding.little
 let env.std.io.print
 let env.std.text.ascii
@@ -93,31 +93,14 @@ let lint : bytes -> steps.reading -> u32 :=
     walk (b, r, left, first, nesting (0, 0, 0), 0, steps.expects_any, apart, 0)
   )
 
-// The leading UTF-8 mark is trivia. The zero padding in ended covers
-// even a partial mark or an empty file in the middle of a batch.
-let after_bom : bytes -> u32 :=
-  | b -> match little.load b 0 % 16777216 with
-    | 12565487 -> 3
-    | _        -> 0
-
 let directive : bytes -> u32 -> bytes -> u32 -> width_mode :=
   | b start marker i -> match true with
-    | _ when i = size marker -> match get (b, start + i) with
-      | 0  -> checking
-      | 10 -> checking
-      | 13 -> checking
-      | _  -> disabled
+    | _ when i = size marker -> match bars.line_end (get (b, start + i)) with
+      | true  -> checking
+      | false -> disabled
     | _ when get (b, start + i) = get (marker, i) ->
       directive b start marker (i + 1)
     | _                                           -> disabled
-
-// The two keywords that the rules follow. Every other name, such as leh
-// or matct, is no keyword.
-let keyword := (
-  | let_keyword
-  | match_keyword
-  | no_keyword
-)
 
 // Enter at the next token or line ending. Skip indentation only once.
 let walk :
@@ -166,7 +149,7 @@ let walk :
         // Still follow it to tell what the next token can open.
         let (end, inside) := match x with
           | 34             -> (ordinary_text b i opening, first < i)
-          | 39             -> (quoted b (i + 1) x, first < i)
+          | 39             -> (past_item b i, first < i)
           | _ when 127 < x -> (past_high b (i + 1), first < i)
           | _ when ascii.name x -> (ascii.past_name b (i + 1), first < i)
           | _                   -> (steps.past_sign b i, false);
@@ -245,11 +228,9 @@ let past_high : bytes -> u32 -> u32 :=
 
 // The end of a line, or of the text at its zero sentinel.
 let line_stop : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 0  -> i
-    | 10 -> i
-    | 13 -> i
-    | _  -> line_stop b (i + 1)
+  | b i -> match bars.line_end (get (b, i)) with
+    | true  -> i
+    | false -> line_stop b (i + 1)
 
 // No sensible source has so many blocks in each other.
 let most_blocks := 1000
@@ -272,10 +253,9 @@ let depth_at : bytes -> u32 -> u32 -> u32 -> u32 :=
 // declaration.
 let enter_let :
   bytes -> u32 -> u32 -> u32 -> location -> distance -> u32 -> u32 -> u32 :=
-  | b i end outer loc above prev depth -> match keyword_at b i end with
-    | match_keyword -> depth
-    | no_keyword    -> depth
-    | let_keyword   -> (
+  | b i end outer loc above prev depth -> match is_let b i end with
+    | false -> depth
+    | true  -> (
       let _ := match outer with
         | 0 -> close_declaration b i loc above
         | _ -> 0;
@@ -318,7 +298,7 @@ let ordinary_text : bytes -> u32 -> u32 -> u32 :=
   | b i stop -> (
     match (stop - i) % 2 with
       | 0 -> stop
-      | _ -> quoted b stop 34
+      | _ -> past_item b (stop - 1)
   )
 
 // The lines of a multiline string from s are text, never code. Find the
@@ -331,10 +311,26 @@ let text_end : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
     let run    := past_quotes b indent;
     let stop   := line_stop b run;
     match true with
-      | _ when run - indent = delimiter -> (line, s, indent, run)
-      | _ when get (b, stop) = 0        -> (line, s, stop,   stop)
+      | _ when closes_text (run - indent) delimiter (get (b, run)) ->
+        (line, s, indent, run)
+      | _ when get (b, stop) = 0 -> (line, s, stop, stop)
       | _ -> text_end b (line_start b stop (get (b, stop))) delimiter (line + 1)
   )
+
+// A matching run followed by a name is still literal text.
+// Keep the same expression boundaries as syntax/multiline.lyr.
+let closes_text : u32 -> u32 -> u32 -> bool :=
+  | n width after -> match n - width with
+    | 0 -> match after with
+      | 9   -> true
+      | 32  -> true
+      | 41  -> true
+      | 44  -> true
+      | 59  -> true
+      | 93  -> true
+      | 125 -> true
+      | _   -> bars.line_end after
+    | _ -> false
 
 let pop_matches : bytes -> u32 -> u32 -> u32 :=
   | b active indent -> match active with
@@ -350,13 +346,10 @@ let matc_word := 1668571501
 
 let env_word  := 779513445
 
-let keyword_at : bytes -> u32 -> u32 -> keyword :=
+let is_let : bytes -> u32 -> u32 -> bool :=
   | b i end -> match end - i with
-    | 3 when little.load b i % 16777216 = let_word -> let_keyword
-    | 5 when little.load b i = matc_word -> match get (b, i + 4) with
-      | 104 -> match_keyword
-      | _   -> no_keyword
-    | _                                  -> no_keyword
+    | 3 -> little.load b i % 16777216 = let_word
+    | _ -> false
 
 // A declaration on the line after another.
 let close_declaration : bytes -> u32 -> location -> distance -> u32 :=
@@ -425,9 +418,7 @@ let reads_path : bytes -> u32 -> u32 -> bool :=
 // Do not take the path from a later line when the scope never closes.
 let scope_path : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
-    | 0   -> i
-    | 10  -> i
-    | 13  -> i
+    | x when bars.line_end x -> i
     | 125 -> past_blanks b (i + 1)
     | _   -> scope_path b (i + 1)
 
@@ -495,10 +486,11 @@ let field : u32 -> u32 -> u32 :=
 
 // The matches that are open behind the name at i.
 let enter_match : bytes -> u32 -> u32 -> u32 -> u32 -> location -> u32 :=
-  | b i end active indent loc -> match keyword_at b i end with
-      | match_keyword -> open_match b active indent loc
-      | let_keyword   -> active
-      | no_keyword    -> active
+  | b i end active indent loc -> match end - i with
+    | 5 when little.load b i = matc_word -> match get (b, i + 4) with
+      | 104 -> open_match b active indent loc
+      | _   -> active
+    | _                                  -> active
 
 let open_match : bytes -> u32 -> u32 -> location -> u32 :=
   | b active indent loc -> (
@@ -513,105 +505,97 @@ let open_match : bytes -> u32 -> u32 -> location -> u32 :=
     active + 1
   )
 
-let check_bar : bytes -> u32 -> u32 -> u32 -> location -> u32 :=
-  | b i first prev loc -> (
-    let location (line, col) := loc;
-    match prev with
-      | 124              -> 0
-      | 61               -> 0
-      | _ when i = first -> 0
-      | _ when get (b, i + 1) = 124 -> 0
-      | _ when get (b, i + 1) = 62  -> 0
-      | 40  -> check_clause b i loc
-      | 123 -> check_clause b i loc
-      | _   -> match bars.follows_case b first i with
-        | false -> match read_after b (i + 1) with
-          | pattern -> warn 3 line col
-          | operand -> 0
-        | true  -> warn 3 line col
-  )
-
-let check_clause : bytes -> u32 -> location -> u32 :=
-  | b i loc -> (
-    let location (line, col) := loc;
-    match clauses_at b (i + 1) 0 (i + longest_clause) several with
-      | alone   -> 0
-      | several -> warn 3 line col
-  )
-
 // An arrow before the next bar makes the text behind this one a pattern.
 let after_bar := (
   | pattern
   | operand
 )
 
-let read_after : bytes -> u32 -> after_bar :=
-  | b i -> (
-    let next := get (b, i + 1);
-    match get (b, i) with
-      | 0                 -> operand
-      | 10                -> operand
-      | 41                -> operand
-      | 45 when next = 62 -> pattern
-      | 47 when next = 47 -> operand
-      | 124 when next = 62 -> read_after b (i + 2)
-      | 124                -> operand
-      | 34                 -> read_after b (quoted b (i + 1) 34)
-      | 39                 -> read_after b (quoted b (i + 1) 39)
-      | 40                 -> read_after b (past_group b (i + 1) (i + longest_clause))
-      | _                  -> read_after b (i + 1)
+let check_bar : bytes -> u32 -> u32 -> u32 -> location -> u32 :=
+  | b i first prev loc -> (
+    let location (line, col) := loc;
+    let next     := get (b, i + 1);
+    let decision := match prev with
+      | 124               -> operand
+      | 61                -> operand
+      | _ when i = first  -> operand
+      | _ when next = 124 -> operand
+      | _ when next = 62  -> operand
+      | 40                -> check_clause b i
+      | 123               -> check_clause b i
+      | _ when bars.follows_case b first i -> pattern
+      | _                                  -> read_after b (i + 1);
+    match decision with
+      | pattern -> warn 3 line col
+      | operand -> 0
   )
 
-// Stop at the end of this source even if the group is still open.
-// The buffer can still hold a closing parenthesis from the previous source.
-let past_group : bytes -> u32 -> u32 -> u32 :=
-  | b i stop -> match get (b, i) with
-    | _ when stop < i + 1 -> stop
-    | 0  -> i
-    | 34 -> past_group b (quoted     b (i + 1) 34)   stop
-    | 39 -> past_group b (quoted     b (i + 1) 39)   stop
-    | 40 -> past_group b (past_group b (i + 1) stop) stop
-    | 41 -> i + 1
-    | _  -> past_group b (i + 1) stop
+// With a grouped clause, a lone arrow and its close must both be on
+// this line. For an operator only a following arrow proves a pattern.
+// Pass each scan its answer for an unfinished group or a line end.
+let check_clause : bytes -> u32 -> after_bar :=
+  | b i -> look_ahead b (i + 1) (i + longest_clause) pattern pattern
 
-// What a group holds behind its first bar. A clause alone that ends on its line is a
-// function as a value, as in map (| x -> x + 1), or a line of types, as in
-// path {| i -> a i} x y. A second clause, a constructor without an arrow and a clause
-// that goes on below are none.
-let clauses := (
-  | alone
-  | several
-)
+let read_after : bytes -> u32 -> after_bar :=
+  | b i -> look_ahead b i 65536 operand operand
 
 // 88 columns of three bytes each. More does not fit on a line.
 let longest_clause := 264
 
-let clauses_at : bytes -> u32 -> u32 -> u32 -> clauses -> clauses :=
-  | b i depth stop found -> (
-    let x := get (b, i);
-    match x with
-      | _ when stop < i   -> several
-      | _ when x - 10 < 4 -> several
-      | 0                 -> several
-      | 34                -> clauses_at b (quoted b (i + 1) x) depth stop found
-      | 39                -> clauses_at b (quoted b (i + 1) x) depth stop found
-      | 40                -> clauses_at b (i + 1) (depth + 1) stop found
-      | 123               -> clauses_at b (i + 1) (depth + 1) stop found
-      | 41 when depth = 0 -> found
-      | 125 when depth = 0 -> found
-      | 41                 -> clauses_at b (i + 1) (depth - 1) stop found
-      | 125                -> clauses_at b (i + 1) (depth - 1) stop found
-      | 45 when depth = 0  -> match get (b, i + 1) with
-        | 62 -> clauses_at b (i + 2) depth stop alone
-        | _  -> clauses_at b (i + 1) depth stop found
-      | 124 when depth = 0 -> match get (b, i + 1) with
-        | 62  -> clauses_at b (i + 2) depth stop found
-        | 124 -> clauses_at b (i + 2) depth stop found
-        | _   -> match read_after b (i + 1) with
-          | pattern -> several
-          | operand -> clauses_at b (i + 1) depth stop found
-      | _                  -> clauses_at b (i + 1) depth stop found
+let look_ahead : bytes -> u32 -> u32 -> after_bar -> after_bar -> after_bar :=
+  | b i stop end found -> (
+    let next := get (b, i + 1);
+    match delimiter b i end with
+      | 0               -> end
+      | _ when stop < i -> pattern
+      | 41              -> found
+      | 40 -> match past_group b (i + 1) (i + longest_clause) 1 end with
+        | 0 -> end
+        | j -> look_ahead b j stop end found
+      | 45 when next = 62  -> match end with
+        | operand -> pattern
+        | _       -> look_ahead b (i + 2) stop end operand
+      | 124 when next = 62 -> look_ahead b (i + 2) stop end found
+      | 124 -> match end with
+        | operand -> operand
+        | pattern -> another_bar b (i + 1) stop found
+      | _   -> look_ahead b (past_item b i) stop end found
   )
+
+// A second clause prevents the single-clause exemption. The bar in
+// a disjunction or a value expression does not.
+let another_bar : bytes -> u32 -> u32 -> after_bar -> after_bar :=
+  | b i stop found -> match get (b, i) with
+    | 124 -> look_ahead b (i + 1) stop pattern found
+    | _   -> match read_after b i with
+      | pattern -> pattern
+      | operand -> look_ahead b i stop pattern found
+
+// An unfinished group cannot provide a top-level arrow. Return zero
+// at the bound instead of restarting the scan halfway through a token.
+let past_group : bytes -> u32 -> u32 -> u32 -> after_bar -> u32 :=
+  | b i stop depth end -> match delimiter b i end with
+    | 0 -> 0
+    | _ when stop < i + 1 -> 0
+    | 40                -> past_group b (i + 1) stop (depth + 1) end
+    | 41 when depth = 1 -> i + 1
+    | 41                -> past_group b (i + 1) stop (depth - 1) end
+    | _                 -> past_group b (past_item b i) stop depth end
+
+// The clause check accepts a function in parentheses or a line of
+// types in braces. Operator lookahead groups only parentheses.
+// A comment ends both scans even inside an unfinished group.
+let delimiter : bytes -> u32 -> after_bar -> u32 :=
+  | b i end -> match get (b, i) with
+    | 47 when get (b, i + 1) = 47 -> 0
+    | 123 -> match end with
+      | pattern -> 40
+      | operand -> 123
+    | 125 -> match end with
+      | pattern -> 41
+      | operand -> 125
+    | x when bars.line_end x -> 0
+    | x -> x
 
 // Restore the enclosing expression depth at the matching close. A fourth
 // parenthesis is one too many, unless a let behind it begins a fresh expression.
@@ -629,10 +613,7 @@ let open_group : bytes -> u32 -> u32 -> u32 -> location -> u32 :=
 let opens_let : bytes -> u32 -> bool :=
   | b p -> (
     let i := next_code b p;
-    match keyword_at b i (ascii.past_name b i) with
-      | let_keyword   -> true
-      | match_keyword -> false
-      | no_keyword    -> false
+    is_let b i (ascii.past_name b i)
   )
 
 let next_code : bytes -> u32 -> u32 :=
