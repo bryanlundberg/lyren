@@ -84,9 +84,9 @@ the nested calls must agree with [the binary reference](binary.lyr).
 
 ## Usage annotations
 
-The acceptance rows run as suite 35, apart from the corpus, which fills
-C0's instruction budget. [rows.lyr](rows.lyr) builds the same CLI filter
-with the bootstrap toolchain. The binder rows are the cases TYP.USAGE.001
+Suite 35 runs [rows.lyr](rows.lyr) separately from the corpus and the
+[library and theorem rows](#theorems). Each suite builds the same
+[CLI filter](cli.lyr) in its own directory. The binder rows are the cases TYP.USAGE.001
 to 019 of the [usage shards](../../../lyren/.x/tests/types/usage/), which
 keep their former IDs as `legacy`. The
 [conformance runner](../../../lyren/.x/tests/README.md#the-dependent-checker)
@@ -466,6 +466,15 @@ Four units must check. Each of the six files in
 | `reject/repeated` | E37 at the evidence for a batch that removes one witness twice |
 
 ## Theorems
+
+Suite 92 runs [the library proofs](library.lyr) and the theorem rows
+[together](proofs.lyr) because they share the checks of a rejection.
+Run both suites with `./replay LOWER0 DIR --only "35 92" 1` after the
+[native build](../native/README.md#build). Keeping the rows in one unit
+hit C0's instruction limit with one extra false claim.
+The first extension in `number_cases` takes its input directly so the
+extra claim also fits the local slots. See
+[#6933](https://github.com/ubugeeei-prod/lyren/issues/6933).
 
 [theorems.lyr](theorems.lyr) checks the [theorems](../../dependent/theorems/README.md), each
 in one unit with the files that it follows. A claim from
