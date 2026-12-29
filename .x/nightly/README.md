@@ -45,8 +45,10 @@ for both parsing and writing serial numbers.
 
 The [reply reader](core/replies.lyr) belongs to the GitHub adapter.
 Both publishers use it, but the offline test driver only needs the
-[planner](core/refs.lyr). On a successful lookup the reader checks the
-metadata suffix. Only a failed command needs an HTTP status. Check both
+[planner](core/refs.lyr). The reader compares the final commit or tag
+in place and checks the fields immediately before it. A workflow reply
+must start those fields after exactly 20 timestamp bytes. Release headers
+can vary in length. Only a failed lookup needs an HTTP status. Check both
 paths with `lyr exec --dialect full .x/nightly/core/check_replies.lyr`.
 
 The [mock CLI](mock.lyr) handles `release` first. For API calls the

@@ -2,7 +2,7 @@
 let env.core.(num.(u32), text.(str))
 let env.replies.(
   inspection, read_inspection, published, different_metadata, missing_release,
-  lookup_failed, http_status
+  lookup_failed, http_status, inspect_tag, read_push, matching_run, not_utc, wrong_run
 )
 let env.std.host.(exit, failure, success)
 
@@ -20,7 +20,7 @@ let main : () -> exit :=
         different_metadata,
         lookup_failed,
         different_metadata
-      ) -> statuses ()
+      ) -> tags ()
       | _ -> failure 1
   )
 
@@ -30,6 +30,52 @@ let inspect : u32 -> str -> inspection :=
     let version  := str.bytes "HTTP/2.0 ";
     let older    := str.bytes "HTTP/1.1 ";
     read_inspection result (str.bytes text) expected version older (str.bytes "HTTP/2 ")
+  )
+
+// The two fields must be adjacent at the very end, even with headers.
+let tags : () -> exit :=
+  | () -> (
+    let found   := tag 0 "HTTP/2 200\nfalse true t";
+    let gap     := tag 0 "false true  t";
+    let extra   := tag 0 "false true t\n";
+    let missing := tag 1 "HTTP/2.0 404";
+    let denied  := tag 1 "HTTP/1.1 403\nfalse true t";
+    match (found, gap, extra, missing, denied) with
+      | (
+        published,
+        different_metadata,
+        different_metadata,
+        missing_release,
+        lookup_failed
+      ) -> runs ()
+      | _ -> failure 3
+  )
+
+let tag : u32 -> str -> inspection :=
+  | result text -> (
+    let flags   := str.bytes "false true ";
+    let version := str.bytes "HTTP/2.0 ";
+    let older   := str.bytes "HTTP/1.1 ";
+    inspect_tag result (str.bytes text) flags (str.bytes "t") version older (
+      str.bytes "HTTP/2 "
+    )
+  )
+
+// A mismatching commit takes precedence over an invalid time zone.
+let runs : () -> exit :=
+  | () -> (
+    let fields  := str.bytes " push main ";
+    let sha     := str.bytes "abc";
+    let good    := str.bytes "2026-12-26T15:00:00Z push main abc";
+    let late    := str.bytes " 2026-12-26T15:00:00Z push main abc";
+    let zone    := str.bytes "2026-12-26T15:00:00X push main abc";
+    let hit     := read_push good fields sha;
+    let shifted := read_push late fields sha;
+    let utc     := read_push zone fields sha;
+    let other   := read_push zone fields (str.bytes "def");
+    match (hit, shifted, utc, other) with
+      | (matching_run, wrong_run, not_utc, wrong_run) -> statuses ()
+      | _                                             -> failure 4
   )
 
 // Read exactly three digits, even when another digit follows.
