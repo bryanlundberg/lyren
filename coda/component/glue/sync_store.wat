@@ -5,7 +5,7 @@
   (import "x" "m" (memory 1))
   (import "x" "L" (func $open (param i32 i64 i32)))
   (import "x" "M" (func $append (param i32 i32)))
-  (import "x" "O" (func $write (param i32 i32 i32 i32)))
+  (import "x" "S" (func $write (param i32 i32 i32 i32)))
   (import "x" "P" (func $close (param i32)))
   (import "x" "Q" (func $drop (param i32)))
   (func (export "f")
