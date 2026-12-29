@@ -267,6 +267,16 @@ twice from passing two fresh owners. Two loans leave one sample and
 one ticket for the caller to release. Two moves give the callee both
 samples and both tickets. Each sample drops before its ticket.
 
+The `bind` pins combine [partial application](../../../lyren/interpret/calls.md)
+with an [expected type](../../../lyren/.x/spec/07-defaults.md#expected-record-type).
+In `bind_early` the first argument already needs a complete record.
+The initializer logs before `bound`. Both uses of the saved function
+share the same limit of 5. With the record in second position, each
+fresh literal instead supplies a limit of 5 or 6 after `bound`. Each
+override removes one log. The four successful runs all return 15.
+Omitting one limit still needs the log effect, and a saved anonymous
+record cannot acquire the missing limit at the call.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -431,6 +441,12 @@ samples and both tickets. Each sample drops before its ticket.
 | [pure_owned](pins/pure_owned.lyr) | owned | Reject a second move. |
 | [pure_lent](pins/pure_lent.lyr) | owned | Lend one sample twice. |
 | [pure_fresh](pins/pure_fresh.lyr) | owned | Drop both samples in the callee. |
+| [bind_early](pins/bind_early.lyr) | shared | Keep one completed first argument. |
+| [bind_late](pins/bind_late.lyr) | effects | Fill each remaining argument. |
+| [bind_one](pins/bind_one.lyr) | override | Skip only the second initializer. |
+| [bind_none](pins/bind_none.lyr) | override | Suppress both effects. |
+| [bind_effect](pins/bind_effect.lyr) | effects | Require the remaining effect. |
+| [bind_plain](pins/bind_plain.lyr) | direct | Reject a saved anonymous argument. |
 
 ## Checking destruction
 
