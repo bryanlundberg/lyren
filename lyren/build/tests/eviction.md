@@ -183,3 +183,23 @@ Repeat with 40,000 `suite` rows ending at `x39999` and update the
 listed product and key accordingly. Expect the same answer. Change
 `suite` to `library` and all four `.b0` suffixes to `.b0lib`. Only the
 dev profile produces libraries. The reply now has 49 bytes.
+
+## Alternating notes
+
+Use the [two products with a shared prefix](#deep-keys-and-repeated-notes)
+with budget two and the same four files. Replace the notes with 125,000
+pairs of the following lines. Use tabs between fields and LF after
+each line.
+
+1. `//a:run`, `p`, `.b0`
+2. `//a:run`, `p`, `.b01`
+
+No two consecutive notes are equal. The 3,625,097-byte request must
+return 54 bytes. Expect one release of two KiB, budget two, the second
+note, an empty line, then the paths of the first product and its key,
+each terminated by a zero byte. Copying each field and building a list
+of path parts exhausted the filter before the last note.
+
+Append the first note once more. The first product must now stay and
+the second one must go. Expect a 55-byte reply. Neither lookup may
+change the spelling of the retained note.
