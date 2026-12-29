@@ -45,19 +45,42 @@ let until_empty := 0
 
 let until_round := 1
 
+// A scope and a lexical scope in the same body can share race
+// participants. Only a call across that boundary gives the callee a
+// separate turn. Mark the first frame that leaves the current body,
+// including when a paused call resumes. The record before the scope
+// holds its handlers, this mark and the queue to poll between rounds.
+let enter_scope_call : bytes -> u32 :=
+  | v -> match load_word v run_open_tasks with
+    | 0 -> 0
+    | scope when 0 < value_second v (scope - 16) -> 0
+    | scope -> (
+      let _ := store_word v (scope - 8) 1;
+      scope
+    )
+
+let leave_scope_call : bytes -> u32 -> u32 :=
+  | v scope -> match scope with
+    | 0 -> 0
+    | _ -> store_word v (scope - 8) 0
+
 // A failure of the body or of a task ends the scope. The value of the body and
 // the tasks that wait are dropped, and none of these starts.
 let tasks_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v body open at -> (
     let around := load_word v run_open_tasks;
-    let _      := new_value v value_answers (load_word v run_handlers) 0 0 at;
-    let scope  := new_value v value_tasks 0 0 around at;
+    let caller := match around with
+      | 0 -> 0
+      | _ when value_second v (around - 16) = 0 -> 0
+      | _                                       -> around;
+    let _     := new_value v value_answers (load_word v run_handlers) 0 caller at;
+    let scope := new_value v value_tasks 0 0 around at;
     match run_halted v with
       | true  -> 0
       | false -> (
         let _ := mark_node v scope;
         let _ := match load_word v run_turns with
-          | 0 when 0 < around -> hand_open v in_open body
+          | 0 when 0 < caller -> hand_open v in_open body
           | 0                 -> 0
           | _                 -> hand_open v open body;
         poll_scope b v scope body 0 at
@@ -69,7 +92,7 @@ let tasks_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // cases, but restore the enclosing queue before returning to the caller.
 let poll_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v scope body held at -> (
-    let parent := value_third v scope;
+    let parent := value_third v (scope - 16);
     let turns  := load_word v run_turns;
     let _      := store_word v run_open_tasks scope;
     let _      := match turns with
@@ -90,7 +113,7 @@ let poll_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         wait_for_tasks b v scope until_round at
       | _ -> wait_for_tasks b v scope until_empty at;
     let _       := store_word v run_turns turns;
-    let _       := store_word v run_open_tasks parent;
+    let _       := store_word v run_open_tasks (value_third v scope);
     let pending := match paused v value with
       | true  -> true
       | false -> 0 < value_first v scope;

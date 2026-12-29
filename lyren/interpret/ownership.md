@@ -260,6 +260,9 @@ tasks finish. An outer failure cancels both kinds of wait. See
 
 When a scope body calls a function that opens another scope, each pending
 round also gives the caller's queue a turn. The nearest queue goes first.
+Lexically nested scopes in the same frame can race handles from both
+queues. The race alone polls its participants until it chooses a winner
+([RUN.UNIT.512](../.x/tests/evaluation/units/task_results.lyr)).
 The outermost body resumes the call itself. A body inside a task passes
 a pause to its own scheduler. See the [ordering and cancellation
 checks](../.x/tests/evaluation/units/scope_calls.lyr).
