@@ -2,6 +2,10 @@
 
 A slice is a part of an array, and a list can grow while the program runs. This page adds up the hours of a week, looks for a free day and finds the three days that paid best.
 
+In the Playground, [sum the hours](/playground/?example=full/week), [find a day off](/playground/?example=full/days),
+[calculate the pay](/playground/?example=full/pay) and [select the top three days](/playground/?example=full/best).
+Then [try using the same list twice](/playground/?example=full/twice).
+
 ## Add up the items {#look}
 
 Save this as `week.lyr`.
@@ -181,7 +185,17 @@ twice.lyr:9:45  error[N30] An earlier use moved pays, and a value of type list u
   |                                             ^
 ```
 
-`list.size` only looks at the list, so ask for the size first, or use `list.look` in place of `list.fold`. In the tables below, `ref (list a)` means that the list stays, and `list a` that the function uses it up.
+One repair is to bind `let days := list.size pays` before `list.fold`
+and print `${days}` in place of `${list.size pays}`.
+
+For a second repair, start again and replace `list.fold` with `list.look`.
+Check the program. The error now points at `add`. The list stays available
+because the function receives a reference to each item. Change the type
+of `add` to `u32 -> ref u32 -> u32` and leave its body alone. Both repairs
+print `480 euros for 5 days`.
+
+In the tables below, `ref (list a)` leaves the list available and
+`list a` uses it up.
 
 ## Functions for slices {#slices}
 

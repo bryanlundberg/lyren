@@ -1,4 +1,5 @@
 import {lessonDialect, programFragment} from './lessons.js'
+import {standard} from './standard.js'
 import {connect} from './insight.js'
 import {showBinary, hideBinary} from './binary.js'
 
@@ -283,11 +284,8 @@ const inputs = {
   frames:'5:hello,5:lyren,\n12:cut short,', postfix:'3 4 + 2 *\n10 2 - 4 /\n7 0 /\n1 +\n2 3\n'
 }
 const examples = {
-  'full/hello':t('Web application','Web アプリケーション'),
   'full/shopping':t('Shopping list','買い物リスト'),
-  'full/words':t('Count words','単語を数える'), 'full/week':t('Sums of slices','スライスの合計'),
-  'full/order':t('Read JSON','JSON を読む'), 'full/tax':t('Decimal numbers','十進数の計算'),
-  'full/site':t('Web page','Web ページ')
+  'full/order':t('Read JSON','JSON を読む')
 }
 const workshops = {
   'full/count':t('Lines, words and bytes','行，単語，バイト'),
@@ -365,6 +363,9 @@ $('reset').onclick = () => {
   else if (!original) choose(example.value)
 }
 example.onchange = () => choose(example.value)
+for (const {title, programs} of Object.values(standard)) {
+  group(t(...title), Object.entries(programs).map(([name, label]) => ['full/' + name, t(...label)]))
+}
 group(t('Examples','サンプル'),Object.entries(examples))
 group(t('Workshops','実習'),Object.entries(workshops))
 group(t('Examples in S0','S0 のサンプル'),Object.entries(examplesInS0))

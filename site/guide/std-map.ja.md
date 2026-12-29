@@ -2,6 +2,11 @@
 
 マップはキーごとに値を 1 つ持ち，集合は同じ項目を 1 つだけ持ちます．このページでは，値段を調べ，テキストの単語を数え，多い順に並べ，別のテキストから新しい単語を見つけます．
 
+Playground で[価格を調べる](/ja/playground/?example=full/prices)例を開きます．`asked "juice"` を
+`asked "cake"` に変えると `cake costs 5 euros` と表示されます．
+次は[単語を数え](/ja/playground/?example=full/words)，[出現回数で並べ](/ja/playground/?example=full/common)，
+[新しい単語を探します](/ja/playground/?example=full/new)．
+
 ## 値を調べる {#get}
 
 次のプログラムを `prices.lyr` として保存します．

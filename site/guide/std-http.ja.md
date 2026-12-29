@@ -2,6 +2,11 @@
 
 このページでは，メニューを HTML で書き，要求にテキストで答え，ページをブラウザに送ります．
 
+Playground で[メニュー](/ja/playground/?example=full/menu)を開き，`Tea & cake` を `A < B` に変えて，
+出力から `A &lt; B` を探してください．次にプログラム内のリクエストに
+[テキストで応答する](/ja/playground/?example=full/hello)例や[ページを返す](/ja/playground/?example=full/site)例を試します．
+ポートで待ち受けるときは後述のネイティブプログラムを使います．
+
 ## ページを書く {#page}
 
 次のプログラムを `menu.lyr` として保存します．

@@ -152,6 +152,16 @@ in `main`. The worker checks all four sign choices, the fixed maps and the
 polynomial for orbits of size one, two and four. The separate
 [general project](../lyren/examples/galois/) uses S0.
 
+The [standard library menu](public/playground/standard.js) groups single-file
+programs by chapter. Keep their file names in the [build](tools/playground.lyr)
+and link both editions to `?example=full/NAME`. The
+[chapter tests](tests/worker/standard.cjs) compare the staged bytes with the
+CLI sources and both guide listings. They also exercise the rejected starters
+and their repairs. After a site build, run
+`node --test --test-name-pattern="standard chapters" site/tests/worker.cjs`.
+Leave programs that require host files or a listening socket in the native
+instructions.
+
 The tutorial workshops use `full/count`, `full/uppercase`, `full/frames`,
 `full/clauses` and `full/identifiers`. The [Playground build](tools/playground.lyr)
 copies them from [the guide programs](guide/examples/std/). The shorter

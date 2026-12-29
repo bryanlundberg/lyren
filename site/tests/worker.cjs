@@ -440,6 +440,8 @@ test('worker bounds source, input and output', async () => {
 const folder = path.resolve(__dirname, '../guide/examples/std')
 const read = name => fs.readFileSync(path.join(folder, name), 'utf8')
 
+require('./worker/standard.cjs')({ test, example, read, full })
+
 test('shopping replays the file commands and preserves the list after a refusal', async () => {
   const source = example('full/shopping')
   assert.equal(source, read('shopping.lyr'))

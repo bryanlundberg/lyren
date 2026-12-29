@@ -2,6 +2,13 @@
 
 このページでは，`2 apples` のように書く関数をテストし，間違った答えの報告を読み，無作為の入力でも調べます．
 
+Playground で[最初のテスト](/ja/playground/?example=full/plural)，
+[一つ失敗する例](/ja/playground/?example=full/boxes)，
+[失敗を期待するテスト](/ja/playground/?example=full/refuse)を実行してください．
+報告は標準出力に出ます．末尾の `lyr: Test failed.` はコマンドラインで
+ドライバが付け加える行です．[検査に抜けがある例](/ja/playground/?example=full/gaps)
+はリンゴが一つの場合を試していなくても通ります．後述の CLI でカバレッジを調べます．
+
 ## テストを書く {#write}
 
 次のプログラムを `plural.lyr` として保存します．
@@ -72,6 +79,12 @@ lyr: Test failed.
 ```
 
 報告には両方のテキストが出ます．残りのケースも実行されます．コマンドはステータス 1 で終わるので，スクリプトや CI はそこで止まります．
+
+このケースを直すには，`let env.std.text` を追加します．`plural` の
+単数の節と一般の節の間に
+`| n word when text.ends "x" word -> "${n} ${word}es"`
+を入れてください．もう一度実行すると `3 passed` と表示されます．
+単数の節が先なので，箱が一つのときは引き続き `1 box` になります．
 
 ## 失敗をテストする {#failure}
 
@@ -150,6 +163,41 @@ lyr: Test failed.
 ```
 
 和 `a + b` は `u64` に収まらないことがあります．報告には，間違いが起きる小さな例が出ます．`a + div (b - a) 2` に直すと，テストは通ります．
+
+## 両端の値を直接確かめる {#endpoints}
+
+`middle.lyr` の 1,000 回の試行はそのまま CLI で実行します．すべて通ると
+Playground が保持できる実行記録の大きさを超えることがあります．
+[整数の境界を確かめる](/ja/playground/?example=full/midpoint)例では，
+答えを一つずつ確かめます．次のプログラムを `midpoint.lyr` として保存すると，
+`lyr test midpoint.lyr` で同じケースを実行できます．
+
+```lyren full
+let env.core.(arith.(div), num.(u64))
+let env.std.testing.(expect, it, suite)
+
+let main :=
+  | () -> with suite
+    with it "rounds toward the smaller endpoint"
+      expect "${middle 0 1}" "0"
+      expect "${middle 2 8}" "5"
+    with it "spans the range of a u64"
+      expect "${middle 0 greatest}" "9223372036854775807"
+      expect "${middle 1 greatest}" "9223372036854775808"
+    with it "keeps adjacent or equal endpoints in range"
+      expect "${middle (greatest - 1) greatest}" "18446744073709551614"
+      expect "${middle greatest greatest}" "18446744073709551615"
+
+let greatest : u64 := 0xffffffffffffffff
+
+let middle : u64 -> u64 -> u64 :=
+  | a b -> a + div (b - a) 2
+```
+
+入力は `a ≤ b` を満たします．差 `b - a` は範囲に収まり，その半分を
+`a` に足しても `b` を超えません．最終行を `| a b -> div (a + b) 2` に
+戻してください．`1` と `u64` の最大値を足すと一周して 0 になります．
+最初のケースは通りますが，残りの二つは失敗します．
 
 ## テストが実行していない行を探す {#coverage}
 

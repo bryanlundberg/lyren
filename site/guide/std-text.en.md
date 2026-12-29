@@ -2,6 +2,11 @@
 
 This page reads a time sheet, a text with a name, a colon and some hours on each line. The programs add up the hours, report a line that is wrong and print a table.
 
+In the Playground, [read the rows](/playground/?example=full/sheet) and [total the hours](/playground/?example=full/total).
+Change `Leo: twelve` to `Leo: 12` in the second call. Its result becomes
+`12 hours` while the first call still prints `28 hours`. You can also
+[align the columns](/playground/?example=full/table) and [join the names](/playground/?example=full/names).
+
 ## Read line by line {#lines}
 
 Save this as `sheet.lyr`.

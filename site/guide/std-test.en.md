@@ -2,6 +2,14 @@
 
 This page tests a function that writes `2 apples`, shows the report for a wrong answer and lets the computer choose the inputs.
 
+Run [the first suite](/playground/?example=full/plural),
+[one failing case](/playground/?example=full/boxes) and
+[a test that expects a refusal](/playground/?example=full/refuse) in the
+Playground. Run shows the report on standard output. The final
+`lyr: Test failed.` line comes from the command line driver.
+Try [the incomplete suite](/playground/?example=full/gaps) too. It passes
+even though it never tries one apple. Use the CLI below to see coverage.
+
 ## Write a test {#write}
 
 Save this as `plural.lyr`.
@@ -72,6 +80,12 @@ lyr: Test failed.
 ```
 
 The report shows both texts, and the other cases still run. The command exits with status 1, so a script or a CI job stops there.
+
+To repair the case, import `let env.std.text`. Between the singular and
+general clauses of `plural`, insert
+`| n word when text.ends "x" word -> "${n} ${word}es"`.
+Run again to see `3 passed`. Keeping the singular clause first ensures
+that one box is still `1 box`.
 
 ## Test a failure {#failure}
 
@@ -150,6 +164,40 @@ lyr: Test failed.
 ```
 
 The sum `a + b` can be too large for a `u64`. The report shows a small example of the mistake. With `a + div (b - a) 2` the test passes.
+
+## Check the endpoints explicitly {#endpoints}
+
+Keep the 1,000 draws in `middle.lyr` for the CLI. A passing run can exceed
+the Playground’s trace limit. In [Check integer limits](/playground/?example=full/midpoint),
+compare exact answers instead. Save the following as `midpoint.lyr` to run
+the same cases with `lyr test midpoint.lyr`.
+
+```lyren full
+let env.core.(arith.(div), num.(u64))
+let env.std.testing.(expect, it, suite)
+
+let main :=
+  | () -> with suite
+    with it "rounds toward the smaller endpoint"
+      expect "${middle 0 1}" "0"
+      expect "${middle 2 8}" "5"
+    with it "spans the range of a u64"
+      expect "${middle 0 greatest}" "9223372036854775807"
+      expect "${middle 1 greatest}" "9223372036854775808"
+    with it "keeps adjacent or equal endpoints in range"
+      expect "${middle (greatest - 1) greatest}" "18446744073709551614"
+      expect "${middle greatest greatest}" "18446744073709551615"
+
+let greatest : u64 := 0xffffffffffffffff
+
+let middle : u64 -> u64 -> u64 :=
+  | a b -> a + div (b - a) 2
+```
+
+The inputs satisfy `a ≤ b`. The distance `b - a` fits, and adding half
+that distance to `a` cannot take the answer past `b`. Change the last line
+back to `| a b -> div (a + b) 2`. With `1` and the largest `u64` the sum
+wraps to zero. The first case still passes, and the other two fail.
 
 ## Find what no test runs {#coverage}
 

@@ -4,6 +4,11 @@
 
 コロンのように決まったテキストを探すなら，`text.cut` や `text.has` のほうが簡単で速くなります．[テキスト](/ja/learn/std-text/)で説明しています．
 
+Playground で[日付を探し](/ja/playground/?example=full/dates)，[注文番号を検査します](/ja/playground/?example=full/codes)．
+`TE2045` を `AB123` に変えると最後の番号も一致します．
+[時と分の取り出し](/ja/playground/?example=full/clocks)，[日付の書き換え](/ja/playground/?example=full/german)，
+[リストの分割](/ja/playground/?example=full/cut)，[パターンの検査](/ja/playground/?example=full/form)も試せます．
+
 ## 一致する所をすべて見つける {#fold}
 
 次のプログラムを `dates.lyr` として保存します．

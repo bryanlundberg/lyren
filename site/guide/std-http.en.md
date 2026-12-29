@@ -2,6 +2,11 @@
 
 This page writes a menu in HTML, answers requests with text and sends a page to a browser.
 
+Open the [menu](/playground/?example=full/menu) in the Playground. Change `Tea & cake` to
+`A < B` and find `A &lt; B` in the output. Then [answer requests](/playground/?example=full/hello)
+or [send a page](/playground/?example=full/site) using the requests written in each program.
+Listening on a port requires the native program below.
+
 ## Write a page {#page}
 
 Save this as `menu.lyr`.

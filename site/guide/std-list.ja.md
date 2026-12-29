@@ -2,6 +2,10 @@
 
 スライスは配列の一部で，リストはプログラムの実行中に伸ばせます．このページでは，1 週間の勤務時間を合計し，休みの日を探し，稼ぎの多い 3 日を選びます．
 
+Playground で[勤務時間を合計し](/ja/playground/?example=full/week)，[休日を探し](/ja/playground/?example=full/days)，
+[賃金を計算して](/ja/playground/?example=full/pay)，[上位 3 日を選びます](/ja/playground/?example=full/best)．
+最後に[同じリストを 2 回使ってみます](/ja/playground/?example=full/twice)．
+
 ## 合計する {#look}
 
 次のプログラムを `week.lyr` として保存します．
@@ -181,7 +185,17 @@ twice.lyr:9:45  error[N30] An earlier use moved pays, and a value of type list u
   |                                             ^
 ```
 
-`list.size` はリストを見るだけなので，先に数を求めます．`list.fold` の代わりに `list.look` を使ってもかまいません．下の表で `ref (list a)` と書かれていればリストは残り，`list a` なら関数が使い切ります．
+一つ目の直し方は，`list.fold` の前に `let days := list.size pays`
+を置き，表示する式を `${list.size pays}` から `${days}` に変えることです．
+
+もう一つの直し方を試します．最初のプログラムに戻り，`list.fold` を
+`list.look` に変えて検査します．今度は `add` が指摘されます．
+リストを残すために，関数は各項目への参照を受け取ります．
+`add` の型を `u32 -> ref u32 -> u32` に直してください．本体はそのままです．
+どちらの直し方でも `480 euros for 5 days` と表示されます．
+
+下の表で `ref (list a)` と書かれていればリストは残り，`list a` なら
+関数が使い切ります．
 
 ## スライスの関数 {#slices}
 

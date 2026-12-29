@@ -4,6 +4,11 @@ A regular expression describes how a text looks, such as four digits, a dash and
 
 For a fixed text such as a colon, `text.cut` and `text.has` are simpler and faster. [Texts](/learn/std-text/) shows them.
 
+In the Playground, [find dates](/playground/?example=full/dates) and [check order numbers](/playground/?example=full/codes).
+Replace `TE2045` with `AB123` to make the last number match. Then
+[extract hours and minutes](/playground/?example=full/clocks), [rewrite dates](/playground/?example=full/german),
+[split a list](/playground/?example=full/cut) or [check a pattern](/playground/?example=full/form).
+
 ## Find all matches {#fold}
 
 Save this as `dates.lyr`.

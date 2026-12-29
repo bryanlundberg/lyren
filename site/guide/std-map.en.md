@@ -2,6 +2,10 @@
 
 A map holds one value for each key, and a set holds each item once. This page looks up prices, counts the words in a text, sorts them by count and finds the new words in another text.
 
+[Look up a price](/playground/?example=full/prices) in the Playground. Change `asked "juice"`
+to `asked "cake"` to get `cake costs 5 euros`. Next, [count words](/playground/?example=full/words),
+[sort them by frequency](/playground/?example=full/common) and [find new words](/playground/?example=full/new).
+
 ## Look up a value {#get}
 
 Save this as `prices.lyr`.

@@ -2,6 +2,10 @@
 
 `option` は値を 1 つ持つか，何も持ちません．`result` は値を持つか，値がない理由を持ちます．この 2 つを使って，小さな時計を少しずつ作ります．
 
+Playground で[時刻を分け](/ja/playground/?example=full/parts)，[既定値を補い](/ja/playground/?example=full/default)，
+[時を読み取り](/ja/playground/?example=full/hour)，[各手順を組み合わせます](/ja/playground/?example=full/clock)．
+最後に[書き忘れた分岐を直します](/ja/playground/?example=full/forgotten)．
+
 ## テキストを切る {#option}
 
 次のプログラムを `parts.lyr` として保存します．
@@ -142,6 +146,8 @@ forgotten.lyr:17:13  error[N30] Some values match nothing here, such as err _. A
 ```
 
 書き忘れた分岐は，プログラムを動かす前に検査で見つかります．
+`clock.lyr` の `err what` の節を `ok passed` の節と同じ深さに戻して
+実行すると，最後の入力 `7:90` に対して `7:90 is too large` と表示されます．
 
 ## option の関数 {#options}
 

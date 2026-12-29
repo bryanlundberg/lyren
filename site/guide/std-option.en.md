@@ -2,6 +2,10 @@
 
 An `option` holds a value or nothing. A `result` holds a value or the reason why there is none. This page builds a small clock with both, one step at a time.
 
+In the Playground, [split a time](/playground/?example=full/parts), [supply a default](/playground/?example=full/default),
+[read the hour](/playground/?example=full/hour) and [combine the steps](/playground/?example=full/clock).
+Then [repair the missing case](/playground/?example=full/forgotten) at the end of the chapter.
+
 ## Cut a text {#option}
 
 Save this as `parts.lyr`.
@@ -141,7 +145,9 @@ forgotten.lyr:17:13  error[N30] Some values match nothing here, such as err _. A
   |             ^
 ```
 
-The checker finds the missing case before the program runs.
+The checker finds the missing case before the program runs. Restore the `err what` arm
+from `clock.lyr` alongside `ok passed`. Run again. The last input,
+`7:90`, now produces `7:90 is too large`.
 
 ## Functions for options {#options}
 

@@ -2,6 +2,11 @@
 
 このページでは勤務表を読みます．勤務表は，各行に名前とコロンと時間が並んだテキストです．プログラムは時間を合計し，間違った行を知らせ，表を出力します．
 
+Playground で[各行を読み取り](/ja/playground/?example=full/sheet)，[勤務時間を合計します](/ja/playground/?example=full/total)．
+2 回目の呼び出しで `Leo: twelve` を `Leo: 12` に変えると，
+1 回目の結果は `28 hours` のまま，2 回目は `12 hours` になります．
+[列をそろえる](/ja/playground/?example=full/table)例と[名前をつなぐ](/ja/playground/?example=full/names)例も試せます．
+
 ## 1 行ずつ読む {#lines}
 
 次のプログラムを `sheet.lyr` として保存します．

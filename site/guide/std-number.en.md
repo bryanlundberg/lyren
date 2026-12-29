@@ -2,6 +2,12 @@
 
 This page divides whole numbers, adds tax to a price, finds the day on which a bill is due and measures a flight from Tokyo to Berlin.
 
+In the Playground, [divide minutes into hours](/playground/?example=full/minutes),
+[check an addition](/playground/?example=full/room) and [calculate tax](/playground/?example=full/tax).
+When you [find a payment date](/playground/?example=full/due), change `2026-01-31` to `2028-01-31`.
+The last day of the next month is now February 29. You can also
+[measure a flight across time zones](/playground/?example=full/flight).
+
 ## Divide whole numbers {#whole}
 
 Save this as `minutes.lyr`.

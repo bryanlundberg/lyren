@@ -2,6 +2,11 @@
 
 このページでは，整数を割り，値段に税を足し，支払いの期限を求め，東京からベルリンまでの飛行時間を計算します．
 
+Playground で[分を時間と分に分け](/ja/playground/?example=full/minutes)，[加算の範囲を調べ](/ja/playground/?example=full/room)，
+[税額を計算します](/ja/playground/?example=full/tax)．[支払期限を求める](/ja/playground/?example=full/due)例では `2026-01-31`
+を `2028-01-31` に変えてください．翌月の末日が 2 月 29 日になります．
+[時差を考慮した飛行時間](/ja/playground/?example=full/flight)も求められます．
+
 ## 整数を割る {#whole}
 
 次のプログラムを `minutes.lyr` として保存します．
