@@ -55,12 +55,13 @@ evaluator say of them.
 | generic_box_loan | A letter stands for a `ref (box t)` (for numbers, nested boxes, records and texts), through calls, closures and pipelines, and for an owned box that a call makes. 300 turns. | 12 slots, each once, `log 7`, then `value (7, 4, 7, 352011900, (865, 11), 479, 10)` |
 | lent_shared | A shared loan where an exclusive one is asked for. | rejected type at `xs` |
 | lent_written | A pointer that would write a list. | unsupported expression at `xs` |
-| lent_place | A function gives a `mut u32` back. | unsupported expression at `n` |
+| lent_place | A function gives a `mut u32` back. The caller leaves it unused. | `value 4` |
+| lent_place_read | Pass that loan to a second function and read the original place after its last use. | `value (5, 3)` |
 
 The checker rejects lent_shared and lent_cell_shape for type at the same offsets
 as the generator's verdicts and accepts the others. The
-evaluator gives the same values, and `value 6`, `value 4`, `value 3`, `value 6` and
-`value 2` for lent_after, lent_place, lent_behind, lent_field_named and
+evaluator gives the same values, and `value 6`, `value 3`, `value 6` and
+`value 2` for lent_after, lent_behind, lent_field_named and
 lent_field_boxes, `value 2` for lent_boxes_element,
 lent_boxes_tuple, lent_boxes_whole and lent_nodes_element, and `value 1` for
 lent_nodes_whole, lent_nodes_tuple and lent_nodes_record, where the record made for the
