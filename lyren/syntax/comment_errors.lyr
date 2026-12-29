@@ -1,0 +1,79 @@
+// Error tokens that a line comment holds. lex_comment_end cuts a comment at what no
+// source may hold, such as a character that reorders text, and the comment reads on
+// behind it. The comment is no part of an expression, so where only error tokens
+// stand between such a token and a let, a bar or the end, the token is no argument of
+// the operand before it. It is junk of the list around it: of the unit between two
+// declarations, or of the clauses between two of them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether the junk behind a declaration ends at the cursor: at the next let, and at
+// the junk of a comment, which stands in the unit between two declarations.
+let trailing_ends : bytes -> u32 -> bool :=
+  | b boundary -> match cursor_kind b with
+    | kind when kind = boundary   -> true
+    | 4 when boundary = token_let -> comment_junk b (cursor b)
+    | _                           -> false
+
+// The most error tokens that the search for the token behind junk passes, so that no
+// token costs more than that. A longer run of them is junk too.
+let junk_run := 64
+
+// Whether the error token i is such junk.
+let comment_junk : bytes -> u32 -> bool :=
+  | b i -> match comment_error b i with
+    | false -> false
+    | true  -> match token_kind b (past_junk b i junk_run) with
+      | 0   -> true
+      | 4   -> true
+      | 5   -> true
+      | 124 -> true
+      | _   -> false
+
+let past_junk : bytes -> u32 -> u32 -> u32 :=
+  | b i left -> match token_kind b i with
+    | 4 when 0 < left -> past_junk b (i + 1) (left - 1)
+    | _               -> i
+
+// Whether a line comment starts between the token i and the one before it.
+let comment_error : bytes -> u32 -> bool :=
+  | b i -> match i with
+    | 0 -> false
+    | _ -> comment_between b (token_start b i) (token_end b (i - 1))
+
+// Whether // stands on the line of at, from stop on. Only trivia stands between two
+// tokens, so any // there starts a comment.
+let comment_between : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at < stop + 2 -> false
+    | _ -> match source_byte b (at - 1) with
+      | 10 -> false
+      | 13 -> false
+      | 47 when source_byte b (at - 2) = 47 -> true
+      | _                                   -> comment_between b (at - 1) stop
+
+// The error tokens behind the first one of a comment on its line, each a leaf, linked
+// behind head, or zero. So one error node holds what the comment refuses on a line.
+let comment_leaves : bytes -> u32 -> u32 -> u32 :=
+  | b head last -> match cursor_kind b with
+    | 4 when same_line b -> (
+      let leaf := link_after b last (error_leaf b);
+      match head with
+        | 0 -> comment_leaves b leaf leaf
+        | _ -> comment_leaves b head leaf
+    )
+    | _                  -> head
+
+// Whether the token at the cursor stands on the line of the one before it.
+let same_line : bytes -> bool :=
+  | b -> unbroken b (cursor_start b) (token_end b (cursor b - 1))
+
+// Whether no line break stands from stop up to at.
+let unbroken : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at < stop + 1 -> true
+    | _ -> match source_byte b (at - 1) with
+      | 10 -> false
+      | 13 -> false
+      | _  -> unbroken b (at - 1) stop

@@ -64,17 +64,19 @@ sources that spell a sequence by its columns.
 
 ## Broken declarations
 
-[broken.lyr](broken.lyr) lays out 16 units around the declarations that did
+[broken.lyr](broken.lyr) lays out 17 units around the declarations that did
 not parse: a group left open, junk, an arm without a body, a broken first
 declaration after a byte order mark, comments before, after and at the
 end, CRLF, two broken ones in a row, an open hole in a multiline string,
-quotes that a line break would turn into one, a comment that a malformed
-byte cuts and the same comment above the first declaration, whose error
-token is junk of the unit. Each layout is written out, keeps its source's
-nodes and formats to itself. A complete unit loses the spacing that a
-broken declaration keeps, and four broken expressions are never laid out.
-A copy without `layout_apart` fails the `quotes` row, and one whose writer
-skips the rest of a cut comment fails the `rest` row.
+quotes that a line break would turn into one, and a comment that a malformed
+byte cuts between two declarations, above the first one and behind a value.
+Its error token is junk of the unit, so the declarations around it lay out.
+Each layout is written out, keeps its source's nodes and formats to itself.
+A complete unit loses the spacing that a broken declaration keeps, and four
+broken expressions are never laid out. A copy without `layout_apart` fails
+the `quotes` row, one whose writer skips the rest of a cut comment fails the
+`rest` row, and the parser that gave the error token to the value before it
+fails `rest` too.
 
 ## Equality
 
