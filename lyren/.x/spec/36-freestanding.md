@@ -47,6 +47,45 @@ Require both directions for each supported compiler/target combination.
 Test the peer against a reference peer before trusting a Lyren failure.
 Do not assume native C++ or Rust ABI compatibility across compilers.
 
+## Registered callbacks
+
+Use an ordinary linear owner for a live registration. A synchronous
+[callback loan](35-abi.md#foreign-target-arms-and-callback-loans) has
+no such owner. It cannot escape, even when the caller ignores the result.
+An adapter for a retaining API must explicitly establish all of these facts.
+
+1. Before publication, reserve stable storage for the context and admission
+   state. Keep the code image live. The owner retains the captures and
+   their regions, the registration identity and the right to revoke it.
+   Pin an address before sharing it. A moving owner must leave that address
+   stable. Require a named storage provider for any dynamic allocation.
+2. A call may arrive during registration. Either require a peer guarantee
+   excluding this or finish initialization and open admission first.
+   Failed publication must close admission and drain any calls before
+   returning the context. A failed attempt cannot leave a usable token.
+3. Give admission and revocation a common ordering. A successful admission
+   acquires an in-flight hold before reading the context. A later revocation
+   waits for that hold. A later admission sees closed and cannot enter.
+   Check generation and admission through live storage. Never read a stale
+   context to decide whether it is stale. Do not reuse an identity while
+   a late invocation could mistake it for the current generation.
+4. Retain normal capture checks. Cross-thread transfer requires send evidence.
+   Concurrent reads require sync evidence. Exclusive captures require
+   serialization that also excludes reentry. A callback cannot block on its
+   own completion. It may request revocation and let the owner finish it.
+5. Consume the registration on close. Keep the duty live through cancellation
+   and asynchronous cleanup. A failed close without proof of quiescence must
+   preserve a live owner for retry. After the last invocation and a guarantee
+   against new entry, release the context once and end its loans. Reclaim
+   admission storage only after the peer also stops reaching it. If the peer
+   cannot promise that, require a longer-lived checked gate or reject the
+   safe adapter. A generation counter alone cannot extend storage lifetime.
+
+A scope may own and discharge this duty for its caller. A borrowed capture
+must remain valid through every possible close path. An unbounded registration
+cannot borrow a caller's stack. No implicit heap allocation, reference count
+or global callback table is part of the ABI.
+
 ## Capability ladder
 
 Resolve capabilities per reachable operation, including implicit defaults,

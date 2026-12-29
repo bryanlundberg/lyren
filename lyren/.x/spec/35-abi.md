@@ -97,20 +97,119 @@ Reconstruct the fields in an explicit C record to adapt a private layout.
 
 ### Borrowed results
 
-A borrowed span input grants access for this call. Returning a view needs
-a distinct result loan in the resolved interface. It must identify a live
-origin, its extent, access and expiry. An input origin must outlive every
-use of the result. Check that the returned subrange lies within that
-origin and carries no stronger authority. Keep any conflicting owner
-access suspended until the result loan ends. A zero-length view grants
-no access. Neither a successful status nor an equal address extends a loan.
+Use the [result region](26-destruction.md#loans-of-results-callbacks-and-failures).
+A region is a bound on use. It never creates storage or proves where a
+foreign address came from. Resolve the loan relation in the signature
+before erasing regions. No lifetime string or extra C argument is needed.
 
-Reject a bare `slice u8 -> slice u8` export in profile 1. Even the identity
-body cannot supply an absent interface contract. Do not infer a longer
-loan from the body or from there being only one input. Until a binding
-can express the result loan, return checked offsets into caller-held
-storage or fill a caller-provided buffer. Returning an owned resource
-requires its own explicit transfer and release contract.
+```lyren
+let env.core.(array.(slice), mem.(ref), num.(u8))
+
+let tail : ref {r} (slice u8) -> ref {r} (slice u8) := foreign (
+  symbol     := "ly_tail",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible",
+)
+```
+
+For a byte span the matching C surface is
+
+```c
+typedef struct { const uint8_t *data; uint64_t len; } ly_bytes;
+ly_bytes ly_tail(const uint8_t *data, uint64_t len);
+```
+
+1. An input alone grants access until return. For a borrowed result,
+   including the success of a status call, require an explicit region
+   shared with a compatible input. A bare slice, an unbound result region,
+   a raw pointer and a temporary callback cannot supply that relation.
+   Reject a bare `slice u8 -> slice u8` even for an identity export.
+   Ordinary internal functions retain the inference rules of chapter 26.
+2. Collect candidate input slots by the declared region, before substituting
+   caller lifetimes. Compare these slot sets across peers up to renaming.
+   Equal lifetimes at one call cannot make two different contracts equal.
+   For a shared result keep all candidates borrowed until last use. The
+   common region cannot outlive any candidate. An unrelated input can be
+   released at return. An exclusive result needs one exclusive source.
+   Reborrow it, suspending conflicting access through the parent. A shared
+   result may weaken an exclusive loan. Never strengthen a shared loan.
+3. A span result must be a subrange of one candidate of the same element
+   type in the same address space. Require evidence of that particular
+   live origin, not just membership in the union of numeric ranges.
+   An export proves this on every success path. For imports the declaration
+   vouches for facts the adapter cannot check. An untrusted address alone
+   requires an unsafe adapter. Where possible return offsets and reconstruct
+   the subview from the retained origin instead.
+4. Validate the range before constructing a Lyren loan. For a nonempty
+   view check alignment, exact element offset, offset at most source length,
+   then length at most source length minus offset. Check byte arithmetic
+   without wrap. Preserve initialization and element validity. Accept a
+   nonnull empty view at a valid boundary including one past the end.
+   Canonicalize null with zero length without pointer arithmetic. Keep
+   the static loan obligations even for an empty result.
+5. A borrowed `ref str` uses a shared UTF-8 byte span. Check scalar
+   boundaries for a subview of valid text. Arbitrary bytes need validation.
+   Never expose `mut str` as writable bytes. A `mut` input grants exclusive
+   access. An actual write into caller storage requires the corresponding
+   `state r` in the contract, including on error. This describes observable
+   mutation, not a request to a host handler. Omitting it promises no such
+   write. Retain the separate unsafe obligations of foreign code.
+6. Input spans expand to adjacent pointer and element count. A returned
+   span occupies one natural C record in that order, with a target-sized
+   unsigned count. Use a writable pointer for an exclusive result. A status
+   call takes one output pointer to that record. No record is read on
+   failure. Only a success retains the result loan, subject to ordinary
+   control-flow joins. A peer cannot retain a separate alias after return.
+
+### Ownership across a call
+
+Use `env.core.abi.owned a` for a transferable span of ABI elements a.
+This opaque, noncopyable library owner keeps the original pointer, count,
+context and matching release operation of the [native profile](#native).
+It cannot be copied or forged from an address. Borrowing a subview never
+changes the original release arguments. The owner must keep the storage,
+context and release code alive. Moving it requires all conflicting loans
+to have ended. Ordinary destruction invokes release exactly once.
+Suppressing destruction never discharges a release duty. Propagate
+that duty through moves and require explicit discharge when automatic
+destruction cannot do so. A release that can fail or suspend needs a
+separate explicit close protocol. There is no implicit conversion from
+a vector or an arena.
+
+```lyren
+let env.core.(abi.(owned, status), num.(u8), result.(result))
+
+let submit : owned u8 -> result () (status, owned u8) := foreign (
+  symbol     := "ly_submit",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "status",
+)
+```
+
+The argument moves once into the call. Keep its release duty in the
+adapter until the success edge. On success the receiver alone owns it.
+On failure the sender still owns it. For a Lyren caller this means the
+error returns the original owner. The old variable stays moved. Thus
+matching the error permits retry or ordinary destruction, never both
+with the same owner. The foreign peer may neither release nor retain a
+failed input. Preserve its validity even if authorized writes occurred.
+
+For k owning inputs, a status signature carries the error code followed
+by exactly those k owners in input order in one product. For zero inputs
+use status alone. These fields restore local values and add no C slots.
+An export must prove each returned owner is the original by identity,
+including its release duty, on every error edge. A same-typed replacement
+or a permutation is insufficient. Hand the originals back to the C sender
+without dropping them. Reject a partial transfer protocol unless an
+explicit adapter resolves it before this boundary.
+
+A fresh owned result uses a C record of the four input components in
+order, by value or through the final status output pointer. Establish
+fresh authority and a valid release operation before safe use. Even a
+zero-length owner carries one release duty. No failure initializes a
+fresh owner. Do not manufacture a release from the caller's allocator.
 
 ### Admission and completion
 
@@ -132,12 +231,11 @@ Check a foreign call in three steps.
    other mutable inputs are not rolled back. A malformed success violates
    the peer contract. Do not retry the call or transfer ownership twice.
 
-For a registered callback, revocation closes admission before waiting for
-in-flight calls. Retain the context through the last exit. A callback
-cannot synchronously wait for its own exit. Defer release to the owner
-in that case. A borrowed callback cannot be promoted to a registration.
+For a [registered callback](36-freestanding.md#registered-callbacks)
+retain its linear owner until admission closes and all invocations end.
 
-See the [signature cases](../tests/abi/link/gaps.lyr) and
+See the [loan cases](../tests/abi/link/loans.lyr),
+[signature cases](../tests/abi/link/gaps.lyr) and
 [peer requirements](36-freestanding.md#one-foreign-contract). These are
 requirements for conformance. Peer behavior and the unsafe assumptions
 of an adapter need independent review and replay before a safety claim.
@@ -201,7 +299,9 @@ or direction. See [sharing a profile](#sharing-a-binding-profile).
    before code generation. Anywhere else it is an error, since the linker resolves a
    declaration and no value that a program computes.
 2. The inputs and the result need a place in the C signature of the target, and the
-   effects need to meet the failure policy. The row names no effect of the host and no
+   effects need to meet the failure policy. A declared [write](#borrowed-results)
+   can name `state r`.
+   The row names no effect of the host and no
    operation of a program, which is an effect error at the row otherwise: they stand for
    requests, which a [handler](28-computation.md#handlers-by-clauses) or the host
    answers, and a foreign function asks nobody. One that reads or writes by itself
@@ -315,7 +415,8 @@ own never requests a binding merely by naming a target and convention.
 ### Native status results
 
 Use `failure := "infallible"` for a direct ABI result and
-`failure := "status"` for a returned `result T status`. Here `status`
+`failure := "status"` for a returned `result T status` without owning inputs.
+For owning inputs use the [recovery product](#ownership-across-a-call). Here `status`
 is the opaque library type in `env.core.abi`. Its values correspond
 one-to-one to nonzero signed 32-bit codes. Its checked constructor
 `from_code : i32 -> option status` gives none exactly at zero. Its
@@ -338,8 +439,9 @@ let lookup : u32 -> result u32 status := foreign (
 The corresponding C declaration is
 `int32_t ly_lookup(uint32_t key, uint32_t *out);`. The status word
 is the entire C return value. A unit success omits the output parameter.
-For other successes require a direct ABI payload with a valid output
-layout. Reject `defines` on this policy. All 32 status bits must be defined.
+For other successes require a direct ABI payload or the checked
+span record of a borrowed or owned result. Reject `defines` on this policy.
+All 32 status bits must be defined.
 
 On import, branch on zero before reading the output. On export, write the
 payload for ok before returning zero. For err, return its code without

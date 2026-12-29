@@ -1,5 +1,13 @@
 # External bindings
 
+This page covers the checker. The [loan cases](../.x/tests/abi/link/loans.lyr)
+track the gap to [borrowed results](../.x/spec/35-abi.md#borrowed-results) and
+[ownership transfer](../.x/spec/35-abi.md#ownership-across-a-call). Checking a
+region-qualified span currently stops at its type or effect row. The imports of
+`env.core.abi` in those cases still stop at name resolution. The separate
+[native probes](../../tests/compiler/abi/README.md) exercise the callback and transfer
+state machines. Passing them does not check a foreign declaration.
+
 A record declaration whose first three fields give values to `subject`,
 `direction` and `symbol`, in that order, is the metadata record of
 [chapter 35](../.x/spec/35-abi.md#binding-and-target-selection), since the
@@ -16,7 +24,8 @@ does not admit: a direction other than `export`, a symbol that
 is no nonempty ASCII C identifier, a target other than `x86_64-linux-none`
 or `thumbv7m-none-eabi`, a convention other than the one of its target,
 `sysv64` or `aapcs32-base`, and a failure policy other than `infallible`,
-since the chapter spells no fallible one. A function that comes from outside is
+as the checker lacks [status results](../.x/spec/35-abi.md#native-status-results).
+A function that comes from outside is
 declared with [foreign](#foreign-functions) and has no binding, so the direction
 `import` is refused, and the editor names `foreign` there. A second binding of the same
 target and symbol is a type error at that symbol.
@@ -35,8 +44,8 @@ wrapper of the function that names it. So is a clause with a binder in braces, a
 `mut (slice t)` crosses as a pointer and a length, so `t` needs a place instead.
 Any other loan, a slice elsewhere, a text, a box, a function and a nominal
 wrapper would cross through a lowering that the checker does not know, so they
-are unsupported. So are a pointer to a text, a slice or a function, which may
-not be thin, a plain record, whose fields
+are unsupported. So are a pointer to a text, a slice or a function, and a plain
+record, whose fields
 [chapter 24](../.x/spec/24-layout.md#explicit-layouts) leaves in an open order
 unless an interface contract places them, a record under an alignment,
 as for the [fields of layout c](layouts.md#explicit-layouts), a fast type,
@@ -51,9 +60,11 @@ signature, a type error at the later symbol otherwise. Names do not count,
 so two records agree when their fields do in order. The number of inputs
 counts, and so do the width and the sign of an integer. A slice agrees with a
 `ptr` and a `u64` in its place, a `u32` on the board, and a writable one with a
-`ptr_mut` and that length. No chapter says whether two pointers agree when what
-they point to differs, or when one of them is `ptr_mut`, so that is unsupported,
-also for the pointers of slices. [ABI.LINK](../.x/tests/abi/link/pairs.lyr) shows
+`ptr_mut` and that length.
+[Chapter 35](../.x/spec/35-abi.md#pointers-and-records) requires
+matching pointees and access modes. The checker still reports differences
+as unsupported, including those between the pointers of slices.
+[ABI.LINK](../.x/tests/abi/link/pairs.lyr) shows
 these too, and [lengths](../.x/tests/abi/link/lengths.lyr) those of slices.
 
 The checker checks no layout or requested offset.
