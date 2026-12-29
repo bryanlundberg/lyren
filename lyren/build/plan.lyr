@@ -126,7 +126,7 @@ let index_rows : bytes -> u32 -> u32 -> u32 :=
         | _ when t < 4 -> check (active = 0) malformed
         | _            -> check (0 < active) malformed;
       let _ := match t with
-        | 3  -> add_profile b i
+        | 3  -> add_profile b i name
         | 4  -> variants.inherit b active name
         | 7  -> 0
         | 8  -> variants.add b active i
@@ -249,9 +249,15 @@ let {super} store : bytes -> u32 -> u32 -> u32 :=
     n
   )
 
-// The rows of the profiles hang in a chain below node 0, which needs no links.
-let add_profile : bytes -> u32 -> u32 :=
-  | b i -> (
+// Byte 1 starts a request, never a member. Root a separate profile trie
+// there until DFS reuses the child table. Keep the first row for lookup,
+// mark duplicates on that row and list all rows in order for no_profile.
+let add_profile : bytes -> u32 -> u32 -> u32 :=
+  | b i name -> (
+    let slot := place_slot (name_node b 1 name true);
+    let _    := match load b slot with
+      | 0     -> store b slot i
+      | first -> store b (place_slot first) i;
     let last := load b last_profile;
     let _    := store b (link_slot last) i;
     store b last_profile i
@@ -333,38 +339,29 @@ let read_profiles : bytes -> u32 -> u32 -> u32 :=
         | 9 -> (
           let name := field b i;
           let _    := check (get (b, stop b name) = 10) malformed;
-          select_profile b (fields (b, 0)) name 0
+          select_profile b name
         )
         | _ -> 0;
       let _ := store b (place_slot i) mode;
       read_profiles b start (line (b, i))
     )
 
-// The place of the mode in the row of the profile with a name.
-let select_profile : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i name found -> match i with
-    | 0 -> match found with
-      | 0 -> no_profile b name
-      | _ -> found
-    | _ when identical b (field b i) name -> (
-      let _ := match found with
-        | 0 -> 0
-        | _ -> two_profiles b name;
-      let mode := value b i;
+// Only a requested profile needs to be unique. Report a bad first
+// backend before a duplicate, as in a scan in declaration order.
+let select_profile : bytes -> u32 -> u32 :=
+  | b name -> match named b 1 name with
+    | 0   -> no_profile b name
+    | row -> (
+      let mode := value b row;
       let _    := mode_at b mode;
-      select_profile b (fields (b, i)) name mode
+      match load b (place_slot row) with
+        | 0 -> mode
+        | _ -> two_profiles b name
     )
-    | _                                   -> select_profile b (fields (b, i)) name found
 
 // Read the value of an indexed row that has a name and a value.
 let {super} value : bytes -> u32 -> u32 :=
   | b p -> load b (owner_table + p * 4 + 8)
-
-let identical : bytes -> u32 -> u32 -> bool :=
-  | b i j -> match i with
-    | _ when get (b, i) < 32         -> get (b, j) < 32
-    | _ when get (b, i) = get (b, j) -> identical b (i + 1) (j + 1)
-    | _                              -> false
 
 // x64_linux selects E (an ELF) without a linker and D with one. With Coda it
 // selects X, aarch64_macos selects A, native P in place of N, wasip1 V in place
@@ -387,12 +384,6 @@ let mode_at : bytes -> u32 -> u32 :=
       | 9 -> 68
       | _ -> 69
     | _                                               -> no_backend b mode
-
-// Eight bytes per row. Targets store their first and last depends row. Each of
-// those stores its successor and the row of its library. Append in input order,
-// including forward references.
-let {super} fields : (bytes, u32) -> u32 :=
-  | (b, i) -> load b (link_slot i)
 
 let link : (bytes, u32) -> u32 :=
   | (b, i) -> match get (b, i) with
@@ -531,6 +522,12 @@ let visit : bytes -> u32 -> u32 -> u32 :=
         store b (place_slot node) (count + 1)
       )
   )
+
+// Eight bytes per row. Targets store their first and last depends row. Each of
+// those stores its successor and the row of its library. Append in input order,
+// including forward references.
+let {super} fields : (bytes, u32) -> u32 :=
+  | (b, i) -> load b (link_slot i)
 
 // Check edge kinds only after the cycle search. A cycle through a binary
 // is then reported as a cycle rather than as a non-library edge.
