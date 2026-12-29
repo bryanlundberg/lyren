@@ -70,6 +70,11 @@ the rows in windows so that the report does not need a second copy of every
 claim in its arena. The watch test links every case in reverse order, then
 adds an unknown ID and checks that the previous snapshot survives.
 
+The [claim reader](parse/claims.lyr) pairs a phase with a complete
+`pass` or `pending` word before a space, semicolon or LF in a T row.
+For example, `a passed b pass; c pending` contributes only `b` and `c`.
+The phase totals still come independently from the U report.
+
 The [case scanner](parse/cases.lyr) feeds the same hash to insertion and
 lookup. The [collector unit](report.files) joins it with the record store
 and JSON writer. The check below splits both an ID and its claims across
@@ -88,6 +93,8 @@ lyr=$(cat .work/boot-path)
 .work/check_links
 "$lyr" build --dialect full .x/progress/parse/check_cases.lyr --out .work/check_cases
 .work/check_cases
+"$lyr" build --dialect full .x/progress/parse/check_claims.lyr --out .work/check_claims
+.work/check_claims
 ./x progress
 ```
 
