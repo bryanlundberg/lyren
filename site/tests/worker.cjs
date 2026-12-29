@@ -119,6 +119,25 @@ test('the packet lesson can distinguish a missing first byte from a short record
   }
 })
 
+test('lesson edits distinguish absent bytes from literal question marks', async () => {
+  const guards = example('guards').replace('println (classify (slice.get 0 input))',
+    'println "${classify (slice.get 0 input)}${classify (slice.get 1 input)}"')
+  for (const [input, marks] of [['7', 'D-'], ['7\n', 'D?'], ['', '--'], ['?7', '?D']]) {
+    const reply = await full('run', guards.replace('"7"', JSON.stringify(input)))
+    assert.ok(reply.ok, reply.error)
+    assert.equal(reply.output, marks + '\n')
+  }
+
+  const packets = example('packets')
+    .replace('io.(println)', 'io.(print, println)')
+    .replace('let data :=', 'print "+";\n      let data :=')
+  for (const [input, marks] of [['A', '?'], ['AZ', '+Z'], ['??', '+?'], ['é', '+C3']]) {
+    const reply = await full('run', packets.replace('"AZ"', JSON.stringify(input)))
+    assert.ok(reply.ok, reply.error)
+    assert.equal(reply.output, marks + '\n')
+  }
+})
+
 test('the two wrappers keep equal numbers distinct', async () => {
   const source = example('wrappers')
   for (const [volume, output] of [[63, 'A-\n'], [64, 'A+\n'], [256, 'A+\n']]) {
