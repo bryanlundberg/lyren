@@ -98,6 +98,7 @@ let index_rows : bytes -> u32 -> u32 -> u32 :=
     | 0 -> i
     | _ when root_row b i -> (
       let root := check (scope = 0) malformed;
+      let _    := store b (owner_table + i * 4 + 4) (i + 10);
       index_rows b (i + 10) 0
     )
     | _ -> (
@@ -107,14 +108,14 @@ let index_rows : bytes -> u32 -> u32 -> u32 :=
         | 4  -> name
         | 8  -> name
         | 10 -> name
-        | _  -> value b i;
+        | _  -> field b name;
 
       // The options of a profile and the arguments of a program run up to the LF
       // and may be empty. A generate row has a tool and its version before them.
       let after     := stop b last;
       let delimiter := match t with
         | 3 -> line (b, after) - 1
-        | 9 -> line (b, stop b (value b last)) - 1
+        | 9 -> line (b, stop b (tool_version b last)) - 1
         | _ -> after;
       let count  := check (get (b, delimiter) = 10) malformed;
       let active := match t with
@@ -139,6 +140,8 @@ let index_rows : bytes -> u32 -> u32 -> u32 :=
         | 2 -> outermost b i name name
         | _ -> active;
       let _ := store b (owner_table + i * 4) whole;
+      let _ := store b (owner_table + i * 4 + 8) last;
+      let _ := store b (owner_table + i * 4 + 4) (delimiter + 1);
       index_rows b (delimiter + 1) active
     )
 
@@ -185,7 +188,8 @@ let stop : bytes -> u32 -> u32 :=
     | _ when get (b, i) < 32 -> i
     | _                      -> stop b (i + 1)
 
-let {super} value : bytes -> u32 -> u32 :=
+// A generator names its tool and version after the path.
+let tool_version : bytes -> u32 -> u32 :=
   | b p -> field b (field b p)
 
 let locate : bytes -> u32 -> u32 -> u32 :=
@@ -352,6 +356,10 @@ let select_profile : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _                                   -> select_profile b (fields (b, i)) name found
 
+// Read the value of an indexed row that has a name and a value.
+let {super} value : bytes -> u32 -> u32 :=
+  | b p -> load b (owner_table + p * 4 + 8)
+
 let identical : bytes -> u32 -> u32 -> bool :=
   | b i j -> match i with
     | _ when get (b, i) < 32         -> get (b, j) < 32
@@ -396,8 +404,14 @@ let link : (bytes, u32) -> u32 :=
           link_field b source i (resolve b (value b i) i)
         )
         | _ -> 0;
-      link (b, line (b, i))
+      link (b, next_row b i)
     )
+
+// No tag is shorter than three bytes. The two owner slots after each row
+// start hold the next row and the value, so later walks need no scans.
+// The workspace header has only the next row.
+let next_row : bytes -> u32 -> u32 :=
+  | b i -> load b (owner_table + i * 4 + 4)
 
 let kind : (bytes, u32) -> u32 :=
   | (b, p) -> get (b, tag_table + p)
@@ -496,7 +510,7 @@ let visit_all : bytes -> u32 -> u32 -> bool -> u32 :=
         | 9 when generators          -> visit b i n
         | _ when kind (b, i) - 5 < 2 -> visit b i n
         | _                          -> n;
-      visit_all b (line (b, i)) count generators
+      visit_all b (next_row b i) count generators
     )
 
 // The state of a node is 1 while its dependencies are visited and 2 once it holds its
@@ -530,7 +544,7 @@ let library_edges : bytes -> u32 -> u32 :=
           | 5 -> 0
           | _ -> no_library b i
         | _ -> 0;
-      library_edges b (line (b, i))
+      library_edges b (next_row b i)
     )
 
 // Plans take the place of the names. So every target is found before the first
