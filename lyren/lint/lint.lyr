@@ -165,10 +165,9 @@ let walk :
         // A name or literal inside a line cannot change blocks or groups.
         // Still follow it to tell what the next token can open.
         let (end, inside) := match x with
-          | 34 -> (ordinary_text b i opening, first < i)
-          | 39 -> (quoted b (i + 1) x, first < i)
-          | 40 -> (i + 1, false)
-          | 41 -> (i + 1, false)
+          | 34             -> (ordinary_text b i opening, first < i)
+          | 39             -> (quoted b (i + 1) x, first < i)
+          | _ when 127 < x -> (past_high b (i + 1), first < i)
           | _ when ascii.name x -> (ascii.past_name b (i + 1), first < i)
           | _                   -> (steps.past_sign b i, false);
         let now := match inside with
@@ -202,11 +201,15 @@ let walk :
           )
           | _   -> nesting (raw, depth, parents);
         let checked := match mode with
-          | disabled -> disabled
-          | reported -> reported
-          | checking -> match end with
-            | _ when base + 88 < end -> width (x, line, column)
-            | _                      -> checking;
+          | checking -> match x with
+            | 34 -> checking
+            | 39 -> checking
+            | _ when base + 88 < end -> (
+              let _ := warn 6 line (wide_column column);
+              reported
+            )
+            | _                      -> checking
+          | _        -> mode;
         walk (
           b, r, past_blanks b end, margin (line, base, first, checked), groups,
           now, steps.follow b i before, adjacent, get (b, end - 1)
@@ -222,6 +225,19 @@ let past_blanks : bytes -> u32 -> u32 :=
     | 32 -> past_blanks b (i + 1)
     | 9  -> past_blanks b (i + 1)
     | _  -> i
+
+// The first code byte past the limit may fall inside a name.
+let wide_column : u32 -> u32 :=
+  | col -> match col with
+    | _ when col < 89 -> 89
+    | _               -> col
+
+// Adjacent high bytes cannot introduce a delimiter or change the reading.
+// Keep their full extent for L6, including a split inside a UTF-8 character.
+let past_high : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | x when 127 < x -> past_high b (i + 1)
+    | _              -> i
 
 // The end of a line, or of the text at its zero sentinel.
 let line_stop : bytes -> u32 -> u32 :=
@@ -274,8 +290,7 @@ let line_start : bytes -> u32 -> u32 -> u32 :=
 let next_width : width_mode -> width_mode :=
   | mode -> match mode with
     | disabled -> disabled
-    | checking -> checking
-    | reported -> checking
+    | _        -> checking
 
 let past_quotes : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
@@ -624,21 +639,6 @@ let next_code : bytes -> u32 -> u32 :=
       | _  -> i
     | _ when get (b, i) < 33 -> next_code b (i + 1)
     | _                      -> i
-
-// Only code contributes a warning. A name may straddle the limit.
-// For a token after whitespace or a literal, point at the token itself.
-let width : (u32, u32, u32) -> width_mode :=
-  | (x, line, col) -> match x with
-    | 34             -> checking
-    | 39             -> checking
-    | _ when 127 < x -> checking
-    | _ -> (
-      let at := match col with
-        | _ when col < 89 -> 89
-        | _               -> col;
-      let finding := warn 6 line at;
-      reported
-    )
 
 let skip : u32 -> u32 :=
   | x -> match x with

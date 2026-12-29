@@ -232,10 +232,11 @@ L6. Use the usual `lyr lint FILE` command. The directive is an ordinary comment
 to the compiler. Leaving it out keeps L1 through L5 unchanged.
 
 L6 points to the first code byte beyond column 88 on each line. A name
-crossing the boundary gets a warning at 89. If whitespace or a quoted
-literal crosses it, the next code token gets the warning. Comments,
-quoted text and trailing whitespace alone never trigger L6. Columns are
-one-based byte positions, including one byte per tab. They do not measure
+crossing the boundary gets a warning at 89, even when that byte is inside
+a UTF-8 character. If whitespace or a quoted literal crosses it, the next
+code token gets the warning. Comments, quoted text and trailing whitespace
+alone never trigger L6. Columns are one-based byte positions, including
+one byte per tab. They do not measure
 Unicode display cells. CRLF counts as one line break. A leading UTF-8 byte
 order mark may precede the directive or the first declaration. It counts
 as three bytes in diagnostic columns and contributes no indentation.
