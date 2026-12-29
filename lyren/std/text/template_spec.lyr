@@ -5,7 +5,7 @@ let env.memory := 4
 
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(bytes, get, put, size)
 let env.package.cmp.(same)
 
 let env.package.num.digits
@@ -23,6 +23,8 @@ let values := [
   ("name", template.words "second"),
   ("brace", template.words "{name}"),
   ("count", template.number 42),
+  ("zero", template.number 0),
+  ("max", template.number 4294967295),
   ("yes", template.rows [[]]),
   ("no", template.rows []),
   ("list", template.rows [one "1", one "2", one "3"]),
@@ -127,6 +129,62 @@ let empty_rows : u32 -> [[(bytes, template.value)]] -> [[(bytes, template.value)
   | count rows -> match count with
     | 0 -> rows
     | _ -> empty_rows (count - 1) [[], ..rows]
+
+// A constant row has no lookups. Only the row list and the result
+// need space proportional to the count.
+let banners : u32 -> u32 :=
+  | count -> match template.parse "[{all:rows}ab{end}]" with
+    | template.wrong  _  -> 0
+    | template.parsed it ->
+      let all := template.rows (empty_rows count [])
+      match template.fill [("all", all)] it with
+        | template.no_value _    -> 0
+        | template.filled   text -> check_banner text count
+
+// Check the bytes directly. copy.repeat shares the same writer.
+let check_banner : bytes -> u32 -> u32 :=
+  | text count -> match size text = 2 * count + 2 with
+    | false -> 0
+    | true  -> match get (text, 0) with
+      | 91 -> check_pairs text 1 count
+      | _  -> 0
+
+let check_pairs : bytes -> u32 -> u32 -> u32 :=
+  | text at left -> match left with
+    | 0 -> match get (text, at) with
+      | 93 -> 1
+      | _  -> 0
+    | _ -> match get (text, at) with
+      | 97 -> match get (text, at + 1) with
+        | 98 -> check_pairs text (at + 2) (left - 1)
+        | _  -> 0
+      | _  -> 0
+
+// A successful fill owns its result even when there is only one hole.
+let independent : u32 -> u32 :=
+  | _ ->
+    let input := copy.append "a" "b"
+    match template.parse "{x}" with
+      | template.wrong  _  -> 0
+      | template.parsed it -> match template.fill [("x", template.words input)] it with
+        | template.no_value _    -> 0
+        | template.filled   text ->
+          let _ := put (input, 1, 99)
+          is "ab" text
+
+// The repeated output alone would take the entire suite budget.
+let missing_after_rows : u32 -> u32 :=
+  | count ->
+    let source := copy.concat ["{all:rows}", copy.repeat 1024 "x", "{end}{last}"]
+    match template.parse source with
+      | template.wrong  _  -> 0
+      | template.parsed it ->
+        let all := template.rows (empty_rows count [])
+        match template.fill [("all", all)] it with
+          | template.filled _ -> 0
+          | template.no_value (hole := name, ..) -> is "last" name
+
+let badges := "{teams:rows}{team}{list:rows}{{}}{end}!{end}"
 
 env.test (
   let env.test.(expect, to_be);
@@ -248,6 +306,20 @@ env.test (
   | it "goes through long and deep templates"
     | expect (filled many |> size) to_be 12000
     | expect (gives "" deep) to_be 1
+
+  | it "places words and decimal digits in a fresh result"
+    | expect (independent 0) to_be 1
+    | expect (gives "04294967295" "{zero:number}{max:number}") to_be 1
+
+  | it "writes literal rows between other parts without per-row scopes"
+    | expect (gives "name wants rows" "{name:rows}abc{end}") to_be 1
+    | expect (banners 16000) to_be 1
+    | expect (gives "Mio42" "{name}{no:rows}ab{end}{count:number}") to_be 1
+    | expect (gives "A{}{}!B!C{}!" badges) to_be 1
+    | expect (gives "x" "{list:rows}\n  {end}\nx") to_be 1
+
+  | it "finds a missing value before allocating the result"
+    | expect (missing_after_rows 4096) to_be 1
 
   | it "stops at the first missing value without scheduling later rows"
     | expect (first_missing 24000 "first wants words") to_be 1

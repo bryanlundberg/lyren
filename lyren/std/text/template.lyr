@@ -6,7 +6,7 @@
 // that fills a page calls encoding.html for them first.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, size)
+let env.s0.mem.(alloc, bytes, put, size)
 let env.package.cmp.(same)
 
 let env.package.num.digits
@@ -14,7 +14,7 @@ let env.package.num.digits
 let env.package.text.ascii
 let env.package.text.copy
 let env.package.text.find
-let env.package.text.list
+let env.package.text.rules.byte_runs.(repeat_range)
 let env.package.text.rules.template_marks.(
   byte_at, close_brace, end_mark, exhausted, form, head_form, invalid, literal_run,
   mark_at, no_sort, open_brace, same_sort, unfinished, with_sort,
@@ -253,74 +253,129 @@ let {pub} fill : [(bytes, value)] -> template -> filling :=
 // so the next row never sees the bindings of the previous one.
 let pending := new ([part], [[(bytes, value)]], [part], [[(bytes, value)]])
 
+// Collect chunks last first. Only a row with a single literal can
+// skip its scope and share one chunk across every repetition.
+let chunk := (
+  | once    bytes
+  | decimal u32
+  | copies  (bytes, u32)
+)
+
 let fill_from :
-  [part] -> [[(bytes, value)]] -> [pending] -> [bytes] -> filling :=
+  [part] -> [[(bytes, value)]] -> [pending] -> [chunk] -> filling :=
   | parts scope stack done -> match parts with
     | [] -> match stack with
-      | [] -> filled (list.reversed done |> copy.concat)
+      | [] -> filled (assemble done)
       | [next, ..rest] ->
         let pending (inner, rows_left, more, outer) := next
         fill_rows inner rows_left more outer rest done
-    | [next, ..more] -> match written_part next scope with
-      | puts some -> fill_from more scope stack [some, ..done]
-      | repeats (inner, all) -> match inner with
-        | []       -> fill_from more scope stack done
-        | [_, .._] -> fill_rows inner all more scope stack done
-      | lacks (name, kind)   -> no_value (hole := name, sort := kind)
+    | [next, ..more] -> fill_part next more scope stack done
+
+let fill_part :
+  part -> [part] -> [[(bytes, value)]] -> [pending] -> [chunk] -> filling :=
+  | next more scope stack done -> match next with
+    | plain text -> fill_from more scope stack [once text, ..done]
+    | hole (name, kind)    -> match value_in scope name with
+      | found_words text -> match same_sort kind wants_words with
+        | true  -> fill_from more scope stack [once text, ..done]
+        | false -> no_value (hole := name, sort := kind)
+      | found_number n   -> match same_sort kind wants_number with
+        | true  -> fill_from more scope stack [decimal n, ..done]
+        | false -> no_value (hole := name, sort := kind)
+      | _                -> no_value (hole := name, sort := kind)
+    | repeat (name, inner) -> match value_in scope name with
+      | found_rows all -> fill_group inner all more scope stack done
+      | _              -> no_value (hole := name, sort := wants_rows)
+
+let fill_group :
+  [part] -> [[(bytes, value)]] -> [part] -> [[(bytes, value)]] ->
+  [pending] -> [chunk] -> filling :=
+  | inner all more scope stack done -> match inner with
+    | [] -> fill_from more scope stack done
+    | [first, ..rest] -> match rest with
+      | [] -> match first with
+        | plain text ->
+          let run := copies (text, row_count all 0)
+          fill_from more scope stack [run, ..done]
+        | _          -> fill_rows inner all more scope stack done
+      | [_, .._] -> fill_rows inner all more scope stack done
+
+let row_count : [[(bytes, value)]] -> u32 -> u32 :=
+  | all count -> match all with
+    | []          -> count
+    | [_, ..rest] -> row_count rest (count + 1)
 
 let fill_rows :
   [part] -> [[(bytes, value)]] -> [part] -> [[(bytes, value)]] ->
-  [pending] -> [bytes] -> filling :=
+  [pending] -> [chunk] -> filling :=
   | inner all more scope stack done -> match all with
     | [] -> fill_from more scope stack done
     | [row, ..rest] ->
       let next := pending (inner, rest, more, scope)
       fill_from inner [row, ..scope] [next, ..stack] done
 
-let written := (
-  | puts    bytes
-  | repeats ([part], [[(bytes, value)]])
-  | lacks   (bytes, sort)
-)
+// Place chunks from the end, keeping the bytes within each chunk
+// in forward order. Numbers need no intermediate text.
+let assemble : [chunk] -> bytes :=
+  | done ->
+    let length := measured done 0
+    let out    := alloc length
+    let _      := write_back out done length
+    out
 
-let written_part : part -> [[(bytes, value)]] -> written :=
-  | it scope -> match it with
-    | plain some -> puts some
-    | hole (name, kind)    -> match value_in scope name with
-      | absent     -> lacks (name, kind)
-      | given some -> in_hole name kind some
-    | repeat (name, inner) -> match value_in scope name with
-      | absent     -> lacks (name, wants_rows)
-      | given some -> match some with
-        | words _  -> lacks (name, wants_rows)
-        | number _ -> lacks (name, wants_rows)
-        | rows all -> repeats (inner, all)
+let measured : [chunk] -> u32 -> u32 :=
+  | done length -> match done with
+    | []             -> length
+    | [item, ..rest] -> measured rest (length + width item)
 
-let in_hole : bytes -> sort -> value -> written :=
-  | name kind some -> match some with
-    | words text   -> match same_sort kind wants_words with
-      | true  -> puts text
-      | false -> lacks (name, kind)
-    | number count -> match same_sort kind wants_number with
-      | true  -> puts (digits.decimal count)
-      | false -> lacks (name, kind)
-    | rows _ -> lacks (name, kind)
+let width : chunk -> u32 :=
+  | item -> match item with
+    | once text            -> size text
+    | decimal n            -> digits.places 1 10 n
+    | copies (text, count) -> size text * count
+
+let write_back : bytes -> [chunk] -> u32 -> u32 :=
+  | out done stop -> match done with
+    | [] -> stop
+    | [item, ..rest] ->
+      let start := stop - width item
+      let _     := match item with
+        | once text            -> copy.into out text start
+        | decimal n            -> digits.put_decimal out n start
+        | copies (text, count) -> write_copies out text count start stop
+      write_back out rest start
+
+let write_copies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out text count start stop -> match count with
+    | 0 -> start
+    | _ ->
+      let _ := copy.into out text start
+      match repeat_range out start stop (size text) count with
+        | true  -> stop
+        | false -> put (out, size out, 0)
 
 let finding := (
-  | given value
+  | found_words  bytes
+  | found_number u32
+  | found_rows   [[(bytes, value)]]
   | absent
 )
 
 let value_in : [[(bytes, value)]] -> bytes -> finding :=
   | scope name -> match scope with
     | [] -> absent
-    | [nearest, ..rest] -> match value_of nearest name with
-      | given some -> given some
-      | absent     -> value_in rest name
+    | [nearest, ..rest] ->
+      let result := value_of nearest name
+      match result with
+        | absent -> value_in rest name
+        | _      -> result
 
 let value_of : [(bytes, value)] -> bytes -> finding :=
   | values name -> match values with
     | [] -> absent
     | [(other, some), ..rest] -> match same name other with
-      | true  -> given some
       | false -> value_of rest name
+      | true  -> match some with
+        | words text -> found_words text
+        | number n   -> found_number n
+        | rows all   -> found_rows all

@@ -153,20 +153,28 @@ let {pub} fill_bytes : mut (slice u8) -> u32 -> u32 -> u32 -> option u32 / state
 // The first copy is already in out. Check the requested number of copies
 // before filling from that prefix, since the allocation size can wrap.
 let {pub} repeat_prefix : mut (slice u8) -> u32 -> u32 -> bool / state :=
-  | out 0 _ -> decide_bool (slice.len out = 0)
-  | out _ 0 -> decide_bool (slice.len out = 0)
-  | out width count
-    when (div (slice.len out) width = count) ∧ (width * count = slice.len out) ->
-      repeat_from out width width
-  | _ _ _ -> false
+  | out width count -> repeat_range out 0 (slice.len out) width count
 
-let repeat_from : mut (slice u8) -> u32 -> u32 -> bool / state :=
-  | out width at when at < slice.len out ∧ at - width < slice.len out -> (
-    let byte := out[at - width];
-    out[at] := byte;
-    repeat_from out width (at + 1)
-  )
-  | out _ at -> decide_bool (at = slice.len out)
+// The caller has put one copy at start. A template can have other
+// chunks on both sides, so check the whole range before the first write.
+let {pub} repeat_range : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool / state :=
+  | out start stop 0 _ -> decide_bool ((start = stop) ∧ (stop ≤ slice.len out))
+  | out start stop _ 0 -> decide_bool ((start = stop) ∧ (stop ≤ slice.len out))
+  | out start stop width count
+    when start ≤ stop
+      ∧ stop ≤ slice.len out
+      ∧ (div (stop - start) width = count)
+      ∧ (width * count = stop - start) -> repeat_from out width (start + width) stop
+  | _ _ _ _ _ -> false
+
+let repeat_from : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
+  | out width at stop
+    when at < stop ∧ at < slice.len out ∧ at - width < slice.len out -> (
+      let byte := out[at - width];
+      out[at] := byte;
+      repeat_from out width (at + 1) stop
+    )
+  | _ _ at stop -> decide_bool (at = stop)
 
 // Return the end of the complete repetitions of the first pair.
 // Equal bytes form a single-byte run. Leave a trailing half-pair
