@@ -380,3 +380,77 @@ let binds_before : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when 0 < opened_handler b e element                -> true
     | _ when hides b (first_child b element) name          -> true
     | _ -> binds_before b e (next_sibling b element) scope name
+
+// Pass an argument to the arrow of the callee. What its names and calls brought stays
+// out of the result where no clause of the callee reads the input that it fills: the
+// call drops what it takes there, or ends that loan, before it gives its value, so the
+// result keeps none of it, chapter 25. Its moves and loans stay as they are. Only a
+// checked function of the unit whose clauses each take every given input qualifies,
+// since a function that waits for more inputs keeps what it was given. The callee is
+// read only for an argument that brought an arena. The arrow of the whole call, which
+// apply_call notes, numbers the arguments. Its walk ends where the arrow does, also
+// over arguments linked into a ring, and the arrow that it reaches at this argument
+// has to be the one that the argument is passed to.
+let pass_unread : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e head callee argument -> (
+    let word   := load_word e region_given;
+    let region := load_word e region_from;
+    let fits   := pass_told b e callee argument;
+    let same   := match load_word e region_given = word with
+      | true  -> load_word e region_from = region
+      | false -> false;
+    let found := match same with
+      | true  -> 0
+      | false -> checked_callee b e head;
+    let value := match found with
+      | 0 -> 0
+      | _ -> declaration_value e (found - 1);
+    let unread := match true with
+      | _ when value = 0 -> false
+      | _ when opposite (node_kind b value = tree_clauses) -> false
+      | _ -> (
+        let whole        := load_word e region_callee;
+        let first        := first_argument b head;
+        let (at, number) := type_after b e whole first argument 1;
+        let (_, beyond)  := type_after b e whole first 0 1;
+        match at = callee with
+          | false -> false
+          | true  -> clauses_unread b (first_child b value) number beyond clauses_most
+      );
+    let _ := match unread with
+      | true  -> close_given e (word, region)
+      | false -> 0;
+    fits
+  )
+
+// Whether this clause and those after it, so many at most, have no pattern for the
+// argument with the number beyond, past the last one given, and leave the input for the
+// argument with this number unread: its pattern is a lone _ or a name, also one with a
+// type, that nothing after the patterns names, neither a result type, a guard nor the
+// body. The walk has the bounds of one of a pattern, and one that runs out reads it.
+let clauses_unread : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b clause number beyond left -> match true with
+    | _ when clause = 0 -> true
+    | _ when left = 0   -> false
+    | _ when opposite (node_kind b clause = tree_clause) -> false
+    | _ -> (
+      let patterns := first_child b clause;
+      let inputs   := explicit_from b (first_child b patterns);
+      let input    := nth_argument b inputs number;
+      let pattern  := match input with
+        | 0 -> 0
+        | _ -> unwrapped b input;
+      let name := match node_kind b pattern = tree_ascription with
+        | true  -> unwrapped b (first_child b pattern)
+        | false -> pattern;
+      let rest   := next_sibling b patterns;
+      let unread := match true with
+        | _ when pattern = 0                      -> false
+        | _ when 0 < nth_argument b inputs beyond -> false
+        | _ when wildcard b name                  -> true
+        | _ when opposite (node_kind b name = tree_name) -> false
+        | _ -> 0 < nodes_without b rest name true pattern_depth pattern_nodes;
+      match unread with
+        | false -> false
+        | true  -> clauses_unread b (next_sibling b clause) number beyond (left - 1)
+    )

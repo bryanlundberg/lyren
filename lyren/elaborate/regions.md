@@ -416,6 +416,34 @@ no storage. A local callee or an undecided choice of order still
 requires the conservative check below. Even a known arm may call
 [a helper with an unknown order](../../tests/soundness/ownership/arenas_called_joined.lyr).
 
+## Inputs that a callee never reads
+
+A call keeps what its arguments bring, but not what one brings for an input that no
+clause of the callee reads. The callee drops what it takes there, or ends that loan,
+before it gives its value, so the result keeps none of it. `pass_unread` in
+[storage.lyr](storage.lyr) checks such an argument as any other and then forgets the
+arenas and the region that it brought. Its moves and loans stay. The input is unread
+where the pattern of each clause for it is a lone `_` or a name, also one with a type,
+that nothing after the patterns names: no result type, guard or body. So
+`choose (box 1) near` with `choose := | x y -> x` gives a box that may leave the arena
+of `near`, and `fresh a` with `fresh := | (p : provider) -> node (leaf 1, leaf 2)` a
+tree of the provider that serves the call, see
+[unread_inputs.lyr](../.x/tests/ownership/allocation/unread_inputs.lyr) and
+MEM.ALLOC.794 in [builders.lyr](../.x/tests/ownership/allocation/builders.lyr).
+
+- The callee is a checked function of the unit, and each of its clauses takes every
+  given input. A partial application keeps what it was given, unread or not, see the
+  attack [unread_input_partial](../../tests/soundness/ownership/unread_input_partial.lyr).
+- One clause that reads the input is enough to keep its arena, as in
+  [unread_input_read_later](../../tests/soundness/ownership/unread_input_read_later.lyr).
+- What the provider that serves the call makes stays in the result, as in
+  [unread_input_served_locally](../../tests/soundness/ownership/unread_input_served_locally.lyr).
+- A name of the body like the pattern counts as a read, also where a binding of the body
+  hides the input. The walk over the rest of a clause has the bounds of one over a
+  pattern, and one that runs out counts as a read too, as in MEM.ALLOC.821. A
+  destructuring pattern reads.
+- Only an argument that brought an arena makes the checker read the callee.
+
 ## What is unsupported
 
 Where a type does not say which region holds the storage, the use is
@@ -425,13 +453,16 @@ unsupported `region`, also in some correct programs:
   value, a text or unit, as the box that a function returns, unless its body
   requests nothing.
 - A sequence or an arm gives a value that may keep the arena of one of its names,
-  as `(let p := arena 1; build p)` does where `build` may serve the tree from another
-  provider ([MEM.ALLOC.794](../.x/tests/ownership/allocation/builders.lyr)), or where
+  as `(let p := arena 1; build p)` does where `build` reads `p` but serves the tree
+  from another provider
+  ([MEM.ALLOC.813](../.x/tests/ownership/allocation/builder_bindings.lyr)), or where
   that call gives the value of a declaration and meets its type first, which notes no
-  arena (MEM.ALLOC.795), or where its clauses serve from two providers that it is
-  given (MEM.ALLOC.809). So does a call under
-  `let _ := with (alloc p);` whose callee may give something else in some clause, as
-  its input: a call only may keep what serves it then.
+  arena ([MEM.ALLOC.795](../.x/tests/ownership/allocation/builders.lyr)), or where its
+  clauses serve from two providers that it is given (MEM.ALLOC.809), or where a call
+  gives back a box of the arena, as MEM.ALLOC.820 in
+  [unread_inputs.lyr](../.x/tests/ownership/allocation/unread_inputs.lyr) does. So
+  does a call under `let _ := with (alloc p);` whose callee may give something else in
+  some clause, as its input: a call only may keep what serves it then.
 - A write moves the box into an older cell that a later expression names again, before
   the end of an arena that a local owns or anywhere for one without a name. That
   expression may move the cell or overwrite the box.

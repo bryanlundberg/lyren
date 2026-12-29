@@ -1,0 +1,210 @@
+// MEM.ALLOC - chapter 25, Regions and checking: a call keeps what its arguments bring,
+// except an argument for an input that no clause of the callee reads. The callee drops
+// what it takes there, or ends that loan, before it gives its value, so the result
+// keeps none of it. A box of a local arena or the provider of one may fill such an
+// input, and the result may leave the sequence of that arena. A call that gives back
+// the other input keeps the arena as before. tests/soundness/ownership has the attacks
+// on this rule: unread_input_partial, unread_input_read_later and
+// unread_input_served_locally.
+
+// choose gives back its first input and drops the second, the box of a, when it ends:
+// a+2 for near, heap+1 for the first box, a-2 at the end of choose and heap-1 at the end
+// of main. The placement program owners_apart does the same behind 15 numbers.
+let unread_second := (
+  id := "MEM.ALLOC.816",
+  source := raw """
+    let inside : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let choose : box u32 -> box u32 -> box u32 :=
+      | x y -> x
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a    := arena 4;
+          let near := with alloc a
+            box 2;
+          choose (box 1) near
+        );
+        inside kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "1", native := pass),
+)
+
+// The same with _ for the second input, while the first is an option that holds a box
+// of the heap: opened takes the box out of it, as owners_held does in the placement
+// programs.
+let unread_wildcard := (
+  id := "MEM.ALLOC.817",
+  source := raw """
+    let inside : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let opened : option (box u32, u32) -> box u32 -> box u32 / alloc, fail oom :=
+      | held _ -> match held with
+        | some (b, _) -> b
+        | none        -> box 9
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a    := arena 4;
+          let near := with alloc a
+            box 2;
+          opened (some (box 1, 2)) near
+        );
+        inside kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "1", native := pass),
+)
+
+// fresh never reads the provider that it is given, so the provider that serves the call,
+// the heap here, serves the three slots of the tree, which outlives a.
+let unread_provider := (
+  id := "MEM.ALLOC.818",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let fresh :=
+      | (p : provider) -> node (leaf 1, leaf 2)
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a := arena 1;
+          fresh a
+        );
+        total kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// Each clause of pick leaves the third input unread: the first gives back the second
+// input, the other makes a box of the heap. The boxes of a and b go back when pick ends,
+// and main reads 1 and 7.
+let unread_in_each := (
+  id := "MEM.ALLOC.819",
+  source := raw """
+    let inside : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let pick : u32 -> box u32 -> box u32 -> box u32 / alloc, fail oom :=
+      | 0 x _ -> x
+      | _ _ _ -> box 7
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a    := arena 4;
+          let near := with alloc a
+            box 2;
+          pick 0 (box 1) near
+        );
+        let other := (
+          let b    := arena 4;
+          let near := with alloc b
+            box 3;
+          pick 5 (box 4) near
+        );
+        inside kept + inside other
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "8", native := pass),
+)
+
+// Pending: the control of MEM.ALLOC.816. choose gives back the box of a, which ends
+// with the inner sequence, and the generator rejects the program for region. The checker
+// only knows that the call may keep what it is given there, and leaves it unsupported.
+let read_second := (
+  id := "MEM.ALLOC.820",
+  source := raw """
+    let inside : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let choose : box u32 -> box u32 -> box u32 :=
+      | x y -> y
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a    := arena 4;
+          let near := with alloc a
+            box 2;
+          choose (box 1) near
+        );
+        inside kept
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := region,
+    at := (line := 13, text := "choose (box 1) near"),
+    message := "choose (box 1) near gives back the box of a, which ends first.",
+  ),
+)
+
+// Pending: the bound of the walk. The sum nests deeper than the 16 levels that the walk
+// over the rest of a clause takes, so the checker counts y as read and leaves the call
+// unsupported, as for MEM.ALLOC.820. With 1 + 1 + 1 it takes the call as in
+// MEM.ALLOC.816, and the generator runs this one to the value 1.
+let unread_past_bound := (
+  id := "MEM.ALLOC.821",
+  source := raw """
+    let inside : ref (box u32) -> u32 :=
+      | (box n) -> n
+
+    let choose : box u32 -> box u32 -> box u32 :=
+      | x y -> (
+        let k : u32 := 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1
+          + 1 + 1 + 1 + 1 + 1 + 1 + 1;
+        x
+      )
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a    := arena 4;
+          let near := with alloc a
+            box 2;
+          choose (box 1) near
+        );
+        inside kept
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+)
