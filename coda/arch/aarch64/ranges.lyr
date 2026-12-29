@@ -15,6 +15,8 @@ let env.package.machine.tables
 
 let env.package.arch.encoder
 
+let env.package.arch.packed
+
 let env.package.arch.branches
 
 let env.package.machine.jumps
@@ -97,8 +99,9 @@ let short_copy : bytes -> u32 -> u32 -> (u32, u32) :=
     (short, next)
   )
 
-// A pair is read in full before it is written. Visit the two pairs of each
-// 32 bytes in the same direction as the loop.
+// A whole 32-byte block fits in two scratch registers. Read it before
+// writing any of it, even when the ranges are only one byte apart.
+// A remaining 16 bytes still use the pair of general registers.
 let pair : bytes -> u32 -> u32 -> u32 :=
   | b offset to ->
     encoder.load_two b 0 1 source offset to
@@ -106,10 +109,8 @@ let pair : bytes -> u32 -> u32 -> u32 :=
 
 let copy_up : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b done short loop -> (
-    let forward := pair b 0 loop
-      |> pair b 2
-      |> encoder.add_number b 1 target target 32
-      |> encoder.add_number b 1 source source 32;
+    let forward := packed.load_next b 29 30 source loop
+      |> packed.store_next b 29 30 target;
     let next := lines b loop done forward
       |> below b 16 short
       |> pair b 0
@@ -128,10 +129,8 @@ let copy_down : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let loop := encoder.operation b words.sub 1 source source count first
       |> encoder.operation b words.sub 1 target target count
       |> branches.back b branches.jump short;
-    let test := pair b (0 - 2) loop
-      |> pair b (0 - 4)
-      |> encoder.sub_number b 1 target target 32
-      |> encoder.sub_number b 1 source source 32;
+    let test := packed.load_previous b 29 30 source loop
+      |> packed.store_previous b 29 30 target;
     let backward := lines b loop done test
       |> below b 16 first
       |> pair b (0 - 2)

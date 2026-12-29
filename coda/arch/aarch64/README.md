@@ -346,10 +346,10 @@ add 1 and 7 to the address first. They need no aligned address.
 x15 to x17 and save x0 and x1 together on the stack. Both compare the ends of all
 ranges in 64 bits before writing, even for a count of zero.
 
-The loop moves two pairs of eight-byte words at a time. When the target starts
-inside the source, `copy` walks backwards, including the order of the two pairs.
-Each load gets both words before the store. If 16 to 31 bytes remain, the
-routine copies one more pair in the same direction.
+Each turn of `copy` loads 32 bytes into q29 and q30 before storing either half.
+The addresses advance after each access, or retreat before each access when
+the target starts inside the source. A tail of 16 to 31 bytes starts with a
+pair of eight-byte words in the same direction. `fill` stores two such pairs.
 For two to fifteen bytes the first and last words of two, four or eight bytes
 cover the range. They can overlap, so both loads precede either store. A single
 byte needs just one access on each side. For `fill` the low byte repeats in each
