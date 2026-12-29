@@ -14,33 +14,6 @@ let quotation := (
   | char_literal_at u32
 )
 
-let opening_quote : bytes -> u32 -> u32 -> quotation :=
-  | b start end -> match source_byte b start with
-    | 34 when start < end -> string_at start
-    | 39 when start < end -> char_literal_at start
-    | _ when spells_raw b start -> (
-      let quote := indent_end b (start + 3) end;
-      match quote with
-        | _ when quote < end -> match source_byte b quote with
-          | 34 -> string_at quote
-          | _  -> no_string
-        | _                  -> no_string
-    )
-    | _                         -> no_string
-
-let spells_raw : bytes -> u32 -> bool :=
-  | b i -> match source_byte b i with
-    | 114 when source_byte b (i + 1) = 97 -> source_byte b (i + 2) = 119
-    | _                                   -> false
-
-let indent_end : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match i with
-    | _ when i = end -> end
-    | _ -> match source_byte b i with
-      | 9  -> indent_end b (i + 1) end
-      | 32 -> indent_end b (i + 1) end
-      | _  -> i
-
 // An ordinary string that a hole leaves open at the end of its line says so from the ${
 // of that hole on. One whose hole holds a multiline string with a line further left
 // than its closing quotes says so over that line. Any other string that never ends has
@@ -312,13 +285,49 @@ let left_open : u32 -> u32 -> u32 -> reading :=
     | _  -> open_at open
 
 // The part of a hole from i, whose first byte is c: a literal, a name or that byte. A
-// name reads whole, so raw before a quote makes a raw string.
+// name reads whole, so only the separate word raw makes a raw string.
+// A name starting outside ASCII cannot be raw, even if it ends in raw.
 let part_reading : bytes -> u32 -> u32 -> u32 -> u32 -> reading :=
   | b c i end depth -> match c with
-    | 34 -> quoted_reading b true i end depth
-    | 39 -> plain_reading b 39 true (i + 1) end
-    | _ when starts_name c -> named_reading b i (lex_name_end b (i + 1)) end depth
-    | _                    -> read_to (i + 1)
+    | 34  -> quoted_reading b true i end depth
+    | 39  -> plain_reading b 39 true (i + 1) end
+    | 114 -> match opening_quote b i end with
+      | string_at quote -> quoted_reading b false quote end depth
+      | _               -> read_to (lex_name_end b (i + 1))
+    | _ when starts_name c -> read_to (lex_name_end b (i + 1))
+    | _ when 127 < c -> match lex_sequence_end b i with
+      | next when next = i -> read_to (i + 1)
+      | next when lex_name_scalar (lex_scalar b i next) ->
+        read_to (lex_name_end b next)
+      | next -> read_to next
+    | _              -> read_to (i + 1)
+
+let opening_quote : bytes -> u32 -> u32 -> quotation :=
+  | b start end -> match source_byte b start with
+    | 34 when start < end -> string_at start
+    | 39 when start < end -> char_literal_at start
+    | _ when spells_raw b start -> (
+      let quote := indent_end b (start + 3) end;
+      match quote with
+        | _ when quote < end -> match source_byte b quote with
+          | 34 -> string_at quote
+          | _  -> no_string
+        | _                  -> no_string
+    )
+    | _                         -> no_string
+
+let spells_raw : bytes -> u32 -> bool :=
+  | b i -> match source_byte b i with
+    | 114 when source_byte b (i + 1) = 97 -> source_byte b (i + 2) = 119
+    | _                                   -> false
+
+let indent_end : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i with
+    | _ when i = end -> end
+    | _ -> match source_byte b i with
+      | 9  -> indent_end b (i + 1) end
+      | 32 -> indent_end b (i + 1) end
+      | _  -> i
 
 // One quote opens a string, and two are the empty one. A run of three or more and a
 // line break open a multiline string, whose lines block_reading follows.
@@ -429,20 +438,8 @@ let starts_name : u32 -> bool :=
     | _ when c - 65 < 26 -> true
     | _                  -> c = 95
 
-// The name from i to stop, or the raw string that it starts if it is raw and a quote
-// follows behind spaces and tabs.
-let named_reading : bytes -> u32 -> u32 -> u32 -> u32 -> reading :=
-  | b i stop end depth -> (
-    let quote := indent_end b stop end;
-    match source_byte b quote with
-      | 34 when stop - i = 3 -> match spells_raw b i with
-        | true  -> quoted_reading b false quote end depth
-        | false -> read_to stop
-      | _                    -> read_to stop
-  )
-
 // Whether an error token is the rest of a literal behind a literal in its hole that
-// failed, see lex_embedded in lyren/syntax/lexer.lyr. It starts right behind the quotes
+// failed, see lex_split in lyren/syntax/lexer.lyr. It starts right behind the quotes
 // of that one and holds more than a character, and neither a quote nor a digit starts
 // it, as they start a literal or a number of their own. Three quotes in a row before
 // its last line may open another literal that failed, which keeps the report it had.
