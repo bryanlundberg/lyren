@@ -547,15 +547,15 @@ checks gather checks dead inputs fold dead hoist ahead seek assured dead share h
 `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build) use it. The line
 `small` [keeps a module short](webassembly.md#a-program-that-stays-short).
 `growing` selects passes for [imported memory](webassembly.md#imported-memory).
+Only [Lyren core libraries](webassembly.md#core-libraries) use the `core` prefix.
 
-A line of the report has the pass, the function and how many values and
-switches it changed. The last line has the cells before and after.
+The report counts changes per pass and function, then cells before and after.
 
 | Answer | Exit | Meaning |
 | --- | --- | --- |
 | The module or the report | 0 | |
 | `D...`, `P...`, `G...` | 1 | The [refusal](#refusals) of the module |
-| `malformed request` | 1 | The line does not start with `write`, `some` or `report`, or with [`wide`](groups.md#a-wide-request) or [`memo`](memo.md) in front of one of them, or it asks for `write` or `report` behind `memo` |
+| `malformed request` | 1 | An invalid mode or prefix, `write` or `report` behind [`memo`](memo.md), or `core` with `memo` or `crew`. [`wide`](groups.md#a-wide-request) can precede any mode. |
 | `unknown pass` | 1 | A word names no pass |
 | `unsupported size` | 1 | The request is [too much](#size-of-a-request). A report can have lines before it |
 

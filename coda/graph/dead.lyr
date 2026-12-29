@@ -5,7 +5,9 @@
 // too.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
 let env.package.graph.cells
 
 let env.package.graph.words
@@ -157,11 +159,19 @@ let effect : bytes -> u32 -> u32 -> u32 -> u32 :=
     | words.joining  -> need b (at + 2) waiting
     | words.formless -> waiting
 
-// An action stays with its inputs, unless an earlier pass settled it. To read what room is
-// left does nothing.
+// next_coda checks indices and makes the addresses of its loads. With that
+// guarantee an inlined helper may leave some fields with no readers. For
+// other producers even an unread load may trap. Atomic reads never come here.
+let only_value : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | 30 -> true
+    | _ when get (b, places.safe_loads) = 0 -> false
+    | _ when get (b, places.threads) = 1    -> false
+    | _                                     -> 0 < code.width_of_load b at
+
 let act : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at next v waiting -> match code.operation b at with
-    | 30 -> waiting
+  | b at next v waiting -> match at with
+    | _ when only_value b at       -> waiting
     | _ when stand.is_settled b at -> waiting
     | _ -> (
       let _ := keep b v (code.gives b at);
@@ -226,7 +236,8 @@ let spread : bytes -> u32 -> u32 :=
             need_all b (at + 2) (at + 4) (waiting - 1) |> spread b
           | words.calling  ->
             need_list b (at + 4) (waiting - 1) |> spread b
-          | words.acting   -> spread b (waiting - 1)
+          | words.acting   ->
+            need_all b (at + 2) (code.after b at) (waiting - 1) |> spread b
           | words.charging -> spread b (waiting - 1)
           | words.on_vectors  ->
             need_all b (code.first_vector b at) (code.after b at) (waiting - 1)
@@ -296,7 +307,7 @@ let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       inputs b (at + 2) last (v + 1) more
     )
 
-// Drop pure, total calls whose results are all dead, and each `room` that nobody reads.
+// Drop pure, total calls with dead results and reads with no live result.
 // Return how many calls go.
 let drop_calls : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached k found -> match k with
@@ -319,8 +330,7 @@ let drop_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let (next, behind) := code.step b here w;
         let more := match code.operation b here with
           | 21 -> drop_call b here w (behind - w)
-          | 30 -> drop_room b here w
-          | _  -> 0;
+          | _  -> drop_read b here w;
         drop_in b next last behind (found + more)
       )
   )
@@ -335,15 +345,16 @@ let drop_call : bytes -> u32 -> u32 -> u32 -> u32 :=
           1
         )
 
-// To read what room is left does nothing. That counts with the values that go.
-let drop_room : bytes -> u32 -> u32 -> u32 :=
-  | b at v -> match code.operation b at with
-    | 30 when stand.is_live b v -> 0
-    | 30 -> (
-      let _ := stand.settle b at;
-      0
-    )
-    | _  -> 0
+// Count an unused read with the values that go.
+let drop_read : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match only_value b at with
+    | false -> 0
+    | true  -> match stand.is_live b v with
+      | true  -> 0
+      | false -> (
+        let _ := stand.settle b at;
+        0
+      )
 
 let any_live : bytes -> u32 -> u32 -> bool :=
   | b v left -> match left with

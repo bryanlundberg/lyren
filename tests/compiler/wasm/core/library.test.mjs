@@ -125,6 +125,14 @@ test('a helper reads just the fields it uses from a captured record', () => {
   const direct = dir + '/direct.lyr'
   writeFileSync(direct, projected)
 
+  // Mixed fields fall outside the direct-call optimization in next_coda.
+  const mixed = dir + '/mixed.lyr'
+  const mixedDirect = dir + '/mixed-direct.lyr'
+  const withTag = text => text.replace('fields := (', 'fields := (\n  tag    : u32,')
+  assert.notEqual(withTag(code), code)
+  writeFileSync(mixed, withTag(code))
+  writeFileSync(mixedDirect, withTag(projected))
+
   for (const imported of [false, true]) {
     const compile = file => {
       const path = dir + '/fields.wasm'
@@ -137,6 +145,7 @@ test('a helper reads just the fields it uses from a captured record', () => {
     // Inlining alone used to leave six extra i64.load and drop pairs.
     const bytes = compile(source)
     assert.deepEqual(bytes, compile(direct))
+    assert.deepEqual(compile(mixed), compile(mixedDirect))
     const module = new WebAssembly.Module(bytes)
     const imports = {}
     if (imported) {

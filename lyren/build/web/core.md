@@ -462,9 +462,13 @@ as [the payload reader](../../coda/columns.lyr). The `host_buffer` function goes
 the same signature and export tables as user functions.
 [The Wire writer](../../coda/wire2_write.lyr)
 adds the host pages after fixing the guest's heap and frame bounds.
-The CLI asks the optimizer for `small` with fixed memory and
-[`growing`](../../../coda/graph/webassembly.md#imported-memory) with
+The CLI asks the optimizer for `core small` with fixed memory and
+[`core growing`](../../../coda/graph/webassembly.md#imported-memory) with
 `--import-memory`. Both can inline calls and turn tail calls into loops.
+The [`core` prefix](../../../coda/graph/webassembly.md#core-libraries) carries the
+[same guarantee](../../coda/wire2_unused.lyr) that lets the compiler skip
+unused fields. It checks slice indices and trusts the host to pass valid slices.
+An inlined helper can therefore read just the fields it uses.
 If optimization is unavailable, the CLI keeps the original module.
 It sends the result to the [Wasm compiler](../../../coda/graph/README.md#compile-a-module),
 installed as `compile_core`. The prefix is `M` only for imported memory.

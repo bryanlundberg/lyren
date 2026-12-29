@@ -183,6 +183,16 @@ replace the addresses with lengths. [`function_types`](room_inputs.lyr)
 marks each name with its final index, starting after any imported functions.
 Emit the map in that same order after writing the module.
 
+## Core libraries
+
+The internal prefix `core` is a promise from the
+[Lyren core library builder](../../lyren/build/web/core.md). Every ordinary load is
+in bounds, including those through a slice supplied by the host. This lets `dead`
+remove an unread load and its address after inlining. A live load still runs where
+it did. Checks, stores and atomic reads stay. The promise does not apply to modules
+with threads. Keep the prefix on the next request when passes remain. The optimizer
+rejects `memo` and `crew` with `core`. Ordinary Wire input has no such guarantee.
+
 ## Imported memory
 
 For [a core library with host memory](../../lyren/build/web/core.md#supply-memory-at-instantiation),
