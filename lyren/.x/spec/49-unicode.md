@@ -296,7 +296,9 @@ preparation across steps. [Two-way matching](https://igm.univ-mlv.fr/~mac/Articl
 is one implementation. Vectorized filters must bound the work spent
 verifying candidates even on long periodic prefixes. No allocation or
 Unicode table is needed for these searches. The [stage implementation](../../std/next/text.lyr)
-can still do quadratic work. The [matching cases](../tests/operations/unicode/matching.lyr)
+uses bounded comparisons for short needles and
+[two-way matching](../../std/next/text/search.lyr) for longer ones.
+The [matching cases](../tests/operations/unicode/matching.lyr)
 check answers independently of this cost bound.
 
 A transformed match lives in the transformed sequence. For example,

@@ -1,0 +1,175 @@
+// Two-way substring search for long needles. Reverse the logical order
+// of both byte sequences to get the last hit, including overlaps. Neither
+// direction allocates or reverses a buffer.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+let {package} needle := (
+  part  : bytes,
+  back  : bool,
+  cut   : u32,
+  shift : u32,
+  keep  : u32,
+)
+
+// A fixed bound on the short comparisons keeps their total cost linear.
+// Their first-byte loop needs no factorization.
+let {package} short_limit : u32 := 8
+
+let {package} prepare : bool -> bytes -> needle :=
+  | back part when slice.len part ≤ short_limit ->
+    needle (part := part, back := back, cut := 0, shift := 0, keep := 0)
+  | back part -> (
+    let n      := slice.len part;
+    let budget := u64 n * 2;
+    let a      := suffix budget 0 1 0 1 false back part;
+    let b      := suffix budget 0 1 0 1 true  back part;
+    let (cut, period) := later a b;
+    match agrees cut period back part with
+      | true  ->
+        needle (
+          part  := part,
+          back  := back,
+          cut   := cut,
+          shift := period,
+          keep  := n - period
+        )
+      | false ->
+        needle (
+          part  := part,
+          back  := back,
+          cut   := cut,
+          shift := larger cut (n - cut + 1),
+          keep  := 0
+        )
+  )
+
+// Compare the maximal suffix so far to the suffix starting at candidate.
+// equal < period ≤ candidate - best. Each step increases the sum of best,
+// candidate and equal, bounded by twice the length.
+let suffix : u64 -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> bytes -> (u32, u32) :=
+  | left best candidate equal period descending back part
+    when 0 < left ∧ candidate + equal < slice.len part -> (
+      let a := octet back (best + equal) part;
+      let b := octet back (candidate + equal) part;
+      match (decide_bool (a = b), a < b) with
+        | (true, _) when equal + 1 = period ->
+          suffix (left - 1) best (candidate + period) 0 period descending back part
+        | (true, _) ->
+          suffix (left - 1) best candidate (equal + 1) period descending back part
+        | (false, smaller) when smaller = descending -> (
+          let next := candidate + equal + 1;
+          suffix (left - 1) best next 0 (next - best) descending back part
+        )
+        | _ -> suffix (left - 1) candidate (candidate + 1) 0 1 descending back part
+    )
+  | _ best _ _ period _ _ _ -> (best, period)
+
+let octet : bool -> u32 -> bytes -> u8 :=
+  | false at data when at < slice.len data -> data[at]
+  | true at data when at < slice.len data  -> data[slice.len data - 1 - at]
+  | _ _ _ -> 0
+
+// The later of the maximal suffixes in opposite orders gives a critical
+// factorization. Its period applies to the right half. Check the left once.
+let later : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | (a, _) (b, q) when a < b -> (b, q)
+  | one _ -> one
+
+let agrees : u32 -> u32 -> bool -> bytes -> bool :=
+  | 0 _ _ _ -> true
+  | n period back part -> match octet back (n - 1) part with
+    | a when a = octet back (period + n - 1) part -> agrees (n - 1) period back part
+    | _                                           -> false
+
+let larger : u32 -> u32 -> u32 :=
+  | a b when a < b -> b
+  | a _            -> a
+
+// The caller has a nonempty, prepared long needle and room for it at
+// the starting offset. All positions here are in the chosen direction.
+let {package} locate : u32 -> needle -> bytes -> option u32 :=
+  | at key data -> scan (slice.len data) at 0 key data
+
+// Check the right part first. A mismatch rules out each alignment up
+// to that byte relative to the cut. Once the right part agrees, a left
+// mismatch permits the period shift. Only the periodic case can reuse
+// the overlap behind it, including any already checked left prefix.
+let scan : u32 -> u32 -> u32 -> needle -> bytes -> option u32 :=
+  | left at known key data when 0 < left ∧ at ≤ slice.len data - slice.len key.part -> (
+    let last  := slice.len data - slice.len key.part;
+    let start := match known with
+      | 0 -> candidate at last key data
+      | _ -> at;
+    match start ≤ last with
+      | false -> none
+      | true  -> (
+        let stop := right (larger key.cut known) (slice.len key.part) start key data;
+        match stop < slice.len key.part with
+          | true  -> scan (left - 1) (start + stop - key.cut + 1) 0 key data
+          | false -> match prefix key.cut known start key data with
+            | true  -> some start
+            | false -> scan (left - 1) (start + key.shift) key.keep key data
+      )
+  )
+  | _ _ _ _ _ -> none
+
+// Skip candidates that cannot end with the last byte of the needle.
+// This also rejects runs of a common prefix without testing that prefix.
+// Never skip through an overlap that the period already proved.
+let candidate : u32 -> u32 -> needle -> bytes -> u32 :=
+  | at last key data -> (
+    let tail := slice.len key.part - 1;
+    let b    := octet false tail key.part;
+    let top  := slice.len data - 1;
+    match key.back with
+      | false -> next_first b (at + tail) top data - tail
+      | true  -> match previous b (top - at) tail data with
+        | found when found < slice.len data -> top - found
+        | _                                 -> last + 1
+  )
+
+// The first offset from at on that has the byte first, or one behind stop. This loop
+// stays apart from the comparison, so that a native program enters it from outside
+// after every false candidate and looks at eight bytes at a time again.
+let {package} next_first : u8 -> u32 -> u32 -> bytes -> u32 :=
+  | first at stop data when at < slice.len data -> (
+    match data[at] with
+      | octet when octet = first -> at
+      | _ when at < stop         -> next_first first (at + 1) stop data
+      | _                        -> stop + 1
+  )
+  | _ _ stop _ -> stop + 1
+
+let previous : u8 -> u32 -> u32 -> bytes -> u32 :=
+  | b at stop data when at < slice.len data -> (
+    match data[at] with
+      | found when found = b -> at
+      | _ when stop < at     -> previous b (at - 1) stop data
+      | _                    -> slice.len data
+  )
+  | _ _ _ data -> slice.len data
+
+let right : u32 -> u32 -> u32 -> needle -> bytes -> u32 :=
+  | i end at key data when i < end -> (
+    match octet key.back (at + i) data with
+      | b when b = octet key.back i key.part -> right (i + 1) end at key data
+      | _                                    -> i
+  )
+  | i _ _ _ _ -> i
+
+let prefix : u32 -> u32 -> u32 -> needle -> bytes -> bool :=
+  | n known at key data when known < n -> (
+    let i := n - 1;
+    match octet key.back (at + i) data with
+      | b when b = octet key.back i key.part -> prefix (n - 1) known at key data
+      | _                                    -> false
+  )
+  | _ _ _ _ _ -> true
+
+let env.module := env.std.text.search
