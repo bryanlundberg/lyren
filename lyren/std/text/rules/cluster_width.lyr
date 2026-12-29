@@ -6,11 +6,64 @@ let env.core.(
   effect.(state),
   mem.(mut, ref),
   num.(u8, u32),
+  option.(none, option, some),
 )
 
 let returned : u32 := 4
 
 let pictured : u32 := 12
+
+// Hangul syllables repeat the properties of the first 28 entries.
+// The generated table stores only that first cycle.
+let {pub} page_code : u32 -> u32 :=
+  | code when code - 44032 < 11172 -> 44032 + mod (code - 44032) 28
+  | code -> code
+
+// A slice of at most one byte has no interior boundary. Two ASCII
+// bytes always break apart except for CR LF. A high byte can be a
+// combining mark, so leave that decision to the grapheme table.
+let {pub} ascii_boundary : ref (slice u8) -> u32 -> u32 -> option u32 :=
+  | _ at stop when stop ≤ at     -> some stop
+  | _ at stop when stop - at = 1 -> some stop
+  | text at stop when at < slice.len text ∧ at + 1 < slice.len text -> (
+    match text[at] with
+      | 13 -> some (after_cr text stop (at + 1))
+      | c when c < 128 ∧ text[at + 1] < 128 -> some (at + 1)
+      | _                                   -> none
+  )
+  | _ _ _ -> none
+
+let after_cr : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | text stop next when next < stop ∧ next < slice.len text -> (
+    match text[next] with
+      | 10 -> next + 1
+      | _  -> next
+  )
+  | _ _ next -> next
+
+// A CR always starts a new cluster, even after Prepend. Consume
+// complete breaks in one pass, counting CR LF as one and never
+// passing the slice boundary. Controls add no terminal columns.
+let {pub} ascii_span : ref (slice u8) -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | text stop state at when at < stop ∧ stop ≤ slice.len text -> (
+    match text[at] with
+      | 13 -> breaks (stop - at) text stop at 0
+      | byte when 127 < byte -> (at, 0, 0)
+      | _ -> (
+        let (end, cells) := ascii_run text stop state at;
+        (end, end - at, cells)
+      )
+  )
+  | _ _ _ at -> (at, 0, 0)
+
+let breaks : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | left text stop at groups when 0 < left ∧ at < stop ∧ at < slice.len text -> (
+    match text[at] with
+      | 13 -> breaks (left - 1) text stop (after_cr text stop (at + 1)) (groups + 1)
+      | 10 -> breaks (left - 1) text stop (at + 1) (groups + 1)
+      | _  -> (at, groups, 0)
+  )
+  | _ _ _ at groups -> (at, groups, 0)
 
 // States r (after CR) and p (Prepend) can join the first ASCII byte.
 // Leave the last byte for the table too, since a mark may follow it.

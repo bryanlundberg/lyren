@@ -4,7 +4,9 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
-let env.package.text.rules.cluster_width.(ascii_run, joined, shown)
+let env.package.text.rules.cluster_width.(
+  ascii_boundary, ascii_span, joined, page_code, shown
+)
 let env.package.text.scalar
 let env.package.text.unicode.pages
 let env.package.text.unicode.tables.clusters
@@ -36,8 +38,6 @@ let rules := [
 
 // The states that the code below names. A dot is state 0.
 let started  := 1
-
-let other    := 2
 
 let separate := 3
 
@@ -84,34 +84,24 @@ let {pub} after : table -> bytes -> u32 -> u32 :=
 
 // The first cluster of [at, stop) follows the same decoding rules as count.
 let {pub} after_in : table -> bytes -> u32 -> u32 -> u32 :=
-  | (table (numbers, steps)) text at stop -> (
-    let next := at + 1;
-    match true with
-      | _ when stop < at              -> stop
-      | _ when stop - at < 2          -> stop
-      | _ when 127 < get (text, next) -> after_from numbers steps text stop started at
-      | _ when 127 < get (text, at)   -> after_from numbers steps text stop started at
-      | _ when get (text, at) = 13    -> after_from numbers steps text stop started at
-      | _                             -> next
-  )
+  | (table (numbers, steps)) text at stop ->
+    let (known, end) := ascii_boundary text at stop
+    match known with
+      | true  -> end
+      | false -> match at + 1 with
+        | next when next < size text -> after_from numbers steps text stop started at
+        | next -> get (text, next)
 
 let after_from : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | numbers steps text stop state at -> match at < stop with
     | false -> at
     | true  -> (
       let (code, next) := code_at text stop at;
-      let follows := get (steps, state * 64 + number_of numbers code);
+      let follows := get (steps, state * 64 + pages.at numbers (page_code code));
       match follows with
         | 0 -> at
         | _ -> after_from numbers steps text stop follows next
     )
-
-// The table has only the first 28 syllables of Hangul, since the others repeat
-// their kinds.
-let number_of : bytes -> u32 -> u32 :=
-  | numbers code -> match code - 44032 < 11172 with
-    | false -> pages.at numbers code
-    | true  -> pages.at numbers (44032 + (code - 44032) % 28)
 
 // How many clusters the bytes from start up to stop have. They count as a text of
 // their own, also if one of the two stands inside a scalar.
@@ -130,7 +120,7 @@ let {pub} columns : table -> bytes -> u32 -> u32 -> u32 :=
 
 // The columns of a code point that stands alone.
 let {pub} width : table -> u32 -> u32 :=
-  | (table (numbers, _)) code -> number_of numbers code |> pages.fact numbers 1 |> shown
+  | (table (numbers, _)) code -> pages.fact_at numbers 1 (page_code code) |> shown
 
 // The clusters and the columns from an index up to stop, on top of those that are
 // counted already. The cluster around the index lacks 1 column if it is an emoji that
@@ -140,11 +130,11 @@ let measure :
   | numbers steps text stop state lacks at groups cells -> match at < stop with
       | false -> (groups, cells)
       | true  -> (
-        let (end, more) := ascii_run text stop state at;
+        let (end, count, more) := ascii_span text stop state at;
         match end - at with
           | 0 -> (
             let (code, next) := code_at text stop at;
-            let number  := number_of numbers code;
+            let number  := pages.at numbers (page_code code);
             let own     := pages.fact numbers 1 number;
             let follows := get (steps, state * 64 + number);
             match follows with
@@ -158,7 +148,9 @@ let measure :
                 measure numbers steps text stop follows left next groups (cells + added)
               )
           )
-          | _ -> measure numbers steps text stop other 0 end (groups + end - at)
+          // A break ends a cluster. Ordinary runs leave another ASCII
+          // byte for the table, so the next cluster starts here too.
+          | _ -> measure numbers steps text stop separate 0 end (groups + count)
             (cells + more)
       )
 
