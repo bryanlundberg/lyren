@@ -70,6 +70,9 @@ LRPK adds a last entry for `wasi_variable` to the component table, with or
 without the entries for TCP. The lifter gives this row the logical number
 54 and imports `variable` from `wasi_environment` only when used.
 See [the component interface](../component/README.md#arguments).
+LRPL extends the table with TCP and the environment by one more entry,
+`wasi3_resolve` at 55. Only calls that use it add the
+[`resolve` import](../component/README.md#connections-of-wasi-03).
 
 Its module leaves the first 12 bytes of the memory to the host, and only
 [`compile_component`](../component/README.md) knows what it imports. The generator has two

@@ -411,4 +411,10 @@
     (i32.store offset=24 (local.get $at) (local.get $c))
     (i32.store offset=28 (local.get $at) (local.get $d))
     (i32.store offset=32 (local.get $at) (i32.const 0))
-    (call $calling (local.get $socket) (local.get $at))))
+    (call $calling (local.get $socket) (local.get $at)))
+
+  ;; A host lookup also waits in this set. Its task has no socket end,
+  ;; so use the task's own slot, which stays live until next or cancellation.
+  (func (export "D") (param $task i32) (param $cancelled i32)
+    (if (local.get $cancelled) (then (call $give_up (local.get $task)) (return)))
+    (call $watch (local.get $task) (call $slot (local.get $task)))))

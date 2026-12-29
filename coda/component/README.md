@@ -43,6 +43,7 @@ world sums {
 | `import wasi:cli/exit@0.2.N` | What `stop` and the service `start exit` use |
 | `import wasi:cli/environment@0.2.N` | What the other [services of the start](#arguments) use |
 | `import wasi:filesystem/types@0.3.N`, `import wasi:filesystem/preopens@0.3.N` | What the module takes from `wasi_filesystem` for its [files](#files-of-wasi-03) |
+| `import wasi:sockets/ip-name-lookup@0.3.N` | Name lookups, with the clock and the socket types |
 | `import wasi:sockets/types@0.3.N` | What the module takes from `wasi_sockets` for its [connections](#connections-of-wasi-03). They need the clock as well |
 | `import wasi:clocks/monotonic-clock@0.2.N` | What the module takes from `wasi_clocks`, see [time and random bits](#time-and-random-bits) |
 | `import wasi:random/random@0.2.N` | What it takes from `wasi_random` |
@@ -277,6 +278,14 @@ tells later that it is. The program sees nothing of that. It imports functions o
 A result below 0 is the number of Linux for the reason, and -11 says that there is nothing yet.
 So one program can wait for many connections and for a time together, as with `poll`. After an
 event it asks for the same thing again, and there may still be nothing.
+
+With the additional `ip-name-lookup` interface, `resolve(N, OP) -> i32` takes two i32s.
+Start with `resolve(0, 0)` to get N. Send up to 254 bytes of a name, one per call as OP.
+256 starts the lookup and gives an event for `tcp_next`, or 0 when already done.
+Then 257 gives the count or a negative error. Read bytes from 260 on, 18 per address.
+A tag of 0 means IPv4, 1 IPv6. The octets or little endian pairs start at byte two.
+Finish with 259, or cancel an outstanding event with 258. See
+[lookup.wat](glue/lookup.wat) and the [example](../../tests/compiler/coda/graph/modules/resolve.coda).
 
 [talk.wat](glue/talk.wat) makes all of this from the calls of WASI, and
 [sockets.lyr](sockets.lyr) puts it between the module and the host. It keeps what it knows of a

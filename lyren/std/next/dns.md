@@ -11,7 +11,7 @@ and one that a `race` gives up asks no longer.
 | `lookup host` | The [addresses](address.md) of a host as a `list`, in the order in which the machine gives them and at most 32 |
 
 An `err` holds an [`io_error`](host.md): `unknown` if there is no such host or it has no
-address of IPv4, `refused` if no name server answers in time, and `failed` if none has a
+usable address, `refused` if no name server answers in time, and `failed` if none has a
 helpful answer. [page.lyr](../../../tests/next/net/dns/page.lyr) looks up its arguments:
 
 ```text
@@ -25,7 +25,14 @@ none.example
 
 ## Where an address comes from
 
-The first of these that knows the name has the last word:
+A [command of WASI 0.3](../../build/wasm.md#connections) answers addresses of IPv4 and
+IPv6, names below and including `localhost` and invalid names itself. It asks the host for
+other names with `wasi:sockets/ip-name-lookup`. The result can have addresses of both
+families. A host that does not allow lookups gives `denied`. The
+[command test](../../../tests/next/commands/finds.lyr) runs without that permission.
+WASI Preview 1 and 0.2 refuse programs with lookups.
+
+For a native program the first of these that knows the name has the last word:
 
 1. An address stands for itself. `localhost` and every name below it are `127.0.0.1`. A text
    that can be no name of a host is `unknown`, as `192.0.2.256` is.
@@ -42,10 +49,9 @@ another host.
 
 ## What this version does not do
 
-- **IPv6** is missing, both the addresses and the name servers.
+- **Native IPv6** is missing, both the addresses and the name servers.
 - **Long answers.** An answer that is cut to the size of a message counts with the
   addresses that it has. One without any is `failed`, since nothing asks again over TCP.
 - **Other sources.** `/etc/nsswitch.conf`, mDNS and the settings that macOS keeps outside
   `/etc/resolv.conf` have no part in it. Letters outside ASCII need their `xn--` form.
-- **WASI.** The commands of WASI refuse a program with a lookup.
 - [`tcp.connect`](tcp.md) takes an address. Look the host up first.

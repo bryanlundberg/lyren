@@ -99,8 +99,8 @@ filters. The other profiles for WebAssembly refuse such a target.
 | [Files](#files) | With `wasip1` and `wasip3`. `wasip2` refuses a program that uses them |
 | Time and random bytes | `now` of [`env.std.host`](../std/next/host.md) reads a clock of the host that never goes back, and `random_bytes_into` gives bytes that nobody can guess. All three profiles have them |
 | [Timers](#timers) | `sleep`, `join`, `race` and `spread` with all three profiles |
-| [Connections](#connections) | With `wasip3`. `wasip1` and `wasip2` refuse a program that uses them |
-| Names of hosts, other programs, workers, channels | Refused with a message, and no file is written |
+| [Connections and names of hosts](#connections) | With `wasip3`. `wasip1` and `wasip2` refuse a program that uses them |
+| Other programs, workers, channels | Refused with a message, and no file is written |
 | A program that does not end | Runs until its host stops it |
 
 A numbered scope that sends tasks to workers needs the host. An unnumbered
@@ -183,6 +183,11 @@ won
   with `spread` above still uses the generator.
 
 #### Connections
+
+[`env.std.net.dns.lookup`](../std/next/dns.md) asks the host through
+`wasi:sockets/ip-name-lookup@0.3.0`. Lookups and connections can wait together. A host
+must allow the lookup, except for addresses and local names that the command answers
+itself. With Wasmtime use `-S inherit-network,allow-ip-name-lookup`.
 
 [`env.std.net.tcp`](../std/next/tcp.md) works in a command of WASI 0.3, and with it the server
 of [`env.std.http`](../std/next/http.md). Tasks wait for callers, for bytes, for room to send

@@ -13,6 +13,7 @@
 //   tcp_wait N WHICH           the number of an event, or 0 if there is no need to wait
 //   tcp_forget N WHICH         nothing, but nobody waits for that any more
 //   tcp_next WHEN              the next event, or 0 when the clock shows this time
+//   resolve N OP               an operation on lookup N, see lookup.lyr
 //   tcp_close N                nothing, but the host forgets the port or the connection
 //
 // None but `tcp_next` waits. A result below 0 is the number of Linux for the reason of a
@@ -41,7 +42,11 @@ let env.package.component.flows
 
 let env.package.component.interface_types
 
-let {pub} count := 12
+let env.package.component.lookup
+
+let {pub} count := 13
+
+let {pub} resolver := 12
 
 let name : u32 -> bytes :=
   | k -> match k with
@@ -56,7 +61,8 @@ let name : u32 -> bytes :=
     | 8  -> "tcp_forget"
     | 9  -> "tcp_next"
     | 10 -> "tcp_close"
-    | _  -> "tcp_ipv6"
+    | 11 -> "tcp_ipv6"
+    | _  -> "resolve"
 
 // The inputs as preview1.lyr has them, a 4 for an i32 and an 8 for an i64.
 let inputs : u32 -> bytes :=
@@ -69,6 +75,7 @@ let inputs : u32 -> bytes :=
     | 8  -> "44"
     | 9  -> "8"
     | 11 -> "444444"
+    | 12 -> "44"
     | _  -> "4"
 
 let gives : u32 -> bool :=
@@ -190,8 +197,11 @@ let {pub} connect : bytes -> u32 -> u32 -> u32 :=
         |> wasi.instantiated b 1 talk (shared + 1)
         |> part.close b part.core_instance;
       let given := part.fresh b part.a_core_instance 2 + 1;
-      let _     := binary.number b (taken b) part.open
-        |> given_from b given 0
+      let names := match get (b, room.socket_calls + resolver) with
+        | 0 -> 0
+        | _ -> lookup.connect b given;
+      let _ := binary.number b (taken b) part.open
+        |> given_from b given names 0
         |> part.close b part.alias;
       part.fresh b part.a_core_function (taken b)
     )
@@ -306,18 +316,20 @@ let named : bytes -> u32 -> u32 -> u32 -> u32 :=
       |> binary.number b n
 
 // Only what the module imports has a number.
-let given_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b instance k at -> match k with
+let given_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b instance names k at -> match k with
     | _ when k = count -> at
     | _ -> (
       let next := match get (b, room.socket_calls + k) with
         | 0 -> at
         | _ ->
           part.text b "\x00\x00\x01" at
-            |> binary.number b instance
+            |> binary.number b (match k with
+              | _ when k = resolver -> names
+              | _                   -> instance)
             |> binary.byte   b 1
             |> binary.byte   b (letter k);
-      given_from b instance (k + 1) next
+      given_from b instance names (k + 1) next
     )
 
 // The functions from the first one on, in an instance for the module.

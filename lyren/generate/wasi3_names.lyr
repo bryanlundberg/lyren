@@ -1,0 +1,177 @@
+// Name lookups of a WASI 0.3 command. A request of kind 11 owns a copy
+// of the name in block 9 while its task can move the original text.
+// Word 7 is zero before a call, then the handle of the lookup. Word 6
+// is the event on which it waits, as for a connection in wasi3_net.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let driver_find : bytes -> u32 -> u32 -> u32 :=
+  | m request host -> (
+    let (start, length) := text_span m host;
+    let count := match length < 255 with
+      | true  -> length
+      | false -> 0;
+    let block := block_new m (1 + (count + 3) / 4);
+    let _ := block_put m block 0 count;
+    let _ := copy_octets m start (block_start m block + 4) count;
+    let _ := block_put m request 7 0;
+    block_put m request 9 block
+  )
+
+let find_due : bytes -> u32 -> bool :=
+  | m request -> block_word m request 6 = 0
+
+let find_ready : bytes -> u32 -> bool :=
+  | m request -> match block_word m request 7 with
+    | 0      -> begin_lookup m request
+    | handle -> take_lookup m request handle
+
+let begin_lookup : bytes -> u32 -> bool :=
+  | m request -> (
+    let block := block_word m request 9;
+    let at    := block_start m block + 4;
+    let count := block_word m block 0;
+    let end   := at + count;
+    let place := waiting_records 8;
+    match true with
+      | _ when read_address m place 4 at end 0 0 -> literal_address m request at count
+      | _ when read_ipv6 m place at count        -> literal_address m request at count
+      | _ when opposite_name m at end            -> lookup_answer m request (1, 200)
+      | _ when names_itself m at end -> (
+        let to := built_room m 9;
+        let _  := set_word m to 775369265;
+        let _  := set_word m (to + 4) 774909488;
+        let _  := put (m, to + 8, 49);
+        lookup_answer m request (text_answer m to 9)
+      )
+      | _ -> ask_lookup m request at end
+  )
+
+let literal_address : bytes -> u32 -> u32 -> u32 -> bool :=
+  | m request from count -> (
+    let to := built_room m count;
+    let _  := copy_octets m from to count;
+    lookup_answer m request (text_answer m to count)
+  )
+
+// Putting a name and starting a call take one turn. The host owns the
+// deadline. Use the same infinite wait as the socket driver, so another
+// task's earlier deadline still wins.
+let ask_lookup : bytes -> u32 -> u32 -> u32 -> bool :=
+  | m request from end -> (
+    let handle := wasi3_resolve (0, 0);
+    let _      := send_name m handle from end;
+    let _      := block_put m request 7 handle;
+    match wasi3_resolve (handle, 256) with
+      | 0 -> take_lookup m request handle
+      | event -> (
+        let _ := block_put m request 1 no_deadline;
+        let _ := block_put m request 6 event;
+        let _ := set_word m loop_waits (word_at m loop_waits + 1);
+        false
+      )
+  )
+
+let send_name : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m handle at end -> match at = end with
+    | true  -> 0
+    | false -> (
+      let _ := wasi3_resolve (handle, get (m, at));
+      send_name m handle (at + 1) end
+    )
+
+// Keep up to 32 addresses, in host order. A full IPv6 address takes 39
+// octets, with one more for the space before the next one.
+let take_lookup : bytes -> u32 -> u32 -> bool :=
+  | m request handle -> (
+    let count := wasi3_resolve (handle, 257);
+    let value := match true with
+      | _ when count = 0         -> (1, 200)
+      | _ when host_failed count -> (1, 0 - count)
+      | _ -> (
+        let limit := match count < 32 with
+          | true  -> count
+          | false -> 32;
+        let to  := built_room m (limit * 40);
+        let end := write_addresses m handle 260 limit to;
+        text_answer m to (end - to)
+      );
+    let _ := wasi3_resolve (handle, 259);
+    lookup_answer m request value
+  )
+
+let lookup_answer : bytes -> u32 -> (u32, u32) -> bool :=
+  | m request (tag, answer) -> (
+    let _ := block_drop m (block_word m request 9);
+    answer_net m request tag answer 0 = 1
+  )
+
+// A task can give up before asking, while waiting or after the event.
+// Only the middle case still has a host task to cancel.
+let find_cancel : bytes -> u32 -> u32 :=
+  | m request -> match block_word m request 5 with
+    | 11 -> (
+      let _ := match block_word m request 7 with
+        | 0 -> 0
+        | handle -> match block_word m request 6 with
+          | 0 -> wasi3_resolve (handle, 259)
+          | _ -> (
+            let _ := stop_waiting m request;
+            wasi3_resolve (handle, 258)
+          );
+      let _ := block_drop m (block_word m request 9);
+      answer_net m request 1 0 0
+    )
+    | _ -> 0
+
+// Payloads start two octets after their tag. Read each u16 in little
+// endian order and leave the shortening of IPv6 to env.std.net.address.
+let write_addresses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m handle at left to -> (
+    let next := match wasi3_resolve (handle, at) with
+      | 0 -> write_four m handle (at + 2) 4 to
+      | _ -> write_six m handle (at + 2) 8 to;
+    match left with
+      | 1 -> next
+      | _ -> (
+        let _ := put (m, next, 32);
+        write_addresses m handle (at + 18) (left - 1) (next + 1)
+      )
+  )
+
+let write_four : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m handle at left to -> (
+    let next := put_number_at m (wasi3_resolve (handle, at)) to;
+    match left with
+      | 1 -> next
+      | _ -> (
+        let _ := put (m, next, 46);
+        write_four m handle (at + 1) (left - 1) (next + 1)
+      )
+  )
+
+let write_six : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m handle at left to -> (
+    let low := wasi3_resolve (handle, at);
+    let n   := low + 256 * wasi3_resolve (handle, at + 1);
+    let next := hex_group m n to;
+    match left with
+      | 1 -> next
+      | _ -> (
+        let _ := put (m, next, 58);
+        write_six m handle (at + 2) (left - 1) (next + 1)
+      )
+  )
+
+let hex_group : bytes -> u32 -> u32 -> u32 :=
+  | m n to -> (
+    let at := match n < 16 with
+      | true  -> to
+      | false -> hex_group m (n / 16) to;
+    let c := match n % 16 < 10 with
+      | true  -> n % 16 + 48
+      | false -> n % 16 + 87;
+    let _ := put (m, at, c);
+    at + 1
+  )
