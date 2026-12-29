@@ -293,8 +293,11 @@
     [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let` bindings,
     tuples and calls. [known_callees.lyr](known_callees.lyr) has names for what can fail.
     [field_inputs.lyr](field_inputs.lyr) looks at a direct callee before writing
-    the call. For a layout record of up to 32 like scalars it tracks the fields
-    read by a simple expression. The call can repeat a needed word in place of
+    the call. For an ordinary or layout record of up to 32 like scalars it tracks
+    the fields read by a simple expression, including the arguments of a call.
+    Shared loans pass the same words as the record. An exclusive loan of a
+    record passes an address and ends the walk.
+    The call can repeat a needed word in place of
     an unused one. This leaves [wire2_unused.lyr](wire2_unused.lyr) free to omit
     loads at their source. A whole-record use or an unknown expression keeps
     all the words. The [core library test](../../tests/compiler/wasm/core/library.test.mjs)

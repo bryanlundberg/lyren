@@ -120,8 +120,10 @@ test('a helper reads just the fields it uses from a captured record', () => {
   const code = readFileSync(source, 'utf8')
   const inline = code.replace('    total p\n', '    p.x + p.y\n')
   assert.notEqual(inline, code)
+  const projected = inline.replace('    apart a b\n', '    a.spin - b.radius\n')
+  assert.notEqual(projected, inline)
   const direct = dir + '/direct.lyr'
-  writeFileSync(direct, inline)
+  writeFileSync(direct, projected)
 
   for (const imported of [false, true]) {
     const compile = file => {
@@ -153,6 +155,11 @@ test('a helper reads just the fields it uses from a captured record', () => {
     }
     // A selected field alongside the whole value needs every original word.
     assert.deepEqual(e.whole(base, 2, 0), [0, 17, ...ps.slice(0, 8)])
+    assert.deepEqual(e.forwarded(base, 2, 1), [0, 29 + 59])
+    assert.deepEqual(e.borrowed(base, 2, 0, 1), [0, 19 - 43])
+    assert.deepEqual(e.borrowed(base, 2, 1, 0), [0, 53 - 13])
+    assert.deepEqual(e.borrowed(base, 1, 1, 0), [1, 0])
+    assert.deepEqual(e.borrowed(base, 1, 0, 1), [1, 0])
     assert.deepEqual(e.pair(base, 2, 0, 1), [0, (7 - 41) + (17 - 53)])
     assert.deepEqual(e.pair(base, 1, 0, 1), [1, 0])
     assert.deepEqual(e.saved(base, 2, 0, 101), [0, 3 + 5 + 23])
@@ -162,6 +169,7 @@ test('a helper reads just the fields it uses from a captured record', () => {
     if (imported) {
       e.memory.grow(1)
       assert.deepEqual(e.via_record(base, 2, 0), [0, 106])
+      assert.deepEqual(e.borrowed(base, 2, 0, 1), [0, 19 - 43])
       assert.throws(() => e.via_record(e.memory.buffer.byteLength, 1, 0),
         WebAssembly.RuntimeError)
     }
