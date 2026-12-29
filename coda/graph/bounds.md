@@ -638,19 +638,18 @@ the body and 11 on exit. Only the body may drop a check for less than 10.
 
 [window.lyr](window.lyr) uses switches and successful checks to prove x < n for
 [division and remainder](../../tests/compiler/coda/graph/runs.md#guarded-parts).
+If `x < n - c` holds and n is at least c, then `x + d < n` holds for each d
+from 0 to c. For example, `3 < n` and `x < n - 3` give all four comparisons
+from `x < n` through `x + 3 < n`. Without the first test `n - 3` can wrap.
 
-```text
-3 < n        n is at least 4, so n - 3 does not wrap
-x < n - 3
-x + 3 < n    1, and so are x < n, x + 1 < n and x + 2 < n
-```
+In the other direction, `x + 3 < n` proves `x < n` if x is at most 2^32 − 4,
+or if the sum is at least 3. Either bound excludes wrap. Without both,
+`x = 2^32 - 3` and `n = 1` give a [counterexample](../../tests/compiler/coda/graph/runs.md#earlier-items).
 
-If `x < n - c` holds and n is at least c, then `x + d < n` holds for each d from 0
-to c, and the sum does not wrap. Without the first test `n - 3` can wrap, and the
-other tests stay. Compare both pairs of [affine forms](#scalar-evolution) with
-a walk of at most four operations per side. Try switches in up to 32 blocks,
-then the last two [checked comparisons](../../tests/compiler/coda/graph/runs.md#checked-orders)
-on this path. From `x + 3 < n` alone, x can exceed n since the sum can wrap.
+Compare both pairs of [affine forms](#scalar-evolution) with a walk of at most
+four operations per side. Try switches in up to 32 blocks, then the last two
+[checked comparisons](../../tests/compiler/coda/graph/runs.md#checked-orders)
+on this path.
 
 ## A word between two others
 

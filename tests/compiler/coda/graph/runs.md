@@ -356,3 +356,21 @@ return 7 modulo 4 or trap on division by zero.
 Both modules contain `chk`, so the [calls](field_actions.txt) run as actions.
 Compare the [result](modules/checked_orders_less.coda), [edits](forwarding.txt)
 and [counts](remaining_steps.txt).
+
+## Earlier items
+
+In [earlier](modules/earlier.coda), a checked comparison `a < c` can
+prove `x < y` for a preceding item. Let `x = a + step` and `y = c + back`
+modulo 2^32. A lower bound of at least `back` on y proves `c ≤ y`.
+When `step > back`, either `x < step` or `a > 2^32 - 1 - step` suffices.
+Each proves the first addition wrapped, so `x < a < c ≤ y`.
+
+In `prefix` the addition precedes the guard on its input. In `prior` the
+subtraction precedes the guard on the later index. Only one endpoint needs
+a useful bound. The [edits](forwarding.txt) relax each guard by one.
+With `wrap -3 1` the later index is zero but the earlier one fails its
+check. In `both 8 -1` the upper bound wraps to zero. In `later 8 12`
+the tested index is one item too far ahead. All three must still trap.
+
+Compare the [result](modules/earlier_less.coda), [calls](field_actions.txt)
+and [instruction counts](remaining_steps.txt).
