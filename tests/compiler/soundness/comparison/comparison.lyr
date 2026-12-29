@@ -73,8 +73,14 @@ let same_pieces : bytes -> bytes -> bytes -> u32 -> u32 -> bool / diverge :=
   | told ends _ i j when i = slice.len told -> decide_bool (j = slice.len ends)
   | told ends other i j when i < slice.len told ∧ j < slice.len ends -> (
     match decide_bool (told[i] = ends[j]) with
+      | true when told[i] = 34 -> (
+        match after_text told (i + 1) with
+          | some stop when identical_text told ends i j stop ->
+            same_pieces told ends other stop (j + stop - i)
+          | _                                                -> false
+      )
       | true -> same_pieces told ends other (i + 1) (j + 1)
-      | false when is_at other told i -> (
+      | false when placeholder told other i -> (
         match after_piece ends j 0 with
           | some stop when j < stop ->
             same_pieces told ends other (i + slice.len other) stop
@@ -84,26 +90,69 @@ let same_pieces : bytes -> bytes -> bytes -> u32 -> u32 -> bool / diverge :=
   )
   | _ _ _ _ _ -> false
 
-// Stop at the first delimiter outside nested values and quoted text.
+// Match quoted text literally, including escapes and the closing quote.
+let identical_text : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | _ _ i _ stop when i = stop -> true
+  | told ends i j stop when i < slice.len told ∧ j < slice.len ends -> (
+    match decide_bool (told[i] = ends[j]) with
+      | true  -> identical_text told ends (i + 1) (j + 1) stop
+      | false -> false
+  )
+  | _ _ _ _ _ -> false
+
+// An omitted piece occupies a whole value position, never a suffix
+// of a name like mother or the prefix of a constructor.
+let placeholder : bytes -> bytes -> u32 -> bool :=
+  | told other i when 0 < i ∧ i < slice.len told ∧ is_at other told i -> (
+    let end := i + slice.len other;
+    match told[i - 1] with
+      | 32 -> boundary told end
+      | 40 -> boundary told end
+      | 91 -> boundary told end
+      | 44 -> boundary told end
+      | _  -> false
+  )
+  | _ _ _ -> false
+
+let boundary : bytes -> u32 -> bool :=
+  | told i when i = slice.len told -> true
+  | told i when i < slice.len told -> (
+    match told[i] with
+      | 41 -> true
+      | 93 -> true
+      | 44 -> true
+      | _  -> false
+  )
+  | _ _ -> false
+
+// At the top level, leave the delimiter for the caller. Inside a
+// group, consume only the closing bracket paired with its opener.
 let after_piece : bytes -> u32 -> u32 -> option u32 / diverge :=
-  | line i depth when i < slice.len line -> (
+  | line i close when i < slice.len line -> (
     match line[i] with
       | 34 -> (
         match after_text line (i + 1) with
-          | some stop -> after_piece line stop depth
+          | some stop -> after_piece line stop close
           | none      -> none
       )
-      | 44 when depth = 0 -> some i
-      | 41 when depth = 0 -> some i
-      | 93 when depth = 0 -> some i
-      | 40                -> after_piece line (i + 1) (depth + 1)
-      | 91                -> after_piece line (i + 1) (depth + 1)
-      | 41                -> after_piece line (i + 1) (depth - 1)
-      | 93                -> after_piece line (i + 1) (depth - 1)
-      | _                 -> after_piece line (i + 1) depth
+      | 44 when close = 0  -> some i
+      | 41 when close = 0  -> some i
+      | 93 when close = 0  -> some i
+      | 41 when close = 41 -> some (i + 1)
+      | 93 when close = 93 -> some (i + 1)
+      | 41                 -> none
+      | 93                 -> none
+      | 40                 -> nested line (i + 1) 41 close
+      | 91                 -> nested line (i + 1) 93 close
+      | _                  -> after_piece line (i + 1) close
   )
   | _ i 0 -> some i
   | _ _ _ -> none
+
+let nested : bytes -> u32 -> u32 -> u32 -> option u32 / diverge :=
+  | line i inner outer -> match after_piece line i inner with
+    | some stop -> after_piece line stop outer
+    | none      -> none
 
 let after_text : bytes -> u32 -> option u32 / diverge :=
   | line i when i < slice.len line -> (
