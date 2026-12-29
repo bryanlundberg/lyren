@@ -1,8 +1,9 @@
 let env.core.(
+  array.(slice),
   bool.(false, true),
   effect.(diverge, state),
-  mem.(mut),
-  num.(u8),
+  mem.(mut, ref),
+  num.(u8, u32),
   option.(none, some),
   text.(str),
 )
@@ -14,7 +15,7 @@ let env.x.(
   ),
   bench.core.timing.(
     bad_runtime, first_colon, second_colon, need_space, need_digit, runtime_digits,
-    more_runtime, runtime_value, runtime_window
+    more_runtime, runtime_value, runtime_window, runtime_prefix, runtime_step
   ),
   bench.core.runs.(
     harness_output, local_output, plan_output, answer_bytes, awfy_bytes, captured_time,
@@ -320,9 +321,30 @@ let spans : () -> exit / state, diverge :=
     let stuck   := runtime_window data (0, 0) 4 first_colon;
     let wrap    := runtime_window data (4294967295, 1) 1 need_digit;
     match (past, clipped, stuck, wrap) with
-      | (bad_runtime, bad_runtime, bad_runtime, bad_runtime) -> copied ()
+      | (bad_runtime, bad_runtime, bad_runtime, bad_runtime) -> streaming ()
       | _                                                    -> failure 1
   )
+
+// Feed each continuation back into the reader, one occupied byte at a
+// time. The final zero of 4294967300 overflows the multiplication alone.
+let streaming : () -> exit / state, diverge :=
+  | () -> (
+    let good := byte_steps (str.bytes "name:\nrun: 000719us") 0 first_colon;
+    let zero := byte_steps (str.bytes "x:: 0") 0 first_colon;
+    let over := byte_steps (str.bytes "x:: 4294967300") 0 first_colon;
+    let stop := byte_steps (str.bytes "x::\u{0} 13")    0 first_colon;
+    match (good, zero, over, stop) with
+      | (runtime_value 719, runtime_value 0, bad_runtime, bad_runtime) -> copied ()
+      | _                                                              -> failure 1
+  )
+
+let byte_steps : ref (slice u8) -> u32 -> runtime_prefix -> runtime_step / diverge :=
+  | data i prefix when i < slice.len data -> (
+    match runtime_window data (i, 1) (slice.len data - i) prefix with
+      | more_runtime next -> byte_steps data (i + 1) next
+      | result            -> result
+  )
+  | _ _ _ -> bad_runtime
 
 // Simulate the host copying just the selected prefix. With AB expected,
 // the third byte must survive the copy even when it is not a delimiter.
