@@ -24,7 +24,9 @@ let env.package.compiler.native.units.(join_unit, source_path, write_part)
 let env.package.compiler.provenance.scan.(
   after_key, byte_at_or_stop, field_is, starts_with
 )
-let env.package.compiler.provenance.scan.diagnostic.(place_at, reported_offset)
+let env.package.compiler.provenance.scan.diagnostic.(
+  fixture_line, reported_offset, unit_place
+)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -36,6 +38,7 @@ let main : u32 -> u32 :=
     let _       := reject_offset "E11@\n";
     let _       := reject_offset "E11@10";
     let _       := reject_offset "E11@4294967296\n";
+    let _       := check_unit_end 0;
     let rows    := alloc 8192;
     let jsonl   := "lyren/.x/tests/provenance.jsonl";
     let length  := checked (read_file jsonl rows) jsonl;
@@ -66,6 +69,17 @@ let reject_offset : bytes -> u32 :=
     let (valid, _) := reported_offset diagnostic (size diagnostic);
     match valid with
       | true  -> fail "provenance: accepted a malformed offset"
+      | false -> 0
+  )
+
+// EOF is a position, but the next byte in the buffer is not.
+let check_unit_end : u32 -> u32 :=
+  | _ -> (
+    let (valid, _) := unit_place "ab" 1 1;
+    let _ := require valid "provenance: missing EOF position";
+    let (past, _) := unit_place "ab" 1 2;
+    match past with
+      | true  -> fail "provenance: offset beyond EOF"
       | false -> 0
   )
 
@@ -222,19 +236,20 @@ let place_in_program : bytes -> bytes -> u32 -> (u32, u32) :=
   | unit name at -> (
     let text := alloc 131072;
     let n    := checked (read_file unit text) unit;
-    let (all, _) := checked_place text n;
-    let (line, column) := checked_place text at;
+    let (all, _) := checked_place text n n;
+    let (line, column) := checked_place text n at;
     let path   := fixture_path name;
     let length := checked (read_file path text) path;
-    let (own, _) := checked_place text length;
-    let _ := require (all < line + own) "provenance: E11 inside the library";
-    (line + own - all, column)
+    let (own, _) := checked_place text length length;
+    let (inside, relative) := fixture_line all own line;
+    let _ := require inside "provenance: E11 inside the library";
+    (relative, column)
   )
 
 // next_module represents the optional place by a flag and a pair.
-let checked_place : bytes -> u32 -> (u32, u32) :=
-  | text at -> (
-    let (valid, place) := place_at text at;
+let checked_place : bytes -> u32 -> u32 -> (u32, u32) :=
+  | text length at -> (
+    let (valid, place) := unit_place text length at;
     let _ := require valid "provenance: bad E11 offset";
     place
   )

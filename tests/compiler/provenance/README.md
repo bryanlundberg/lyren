@@ -12,8 +12,9 @@ C0 may also reject the unit. That counts only for a denied row, only as
 the type mismatch E11 and only at a place inside the program, never inside
 the library. The [offset reader](scan/diagnostic.lyr) requires one or more
 decimal digits that fit in a `u32` and the closing LF. Without the LF,
-`E11@10` used to be read as offset 1. The listing records the location
-in the file of the program:
+`E11@10` used to be read as offset 1. The offset may name EOF, but it
+cannot extend into unused space in the read buffer. The listing records the
+location relative to the first line of the program:
 
 ```text
 integer rejected E11 at line 18, column 54
