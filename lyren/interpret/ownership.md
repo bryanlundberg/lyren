@@ -314,7 +314,7 @@ Positional arguments passed by value to a declared function can pause.
 The caller keeps completed arguments as hidden bindings. The next turn resumes
 the current argument before moving to the next input. On failure or cancellation
 the pending argument drops first, then the earlier ones in reverse order.
-See [RUN.UNIT.664–668](../.x/tests/evaluation/units/argument_turns.lyr).
+See [RUN.UNIT.664–668](../.x/tests/evaluation/units/calls.lyr).
 This does not cover a pending pipeline input, reordered arguments, a borrowed
 argument or a call through a closure.
 
