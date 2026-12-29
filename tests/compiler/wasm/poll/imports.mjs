@@ -142,6 +142,79 @@ let read_file : ref string -> result string u32 / async, fs.read
     assert.equal(Buffer.from(output).toString(), 'value 4294967295\n')
   })
 
+  for (const workers of [false, true]) {
+    const name = workers ? 'parallelFrames' : 'frames'
+    test(name + ' carries both words of each f64 and rounds f32 once', async () => {
+      const path = 'tests/compiler/wasm/poll/frames.lyr'
+      build(path, name, '--js', null, workers)
+      build(path, name + 'Types', '--types', null, workers)
+      const wasm = bytes(name)
+      assert.deepEqual(bytes(name + 'Types'), wasm)
+      const { run } = await import(pathToFileURL(file(name + '.js')))
+      const seen = []
+      const imports = {
+        async frame(dt, previous, part) {
+          seen.push([dt, previous, part])
+          return previous === 1.25 ? 16.625 : 0.1
+        },
+        fraction(x) { assert.equal(x, 0.5); return 0.1 },
+        finish(x) { assert.equal(x, 0.1); return 16.625 },
+      }
+      assert.equal(await run({ wasm, imports }), 'value ok 0x1.0ap+4\n')
+      assert.deepEqual(seen, [[0.5, 1.25, 0.25], [0.5, 16.625, Math.fround(0.1)]])
+      for (const [value, expected] of [
+        [-0, 'ok -0'], [Infinity, 'ok inf'], [NaN, 'ok nan'], [{ errno: 22 }, 'err 22'],
+      ]) {
+        const callbacks = { ...imports, finish: () => value }
+        assert.equal(await run({ wasm, imports: callbacks }), 'value ' + expected + '\n')
+      }
+      for (const bad of [
+        { frame: () => ({ errno: 1 }) }, { fraction: () => '0.1' }, { finish: () => 1n },
+      ]) {
+        await assert.rejects(run({ wasm, imports: { ...imports, ...bad } }), TypeError)
+      }
+    })
+  }
+
+  test('the scalar control protocol sends the low word of an f64 first', async () => {
+    build('tests/compiler/wasm/poll/frames.lyr', 'rawFrames')
+    const args = [], reads = [], output = []
+    const replies = [[0, 0x4030a000], [0x3dcccccd], [0x9999999a, 0x3fb99999]]
+    let id, index = 0
+    const { instance } = await WebAssembly.instantiate(bytes('rawFrames'), { env: {
+      write(byte) { output.push(byte) },
+      control(op, a, b) {
+        switch (op) {
+          case 14: id = a; assert.equal(b, [18, 17, 18, 8][index]); break
+          case 15: case 21: case 16: case 1: break
+          case 23: args.push([b, a >>> 0]); break
+          case 17: return id
+          case 18: return index === 3 ? -22 : 0
+          case 24: assert.equal(a, id); reads.push(b); return replies[index][b]
+          case 20: assert.equal(a, id); index++; break
+          default: assert.fail('unexpected operation ' + op)
+        }
+        return 0
+      },
+    } })
+    const { poll } = instance.exports
+    let ticket = poll(0)
+    for (let i = 0; i < 4; i++) {
+      assert.ok(ticket > 0)
+      ticket = poll(ticket)
+    }
+    assert.equal(ticket, 0)
+    assert.equal(index, 4)
+    assert.deepEqual(args, [
+      [8, 0], [8, 0x3fe00000], [8, 0], [8, 0x3ff40000], [7, 0x3e800000],
+      [7, 0x3f000000],
+      [8, 0], [8, 0x3fe00000], [8, 0], [8, 0x4030a000], [7, 0x3dcccccd],
+      [8, 0x9999999a], [8, 0x3fb99999],
+    ])
+    assert.deepEqual(reads, [0, 1, 0, 0, 1])
+    assert.equal(Buffer.from(output).toString(), 'value err 22\n')
+  })
+
   test('typed calls preserve boolean, signed integer, string and unit values', async () => {
     writeFileSync(file('scalars.lyr'), `let env.core.(
   bool.(bool, true), num.(i32), task.(async, future), text.(string),

@@ -74,6 +74,7 @@ Promise of that value.
 | --- | --- |
 | `()` | No argument, or `undefined` on return |
 | `u32`, `i32` | Integer in the declared range |
+| `f32`, `f64` | Number, rounded to the declared format on return |
 | `bool` | Boolean |
 | `string` | String copied as UTF-8 |
 | `ref string` | String argument copied before suspension |
@@ -81,7 +82,7 @@ Promise of that value.
 | Final `mut (vec u8)` | Destination in Lyren. Return a `Uint8Array` or `{ errno: n }` from JS |
 | `result t u32` | Return a value of type `t` for `ok` or `{ errno: n }` for `err`, with `n` between 1 and 2147483647 |
 
-A result payload can be unit, an integer from the table, a boolean or text.
+A result payload can be unit, a number from the table, a boolean or text.
 For a binary reply use a destination as [shown below](#exchange-bytes).
 Each reply is limited to 16 KiB. Text must also fit guest text storage. Overflow
 gives `err 27` for a result and rejects `run` for a plain reply.
@@ -91,6 +92,17 @@ A missing callback, an invalid reply or a thrown or rejected error rejects
 and aborts pending work through `signal`. Late replies are ignored. The
 [worker ABI](workers.md) runs the callbacks on the parent, also when
 `maxWorkers` is zero.
+
+## Fractional frame times
+
+For browser timestamps use an `f64` on both sides of a named call.
+The [frame example](../../../tests/compiler/wasm/poll/frames.lyr)
+passes `0.5` to the host twice and carries the first reply into the next call.
+A callback such as `async frame(dt, previous, part) { return 16.625 }`
+receives each argument as one JS number. A reply to an `f32` call rounds
+as with `Math.fround`. Both formats preserve signed zero and infinities.
+A numeric NaN reply becomes a positive quiet NaN with just the high
+fraction bit set. The host can still return an errno for `result f64 u32`.
 
 ## Exchange bytes
 
@@ -402,7 +414,7 @@ The only export without workers is `poll(ticket) -> i32`. See the
 
 Use a fresh argument list and empty byte buffer at operation 14. Decode
 only names and text arguments as UTF-8. Tag 1 denotes `u32`, 2 bytes,
-3 text, 4 a boolean (0 or 1), 5 unit and 6 `i32`. Add 10 for a plain
+3 text, 4 a boolean (0 or 1), 5 unit, 6 `i32`, 7 `f32` and 8 `f64`. Add 10 for a plain
 return type. Tags below 10 allow an errno. All operands are i32.
 Return zero unless specified.
 
@@ -419,8 +431,14 @@ Return zero unless specified.
 | 17 | Return the ready request ID, 0 for a timer or the [elapsed time](#timed-replies) on request. Direct calls skip this step. |
 | 18 | Return a negated errno, byte length or 0 for a scalar or unit. |
 | 19 | Return byte `b` of reply `a`. |
-| 24 | Return the scalar word for reply `a`. |
+| 24 | Return word `b` of scalar reply `a`, starting at 0. |
 | 20 | Release or cancel request `a`. Its ID can be reused immediately. |
+
+Operation 23 carries an `f32` as its IEEE 754 bits. An `f64` takes two
+consecutive calls with tag 8, low word first. For a successful scalar
+reply the guest reads word 0 with operation 24. Only an `f64` reply
+also needs word 1, the high word. Keep both words with their request
+until operation 20. An errno has no scalar words.
 
 For [binary calls](../../../tests/compiler/wasm/poll/binary.test.mjs),
 operation 25 also ends an empty argument. Reply tag 2 needs a byte length

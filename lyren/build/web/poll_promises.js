@@ -10,11 +10,31 @@ function promiseHost(imports, { wait, signal, now = () => performance.now() }) {
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   let call, winner, notify, timer
   const bytes = []
+  const scalar = new DataView(new ArrayBuffer(8))
 
   function takeBytes() {
     const data = Uint8Array.from(bytes)
     bytes.length = 0
     return data
+  }
+
+  // A single f64 argument occupies two consecutive control calls.
+  function argument(word, kind) {
+    if (kind === 8) {
+      if (call.low === undefined) {
+        call.low = word
+        return
+      }
+      scalar.setInt32(0, call.low, true)
+      scalar.setInt32(4, word, true)
+      call.low = undefined
+      call.args.push(scalar.getFloat64(0, true))
+    } else if (kind === 7) {
+      scalar.setInt32(0, word, true)
+      call.args.push(scalar.getFloat32(0, true))
+    } else {
+      call.args.push(kind === 4 ? Boolean(word) : kind === 1 ? word >>> 0 : word)
+    }
   }
 
   // The result tag is part of the call. Only result t u32 accepts an errno.
@@ -40,6 +60,13 @@ function promiseHost(imports, { wait, signal, now = () => performance.now() }) {
     } else if ((kind === 1 && value === (value >>> 0)) ||
                (kind === 6 && value === (value | 0))) {
       job.word = value
+    } else if (kind === 7 && typeof value === 'number') {
+      scalar.setFloat32(0, value, true)
+      job.word = Number.isNaN(value) ? 0x7fc00000 : scalar.getInt32(0, true)
+    } else if (kind === 8 && typeof value === 'number') {
+      scalar.setFloat64(0, value, true)
+      job.word = Number.isNaN(value) ? 0 : scalar.getInt32(0, true)
+      job.high = Number.isNaN(value) ? 0x7ff80000 : scalar.getInt32(4, true)
     } else if (kind === 4 && typeof value === 'boolean') {
       job.word = Number(value)
     } else if (kind !== 5 || value !== undefined) {
@@ -150,7 +177,7 @@ function promiseHost(imports, { wait, signal, now = () => performance.now() }) {
       case 21: call.name = decoder.decode(takeBytes()); break
       case 22: call.args.push(decoder.decode(takeBytes())); break
       case 25: call.args.push(takeBytes()); break
-      case 23: call.args.push(b === 4 ? Boolean(a) : b === 1 ? a >>> 0 : a); break
+      case 23: argument(a, b); break
       case 16: submit(call); call = undefined; break
       case 17:
         // Only a timed guest that opts in consumes the elapsed interval.
@@ -170,7 +197,7 @@ function promiseHost(imports, { wait, signal, now = () => performance.now() }) {
       }
       case 19: return jobs.get(a).data[b]
       case 20: release(a); break
-      case 24: return jobs.get(a).word
+      case 24: return b === 1 ? jobs.get(a).high : jobs.get(a).word
       default: throw new Error('Unknown Lyren import operation ' + op)
     }
     return 0

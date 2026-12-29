@@ -118,6 +118,19 @@ byteSink(() => new WritableStream<string>())
 // @ts-expect-error The guest expects a byte count from send.
 output({ imports: { ...outputImports, send: sink.close } })
 
+import { run as frames, type HostImports as FrameImports } from './frames.js'
+
+const callbacks: FrameImports = {
+  async frame(dt, previous, part) { return previous + dt * part },
+  fraction(x) { return x / 2 },
+  finish(x, { signal }) { return signal.aborted ? { errno: 22 } : x },
+}
+const advanced: Promise<string> = frames({ imports: callbacks })
+// @ts-expect-error A plain floating reply cannot carry an errno.
+frames({ imports: { ...callbacks, frame: () => ({ errno: 22 }) } })
+// @ts-expect-error An f64 takes a single JS number.
+frames({ imports: { ...callbacks, finish: (x: [number, number]) => x[0] } })
+
 import { run as named, type HostImports } from './named.js'
 import type { HostImports as BareImports } from './bareImports.d.ts'
 
