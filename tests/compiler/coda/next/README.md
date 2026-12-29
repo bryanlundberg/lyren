@@ -266,6 +266,11 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    leaves three live blocks at the peak and zero at exit. Each release clears
    the payload. The evaluator destroys the corresponding boxes in order
    `held, fourth, third, held`.
+   In `joined_unfinished`, the second hole fails after making C. The trace
+   `ABCcba` ends C in the callee and B from the first hole on the way to the
+   handler. The outer text never gets a block. A lives through the handler.
+   In `boxed_unfinished` the evaluator drops the corresponding boxes in order
+   `third, second, first`.
    In [entry_number_programs.txt](entry_number_programs.txt) `floor_powers` divides the
    least and the largest numbers with a sign by powers of two and by other divisors,
    `high_products` has the upper halves of products, and the arrays of `constant_numbers`

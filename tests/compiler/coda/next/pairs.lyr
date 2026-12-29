@@ -64,13 +64,16 @@ let prepare_pair :
     checked (host_close fd) pair
   )
 
-// In this pair only the four joined texts take request blocks. Lengths 1..4
+// In these pairs only the joined texts take request blocks. Lengths 1..4
 // identify them even when two use the same address. Record A..D on allocation
 // and a..d on entry to the free list. Clear the four payload bytes before
 // linking the block so that an early return changes what the borrower sees.
 let trace_joined_order : bytes -> u32 :=
   | dir -> (
-    let _     := check_box_order dir;
+    let _ := check_box_order dir "boxed_order"
+      " destroys held,box,fourth,box,third,box,held,box value 1\n";
+    let _ := check_box_order dir "boxed_unfinished"
+      " destroys third,box,second,box,first,box value 3\n";
     let store := "emit_store32 e f text len 0";
     let note  := "; let _ := emit_write e f (emit_binary e f op_add len ";
     let made  := append_bytes note "(emit_const32 e f 64 0) 0) 0";
@@ -86,19 +89,22 @@ let trace_joined_order : bytes -> u32 :=
       "trace-text";
     let _   := compile_wide dir unit "trace-text";
     let src := load (section_source dir "entry-" "joined_order");
-    run_native_prog_pages dir "trace-text" "order" src 1 "coda 2 {\n  memory 1\n" 0
-      "ABaCDdcbvalue 1\n" ""
+    let _ := run_native_prog_pages dir "trace-text" "order" src 1 "coda 2 {\n  memory 1\n" 0
+      "ABaCDdcbvalue 1\n" "";
+    let more := load (section_source dir "entry-" "joined_unfinished");
+    run_native_prog_pages dir "trace-text" "unfinished" more 1 "coda 2 {\n  memory 1\n" 0
+      "ABCcbavalue 3\n" ""
   )
 
 // The evaluator keeps text until it exits. Ask for the releases of its box twin.
-let check_box_order : bytes -> u32 :=
-  | dir -> (
+let check_box_order : bytes -> bytes -> bytes -> u32 :=
+  | dir name order -> (
     let buf    := alloc 4096;
-    let src    := section_source dir "entry-" "boxed_order";
+    let src    := section_source dir "entry-" name;
     let tree   := append_bytes dir "boxed.tree";
     let marked := append_bytes dir "next-checked";
     let pair   := append_bytes dir "boxed.pair";
-    let _      := prepare_pair dir buf src tree marked "" pair true "boxed_order";
+    let _      := prepare_pair dir buf src tree marked "" pair true name;
     let solved := append_bytes dir "boxed.solved";
     let _      := settle_image dir buf "coda" "E" tree solved;
     let req    := staged_request dir buf "D" tree solved;
@@ -106,6 +112,5 @@ let check_box_order : bytes -> u32 :=
     let obs    := append_bytes dir "boxed.obs";
     let _      := run dir (append_bytes dir "coda-run")     req   trace 0;
     let _      := run dir (append_bytes dir "coda-observe") trace obs   0;
-    let order  := " destroys held,box,fourth,box,third,box,held,box value 1\n";
-    require (has_part (load obs) order 0) "unexpected box destruction order"
+    require (has_part (load obs) order 0) (append_bytes "box release order in " name)
   )
