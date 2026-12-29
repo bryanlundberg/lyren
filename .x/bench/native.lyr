@@ -51,11 +51,11 @@ let compare_native : u32 -> u32 -> u32 :=
     let t      := alloc 144;
     let stored := native_slots t (probes dir lyr);
     let _      := ensure stored "Missing native program slot.\n";
-    // Only the packed driver can run the two full programs.
+    // Build each full check once, outside the eight seed rounds.
     let packed := join tmp (literal "lyr");
-    let full   := append packed (literal "\texec\t--dialect\tfull\t.x/bench/");
-    let direct := append full   (literal "mix_full.lyr");
-    let parts  := append full   (literal "reference_full.lyr");
+    let full   := append packed (literal "\tbuild\t--dialect\tfull\t.x/bench/");
+    let direct := full_probe dir full "mix_full";
+    let parts  := full_probe dir full "reference_full";
     let _ := measure_samples t (oracle, direct, parts, alloc 4) (0, 0) (native_input 0);
     let times  := literal "language,bytes,median_wall_ns,min_wall_ns,max_wall_ns,";
     let header := append times (literal "peak_rss_kib,samples\n");
@@ -64,6 +64,25 @@ let compare_native : u32 -> u32 -> u32 :=
     let report := file (probe_path "compare.log");
     let _      := out report;
     report
+  )
+
+// The packed driver writes the executable itself. Both builds are
+// required, including when a failed command leaves a file behind.
+let full_probe : u32 -> u32 -> bytes -> u32 :=
+  | dir full stem -> (
+    let name   := literal stem;
+    let dest   := join dir name;
+    let args   := cat full name (literal ".lyr\t--out\t");
+    let cmd    := append args dest;
+    let status := capture cmd 0;
+    let _      := log (stream 2);
+    match build_result lyren_compiler status dest with
+      | built_path path -> path
+      | _ -> (
+        let _ := log (append cmd (lf 0));
+        let _ := log (stream 1);
+        fail "Probe command failed.\n"
+      )
   )
 
 // Return the four paths in CSV order. An unavailable tool keeps its

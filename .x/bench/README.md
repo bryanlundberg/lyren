@@ -212,10 +212,13 @@ samples collected by the two methods into one time series.
 
 ### Check both recurrences in full Lyren
 
-Before each round the [probe](native.lyr) also runs the [direct recurrence](mix_full.lyr)
-and the [split-word oracle](reference_full.lyr) through the packed `lyr` in
-`$work`. Each must give the same four fixed bytes for that seed. Both run
-outside the timer. The [standalone Linux driver](../../lyren/build/native.lyr)
+The [probe](native.lyr) uses the packed `$work/lyr` to build the
+[direct recurrence](mix_full.lyr) and [split-word oracle](reference_full.lyr)
+once in `$work/native-probes`. The [compiler policy](core/programs.lyr)
+requires both builds to succeed, even if a destination already exists.
+Before each round the probe runs both executables outside the timer.
+Each must give the same four fixed bytes for that seed.
+The [standalone Linux driver](../../lyren/build/native.lyr)
 still builds only S0. The [layout tests](../../tests/compiler/native/layout.lyr)
 also need the S0 image of [mix.lyr](mix.lyr).
 
