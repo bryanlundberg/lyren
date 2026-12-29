@@ -37,8 +37,8 @@ For example, 64 needs a second byte of zero to keep its sign. The S0
 functions `store` and `store_signed` still trap if the number does not fit.
 Run `lyr test //std/encoding:spec --jobs 1` for adjacent writes at an offset,
 short slices and the high bits of the fifth byte. The suite passes the result
-of each S0 reader to [a full-dialect consumer](leb/observed.lyr) that checks
-both the word and the next offset. No word or offset stands for a failure.
+of each S0 reader to the package function [`same_loaded`](leb/leb.lyr), which
+checks both the word and the next offset. No word or offset stands for a failure.
 
 ## Texts
 

@@ -9,11 +9,11 @@ let env.package.encoding.big
 
 let env.package.encoding.hex
 
+let env.package.encoding.leb.(same_loaded)
+
 let env.package.encoding.leb128
 
 let env.package.encoding.little
-
-let env.package.encoding.leb.observed.(is_cut, is_number, is_too_large)
 
 let env.package.num.digits.(digit, mark, other)
 
@@ -117,6 +117,26 @@ let refused_write : bytes -> (bool, u32) -> u32 :=
     | true  -> 0
     | false -> is "[??" region
 
+let is_number : u32 -> u32 -> leb128.loaded -> u32 :=
+  | word stop got -> is_result (leb128.number (word := word, stop := stop)) got
+
+let incomplete : leb128.loaded -> u32 :=
+  | got -> is_result leb128.cut got
+
+let too_big : leb128.loaded -> u32 :=
+  | got -> is_result leb128.too_large got
+
+let is_result : leb128.loaded -> leb128.loaded -> u32 :=
+  | expected got -> match same_loaded expected got with
+    | true  -> 1
+    | false -> 0
+
+let min_signed     := "\x80\x80\x80\x80\x78"
+
+let max_signed     := "\xff\xff\xff\xff\x07"
+
+let long_minus_one := "\xff\xff\xff\xff\x7f"
+
 env.test (
   let env.test.(expect, to_be);
 
@@ -218,30 +238,30 @@ env.test (
     | expect (leb128.load_signed "\x7f"         0 |> is_number 4294967295 1) to_be 1
     | expect (leb128.load_signed "\xc0\x00"     0 |> is_number 64         2) to_be 1
     | expect (leb128.load_signed "\xc0\xbb\x78" 0 |> is_number 4294843840 3) to_be 1
-    | expect (leb128.load_signed "\x80\x80\x80\x80\x78" 0 |> is_number 2147483648 5) to_be 1
+    | expect (leb128.load_signed min_signed     0 |> is_number 2147483648 5) to_be 1
 
   | it "distinguishes failures from valid offsets"
-    | expect (leb128.number (word := 7, stop := 90) |> is_cut)       to_be 0
-    | expect (leb128.number (word := 7, stop := 91) |> is_too_large) to_be 0
+    | expect (leb128.number (word := 7, stop := 90) |> incomplete) to_be 0
+    | expect (leb128.number (word := 7, stop := 91) |> too_big)    to_be 0
     | expect (leb128.cut |> is_number 90 1) to_be 0
     | expect (leb128.too_large |> is_number 91 1) to_be 0
 
   | it "checks the high bits of the fifth byte before reading any further"
     | expect (leb128.load "\x80\x80\x80\x80\x08" 0 |> is_number 2147483648 5) to_be 1
-    | expect (leb128.load_signed "\xff\xff\xff\xff\x07" 0 |> is_number 2147483647 5) to_be 1
-    | expect (leb128.load_signed "\x80\x80\x80\x80\x77" 0 |> is_too_large) to_be 1
-    | expect (leb128.load_signed "\xff\xff\xff\xff\x7f" 0 |> is_number 4294967295 5) to_be 1
-    | expect (leb128.load_signed "\x80\x80\x80\x80" 0 |> is_cut) to_be 1
+    | expect (leb128.load_signed max_signed 0 |> is_number 2147483647 5) to_be 1
+    | expect (leb128.load_signed "\x80\x80\x80\x80\x77" 0 |> too_big) to_be 1
+    | expect (leb128.load_signed long_minus_one 0 |> is_number 4294967295 5) to_be 1
+    | expect (leb128.load_signed "\x80\x80\x80\x80" 0 |> incomplete) to_be 1
     | expect (leb128.load "\x11\x80\x80\x80\x80\x00\x22" 1 |> is_number 0 6) to_be 1
 
   | it "refuses a number that ends early or has too many bits"
-    | expect (leb128.load ""         0 |> is_cut) to_be 1
-    | expect (leb128.load "\x80\x80" 0 |> is_cut) to_be 1
-    | expect (leb128.load "\x80"     7 |> is_cut) to_be 1
-    | expect (leb128.load        "\x80\x80\x80\x80\x10"     0 |> is_too_large) to_be 1
-    | expect (leb128.load        "\x80\x80\x80\x80\x80\x00" 0 |> is_too_large) to_be 1
-    | expect (leb128.load_signed "\x80\x80\x80\x80\x08"     0 |> is_too_large) to_be 1
-    | expect (leb128.load_signed "\x80\x80\x80\x80\x70"     0 |> is_too_large) to_be 1
+    | expect (leb128.load ""         0 |> incomplete) to_be 1
+    | expect (leb128.load "\x80\x80" 0 |> incomplete) to_be 1
+    | expect (leb128.load "\x80"     7 |> incomplete) to_be 1
+    | expect (leb128.load        "\x80\x80\x80\x80\x10"     0 |> too_big) to_be 1
+    | expect (leb128.load        "\x80\x80\x80\x80\x80\x00" 0 |> too_big) to_be 1
+    | expect (leb128.load_signed "\x80\x80\x80\x80\x08"     0 |> too_big) to_be 1
+    | expect (leb128.load_signed "\x80\x80\x80\x80\x70"     0 |> too_big) to_be 1
 
   | it "spells bytes as hexadecimal digits"
     | expect (hex.encode "\x00\x1f\xa5\xff" |> is "001fa5ff") to_be 1
