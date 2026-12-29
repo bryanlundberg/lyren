@@ -1,0 +1,58 @@
+// Rule chapter text must survive rendering byte for byte. The static
+// renderer may insert a single LF between adjacent section tags.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+let {pub} comparison := (
+  | same_text
+  | extra_text
+  | truncated_text
+  | leading_break
+  | misplaced_break
+  | missing_section
+  | changed_byte u32
+)
+
+let {pub} compare_chapter : bytes -> bytes -> bytes -> bytes -> comparison / diverge :=
+  | draft page boundary section -> walk draft page boundary section 0 0
+
+let walk : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> comparison / diverge :=
+  | draft page _ _ i j when i = slice.len draft -> (
+    match decide_bool (j = slice.len page) with
+      | true  -> same_text
+      | false -> extra_text
+  )
+  | _ page _ _ _ j when j = slice.len page -> truncated_text
+  | draft page boundary section i j when i < slice.len draft ∧ j < slice.len page -> (
+    match decide_bool (draft[i] = page[j]) with
+      | true  -> walk draft page boundary section (i + 1) (j + 1)
+      | false -> match page[j] with
+        | 10 -> check_break draft page boundary section i j
+        | _  -> changed_byte i
+  )
+  | _ _ _ _ i _ -> changed_byte i
+
+// The closing tag </section> takes ten bytes before the LF.
+let check_break :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> comparison / diverge :=
+  | _ _ _ _ i _ when i < 10 -> leading_break
+  | draft page boundary section i j -> (
+    match prefix draft boundary (i - 10) 0 with
+      | false -> misplaced_break
+      | true  -> match prefix page section j 0 with
+        | false -> missing_section
+        | true  -> walk draft page boundary section i (j + 1)
+  )
+
+let prefix : bytes -> bytes -> u32 -> u32 -> bool / diverge :=
+  | text tag i j when i < slice.len text ∧ j < slice.len tag -> (
+    match decide_bool (text[i] = tag[j]) with
+      | true  -> prefix text tag (i + 1) (j + 1)
+      | false -> false
+  )
+  | _ tag _ j -> decide_bool (j = slice.len tag)
