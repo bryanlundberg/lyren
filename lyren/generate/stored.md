@@ -66,6 +66,14 @@ in places of one arrow are such a choice.
   corresponding part of the written result of `both`. A signature on the
   binding also supplies these widths, including through field labels.
   See [RUN.UNIT.680–688 and 696–700](../.x/tests/evaluation/units/functions.lyr).
+- A call such as `through i cb` can also need room for `cb`. When the
+  declaration passes that input directly to `fs[i]` or a function in a
+  record, the caller tells the width of the callback. The written arrow
+  identifies the input even in `(through i) cb`. Named calls share the
+  `measure_steps` allowance for following a callback. Revisiting the
+  same input on the current path stops that path. See
+  [RUN.UNIT.701–704 and 715–717](../.x/tests/evaluation/units/calls.lyr) and
+  [EFF.JOIN.079–080](../.x/tests/effects/joins/parts.lyr).
 - It copies, so it goes to another name, into a second place and through a loan of its
   sum. A captured owner stays with its scope and is dropped there once, since the
   function only holds a loan of it.
@@ -178,7 +186,7 @@ The restrictions below apply to copyable places.
 | A function that takes a captured owner, so that it may run only once, but as a part of a tuple | unsupported `expression` |
 | A clause that runs steps before it gives another clause, as `\| m -> (let k := m * 2; \| n -> n * k)` | unsupported `expression` |
 | A function that holds more than three words where nothing written tells it, as two `u64` values from a call with an inferred result | unsupported `expression` |
-| A function that holds more than three words and reaches a stored higher-order function through an intermediate function, as `through i cb` calling `fs[i] cb`, since only syntactic call sites are measured | unsupported `expression` |
+| A callback wider than three words that reaches a stored function beyond the forwarding limit or through an unwritten input type | unsupported `expression` |
 | One that holds more than 13 words | unsupported `expression` |
 | One that holds more than eight locals | limit 14 |
 | A function that holds another place with a function | unsupported `expression` |

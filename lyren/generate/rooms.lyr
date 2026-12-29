@@ -38,9 +38,7 @@ let widest_places : bytes -> bytes -> u32 -> u32 -> u32 :=
     | false -> widest
     | true  -> (
       let held := match node_kind b node with
-        | 7  -> match keeps_argument g b node with
-          | true  -> most_held g b (next_sibling b (first_child b node)) 0
-          | false -> 0
+        | 7  -> call_held g b node widest
         | 9  -> most_held g b (first_child b node) 0
         | 17 -> most_chosen g b (first_child b (next_sibling b (first_child b node))) 0
         | 18 -> pass_declaration g node
@@ -67,31 +65,159 @@ let pass_binding : bytes -> bytes -> u32 -> u32 -> u32 :=
       0
     )
 
-// Whether a call may make a value that keeps its argument, as some, ok, err and the
-// constructors do, or call a stored function whose argument goes into a place. Their
-// names are not in the table yet, so any name that is no function of the unit counts
-// as one of them. Look through grouped and curried prefixes so a direct call like
-// (fold 0) k (some 4) does not widen places unless it over-applies its declaration.
-let keeps_argument : bytes -> bytes -> u32 -> bool :=
-  | g b node -> (
+// Constructors and calls through a place can store a function argument.
+// A direct call normally needs no place. Its body can, however, pass a
+// callback on to a function selected from an array or a record.
+let call_held : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b node widest -> (
     let (head, count) := call_head b node 0;
+    let first := next_sibling b (first_child b node);
     let index := find_declared g b head;
-    match node_kind b head with
+    let known := match node_kind b head with
+      | 1 when 0 < index -> declared_value g (index - 1)
+      | _                -> 0;
+    let keeps := match node_kind b head with
       | 10 -> true
       | 12 -> inputs_of b head < count
       | 17 -> true
       | 26 -> true
       | 30 -> true
-      | 1  -> match index with
-        | 0 -> true
+      | 1  -> match true with
+        | _ when known = 0 -> true
+        | _ when node_kind b known = tree_clauses -> inputs_of b known < count
+        | _                                       -> true
+      | _  -> false;
+    match true with
+      | _ when keeps     -> most_held g b first 0
+      | _ when known = 0 -> 0
+      | _ -> (
+        let clause  := first_child b known;
+        let pattern := first_child b (first_child b clause);
+        let skip    := count - nodes_from b first 0;
+        forwarded_words g b clause pattern first skip widest
+      )
+  )
+
+// The parse filter puts a signature's domains on the corresponding
+// inputs. Earlier groups have already been measured. Scan the clause
+// only if the current callback could increase the place width.
+let forwarded_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b clause pattern arg skip widest -> match true with
+    | _ when pattern = 0 -> widest
+    | _ when arg = 0     -> widest
+    | _ when 0 < skip    ->
+      forwarded_words g b clause (next_sibling b pattern) arg (skip - 1) widest
+    | _ -> (
+      let written := input_type b pattern;
+      let words   := match written with
+        | 0 -> 0
+        | _ when node_with b (unwrapped b written) tree_infix 10 ->
+          words_held g b arg
+        | _                                                      -> 0;
+      let name := input_name b pattern;
+      let held := match true with
+        | _ when words < least_place -> widest
+        | _ when words < widest + 1  -> widest
+        | _ when name = 0            -> widest
         | _ -> (
+          let (holds, _) :=
+            forwarded_name g b clause name measure_steps;
+          match holds with
+            | true  -> words
+            | false -> widest
+        );
+      let next := next_sibling b pattern;
+      forwarded_words g b clause next (next_sibling b arg) 0 held
+    )
+
+// A name node cannot be a binding node. Use its unused previous-binding
+// slot while this input is on the path, so a recursive edge does not
+// prevent a later edge from reaching a place.
+let forwarded_name : bytes -> bytes -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | g b clause name left -> (
+    let slot := earlier_binding name;
+    match load_word g slot with
+      | 0 -> (
+        let _      := store_word g slot 1;
+        let result := passed_to_place g b clause name (clause - 20) left;
+        let _      := store_word g slot 0;
+        result
+      )
+      | _ -> (false, left)
+  )
+
+// Follow a forwarded name to an indexed or selected call. Each named
+// call spends one step from a shared allowance, even when it finds no
+// place. A recursive or branching path cannot restart the allowance.
+let passed_to_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | g b clause name node left -> match true with
+    | _ when opposite (part_of b clause node) -> (false, left)
+    | _ when node_with b node tree_apply 0    -> (
+      let (holds, rest) := passes_to_place g b name node left;
+      match holds with
+        | true  -> (true, rest)
+        | false -> passed_to_place g b clause name (node - 20) rest
+    )
+    | _ -> passed_to_place g b clause name (node - 20) left
+
+let passes_to_place : bytes -> bytes -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | g b name node left -> (
+    let first := next_sibling b (first_child b node);
+    let (head, count) := call_head b node 0;
+    match node_kind b head with
+      | 26 -> (passes_name b name first, left)
+      | 30 -> (passes_name b name first, left)
+      | 1 when 0 < left -> match find_declared g b head with
+        | 0     -> (false, left)
+        | index -> (
           let value := declared_value g (index - 1);
           match node_kind b value = tree_clauses with
-            | false -> true
-            | true  -> inputs_of b value < count
+            | false -> (false, left)
+            | true  -> (
+              let clause   := first_child b value;
+              let patterns := first_child b (first_child b clause);
+              let skip     := count - nodes_from b first 0;
+              let pat      := forwarded_input b patterns skip;
+              forward_arguments g b clause name pat first left
+            )
         )
-      | _  -> false
+      | _               -> (false, left)
   )
+
+let passes_name : bytes -> u32 -> u32 -> bool :=
+  | b name arg -> match arg with
+    | 0 -> false
+    | _ when same_name_node b name (unwrapped b arg) -> true
+    | _ -> passes_name b name (next_sibling b arg)
+
+// The same callback can be supplied more than once. Its first
+// destination may ignore it while a later one stores it.
+let forward_arguments :
+    bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | g b clause name pat arg left -> match true with
+    | _ when left = 0 -> (false, 0)
+    | _ when pat = 0  -> (false, left)
+    | _ when arg = 0  -> (false, left)
+    | _ -> (
+      let target := input_name b pat;
+      let (holds, rest) := match true with
+        | _ when target = 0 -> (false, left)
+        | _ when same_name_node b name (unwrapped b arg) ->
+          forwarded_name g b clause target (left - 1)
+        | _                                              -> (false, left);
+      match holds with
+        | true  -> (true, rest)
+        | false -> (
+          let next := next_sibling b pat;
+          forward_arguments g b clause name next (next_sibling b arg) rest
+        )
+    )
+
+let forwarded_input : bytes -> u32 -> u32 -> u32 :=
+  | b pattern skip -> match true with
+    | _ when pattern = 0 -> 0
+    | _ when skip = 0    -> pattern
+    | _                  -> forwarded_input b (next_sibling b pattern) (skip - 1)
 
 // The innermost callee behind grouped and nested applications, and the total number
 // of arguments supplied across those applications.
