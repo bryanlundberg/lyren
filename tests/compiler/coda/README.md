@@ -61,6 +61,19 @@ seeds to lanes so the minimum counts for acceptance still apply to each range.
 The counts in the output of the lanes add up to the totals. The lines of a lane
 stand together, and the last ones before `exit` name the case that failed.
 
+The parent keeps all allocations until it exits. Read the lane arguments
+once per table or seed range and copy only the selected cases. To check
+[suite.lyr](suite.lyr), capture the lines at the entrance to `in_child`
+in a private probe. Compare them in order with the rows of each table
+whose zero-based group number modulo the number of lanes equals the lane.
+For seeds use the seed itself, including in ranges that start above zero.
+
+For a small control, give three lanes five rows in groups of two with no
+final newline. Lanes zero and one each get two rows, lane two gets the last.
+A child exiting with status 3 on row three must leave its name in `case.name`
+and stop lane one before row four. A seed range of 5 through 8 gives the
+same lanes `6`, `7` and `5 8`, respectively.
+
 When a lane [wraps a request](graph/modules.lyr), it keeps the disassembly
 of each fixed `of.NAME.cw` beside that module. The next request still runs
 the wrapper and assembler. A generated module can change at the same path,

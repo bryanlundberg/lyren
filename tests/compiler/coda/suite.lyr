@@ -24,18 +24,30 @@ let line_from : bytes -> bytes -> task -> u32 -> u32 -> u32 -> u32 :=
 // Number the groups from zero. The last one can be shorter. Each row still
 // has its own child process and case name, even in a group of several rows.
 let grouped_from : bytes -> bytes -> (task, u32) -> u32 -> u32 -> u32 -> u32 :=
-  | dir lines group start row count -> match start with
+  | dir lines group start row count ->
+    lane_rows dir lines group (current_lane 0) start row count
+
+// The parent keeps every allocation until the suite ends. Read the lane
+// arguments once per table and copy only the rows this lane will run.
+let lane_rows :
+  bytes -> bytes -> (task, u32) -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | dir lines group lane start row count -> match start with
     | _ when start < size lines -> (
       let (use, width) := group;
       let stop  := find lines 10 start;
-      let added := once dir (row / width) (slice lines start stop) use;
-      grouped_from dir lines group (stop + 1) (row + 1) (count + added)
+      let total := match is_mine lane (row / width) with
+        | false -> count
+        | true  -> (
+          let _ := in_child dir (slice lines start stop) use;
+          count + 1
+        );
+      lane_rows dir lines group lane (stop + 1) (row + 1) total
     )
     | _                         -> count
 
 // Answer a case if its number is one of this process. Return how many cases that were.
 let once : bytes -> u32 -> bytes -> task -> u32 :=
-  | dir row line use -> match is_mine row with
+  | dir row line use -> match is_mine (current_lane 0) row with
     | false -> 0
     | true  -> (
       let _ := in_child dir line use;
@@ -43,21 +55,29 @@ let once : bytes -> u32 -> bytes -> task -> u32 :=
     )
 
 // A lane has its number and that of all lanes as the arguments behind the usual ones.
-let is_mine : u32 -> bool :=
-  | row -> match argc 0 with
-    | 5 -> row % number_from (path_arg 4) 0 0 = number_from (path_arg 3) 0 0
-    | _ -> true
+let current_lane : u32 -> (u32, u32) :=
+  | _ -> match argc 0 with
+    | 5 -> (number_from (path_arg 3) 0 0, number_from (path_arg 4) 0 0)
+    | _ -> (0, 1)
+
+let is_mine : (u32, u32) -> u32 -> bool :=
+  | (lane, lanes) row -> row % lanes = lane
 
 let every_seed : bytes -> bytes -> task -> u32 -> u32 -> u32 :=
-  | dir kind use seed last -> seeds_from dir kind use (seed, last) 0
+  | dir kind use seed last -> seeds_from dir kind use (current_lane 0) seed last 0
 
-// Answer the seeds from the first to the last and return how many were cases of this process.
-let seeds_from : bytes -> bytes -> task -> (u32, u32) -> u32 -> u32 :=
-  | dir kind use (seed, last) count -> match seed with
+// The seed itself is the case number, even when the range starts above zero.
+let seeds_from : bytes -> bytes -> task -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | dir kind use lane seed last count -> match seed with
     | _ when last < seed -> count
     | _ -> (
-      let added := once dir seed (append_bytes kind (digits seed)) use;
-      seeds_from dir kind use (seed + 1, last) (count + added)
+      let total := match is_mine lane seed with
+        | false -> count
+        | true  -> (
+          let _ := in_child dir (append_bytes kind (digits seed)) use;
+          count + 1
+        );
+      seeds_from dir kind use lane (seed + 1) last total
     )
 
 // Memory is never given back, so every line and the preparation have a
