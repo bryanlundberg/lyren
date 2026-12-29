@@ -245,8 +245,10 @@ part of a row of 45 bytes in both forms and gets it back, and compares the texts
 those of Python. [signs.lyr](../../../tests/next/encoding/base64/signs.lyr)
 checks each position against the alphabets of RFC 4648. It tries every
 last sign for loose bits and checks the bytes and error offsets around
-the end of a 768-byte run. The reader checks four groups together before
-writing their bytes. The reader loads eight signs together and the writer
+the end of a 768-byte run. The reader decodes four groups into scratch
+space and appends only the prefix before the first bad or padded group.
+It uses the same packed words to locate that group, so no complete group
+has to be decoded again. The reader loads eight signs together and the writer
 stores eight together so native code can share address checks. Once the input
 or the output has room for fewer than four groups, the writer finishes up to
 three whole triples in a separate loop. They still go into the same append.

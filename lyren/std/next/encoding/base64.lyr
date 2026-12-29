@@ -233,11 +233,10 @@ let keep : u32 -> slice u8 -> mut {r} (vec u8) -> () / alloc, state r, fail prob
     | ok _  -> ()
     | err _ -> wrong no_room at
 
-// Check 16 signs before writing any of their 12 bytes. The bound on i keeps
-// i + 16 in u32. Load eight signs together before indexing the table, as
-// in the writer. On a short block or a bad sign, read one group at a time
-// from the same place. This keeps the complete prefix and leaves the first
-// incomplete or invalid group for read_end, including any fillers.
+// Decode 16 signs into private scratch space. The guard leaves room
+// for i + 16 and for all 12 bytes. Only the prefix before the first
+// invalid group reaches keep. That group stays for read_end, including
+// any padding. A short block goes through read_singles.
 let read_groups :
   u32 -> u32 -> ref (array u8 256) -> bytes -> mut {s} (array u8 768) ->
     (u32, u32) / state s :=
@@ -250,23 +249,25 @@ let read_groups :
     let (w0, w1, w2, w3) := (src[i + 12], src[i + 13], src[i + 14], src[i + 15]);
     let z := pack map[z0] map[z1] map[z2] map[z3];
     let w := pack map[w0] map[w1] map[w2] map[w3];
+    part[to] := octet (x >> 16);
+    part[to + 1] := octet (x >> 8);
+    part[to + 2] := octet x;
+    part[to + 3] := octet (y >> 16);
+    part[to + 4] := octet (y >> 8);
+    part[to + 5] := octet y;
+    part[to + 6] := octet (z >> 16);
+    part[to + 7] := octet (z >> 8);
+    part[to + 8] := octet z;
+    part[to + 9] := octet (w >> 16);
+    part[to + 10] := octet (w >> 8);
+    part[to + 11] := octet w;
     match (x | y | z | w) < 16777216 with
-      | false -> read_singles i to map src part
-      | true  -> (
-        part[to] := octet (x >> 16);
-        part[to + 1] := octet (x >> 8);
-        part[to + 2] := octet x;
-        part[to + 3] := octet (y >> 16);
-        part[to + 4] := octet (y >> 8);
-        part[to + 5] := octet y;
-        part[to + 6] := octet (z >> 16);
-        part[to + 7] := octet (z >> 8);
-        part[to + 8] := octet z;
-        part[to + 9] := octet (w >> 16);
-        part[to + 10] := octet (w >> 8);
-        part[to + 11] := octet w;
-        read_groups (i + 16) (to + 12) map src part
-      )
+      | true  -> read_groups (i + 16) (to + 12) map src part
+      | false -> match 0 with
+        | _ when 16777216 ≤ x -> (i, to)
+        | _ when 16777216 ≤ y -> (i + 4,  to + 3)
+        | _ when 16777216 ≤ z -> (i + 8,  to + 6)
+        | _                   -> (i + 12, to + 9)
   )
   | i to map src part -> read_singles i to map src part
 
@@ -289,9 +290,10 @@ let read_singles :
 // Four values of six bits fit below 2^24. A zero table entry becomes all
 // ones in u32. Even after the largest shift (18), bit 31 stays set, so one
 // comparison of the OR of several words detects any invalid sign.
+// Put the low digit first so each following OR can absorb a shift.
 let pack : u8 -> u8 -> u8 -> u8 -> u32 :=
   | a b c d -> (
-    (u32 a - 1) << 18 | ((u32 b - 1) << 12) | ((u32 c - 1) << 6) | (u32 d - 1)
+    (u32 d - 1) | ((u32 c - 1) << 6) | ((u32 b - 1) << 12) | ((u32 a - 1) << 18)
   )
 
 let octet : u32 -> u8 :=
