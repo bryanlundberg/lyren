@@ -103,8 +103,22 @@ jobs:
             if [[ "$B0_WRITER" == true ]]; then mode=--write-shared-cache; fi
             # Main and debug reruns compare every report hit with a fresh execution.
             if [[ -n "$ALL" ]]; then export LYREN_VERIFY_TEST_CACHE=1; fi
-            "$lyr" "$mode" "$cache" ci ci_checks ${ALL:+"$ALL"}
-            exec "$lyr" "$mode" "$cache" build
+            traces=$(mktemp -d)
+            "$lyr" "$mode" "$cache" --build-trace "$traces/tasks" ci ci_checks ${ALL:+"$ALL"}
+            "$lyr" "$mode" "$cache" --build-trace "$traces/build" build
+            # Only aggregate the private traces. They never decide whether a job passed.
+            awk -F '"' '
+              function show(k) {
+                printf "%s lookups: %d hits, %d misses\n", k, count[k ".hit"], count[k ".miss"]
+              }
+              $4 == "event" { count[$6]++ }
+              END {
+                if (count["run.end"] != 2) exit 1
+                show("cache")
+                show("module")
+                show("report")
+              }
+            ' "$traces/tasks" "$traces/build" || echo "Shared build trace incomplete"
           ) &
           checks=$!
           (
