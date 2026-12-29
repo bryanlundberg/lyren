@@ -125,12 +125,12 @@ checks. The marks take 4,096 bytes in the existing arena.
 programs took 55 to 77 million of them for each kilobyte of code that they became, so
 the 20 billion of 4 MiB ended at 270 KB, and a program of limit 8 needs up to 40. With
 15 MiB the [interpreter of Coda](../../coda/graph/README.md), which has as much itself,
-could not hold the generator. The arena takes 2.1 MB beside the 1 MB of the syntax
-arena, with room for the program, and what [known.lyr](known.lyr) remembers of the nodes
-0.7 MB behind it. The [drafts](drafts.lyr) of the functions take 0.5 MB, as much as the
+could not hold the generator. The arena takes 2.1 MB, as much as the syntax arena beside
+it, with room for the program, and what [known.lyr](known.lyr) remembers of the nodes
+1.4 MB behind it. The [drafts](drafts.lyr) of the functions take 0.5 MB, as much as the
 program. One that finds no room there is lowered again instead. [A second
 run](taken.lyr) keeps the tables as far as they are in use and a byte of each node, up
-to 0.3 MB. The generator copies each text that goes into the program, so one as large as
+to 0.4 MB. The generator copies each text that goes into the program, so one as large as
 limit 8 allows takes at most 1 MiB for them. A unit of 240
 small functions gives 98 KB of code. One that reads and writes JSON gives 203 and takes
 297 of the rows of limit 1, and

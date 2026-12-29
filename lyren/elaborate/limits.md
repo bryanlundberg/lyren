@@ -16,7 +16,7 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 | `references` | 8,192 references between declarations, in the group filter |
 | `calls` | 512 size-change graphs and 65,536 steps of their closure per group, in the group filter, where a member asks to be total. Any other group keeps `diverge` |
 | `candidates` | 32 clauses of a function, an overload set or a nominal type's constructors |
-| `checks` | 16,384 checks left to the settling filter, which only a crafted image exceeds |
+| `checks` | 32,768 checks left to the settling filter, which only a crafted image exceeds |
 | `loans` | 1,024 loans held at once by the values and names in use |
 | `questions` | 1,024 open in a declaration, with those of the declarations checked within it. Each call of a generic function that may give a task what a type parameter or an effect letter stands for asks the end of the declaration whether that may cross, see [crossing.lyr](crossing.lyr) |
 
@@ -54,14 +54,14 @@ After 16 further readings a row that still changes gives `limit steps`.
 A provisional error type in an attempt requires a final reading without that
 assumption. A change of order starts row inference again.
 
-S0 keeps allocations until the filter exits. The 3 MiB include 65,536 bytes
-for frames, 1,423,564 for the tree and spellings, 1,089,372 for the checker
-and at most 149,496 for the callee walk. Each pass clears the walk's header
+S0 keeps allocations until the filter exits. The 6 MiB include 65,536 bytes
+for frames, 2,842,956 for the tree and spellings, 1,654,516 for the checker
+and at most 280,536 for the callee walk. Each pass clears the walk's header
 and declaration rows. Stack entries and hidden names are written before use.
 
 All readings in both orders share one 409,600-byte allowance for multi-word
 sum payloads, dictionary marks and repeated byte literals. Running out gives
-`limit types`. This leaves 8,160 bytes for the image tags and spare room.
+`limit types`. This leaves 1,038,312 bytes for the image tags and spare room.
 Charge new allocations to `reserve_reading` before constructing them. A sum
 payload of two or more words takes four bytes per word. A selector step
 reserves 80 bytes for its own temporaries. Combining two periodic operands
@@ -132,9 +132,9 @@ at most eight constants, and one further away is `unsupported expression`. A
 walk through 118 of them trapped without a verdict, and since each step
 searches a name, many divisions by a long chain ran out of native fuel.
 
-The arena takes 448,900 bytes beside the syntax arena and the 397,228 bytes of
+The arena takes 831,188 bytes beside the syntax arena and the 790,348 bytes of
 the [spellings](#local-names) behind that. The arena of the settling filter
-takes 682,380. On Apple silicon a 54,776-byte unit of 400
+takes 2,002,676. On Apple silicon a 54,776-byte unit of 400
 functions, each matching an option with a guarded arm, took 0.48 s of user
 time to read, parse and check in one process. Parsing alone took 0.30 s.
 Before declaration names were hashed, the same unit ran out of native fuel

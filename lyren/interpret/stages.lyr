@@ -26,6 +26,14 @@ let stage_request : u32 -> bool :=
     | 83 -> true
     | _  -> false
 
+// The steps that main has taken before it starts. The reading of a node takes less fuel
+// than a step does. So each node behind the first 32,760 counts as one, and a longer unit
+// leaves the steps of main no less fuel than a unit of that length.
+let unit_steps : bytes -> u32 :=
+  | b -> match (load_word b 20 - syntax_node_base) / 20 with
+    | nodes when 32760 < nodes -> nodes - 32760
+    | _                        -> 0
+
 // Evaluate the unit's comptime expressions in the order of their nodes, an
 // inner one before the one around it. main shows no event of the build. The
 // resources keep their numbers, though, so a view that a function value keeps
@@ -52,9 +60,9 @@ let run_stages : bytes -> bytes -> u32 -> u32 :=
     match run_halted v with
       | true  -> mark_run v mark_build
       | false -> (
-        let _ := store_word v 24 (load_word v 24 - steps);
+        let _ := store_word v 24 (load_word v 24 - steps + unit_steps b);
         let _ := put (v, run_trace_paid, 0);
-        store_word v 32 0
+        forget_events v
       )
   )
 
@@ -144,21 +152,22 @@ let write_value : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Whether a declaration or a binding with a written type has the expression as its
 // value. at goes over the records.
 let stated_stage : bytes -> u32 -> u32 -> bool :=
-  | b node at -> (
-    let signature := match node_kind b at with
-      | 18 -> next_sibling b (first_child b at)
-      | 22 -> next_sibling b (first_child b at)
-      | _  -> 0;
-    let value := match node_kind b signature = tree_signature with
-      | true  -> next_sibling b signature
-      | false -> 0;
-    match true with
-      | _ when opposite (at < load_word b 20) -> false
-      | _ when signature = 0            -> stated_stage b node (at + 20)
-      | _ when value = 0                -> stated_stage b node (at + 20)
-      | _ when holds_stage b node value -> true
-      | _                               -> stated_stage b node (at + 20)
-  )
+  | b node at -> match at < load_word b 20 with
+    | false -> false
+    | true  -> (
+      let signature := match node_kind b at with
+        | 18 -> next_sibling b (first_child b at)
+        | 22 -> next_sibling b (first_child b at)
+        | _  -> 0;
+      let value := match node_kind b signature = tree_signature with
+        | true  -> next_sibling b signature
+        | false -> 0;
+      match true with
+        | _ when signature = 0            -> stated_stage b node (at + 20)
+        | _ when value = 0                -> stated_stage b node (at + 20)
+        | _ when holds_stage b node value -> true
+        | _                               -> stated_stage b node (at + 20)
+    )
 
 let holds_stage : bytes -> u32 -> u32 -> bool :=
   | b node value -> match true with

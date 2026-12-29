@@ -15,7 +15,7 @@ parse filter numbers the names that need it, in the unit that all its modules ma
    ASCII apart with the table of [composed.lyr](../syntax/composed.lyr) and puts the marks
    of a letter in the order of their classes. Two names are one if this is the same.
 3. A name with several spellings in the unit gets a number, and each node of the name
-   keeps it above the 17 bits of its end. `node_end` leaves it out.
+   keeps it above the 18 bits of its end. `node_end` leaves it out.
 4. `spelled_same` in [arena.lyr](../syntax/arena.lyr) compares the bytes of two names and
    then their numbers. `spelled_sum` gives both spellings one place in a table.
 

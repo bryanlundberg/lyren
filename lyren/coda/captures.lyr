@@ -5,7 +5,7 @@
 // P2 uses the one-based clause number and visits every outside reference.
 // Lowering also marks outside binders on first use to keep captures in order.
 // It needs a fresh scope per specialization, so it uses the next closure tag
-// above the P2 range. Both ranges fit in a halfword (32,760 + 512).
+// above the P2 range. A mark is a word, since the two ranges are more than a halfword.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -40,7 +40,7 @@ let cl_collect_name :
       match cl_seen b clause scope addr with
         | true  -> cc
         | false -> (
-          let _ := store_half b addr scope;
+          let _ := store_word b addr scope;
           cl_add_cap b e f last node binder cs cc at
         )
     )
@@ -76,21 +76,18 @@ let cl_add_cap :
       )
   )
 
-// next_coda loads one checked tree into a fresh arena. The first 65,520 bytes
-// after the source sentinel are free here. The checker uses this space for
-// unsettled terms. In read_literal, at most 70,688 bytes above digits_base
-// give at most 181,686 tenths. Even then scaled_literal starts above 247,000.
-let cl_mark_base := syntax_source_base + syntax_source_limit + 1
-
+// next_coda loads one checked tree into a fresh arena. The tables of the parser and the
+// unsettled terms of the checker have no use here, so the marks start where those do. They
+// end below every digit that read_literal and scaled_literal write around digits_base.
 let cl_mark_addr : u32 -> u32 :=
-  | node -> cl_mark_base + (node - syntax_node_base) / 20 * 2
+  | node -> syntax_table_base + (node - syntax_node_base) / 5
 
 let cl_seen : bytes -> u32 -> u32 -> u32 -> bool :=
   | b clause scope addr -> (
-    let _ := match load_half b (cl_mark_addr clause) = scope with
+    let _ := match load_word b (cl_mark_addr clause) = scope with
       | true  -> 0
       | false -> cl_mark_list b clause scope;
-    load_half b addr = scope
+    load_word b addr = scope
   )
 
 // Include siblings at every level. At the root, only_clause ruled them out.
@@ -98,7 +95,7 @@ let cl_mark_list : bytes -> u32 -> u32 -> u32 :=
   | b node scope -> match node with
     | 0 -> 0
     | _ -> (
-      let _ := store_half b (cl_mark_addr node) scope;
+      let _ := store_word b (cl_mark_addr node) scope;
       let _ := cl_mark_list b (first_child b node) scope;
       cl_mark_list b (next_sibling b node) scope
     )

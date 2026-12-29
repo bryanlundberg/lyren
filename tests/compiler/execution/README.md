@@ -52,6 +52,10 @@ with 3% more steps. That one has to end with its limit too. Otherwise a step bec
 dear that a run may spend its native fuel first and end
 [without a result](../../../lyren/interpret/README.md#steps).
 
+[layout.lyr](layout.lyr) runs [tables.lyr](tables.lyr) in the place of the main of the
+evaluator. It traps if a table is not behind the one before it. The tables stand at [numbers](../../../lyren/interpret/trace.lyr) that follow from the
+limits of the syntax.
+
 The [trace](../../../lyren/interpret/trace.lyr) of
 [tail_mutual](cases/tail_mutual.lyr) has 5,520 bytes of values followed by
 an eight-byte text header and no text. The observer reads at most 1 KiB

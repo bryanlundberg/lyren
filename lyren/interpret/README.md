@@ -14,12 +14,12 @@ it observed as a trace, and the observer filter `observe` prints that trace in o
 The lists [run.files](run.files) and [observe.files](observe.files) name their files.
 For either, concatenate `lyren/syntax/arena.lyr`, then `tree.lyr`, `words.lyr` and
 `print.lyr` from [lyren/elaborate](../elaborate/), then [arena.lyr](arena.lyr), which
-holds the registers, tables, limits, outcomes, events and value records that both
+holds the registers, tables, limits, outcomes and value records that both
 filters read, and [numbers.lyr](numbers.lyr), which reads the words of an integer and
-names the scalars, and [trace.lyr](trace.lyr), which lays out what the run leaves for
-the observer, with one LF between files. [memory.lyr](memory.lyr) stands before all of
-them and asks for the memory that either filter needs. For the run filter, then join
-these files in this order.
+names the scalars, and [trace.lyr](trace.lyr), which holds the events and lays out what
+the run leaves for the observer, with one LF between files. [memory.lyr](memory.lyr)
+stands before all of them and asks for the memory that either filter needs. For the run
+filter, then join these files in this order.
 
 1. [spelled.lyr](spelled.lyr) compares names of the tree and of the tool, and
    [values.lyr](values.lyr) makes values, resources, captures and texts with the values
@@ -156,13 +156,13 @@ conversions, which only the generator needs. A row that does not fit the image, 
 the table a `default` call and an operation on two such numerals are
 unsupported 1.
 
-The run filter writes the request, the tree it loaded and the trace:
-the arena's registers, declarations, events, value records and the bytes of the
-texts that the program read, as `trace_region` in trace.lyr lays them out. The
-observer reads them back at the same places, so both filters must come from the
-same arena.lyr and trace.lyr. It prints as the request asks, and `unsupported tree` when the run filter
-had no tree or resolutions to run, which it shows by writing the request
-alone. Requests `P` and `N` print [reports for lyr](#reports-for-lyr).
+The run filter writes the request, the tree it loaded and the trace: the arena's
+registers, declarations, events, value records and the bytes of the texts that the
+program read, as `trace_region` in trace.lyr lays them out. The observer reads them back
+at the same places, so both filters must come from the same arena.lyr and trace.lyr. It
+prints as the request asks, and `unsupported tree` when the run filter had no tree or
+resolutions to run, which it shows by writing the request alone. Requests `P` and `N`
+print [reports for lyr](#reports-for-lyr).
 
 The run filter answers request `T` with what it writes for `P` and puts in front of it
 what [`lyr test --coverage`](../test/coverage.md#the-full-dialect) reads: `T`, the steps of
@@ -516,21 +516,21 @@ decides the exit status.
 | --- | --- |
 | declarations | 1,024 in 1,024 name buckets |
 | bindings | 512 |
-| events | 262,144 |
+| events | 262,144, and 105,000 beside the most values |
 | resources | 262,144 |
-| values | 640,000 records of 16 bytes |
+| values | 640,000 records of 16 bytes, and 522,000 beside the most events |
 | steps | 2,000,000, see [Steps](#steps) |
 | depth | 120, less what the value of the most levels reserves, nested evaluations, constructions, guards of a group's clauses and applications of leftover arguments |
 | levels of a value | 64, see [Ownership](ownership.md) |
 | resolutions | 256 resolved `default` calls, read before the run |
 
-Both filters have 15 MiB of memory, and the arena takes 14,333,984 bytes beside the
-syntax arena. Its tables start as zeros and the values lie at the end, so a run touches
-only the memory that it uses: a small unit takes 3.6 MiB and as long as it took with an
-arena of 0.7 MB. Three words for each node of the tree, the type that the checker gave a
-numeral and the two of [facts.lyr](facts.lyr), have no use in the observer. Behind the
-arena the run filter alone has 299,016 bytes more, for the bodies that began and [what
-it keeps](#what-a-run-keeps). About 4 KiB are left. A value is never freed during a run.
+Both filters have 15 MiB of memory, and the arena takes 13,304,224 bytes beside the
+2,052,608 of the syntax arena. Its tables start as zeros. The values go up behind them
+and the events go down from the end, so a run touches only the memory that it uses: a
+small unit takes 3.6 MiB. A run without room for the next record ends with the limit of
+the one that it was about to write. [trace.lyr](trace.lyr) lists where each table stands
+and which ones the observer has no use for. That has about 240,000 bytes for the texts
+that it prints. A value is never freed in a run.
 Unit, the Booleans, none and each prelude word have one shared value, and a function, a
 constructor or a top-level value is made at its first use and shared by every later one,
 so a call or a discarded result takes no record and reading a top-level value never runs
@@ -621,8 +621,10 @@ suite 22% of the fuel is left when the run has ended, and
 [fuel.lyr](../../tests/compiler/execution/fuel.lyr) fails there once it is less than 3%.
 With [trace_budget](../../tests/compiler/execution/cases/trace_budget.lyr), whose trace
 has 10 MB, about 17% is left. A step of a unit whose vecs and records own much takes
-up to 36,300, which leaves 3%. To read the largest unit can take more than that. On
-darwin-01 the steps take about a second of user time.
+up to 36,300, which leaves 3%. The reading of a unit takes about 18,000 for each node.
+Each node behind the first 32,760 counts as a step of `main`, so a longer unit leaves no
+less. The dearest steps can still spend the fuel before they end, as behind 20,000
+nodes. Then the evaluator gives no result. All steps take about a second on darwin-01.
 
 A loop of 100,000 turns ends with its value if a turn takes at most 20 steps, as one
 that tests a number, calls a function and goes on with two arguments does. One that

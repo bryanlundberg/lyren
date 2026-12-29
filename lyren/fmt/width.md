@@ -119,7 +119,8 @@ let combined :=
 
 A single word longer than the limit keeps its line.
 
-The pass reads at most 131,072 token steps per source. Each line it
+The pass reads at most 131,072 token steps per source, or four for each token of a
+source with more than 32,768 of them. Each line it
 measures, each header it fills and each body it moves pays for the
 tokens it read, and once the steps run out the remaining lines keep the
 layout's breaks. A source of 58 KB from the syntax library takes fewer
@@ -131,11 +132,11 @@ The steps count tokens, not what each costs in fuel. So
 [rows.lyr](rows.lyr) finds once per source whether a comment or the name
 `raw` makes a token start a line, and it looks for the last line that the
 layout itself starts no further back than it did before: in an expression
-with a comment on each line that line can be thousands of tokens back. A
-source near the token limit then takes up to about 15 billion units of fuel,
-all that the filter has, and the fuel grows with its length. Wide characters
-cost the most: 2,300 declarations of such names with a comment each, 123 KB,
-still run out of fuel.
+with a comment on each line that line can be thousands of tokens back. The
+fuel grows with the length of a source, and one near the limits takes less
+than half of the 35 billion units that the filter has. Wide characters cost
+the most: 5,300 functions with such a name and a comment each, 262 KB, take
+16 billion.
 
 The decisions read only the tree, the tokens and the comments, never
 the whitespace of the source, so the result is still a fixed point and

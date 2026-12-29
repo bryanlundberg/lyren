@@ -516,12 +516,12 @@ range must lie in the text, the start first.
 
 ## Bootstrap interface
 
-Within a frame the B0 router accepts at most 256 KiB of JSON with 20,000
+Within a frame the B0 router accepts at most 512 KiB of JSON with 20,000
 values and names in it. That is room for about 1,100 edits in one
-notification. A snapshot holds at most 128 KiB of UTF-8 text. An edit
+notification. A snapshot holds at most 256 KiB of UTF-8 text. An edit
 batch exceeding that bound leaves the snapshot unchanged. These limits
 keep the message, the rows that [`encoding.json`](../std/encoding/README.md#json)
-makes of it and the region for the edits in 1 MiB.
+makes of it and the region for the edits in 2 MiB.
 
 Edits on the same line search from the previous edit's starting column
 or from the start of the line, whichever is nearer. The largest batch from
@@ -634,10 +634,10 @@ Operation 17 does the same for a next-dialect source, which `fmt_next`
 lays out, and the router replies to both alike.
 Operations 12 and 13 ask about the name under the cursor in S0 and
 dependent source respectively. Both carry a little-endian u32 followed by
-the JSON-encoded request ID. Its low 17 bits are the zero-based cursor
-byte offset. Bit 17 asks for Markdown, bits 18 to 20 give the query
+the JSON-encoded request ID. Its low 18 bits are the zero-based cursor
+byte offset. Bit 18 asks for Markdown, bits 19 to 21 give the query
 (hover 0, definition 1, references 2, highlights 3, inlay hints 4) and
-bit 21 includes the declaration in references. For definition and
+bit 22 includes the declaration in references. For definition and
 references the ID is followed by a tab and the JSON-encoded document
 URI. Inlay hints have no cursor. Their ID is followed by the first and
 last requested lines in decimal, each after a tab. The router scans the

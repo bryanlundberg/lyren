@@ -638,8 +638,8 @@ missing and how to go on. Take a row by a comment there.
 
 | Work | Next step |
 | --- | --- |
-| Units of the full dialect are too small: 32,760 nodes, 32,768 tokens and 131,071 bytes with everything that they import | [#4949](https://github.com/ubugeeei-prod/lyren/issues/4949) lists each packed number that has to move first |
-| All matches of a regex can take 450 times the instructions that they took in S0 | [#5009](https://github.com/ubugeeei-prod/lyren/pull/5009) repairs it and waits for #4949 |
+| A unit of the full dialect may have 65,520 nodes, 65,536 tokens and 262,143 bytes with everything that it imports, twice what it had before [#4949](https://github.com/ubugeeei-prod/lyren/issues/4949). A larger program meets another limit first | That is one of the [checker](../lyren/elaborate/limits.md), as 32,768 types or 400,000 steps, a [limit of the generator](../lyren/generate/limits.md), or `limit steps` for the calls that Coda counts |
+| All matches of a regex can take 450 times the instructions that they took in S0 | [#5009](https://github.com/ubugeeei-prod/lyren/pull/5009) repairs it. Its suites `both`, `draws_both`, `laws` and `spec` pass with the limits above. It needs a rebase and a new measurement |
 | The library leaves S0 | [#4982](https://github.com/ubugeeei-prod/lyren/pull/4982) moves csv. Then `num`, the rest of `encoding`, and the order in [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409) |
 | A list of clauses has its bars in its column, and a single clause needs none | Land [#4928](https://github.com/ubugeeei-prod/lyren/pull/4928), then [#5023](https://github.com/ubugeeei-prod/lyren/pull/5023) |
 | `=` compares wherever a `bool` is expected, also behind a loan | [#5024](https://github.com/ubugeeei-prod/lyren/pull/5024), [#5025](https://github.com/ubugeeei-prod/lyren/pull/5025) and [#5026](https://github.com/ubugeeei-prod/lyren/pull/5026) are drafts that never ran. #5025 accepts three guards that are refused today |

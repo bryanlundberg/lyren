@@ -44,13 +44,13 @@ ends at `user`, so `name` selects from the function itself.
 
 The list [check.files](check.files) names the files of the first and
 [settle.files](settle.files) those of the second, see [Add a file](#add-a-file). Both
-start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of these.
+start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six steps below.
 
 1. [arena.lyr](arena.lyr) holds the registers, tables and limits that the
-   [group filter](#recursive-groups) shares, and the checks that the settling filter
-   makes, as the sum `unsettled`. [refusals.lyr](refusals.lyr) holds the verdicts, and
-   [allowance.lyr](allowance.lyr) counts the steps, the depth and the native stack that
-   a walk may still take.
+   [group filter](#recursive-groups) shares. [unsettled.lyr](unsettled.lyr) holds the
+   checks that the settling filter makes, as the sum `unsettled`,
+   [refusals.lyr](refusals.lyr) the verdicts, and [allowance.lyr](allowance.lyr) counts
+   the steps, the depth and the native stack that a walk may still take.
 2. [words.lyr](words.lyr) names the codes of the prelude words and compares
    names. The [reference evaluator](../interpret/) shares it. The words
    are spelled once, as the table `install_prelude` of
@@ -283,6 +283,7 @@ through stores and matches. After masks.lyr come these.
     the generator.
 11. [settle.lyr](settle.lyr) is the filter. It loads both images and makes
     the checks in the order in which the checker left them.
+    [settling.lyr](settling.lyr) places the tables that only this filter has.
 
 A rule belongs in the settling filter when it only reads types that the
 checker has finished and no later check depends on what it finds. Add a
@@ -310,7 +311,7 @@ them, also beside a verdict.
 ### Index trace format
 
 Checker request `K` adds an [index trace](index_trace.lyr) to the image of `M`
-on success. After the marks come as many role bytes as there are four-byte
+on success. After the marks come as many role bytes as there are eight-byte
 marks, in node order. A zero byte means no role was recorded. On failure
 `K` gives the same image as `M`.
 

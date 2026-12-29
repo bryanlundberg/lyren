@@ -33,8 +33,8 @@ done
 
 `lyr test` cannot run the tests, since the generator behind it
 [has no vectors](gaps.md#vectors). So they are components, and any host for components
-can call them. The tests in space are three components, since a program with all of them is
-longer than the [parser reads](gaps.md#limits-on-the-size-of-a-program). With Wasmtime 52
+can call them. The tests in space are three components, since a program with all of them was
+longer than the [parser read](gaps.md#limits-on-the-size-of-a-program) then. With Wasmtime 52
 each test has to answer `true`:
 
 ```bash

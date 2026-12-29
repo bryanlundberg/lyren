@@ -4,30 +4,53 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, put4)
 
+// The places of the tables and of the registers behind them are numbers, since a computed
+// one costs a step of a run a part of its fuel at each use. They follow from the limits
+// of the syntax, and tests/compiler/execution/layout.lyr checks that:
+//
+//   28776     a byte for each resource, see arena.lyr
+//   290920    the resolutions
+//   292968    how many bytes the texts have, and the bytes
+//   555120    a word for each node
+//   817200    two words for each node
+//   1341360   run_handlers, record_place, run_settled, run_building and run_last_place
+//   1341380   a byte for each place of the source
+//   1603524   what the run knows of its values, see plain.lyr
+//   1738700   a byte for each node, see shapes.lyr
+//   1804224   the values and the events, up to 13304224
+//
+// The observer has no use for those between the texts and the values.
+
 // The bytes of the texts that the program reads, see texts.lyr.
-let run_text_base := 3438696
+let run_text_base := 292968
 
 let run_text_room := 262144
 
-// A word for each node of the tree, see read_scalars in run.lyr. The observer has
-// no use for this table and the next one.
-let run_scalar_base := 3700848
+// See read_scalars in run.lyr.
+let run_scalar_base := 555120
 
 // What a run finds out about the nodes of the tree once, see facts.lyr.
-let run_fact_base := 3831888
+let run_fact_base := 817200
 
 // The innermost handler of the operations of a program, or zero, see requests.lyr.
-let run_handlers := 4093968
+let run_handlers := 1341360
 
 // What the evaluator knows of the record that answers for the host, see record.lyr.
-let record_place := 4093972
+let record_place := 1341364
 
-// The values lie at the end, so a run touches only the memory of those it makes.
-let run_arena_size := 14333984
+// The last place where a value has room, see open_values, or zero once the run halts.
+let run_last_place := 1341376
 
-// Behind them the run filter alone has a byte for each place of the source, which is 1
-// if a body that starts there ran, see begin_body in frames.lyr.
-let run_begun_base := run_arena_size
+// A byte is 1 if a body that starts at its place in the source ran, see begin_body in
+// frames.lyr.
+let run_begun_base := 1341380
+
+let run_plain_base := 1603524
+
+// The values and the events lie at the end, so a run touches only the memory of those it
+// makes. The observer takes new memory for each literal that it prints, 240,000 bytes
+// are left for them.
+let run_arena_size := 13304224
 
 // How many texts may nest in the holes of one that nobody read, see texts.lyr. The
 // observer renders those.
@@ -41,17 +64,21 @@ let text_depth := 16
 // start to stop, which only the regions before it tell.
 let trace_regions := 6
 
+// Where the records of the events start, those of the newest one first.
+let first_event : bytes -> u32 :=
+  | v -> run_arena_size - event_count v * 12
+
 let trace_region : bytes -> u32 -> (u32, u32) :=
   | v k -> match k with
     | 0 -> (0, run_declaration_base)
     | 1 -> (run_declaration_base, run_declaration_row (run_declaration_count v))
-    | 2 -> (run_event_base, event_row (event_count v))
+    | 2 -> (first_event v, run_arena_size)
     | 3 -> (run_value_base, load_word v 12)
     | 4 -> (run_text_base, run_text_base + 8)
     | _ -> (run_text_base + 8, run_text_base + 8 + load_word v run_text_base)
 
 // The byte behind run_products: whether the steps hold those for the trace.
-let run_trace_paid := 4094482
+let run_trace_paid := 1804722
 
 // The first evaluation behind run_trace_from pays for the trace so far. Everything that
 // compares the steps with the limit then counts it.
@@ -86,7 +113,7 @@ let trace_plain := 8388608
 let trace_steps : bytes -> u32 :=
   | v -> (
     let values := load_word v 12 - run_value_base;
-    let events := event_row (event_count v) - run_event_base;
+    let events := event_count v * 12;
     let length := values + events + load_word v run_text_base;
     let more   := match trace_plain < length with
       | true  -> (length - trace_plain) / 40
@@ -113,4 +140,66 @@ let find_entry : bytes -> bytes -> u32 :=
     match found with
       | 0 -> find_target b v 0
       | _ -> found
+  )
+
+// Events are 12-byte records observed from outside the program: the kind,
+// a node and a detail. A guard entry names its slot, a selected arm or
+// clause the name that gives its body its value, see head_name, a drop
+// the value it destroyed and the running declaration, and a log entry its
+// text and the word that wrote it, or the value that debug showed.
+let event_guard := 1
+
+let event_arm   := 2
+
+let event_drop  := 3
+
+let event_log   := 4
+
+let event_row : u32 -> u32 :=
+  | index -> run_arena_size - 12 - index * 12
+
+let event_count : bytes -> u32 :=
+  | v -> load_word v 32
+
+let event_kind : bytes -> u32 -> u32 :=
+  | v index -> get (v, event_row index)
+
+let event_node : bytes -> u32 -> u32 :=
+  | v index -> load_word v (event_row index + 4)
+
+let event_detail : bytes -> u32 -> u32 :=
+  | v index -> load_word v (event_row index + 8)
+
+let observe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v kind node detail at -> (
+    let index := event_count v;
+    let row   := event_row index;
+    match true with
+      | _ when index = run_event_limit -> exceeded v exceeded_events at
+      | _ when row < load_word v 12    -> exceeded v exceeded_events at
+      | _ -> (
+        let _ := store_word v row kind;
+        let _ := store_word v (row + 4) node;
+        let _ := store_word v (row + 8) detail;
+        let _ := match row - 16 < load_word v run_last_place with
+          | true  -> store_word v run_last_place (row - 16)
+          | false -> 0;
+        store_word v 32 (index + 1)
+      )
+  )
+
+let forget_events : bytes -> u32 :=
+  | v -> (
+    let _ := store_word v 32 0;
+    open_values v
+  )
+
+// While the run goes on, a value has room up to the newest event and to its limit.
+let open_values : bytes -> u32 :=
+  | v -> (
+    let last  := run_value_base + (run_value_limit - 1) * 16;
+    let front := first_event v - 16;
+    match front < last with
+      | true  -> store_word v run_last_place front
+      | false -> store_word v run_last_place last
   )

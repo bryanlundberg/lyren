@@ -136,5 +136,5 @@ An array of 30,000 fractions takes 12 % fewer instructions to read and write, an
 60,000 whole numbers 4 % fewer. The executables have as many bytes as before.
 
 A program and what it needs of the library share
-[32,760 nodes](../../lyren/syntax/README.md#limits-and-cost). The reader takes about 1 %
+[65,520 nodes](../../lyren/syntax/README.md#limits-and-cost). The reader takes about 1 %
 of them more than before.

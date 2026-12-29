@@ -44,10 +44,10 @@ processor has [AVX2](../../../elaborate/features.md). Then two of them become on
 with 256 bits. The engine for the plane [does that](README.md#two-bundles-with-avx2). What
 is still in the way:
 
-- **Space has no room for it.** Coda takes at most 32,760 nodes in the tree of a program, and
-  the engine has 31,602. The parser takes 32,768 tokens. A copy of the compiler with higher
-  limits ran the same two bundles at once in space. It gave the same bits and saved 6 % to 9 %
-  of each step.
+- **Space does not have it yet.** Until December 2026 Coda took at most 32,760 nodes in the
+  tree of a program, and the engine has 31,602. Now it takes 65,520, and the parser 65,536
+  tokens. A copy of the compiler with such limits ran the same two bundles at once in space.
+  It gave the same bits and saved 6 % to 9 % of each step.
 - **No number of lanes as an input.** `simd f32 n` with a letter `n` is an unsupported type.
   So [flat_twice.lyr](flat_twice.lyr) repeats [flat_solver.lyr](flat_solver.lyr) for eight
   lanes.
@@ -246,9 +246,9 @@ No way to build has threads that share an array.
 
 ## Limits on the size of a program
 
-- The parser takes 32,768 tokens for all files of a program together. The engine in
-  space and all its tests are longer. So the tests are three programs, and there is no
-  room for joints or a third shape.
+- The parser takes 65,536 tokens for all files of a program together. It took half as many
+  until December 2026. The engine in space and all its tests are longer than that was, so
+  the tests are three programs.
 - The checker had 2 MiB of memory, and the engine in space filled them when the checker
   got tables for its names. The answer was `N33`, without a word about memory.
   [memory.lyr](../../../elaborate/memory.lyr) now has 3 MiB.

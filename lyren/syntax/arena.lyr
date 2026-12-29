@@ -24,25 +24,31 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, get4, put4)
 
-let syntax_source_limit := 131071
+let syntax_source_limit := 262143
 
-let syntax_node_limit   := 32760
+// One more than the greatest offset in a source. An end takes the bits of a word below
+// this power of two, and the number of a name those above it, see name_number.
+let syntax_end_step     := 262144
+
+let name_number_limit   := 16383
+
+let syntax_node_limit   := 65520
 
 let syntax_height_limit := 64
 
-// The source fills 64 through 131,135 with its sentinel. Then come 240,000 bytes that no
-// parse uses, in which a reader of a tree keeps a table of its own: unsettled_base in the
-// checker, literal_rows and digits_base in the evaluator. 32,760 nodes of 20 bytes follow
-// up to 1,026,336. A parse has its token rows behind them, see tokens.lyr.
-//
-// Two bounds hold for every node. The marks of the checker have the number of one in 15
-// bits, see marks.lyr. The generator tells an address from the codes below the first node
-// and from its marks, which start at 1,048,576.
+// The source fills 64 up to syntax_table_base with its sentinel. Then come 480,000 bytes
+// that hold no part of the tree. A parse has the tables of fixity.lyr, reread.lyr and
+// scopes.lyr there, and a reader of a tree keeps a table of its own: unsettled_base in the
+// checker, literal_rows and digits_base in the evaluator, cl_mark_addr in next_coda.
+// The nodes of 20 bytes follow, and a parse has its token rows behind them, see
+// tokens.lyr. Every place in these tables counts from one of the names below.
 let syntax_source_base := 64
 
-let syntax_node_base   := 371136
+let syntax_table_base  := 262208
 
-let syntax_arena_size  := 1026336
+let syntax_node_base   := 742208
+
+let syntax_arena_size  := 2052608
 
 let load_word : bytes -> u32 -> u32 :=
   | b p -> get4 (b, p)
@@ -112,20 +118,23 @@ let node_start : bytes -> u32 -> u32 :=
   | b node -> load_word b (node + 4)
 
 let node_end : bytes -> u32 -> u32 :=
-  | b node -> load_word b (node + 8) % 131072
+  | b node -> load_word b (node + 8) % syntax_end_step
 
 // By chapter 03 names compare in NFC, and é may be one scalar or two. Where a unit
 // spells one name in several ways, the upper bits of the end of each of these names hold
 // a number for it, which lyren/elaborate/names_alike.lyr gives. It is zero for any other.
 let name_number : bytes -> u32 -> u32 :=
-  | b name -> load_word b (name + 8) / 131072
+  | b name -> load_word b (name + 8) / syntax_end_step
 
 let number_name : bytes -> u32 -> u32 -> u32 :=
-  | b name number -> store_word b (name + 8) (node_end b name + number * 131072)
+  | b name number -> (
+    let place := number * syntax_end_step;
+    store_word b (name + 8) (node_end b name + place)
+  )
 
 // Whether the parse numbered some names. Only a parse uses this word, which stands behind
 // those of fixity.lyr.
-let names_numbered := 136120
+let names_numbered : u32 := syntax_table_base + 4120
 
 // Whether two names have the same letters or the same number.
 let spelled_same : bytes -> u32 -> u32 -> bool :=
@@ -268,8 +277,9 @@ let stage_input   := 2
 
 let stage_literal := 3
 
-// A closed clause is a leaf. Its detail and the low seven bits of its fact
-// hold the original clause list's 15-bit node number, low byte first.
+// A closed clause is a leaf with this fact. Its detail has the low byte of the number of
+// the original clause list, counted from one, and the rest stands where a name has its
+// number, see number_name.
 let closed_clause := 128
 
 // A closed clause behind a binding for each local around it that it names, as

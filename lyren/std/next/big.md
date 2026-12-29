@@ -115,7 +115,7 @@ the next one. Texts and the lists of powers below have arenas of their own.
 [Two programs](../../../.x/bench/std/README.md) measure long numbers beside Go and
 MoonBit.
 
-The module and what it is made of have about 13,400 of the 32,768
+The module and what it is made of have about 13,400 of the 65,536
 [tokens](../../syntax/README.md) that the parser takes for one program.
 
 ### Long numbers

@@ -47,12 +47,16 @@ let run_event_limit       := 262144
 
 let run_resource_limit    := 262144
 
-let run_value_limit       := 640000
+// The values and the events share what follows the tables: the records of the values go up
+// from run_value_base and those of the events go down from run_arena_size. So a run may
+// have this many values and 105,000 events, or 262,144 events and 522,000 values.
+let run_value_limit := 640000
 
 // The run filter has the fuel of 15 MiB, 75 billion records of B0, and stops once it
 // is spent. To read the largest unit and to write the largest trace take 5 billion of
 // them. A step of a plain call takes 29,000, and what takes longer counts as more
-// steps. That is meant to end a run first, see Steps in README.md for what is left.
+// steps, as the nodes of a long unit do, see unit_steps. That is meant to end a run
+// first, see Steps in README.md for what is left.
 let run_step_limit := 2000000
 
 // The run writes its trace when it ends, and that takes fuel too, about that of a step
@@ -70,25 +74,24 @@ let run_bucket_base      := 16488
 
 let run_binding_base     := 20584
 
-let run_event_base       := 28776
+let run_resource_base    := 28776
 
-let run_resource_base    := 3174504
-
-let run_value_base       := 4093984
+// The values lie behind all tables, see trace.lyr.
+let run_value_base := 1804224
 
 // The words of the shared value shared_turns, see pauses.lyr: the node that is open and
 // whether a task may give its turn.
-let run_open_node := 4094484
+let run_open_node := 1804724
 
-let run_turns     := 4094488
+let run_turns     := 1804728
 
 // A byte beside the kind of shared_turns: the products and sums of the last step, see
 // pass_product.
-let run_products         := 4094481
+let run_products         := 1804721
 
 let run_resolution_limit := 256
 
-let run_resolution_base  := 3436648
+let run_resolution_base  := 290920
 
 // Outcomes. A completed run has none. An invalid run broke an ownership
 // obligation that the checker should have ruled out. A missing feature
@@ -250,8 +253,12 @@ let run_failed : bytes -> bool :=
 let run_halted : bytes -> bool :=
   | v -> get (v, 1) = 1
 
+// Then no value has room, so new_value has one question less.
 let halt : bytes -> u32 :=
-  | v -> put (v, 1, 1)
+  | v -> (
+    let _ := store_word v run_last_place 0;
+    put (v, 1, 1)
+  )
 
 // Keep the first outcome. Later code only unwinds.
 let run_fail : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -443,48 +450,6 @@ let bind_value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _   := put4 (v, row + 12, 0);
         let _   := put4 (v, 16, index + 1);
         index
-      )
-  )
-
-// Events are 12-byte records observed from outside the program: the kind,
-// a node and a detail. A guard entry names its slot, a selected arm or
-// clause the name that gives its body its value, see head_name, a drop
-// the value it destroyed and the running declaration, and a log entry its
-// text and the word that wrote it, or the value that debug showed.
-let event_guard := 1
-
-let event_arm   := 2
-
-let event_drop  := 3
-
-let event_log   := 4
-
-let event_row : u32 -> u32 :=
-  | index -> index * 12 + run_event_base
-
-let event_count : bytes -> u32 :=
-  | v -> load_word v 32
-
-let event_kind : bytes -> u32 -> u32 :=
-  | v index -> get (v, event_row index)
-
-let event_node : bytes -> u32 -> u32 :=
-  | v index -> load_word v (event_row index + 4)
-
-let event_detail : bytes -> u32 -> u32 :=
-  | v index -> load_word v (event_row index + 8)
-
-let observe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | v kind node detail at -> (
-    let index := event_count v;
-    match index < run_event_limit with
-      | false -> exceeded v exceeded_events at
-      | true  -> (
-        let row := event_row index;
-        let _   := store_word v row kind;
-        let _   := store_word v (row + 4) node;
-        let _   := store_word v (row + 8) detail;
-        store_word v 32 (index + 1)
       )
   )
 

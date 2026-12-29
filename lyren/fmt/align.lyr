@@ -22,9 +22,10 @@ let env.std.io.print
 // its rows, since a formatter cannot free the buffers of an earlier text.
 let {package} page := new (bytes, bytes, bytes, bytes)
 
+// A page for a text of so many bytes, with the marks that a formatter puts into it.
 let {package} new_page : u32 -> page :=
-  | _ -> (
-    let text := alloc (text_limit + 12);
+  | limit -> (
+    let text := alloc (limit + 12);
     let rows := alloc (table.row_size * table.max_lines);
     page (text, rows, table.new_columns 0, table.new_columns 0)
   )
@@ -34,13 +35,13 @@ let {package} new_page : u32 -> page :=
 // line and the bytes of its rows behind the text. What the last text left is gone.
 let {package} begin : page -> u32 -> bytes :=
   | (page (text, rows, headers, values)) columns -> (
-    let _ := clear text 0 (little.load text text_limit);
-    let _ := clear rows 0 (little.load text (text_limit + 8));
+    let _ := clear text 0 (little.load text (text_limit text));
+    let _ := clear rows 0 (little.load text (text_limit text + 8));
     let _ := clear headers 0 (size headers);
     let _ := clear values  0 (size values);
-    let _ := little.store text 0 text_limit;
-    let _ := little.store text 0 (text_limit + 8);
-    let _ := little.store text columns (text_limit + 4);
+    let _ := little.store text 0 (text_limit text);
+    let _ := little.store text 0 (text_limit text + 8);
+    let _ := little.store text columns (text_limit text + 4);
     text
   )
 
@@ -54,18 +55,18 @@ let clear : bytes -> u32 -> u32 -> u32 :=
 
 let {package} push : bytes -> u32 -> u32 :=
   | text x -> (
-    let n := little.load text text_limit;
+    let n := little.load text (text_limit text);
     match true with
-      | _ when n < text_limit - 1 -> (
+      | _ when n < text_limit text - 1 -> (
         let _ := put (text, n, x);
-        little.store text (n + 1) text_limit
+        little.store text (n + 1) (text_limit text)
       )
-      | _ when n = text_limit - 1 -> (
+      | _ when n = text_limit text - 1 -> (
         let _ := write_text text 0 n;
-        let _ := little.store text text_limit text_limit;
+        let _ := little.store text (text_limit text) (text_limit text);
         write x
       )
-      | _                         -> write x
+      | _                              -> write x
   )
 
 // How many bytes a text may gain from alignment.
@@ -78,18 +79,18 @@ let {package} growth := (
 // grow by more than that.
 let {package} flush : page -> growth -> u32 :=
   | (page (text, rows, headers, values)) gain -> (
-    let n := little.load text text_limit;
-    match n = text_limit with
+    let n := little.load text (text_limit text);
+    match n = text_limit text with
       | true  -> 0
       | false -> (
         let all   := table.row_size * table.max_lines;
-        let _     := little.store text all (text_limit + 8);
+        let _     := little.store text all (text_limit text + 8);
         let count := lines.describe (text, rows, 0, 0, 0) 0;
         match count with
           | 0 -> write_text text 0 n
           | _ -> (
             let used := (count + 1) * table.row_size;
-            let _    := little.store text used (text_limit + 8);
+            let _    := little.store text used (text_limit text + 8);
             let _    := table.find (text, rows, headers, count, 0, table.header_table);
             let _    := align_lines (text, rows, count, 0);
             let _    := align_types (text, rows, count, 0);

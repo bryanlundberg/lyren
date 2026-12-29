@@ -328,7 +328,7 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 
 [coda.files](coda.files) lists the sources in binding order:
 
-1. [memory.lyr](memory.lyr) sets the 5 MiB arena budget.
+1. [memory.lyr](memory.lyr) sets the 10 MiB arena budget.
 2. [output.lyr](output.lyr) keeps what the module needs, such as its pages of memory and
    the room for frames, and validates and buffers names.
 3. [subst.lyr](subst.lyr) scans lambda failure rows and substitutes types, indices,
@@ -494,7 +494,7 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     [type_walks.lyr](type_walks.lyr) finds the types that can hold a closure or a loan.
     [captures.lyr](captures.lyr) marks the sole clause and all its descendants
     on the first local reference. Every further membership test in this scan
-    takes two halfword reads. The [P2 plan](ref_plan.lyr) clears the clause
+    takes two word reads. The [P2 plan](ref_plan.lyr) clears the clause
     mark on entry and still visits every outside reference. Lowering marks
     each outside binder on first use, so the capture list stays in source
     order. Use a fresh tag for each instance of the same lambda, including

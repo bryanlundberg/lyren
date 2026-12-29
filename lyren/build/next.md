@@ -201,8 +201,8 @@ look like a comment. A library module that is the last file of the unit stays wh
 declaration that it does not name. `lyr test --coverage` and `--mutate` keep the library
 whole as well, since they count each function that no case runs.
 
-A [parse](../syntax/README.md#limits-and-cost) takes at most 131,071 bytes, 32,768 tokens
-and 32,760 nodes. If the files have more than 96 KiB, the comments of the program go too,
+A [parse](../syntax/README.md#limits-and-cost) takes at most 262,143 bytes, 65,536 tokens
+and 65,520 nodes. If the files have more than 96 KiB, the comments of the program go too,
 and a report of coverage does without what nothing names.
 [tests/next/units](../../tests/next/units/transcript.txt) has such a program and mistakes
 in two of its files. A unit that is too long even so ends with the limit that it reaches,

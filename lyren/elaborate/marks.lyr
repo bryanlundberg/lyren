@@ -1,14 +1,17 @@
 // What the checker found out about each node of the tree, for the filters behind
 // it, so none of them computes a type again. Request M writes the marks behind the
 // checked image, see main.lyr, and marked.lyr reads them. They stand behind the
-// arena, four bytes for each node in the order of the tree:
+// arena, two words for each node in the order of the tree:
 //
 //   0   the number of its type in the table of types, counted from one
-//   2   what a name denotes: the node of its binder, counted from one,
+//   4   what a name denotes: the node of its binder, counted from one,
 //       declared_mark more than a declaration, or prelude_mark. A binder has
 //       lent_mark there once its value was lent exclusively, and else zero. A call
 //       has the first proof that it gives, counted from one, see claims.lyr, and the =
 //       between two function types whether they are one, see function_claims.lyr
+//
+// declared_mark and those after it are above the number of every node, which is at most
+// syntax_node_limit, and more than elaborate_declaration_limit apart.
 //
 // An expression has the type of its value, so x has the type t of its binder also
 // where a call lends it. The head of a call has the type of this use, and that of an
@@ -23,41 +26,46 @@ let env.s0.mem.(bytes)
 
 let mark_base         := elaborate_arena_size
 
-let marked_arena_size := elaborate_arena_size + syntax_node_limit * 4
+let mark_size         := 8
 
-let declared_mark     := 32768
+let marked_arena_size := elaborate_arena_size + syntax_node_limit * mark_size
 
-let prelude_mark      := 49152
+let declared_mark     := 1048576
 
-let lent_mark         := 65535
+let prelude_mark      := 2097152
+
+let lent_mark         := 4194304
 
 // Nonzero once a check that the settling filter is left needs what the program does
 // around a place, see reading.lyr. Then request C writes the marks too.
 let elaborate_unproved := 151900
 
 let mark_row : u32 -> u32 :=
-  | node -> mark_base + (node - syntax_node_base) / 20 * 4
+  | node -> mark_base + (node - syntax_node_base) / 20 * mark_size
 
 // A computation that failed has no type.
 let mark_type : bytes -> u32 -> u32 -> u32 :=
   | e node ty -> (
     let _ := match ty with
       | 0 -> 0
-      | _ -> store_half e (mark_row node) ((ty - elaborate_type_base) / 16 + 1);
+      | _ -> store_word e (mark_row node) ((ty - elaborate_type_base) / 16 + 1);
     ty
   )
 
 // The type that a node of this check was given, or zero.
 let noted_type : bytes -> u32 -> u32 :=
   | e node -> (
-    let number := load_half e (mark_row node);
+    let number := load_word e (mark_row node);
     match number with
       | 0 -> 0
       | _ -> resolve e (elaborate_type_base + (number - 1) * 16)
   )
 
 let mark_meaning : bytes -> u32 -> u32 -> u32 :=
-  | e name meaning -> store_half e (mark_row name + 2) meaning
+  | e name meaning -> store_word e (mark_row name + 4) meaning
+
+let meaning_mark : bytes -> u32 -> u32 :=
+  | e name -> load_word e (mark_row name + 4)
 
 // Mark the binder of a local that was lent exclusively. One is what ownership.lyr
 // keeps of such a local.

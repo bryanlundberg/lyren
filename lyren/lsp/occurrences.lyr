@@ -21,12 +21,15 @@ let found_name := (
 
 // A word for each byte of the source stands behind the tables of the group filter. Where
 // a name starts it holds the offset of the name that introduces it, counted from one, in
-// 17 bits, whether that one is the label of a field, and the length of the name.
+// 18 bits, whether that one is the label of a field, and the length of the name in 13.
+// A longer name gets no word.
 let occurrence_base  := group_arena_size
 
-let occurrence_label := 131072
+let occurrence_label := 262144
 
-let occurrence_unit  := 262144
+let occurrence_unit  := 524288
+
+let longest_name     := 8191
 
 let kind_clause      := 13
 
@@ -130,13 +133,11 @@ let note_name : bytes -> bytes -> u32 -> u32 -> u32 :=
     let start  := node_start b name;
     let from   := node_start b origin;
     let length := node_end b name - start;
-    let label  := match stands_for_field g from with
-      | true  -> occurrence_label
-      | false -> 0;
-    let word := length * occurrence_unit + label + from + 1;
+    let label  := load_word g (occurrence_row from) / occurrence_label % 2;
+    let word   := (length * 2 + label) * occurrence_label + from + 1;
     match true with
-      | _ when 16381 < length - 1 -> 0
-      | _ when wildcard b name    -> 0
+      | _ when longest_name - 1 < length - 1 -> 0
+      | _ when wildcard b name               -> 0
       | _ when spells_name b start (start + length) ->
         store_word g (occurrence_row start) word
       | _                                           -> 0
@@ -311,10 +312,9 @@ let list_name : bytes -> bytes -> u32 -> u32 :=
     let start := node_start b name;
     let end   := node_end   b name;
     match true with
-      | _ when end = start           -> 0
-      | _ when 16381 < end - start   -> 0
-      | _ when 0 < length_at g start -> 0
-      | _ when wildcard b name       -> 0
+      | _ when longest_name - 1 < end - start - 1 -> 0
+      | _ when 0 < length_at g start              -> 0
+      | _ when wildcard b name -> 0
       | _ when spells_name b start end ->
         keep_spelling b g name start (end - start)
       | _                              -> 0

@@ -38,9 +38,12 @@ let clause_literal : bytes -> bytes -> u32 -> u32 -> u32 :=
 let closed_literal : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v at node -> (
     let number := node_number node;
-    let fact   := closed_clause + number / 256;
-    let kind   := packed tree_clauses (number % 256) 1 fact;
-    new_record b v at kind (node_start b node) (node_end b node) 0
+    let kind   := packed tree_clauses (number % 256) 1 closed_clause;
+    let leaf   := new_record b v at kind (node_start b node) (node_end b node) 0;
+    let _      := match leaf with
+      | 0 -> 0
+      | _ -> number_name b leaf (number / 256);
+    leaf
   )
 
 let last_binding : bytes -> u32 -> u32 :=
@@ -128,20 +131,22 @@ let typed_literal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // let x : t := e writes behind it, or zero. The parser makes a node after its parts, so
 // the search goes from the name to the end of its declaration.
 let captured_type : bytes -> u32 -> u32 -> u32 :=
-  | b name node -> (
-    let first := first_child b node;
-    match true with
-      | _ when 0 < first_child b name              -> first_child b name
-      | _ when opposite (node < load_word b 20)    -> 0
-      | _ when node_kind b node = tree_declaration -> 0
-      | _ when node_kind b node = tree_ascription -> match first = name with
-        | true  -> next_sibling b name
-        | false -> captured_type b name (node + 20)
-      | _ when node_kind b node = tree_binding -> match first_child b first = name with
-        | true  -> signed_type b first
-        | false -> captured_type b name (node + 20)
-      | _                                      -> captured_type b name (node + 20)
-  )
+  | b name node -> match true with
+    | _ when 0 < first_child b name              -> first_child b name
+    | _ when opposite (node < load_word b 20)    -> 0
+    | _ when node_kind b node = tree_declaration -> 0
+    | _ -> (
+      let kind  := node_kind b node;
+      let first := first_child b node;
+      match true with
+        | _ when kind = tree_ascription -> match first = name with
+          | true  -> next_sibling b name
+          | false -> captured_type b name (node + 20)
+        | _ when kind = tree_binding    -> match first_child b first = name with
+          | true  -> signed_type b first
+          | false -> captured_type b name (node + 20)
+        | _                             -> captured_type b name (node + 20)
+    )
 
 let signed_type : bytes -> u32 -> u32 :=
   | b patterns -> (

@@ -1,7 +1,7 @@
 // Make values, resources and captures, in the value records of arena.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, put4)
+let env.s0.mem.(bytes, get4, put4)
 
 // What a loan lends, or the value itself.
 let lent_value : bytes -> u32 -> u32 :=
@@ -11,12 +11,11 @@ let lent_value : bytes -> u32 -> u32 :=
 
 let new_value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | v kind first second third at -> (
-    let value := load_word v 12;
-    let last  := run_value_base + run_value_limit * 16;
-    match true with
-      | _ when run_halted v      -> 0
-      | _ when last < value + 16 -> exceeded v exceeded_values at
-      | _ -> (
+    let value := get4 (v, 12);
+    let last  := get4 (v, run_last_place);
+    match last < value with
+      | true  -> no_value v at
+      | false -> (
         let _ := put4 (v, 12, value + 16);
         let _ := put4 (v, value, kind);
         let _ := put4 (v, value + 4,  first);
@@ -25,6 +24,11 @@ let new_value : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         value
       )
   )
+
+let no_value : bytes -> u32 -> u32 :=
+  | v at -> match run_halted v with
+    | true  -> 0
+    | false -> exceeded v exceeded_values at
 
 let plain_value : bytes -> u32 -> u32 -> u32 -> u32 :=
   | v kind first at -> new_value v kind first 0 0 at
@@ -103,7 +107,8 @@ let prepare_values : bytes -> u32 :=
     let _ := make_shared v shared_turns    value_unit   0;
     let _ := make_shared v shared_captures value_unit   0;
     let _ := make_prelude_values v 0;
-    store_word v 12 (shared_value shared_count)
+    let _ := store_word v 12 (shared_value shared_count);
+    forget_events v
   )
 
 let owns_field : bytes -> u32 -> bool :=
@@ -181,10 +186,11 @@ let still_owned : bytes -> u32 -> bool :=
     | true  -> 0 < value_second v capture
     | false -> false
 
-// A walk over records that were made one after the other takes a step for each four.
+// A walk over records that were made one after the other takes a step for each four. The
+// first record counts, see run_value_base. Another choice changes the steps of some runs.
 let pass_record : bytes -> u32 -> u32 :=
   | v record -> match record / 16 % 4 with
-    | 1 -> take_steps v 1
+    | 3 -> take_steps v 1
     | _ -> 0
 
 // Whether a value is a future or a task, which .await consumes, or an option

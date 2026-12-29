@@ -584,14 +584,14 @@ next source. The filter prints `L<reason>@<offset>` and traps.
 
 | Reason | Limit |
 | --- | --- |
-| 1 | 131,071 source bytes. The filter stops reading one byte past it. |
-| 2 | 32,768 tokens, including the end token and the signs that a block adds |
-| 3 | 32,760 nodes, with those that the [checker](../elaborate/README.md) adds |
+| 1 | 262,143 source bytes. The filter stops reading one byte past it. |
+| 2 | 65,536 tokens, including the end token and the signs that a block adds |
+| 3 | 65,520 nodes, with those that the [checker](../elaborate/README.md) adds |
 | 4 | 32 nested expression, operand and hole levels |
 | 5 | 1,024 missing and error nodes |
 | 6 | 4 loop steps per token, the tokens of every hole included, plus 64 |
 | 7 | Tree height 64, so `x + x + ...` stops at 62 operators |
-| 8 | 200,000 bytes of filter output, a tree or a layout |
+| 8 | 400,000 bytes of filter output, a tree or a layout |
 
 The nesting limit bounds the native call depth of the descent: 15
 nested parentheses or brackets, 10 nested callbacks, 15 nested matches
@@ -605,16 +605,16 @@ at 61 indices. A handler that starts with a binding, as in
 so the height stops the 21st and the nesting limit stops deeper input
 while it descends. The height limit bounds every consumer that walks the
 tree. A row of effects is one node, so `let f : a / e, ..., e := g` with
-16,380 effects, as many as the token limit admits, is as tall as a row of
-two, and the 16,381st fails the token limit. Every parser loop takes a
+32,764 effects, as many as the token limit admits, is as tall as a row of
+two, and the 32,765th fails the token limit. Every parser loop takes a
 step before it reads a token and advances by at least one token or ends,
 so the step budget only turns a defect into a failure.
 
-The arena takes 1,419,552 bytes. On Apple silicon a 49,801-byte unit of
+The arena takes 2,839,040 bytes. On Apple silicon a 49,801-byte unit of
 600 declarations, about 15,000 tokens, took 0.29 s to read and parse,
 0.41 s including the 69,614-byte observation and 0.48 s including its
 layout. Formatting that layout again gave the same bytes. Dense code
-reaches the token limit near 104 KB.
+reaches the token limit near 208 KB.
 
 ## Literal contents
 
