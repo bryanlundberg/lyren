@@ -87,6 +87,19 @@ comparison buffer, the report checks its length against the expected
 decimal offset and framing. Silent rejections need no comparison buffer.
 Run `"$lyr" exec --dialect full .x/bench/specialization/core/check_statistics.lyr`.
 
+The [report reader](core/rows.lyr) checks all six counters against the
+two-byte label and the exact length of the emitted body. For example,
+the R8 printer emits nine bindings. The row must report one root and
+eight named locals. The fields use the writer's decimal spelling, with
+no padding. LF or NUL ends the row before the host's extra NUL.
+Run the [reader checks](core/check_rows.lyr) after boot from the root.
+
+```bash
+dir=$(mktemp -d .work/rows.XXXXXXXX)
+bash .x/join.sh --raw -- .x/bench/specialization/core/check_rows.lyr > "$dir/check.lyr"
+"$lyr" exec --dialect full --interpret "$dir/check.lyr"
+```
+
 The [report writer](../core/csv.lyr) appends four setup fields after
 the label and seven result fields after the verifier counts. These
 suffixes take at most 45 and 78 bytes respectively, including the LF.

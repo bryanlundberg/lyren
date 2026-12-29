@@ -1,0 +1,59 @@
+// The report has the label and the actual S0 body. Check a successful
+// verifier's six counters against both before publishing any of them.
+let env.core.(
+  array.(slice),
+  effect.(diverge),
+  mem.(ref),
+  num.(u8, u32),
+  option.(none, option, some),
+)
+let env.std.num.words.(places, read_decimal, spells)
+let env.x.(
+  bench.core.answers.(captured_line, verifier_line),
+  bench.specialization.core.contract.(limits, scenario, tree_size),
+)
+
+// The host adds one NUL after the verifier's own delimiter.
+let {pub} checked_row :
+  ref (slice u8) -> u32 -> ref (slice u8) -> option u32 / diverge :=
+  | id bytes row when (slice.len id = 2) ∧ slice.len row ≤ 67 -> (
+    let mode := scenario (u32 id[0]);
+    let size := tree_size (u32 id[1]);
+    match (mode, size, captured_line verifier_line row) with
+      | (some (kind, _), some (depth, n), some end) -> (
+        let (steps, joins, locals, ceiling) := limits kind depth n;
+        match bytes with
+          | _ when bytes ≤ ceiling -> counters row (n, steps, joins, locals, bytes) end
+          | _                      -> none
+      )
+      | _                                           -> none
+  )
+  | _ _ _ -> none
+
+// The verifier counts the root separately from the named locals.
+let counters :
+  ref (slice u8) -> (u32, u32, u32, u32, u32) -> u32 -> option u32 / diverge :=
+  | row (n, steps, joins, locals, bytes) end -> (
+    let a := field row n (some 0);
+    let b := field row 1      a;
+    let c := field row steps  b;
+    let d := field row joins  c;
+    let e := field row locals d;
+    match number row bytes e with
+      | some last when last = end -> some end
+      | _                         -> none
+  )
+
+let field : ref (slice u8) -> u32 -> option u32 -> option u32 / diverge :=
+  | row value start -> match number row value start with
+    | some stop when stop < slice.len row ∧ (row[stop] = 44) -> some (stop + 1)
+    | _                                                      -> none
+
+let number : ref (slice u8) -> u32 -> option u32 -> option u32 / diverge :=
+  | row value (some at) -> (
+    match read_decimal row at with
+      | spells (word := n, stop := end)
+        when (n = value) ∧ (end - at = places 1 10 value) -> some end
+      | _ -> none
+  )
+  | _ _ none -> none
