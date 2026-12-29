@@ -3,11 +3,12 @@ let env.core.(
   array.(slice),
   bool.(bool, true),
   effect.(state),
-  mem.(mut),
+  mem.(mut, ref),
   num.(u8, u32),
   option.(none, option, some),
+  result.(err),
 )
-let env.std.encoding.quoted.(write_byte)
+let env.std.encoding.quoted.(read_byte, width, write_byte)
 
 let {package} number : mut (slice u8) -> u32 / state :=
   | row -> numbered row 0
@@ -50,11 +51,24 @@ let framed : mut (slice u8) -> (u32, u32) -> u8 -> u32 -> () / state :=
   )
   | _ _ _ _ -> ()
 
-// The next index must match both the fixture and the width of the input.
-let {package} spans : u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | start stop end width true when start ≤ stop ∧ (width = stop - start) ->
-    written (some stop) (some end)
+// A bare quote is a delimiter even with more bytes after it. Check both
+// absolute positions in the caller's row, without slicing off its guards.
+let {package} spans :
+  ref (slice u8) -> ref (slice u8) -> (u32, u32) -> u32 -> bool -> u32 :=
+  | row data (start, stop) end true
+    when start < stop ∧ stop ≤ slice.len row ∧ (width data = stop - start) ->
+      written (some stop) (some end)
+        * delimiter_at row start
+        * delimiter_at row (stop - 1)
   | _ _ _ _ _ -> 0
+
+let delimiter_at : ref (slice u8) -> u32 -> u32 :=
+  | row at when at < slice.len row ∧ (row[at] = 34) -> (
+    match read_byte row at with
+      | err place when place = at -> 1
+      | _                         -> 0
+  )
+  | _ _ -> 0
 
 let written : option u32 -> option u32 -> u32 :=
   | none none -> 1
