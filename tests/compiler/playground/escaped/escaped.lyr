@@ -6,33 +6,36 @@ let env.core.(
   bool.(bool, decide_bool, false, true),
   effect.(diverge),
   num.(u32),
+  option.(none, option, some),
   text.(bytes),
 )
+let env.std.text.rules.substrings.(is_at, next_span)
 
 let {pub} escaped_matches : bytes -> bytes -> u32 -> u32 -> bool / diverge :=
-  | html text start end -> walk html text start end 0
+  | html text start end -> walk html text start end 0 (slice.len text)
 
-let walk : bytes -> bytes -> u32 -> u32 -> u32 -> bool / diverge :=
-  | _ text i end j when i = end -> decide_bool (j = slice.len text)
-  | html text i end j when i < end ∧ i < slice.len html ∧ j < slice.len text -> (
-    match html[i] with
-      | 60   -> false
-      | 62   -> false
-      | 38   -> (
-        match reference_matches html i end (u32 text[j]) with
-          | true  -> walk html text (i + 5) end (j + 1)
+let walk : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool / diverge :=
+  | _ _ i end j stop when i = end -> decide_bool (j = stop)
+  | html text i end j stop
+    when i < end ∧ i < slice.len html ∧ j < stop ∧ j < slice.len text -> (
+      match html[i] with
+        | 60   -> false
+        | 62   -> false
+        | 38   -> (
+          match entity_matches html i end (u32 text[j]) with
+            | true  -> walk html text (i + 5) end (j + 1) stop
+            | false -> false
+        )
+        | byte -> match decide_bool (byte = text[j]) with
+          | true  -> walk html text (i + 1) end (j + 1) stop
           | false -> false
-      )
-      | byte -> match decide_bool (byte = text[j]) with
-        | true  -> walk html text (i + 1) end (j + 1)
-        | false -> false
-  )
-  | _ _ _ _ _ -> false
+    )
+  | _ _ _ _ _ _ -> false
 
 // After '&', require exactly '#', two decimal digits and a semicolon.
 // Compare the expected digits directly so a short reference cannot
 // consume any part of the closing tag.
-let reference_matches : bytes -> u32 -> u32 -> u32 -> bool :=
+let entity_matches : bytes -> u32 -> u32 -> u32 -> bool :=
   | html i end byte when byte < 100 ∧ i + 4 < end ->
     at html (i + 1) 35
       ∧ at html (i + 2) (48 + div byte 10)
@@ -43,3 +46,88 @@ let reference_matches : bytes -> u32 -> u32 -> u32 -> bool :=
 let at : bytes -> u32 -> u32 -> bool :=
   | html i expected when i < slice.len html -> decide_bool (u32 html[i] = expected)
   | _ _ _ -> false
+
+// The reference lists E1..E29, E46, E50..E57, E64, E65 and L1..L6.
+// Compare both copies of the code independently of the message table.
+let {pub} reference_matches :
+  bytes -> bytes -> u32 -> u32 -> (bytes, bytes, bytes, bytes) -> bool / diverge :=
+  | html table start stop tags -> rows html table start stop tags 0 0
+
+let rows :
+  bytes -> bytes -> u32 -> u32 -> (bytes, bytes, bytes, bytes) -> u32 -> u32 ->
+    bool / diverge :=
+  | _ table i stop _ j 46 when i = stop -> decide_bool (j = slice.len table)
+  | _ _ _ _ _ _ 46 -> false
+  | html table i stop tags j row when i < stop -> (
+    let (opening, middle, title, hint) := tags;
+    let letter := match row < 40 with
+      | true  -> 69
+      | false -> 76;
+    let number := code_number row;
+    let width  := match number < 10 with
+      | true  -> 2
+      | false -> 3;
+    let id    := i + slice.len opening;
+    let label := id + width + slice.len middle;
+    let valid := is_at opening html i
+      ∧ code html id letter number
+      ∧ is_at middle html (id + width)
+      ∧ code html label letter number
+      ∧ at html (label + width) 32
+      ∧ code table j letter number
+      ∧ at table (j + width) 9;
+    match valid with
+      | false -> false
+      | true  -> (
+        let h := label + width + 1;
+        let t := j + width + 1;
+        match fields html table h t title hint with
+          | some (a, b) -> rows html table a stop tags b (row + 1)
+          | none        -> false
+      )
+  )
+  | _ _ _ _ _ _ _ -> false
+
+let code_number : u32 -> u32 :=
+  | row when row < 29 -> row + 1
+  | 29                -> 46
+  | row when row < 38 -> 50 + (row - 30)
+  | row when row < 40 -> 64 + (row - 38)
+  | row               -> 1 + (row - 40)
+
+let code : bytes -> u32 -> u32 -> u32 -> bool :=
+  | text i letter n when n < 10 -> at text i letter ∧ at text (i + 1) (48 + n)
+  | text i letter n -> (
+    let tens := 48 + div n 10;
+    let ones := 48 + mod n 10;
+    at text i letter ∧ at text (i + 1) tens ∧ at text (i + 2) ones
+  )
+
+// Titles and hints are nonempty fields delimited by TAB and LF.
+let fields :
+  bytes -> bytes -> u32 -> u32 -> bytes -> bytes -> option (u32, u32) / diverge :=
+  | html table i j title hint -> match field html table i j title 9 with
+    | some (a, b) -> field html table a b hint 10
+    | none        -> none
+
+let field :
+  bytes -> bytes -> u32 -> u32 -> bytes -> u32 -> option (u32, u32) / diverge :=
+  | html table i j tag delimiter -> (
+    let end := field_end table j;
+    match next_span tag html i with
+      | some (last, after) when j < end ∧ at table end delimiter -> (
+        match walk html table i last j end with
+          | true  -> some (after, end + 1)
+          | false -> none
+      )
+      | _                                                        -> none
+  )
+
+let field_end : bytes -> u32 -> u32 :=
+  | table j when j < slice.len table -> (
+    match table[j] with
+      | 9  -> j
+      | 10 -> j
+      | _  -> field_end table (j + 1)
+  )
+  | _ j -> j
