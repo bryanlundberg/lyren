@@ -40,6 +40,14 @@ upper middle sample for an even run count. A missing program gives ` |`.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_cells.lyr`
 to check the exact text, sample selection and short buffers.
 
+The AWFY report reads [one row per program](awfy/programs.tsv) in run order.
+The [reader](core/programs.lyr) takes the source stem, three tab-separated
+harness arguments and the expected first line. Keep the answer independent
+of the iteration count. For example, CD runs 250 iterations and expects
+`CD 10830`. The report requires twelve rows and a final LF.
+Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_programs.lyr`
+to check the field boundaries and rejection of malformed rows.
+
 ## Native process probe
 
 The [native report](native.lyr) uses the [comparison driver](../compare.lyr)

@@ -6,7 +6,7 @@
 // Each round runs every program once and starts with another one, and the first round
 // does not count.
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, size)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -19,7 +19,8 @@ let main : u32 -> u32 :=
     let _    := out (literal "| Benchmark | Lyren | C++ | Rust | Go | Zig | ");
     let _    := out (literal "MoonBit | Node |\n");
     let _ := out (literal "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
-    all_rows (lyr, dir) runs 0
+    let table := file (literal ".x/bench/awfy/programs.tsv");
+    all_rows (lyr, dir) runs (buffer table) 0 0
   )
 
 // A line for each column that has times, and one for each checkout.
@@ -112,45 +113,35 @@ let version_call : u32 -> u32 :=
     | 5 -> cat (literal "cat\t") (arg 5) (literal "/moonbit/version")
     | _ -> literal "node\t--version"
 
-let all_rows : (u32, u32) -> u32 -> u32 -> u32 :=
-  | tools runs i -> match i with
-    | _ when i = program_count -> 0
+// A record buffer includes one trailing NUL after the last LF.
+let all_rows : (u32, u32) -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | tools runs data start i -> match i with
+    | _ when i = program_count -> ensure (start + 1 = size data) "Extra program.\n"
     | _ -> (
-      let _ := print_row tools runs i;
-      all_rows tools runs (i + 1)
+      let (valid, a, b, end) := program_at data start;
+      let _      := ensure valid "Invalid benchmark row.\n";
+      let name   := record_bytes data start a;
+      let call   := record_bytes data (a + 1) b;
+      let answer := record_bytes data (b + 1) end;
+      let _      := print_row tools runs (name, call, answer);
+      all_rows tools runs data (end + 1) (i + 1)
     )
 
 let program_count := 12
 
-let print_row : (u32, u32) -> u32 -> u32 -> u32 :=
-  | tools runs i -> (
-    let (lyr, dir)   := tools;
-    let (name, call) := program_at i;
+let print_row : (u32, u32) -> u32 -> (u32, u32, u32) -> u32 :=
+  | tools runs program -> (
+    let (lyr, dir) := tools;
+    let (name, call, answer) := program;
     let stride := 4 + 4 * runs;
     let table  := alloc (stride * column_count);
-    let _      := store_word table 0 (build_lyren lyr dir (literal name));
+    let _      := store_word table 0 (build_lyren lyr dir name);
     let _      := store_calls table stride call 1;
-    let _      := rounds table stride i runs 0;
-    let _      := out (cat (literal "| `") (literal name) (literal "` |"));
+    let _      := rounds table stride answer runs 0;
+    let _      := out (cat (literal "| `") name (literal "` |"));
     let _      := print_cells table stride 0;
     out (lf 0)
   )
-
-// The name of a program, and what the original calls it with how many iterations.
-let program_at : u32 -> (bytes, bytes) :=
-  | i -> match i with
-    | 0  -> ("json", "Json\t1\t100")
-    | 1  -> ("cd", "CD\t1\t250")
-    | 2  -> ("havlak", "Havlak\t1\t1500")
-    | 3  -> ("bounce", "Bounce\t1\t1500")
-    | 4  -> ("list", "List\t1\t1500")
-    | 5  -> ("mandelbrot", "Mandelbrot\t1\t500")
-    | 6  -> ("nbody", "NBody\t1\t250000")
-    | 7  -> ("permute", "Permute\t1\t1000")
-    | 8  -> ("queens", "Queens\t1\t1000")
-    | 9  -> ("sieve", "Sieve\t1\t3000")
-    | 10 -> ("storage", "Storage\t1\t1000")
-    | _  -> ("towers", "Towers\t1\t600")
 
 let build_lyren : u32 -> u32 -> u32 -> u32 :=
   | lyr dir name -> (
@@ -168,28 +159,28 @@ let build_lyren : u32 -> u32 -> u32 -> u32 :=
     path
   )
 
-let store_calls : bytes -> u32 -> bytes -> u32 -> u32 :=
+let store_calls : bytes -> u32 -> u32 -> u32 -> u32 :=
   | table stride call column -> match column with
     | _ when column = column_count -> 0
     | _ -> (
       let path := harness column;
       let argv := match path with
         | 0 -> 0
-        | _ -> append path (literal call);
+        | _ -> append path call;
       let _ := store_word table (column * stride) argv;
       store_calls table stride call (column + 1)
     )
 
 let rounds : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | table stride program runs i -> match i with
+  | table stride answer runs i -> match i with
     | _ when runs < i -> 0
     | _ -> (
-      let _ := round table stride program i 0;
-      rounds table stride program runs (i + 1)
+      let _ := round table stride answer i 0;
+      rounds table stride answer runs (i + 1)
     )
 
 let round : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | table stride program i j -> match j with
+  | table stride answer i j -> match j with
     | _ when j = column_count -> 0
     | _ -> (
       let column := (i + j) % column_count;
@@ -198,17 +189,17 @@ let round : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _      := match argv with
         | 0 -> 0
         | _ -> (
-          let us := timed argv column program;
+          let us := timed argv column answer;
           ensure (keep_time table row i us) "Missing timing slot.\n"
         );
-      round table stride program i (j + 1)
+      round table stride answer i (j + 1)
     )
 
 // The microseconds of one run. Those of a program in Lyren go from the start of its
 // process to its end, and the original tells how long its benchmark took without the
 // start.
 let timed : u32 -> u32 -> u32 -> u32 :=
-  | argv column program -> (
+  | argv column answer -> (
     let (start, ns) := host_monotonic 0;
     let status := capture_in argv (literal ".x/bench/awfy/request.json") 0;
     let (stop, end) := host_monotonic 0;
@@ -219,7 +210,7 @@ let timed : u32 -> u32 -> u32 -> u32 :=
     match column with
       | 0 -> (
         let line := slice text 0 (line_end (buffer text) 0);
-        let _    := ensure (same line (literal (expected program))) "A wrong answer.\n";
+        let _    := ensure (same line answer) "A wrong answer.\n";
         us
       )
       | _ -> (
@@ -228,22 +219,6 @@ let timed : u32 -> u32 -> u32 -> u32 :=
         time
       )
   )
-
-// The first line of a program whose answers are those that the original asks for.
-let expected : u32 -> bytes :=
-  | i -> match i with
-    | 0  -> "Json 100"
-    | 1  -> "CD 10830"
-    | 2  -> "Havlak 6102 5213"
-    | 3  -> "Bounce 1500"
-    | 4  -> "List 1500"
-    | 5  -> "Mandelbrot 3233055"
-    | 6  -> "NBody 1"
-    | 7  -> "Permute 1000"
-    | 8  -> "Queens 1000"
-    | 9  -> "Sieve 3000"
-    | 10 -> "Storage 1000"
-    | _  -> "Towers 600"
 
 let print_cells : bytes -> u32 -> u32 -> u32 :=
   | table stride column -> match column with
