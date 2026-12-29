@@ -80,11 +80,13 @@ any stage fails the fixture.
 The full program imports the [observation plan](plan/plan.lyr) as
 `env.plan`. It captures the verdict and rejects an empty reply or one
 longer than 256 bytes. The plan requires exactly one LF at the end of
-the reply before removing it. Only the complete line `accepted` followed
+a nonempty verdict. An LF alone reports an empty verdict. A single
+byte other than LF reports a malformed reply, even if the next byte
+outside the given length is LF. Only the complete line `accepted` followed
 by LF permits a run. Previously a reply of `accepted!` without LF lost
 the last byte and ran the fixture. The controls check this reply, an
-extended acceptance with LF and a reply containing two lines. The driver appends the whole
-line only after success. For separate checks, `observe --check DIR/`
+extended acceptance with LF and a reply containing two lines. The
+driver appends the whole line only after success. For separate checks, `observe --check DIR/`
 prints the verdict and `observe --run DIR/` runs the last checked image.
 After the pin listing matches, the controls also check the
 [`unwind` pins](pins.md) one at a time. Each must return exactly

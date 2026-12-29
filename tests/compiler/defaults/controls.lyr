@@ -9,7 +9,10 @@ let env.core.(
   text.(str, string),
 )
 
-let env.plan.(malformed_verdict, observation, only_checked, run_if_accepted)
+let env.plan.(
+  empty_verdict, malformed_verdict, observation, only_checked, run_if_accepted,
+  verdict_only
+)
 
 let env.std.(
   host.(
@@ -206,6 +209,7 @@ let controls : str -> option string -> () / async, diverge, fail str, io, proces
     repeated_verdict path;
     bounds path;
     framing ();
+    short_replies ();
     requests request
   )
 
@@ -433,6 +437,28 @@ let framing : () -> () / diverge, fail str :=
     match observation only_checked (str.bytes "a\nb\n") 4 word with
       | malformed_verdict -> ()
       | _                 -> fail "two verdicts"
+  )
+
+// Removing the final LF must leave a verdict. A lone non-LF byte
+// instead names a broken frame, even if the next buffer byte is LF.
+let short_replies : () -> () / diverge, fail str :=
+  | () -> (
+    let word := str.bytes "accepted";
+    match observation run_if_accepted (str.bytes "") 0 word with
+      | empty_verdict -> ()
+      | _             -> fail "missing verdict";
+    match observation run_if_accepted (str.bytes "\n") 1 word with
+      | empty_verdict -> ()
+      | _             -> fail "blank scenario verdict";
+    match observation only_checked (str.bytes "\n") 1 word with
+      | empty_verdict -> ()
+      | _             -> fail "blank neighbor verdict";
+    match observation only_checked (str.bytes "x\n") 1 word with
+      | malformed_verdict -> ()
+      | _                 -> fail "short verdict without LF";
+    match observation only_checked (str.bytes "x\n") 2 word with
+      | verdict_only 1 -> ()
+      | _              -> fail "one byte verdict"
   )
 
 // Use one full chunk and a NUL followed by LF. The copy must continue
