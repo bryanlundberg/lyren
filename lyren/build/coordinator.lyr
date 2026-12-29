@@ -4,26 +4,66 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc)
 
-let cancel_reason := "cancel"
+let cancel_reason     := "cancel"
 
-let policy_reason := "policy-change"
+let policy_reason     := "policy-change"
 
-let stop_leaf     := "/stopped"
+let stop_leaf         := "/stopped"
+
+let authority_version := "lyren-b0-authority-v1\n"
+
+// The controller creates both paths exclusively. Write the private file
+// before the directory exists so it cannot be a child of the store.
+let init_leases : u32 -> u32 -> u32 :=
+  | dir path -> (
+    let _ := nothing_at 4;
+    let _ := ensure (starts dir  "/") "Expected an absolute lease store.";
+    let _ := ensure (starts path "/") "Expected an absolute lease key file.";
+    let _ := match path_status dir with
+      | absent_path -> 0
+      | _           -> fail "Expected a fresh lease store.";
+    let _ := match same dir path with
+      | true  -> fail "Keep the key outside the lease store."
+      | false -> 0;
+    let _ := match path_status path with
+      | absent_path -> 0
+      | _           -> fail "Expected a fresh lease key file.";
+    let secret := alloc 32;
+    let _   := ensure (fill_random secret 0 32 = 32) "Could not generate a lease key.";
+    let key := literal secret;
+    let verifier := shared_digest key;
+    let _        := ensure (length verifier = 64) "Could not identify the lease key.";
+    let stamp    := checkpoint_digest (literal authority_version) verifier;
+    let _        := checkpoint_file path key;
+    let _        := ensure (host_make_folder (448, buffer dir) = 0)
+      "Could not create a fresh lease store.";
+    checkpoint_file (authority_path dir) (append stamp verifier)
+  )
+
+let authority_path : u32 -> u32 :=
+  | dir -> append dir (literal "/authority")
 
 // Close this generation permanently. A new policy needs a fresh store.
 // The exclusive root lock orders a stop with every claim, replay and
 // commit. It never needs a request lock or waits for a worker to return.
 let stop_leases : u32 -> u32 -> u32 :=
   | dir reason -> (
-    let _ := nothing_at 4;
+    let _ := nothing_at 5;
     let _ := check_lease_dir dir;
     let _ := match reason with
       | _ when matches reason cancel_reason -> 0
       | _ when matches reason policy_reason -> 0
       | _                                   -> fail "Expected cancel or policy-change.";
-    let lock := lease_lock dir 2;
-    let path := append dir (literal stop_leaf);
-    let _    := match path_status path with
+    let key      := option 4;
+    let _        := ensure (starts key "/") "Expected an absolute lease key file.";
+    let secret   := read_slot (buffer key) 32;
+    let _        := ensure (length secret = 32) "Lease control denied.";
+    let verifier := shared_digest secret;
+    let lock     := lease_lock dir 2;
+    let row      := lease_authority dir;
+    let _        := ensure (same verifier (slice row 64 128)) "Lease control denied.";
+    let path     := append dir (literal stop_leaf);
+    let _        := match path_status path with
       | absent_path -> checkpoint_file path reason
       | _ -> ensure (same (read_slot (buffer path) 13) reason)
         "Lease store already closed with another reason.";
@@ -34,6 +74,16 @@ let check_lease_dir : u32 -> u32 :=
   | dir -> (
     let _ := ensure (starts dir "/") "Expected an absolute lease store.";
     ensure (standing_kind dir = 4) "Expected an existing lease store."
+  )
+
+// Read the public verifier only. Missing or damaged metadata does not
+// turn a store into an unmanaged generation.
+let lease_authority : u32 -> u32 :=
+  | dir -> (
+    let row      := read_slot (buffer (authority_path dir)) 128;
+    let verifier := verified_image (literal authority_version) row;
+    let _        := ensure (length verifier = 64) "Invalid lease authority.";
+    row
   )
 
 let lease_lock : u32 -> u32 -> u32 :=
@@ -67,14 +117,20 @@ let coordinate : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // the store. Never turn a stop into permission to retry locally.
 let active_store : u32 -> u32 -> u32 -> u32 :=
   | root start temp -> (
-    let gate := lease_lock root 1;
+    let gate  := lease_lock root 1;
+    let row   := read_slot (buffer (authority_path root)) 128;
+    let owner := load_word (scratch 0) control_cell;
+    let _     := match same owner row with
+      | true  -> 0
+      | false -> (
+        let _ := discard_staged temp;
+        fail "Lease authority changed."
+      );
     let path := append root (literal stop_leaf);
     match path_status path with
       | absent_path -> gate
       | _ -> (
-        let _ := match temp with
-          | 0 -> 0
-          | _ -> io_result (remove_file temp);
+        let _      := discard_staged temp;
         let reason := read_slot (buffer path) 13;
         match reason with
           | _ when matches reason cancel_reason -> (
@@ -88,6 +144,10 @@ let active_store : u32 -> u32 -> u32 -> u32 :=
           | _                                   -> fail "Invalid lease stop record."
       )
   )
+
+let discard_staged : u32 -> u32 :=
+  | 0    -> 0
+  | temp -> io_result (remove_file temp)
 
 let claim_lease : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | dir state key start -> (

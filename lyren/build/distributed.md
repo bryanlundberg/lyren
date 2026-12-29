@@ -116,10 +116,11 @@ Expect `worker.accepted` then `action.built` on the first run. The second
 has `action.exact` and no worker event. The option applies to `build`, `test`,
 `task` and `ci`. Add [`--lease-ms N`](leases.md) immediately after the worker
 path to reject replies at or after the client's monotonic deadline.
-Follow it with [`--lease-store DIR`](leases.md#recover-a-local-decision)
+The controller first runs [`lyr --init-leases DIR KEYFILE`](leases.md#control-access).
+Clients can then add [`--lease-store DIR`](leases.md#recover-a-local-decision)
 to serialize identical requests and recover committed results on one host.
-Use [`--stop-leases DIR`](leases.md#stop-a-generation) to close that
-generation on cancellation or a policy change.
+Only the controller needs the file for [`--stop-leases DIR cancel KEYFILE` or
+`--stop-leases DIR policy-change KEYFILE`](leases.md#stop-a-generation).
 Only a binary or suite that still needs C0 after the enabled
 reuse checks can start a worker. Linking, specialization, suite expansion,
 diagnostics, publication and execution of tests stay with the client.
@@ -612,8 +613,9 @@ nor a speedup.
    The [local coordinator](leases.md#recover-a-local-decision) exercises
    expiry, lost acknowledgments and restart. The [dispatch tag](leases.md#identify-one-dispatch)
    rejects old replies even when the input is unchanged. The [stop command](leases.md#stop-a-generation)
-   closes the generation while a worker runs. Before adding a network
-   worker, authenticate the assignment and policy owner. Require at most
+   requires a generation key and can close the store while a worker runs.
+   Before adding a network worker, authenticate both ends of the transport
+   and bind assignments to worker identities. Require at most
    one commit per node and no installation after revocation. Deny unapproved
    reads, writes and platform mismatches. Keep remote execution opt-in.
 4. Add parallel workers, then complete Coda checkpoints, then eligible suite

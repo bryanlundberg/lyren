@@ -1,0 +1,53 @@
+// Append to the policy definitions in lyren/build/leases.md. Model key
+// verifiers by equality classes. A worker assignment carries no key.
+let credential : type 0 := (
+  | no_key
+  | presented nat
+)
+
+let permission :=
+  | (owner : nat) (key : credential) : type 0 -> (
+    | denied
+    | granted (key = presented owner)
+  )
+
+let verify :=
+  | (owner id : nat) (answer : comparison id owner) : permission owner (presented id) ->
+    elim (
+      | (v : comparison id owner) -> permission owner (presented id)
+    ) denied (| (p : id = owner) -> granted (| i -> presented (p i))) answer
+
+let authenticate :=
+  | (owner : nat) (key : credential) : permission owner key ->
+    elim (| (k : credential) -> permission owner k) denied (
+      | (id : nat) -> verify owner id (check id owner)
+    ) key
+
+let enact :=
+  | (owner : nat) (key : credential) (x : ledger store receipt) (why : reason)
+    (permit : permission owner key) : ledger store receipt ->
+      elim (
+        | (p : permission owner key) -> ledger store receipt
+      ) x (| (h : key = presented owner) -> apply x (stop why)) permit
+
+let submit :=
+  | (owner : nat) (key : credential) (x : ledger store receipt) (why : reason)
+    : ledger store receipt -> enact owner key x why (authenticate owner key)
+
+let worker_cannot_stop :=
+  | (owner : nat) (x : ledger store receipt) (why : reason)
+    : submit owner no_key x why = x -> refl
+
+let other_generation :=
+  | (owner id : nat) (x : ledger store receipt) (why : reason)
+    (miss : check id owner = different)
+    : submit owner (presented id) x why = x ->
+      | i -> enact owner (presented id) x why (verify owner id (miss i))
+
+let wrong_key :=
+  | (x : ledger store receipt) (why : reason) : submit 1 (presented 2) x why = x ->
+    other_generation 1 2 x why refl
+
+let controller_stops :=
+  | (x : state) (why : reason)
+    : submit 1 (presented 1) (pending (running x), 0) why = blocked why -> refl

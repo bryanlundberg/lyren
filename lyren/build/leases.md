@@ -65,16 +65,16 @@ trusted relay must forward the entire frame unchanged in both directions.
 
 ## Recover a local decision
 
-Place `--lease-store DIR` just after `--lease-ms N`. Use an existing,
-absolute, private directory on a local filesystem. Start with a fresh
-directory for each run and generation. Only trusted participants with the
-same policy may share it. To try a restart after boot, run this in Bash
-from the repository root.
+The controller runs `lyr --init-leases DIR KEYFILE` once per generation.
+Use fresh absolute paths under private directories on a local filesystem.
+Give trusted clients the store path and place `--lease-store DIR` just
+after `--lease-ms N`. Keep the key file outside the store and workspace.
+To try a restart after boot, run this in Bash from the repository root.
 
 ```bash
 lyr=$(cat .work/boot-path)
 trial=$(mktemp -d "$PWD/.work/lease-store.XXXXXXXX")
-mkdir "$trial/store"
+"$lyr" --init-leases "$trial/store" "$trial/operator.key"
 for client in writer reader; do
   cp -R lyren/build/tests/packages "$trial/$client"
   (cd "$trial/$client" && "$lyr" --b0-worker "$lyr" --lease-ms 60000 \
@@ -118,25 +118,47 @@ and atomic same-directory rename. There is no flush for power loss, remote
 preemption, multi-host failover or cleanup policy. The single decision is
 for a worker request. Client builds can each install the same result.
 
+## Control access
+
+Initialization creates a 32-byte random key file (mode 0600), then the
+store (0700). Both creations are exclusive. The 128 bytes of `authority`
+are two lowercase hex SHA-256 digests. The second hashes the raw key.
+The first hashes ASCII `lyren-b0-authority-v1`, LF and the second digest
+in hex. The checksum detects accidental damage. Keep the store private
+to trusted coordinators. Anyone able to write it can replace these bytes.
+
+Only the controller needs the key file. A build validates the public
+record at startup and compares all 128 bytes under the store lock before
+claim, replay, commit or local fallback. The worker protocol carries
+neither the file path nor key bytes. The local child still runs with the
+client's filesystem permissions. A worker that can read the file can
+exercise control. Isolate untrusted workers from both paths using a
+separate account or sandbox before connecting them to a trusted relay.
+
+Missing or corrupt authority fails closed. An older store or a directory
+created with `mkdir` cannot be adopted. Initialization may leave a key or
+an incomplete directory after interruption. Start with two fresh paths.
+If a key is lost, quiesce clients before retiring that generation.
+
 ## Stop a generation
 
-From another process, run `lyr --stop-leases DIR cancel` to cancel pending
-leases, or `lyr --stop-leases DIR policy-change` before switching to a new
-policy. Give the same absolute store directory to every participant.
-Both commands permanently close that generation. Repeating the same
-reason succeeds. A different reason fails and preserves the first one.
-Use a fresh directory to start again.
+From another process, run `lyr --stop-leases DIR cancel KEYFILE` to cancel
+pending leases, or `lyr --stop-leases DIR policy-change KEYFILE` before
+switching policy. A missing key or a verifier mismatch fails even for a
+repeat stop. Both commands permanently close that generation. Repeating
+the same reason succeeds. A different reason fails and preserves the
+first one. Use a fresh store and key to start again.
 
 After boot, run this in Bash from the repository root.
 
 ```bash
 lyr=$(cat .work/boot-path)
 trial=$(mktemp -d "$PWD/.work/lease-stop.XXXXXXXX")
-mkdir "$trial/store"
+"$lyr" --init-leases "$trial/store" "$trial/operator.key"
 cp -R lyren/build/tests/packages "$trial/writer"
 (cd "$trial/writer" && "$lyr" --b0-worker "$lyr" --lease-ms 60000 \
   --lease-store "$trial/store" build //app:run)
-"$lyr" --stop-leases "$trial/store" policy-change
+"$lyr" --stop-leases "$trial/store" policy-change "$trial/operator.key"
 cp -R lyren/build/tests/packages "$trial/blocked"
 if (cd "$trial/blocked" && "$lyr" --b0-worker "$lyr" --lease-ms 60000 \
     --lease-store "$trial/store" --build-trace "$trial/blocked.jsonl" \
@@ -151,7 +173,7 @@ test ! -e "$trial/blocked/.work/dev/app/run.b0"
 Expect `B0 lease policy changed.` and a `lease.policy_changed` event.
 Cancellation reports `lease.cancelled`. The original image remains intact.
 
-The stop command takes the store directory lock exclusively and writes
+The stop command takes the store lock exclusively, checks the key and writes
 `stopped` with the exact reason and no newline. An empty, unreadable or
 invalid record also prevents use. Keep this file for the life of the
 store. A client takes the request lock first and a shared store lock for
@@ -236,12 +258,15 @@ done
   cat tests/dependent/lease_policy.lyr
 } > "$trial/policy.lyr"
 "$lyr" check --dependent "$trial/policy.lyr" || exit 1
+sed '/^let chain :=/,$d' "$trial/policy.lyr" > "$trial/authority.lyr"
+cat tests/dependent/lease_authority.lyr >> "$trial/authority.lyr"
+"$lyr" check --dependent "$trial/authority.lyr" || exit 1
 cat lyren/std/proof/{numbers,words}.lyr tests/dependent/lease_clock.lyr \
   > "$trial/clock.lyr"
 "$lyr" check --dependent "$trial/clock.lyr"
 ```
 
-Expect five successful checks. [Commit examples](../../tests/dependent/lease_commit.lyr)
+Expect six successful checks. [Commit examples](../../tests/dependent/lease_commit.lyr)
 expire attempt 1 at tick 2. Its delayed answer cannot displace attempt 2.
 [Control examples](../../tests/dependent/lease_renew.lyr) cover renewal,
 cancellation, rollback, restart and stale requests. The `takeover` proof
@@ -265,6 +290,14 @@ retains the first reason with zero publications. `winner_stays` preserves
 a prior commit. The store lock implements the assumed ordering. The proof
 does not model filesystem calls or the admission of unrelated cache hits.
 
+[lease_authority.lyr](../../tests/dependent/lease_authority.lyr) gates
+the policy machine's stop operation. A grant carries evidence that the
+presented verifier equals the generation's verifier. For any ledger and
+either reason, `worker_cannot_stop` preserves the ledger without a key and
+`other_generation` preserves it whenever comparison reports a mismatch.
+The model assumes faithful verifier comparison and represents verifiers
+by equality classes. It does not prove key secrecy or process isolation.
+
 [lease_clock.lyr](../../tests/dependent/lease_clock.lyr) checks the arithmetic
 of [lease_live](lease.lyr). For normalized seconds and nanoseconds, forward
 seconds and the CLI duration bound, the split sum and carry fit in u32.
@@ -283,7 +316,9 @@ the byte-checked image. It feeds an expired reply to the next attempt
 and to another run with the same number. The checker sees the actual
 attempt numbers and whether the 16-byte nonces agree. A separate test
 changes only the tag on an old reply. Two clients exercise the same
-request concurrently. A worker also closes the store before returning
-a valid image or exiting with a failure. Neither may install a product.
+request concurrently. The [control fixture](tests/lease_control.lyr)
+tries to stop from the worker, then independently closes a generation
+while a worker holds back a valid reply or a failure. Neither case may
+install a product after the stop.
 These tests leave host clock correctness, the compiler, storage atomicity,
 concurrency and eventual progress outside the proof.

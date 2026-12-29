@@ -36,6 +36,7 @@ let lease_store_option : u32 -> u32 :=
     | true  -> (
       let dir := option 4;
       let _   := check_lease_dir dir;
+      let _   := store_word (scratch 0) control_cell (lease_authority dir);
       let _   := worker_setting store_cell dir;
       option 3
     )
@@ -109,9 +110,7 @@ let leased_unit : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
             accepted_worker image start
           )
           | _ -> (
-            let _ := match temp with
-              | 0 -> 0
-              | _ -> io_result (remove_file temp);
+            let _ := discard_staged temp;
             let _ := trace_event "worker.expired" start 0;
             0
           );
@@ -126,15 +125,20 @@ let leased_unit : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
 // with the same input and number must not accept a previous reply. On a
 // short random read, fall back locally without sending an untagged request.
 let attempt_tag : u32 -> u32 :=
-  | n -> match host_open (0, 0, "/dev/urandom\x00") with
+  | n -> (
+    let body := alloc 20;
+    let _    := store_word body 0 n;
+    match fill_random body 4 16 with
+      | 16 -> append (literal attempt_version) (literal body)
+      | _  -> 0
+  )
+
+let fill_random : bytes -> u32 -> u32 -> u32 :=
+  | body offset len -> match host_open (0, 0, "/dev/urandom\x00") with
     | fd when fd < 2147483648 -> (
-      let body  := alloc 20;
-      let _     := store_word body 0 n;
-      let count := host_read (fd, 4, 16, body);
+      let count := host_read (fd, offset, len, body);
       let _     := host_close fd;
-      match count with
-        | 16 -> append (literal attempt_version) (literal body)
-        | _  -> 0
+      count
     )
     | _                       -> 0
 

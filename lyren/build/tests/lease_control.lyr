@@ -1,0 +1,138 @@
+// Joined after handoff.lyr. Exercise the separate controller command and
+// the ordinary worker protocol against the same generation.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+let stop_cases : u32 -> u32 -> u32 -> u32 :=
+  | driver copy work -> (
+    let ctx := (driver, under copy "stop-worker", work);
+    let _   := denied_cases ctx;
+    let ok  := "/bin/cat reply\n";
+    let _   := stop_case ctx "cancel" "cancelled" "lease.cancelled" ok;
+    let _   := stop_case ctx "policy-change" "changed" "lease.policy_changed" ok;
+    let _   := stop_case ctx "cancel" "failed" "lease.cancelled" "exit 1\n";
+    stop_case ctx "" "replaced" "Lease authority changed." ok
+  )
+
+let denied_cases : (u32, u32, u32) -> u32 :=
+  | (driver, exe, work) -> (
+    let peer  := copy_fixture work "packages" "unprivileged";
+    let dir   := under work "managed";
+    let key   := test_store driver dir;
+    let alt   := test_store driver (under work "other store");
+    let cmd   := store_command driver exe dir;
+    let args  := "\tbuild\t//app:run";
+    let stop  := cat driver (literal "\t--stop-leases\t") dir;
+    let ask   := append stop (literal "\tcancel\t");
+    let wrong := append ask alt;
+    let _     := refuses wrong work "" "Lease control denied.";
+    let _     := refuses (initialize_store_command driver dir (under work "new key"))
+      work "" "Expected a fresh lease store.";
+    let bare := under work "bare";
+    let _    := refuses (initialize_store_command driver bare key)
+      work "" "Expected a fresh lease key file.";
+    let _ := system_call "mkdir\t" bare;
+    let _ := refuses (store_command driver exe bare) peer args
+      "Invalid lease authority.";
+    // The worker knows the location of the store and can read the public
+    // record. Neither that record nor the dispatch grants control.
+    let head := literal "#!/bin/sh\nset -e\nlyr=\"${0%/*}/lyr\"\n";
+    let call := literal "\"$lyr\" --stop-leases \"$PWD/../managed\" cancel";
+    let none := append call (literal " 2>missing && exit 1\n");
+    let path := literal " \"$PWD/../managed/authority\"";
+    let fake := cat call path (literal " 2>denied && exit 1\n");
+    let run  := literal "exec \"$lyr\" \"$@\"\n";
+    let _    := save_mode exe (cat head none (append fake run)) 448;
+    let _    := prints (trace_to cmd peer "worker.jsonl") peer args "";
+    let _    := reports (file (under peer "missing")) "Expected an absolute lease key";
+    let _    := reports (file (under peer "denied"))  "Lease control denied.";
+    let _    := reports (file (under peer "worker.jsonl")) "lease.committed";
+    let _    := prints (append ask key) work "" "";
+    let _    := refuses wrong work "" "Lease control denied.";
+    let _    := save (under dir "authority") (literal "torn");
+    let _    := refuses (append ask key) work "" "Invalid lease authority.";
+    refuses cmd peer args "Invalid lease authority."
+  )
+
+let test_store : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let key := append dir (literal ".key");
+    let _   := prints (initialize_store_command driver dir key) 0 "" "";
+    let _   := ensure (length (file key) = 32) "Wrong control key length.\n";
+    key
+  )
+
+let initialize_store_command : u32 -> u32 -> u32 -> u32 :=
+  | driver dir key -> (
+    let init := cat driver (literal "\t--init-leases\t") dir;
+    cat init (literal "\t") key
+  )
+
+// The worker holds back its reply until the separate controller returns.
+// The timeout bounds a broken fixture. The two files order the events.
+let stop_case : (u32, u32, u32) -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | (driver, exe, work) reason name event finish -> (
+    let peer := copy_fixture work "packages" name;
+    let dir  := append peer (literal ".store");
+    let key  := test_store driver dir;
+    let head := literal "#!/bin/sh\nset -e\n\"${0%/*}/lyr\" \"$@\" >reply\n: >ready\n";
+    let _    := save_mode exe (cat head (wait_for "go") (literal finish)) 448;
+    let cmd  := store_command driver exe dir;
+    let args := literal "\tbuild\t//app:run";
+    let run  := append (trace_to cmd peer "stop.jsonl") args;
+    let src  := io_result (host_open (0, 0, "/dev/null\x00"));
+    let job  := begin_child (arguments run peer) src;
+    let _    := must_run (append (literal "/bin/sh\t-c\t") (wait_for "ready")) 0 peer;
+    let _    := reports (file (under peer "reply")) "LB0";
+    let _    := match size reason with
+      | 0 -> (
+        let path := under dir "authority";
+        let row  := file path;
+        save path (append (literal "!") (slice row 1 128))
+      )
+      | _ -> (
+        let stop := cat driver (literal "\t--stop-leases\t") dir;
+        let args := cat (literal "\t") (literal reason) (literal "\t");
+        prints (cat stop args key) work "" ""
+      );
+    let _   := save (under peer "go") (literal "1");
+    let _   := ensure (end_child job = 1) "Accepted a stopped worker.\n";
+    let log := file (under peer "stop.jsonl");
+    let _   := reports log "lease.claimed";
+    let _   := match size reason with
+      | 0 -> reports (stream 2) event
+      | _ -> (let _ := reports (stream 2) "B0 lease"; reports log event);
+    let _ := ensure (length log < text_at (buffer log) "worker.fallback" 0)
+      "Stopped work fell back to C0.\n";
+    let state := state_file dir;
+    let _     := ensure (length (file state) = 68) "Committed after stop.\n";
+    let _     := match file_exists (append state (literal ".next")) with
+      | true  -> fail "Left a staged reply after stop.\n"
+      | false -> 0;
+    match file_exists (under peer ".work/dev/app/run.b0") with
+      | true  -> fail "Installed after stop.\n"
+      | false -> 0
+  )
+
+let wait_for : bytes -> u32 :=
+  | leaf -> (
+    let head := literal "n=0\nwhile ! test -f ";
+    let wait := literal "; do n=$((n+1)); test $n -le 1000 || exit 1; ";
+    cat head (literal leaf) (append wait (literal "/bin/sleep 0.02; done\n"))
+  )
+
+let check_control : u32 -> u32 -> u32 -> u32 :=
+  | driver work base -> (
+    let proof := file (literal "tests/dependent/lease_authority.lyr");
+    let model := append base proof;
+    let _     := check_model driver work model;
+    let _     := reject_model driver work model
+      "granted (| i -> presented (p i))" "granted refl" "error[E37]";
+    let _ := reject_model driver work model
+      ") x (| (h : key" ") (apply x (stop why)) (| (h : key" "error[E38]";
+    let _ := reject_model driver work model
+      "1 (presented 2)" "1 (presented 1)" "error[E38]";
+    reject_model driver work model
+      "apply x (stop why)" "x" "error[E38]"
+  )

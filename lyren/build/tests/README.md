@@ -24,7 +24,9 @@ source sees its own version.
   changed sources and names, lint cache and library inspection.
 * [handoff.lyr](handoff.lyr) interrupts checkpoint and lease publication,
   races clients and checks [lease proofs and timer boundaries](../leases.md)
-  against native decisions and recovered attempt numbers.
+  against native decisions and recovered attempt numbers. It joins
+  [lease_control.lyr](lease_control.lyr) to check controller keys and
+  stop a generation while a worker holds a completed reply.
 * [contracts.lyr](contracts.lyr) checks entry ownership, private names,
   version pins and package graph isolation. It checks the closing header
   when another file imports the root and the suite suffix when it stays
