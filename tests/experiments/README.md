@@ -243,10 +243,15 @@ checkout lacks that commit.
 With one node cited 16 times both adapters check the sum. Lowering the
 bound to 15 fails both replays (51) and reconstruction (E37).
 
-[terms.lyr](terms.lyr) compares three dependent proofs of
-`n * x ≤ k` given `x ≤ 1`. The first adds h repeatedly. The second
-passes each partial proof once to a checked doubling lemma. The third
-uses [reflection](reflect.lyr) for just the scalar test `n ≤ k`.
+[terms.lyr](terms.lyr) generates three dependent proof bodies for
+`n * x ≤ k` given `x ≤ 1`. Give the full dialect program two decimal
+digits each for `n` and `k`, then the method. For example, `0807S` asks
+for the shared proof with a bound one too small. The generator writes
+only the body, without a newline, so the runner can count its bytes.
+
+`E` adds h repeatedly. `S` passes each partial proof once to a checked
+doubling lemma. Both take a positive power of two for `n`. `R` uses
+[reflection](reflect.lyr) for just the scalar test `n ≤ k`.
 Make the library's comparison transparent, compute the evidence type,
 then eliminate the comparison to prove soundness and add the scaled
 premise. Every lemma and the final application go through the kernel.
