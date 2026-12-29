@@ -372,7 +372,9 @@ shift with addition or a bitwise operation when the literal already needs
 a register. The examples put the literal on either side, use both word
 widths and include a product and an unsigned quotient. Other readers
 keep a shift separate. Small immediates, bit fields and a signed comparison
-still use their own forms.
+still use their own forms. A remainder by 4097 needs the shifted value
+even though the divisor takes a register. A shift on the divisor side
+can make it zero and must still trap in that case.
 
 [Two-word sums](../graph/modules/carry_words.coda) check carry out of
 bit 63, a carry only out of bit 31, high-word wrap, and the case where
