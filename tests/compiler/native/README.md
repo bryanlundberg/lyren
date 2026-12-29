@@ -142,11 +142,18 @@ prints `  Reused  suite 69`.
 
 These suites run in a private copy of the files that `inputs.lyr` names. One
 that opens another file fails, in every run and not only later. The key covers this copy,
-the tools of suite 0 that the suite gets, its row in `suites.lyr` and the packages of the
+the tools of suite 0 that the suite gets, its ordered source paths and the packages of the
 system, as [reuse.lyr](../reuse.lyr) says. Of the processor it covers only whether that has
 AVX2, which some suites ask for. The runner itself has no part in it, so give `scheme` in
 `reuse.lyr` a new number when a suite starts in another way. FILE grows with each new pass.
 Above 1 MiB it does not count any more, so keep its newest lines, as CI does.
+
+The ordered paths come from the same `suite_files` call as the join. For
+example, dropping `poll_process` from the board's host calls must invalidate
+suite 81 even though the file is still in the tree. The last row with a
+matching key must say exactly `KEY suite N` with the expected suite number
+and a final line feed. A failed, malformed or truncated row with that key
+supersedes the previous pass.
 
 The full copy is `DIR/tree`. The [emulated targets](../coda/linux/README.md)
 and the [board](../coda/board/README.md) each build and run in `DIR/tree-N`
