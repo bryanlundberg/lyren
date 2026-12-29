@@ -20,7 +20,7 @@ evaluator say of them. tuple_long, record_long and option_wider there have one w
 | rows_changed | The second argument writes what the first one read, and the names do not fit. | limit 6 at `b` |
 | rows_order | The same with 16 words, where they fit: a call, a call in a call, an arm and an index behind the copy. | `value ((103225, 1619), (206340, 1619), (103116, 1619), ok 103121, err bounds)` |
 | rows_escape | The last word of a 31-word result is a box. Naming it in the next part preserves its local arena. | rejected region at `a` |
-| rows_intervening | A call for a later argument overwrites the kept words of an owned result. | limit 6 at `make` |
+| rows_intervening | A pipeline part returns 31 words before another argument overwrites the kept words or fails. | `pass` before `later` and one box dropped on each path, then `value (123, err 42)` |
 | rows_both | Two records of 20 words, each in cells made from what a call gave. | `value (103203, 110203, 2085)` |
 | rows_picked | A call takes one such record from a local and one from another call, and the function goes on in a part before the result has names. | `value (2190, 103)` |
 | rows_read | One expression reads five elements of 20 words and a field of a sixth. | `value 10223` |
@@ -41,5 +41,4 @@ including owners_apart and owners_held, whose
 callee never reads the input that the box of `a` fills, see
 [inputs that a callee never reads](../../../lyren/elaborate/regions.md#inputs-that-a-callee-never-reads).
 The evaluator gives the same values for the ones that the checker accepts, 19 for
-owners_past, 1004 for row_held, (103229, 2085, 2190) for rows_changed
-and 7 for rows_intervening.
+owners_past, 1004 for row_held and (103229, 2085, 2190) for rows_changed.
