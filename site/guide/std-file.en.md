@@ -45,11 +45,11 @@ let env.core.(
 let env.std.(fs, host.(argument, io_error, missing, reason), io.(println), text)
 
 let main :=
-  | () -> match (argument 0, argument 1) with
-    | (none, _)               -> show ()
-    | (some "add", some item) -> add item
-    | (some "clear", none)    -> clear ()
-    | _                       -> println "shop [add ITEM | clear]"
+  | () -> match (argument 0, argument 1, argument 2) with
+    | (none, none, none)            -> show ()
+    | (some "add", some item, none) -> add item
+    | (some "clear", none, none)    -> clear ()
+    | _                             -> println "shop [add ITEM | clear]"
 
 let show : () -> () / fs.read, log :=
   | () -> match fs.read_to_string "shop.txt" with
@@ -65,6 +65,9 @@ let numbered : u32 -> str -> u32 / log :=
     before + 1
 
 let add : ref string -> () / fs.write, log :=
+  | item when str.len (string.view item) = 0   -> println "give one nonempty line"
+  | item when text.has "\n" (string.view item) -> println "give one nonempty line"
+  | item when text.has "\r" (string.view item) -> println "give one nonempty line"
   | item -> fs.append_text "shop.txt" "${item}\n" |> told
 
 let clear : () -> () / fs.write, log :=
@@ -104,11 +107,30 @@ lyr run shop.lyr
 value ()
 ```
 
-`main` looks at two arguments at once, and each line of the `match` is one way to call the program. `fs.append_text` makes the file if there is none.
+Each arm of the `match` accepts one command. The third argument must be absent.
+Try `lyr run shop.lyr -- add green tea`. It prints the usage line and leaves
+the list alone. Quote `"green tea"` to add one item containing a space.
+Each item occupies one line, so `add` refuses empty text, CR and LF.
+`fs.append_text` creates the file on the first successful addition.
 
 Each step with a file gives a result. `missing` is not a failure here, as nobody has written a list yet. For any other cause, `reason` gives a text to print.
 
 The type of a function says what it does to the disk: `show` has `fs.read` and cannot write.
+
+## Replay the file operations in memory {#replay}
+
+Open [Shopping list](/playground/?example=full/shopping) and run it.
+After the two additions you see the list. After `clear` you see
+`nothing to buy`. Replace `"bread"` with `""` and run it again. The second
+addition now prints `give one nonempty line`. Only milk remains on the list.
+
+Find `shop` near the end. It has the same body as `main` above. Two
+[handlers](/learn/effects/) supply its inputs. The first, `arguments`,
+answers each argument request from a list. The other, `disk`, represents
+`shop.txt` as an option. A missing file is `none`, and `some` holds the
+contents. Each command issues at most one file request. The handler returns
+the contents for the next command, keeping them unchanged after a read or
+a refused command. Reloading the example starts a fresh list.
 
 ## Read several files {#many}
 

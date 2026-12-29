@@ -1,0 +1,121 @@
+let env.core.(
+  effect.(log),
+  mem.(ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(
+  fs,
+  host.(argument, io_error, missing, reason),
+  io.(println),
+  list,
+  list.(cons, list, nil),
+  text,
+)
+
+// Each command starts with the file left by the preceding one.
+// none means there is no shop.txt. The list holds the command arguments.
+let main :=
+  | () -> (
+    let one     := command (cons ("add", cons ("milk",  nil))) none;
+    let two     := command (cons ("add", cons ("bread", nil))) one;
+    let shown   := command nil two;
+    let cleared := command (cons ("clear", nil)) shown;
+    let _       := command nil cleared;
+    ()
+  )
+
+let command :
+  list string -> option string -> option string / fs.read, fs.write, io, log :=
+  | args before -> with disk before
+    with arguments args
+      shop ()
+
+let arguments : ref (list string) -> (() -> a / (io, e)) -> a / (io, e) :=
+  | args -> (
+    | (argument i k) -> k (item_at args i)
+    | x              -> x
+  )
+
+let item_at : ref (list string) -> u32 -> option string :=
+  | args i -> match list.at i args with
+    | some word -> some "${word}"
+    | none      -> none
+
+// A shop command makes at most one file request. Keep the previous
+// contents on a read or a usage error. Only append and remove change them.
+let disk :
+  ref (option string) -> (() -> () / (fs.read, fs.write, e)) ->
+    option string / (fs.read, fs.write, e) :=
+  | items -> (
+    | (take_text _ k) -> k (read items)
+    | (save_text _ _ line k) -> (
+      let next := append items line;
+      let _    := k (ok ());
+      some next
+    )
+    | (drop_file _ k) -> (
+      let _ := k (remove items);
+      none
+    )
+    | _               -> copy items
+  )
+
+// The three operations that fs uses for this list. Error 2 means a missing file.
+let take_text : ref string -> result string u32 / fs.read
+
+let save_text : u32 -> ref string -> ref string -> result () u32 / fs.write
+
+let drop_file : ref string -> result () u32 / fs.write
+
+let copy : ref (option string) -> option string :=
+  | some all -> some "${all}"
+  | none     -> none
+
+let read : ref (option string) -> result string u32 :=
+  | some all -> ok "${all}"
+  | none     -> err 2
+
+let append : ref (option string) -> ref string -> string :=
+  | (some all) line -> "${all}${line}"
+  | none line       -> "${line}"
+
+let remove : ref (option string) -> result () u32 :=
+  | some _ -> ok ()
+  | none   -> err 2
+
+// The body of main in shop.lyr, followed by the same helpers.
+let shop : () -> () / fs.read, fs.write, io, log :=
+  | () -> match (argument 0, argument 1, argument 2) with
+    | (none, none, none)            -> show ()
+    | (some "add", some item, none) -> add item
+    | (some "clear", none, none)    -> clear ()
+    | _                             -> println "shop [add ITEM | clear]"
+
+let show : () -> () / fs.read, log :=
+  | () -> match fs.read_to_string "shop.txt" with
+    | ok items    ->
+      let count := text.lines numbered 0 (string.view items)
+      println "${count} to buy"
+    | err missing -> println "nothing to buy"
+    | err cause   -> println (reason cause)
+
+let numbered : u32 -> str -> u32 / log :=
+  | before item ->
+    println "${before + 1}. ${item}"
+    before + 1
+
+let add : ref string -> () / fs.write, log :=
+  | item when str.len (string.view item) = 0   -> println "give one nonempty line"
+  | item when text.has "\n" (string.view item) -> println "give one nonempty line"
+  | item when text.has "\r" (string.view item) -> println "give one nonempty line"
+  | item -> fs.append_text "shop.txt" "${item}\n" |> told
+
+let clear : () -> () / fs.write, log :=
+  | () -> fs.remove_file "shop.txt" |> told
+
+let told : result () io_error -> () / log :=
+  | ok _      -> println "done"
+  | err cause -> println (reason cause)

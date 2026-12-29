@@ -284,6 +284,7 @@ const inputs = {
 }
 const examples = {
   'full/hello':t('Web application','Web アプリケーション'),
+  'full/shopping':t('Shopping list','買い物リスト'),
   'full/words':t('Count words','単語を数える'), 'full/week':t('Sums of slices','スライスの合計'),
   'full/order':t('Read JSON','JSON を読む'), 'full/tax':t('Decimal numbers','十進数の計算'),
   'full/site':t('Web page','Web ページ')

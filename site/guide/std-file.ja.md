@@ -45,11 +45,11 @@ let env.core.(
 let env.std.(fs, host.(argument, io_error, missing, reason), io.(println), text)
 
 let main :=
-  | () -> match (argument 0, argument 1) with
-    | (none, _)               -> show ()
-    | (some "add", some item) -> add item
-    | (some "clear", none)    -> clear ()
-    | _                       -> println "shop [add ITEM | clear]"
+  | () -> match (argument 0, argument 1, argument 2) with
+    | (none, none, none)            -> show ()
+    | (some "add", some item, none) -> add item
+    | (some "clear", none, none)    -> clear ()
+    | _                             -> println "shop [add ITEM | clear]"
 
 let show : () -> () / fs.read, log :=
   | () -> match fs.read_to_string "shop.txt" with
@@ -65,6 +65,9 @@ let numbered : u32 -> str -> u32 / log :=
     before + 1
 
 let add : ref string -> () / fs.write, log :=
+  | item when str.len (string.view item) = 0   -> println "give one nonempty line"
+  | item when text.has "\n" (string.view item) -> println "give one nonempty line"
+  | item when text.has "\r" (string.view item) -> println "give one nonempty line"
   | item -> fs.append_text "shop.txt" "${item}\n" |> told
 
 let clear : () -> () / fs.write, log :=
@@ -104,11 +107,30 @@ lyr run shop.lyr
 value ()
 ```
 
-`main` は 2 つの引数を同時に見ます．`match` の各行が，プログラムの呼び方の 1 つに当たります．ファイルがなければ，`fs.append_text` が作ります．
+各コマンドに `match` の節が一つずつ対応します．3 番目の引数は受け付けません．
+`lyr run shop.lyr -- add green tea` を試すと，使い方が表示され，リストは変わりません．
+空白を含む項目を一つ追加するには `"green tea"` と引用符で囲みます．
+1 項目を 1 行に収めるため，`add` は空文字列や CR，LF を含む項目を受け付けません．
+最初の追加が成功するときに `fs.append_text` がファイルを作ります．
 
 ファイルを扱う関数はどれも result を返します．まだ誰もリストを書いていないだけなので，ここでは `missing` は失敗ではありません．ほかの原因なら，`reason` が表示用のテキストを返します．
 
 関数の型を見れば，ディスクに何をするかが分かります．`show` にあるのは `fs.read` だけなので，書き込むことはできません．
+
+## メモリ上でファイル操作を試す {#replay}
+
+[買い物リスト](/ja/playground/?example=full/shopping) を開いて実行します．
+2 回追加した後にリストが，`clear` の後に `nothing to buy` が表示されます．
+`"bread"` を `""` に変えてもう一度実行してください．2 回目の追加で
+`give one nonempty line` と表示され，リストには牛乳だけが残ります．
+
+末尾にある `shop` の本体は，上の `main` と同じです．二つの
+[ハンドラ](/ja/learn/effects/) が入力を用意します．`arguments` は
+引数を求められるたびにリストを参照して答えます．`disk` は `shop.txt` を
+option で表します．ファイルがないときは `none`，あるときは `some` に中身が入ります．
+一つのコマンドがファイル操作を求めるのは多くても 1 回です．ハンドラは次の
+コマンドに渡す中身を返します．読み取りやコマンドの拒否では中身を変えません．
+例を読み込み直すと最初の状態に戻ります．
 
 ## 複数のファイルを読む {#many}
 

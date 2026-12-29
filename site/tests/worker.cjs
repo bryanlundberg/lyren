@@ -440,6 +440,33 @@ test('worker bounds source, input and output', async () => {
 const folder = path.resolve(__dirname, '../guide/examples/std')
 const read = name => fs.readFileSync(path.join(folder, name), 'utf8')
 
+test('shopping replays the file commands and preserves the list after a refusal', async () => {
+  const source = example('full/shopping')
+  assert.equal(source, read('shopping.lyr'))
+  const command = read('shop.lyr').split('let main :=\n')[1]
+  assert.ok(command && source.endsWith(command))
+  const show = '1. milk\n1 to buy\n'
+  const usage = 'shop [add ITEM | clear]\n'
+  const line = 'give one nonempty line\n'
+  for (const [args, expected] of [
+    [['add', 'tea', 'coffee'], usage + show], [['clear', 'now'], usage + show],
+    [['add'], usage + show], [['add', ''], line + show],
+    [['add', 'a\nb'], line + show], [['add', 'a\rb'], line + show],
+    [['add', 'a\r\nb'], line + show],
+    [['add', '青い 茶'], 'done\n1. milk\n2. 青い 茶\n2 to buy\n'],
+    [[], show + show], [['clear'], 'done\nnothing to buy\n']
+  ]) {
+    const words = args.reduceRight((tail, item) =>
+      'cons (' + JSON.stringify(item) + ', ' + tail + ')', 'nil')
+    const edit = source.replace('cons ("add", cons ("bread", nil))', () => words)
+    const result = await full('run', edit)
+    assert.ok(result.ok, result.error)
+    const cleared = args.length === 1 && args[0] === 'clear'
+    const message = cleared ? 'there is no such file' : 'done'
+    assert.equal(result.output, 'done\n' + expected + message + '\nnothing to buy\n')
+  }
+})
+
 test('programs of the full dialect print here what lyr exec --interpret prints', async () => {
   const runs = [...read('transcript.txt').matchAll(/^\$ exec --interpret (\S+)\n([^]*?)^\[0\]$/gm)]
   assert.ok(30 < runs.length)
