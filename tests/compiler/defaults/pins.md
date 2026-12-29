@@ -92,7 +92,7 @@ checking the staged requests. Each entry holds the pin name, frames,
 destructor names with optional logs and result tag, and the result
 itself. The loop compares the complete line including the final LF.
 When adding a trace, extend the loop bound with the table. A missing
-index fails the suite.
+index or a repeated pin name fails the suite.
 
 With three owners, a failing explicit argument leaves only the earlier
 arguments for `main` to drop. If the last initializer fails instead,
