@@ -142,7 +142,9 @@ walks enough to show a mark that stayed. So
 of the last one there, while others are made and given back. Before allocating the
 arena, the same program checks the equations for its offsets and sizes. Keep those
 values literal in the checker. C0 emits one function per computed value and the
-unoptimized checker has to fit the function table of the Coda lifter.
+unoptimized checker has to fit the function table of the Coda lifter. The program
+also checks both [kind guards](../../../lyren/elaborate/kind_guards.lyr) on a
+header whose detail is the code of a different kind.
 
 ## Numeral matrix
 

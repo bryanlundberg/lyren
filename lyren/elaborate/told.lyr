@@ -31,16 +31,16 @@ let told_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
       // A character has a fixed type. Check its scalar once, at the argument.
       | _ when is_char b given    -> new_scalar e type_char 0 (node_start b given)
       // Only a hole fixes a text to string. Check the hole at the argument.
-      | _ when node_kind b given = tree_text  -> match first_child b given with
+      | _ when node_is b given tree_text  -> match first_child b given with
         | 0 -> 0
         | _ -> prim type_string
-      | _ when node_kind b given = tree_name  -> told_name b e given
-      | _ when node_kind b given = tree_apply -> told_application b e given (depth - 1)
-      | _ when node_kind b given = tree_match ->
+      | _ when node_is b given tree_name  -> told_name b e given
+      | _ when node_is b given tree_apply -> told_application b e given (depth - 1)
+      | _ when node_is b given tree_match ->
         told_arms b e (first_arm b given) (depth - 1)
-      | _ when node_kind b given = tree_tuple ->
+      | _ when node_is b given tree_tuple ->
         told_tuple b e (first_child b given) 0 0 (depth - 1) false
-      | _                                     -> 0
+      | _                                 -> 0
   )
 
 // Every arm of a match must give the same type. A bare numeral or none
@@ -126,7 +126,7 @@ let told_instance : bytes -> u32 -> u32 -> u32 :=
 // Only the prelude operations promise an index. A local record can
 // have its own len field, even when the record is called str or vec.
 let length_head : bytes -> bytes -> u32 -> bool :=
-  | b e head -> match node_kind b head = tree_select with
+  | b e head -> match node_is b head tree_select with
     | false -> names_len b e head
     | true  -> (
       let atom := first_child b head;
@@ -143,10 +143,10 @@ let told_application : bytes -> bytes -> u32 -> u32 -> u32 :=
     // keeping the local binding ahead of a declaration of the same name.
     let written := first_child b call;
     let head    := forwarded_name b written;
-    let local   := match node_kind b head = tree_name with
+    let local   := match node_is b head tree_name with
       | true  -> find_local b e head
       | false -> 0;
-    let global := match node_kind b head = tree_name with
+    let global := match node_is b head tree_name with
       | true  -> local = 0
       | false -> false;
     let declared := match global with
@@ -256,7 +256,7 @@ let in_round : bytes -> bytes -> u32 -> u32 -> told_round -> bool :=
     | other_inputs    -> opposite (type_kind e input = type_arrow)
     | function_inputs -> type_kind e input = type_arrow
     | named_functions -> match type_kind e input = type_arrow with
-      | true  -> node_kind b (unwrapped b argument) = tree_name
+      | true  -> node_is b (unwrapped b argument) tree_name
       | false -> false
 
 // What an argument tells meets the input that it goes to. A clause value tells what it
@@ -265,7 +265,7 @@ let in_round : bytes -> bytes -> u32 -> u32 -> told_round -> bool :=
 let tell_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e input argument depth -> (
     let given := unwrapped b argument;
-    match node_kind b given = tree_clauses with
+    match node_is b given tree_clauses with
       | true  -> tell_result b e input given
       | false -> match applied_argument b e argument depth with
         | 0  -> false
@@ -299,8 +299,8 @@ let tell_result : bytes -> bytes -> u32 -> u32 -> bool :=
     let made := match true with
       | _ when 0 < next_sibling b clause -> 0
       | _ when arms -> 0
-      | _ when opposite (node_kind b given = tree_apply) -> 0
-      | _ when opposite (node_kind b head = tree_name)   -> 0
+      | _ when node_is_not b given tree_apply       -> 0
+      | _ when node_is_not b head tree_name         -> 0
       | _ when 0 < find_local b e head              -> 0
       | _ when hides_head b e head clause first arm -> 0
       | _                                           -> record_named b e head;
@@ -353,7 +353,7 @@ let told_part : bytes -> bytes -> u32 -> u32 -> u32 :=
 let told_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b e part first last depth applied -> match true with
     | _ when part = 0 -> first
-    | _ when node_kind b part = tree_assignment              -> 0
+    | _ when node_is b part tree_assignment -> 0
     | _ when opposite (elaborate_step e (node_start b part)) -> 0
     | _ -> (
       let at    := node_start b part;
@@ -384,12 +384,12 @@ let synth_applied : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e head argument -> (
     let inner := unwrapped b head;
     let (key, hint) := match true with
-      | _ when node_with b inner tree_apply 0   -> (inner, argument)
-      | _ when node_kind b inner = tree_clauses -> (
+      | _ when node_with b inner tree_apply 0 -> (inner, argument)
+      | _ when node_is b inner tree_clauses   -> (
         let told := told_domains b e (first_pattern b inner) argument told_depth;
         (applied_by e inner told, told)
       )
-      | _                                       -> (0, 0);
+      | _                                     -> (0, 0);
     let outer := load_word e applied_head;
     let saved := load_word e applied_hint;
     let _     := store_word e applied_head key;
@@ -436,9 +436,9 @@ let told_pattern : bytes -> u32 -> bool :=
   | b pattern -> (
     let input := unwrapped b pattern;
     match true with
-      | _ when node_kind b input = tree_name  -> true
-      | _ when node_kind b input = tree_tuple -> told_parts b (first_child b input)
-      | _                                     -> false
+      | _ when node_is b input tree_name  -> true
+      | _ when node_is b input tree_tuple -> told_parts b (first_child b input)
+      | _                                 -> false
   )
 
 let told_parts : bytes -> u32 -> bool :=
@@ -471,7 +471,7 @@ let applied_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
         | 27 when node_detail b given = 33  -> prim type_bool
         | 27 when node_detail b given = 126 ->
           told_arithmetic b e first (depth - 1) true
-        | 9 when node_kind b first = tree_assignment ->
+        | 9 when node_is b first tree_assignment ->
           told_fields b e first 0 0 (depth - 1)
         | 9  -> told_tuple b e first 0 0 (depth - 1) true
         | 29 -> match node_kind b first with
@@ -492,7 +492,7 @@ let told_selection : bytes -> bytes -> u32 -> u32 -> u32 :=
     let held := lent_type e (applied_argument b e base depth);
     match true with
       | _ when held = 0 -> 0
-      | _ when node_kind b node = tree_index -> match true with
+      | _ when node_is b node tree_index -> match true with
         | _ when opposite (has_elements e held) -> 0
         | _ when selects_range b node           -> 0
         | _                                     -> type_first e held
