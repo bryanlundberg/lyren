@@ -7,8 +7,7 @@ export async function run({
   const renew = renewal(fuel)
   const module = await hostModule(wasm, signal)
   const output = []
-  const callbacks = readFile ? { ...imports, readFile } : imports
-  const requests = promiseHost(callbacks, { wait, signal, now })
+  const requests = promiseHost(imports, { wait, signal, readFile, now })
   let pending
   const instance = await WebAssembly.instantiate(module, {
     env: {

@@ -29,6 +29,39 @@ const boolean = heartbeat.replace('num.(u32)', 'bool.(bool, true), num.(u32)')
 const incompatible = /incompatible Lyren async host/i
 
 for (const mode of ['poll', 'workers', 'jspi']) {
+  test(mode + ' validates every required callback before starting the guest', async t => {
+    const name = mode + 'Required'
+    const wasm = build(name, mode, source('frames'))
+    const { run } = await driver(name)
+    const instantiate = t.mock.method(WebAssembly, 'instantiate')
+    const calls = []
+    const elapsed = x => { calls.push(x); return x }
+    for (const imports of [
+      { elapsed }, { elapsed, blend: 1 },
+      Object.assign(Object.create({ blend: assert.fail }), { elapsed }),
+    ]) {
+      await assert.rejects(run({ wasm, imports }), /Missing (Lyren|JSPI) import blend/)
+      assert.deepEqual(calls, [])
+      assert.equal(instantiate.mock.callCount(), 0)
+    }
+  })
+
+  test(mode + ' keeps the checked callbacks for one run only', async () => {
+    const name = mode + 'Bound'
+    const wasm = build(name, mode, source('frames'))
+    const { run } = await driver(name)
+    let reads = 0
+    const imports = {
+      elapsed(x) { delete imports.blend; return x },
+      get blend() { reads++; return (x, y) => x + y },
+      get unused() { assert.fail('unreachable callback') },
+    }
+    const answer = await run({ wasm, imports })
+    assert.equal(answer, mode === 'jspi' ? 1.5 : 'value 0x1.8p+0\n')
+    assert.equal(reads, 1)
+    await assert.rejects(run({ wasm, imports }), /Missing (Lyren|JSPI) import blend/)
+  })
+
   test(mode + ' accepts changed code and reordered imports with the same signatures', async () => {
     const text = source('frames')
     const reversed = text.replace(/(let elapsed[^\n]+)\n\n(let blend[^\n]+)/, '$2\n\n$1')

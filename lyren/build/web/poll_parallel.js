@@ -27,8 +27,7 @@ export async function run({
   const failure = new AbortController()
   const fail = error => failure.abort(error)
   const signal = caller ? AbortSignal.any([caller, failure.signal]) : failure.signal
-  const callbacks = readFile ? { ...imports, readFile } : imports
-  const requests = promiseHost(callbacks, { wait, signal, now })
+  const requests = promiseHost(imports, { wait, signal, readFile, now })
 
   function startWorker() {
     const worker = new Worker(url, node ? { execArgv: [] } : { type: 'module' })

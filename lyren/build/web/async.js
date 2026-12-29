@@ -9,6 +9,12 @@ async function hostModule(wasm, signal) {
   return module
 }
 
+function requiredImport(imports, name, host) {
+  const call = imports && Object.hasOwn(imports, name) && imports[name]
+  if (typeof call !== 'function') throw new TypeError('Missing ' + host + ' import ' + name)
+  return call
+}
+
 // A callback may ignore cancellation. Stop waiting for it and detach the
 // listener after every suspension so a long stream retains no old waits.
 function interruptible(task, signal) {

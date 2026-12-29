@@ -3,7 +3,13 @@ const maxReplyBytes = 16384
 
 // A ticket identifies a suspension, an ID identifies a request. Several
 // Promises may be in flight, but only the driver resumes the guest.
-function promiseHost(imports, { wait, signal, now = () => performance.now() }) {
+function promiseHost(imports, { wait, signal, readFile, now = () => performance.now() }) {
+  // Bind exactly the reachable callbacks once, before any guest code runs.
+  // The optional file capability is checked only when a file is requested.
+  const callbacks = Object.create(null)
+  for (const [name] of signatures) {
+    callbacks[name] = requiredImport(imports, name, 'Lyren')
+  }
   const lifetime = new AbortController()
   const jobs = new Map()
   const ready = []
@@ -64,8 +70,10 @@ function promiseHost(imports, { wait, signal, now = () => performance.now() }) {
     Promise.resolve().then(async () => {
       if (signal?.aborted || jobs.get(id) !== job) return
       try {
-        const fn = Object.hasOwn(imports, name) && imports[name]
-        if (typeof fn !== 'function') throw new Error('Missing Lyren import ' + name)
+        const fn = name === 'readFile'
+          ? readFile ?? requiredImport(imports, name, 'Lyren')
+          : callbacks[name]
+        if (typeof fn !== 'function') throw new TypeError('Missing Lyren import ' + name)
         const options = { signal: job.controller.signal, lifetime: lifetime.signal }
         const value = await fn(...args, options)
         if (jobs.get(id) !== job) return

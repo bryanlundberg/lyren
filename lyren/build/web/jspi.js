@@ -26,8 +26,7 @@ export async function run({ wasm, imports, signal } = {}) {
   const bindings = Object.create(null)
   try {
     for (const [name, tags] of signatures) {
-      const call = imports && Object.hasOwn(imports, name) && imports[name]
-      if (typeof call !== 'function') throw new TypeError('Missing JSPI import ' + name)
+      const call = requiredImport(imports, name, 'JSPI')
       bindings[name] = new WebAssembly.Suspending(async (...args) => {
         lifetime.throwIfAborted()
         const inputs = args.map((value, i) => fromWasm(tags[i + 1], value))

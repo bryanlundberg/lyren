@@ -88,8 +88,15 @@ For a binary reply use a destination as [shown below](#exchange-bytes).
 Each reply is limited to 16 KiB. Text must also fit guest text storage. Overflow
 gives `err 27` for a result and rejects `run` for a plain reply.
 
-A missing callback, an invalid reply or a thrown or rejected error rejects
-`run` when the guest consumes the call. A losing `race` releases its request
+Before instantiating Wasm, `run` checks that every name in `HostImports`
+is an own property of `imports` and holds a function. For example, omitting
+`blend` from the [frame example](#pass-fractional-frame-times) rejects the
+run before the first call to `elapsed`. Each run keeps the functions it
+checked. The optional [file capability](files.md#generate-javascript) is
+checked when the guest requests a file.
+
+An invalid reply or a thrown or rejected error rejects `run` when the
+guest consumes the call. A losing `race` releases its request
 and aborts pending work through `signal`. Late replies are ignored. The
 [worker ABI](workers.md) runs the callbacks on the parent, also when
 `maxWorkers` is zero.
