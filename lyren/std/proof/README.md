@@ -341,6 +341,20 @@ With `ext_two`, operations that agree on all pairs of representatives
 are equal. See [addition of balances](../../../tests/dependent/library/differences.lyr)
 and [why a credit alone fails](../../../tests/dependent/library/bad_difference.lyr).
 
+### Recovering a set from a surjection
+
+[coimage.lyr](coimage.lyr) identifies inputs of `f : a -> b` with equal
+outputs. For a set `b`, the map `evaluate h f` sends the class `project f x`
+to `f x`. It is injective by induction on two classes.
+
+If `f` covers `b`, each output determines exactly one class. This gives an
+equivalence and a path `recover h f all : coimage f = b`. A representative
+need only exist under truncation. The
+[key example](../../../tests/dependent/library/forget.lyr) transports a class
+to its key by computation. Records with
+[different keys](../../../tests/dependent/library/wrong_class.lyr)
+cannot be identified by their counts.
+
 ## Pushouts
 
 [pushout.lyr](pushout.lyr) joins two types along a span
