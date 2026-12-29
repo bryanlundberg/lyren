@@ -16,6 +16,15 @@ let env.x.(
 // The host adds one NUL after the verifier's own delimiter.
 let {pub} checked_row :
   ref (slice u8) -> u32 -> ref (slice u8) -> option u32 / diverge :=
+  | id bytes row -> match checked_case id bytes row with
+    | some (end, _) -> some end
+    | none          -> none
+
+// Carry only the checked values into the measurement phase. Neither
+// the label nor the verifier buffer needs to stay borrowed.
+let {pub} checked_case :
+  ref (slice u8) -> u32 -> ref (slice u8) ->
+    option (u32, ((u8, u8), (u32, u32, u32, u32, u32))) / diverge :=
   | id bytes row when (slice.len id = 2) ∧ slice.len row ≤ 67 -> (
     let mode := scenario (u32 id[0]);
     let size := tree_size (u32 id[1]);
@@ -23,7 +32,12 @@ let {pub} checked_row :
       | (some (kind, _), some (depth, n), some end) -> (
         let (steps, joins, locals, ceiling) := limits kind depth n;
         match bytes with
-          | _ when bytes ≤ ceiling -> counters row (n, steps, joins, locals, bytes) end
+          | _ when bytes ≤ ceiling -> (
+            let values := (n, steps, joins, locals, bytes);
+            match counters row values end with
+              | some stop -> some (stop, ((id[0], id[1]), values))
+              | none      -> none
+          )
           | _                      -> none
       )
       | _                                           -> none
