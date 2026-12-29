@@ -12,11 +12,8 @@ let shown_value : bytes -> u32 -> bool :=
     | _ when is_array ty        -> prints_items g ty
     | _ when owns_texts g ty    -> true
     | _ when shows_arrays g ty  -> true
-    | _ when sum_kind ty -> (
-      let sum := ty - type_sum_base;
-      fields_shown g sum (first_constructor g sum 0)
-    )
-    | _                  -> shows_boxes g ty
+    | _ when sum_kind ty        -> slots_shown g ty
+    | _                         -> shows_slots g ty
 
 // Whether a value holds a raw pointer, whose words are no value to print.
 let holds_pointer : bytes -> u32 -> bool :=
@@ -34,18 +31,19 @@ let parts_hold_pointer : bytes -> u32 -> u32 -> bool :=
     | _ when holds_pointer g (part_type g ty index) -> true
     | _ -> parts_hold_pointer g ty (index + 1)
 
-// Whether main may give a value whose only owners are boxes that fit their slots.
-let shows_boxes : bytes -> u32 -> bool :=
+// Whether main may give a value whose only owners are boxes that fit their slots and
+// sums in slots that print, as (cons (4, nil), 9) or ok (cons (4, nil)).
+let shows_slots : bytes -> u32 -> bool :=
   | g ty -> match true with
     | _ when is_box ty                 -> box_shown g (box_held g ty)
     | _ when opposite (holds_owner ty) -> false
     | _ when shows_product ty          -> false
     | _ when packed_place < words_of ty -> false
-    | _ when is_option ty               -> box_part_shown g (option_payload g ty)
-    | _ when is_outcome ty -> match box_part_shown g (part_type g ty 0) with
-      | true  -> box_part_shown g (part_type g ty 1)
+    | _ when is_option ty               -> slot_part_shown g (option_payload g ty)
+    | _ when is_outcome ty -> match slot_part_shown g (part_type g ty 0) with
+      | true  -> slot_part_shown g (part_type g ty 1)
       | false -> false
-    | _ when is_product ty -> boxes_shown g ty 0
+    | _ when is_product ty -> slot_parts_shown g ty 0
     | _                    -> false
 
 let box_shown : bytes -> u32 -> bool :=
@@ -53,21 +51,22 @@ let box_shown : bytes -> u32 -> bool :=
     | false -> false
     | true  -> printable inner
 
-let box_part_shown : bytes -> u32 -> bool :=
+let slot_part_shown : bytes -> u32 -> bool :=
   | g ty -> match true with
     | _ when ty = type_never  -> true
     | _ when printable ty     -> true
     | _ when ty = type_string -> true
-    | _                       -> shows_boxes g ty
+    | _ when sum_kind ty      -> slots_shown g ty
+    | _                       -> shows_slots g ty
 
-let boxes_shown : bytes -> u32 -> u32 -> bool :=
+let slot_parts_shown : bytes -> u32 -> u32 -> bool :=
   | g ty index -> match index = part_count g ty with
     | true  -> true
-    | false -> match box_part_shown g (part_type g ty index) with
-      | true  -> boxes_shown g ty (index + 1)
+    | false -> match slot_part_shown g (part_type g ty index) with
+      | true  -> slot_parts_shown g ty (index + 1)
       | false -> false
 
-// Claim the box slots owned by main's value when outcome is zero.
+// Claim the slots of the boxes and sums that main's value owns when outcome is zero.
 let emit_claims : bytes -> u32 -> u32 :=
   | g ty -> (
     let _ := emit_text g "\n    let _ := match outcome with\n      | 0 -> (";
@@ -79,7 +78,7 @@ let emit_claim : bytes -> u32 -> u32 -> u32 :=
   | g ty word -> match true with
     | _ when opposite (owned ty) -> 0
     | _ when ty = type_string    -> 0
-    | _ when is_box ty     -> (
+    | _ when in_slot ty    -> (
       let _ := emit_text g "\n        let _ := claim m";
       let _ := emit_said g word (word + 1);
       emit_byte g 59

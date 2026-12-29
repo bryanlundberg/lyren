@@ -1,13 +1,22 @@
-// What main gives as a sum in slots, as a list or a tree that names itself, and what
-// debug shows of one. The program prints it as the evaluator does, cons (107, nil) or
-// node (leaf 1, leaf 2), with a function for the sum that walks its slots. A field
-// prints if it takes one word of a number or a bool, also in a type of its own, and one
-// of the sum itself prints by the same function.
+// What main gives as a sum in slots, as a list or a tree that names itself, alone or in
+// a tuple, a record, an option or a result, and what debug shows of one. The program
+// prints it as the evaluator does, cons (107, nil) or node (leaf 1, leaf 2), with a
+// function for the sum that walks its slots. A field prints if it takes one word of a
+// number or a bool, also in a type of its own, and one of the sum itself prints by the
+// same function.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, size)
 
-// Whether main may give a value of the sum or debug show one, which the program prints.
+// Whether main may give a value of the sum type, also in a part, or debug show one,
+// which the program prints.
+let slots_shown : bytes -> u32 -> bool :=
+  | g ty -> (
+    let sum := ty - type_sum_base;
+    fields_shown g sum (first_constructor g sum 0)
+  )
+
+// Whether the fields of each constructor of the sum from index on print.
 let fields_shown : bytes -> u32 -> u32 -> bool :=
   | g sum index -> match true with
     | _ when opposite (constructs g index sum) -> true
@@ -52,6 +61,58 @@ let emit_slot_report : bytes -> bytes -> u32 -> u32 :=
     let _   := emit_text g "\n      let _ := say m \"value \";\n      let _ := ";
     let _   := emit_sum_function g reported_sum sum;
     emit_text g " m result 0;\n      say m \"\\n\"\n    )\n    | _ -> 0\n"
+  )
+
+// The functions that print the sums in slots that the parts of main's value hold, one
+// for each sum in the order of the declarations, before report_product calls them.
+let emit_held_sums : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b ty index -> match index < declared_count g with
+    | false -> 0
+    | true  -> (
+      let _ := match holds_sum g ty (type_sum_base + index) with
+        | true  -> emit_say_sum g b reported_sum index
+        | false -> 0;
+      emit_held_sums g b ty (index + 1)
+    )
+
+// Whether a value of the type is one of the sum or holds one in a part, an option or a
+// result.
+let holds_sum : bytes -> u32 -> u32 -> bool :=
+  | g ty sum -> match true with
+    | _ when ty = sum      -> true
+    | _ when is_option ty  -> holds_sum g (option_payload g ty) sum
+    | _ when is_outcome ty -> match holds_sum g (part_type g ty 0) sum with
+      | true  -> true
+      | false -> holds_sum g (part_type g ty 1) sum
+    | _ when is_product ty -> parts_hold_sum g ty sum 0
+    | _                    -> false
+
+let parts_hold_sum : bytes -> u32 -> u32 -> u32 -> bool :=
+  | g ty sum index -> match true with
+    | _ when index = part_count g ty                -> false
+    | _ when holds_sum g (part_type g ty index) sum -> true
+    | _ -> parts_hold_sum g ty sum (index + 1)
+
+// A sum in slots that a part of a value holds prints by the function of the sum, which
+// puts parentheses around a constructor that carries something where inside is one, as
+// in some (cons (4, nil)). The number in front of the levels of arrays is zero only
+// while main's value prints, see first_level, and that report calls the functions of
+// emit_held_sums. A helper of debug calls the function of a helper for the sum.
+let say_sum_part : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g ty word inside -> (
+    let printer := match load_word g (generate_shown_base + 4) with
+      | 0 -> reported_sum
+      | _ -> debugged_sum;
+    let _ := match printer = reported_sum with
+      | true  -> 0
+      | false -> note_helper g (helper_debug * 262144 + shown_row g ty 0) 0;
+    let _ := emit_text g "\";\n      let _ := ";
+    let _ := emit_sum_function g printer (ty - type_sum_base);
+    let _ := emit_text g " m";
+    let _ := emit_said g word (word + 1);
+    let _ := emit_byte g 32;
+    let _ := emit_decimal g inside;
+    emit_text g ";\n      let _ := say m \""
   )
 
 // The functions that print a sum, say_sum_N for main's value and debug_sum_N for the
