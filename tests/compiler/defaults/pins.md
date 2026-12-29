@@ -162,6 +162,13 @@ print as `count 3`, so only the logs show which entry ran first.
 A value from the west module cannot be returned as the east type.
 Two local names for the same east declaration can be interchanged.
 
+The `catch` pins handle [construction failures](../../../lyren/.x/spec/07-defaults.md#products)
+in the caller. The declared failure type stays the same across all three
+makers. A failed initializer releases the handle inside `item` and keeps
+the two earlier logs. A failed argument reaches the handler before any
+initializer runs. An explicit limit suppresses the failure and lets
+the caller read the completed item. Only the success arm logs `ok`.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -281,3 +288,6 @@ Two local names for the same east declaration can be interchanged.
 | [origin_reverse](pins/origin_reverse.lyr) | alias | Call west before east. |
 | [origin_cross](pins/origin_cross.lyr) | alias | Distinct counts cannot mix. |
 | [origin_shared](pins/origin_shared.lyr) | alias | Both names denote the east count. |
+| [catch_fill](pins/catch_fill.lyr) | failure | Catch 7 after releasing the handle. |
+| [catch_arg](pins/catch_arg.lyr) | failure | Catch 8 before acquiring the handle. |
+| [catch_done](pins/catch_done.lyr) | override | Keep the supplied limit of 9. |
