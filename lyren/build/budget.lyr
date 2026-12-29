@@ -194,18 +194,18 @@ let news := (
 )
 
 let news_of : u32 -> bytes -> bytes -> news :=
-  | kib old notes -> (
-    let marks := alloc (size old);
-    match kib with
-      | _ when is_unsettled kib old -> changed
-      | _ when ends_with old notes  -> repeated
-      | _ when mark_lines old marks notes 4 0 -> (
-        let kept := alloc (size old);
-        let end  := copy_unmarked kept 0 old marks 0;
-        reordered (notes_text kept 0 end notes)
-      )
-      | _                                     -> changed
-  )
+  | kib old notes -> match kib with
+    | _ when is_unsettled kib old -> changed
+    | _ when ends_with old notes  -> repeated
+    | _ -> (
+      let marks := alloc (size old);
+      match mark_lines old marks notes (alloc 0) 4 0 with
+        | false -> changed
+        | true  -> (
+          let end := copy_unmarked old marks 0 0;
+          reordered (notes_text old 0 end notes)
+        )
+    )
 
 // Nothing notes a program that --linked runs, and with a budget of 0 even what a
 // command has stored itself goes. So look each time.
@@ -227,23 +227,34 @@ let ends_with : bytes -> bytes -> bool :=
       | _                             -> false
   )
 
-// Mark each note from i on where the old ones have it, and return whether all are
-// there. A command makes its notes in the same order each time. So the search
-// for one starts behind the one before it.
-let mark_lines : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
-  | old marks notes i near -> match get (notes, i) with
+// The usual order needs one forward scan. On the first wrap, index
+// the old lines so a reversed batch need not scan the log per target.
+// A duplicate still matches the first occurrence at or after near,
+// wrapping only when no such occurrence remains.
+let mark_lines : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | old marks notes heads i near -> match get (notes, i) with
     | 0 -> true
     | _ -> (
-      let end  := line_end notes i + 1;
-      let next := find_line old near notes i (end - i);
-      let at   := match get (old, next) with
-        | 0 -> find_line old 0 notes i (end - i)
-        | _ -> next;
+      let n  := line_end notes i + 1 - i;
+      let at := match size heads with
+        | 0            -> find_line old near notes i n
+        | _ when n < 5 -> find_line old near notes i n
+        | _ when equal_chunk old near notes i n -> near
+        | _ -> (
+          let link := load_word heads (note_slot heads notes i n);
+          linked_note old marks notes i n near link
+        );
       match get (old, at) with
-        | 0 -> false
+        | 0 when near = 0 -> false
+        | 0 -> (
+          let table := match size heads with
+            | 0 -> index_notes old marks (alloc ((at / 24 + 1) * 4)) at
+            | _ -> heads;
+          mark_lines old marks notes table i 0
+        )
         | _ -> (
           let _ := put (marks, at, 1);
-          mark_lines old marks notes end (at + end - i)
+          mark_lines old marks notes heads (i + n) (at + n)
         )
     )
 
@@ -255,20 +266,57 @@ let find_line : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
       | _ when equal_chunk old at notes i n -> at
       | _ -> find_line old (line_end old at + 1) notes i n
 
-// Return where the copy ends.
-let copy_unmarked : bytes -> u32 -> bytes -> bytes -> u32 -> u32 :=
-  | kept to old marks i -> match get (old, i) with
-      | 0 -> to
-      | _ -> (
-        let end  := line_end old i + 1;
-        let next := match get (marks, i) with
-          | 0 -> (
-            let _ := put_bytes kept to old i end;
-            to + end - i
-          )
-          | _ -> to;
-        copy_unmarked kept next old marks end
-      )
+// A line has one mark byte followed by room for a link if it is at
+// least five bytes long. Link offsets plus one from last to first, so
+// every chain is in log order. Short lines keep the ordinary scan.
+let index_notes : bytes -> bytes -> bytes -> u32 -> bytes :=
+  | old marks heads end -> match end with
+    | 0 -> heads
+    | _ -> (
+      let at := note_start old (end - 1);
+      let _  := match end - at < 5 with
+        | true  -> 0
+        | false -> (
+          let slot := note_slot heads old at (end - at);
+          let _    := store_word marks (at + 1) (load_word heads slot);
+          store_word heads slot (at + 1)
+        );
+      index_notes old marks heads at
+    )
+
+let note_start : bytes -> u32 -> u32 :=
+  | old i -> match i with
+    | 0 -> 0
+    | _ when get (old, i - 1) = 10 -> i
+    | _                            -> note_start old (i - 1)
+
+let note_slot : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | heads b i n -> hash_letter b i (i + n) 0 % (size heads / 4) * 4
+
+let linked_note : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | old marks notes i n near link -> match link with
+    | 0 -> size old - 1
+    | _ when near < link -> match equal_chunk old (link - 1) notes i n with
+      | true  -> link - 1
+      | false -> linked_note old marks notes i n near (load_word marks link)
+    | _                  -> linked_note old marks notes i n near (load_word marks link)
+
+// Compact only after every lookup succeeds. A moved line ends before
+// the next unread line, including the trailing zero put_bytes writes.
+let copy_unmarked : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | old marks i to -> match get (old, i) with
+    | 0 -> to
+    | _ -> (
+      let end  := line_end old i + 1;
+      let next := match get (marks, i) with
+        | 0 when i = to -> end
+        | 0 -> (
+          let _ := put_bytes old to old i end;
+          to + end - i
+        )
+        | _ -> to;
+      copy_unmarked old marks end next
+    )
 
 // A part of a text, and the notes of this command behind it.
 let notes_text : bytes -> u32 -> u32 -> bytes -> u32 :=
