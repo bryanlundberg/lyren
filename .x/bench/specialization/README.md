@@ -40,6 +40,8 @@ single root beyond the named locals and the exact byte ceiling.
 The [fragment reader](core/fragments.lyr) ends the source at NUL and
 the emitted body at EOF. The terminator takes no buffer space. EOF
 before the separator fails even when the source buffer has room.
+The verifier reuses one buffer after checking the source. The source
+still has a 65535-byte limit and the body keeps its own case ceiling.
 The counter checks every possible start
 in the bytes read, including overlapping matches. Both printers use the
 same end for their four counts. A named local counts as a binding too.

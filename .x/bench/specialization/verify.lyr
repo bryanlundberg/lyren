@@ -13,8 +13,13 @@ let workload : case_header -> u32 :=
 
 let check_case : (shape, version, u32, u32) -> u32 :=
   | (kind, form, depth, n) -> (
-    let _ := check_source kind form n;
-    let (roots, leaves, branches, named, end) := check_body kind depth n;
+    let bounds := limits kind depth n;
+    let (_, _, _, ceiling) := bounds;
+    let (room, source, body) := verifier_parts ceiling;
+    let data := alloc room;
+    let _    := check_source (kind, form, n) data (read_until data source 0);
+    let used := read_until data body 0;
+    let (roots, leaves, branches, named, end) := check_body bounds data used;
     let _   := check_values (begin_values kind n);
     let row := alloc 66;
     let len := stats_into (n, roots, leaves, branches, named, end) row;
@@ -24,12 +29,9 @@ let check_case : (shape, version, u32, u32) -> u32 :=
 
 // A smaller input can produce exactly the same result, especially if a
 // generator change drops unused declarations or pre-shares the repeated tree.
-let check_source : shape -> version -> u32 -> u32 :=
-  | kind form n -> (
-    let b            := alloc 65535;
-    let end          := read_until b 0 0;
+let check_source : (shape, version, u32) -> bytes -> u32 -> u32 :=
+  | args b end -> (
     let generic_call := "(apply u32 step x ";
-    let args         := (kind, form, n);
     let valid        := checked_source args b end generic_call "(step x " "let idle"
       "(or_default " " true)";
     require valid
@@ -37,19 +39,16 @@ let check_source : shape -> version -> u32 -> u32 :=
 
 // A NUL separates the dependent source from the emitted S0. Neither
 // grammar accepts a raw NUL. Require the separator even on early EOF.
-let read_until : bytes -> u32 -> u32 -> u32 :=
-  | b stop i -> match take_byte b stop i (read 0) with
+let read_until : bytes -> (u32, u32) -> u32 -> u32 :=
+  | b part i -> match take_part b part i (read 0) with
     | part_end    -> i
-    | byte_stored -> read_until b stop (i + 1)
+    | byte_stored -> read_until b part (i + 1)
     | bad_input   -> write 256
 
 // The pass names locals vN. Count all other declarations as roots.
-let check_body : shape -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
-  | kind depth n -> (
-    let bounds := limits kind depth n;
-    let (_, _, _, ceiling) := bounds;
-    let b      := alloc ceiling;
-    let end    := read_until b 4294967295 0;
+let check_body :
+  (u32, u32, u32, u32) -> bytes -> u32 -> (u32, u32, u32, u32, u32) :=
+  | bounds b end -> (
     let prefix := "let specialized :=";
     let (valid, row) := checked_body bounds b end prefix "let " "    let v" "op0 "
       "op1 ";
