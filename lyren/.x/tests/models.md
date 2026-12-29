@@ -83,7 +83,8 @@ Invalid initial states and trailing events fail the harness.
   loan. End each trace at its first observable outcome.
 
 These counts cannot establish destructor order, pointer validity or real
-allocator behavior. INF.VEC records separate pending source judgments.
+allocator behavior. [INF.VEC](operations/storage/room.lyr) checks source
+judgments separately with the next checker.
 Keep the earlier fixed-capacity word operation as its own execution test.
 
 ## Traversal models

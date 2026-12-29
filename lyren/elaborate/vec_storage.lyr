@@ -1,0 +1,132 @@
+// Chapter 43, fixed storage and initialization of the unused tail. A fixed
+// owner keeps the element type and the extent. A tail owns the exclusive
+// loan of its owner. Neither copies or unifies with a growable vec.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let type_fixed := 89
+
+let type_tail  := 90
+
+let storage_head : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match word_code b head - word_fixed < 10 with
+    | true  -> unshadowed_head b e head
+    | false -> vec_head b e head
+
+let storage_call : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e node first expected -> (
+    let head  := first_child b node;
+    let code  := word_code b head;
+    let at    := node_start b head;
+    let arity := match code with
+      | 109 -> 3
+      | 111 -> 1
+      | 112 -> 1
+      | 115 -> 1
+      | 118 -> 1
+      | _   -> 2;
+    match true with
+      | _ when code = 0 -> (0, vec_call b e node first expected)
+      | _ when opposite (count_arguments b first 0 = arity) ->
+        (0, unsupported e missing_expression at)
+      | _ when code = word_fixed -> (0, fixed_owner b e first at)
+      | _ -> (
+        let operand := last_sibling b first;
+        let callee  := storage_signature b e code operand at;
+        let _       := match expected with
+          | 0 -> false
+          | _ -> meet_result b e callee first expected 64;
+        let result := match elaborate_failed e with
+          | true  -> 0
+          | false -> apply_call b e head callee first (earlier_input b e node);
+        let _ := match true with
+          | _ when elaborate_failed e -> 0
+          | _ when code = word_put    -> (
+            let _ := store_word e elaborate_unproved 1;
+            defer b e (needs_room (unwrapped b operand)) at
+          )
+          | _                         -> 0;
+        (callee, result)
+      )
+  )
+
+let fixed_owner : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e first at -> (
+    let extent  := next_sibling b first;
+    let last    := next_sibling b extent;
+    let element := named_type b e first;
+    match true with
+      | _ when opposite (node_kind b extent = tree_number) ->
+        unsupported e missing_type_form at
+      | _ when opposite (word_numeral b extent) -> reject_rule e rule_type at
+      | _ when opposite (unit_group b last)     -> unsupported e missing_expression at
+      | _ when element = 0 -> unsupported e missing_type_form  at
+      | _ when opposite (atomic_width e element) -> unsupported e missing_type_form  at
+      | _ when 65535 < word_value b extent       -> unsupported e missing_type_form  at
+      | _ -> new_type e type_fixed element (word_value b extent) 0 at
+  )
+
+let storage_signature : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e code operand at -> match named_local b e operand with
+    | 0     -> unsupported e missing_expression at
+    | found -> (
+      let ty       := resolve e (binding_type e (found - 1));
+      let owner    := resolve e (lent_type e ty);
+      let kind     := type_kind e owner;
+      let captured := match capture_floor e < found with
+        | true  -> false
+        | false -> match code with
+          | 115 -> true
+          | 117 -> true
+          | _   -> false;
+      match true with
+        | _ when captured -> unsupported e missing_region at
+        | _ when word_spare < code -> match true with
+          | _ when opposite (type_kind e ty = type_tail) -> reject_rule e rule_type at
+          | _ when code = word_finish -> new_type e type_arrow ty (prim type_unit) 0 at
+          | _ -> (
+            let base := type_first e (type_first e ty);
+            let lent := new_type e type_mut ty 0 0 at;
+            inserting_type e (type_first e base) lent 0 (code = word_write) at
+          )
+        | _ when kind = type_fixed -> match code - word_push < 2 with
+          | true  -> reject_rule e rule_type at
+          | false -> owner_signature e code owner at
+        | _ when kind = type_vec   -> owner_signature e code owner at
+        | _                        -> unsupported e missing_expression at
+    )
+
+let owner_signature : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e code owner at -> (
+    let element := resolve e (type_first e owner);
+    match true with
+      | _ when opposite (keeps_plain e element) -> unsupported e missing_region at
+      | _ when code = word_pop  -> member_type e pops       owner at
+      | _ when code = word_view -> member_type e gives_view owner at
+      | _ when code = word_push -> member_type e pushes     owner at
+      | _ -> (
+        let region := fresh_region e;
+        let lent   := new_type e type_mut owner region 0 at;
+        let writes := state_of region;
+        match code with
+          | 115 ->
+            new_type e type_arrow lent (holding_guard e type_tail lent 0 at) writes at
+          | 114 -> (
+            let cause := new_type e type_alloc_error 0 0 0 at;
+            let given := new_type e type_result (prim type_unit) cause 0 at;
+            let rest  := new_type e type_arrow lent given (effect_alloc + writes) at;
+            new_type e type_arrow (prim type_u32) rest 0 at
+          )
+          | _   -> inserting_type e element lent writes true at
+      )
+  )
+
+let inserting_type : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e element lent writes checked at -> (
+    let given := match checked with
+      | true  -> new_type e type_result (prim type_unit) element 0 at
+      | false -> prim type_unit;
+    let rest := new_type e type_arrow lent given writes at;
+    new_type e type_arrow element rest 0 at
+  )

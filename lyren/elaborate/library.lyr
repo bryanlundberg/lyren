@@ -9,6 +9,9 @@ let env.s0.mem.(bytes, get, put, size)
 let library_place := (
   | other_path
   | std_sized
+  | std_vec
+  | core_vec
+  | alloc_vec
   | std_cpu
   | env_target
 )
@@ -55,6 +58,11 @@ let library_of : bytes -> u32 -> library_place :=
       | _ when opposite (node_kind b path = tree_select)   -> other_path
       | _ when opposite (node_kind b parent = tree_select) -> other_path
       | _ when opposite (node_fact b root = prelude_env)   -> other_path
+      | _ when node_fact b last = 46 -> match node_fact b (next_sibling b root) with
+        | 25 -> std_vec
+        | 41 -> alloc_vec
+        | _ when leads_to_core b parent -> core_vec
+        | _                             -> other_path
       | _ when opposite (node_fact b (next_sibling b root) = prelude_std) -> other_path
       | _ when spells_short b last 3 (packed 99 112 117 0)                -> std_cpu
       | _ when spells_sized b last -> std_sized
@@ -81,6 +89,13 @@ let spells_short : bytes -> u32 -> u32 -> u32 -> bool :=
 let library_word : bytes -> library_place -> u32 -> u32 :=
   | b from name -> match from with
     | other_path -> 0
+    | std_vec    -> vec_word b name 0 109
+    | core_vec   -> match vec_word b name 0 109 with
+      | code when code - 113 < 2 -> prelude_unread
+      | code -> code
+    | alloc_vec  -> match vec_word b name 0 109 with
+      | code when code - 113 < 2 -> code
+      | _                        -> prelude_unread
     | std_sized  -> match true with
       | _ when spells_short b name 3 (packed 108 101 110 0) -> prelude_len
       | _ when spells_sized b name -> prelude_sized
@@ -97,16 +112,29 @@ let library_word : bytes -> library_place -> u32 -> u32 :=
       | _ when spells_short b name 4 (packed 110 97 109 101) -> prelude_target_name
       | _                                                    -> prelude_unread
 
+// A partial list like std_sized. Keep the type vec at its prelude code.
+let storage_words := "fixed try_push pop view push reserve spare write put finish "
+
+let vec_word : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name at code -> match true with
+    | _ when node_fact b name = 46               -> 46
+    | _ when at = size storage_words             -> prelude_unread
+    | _ when spells_part b name storage_words at -> code
+    | _ -> vec_word b name (behind_space storage_words at) (code + 1)
+
 let spells_find : bytes -> u32 -> bool :=
   | b name -> spells_short b name 4 (packed 102 105 110 100)
 
 // Give each name of an import its code. env.std.cpu is known whole, so a name that it
-// does not have gets none and stands for nothing. Of the other two, false says that the
-// import takes a name that no stage reads.
+// does not have gets none and stands for nothing. For a partial module,
+// false means that the import takes a name that no stage reads.
 let marks_names : bytes -> library_place -> u32 -> bool :=
   | b from element -> match from with
     | other_path -> false
     | std_sized  -> marks_read b from element
+    | std_vec    -> marks_read b from element
+    | core_vec   -> marks_read b from element
+    | alloc_vec  -> marks_read b from element
     | std_cpu    -> marks_read b from element
     | env_target -> marks_read b from element
 
@@ -128,6 +156,9 @@ let whole_library : bytes -> u32 -> u32 :=
   | b path -> match library_of b path with
     | other_path -> core_module b path
     | std_sized  -> 0
+    | std_vec    -> 0
+    | core_vec   -> 0
+    | alloc_vec  -> 0
     | std_cpu    -> library_cpu
     | env_target -> library_target
 

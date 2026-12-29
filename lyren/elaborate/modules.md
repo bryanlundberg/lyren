@@ -71,9 +71,13 @@ let main :=
   which no unit [binds a dictionary](dictionaries.md) yet. Nothing else
   of `env.std.sized` is read, so an import of another name or of the whole module is the
   missing feature `import`.
+- `env.std.vec` reexports the [storage operations](vecs.md#fixed-storage-and-tail-guards)
+  from `env.core.vec` and the growing operations from `env.alloc.vec`.
+  Named imports can rename an operation. The selections `vec.push`, `vec.pop`
+  and `vec.view` keep their prelude meaning through the reexport.
 - `let env.std.cpu`, `let env.std.cpu.(avx2, has)` and `let env.target` give the names of
   the [features of the processor](features.md) in the same way.
-  [library.lyr](library.lyr) has the names of all three modules.
+  [library.lyr](library.lyr) has the names of these modules.
 
 A sum that can be imported gives its constructors, each under its own name. The last module has no header, and
 `main` is looked up there. A unit without headers is one module.

@@ -8,6 +8,12 @@ prelude, `vec.push`, `vec.append`, `vec.pop`, `vec.truncate`, `vec.len`,
 `vec.view` and `vec.empty_in`, keep their names beside these once a program imports
 the module.
 
+`lyr check` also reads named imports of `fixed`, `try_push`, `pop`, `view`,
+`push`, `reserve`, `spare`, `write`, `put` and `finish`.
+These [storage calls](../../elaborate/vecs.md#fixed-storage-and-tail-guards)
+are available for type checking only. See the
+[two writes after reservation](../../../tests/next/vecs/storage/tail_pair.lyr).
+
 ```text
 $ cat guests.lyr
 let env.std.(cmp.(by, texts, words), vec, vec.(found, gap))

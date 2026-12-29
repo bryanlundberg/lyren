@@ -208,7 +208,9 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six step
     [mutexes.lyr](mutexes.lyr) checks [mutexes](mutexes.md) and their guards.
     [Sharing](sharing.md) covers counted owners, worker transfer and guards across waits.
 44. [vecs.lyr](vecs.lyr) checks the operations on a
-    [vec](vecs.md) and what an element may hold. [general.lyr](general.lyr) checks
+    [vec](vecs.md) and what an element may hold. [vec_storage.lyr](vec_storage.lyr)
+    checks fixed owners and tail guards. [vec_room.lyr](vec_room.lyr) proves
+    room for a write. [general.lyr](general.lyr) checks
     the [general `len`](slices.md#general-length), [dictionaries.lyr](dictionaries.lyr)
     chooses the [dictionaries](dictionaries.md) that calls leave out and
     [features.lyr](features.lyr) checks the [features of the processor](features.md). [cells.lyr](cells.lyr) checks `cell.get` and `cell.replace`,

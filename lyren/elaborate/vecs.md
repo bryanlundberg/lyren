@@ -351,11 +351,34 @@ the proof. So do writes to `p.a.x`, `p.a` or `p`, a push and a call that takes
 [field_lengths.lyr](field_lengths.lyr) has room for eight lengths of one declaration at a
 time. It forgets the rest, whose accesses then need `fail bounds`.
 
+## Fixed storage and tail guards
+
+The [storage checker](vec_storage.lyr) reads direct calls of the names imported
+from `env.std.vec` in [chapter 43](../.x/spec/43-operations.md#collection-storage).
+`fixed` takes a named integer type of 8, 16, 32 or 64 bits, a literal extent
+up to 65535 and `()`. The extent is part of the type. A fixed owner supports
+`try_push`, `pop`, `view` and `spare`. Only a growable vec supports `push` and
+`reserve`. These calls take a named owner whose elements can copy without
+keeping a loan or another owner.
+
+`spare` gives a guard that holds the exclusive loan until cleanup or
+`finish`. A checked `write` can return the element. A `put` asks the
+[settling filter](vec_room.lyr) to prove there is a free slot. It follows
+bindings back to a fresh fixed owner or to a literal reservation on the
+same owner propagated with `?` immediately before `spare`.
+
+Each possible insertion or private write spends one slot, even if its result
+is ignored. A completed earlier guard on a fixed owner spends its writes.
+An unfinished one restores the previous bound when its scope ends. Another
+use with unknown effects loses the bound, including a captured insertion
+that a function may repeat. The scan can overcount writes on separate paths.
+See [INF.VEC](../.x/tests/operations/storage/room.lyr).
+
 ## Not yet
 
-`reserve`, `try_push`, `fixed`, `spare`, `write`, `put`,
-`finish`, `collect_in`, `empty` with the default provider, a member with fewer
-arguments or as a value and an import from `env.std.vec` are unsupported. No
+The evaluator and generator have no lowering for these named calls.
+`collect_in`, `empty` with the default provider and a member with fewer
+arguments or as a value are unsupported. No
 chapter lists the alternatives of `alloc_error` or says whether it copies, so
 nothing but a name or `_` matches one, and a second use of it is unsupported.
 

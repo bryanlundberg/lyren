@@ -335,7 +335,7 @@ local provider is a fault while a vec that it serves lives, see
 - `main` cannot give a vec.
 - A generic function takes no vec whose elements nothing tells, as
   `count (vec.empty_in r ())`.
-- What the checker does not read: `reserve`, `try_push`, `fixed`,
-  `spare`, `write`, `put`, `finish` and `collect_in`.
+- `collect_in` and the [named storage calls](../elaborate/vecs.md#fixed-storage-and-tail-guards)
+  for fixed storage, growth and tail initialization.
 
 [Programs of vecs](../../tests/compiler/placement/vecs.md) show each point.

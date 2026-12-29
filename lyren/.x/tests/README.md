@@ -412,7 +412,10 @@ fails shows its exit status, never a verdict.
   `immutable_place` and `exclusive_place` are ownership (TYP.ARRAY.092, MEM.PLACE.007). Places of one write that overlap are too, as `overlapping_places` (SYN.BIND.018). A write through a shared
   loan is `type` there, so `shared_place` and `shared_to_exclusive` are type
   (RUN.PROG.131, MEM.PROJ.012), and so is `permission`, a pointer that lacks one, at the
-  pointer (MEM.ADDR.004, 011). An owner that would leave a loan or an element is
+  pointer (MEM.ADDR.004, 011). For [vec storage](operations/storage/access.lyr),
+  `missing_growth` and `element_type` are type errors. A `loan_conflict` or
+  use of a `moved_guard` is ownership. A `put` with `missing_room` needs
+  evidence (INF.VEC.027). An owner that would leave a loan or an element is
   `ownership` at that part, so `move_from_borrow` is ownership (MEM.PROJ.010). So are a
   use of a place that nothing has filled for sure, `uninitialized` (MEM.PLACE.014), and
   `mem.uninit` anywhere but in a typed local of `mut`, `initializer_only`
