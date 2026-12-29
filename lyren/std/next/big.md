@@ -102,7 +102,7 @@ n and m are the digits of 64 bits of the two inputs, the longer one first.
 | `over`, `cut` | (n - m) * m. [Long ones](#long-numbers) take less |
 | `gcd` | n * n, by Lehmer's method, which goes through the digits once for about 37 steps of Euclid's |
 | `root` | A division for each of Newton's steps. Each of these doubles the digits that are right |
-| `power_in` | A square and a division for each bit, and a [table](#long-numbers) |
+| `power_in` | A square and a reduction for each bit, and a [table](#long-numbers) |
 | `parse`, `shown` in decimal | n * n. [Long ones](#long-numbers) take less |
 | `parse_in`, `shown_in` in the other bases | n |
 
@@ -130,11 +130,12 @@ The module and what it is made of have about 13,400 of the 65,536
   products and divisions skip the whole 64-bit digits among them. For example, a cut
   at `10^323` leaves the lowest five digits of the number in the remainder unchanged.
   Zeros in front of a text are only read.
-- **Powers over a number.** `power_in` takes up to 6 bits of the exponent at once. For
-  that it first makes a table with up to 63 powers of `x`, one product and one division
-  for each, and then needs one of both for a group of bits. An exponent below 32 bits
-  gets no table. A long `m` gets smaller groups, so that no table has more than 65,536
-  digits.
+- **Powers over a number.** For odd moduli of at least two digits, `power_in` runs in
+  Montgomery form using a reused scratch buffer, replacing per-step division with word
+  products, and slides a window of up to 7 bits over a table of odd powers (up to 64
+  entries). Even and single-digit moduli take up to 6 bits at once with up to 63 powers
+  of `x`. Short exponents skip the table, and long `m` gets smaller windows so that no
+  table has more than 65,536 digits.
 
 This is no arithmetic for secrets. The time of a step depends on the numbers, and a
 number that ends stays in the memory until something else takes its place.

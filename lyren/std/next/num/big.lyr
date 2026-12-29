@@ -19,8 +19,8 @@ let env.core.(
 let env.std.(
   cmp,
   num.(base, decimal, problem),
-  num.f64, num.limbs, num.numerals, num.u128,
-  num.u128.(joined, negative, positive, sign, size, turned),
+  num.f64, num.limbs, num.numerals, num.rows, num.u128,
+  num.u128.(joined, low, negative, positive, sign, size, turned),
 )
 
 let {pub} big := (
@@ -149,10 +149,30 @@ let {pub} power_in :
 let shelf := arena 4294967295
 
 // The bits of n are taken in groups. Each group costs as many squares as it has bits,
-// but only one product, with the power of x in the table that its bits name.
+// but only one product, with the power of x in the table that its bits name. Odd
+// multi-limb moduli run in Montgomery form with a sliding odd-power window and a
+// reused scratch buffer so each reduction uses word products in place of division.
 let raised_in : slice u64 -> slice u64 -> slice u64 -> vec u64 / alloc, fail oom :=
   | m n x -> (
-    let (k, count) := groups (limbs.width n) (slice.len m);
+    let bits := limbs.width n;
+    match bits with
+      | 0 -> (
+        let one := limbs.single 1;
+        vec.view one |> rest_in m
+      )
+      | 1 -> x |> rest_in m
+      | _ when 1 < slice.len m ∧ slice.len m < 67108864 -> (
+        match limbs.digit 0 m & 1 with
+          | 1 -> raised_mont bits m n (x |> rest_in m)
+          | _ -> raised_plain bits m n x
+      )
+      | _                                               -> raised_plain bits m n x
+  )
+
+let raised_plain :
+  u32 -> slice u64 -> slice u64 -> slice u64 -> vec u64 / alloc, fail oom :=
+  | bits m n x -> (
+    let (k, count) := groups bits (slice.len m);
     let one   := limbs.single 1;
     let start := (vec.view one) |> rest_in m;
     let first := x |> rest_in m;
@@ -165,6 +185,302 @@ let raised_in : slice u64 -> slice u64 -> slice u64 -> vec u64 / alloc, fail oom
         by_groups count k m n table start
       )
   )
+
+// Montgomery exponentiation for odd m with at least two limbs. bits > 0 so bit
+// (bits - 1) of n is 1; starting from the top window skips squaring 1.
+let raised_mont :
+  u32 -> slice u64 -> slice u64 -> vec u64 -> vec u64 / alloc, fail oom :=
+  | bits m n first -> match (vec.len first, limbs.digit 0 (vec.view first)) with
+    | (0, _) -> first
+    | (1, 1) -> first
+    | _ -> (
+      let len  := slice.len m;
+      let inv  := neg_inv (limbs.digit 0 m);
+      let base := limbs.raised (len << 6) (vec.view first);
+      let x_m  := mut (vec.view base |> rest_in m);
+      pad_to len x_m;
+      let buf := mut (limbs.zeros (2 * len));
+      let acc := mut (limbs.zeros len);
+      let k   := mont_window bits len;
+      match k with
+        | 1 -> (
+          copy_slice 0 (vec.view x_m) (mut acc[0..vec.len acc]);
+          mont_bits (bits - 1) len inv m n (vec.view x_m) acc buf
+        )
+        | _ -> (
+          let x2 := mut (limbs.zeros len);
+          mont_sq_into len inv m (vec.view x_m) x2 (mut buf[0..vec.len buf]);
+          let table := mut (vec.empty_in shelf ());
+          limbs.keep (limbs.copied (vec.view x_m)) table;
+          let half := k - 1;
+          let more := (u32 1 << (half & 7)) - 1;
+          add_odd more len inv m (vec.view x2) table (mut buf[0..vec.len buf]);
+          let span := match bits < k with
+            | true  -> bits
+            | false -> k;
+          let raw := u32 (limbs.bits (bits - span) n & 127) & (u32 1 << (span & 7)) - 1;
+          let (w, odd) := trim_window span raw;
+          let idx := odd >> 1;
+          match idx < vec.len table with
+            | true  -> copy_slice 0 (vec.view table[idx]) (mut acc[0..vec.len acc])
+            | false -> copy_slice 0 (vec.view x_m) (mut acc[0..vec.len acc]);
+          mont_slide (bits - w) (bits - w) k len inv m n table acc buf
+        );
+      zero_slice 0 (mut buf[0..vec.len buf]);
+      copy_slice 0 (vec.view acc) (mut buf[0..vec.len buf]);
+      mont_finish len inv m (mut buf[0..vec.len buf]) acc;
+      limbs.trim acc;
+      acc
+    )
+
+// -m0^(-1) mod 2^64 for odd m0 via Newton steps (3 -> 6 -> 12 -> 24 -> 48 -> 64 bits).
+let neg_inv : u64 -> u64 :=
+  | m0 -> (
+    let x := m0;
+    let x := x * (2 - m0 * x);
+    let x := x * (2 - m0 * x);
+    let x := x * (2 - m0 * x);
+    let x := x * (2 - m0 * x);
+    let x := x * (2 - m0 * x);
+    0 - x
+  )
+
+let pad_to : u32 -> mut {r} (vec u64) -> () / alloc, fail oom, state r :=
+  | len xs when vec.len xs < len -> limbs.pad (len - vec.len xs) xs
+  | _ _ -> ()
+
+// Window width for odd-only sliding window; the table holds 2^(k - 1) odd powers.
+let mont_window : u32 -> u32 -> u32 :=
+  | bits size -> fitting_odd (widest_odd bits) size
+
+let widest_odd : u32 -> u32 :=
+  | bits when bits < 24   -> 1
+  | bits when bits < 80   -> 3
+  | bits when bits < 260  -> 4
+  | bits when bits < 600  -> 5
+  | bits when bits < 1600 -> 6
+  | _                     -> 7
+
+let fitting_odd : u32 -> u32 -> u32 :=
+  | k size when 1 < k ∧ u32 131072 >> (k & 31) < size -> fitting_odd (k - 1) size
+  | k _ -> k
+
+let mont_bits :
+  u32 -> u32 -> u64 -> slice u64 -> slice u64 -> slice u64 -> mut {r} (vec u64) ->
+    mut {s} (vec u64) -> () / alloc, fail oom, state r, state s :=
+  | 0 _ _ _ _ _ _ _ -> ()
+  | n len inv m count base acc buf -> (
+    mont_sq_self len inv m acc (mut buf[0..vec.len buf]);
+    match limbs.bits (n - 1) count & 1 with
+      | 0 -> ()
+      | _ -> mont_mul_self len inv m base acc (mut buf[0..vec.len buf]);
+    mont_bits (n - 1) len inv m count base acc buf
+  )
+
+let add_odd :
+  u32 -> u32 -> u64 -> slice u64 -> slice u64 -> mut {r} (vec (vec u64)) ->
+    mut {s} (slice u64) -> () / alloc, fail oom, state r, state s :=
+  | n len inv m x2 table buf when 0 < n ∧ 0 < vec.len table -> (
+    let dst := mut (limbs.zeros len);
+    mont_mul_into len inv m (vec.view table[vec.len table - 1]) x2 dst buf;
+    limbs.keep dst table;
+    add_odd (n - 1) len inv m x2 table buf
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let mont_slide :
+  u32 -> u32 -> u32 -> u32 -> u64 -> slice u64 -> slice u64 -> ref (vec (vec u64)) ->
+    mut {r} (vec u64) -> mut {s} (vec u64) -> () / alloc, fail oom, state r, state s :=
+  | 0 _ _ _ _ _ _ _ _ _ -> ()
+  | _ 0 _ _ _ _ _ _ _ _ -> ()
+  | steps rem k len inv m count table acc buf ->
+    match limbs.bits (rem - 1) count & 1 with
+      | 0 -> (
+        mont_sq_self len inv m acc (mut buf[0..vec.len buf]);
+        mont_slide (steps - 1) (rem - 1) k len inv m count table acc buf
+      )
+      | _ -> (
+        let span := match rem < k with
+          | true  -> rem
+          | false -> k;
+        let raw := u32 (limbs.bits (rem - span) count & 127)
+          & (u32 1 << (span & 7)) - 1;
+        let (w, odd) := trim_window span raw;
+        mont_sq_n w len inv m acc buf;
+        let idx := odd >> 1;
+        match idx < vec.len table with
+          | true  ->
+            mont_mul_self len inv m (vec.view table[idx]) acc (mut buf[0..vec.len buf])
+          | false -> ();
+        mont_slide (steps - 1) (rem - w) k len inv m count table acc buf
+      )
+
+let trim_window : u32 -> u32 -> (u32, u32) :=
+  | w v when 1 < w -> (
+    match v & 1 with
+      | 0 -> trim_window (w - 1) (v >> 1)
+      | _ -> (w, v)
+  )
+  | w v -> (w, v)
+
+let mont_sq_n :
+  u32 -> u32 -> u64 -> slice u64 -> mut {r} (vec u64) -> mut {s} (vec u64) ->
+    () / alloc, fail oom, state r, state s :=
+  | 0 _ _ _ _ _ -> ()
+  | n len inv m acc buf -> (
+    mont_sq_self len inv m acc (mut buf[0..vec.len buf]);
+    mont_sq_n (n - 1) len inv m acc buf
+  )
+
+let mont_sq_self :
+  u32 -> u64 -> slice u64 -> mut {r} (vec u64) -> mut {s} (slice u64) ->
+    () / alloc, fail oom, state r, state s :=
+  | len inv m acc buf -> (
+    square_into len (vec.view acc) buf;
+    mont_finish len inv m buf acc
+  )
+
+let mont_sq_into :
+  u32 -> u64 -> slice u64 -> slice u64 -> mut {r} (vec u64) -> mut {s} (slice u64) ->
+    () / alloc, fail oom, state r, state s :=
+  | len inv m a dst buf -> (
+    square_into len a buf;
+    mont_finish len inv m buf dst
+  )
+
+let square_into :
+  u32 -> slice u64 -> mut {s} (slice u64) -> () / alloc, fail oom, state s :=
+  | len a buf when len < 48 -> (
+    zero_slice 0 buf;
+    sq_tri 0 a buf;
+    rows.add_squares a buf
+  )
+  | _ a buf -> (
+    let prod := limbs.square a;
+    zero_slice 0 buf;
+    copy_slice 0 (vec.view prod) buf
+  )
+
+let sq_tri : u32 -> slice u64 -> mut {s} (slice u64) -> () / state s :=
+  | i xs buf when i < slice.len xs ∧ 2 * i + 1 ≤ slice.len buf -> (
+    let c := rows.add_times xs[i] xs[i + 1..slice.len xs] (
+      mut buf[2 * i + 1..slice.len buf]
+    );
+    set_slice (i + slice.len xs) c buf;
+    sq_tri (i + 1) xs buf
+  )
+  | _ _ _ -> ()
+
+let mont_mul_self :
+  u32 -> u64 -> slice u64 -> slice u64 -> mut {r} (vec u64) -> mut {s} (slice u64) ->
+    () / alloc, fail oom, state r, state s :=
+  | len inv m b acc buf -> (
+    mul_into len (vec.view acc) b buf;
+    mont_finish len inv m buf acc
+  )
+
+let mont_mul_into :
+  u32 -> u64 -> slice u64 -> slice u64 -> slice u64 -> mut {r} (vec u64) ->
+    mut {s} (slice u64) -> () / alloc, fail oom, state r, state s :=
+  | len inv m a b dst buf -> (
+    mul_into len a b buf;
+    mont_finish len inv m buf dst
+  )
+
+let mul_into :
+  u32 -> slice u64 -> slice u64 -> mut {s} (slice u64) ->
+    () / alloc, fail oom, state s :=
+  | len a b buf when len < 48 -> (
+    zero_slice 0 buf;
+    mul_rows 0 b a buf
+  )
+  | _ a b buf -> (
+    let prod := limbs.times b a;
+    zero_slice 0 buf;
+    copy_slice 0 (vec.view prod) buf
+  )
+
+let mul_rows : u32 -> slice u64 -> slice u64 -> mut {s} (slice u64) -> () / state s :=
+  | j ys xs buf when j < slice.len ys ∧ j ≤ slice.len buf -> (
+    let c := rows.add_times ys[j] xs (mut buf[j..slice.len buf]);
+    set_slice (j + slice.len xs) c buf;
+    mul_rows (j + 1) ys xs buf
+  )
+  | _ _ _ _ -> ()
+
+let set_slice : u32 -> u64 -> mut {s} (slice u64) -> () / state s :=
+  | i x buf when i < slice.len buf -> (
+    buf[i] := x;
+  )
+  | _ _ _ -> ()
+
+let zero_slice : u32 -> mut {s} (slice u64) -> () / state s :=
+  | i buf when i < slice.len buf -> (
+    buf[i] := 0;
+    zero_slice (i + 1) buf
+  )
+  | _ _ -> ()
+
+let copy_slice : u32 -> slice u64 -> mut {r} (slice u64) -> () / state r :=
+  | i src dst when i < slice.len src ∧ i < slice.len dst -> (
+    dst[i] := src[i];
+    copy_slice (i + 1) src dst
+  )
+  | _ _ _ -> ()
+
+// Reduce buf[0..2*len] in place and store the len-limb result into dst[0..len].
+let mont_finish :
+  u32 -> u64 -> slice u64 -> mut {s} (slice u64) -> mut {r} (vec u64) ->
+    () / state r, state s :=
+  | len inv m buf dst -> (
+    let extra := mont_steps 0 len inv m 0 buf;
+    copy_hi 0 len buf (mut dst[0..vec.len dst]);
+    match extra with
+      | 0 -> (
+        match ge_fixed len (vec.view dst) m with
+          | true  -> (
+            let _ := rows.less m (mut dst[0..vec.len dst]);
+          )
+          | false -> ()
+      )
+      | _ -> (
+        let _ := rows.less m (mut dst[0..vec.len dst]);
+      )
+  )
+
+let mont_steps :
+  u32 -> u32 -> u64 -> slice u64 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | i len inv m extra t when i < len ∧ i < slice.len t ∧ i + len < slice.len t -> (
+    let q    := t[i] * inv;
+    let c    := rows.add_times q m (mut t[i..slice.len t]);
+    let over := mont_carry (i + len) c t;
+    mont_steps (i + 1) len inv m (extra + over) t
+  )
+  | _ _ _ _ extra _ -> extra
+
+let mont_carry : u32 -> u64 -> mut {r} (slice u64) -> u64 / state r :=
+  | _ 0 _ -> 0
+  | i c t when i < slice.len t -> (
+    let s := u128 t[i] + u128 c;
+    t[i] := low s;
+    mont_carry (i + 1) (low (s >> 64)) t
+  )
+  | _ c _ -> c
+
+let copy_hi :
+  u32 -> u32 -> mut {s} (slice u64) -> mut {r} (slice u64) -> () / state r, state s :=
+  | i len buf dst when i < len ∧ i < slice.len dst ∧ i + len < slice.len buf -> (
+    dst[i] := buf[i + len];
+    copy_hi (i + 1) len buf dst
+  )
+  | _ _ _ _ -> ()
+
+let ge_fixed : u32 -> slice u64 -> slice u64 -> bool :=
+  | 0 _ _ -> true
+  | n a m -> match (limbs.digit (n - 1) a, limbs.digit (n - 1) m) with
+    | (x, y) when x < y -> false
+    | (x, y) when y < x -> true
+    | _                 -> ge_fixed (n - 1) a m
 
 // How many bits of the exponent go into a group, and how many groups that makes.
 let groups : u32 -> u32 -> (u32, u32) :=

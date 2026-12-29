@@ -1,0 +1,133 @@
+// Edge cases for Montgomery modular exponentiation in env.std.num.big:
+// trivial exponents/bases, signs, max-limb carry (extra = 1), Karatsuba cutover
+// (47/48/49 limbs), and all odd sliding-window widths (k = 1, 3, 4, 5, 6, 7).
+let env.core.(
+  effect.(attempt, fail, log),
+  failure.(oom, zero_divisor),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(cmp, io.(println), num, num.big, num.big.(big))
+
+let main :=
+  | () -> (
+    check_trivial ();
+    check_signs ();
+    check_max_limbs ();
+    check_cutover ();
+    check_windows ()
+  )
+
+let check_trivial : () -> () / alloc, fail oom, log :=
+  | () -> (
+    let z    := big.of 0;
+    let one  := big.of 1;
+    let two  := big.of 2;
+    let neg1 := big.of (-1);
+    let m1   := big.of 1;
+    let m2   := (one |> big.doubled 64) |> big.plus one;
+    let m2m1 := m2 |> big.less one;
+    let n25  := big.of 25;
+    println "neg_exp=${show_pow two neg1 m2}";
+    println "zero_mod=${show_pow two one z}";
+    println "exp0_m1=${show_pow two z m1}";
+    println "exp0_m2=${show_pow z z m2}";
+    println "exp1_m1=${show_pow two one m1}";
+    println "exp1_m2=${show_pow m2m1 one m2}";
+    println "base0=${show_pow z n25 m2}";
+    println "base1=${show_pow one n25 m2}";
+    println "basem=${show_pow m2 n25 m2}"
+  )
+
+let check_signs : () -> () / alloc, fail oom, log :=
+  | () -> (
+    let one  := big.of 1;
+    let m    := (one |> big.doubled 64) |> big.plus (big.of 3);
+    let negm := big.negated m;
+    let x    := big.of 7;
+    let negx := big.of (-7);
+    let even := big.of 24;
+    let odd  := big.of 25;
+    println "pp_e=${show_pow x even m}";
+    println "np_e=${show_pow negx even m}";
+    println "np_o=${show_pow negx odd m}";
+    println "pn_o=${show_pow x odd negm}";
+    println "nn_o=${show_pow negx odd negm}";
+    println "nn_e=${show_pow negx even negm}"
+  )
+
+// 2^128 - 1 with base m - 1 exercises maximal products and extra = 1 carries.
+let check_max_limbs : () -> () / alloc, fail oom, log :=
+  | () -> (
+    let one := big.of 1;
+    let m   := (one |> big.doubled 128) |> big.less one;
+    let b1  := m |> big.less one;
+    let b2  := m |> big.less (big.of 2);
+    let e2  := big.of 2;
+    let e3  := big.of 3;
+    let e29 := big.of 29;
+    println "max_e2=${show_pow b1 e2 m}";
+    println "max_e3=${show_pow b1 e3 m}";
+    println "max_b2=${show_pow b2 e29 m}"
+  )
+
+// 47, 48, and 49 limbs span the < 48 in-place vs >= 48 Karatsuba threshold.
+// (m - 2)^29 mod m = m - 2^29 = m - 536870912 for every m > 2^29.
+let check_cutover : () -> () / alloc, fail oom, log :=
+  | () -> (
+    let one  := big.of 1;
+    let two  := big.of 2;
+    let exp  := big.of 29;
+    let drop := big.of 536870912;
+    let m47  := (one |> big.doubled (47 * 64)) |> big.less one;
+    let m48  := (one |> big.doubled (48 * 64)) |> big.less one;
+    let m49  := (one |> big.doubled (49 * 64)) |> big.less one;
+    println "cut47=${check_eq (m47 |> big.less two) exp m47 (m47 |> big.less drop)}";
+    println "cut48=${check_eq (m48 |> big.less two) exp m48 (m48 |> big.less drop)}";
+    println "cut49=${check_eq (m49 |> big.less two) exp m49 (m49 |> big.less drop)}"
+  )
+
+let check_eq : ref big -> ref big -> ref big -> ref big -> str / alloc, fail oom :=
+  | x n m want -> match with (attempt zero_divisor) (x |> big.power_in m n) with
+    | ok (some v) -> (
+      match big.order v want with
+        | cmp.equal -> "ok"
+        | _         -> "wrong"
+    )
+    | _           -> "wrong"
+
+// Exponent bit widths crossing every widest_odd boundary (k = 1, 3, 4, 5, 6, 7).
+let check_windows : () -> () / alloc, fail oom, log :=
+  | () -> (
+    let one := big.of 1;
+    let m   := (one |> big.doubled 128) |> big.less (big.of 159);
+    let x   := (one |> big.doubled 64)  |> big.plus (big.of 1234567);
+    println "w23=${show_pow x (exp_bits 23) m}";
+    println "w24=${show_pow x (exp_bits 24) m}";
+    println "w79=${show_pow x (exp_bits 79) m}";
+    println "w80=${show_pow x (exp_bits 80) m}";
+    println "w259=${show_pow x (exp_bits 259) m}";
+    println "w260=${show_pow x (exp_bits 260) m}";
+    println "w599=${show_pow x (exp_bits 599) m}";
+    println "w600=${show_pow x (exp_bits 600) m}";
+    println "w1600=${show_pow x (exp_bits 1600) m}"
+  )
+
+// An exponent of exactly b bits with mixed 0/1 runs so sliding windows vary.
+let exp_bits : u32 -> big / alloc, fail oom :=
+  | b -> (
+    let one  := big.of 1;
+    let top  := one |> big.doubled (b - 1);
+    let mid  := one |> big.doubled (b >> 1);
+    let mask := big.of 0x5b37;
+    (top |> big.plus mid) |> big.plus mask
+  )
+
+let show_pow : ref big -> ref big -> ref big -> string / alloc, fail oom :=
+  | x n m -> match with (attempt zero_divisor) (x |> big.power_in m n) with
+    | err _       -> "zero_divisor"
+    | ok none     -> "none"
+    | ok (some v) -> big.shown_in num.hexadecimal v
