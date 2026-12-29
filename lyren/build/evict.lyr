@@ -36,12 +36,12 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, size)
 let env.package.capacity.entries.(
-  b0_files, below, by_name, compare_use, count_start, deep, delimiter, file_lines,
-  flatten_package, foreign, graph_end, graph_row, kept, left_first, mark_note, may_go,
-  may_stop_early, named, names_in_order, native_files, needs_order, note_marked,
-  note_parts, notes_end, owner_span, path_note, place_of, previous_note, product_note,
-  products, products_of, raw_span, right_first, root_rows, settled, standing, stays,
-  top, view, wasm_files, whole_graph,
+  b0_files, below, by_name, by_spelling, by_use, count_start, deep, delimiter,
+  direction, file_lines, flatten_package, foreign, graph_end, graph_row, kept,
+  left_first, mark_note, may_go, may_stop_early, named, native_files, needs_order,
+  note_marked, note_parts, notes_end, oldest_first, opposite, owner_span, path_note,
+  place_of, previous_note, product_note, products, products_of, raw_span, right_first,
+  root_rows, settled, standing, stays, top, view, wasm_files, whole_graph,
 )
 let env.std.checksum.fnv
 let env.std.cmp.(same, same_run)
@@ -78,7 +78,7 @@ let answer : bytes -> u32 :=
     let seen    := add_graph entries rows end [] "" root_rows;
     let (open, sum, rank) := weighed entries budget seen 0 [] 0 false;
     let candidates := match needs_order budget sum rank with
-      | true  -> sorted entries open
+      | true  -> sorted entries oldest_first open
       | false -> open;
     let (count, kib) := released entries budget sum 0 0 candidates;
     let _ := print.decimal count;
@@ -371,15 +371,18 @@ let name_of : table -> u32 -> bytes :=
     slice start (start + cell entries row name_size) input
   )
 
-// Merge sort in the order in which entries go.
-let sorted : table -> [u32] -> [u32] :=
-  | entries open -> match open with
+// Prepend rows in reverse order to build the requested order directly.
+let sorted : table -> direction -> [u32] -> [u32] :=
+  | entries order open -> match open with
     | [] -> []
     | [_, ..rest] -> match rest with
       | [] -> open
       | [_, .._] -> (
         let (left, right) := halves open [] [];
-        merged entries (sorted entries left) (sorted entries right) []
+        let input  := opposite order;
+        let first  := sorted entries input left;
+        let second := sorted entries input right;
+        merged entries input first second []
       )
 
 let halves : [u32] -> [u32] -> [u32] -> ([u32], [u32]) :=
@@ -387,14 +390,14 @@ let halves : [u32] -> [u32] -> [u32] -> ([u32], [u32]) :=
     | []              -> (left, right)
     | [first, ..rest] -> halves rest right [first, ..left]
 
-let merged : table -> [u32] -> [u32] -> [u32] -> [u32] :=
-  | entries left right last_first -> match left with
-    | [] -> onto right last_first
+let merged : table -> direction -> [u32] -> [u32] -> [u32] -> [u32] :=
+  | entries order left right acc -> match left with
+    | [] -> onto acc right
     | [one, ..after_one] -> match right with
-      | [] -> onto left last_first
-      | [other, ..after_other] -> match comes_first entries one other with
-        | false -> merged entries left after_other [other, ..last_first]
-        | true  -> merged entries after_one right [one, ..last_first]
+      | [] -> onto acc left
+      | [other, ..after_other] -> match comes_first entries order one other with
+        | false -> merged entries order left after_other [other, ..acc]
+        | true  -> merged entries order after_one right [one, ..acc]
 
 // The rows of a list, the last one first, in front of another list.
 let onto : [u32] -> [u32] -> [u32] :=
@@ -402,14 +405,14 @@ let onto : [u32] -> [u32] -> [u32] :=
     | []              -> rows
     | [first, ..rest] -> onto [first, ..rows] rest
 
-// Oldest first, then largest. Only a tie needs the names.
-let comes_first : table -> u32 -> u32 -> bool :=
-  | entries one other -> (
+// Only a tie on age and size needs the names.
+let comes_first : table -> direction -> u32 -> u32 -> bool :=
+  | entries order one other -> (
     let a := cell entries one   last_note;
     let b := cell entries other last_note;
     let m := cell entries one   kib_sum;
     let n := cell entries other kib_sum;
-    match compare_use a b m n with
+    match by_use order a b m n with
       | left_first  -> true
       | right_first -> false
       | by_name     -> (
@@ -418,7 +421,7 @@ let comes_first : table -> u32 -> u32 -> bool :=
         let j := cell entries other name_start;
         let x := cell entries one   name_size;
         let y := cell entries other name_size;
-        names_in_order input i x j y
+        by_spelling order input i x j y
       )
   )
 
