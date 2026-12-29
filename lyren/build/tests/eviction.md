@@ -218,6 +218,23 @@ Append the first note once more. The first product must now stay and
 the second one must go. Expect a 55-byte reply. Neither lookup may
 change the spelling of the retained note.
 
+### Alternating nested packages
+
+Write budget two and root `/w/`, then a `package` row for `other` and
+an empty line. Use 7,700 pairs of the notes above, replacing the package
+`a` with 120 copies of `a/` followed by `b`. After an empty line, list one
+byte each for the first product, its key, the second product and its key.
+The first product is `/w/p/`, then 120 copies of `a+`, then `b/run.b0`.
+The second adds `1` at the end. A key appends `.key` to a product.
+Use tabs between fields and LF after every line.
+
+Run with and without the final LF of the listing. Both inputs must give
+the same 774 bytes and exit zero. Expect one release of two KiB, budget
+two, the second note with its original slashes, an empty line, then the
+first product and its key, each with a zero byte at the end. Without the
+final LF, copying the package and building a path per note exhausted the
+filter on this 3,920,355-byte request.
+
 ## Configuration rows and lint stamps
 
 Use budget zero, root `/w/` and two empty lines for the graph and notes.

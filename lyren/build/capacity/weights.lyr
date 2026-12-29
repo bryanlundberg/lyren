@@ -3,7 +3,7 @@
 let env.core.(
   arith.(div, rem),
   array.(slice),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(state),
   mem.(mut, ref),
   num.(u8, u32),
@@ -496,8 +496,10 @@ let product_prefix : ref (slice u8) -> ref (slice u8) -> u32 :=
 
 // Include the slash after each directory in the same FNV-1a stream.
 let folder_hash : ref (slice u8) -> u32 -> u32 :=
-  | name seed ->
-    (entries.hash_from (slice.len name) name 0 seed ^ 47) * entries.hash_prime
+  | name seed -> slash_hash (entries.hash_from (slice.len name) name 0 seed)
+
+let slash_hash : u32 -> u32 :=
+  | seed -> (seed ^ 47) * entries.hash_prime
 
 let probe_product :
   u32 -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> ref (slice u8) ->
@@ -538,3 +540,117 @@ let same_product :
           )
       | _ -> false
   )
+
+// Both note forms use the final position of a consecutive run.
+// Finish reading the table before the driver marks that position.
+let {pub} note_row :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 ->
+    (option u32, u32, u32) :=
+  | cells input rows at end number -> (
+    let (stop, next, last, fields) := use_run input at end number;
+    let row := match fields with
+      | none -> entries.listed_row cells input rows at (stop - at)
+      | some (colon, a, b, c) -> product_use cells input rows at colon a b c;
+    (row, next, last)
+  )
+
+// Product notes spell //PACKAGE:TARGET, PROFILE, SUFFIX. Probe the listing
+// from those spans and fold package slashes only while reading the label.
+// The original note, including any later fields, is still needed for output.
+let use_path := (
+  profile_at  : u32,
+  profile_len : u32,
+  package_at  : u32,
+  package_len : u32,
+  target_at   : u32,
+  target_len  : u32,
+  suffix_at   : u32,
+  suffix_len  : u32,
+)
+
+let product_use :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    option u32 :=
+  | cells input rows at colon a b c
+    when 0 < rows
+      ∧ rows ≤ div (slice.len cells) (entries.columns * 4)
+      ∧ at ≤ colon
+      ∧ colon ≤ a
+      ∧ a ≤ b
+      ∧ b ≤ c
+      ∧ c ≤ slice.len input -> (
+        let (length, start, target, profile, suffix) := note_layout at colon a b c;
+        let path := use_path (
+          profile_at  := profile,
+          profile_len := b - profile,
+          package_at  := start,
+          package_len := colon - start,
+          target_at   := target,
+          target_len  := a - target,
+          suffix_at   := suffix,
+          suffix_len  := c - suffix,
+        );
+        let hash := use_hash input path;
+        probe_use rows cells input rows (rem hash rows) length path
+      )
+  | _ _ _ _ _ _ _ _ -> none
+
+let use_hash : ref (slice u8) -> use_path -> u32 :=
+  | input p -> (
+    let profile :=
+      entries.hash_from p.profile_len input p.profile_at entries.hash_start;
+    let package := hash_folder p.package_len input p.package_at (slash_hash profile);
+    let target := entries.hash_from p.target_len input p.target_at (slash_hash package);
+    entries.hash_from p.suffix_len input p.suffix_at target
+  )
+
+let flat_byte : u8 -> u8 :=
+  | 47 -> 43
+  | c  -> c
+
+let hash_folder : u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
+  | left input at seed when 0 < left ∧ at < slice.len input -> (
+    let next := (seed ^ u32 (flat_byte input[at])) * entries.hash_prime;
+    hash_folder (left - 1) input (at + 1) next
+  )
+  | _ _ _ seed -> seed
+
+let probe_use :
+  u32 -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> use_path ->
+    option u32 :=
+  | left cells input rows row length path when 0 < left ∧ 0 < rows -> (
+    let start := entries.entry_word cells row entries.name_start;
+    match entries.entry_word cells row entries.name_size with
+      | 0 -> some row
+      | n when decide_bool (n = length) ∧ same_use input start path -> some row
+      | _ -> probe_use (left - 1) cells input rows (rem (row + 1) rows) length path
+  )
+  | _ _ _ _ _ _ _ -> none
+
+let same_use : ref (slice u8) -> u32 -> use_path -> bool :=
+  | input at p -> (
+    let first  := at + p.profile_len;
+    let second := first + 1 + p.package_len;
+    let target := second + 1;
+    let suffix := target + p.target_len;
+    match first with
+      | _ when first < slice.len input ∧ second < slice.len input -> (
+        match (input[first], input[second]) with
+          | (47, 47) ->
+            entries.matches_name p.profile_len input at input p.profile_at
+              ∧ same_folder p.package_len input (first + 1) p.package_at
+              ∧ entries.matches_name p.target_len input target input p.target_at
+              ∧ entries.matches_name p.suffix_len input suffix input p.suffix_at
+          | _        -> false
+      )
+      | _                                                         -> false
+  )
+
+let same_folder : u32 -> ref (slice u8) -> u32 -> u32 -> bool :=
+  | 0 _ _ _ -> true
+  | left input at other when at < slice.len input ∧ other < slice.len input -> (
+    match flat_byte input[other] with
+      | c when c = input[at] -> same_folder (left - 1) input (at + 1) (other + 1)
+      | _                    -> false
+  )
+  | _ _ _ _ -> false
