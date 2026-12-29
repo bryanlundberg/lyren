@@ -17,6 +17,12 @@ those about [a name](README.md#sources-in-the-full-dialect) do. With `)` behind 
 is `count` and `counter`. A name that introduces something has no list, and neither has
 the label or the member of a record.
 
+Two clauses can bind the same name with different spellings. For instance, one
+can write `é` as a single scalar and the other as `e` followed by a combining
+accent. References use [NFC identity](../.x/spec/03-syntax.md) within each clause.
+Completion matches the prefix in bytes against the spelling in that clause and
+offers that spelling.
+
 An answer looks at 1,024 names at most. If there are more, it has `isIncomplete`, so an
 editor asks again behind the next letter. An answer that lacks names changes nothing else:
 the checker, the formatter and a build do not read it.

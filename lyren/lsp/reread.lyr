@@ -149,3 +149,47 @@ let written_arm : bytes -> u32 -> u32 :=
             | false -> arm
         )
     )
+
+// An input left out of a joined clause has a node but no origin. Keep that node
+// when the parser has numbered its spelling (chapter 03). Its index, counted from
+// one, fits in two bytes. Use the space behind the source that the checker takes
+// for unsettled rows. A numbered spelling contains a non-ASCII scalar, so those
+// two bytes are within the space of the name itself.
+let keep_spelling : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b g name start length -> (
+    let _ := match name_number b name with
+      | 0 -> 0
+      | _ -> store_half b (spelling_at start) ((name - syntax_node_base) / 20 + 1);
+    store_word g (occurrence_row start) (length * occurrence_unit)
+  )
+
+let spelling_at : u32 -> u32 :=
+  | start -> syntax_source_base + syntax_source_limit + 1 + start
+
+// Where the clause from at to its body names that input, or its body.
+let own_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b g name at body -> match true with
+    | _ when at = body          -> body
+    | _ when length_at g at = 0 -> own_input b g name (at + 1) body
+    | _ when stands_at g at     -> own_input b g name (at + 1) body
+    | _ when input_spelling b g name at -> at
+    | _                                 -> own_input b g name (at + 1) body
+
+let input_spelling : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b g name at -> match name_number b name with
+    | 0 -> (
+      let origin := node_start b name;
+      let length := length_at g origin;
+      match length_at g at = length with
+        | true  -> same_source b at origin length 0
+        | false -> false
+    )
+    | _ when length_at g at < 2 -> false
+    | number -> match numbered_input b at with
+      | 0     -> false
+      | other -> name_number b other = number
+
+let numbered_input : bytes -> u32 -> u32 :=
+  | b at -> match load_half b (spelling_at at) with
+    | 0 -> 0
+    | i -> syntax_node_base + (i - 1) * 20
