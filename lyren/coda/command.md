@@ -138,6 +138,12 @@ A component can open a TCP listener, read its port and close it. The command
 `drop_peer` runs on both return and failure. Both WASI 0.2 and 0.3 supply these
 imports. See [ports.lyr](../../tests/next/commands/ports.lyr).
 
+A single task can [accept or connect](../../tests/next/commands/peers.lyr).
+If an operation would block, [sockets.lyr](sockets.lyr) registers a wait,
+sleeps only if the host returns an event number and retries. A failed
+connect closes its handle in the host. A successful one lends the stream
+to the callback under the same cleanup as a listener.
+
 ## Functions that can fail
 
 No value is a function that can fail, since a reference in Coda has one list of results. Such a
