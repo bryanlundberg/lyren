@@ -36,6 +36,12 @@ To check the end of the stream, send 65,534 copies of `a` followed by
 empty final chunk. Expect all 65,535 bytes and exit zero. Repeat with a NUL
 after the slash. Expect only the 65,534 copies of `a` and exit one.
 
+Check all four output remainders with `abcde`, `abcdef`, `abcdefg` and
+`abcdefgh`. Append `//x` without LF to each input. Only the letters
+before the slashes should appear, in order, with exit zero. Repeat with
+65,528 copies of `a` before each input to put the tail near the chunk
+boundary. A partial word must never include bytes of the comment.
+
 Three programs of the workspace fixture test tools of the package alone. The
 [binder's](../../../tests/compiler/binder/input.lyr) checks what the input filter
 leaves for C0 and the binder, and

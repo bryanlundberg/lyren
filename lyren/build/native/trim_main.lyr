@@ -4,8 +4,8 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, get4, put)
-let env.package.trim.(initial, scanner, trim_stream)
+let env.s0.mem.(alloc, bytes, get4, put)
+let env.package.trim.(initial, scanner, tail_byte, trim_stream, word_end)
 
 let main : u32 -> u32 :=
   | _ -> stream_chunks (alloc 65536) (initial ())
@@ -17,10 +17,15 @@ let stream_chunks : bytes -> scanner -> u32 :=
     match ok with
       | false -> write 256
       | true  -> (
-        let _ := write_slice buf 0 written;
-        match eof with
-          | false -> stream_chunks buf next
-          | true  -> 0
+        let (valid, words) := word_end written;
+        match valid with
+          | false -> write 256
+          | true  -> (
+            let _ := write_slice buf 0 words written;
+            match eof with
+              | false -> stream_chunks buf next
+              | true  -> 0
+          )
       )
   )
 
@@ -42,18 +47,22 @@ let read_chunk : bytes -> u32 -> (u32, bool) :=
     )
 
 // Read each complete word once. Its first byte is the low byte.
-let write_slice : bytes -> u32 -> u32 -> u32 :=
-  | buf i stop -> match true with
-    | _ when i + 3 < stop -> (
+let write_slice : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | buf i words stop -> match i with
+    | _ when i < words -> (
       let word := get4 (buf, i);
       let _    := write (word % 256);
       let _    := write (word / 256   % 256);
       let _    := write (word / 65536 % 256);
       let _    := write (word / 16777216);
-      write_slice buf (i + 4) stop
+      write_slice buf (i + 4) words stop
     )
-    | _ when i < stop     -> (
-      let _ := write (get (buf, i));
-      write_slice buf (i + 1) stop
+    | _ -> (
+      let (present, byte) := tail_byte buf i stop;
+      match present with
+        | false -> 0
+        | true  -> (
+          let _ := write byte;
+          write_slice buf (i + 1) words stop
+        )
     )
-    | _                   -> 0
