@@ -112,6 +112,21 @@ let with_header : bytes -> u32 -> u32 -> u32 :=
 // Read declarations starting at or before end. With wanted at 0 only headers count. The
 // last answer is true after a line with a scope other than {pub} and {self}, or as given.
 let links_through : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32, bool) :=
+  | b from end wanted known narrow -> (
+    let lines := match wanted with
+      | 0 -> alloc 0
+      | _ -> buffer wanted;
+    let (more, own, short) := scan_links b from end lines known narrow;
+    let links := match size more with
+      | 0 -> 0
+      | _ -> record_bytes more 0 (text_end_from more 0);
+    (links, own, short)
+  )
+
+// Keep one growing list for the file, including nested imports. The driver
+// cannot release a copy of all preceding paths at every new element.
+// A buffer of size zero asks for headers only.
+let scan_links : bytes -> u32 -> u32 -> bytes -> u32 -> bool -> (bytes, u32, bool) :=
   | b from end wanted known narrow -> match end < from with
     | true  -> (wanted, known, narrow)
     | false -> (
@@ -121,15 +136,15 @@ let links_through : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32, bool
         | 0 -> (wanted, known)
         | _ when equal_chunk b at "module := env." 0 14 ->
           (wanted, with_module b (at + 14) known)
-        | _ when wanted = 0 -> (wanted, known)
-        | _                 -> (with_import b at wanted, known);
+        | _ when size wanted = 0 -> (wanted, known)
+        | _                      -> (with_import b at wanted, known);
       let short := match scope_at_let b i with
         | true  -> true
         | false -> narrow;
       let next := next_let b (i + 1);
       match next with
         | 0 -> (more, own, short)
-        | _ -> links_through b next end more own short
+        | _ -> scan_links b next end more own short
     )
 
 // Scan eight bytes for a line starting with let. At a word boundary
@@ -195,7 +210,7 @@ let scope_end : bytes -> u32 -> u32 :=
 // The modules of an import whose path behind env. starts at i. A list can hold paths and
 // lists of its own, as in env.std.(map, regex.(compile, parser.(parse))), which leads to
 // std.map, std.regex and std.regex.parser.
-let with_import : bytes -> u32 -> u32 -> u32 :=
+let with_import : bytes -> u32 -> bytes -> bytes :=
   | b i text -> (
     let open := path_letters b i;
     match get (b, open) with
@@ -204,13 +219,13 @@ let with_import : bytes -> u32 -> u32 -> u32 :=
         let (_, more) := with_listed b (open + 1) front text;
         more
       )
-      | _  -> with_module b i text
+      | _  -> with_lines text (with_module b i 0)
   )
 
 // Read the elements of a list from i on, whose path is the line front, up to where the
 // list ends. A plain name leads to the module in front of the list, and in std, core and
 // deps, which are no modules, to one of that name.
-let with_listed : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+let with_listed : bytes -> u32 -> u32 -> bytes -> (u32, bytes) :=
   | b i front text -> (
     let end  := path_letters b i;
     let last := get (b, end);
@@ -236,7 +251,7 @@ let behind_line : bytes -> u32 -> u32 :=
       | _  -> i + 1
     | _  -> behind_line b (i + 1)
 
-let with_element : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let with_element : bytes -> u32 -> u32 -> u32 -> bytes -> bytes :=
   | b i end front text -> (
     let above := length front - 2;
     let whole := match find_dot b i end with
@@ -245,9 +260,10 @@ let with_element : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let line := match whole with
       | true  -> with_line (slice front 0 (above + 1)) b i end
       | false -> append (slice front 0 above) (lf 0);
-    match has_line (buffer text) 0 (buffer line) 0 (length line - 1) with
-      | true  -> text
-      | false -> append text line
+    let at := line_or_end text 0 (buffer line) 0 (length line - 1);
+    match get (text, at) with
+      | 0 -> add_lines text at line
+      | _ -> text
   )
 
 let find_dot : bytes -> u32 -> u32 -> bool :=
@@ -348,16 +364,29 @@ let is_s0_import : bytes -> u32 -> u32 -> bool :=
 
 // Whether one of the lines from i on has the n bytes of text at place.
 let has_line : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | b i text place n -> 0 < get (b, line_or_end b i text place n)
+
+// The first matching line or the position where a new one can start.
+let line_or_end : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
   | b i text place n -> match get (b, i) with
-    | 0 -> false
+    | 0 -> i
     | _ -> (
       let end := line_end b i;
       match end - i = n with
-        | false -> has_line b (end + 1) text place n
-        | true  -> match equal_chunk b i text place n with
-          | true  -> true
-          | false -> has_line b (end + 1) text place n
+        | false -> line_or_end b (end + 1) text place n
+        | true  -> match same_path_bytes b i text place n with
+          | true  -> i
+          | false -> line_or_end b (end + 1) text place n
     )
+
+// Paths in one list often share a long prefix. Compare the final word
+// first, then check every remaining byte before accepting the name.
+let same_path_bytes : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | a i b j n -> match n with
+    | _ when n < 4 -> equal_chunk a i b j n
+    | _ when load_word a (i + n - 4) = load_word b (j + n - 4) ->
+      equal_chunk a i b j (n - 4)
+    | _                                                        -> false
 
 // Whether a line starts with let and a scope other than {pub} and {self}.
 let scope_at_let : bytes -> u32 -> bool :=
@@ -430,8 +459,10 @@ let starts_package : bytes -> u32 -> bool :=
 // Write more lines behind those of the text, or into twice the room if it has too little.
 // Behind the end of the text may stand what a longer one left.
 let with_lines : bytes -> u32 -> bytes :=
-  | text more -> (
-    let end  := text_end_from text 0;
+  | text more -> add_lines text (text_end_from text 0) more
+
+let add_lines : bytes -> u32 -> u32 -> bytes :=
+  | text end more -> (
     let n    := length_only more;
     let room := match end + n < size text with
       | true  -> text
