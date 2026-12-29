@@ -13,7 +13,8 @@ What [World mode](README.md#world-mode) of `next_coda` puts into a module for a 
   function only if a root reaches it, so neither a text nor an unsupported form of another
   function comes into the way. If there is no root, there is no module.
 - A function with a string gets a function around it, since a `string` is one address here
-  and two words in the Canonical ABI. `cabi_realloc` makes room for the inputs.
+  and two words in the Canonical ABI, where a `str` is the same two words as here.
+  `cabi_realloc` makes room for the inputs.
 - So does a function with an integer that is an `f64` in the world. It changes such an input
   with `to_u` or `to_s` and the result with `from_u` or `from_s`. A `check` compares the
   float with what the integer gives back, so a fraction traps, and another one keeps the

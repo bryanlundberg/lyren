@@ -1,0 +1,117 @@
+// Which types own blocks that their drop gives back.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, slack)
+
+// Whether the end of a value of type `ty` gives blocks of `box` or `vec` back.
+// Loans (`ref`/`mut`), slices, providers, arrows and scalars do not. A type that holds
+// itself does in a command only, see `owner_cycles.lyr`.
+let dr_type_owns : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> dr_type_has e f ty at false
+
+// Whether `ty` has a part with such blocks, or, if `cyclic`, one that holds itself.
+let dr_type_has : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | e f ty at cyclic -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when t = 0              -> false
+      | _ when elaborate_failed e -> false
+      | _ when opposite (load_word e 40 < elaborate_depth_limit) ->
+        dr_type_has_deep e f t at cyclic
+      | _ when slack () < walk_reserve -> dr_type_has_deep e f t at cyclic
+      | _ when kind = 3                -> dr_text_owns f cyclic
+      | _ when kind < 6                -> false
+      | _ when kind - 8 < 7            -> false
+      | _ when kind - 16 < 11          -> false
+      | _ when kind = 28               -> false
+      | _ when kind - 34 < 9           -> false
+      | _ when kind = 45               -> false
+      | _ when kind = 51               -> false
+      | _                              -> dr_type_has_deep e f t at cyclic
+  )
+
+// A text holds no block of its own type.
+let dr_text_owns : bytes -> bool -> bool :=
+  | f cyclic -> match cyclic with
+    | true  -> false
+    | false -> texts_go_back f
+
+let dr_type_has_deep : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | e f t at cyclic -> match descend_by e 4 at with
+    | false -> false
+    | true  -> (
+      let res := dr_type_has_in e f t at cyclic;
+      let _   := ascend_by e 4 0;
+      res
+    )
+
+let dr_type_has_in : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | e f t at cyclic -> match type_kind e t with
+    | 3  -> dr_text_owns f cyclic
+    | 6  -> match fields_of e t with
+      | 0      -> dr_type_has e f (type_second e t) at cyclic
+      | fields -> dr_fields_have e f fields at cyclic
+    | 7  -> dr_type_has e f (type_first e t) at cyclic
+    | 15 -> dr_type_has e f (type_first e t) at cyclic
+    | 27 -> match coda_fields_of e t with
+      | 0      -> dr_type_has e f (type_first e t) at cyclic
+      | fields -> dr_fields_have e f fields at cyclic
+    | 29 when cyclic -> dr_type_has e f (type_first e t) at cyclic
+    | 29             -> true
+    | 30 -> (
+      let elem := resolve e (type_first e t);
+      match true with
+        | _ when cyclic -> dr_type_has e f elem at cyclic
+        | _ when 0 < coda_layout_size e elem at -> true
+        | _                                     -> dr_type_has e f elem at cyclic
+    )
+    | 33 -> match dr_type_has e f (type_first e t) at cyclic with
+      | true  -> true
+      | false -> dr_type_has e f (type_second e t) at cyclic
+    | 43 -> dr_sum_has e f t at cyclic
+    | 44 -> match dr_type_has e f (type_first e t) at cyclic with
+      | true  -> true
+      | false -> match type_second e t with
+        | 0 -> false
+        | _ -> dr_type_has e f (type_second e t) at cyclic
+    | 46 when closed_index (index_of e t) -> match index_of e t with
+      | 0 -> false
+      | _ -> dr_type_has e f (type_first e t) at cyclic
+    | _                                   -> false
+
+let dr_fields_have : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | e f field at cyclic -> match field with
+    | 0 -> false
+    | _ -> match dr_type_has e f (field_type e field) at cyclic with
+      | true  -> true
+      | false -> dr_fields_have e f (next_field e field) at cyclic
+
+let dr_sum_has : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | e f t at cyclic -> (
+    let index := type_second e t;
+    match true with
+      | _ when coda_is_heap_sum e t  -> is_command f
+      | _ when own_cycle e f index   -> match cyclic with
+        | true  -> true
+        | false -> is_command f
+      | _ when family_record e index -> dr_fields_have e f (fields_of e t) at cyclic
+      | _ when 0 < sum_shape e index -> false
+      | _ -> dr_ctors_have e f t (first_constructor e index) at cyclic
+  )
+
+let dr_ctors_have : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | e f t ctor at cyclic -> match ctor with
+    | 0 -> false
+    | _ -> (
+      let pty := coda_ctor_payload e ctor t at;
+      let hit := match pty with
+        | 0 -> false
+        | _ -> dr_type_has e f pty at cyclic;
+      match hit with
+        | true  -> true
+        | false -> (
+          let next := later_constructor e (type_second e t) ctor;
+          dr_ctors_have e f t next at cyclic
+        )
+    )

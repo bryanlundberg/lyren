@@ -1,9 +1,12 @@
 // Flat-memory string and str lowering for next_coda, plus runtime
 // string helpers.
 //
-// Representation (1 i32 word, 4-byte-aligned flat-memory pointer `addr >= 4`):
+// A `string` is 1 i32 word, a 4-byte-aligned flat-memory pointer `addr >= 4`:
 //   [addr + 0 .. addr + 4)         i32 byte length `len`
 //   [addr + 4 .. addr + 4 + len)   UTF-8 bytes (padded up to 4-byte alignment)
+//
+// A `str` is 2 i32 words, where its bytes start and how many there are. So it may be a
+// part of a text, or lie in bytes that something else owns.
 //
 // Plain `log "..."` stays memory-free in bounded.lyr; plain string literals
 // are interned into Coda F0 `"data"` (deduplicated at fixed 4-byte-aligned
@@ -31,7 +34,10 @@ let lower_plain_text : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let addr := data_intern_string e f out 8 len at;
         match elaborate_failed e with
           | true  -> (0, 0)
-          | false -> ir_vlist_one e f (emit_const32 e f addr at) at
+          | false -> match type_kind e (coda_unloan e (coda_node_type b e node)) with
+            | 18 -> coda_two_i32 e f (emit_const32 e f (addr + 4) at)
+              (emit_const32 e f len at) at
+            | _  -> ir_vlist_one e f (emit_const32 e f addr at) at
       )
   )
 
@@ -61,28 +67,30 @@ let lower_interp_text : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
-// Evaluate all interpolation holes left-to-right, converting each to a string ptr.
+// Evaluate all interpolation holes left-to-right, converting each to a text, which are
+// two values. Return where they start and the number of holes.
 let lower_interp_holes :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f hole acc_s acc_c at -> match true with
     | _ when hole = 0 -> (acc_s, acc_c)
     | _ when opposite (ir_goes_on e f) -> (0, 0)
     | _ -> (
-      let hv := lower_one_hole b e f hole at;
+      let (start, count) := lower_one_hole b e f hole at;
       let ms := ir_vlist_start f;
-      let _  := ir_vlist_push_range e f acc_s acc_c at;
-      let _  := ir_vlist_push e f hv at;
+      let _  := ir_vlist_push_range e f acc_s (acc_c * 2) at;
+      let _  := ir_vlist_push e f start at;
+      let _  := ir_vlist_push e f count at;
       lower_interp_holes b e f (next_sibling b hole) ms (acc_c + 1) at
     )
 
-let lower_one_hole : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+let lower_one_hole : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f hole at -> (
     let expr := first_child b hole;
     let hat  := node_start b expr;
     let ty   := coda_unloan e (coda_node_type b e expr);
     let unw  := unwrapped b expr;
     match true with
-      | _ when is_text e ty               -> lower_scalar b e f expr hat
+      | _ when is_text e ty               -> lower_text_parts b e f expr hat
       | _ when type_kind e ty = type_bool -> lower_shown_hole b e f expr 16 hat
       | _ when coda_is_int e ty -> (
         let id := match coda_is_wide e ty with
@@ -95,27 +103,46 @@ let lower_one_hole : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
         lower_shown_hole b e f expr id hat
       )
       | _ when exact_type e ty  -> match numeral_node b unw with
-        | false -> unsupported e missing_expression hat
+        | false -> (unsupported e missing_expression hat, 0)
         | true  -> lower_numeral_hole b e f unw hat
-      | _                       -> unsupported e missing_expression at
+      | _                       -> (unsupported e missing_expression at, 0)
+  )
+
+// Where the bytes of a text start and how many there are.
+let lower_text_parts : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f expr at -> (
+    let (vs, vc) := lower_lent b e f expr false;
+    match true with
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
+      | _ when vc = 2 -> (ir_vlist_at f vs, ir_vlist_at f (vs + 1))
+      | _ when vc = 1 -> text_parts e f (ir_vlist_at f vs) at
+      | _             -> (unsupported e missing_expression at, 0)
+  )
+
+let text_parts : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f owned at -> (
+    let start := emit_binary e f op_add owned (emit_const32 e f 4 at) at;
+    let count := emit_load32 e f owned at;
+    (start, count)
   )
 
 // The text of a value, which the runtime function id writes.
-let lower_shown_hole : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+let lower_shown_hole :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f expr id at -> (
     let v := lower_scalar b e f expr at;
     match ir_goes_on e f with
-      | false -> 0
+      | false -> (0, 0)
       | true  -> (
         let shown := emit_rt_call_n e f id (ir_vlist_push e f v at) 1 1 at;
         let _     := text_push_made e f shown at;
-        shown
+        text_parts e f shown at
       )
   )
 
 // The text of a numeral without a width is the number as written. Print one from zero
 // as u64 and one below zero as i64, and refuse what 64 bits do not hold.
-let lower_numeral_hole : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+let lower_numeral_hole : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f numeral at -> (
     let (ok, low, high) := coda_parse_numeral b numeral;
     let id := match ok with
@@ -126,12 +153,12 @@ let lower_numeral_hole : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
           | 1 -> 15
           | _ -> 0;
     match id with
-      | 0 -> unsupported e missing_expression at
+      | 0 -> (unsupported e missing_expression at, 0)
       | _ -> (
         let vl    := ir_vlist_push e f (emit_const64 e f low high at) at;
         let shown := emit_rt_call_n e f id vl 1 1 at;
         let _     := text_push_made e f shown at;
-        shown
+        text_parts e f shown at
       )
   )
 
@@ -156,8 +183,7 @@ let coda_interp_total_len : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
   | e f hs i hc acc at -> match i < hc with
     | false -> acc
     | true  -> (
-      let len := emit_load32 e f (ir_vlist_at f (hs + i)) at;
-      let sum := emit_binary e f op_add acc len at;
+      let sum := emit_binary e f op_add acc (ir_vlist_at f (hs + 2 * i + 1)) at;
       coda_interp_total_len e f hs (i + 1) hc sum at
     )
 
@@ -186,8 +212,8 @@ let coda_interp_fill :
       | _ -> (
         let vl := ir_vlist_start f;
         let _  := ir_vlist_push e f c1 at;
-        let _  := ir_vlist_push e f (ir_vlist_at f (hs + i)) at;
-        let c2 := emit_rt_call_n e f 11 vl 2 1 at;
+        let _  := ir_vlist_push_range e f (hs + 2 * i) 2 at;
+        let c2 := emit_rt_call_n e f 11 vl 3 1 at;
         coda_interp_fill b e f out start stop (node_end b hole)
           (next_sibling b hole) hs (i + 1) c2 at
       )
@@ -239,19 +265,33 @@ let coda_pack_u32 : bytes -> u32 -> u32 :=
 // `log s`, `print s` or `println s` where `arg` is not a plain literal.
 let lower_written_text : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f word arg at -> (
-    let s := lower_scalar b e f arg at;
+    let part := lower_text_parts b e f arg at;
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let vl := ir_vlist_push e f s at;
-        let _  := match word with
-          | 12 -> emit_rt_call_n e f 8 vl 1 0 at
-          | _  -> (
-            let _ := emit_rt_call_n e f rt_str_raw vl 1 0 at;
-            coda_end_line e f word at
-          );
+        let _ := match word with
+          | 12 -> emit_text_call e f 8 part at
+          | _ when word = word_print -> emit_text_call e f rt_str_raw part at
+          | _                        -> lower_text_line e f part at;
         (0, 0)
       )
+  )
+
+// Call a helper that takes one text and gives nothing.
+let emit_text_call : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | e f id part at -> (
+    let (start, count) := part;
+    let vl := ir_vlist_push e f start at;
+    let _  := ir_vlist_push e f count at;
+    emit_rt_call_n e f id vl 2 0 at
+  )
+
+let lower_text_line : bytes -> bytes -> (u32, u32) -> u32 -> u32 :=
+  | e f part at -> (
+    let _ := emit_text_call e f rt_str_raw part at;
+    match is_command f with
+      | true  -> command_end_line e f at
+      | false -> coda_write_byte e f 10 at
   )
 
 // String equality `a = b` (and `decide_bool (a = b)`).
@@ -286,52 +326,50 @@ let lower_str_compared : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 
 let emit_str_cmp : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e f left right at -> (
-    let vl := lower_scalar b e f left  at;
-    let vr := lower_scalar b e f right at;
+    let (first,  length)  := lower_text_parts b e f left  at;
+    let (second, further) := lower_text_parts b e f right at;
     match ir_goes_on e f with
       | false -> 0
       | true  -> (
         let as_ := ir_vlist_start f;
-        let _   := ir_vlist_push e f vl at;
-        let _   := ir_vlist_push e f vr at;
-        emit_rt_call_n e f 9 as_ 2 1 at
+        let _   := ir_vlist_push e f first   at;
+        let _   := ir_vlist_push e f length  at;
+        let _   := ir_vlist_push e f second  at;
+        let _   := ir_vlist_push e f further at;
+        emit_rt_call_n e f 9 as_ 4 1 at
       )
   )
 
-// Prelude text operations: `string.view`, `str.len`, `str.get`, and `str.bytes`.
+// Prelude text operations: `string.view` and those of `str`.
 let lower_text_op : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node head arg at -> match text_member_of b (first_child b head) with
       | lends_text    -> match true with
         | _ when arg = 0                -> (unsupported e missing_expression at, 0)
         | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
-        | _                             -> lower_lent b e f arg false
+        | _                             -> lower_text_pair b e f arg at
       | counts_bytes  -> match true with
         | _ when arg = 0                -> (unsupported e missing_expression at, 0)
         | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
         | _                             -> lower_text_count b e f arg at
-      | reads_byte    -> lower_str_get b e f node arg at
-      | cuts_part     -> (unsupported e missing_expression at, 0)
-      | gives_octets  -> lower_str_bytes b e f arg at
-      | checks_octets -> (unsupported e missing_expression at, 0)
+      | reads_byte    -> lower_str_get  b e f node arg at
+      | cuts_part     -> lower_text_cut b e f node arg at
+      | gives_octets  -> match true with
+        | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+        | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
+        | _                             -> lower_text_pair b e f arg at
+      | checks_octets -> lower_text_check b e f arg at
       | no_operation  -> (unsupported e missing_expression at, 0)
 
-// `str.bytes s` borrows the bytes of the record itself, behind its length. Equal
-// literals share one record, so no write may go through the slice. The checker refuses
-// each write through a slice that is not `mut`.
-let lower_str_bytes : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | b e f arg at -> match true with
-    | _ when arg = 0                -> (unsupported e missing_expression at, 0)
-    | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
-    | _ -> (
-      let s := lower_scalar b e f arg at;
-      match ir_goes_on e f with
-        | false -> (0, 0)
-        | true  -> (
-          let start := heap_addr_at e f s 4 at;
-          let len   := emit_load32 e f s at;
-          coda_two_i32 e f start len at
-        )
-    )
+// `string.view s` and `str.bytes s` lend the bytes of the text itself. Equal literals share
+// them, so no write may go through a slice of them. The checker refuses each write through a
+// slice that is not `mut`.
+let lower_text_pair : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let (start, count) := lower_text_parts b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> coda_two_i32 e f start count at
+  )
 
 let lower_str_get : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node arg at -> (
@@ -341,28 +379,25 @@ let lower_str_get : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :
     match true with
       | _ when second = 0                -> (unsupported e missing_expression at, 0)
       | _ when 0 < next_sibling b second -> (unsupported e missing_expression at, 0)
-      | _ -> (
-        let (idx, s) := match node_detail b node = call_piped with
-          | true  -> (
-            let sv := lower_scalar b e f second at;
-            let iv := lower_scalar b e f arg    at;
-            (iv, sv)
-          )
-          | false -> (
-            let iv := lower_scalar b e f arg    at;
-            let sv := lower_scalar b e f second at;
-            (iv, sv)
-          );
-        match ir_goes_on e f with
-          | false -> (0, 0)
-          | true  -> lower_str_get_ir e f idx s at
-      )
+      | _ -> match node_detail b node = call_piped with
+        | true  -> (
+          let part := lower_text_parts b e f second at;
+          let idx  := lower_scalar     b e f arg    at;
+          lower_str_get_ir e f idx part at
+        )
+        | false -> (
+          let idx  := lower_scalar     b e f arg    at;
+          let part := lower_text_parts b e f second at;
+          lower_str_get_ir e f idx part at
+        )
   )
 
-// The byte of s at idx, or none outside of it.
-let lower_str_get_ir : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | e f idx s at -> (
-    let len      := emit_load32 e f s at;
+// The byte of a text at idx, or none outside of it.
+let lower_str_get_ir : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e f idx part at -> match ir_goes_on e f with
+    | false -> (0, 0)
+    | true  -> (
+    let (start, len) := part;
     let ok       := emit_binary e f op_lt_u idx len at;
     let j_atype  := load_word f ir_atype_count_off;
     let _        := ir_push_atype e f coda_i32 at;
@@ -376,15 +411,13 @@ let lower_str_get_ir : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let _        := ir_push_case e f 0 join_blk none_vl 2 at;
     let _        := ir_end_switch f ok cstart 1 hit_blk 0 0;
     let _        := ir_enter_block f hit_blk;
-    let p        := emit_binary e f op_add (emit_binary e f op_add s
-      (emit_const32 e f 4 at) at) idx at;
-    let ch      := emit_load8 e f p at;
-    let some_vl := ir_vlist_start f;
-    let _       := ir_vlist_push e f (emit_const32 e f 1 at) at;
-    let _       := ir_vlist_push e f ch at;
-    let _       := ir_end_jump f join_blk some_vl 2;
-    let _       := ir_enter_block f join_blk;
-    let out_s   := ir_vlist_start f;
-    let _       := ir_vlist_push_seq e f (ir_blk_args_vstart f join_blk) 2 at;
+    let ch       := emit_load8 e f (emit_binary e f op_add start idx at) at;
+    let some_vl  := ir_vlist_start f;
+    let _        := ir_vlist_push e f (emit_const32 e f 1 at) at;
+    let _        := ir_vlist_push e f ch at;
+    let _        := ir_end_jump f join_blk some_vl 2;
+    let _        := ir_enter_block f join_blk;
+    let out_s    := ir_vlist_start f;
+    let _        := ir_vlist_push_seq e f (ir_blk_args_vstart f join_blk) 2 at;
     (out_s, 2)
   )

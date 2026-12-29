@@ -40,7 +40,8 @@ let host_give      := 42
 
 let host_argument  := 43
 
-let host_is_text   := 44
+// `fd_read` of WASI, which only a command asks for.
+let host_fd_read := 54
 
 let host_name : u32 -> bytes :=
   | id -> match id with
@@ -53,11 +54,15 @@ let host_name : u32 -> bytes :=
     | 41 -> "rt_send"
     | 42 -> "rt_give"
     | 43 -> "rt_argument"
-    | 44 -> "rt_is_text"
+    | 44 -> "rt_text_end"
     | 45 -> "rt_err_text"
     | 46 -> "rt_err_spelled"
     | 47 -> "rt_err_f32"
     | 48 -> "rt_err_f64"
+    | 50 -> "rt_out"
+    | 51 -> "rt_put"
+    | 52 -> "rt_text_cut"
+    | 54 -> "rt_fd_read"
     | _  -> "rt_text_back"
 
 // Whether a name is that of a symbol of C above. Wire v2 has each text once, so a program
@@ -72,7 +77,8 @@ let host_is_symbol_from : bytes -> u32 -> u32 -> bool :=
       let same := match host_origin_of id with
         | host_own           -> false
         | host_start _       -> false
-        | host_symbol symbol -> host_spells b name symbol;
+        | host_symbol symbol -> host_spells b name symbol
+        | host_wasi   symbol -> host_spells b name symbol;
       match same with
         | true  -> true
         | false -> host_is_symbol_from b name (host_later_import id)
@@ -114,6 +120,7 @@ let host_types_of : u32 -> (bytes, bytes) :=
     | 37 -> ("ipi", "")
     | 38 -> ("i2l", "l")
     | 39 -> ("",    "l")
+    | 54 -> ("iiii", "i")
     | _  -> ("pll", "")
 
 let host_next_import : bytes -> u32 -> u32 :=
@@ -136,17 +143,20 @@ let host_is_needed : bytes -> u32 -> bool :=
 let host_later_import : u32 -> u32 :=
   | id -> match id with
     | 19 -> host_first
+    | 40 -> host_fd_read
     | _  -> match host_origin_of (id + 1) with
       | host_own      -> 0
       | host_start _  -> id + 1
       | host_symbol _ -> id + 1
+      | host_wasi _   -> id + 1
 
 // Where the code of a part is: in this module, in the start of the process, by its number
-// in Wire v2, or behind a symbol of C.
+// in Wire v2, behind a symbol of C, or in the WebAssembly host.
 let host_origin := (
   | host_own
   | host_start  (u32, bytes)
   | host_symbol bytes
+  | host_wasi   bytes
 )
 
 let host_origin_of : u32 -> host_origin :=
@@ -158,6 +168,7 @@ let host_origin_of : u32 -> host_origin :=
     | 38 -> host_symbol "write"
     | 39 -> host_symbol "__error"
     | 40 -> host_symbol "memcpy"
+    | 54 -> host_wasi "fd_read"
     | _  -> host_own
 
 // Give bytes of the memory to a stream. The value is how many of them the system took, or
@@ -192,7 +203,78 @@ let lower_operation : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32)
           coda_two_i32 e f some text at
         )
     )
+    | op_pour_input -> match is_command f with
+      | true  -> lower_pour b e f arg at
+      | false -> (unsupported e missing_expression at, 0)
     | _             -> (unsupported e missing_expression at, 0)
+
+// Put the next bytes of the input behind those of a vec, at most so many or 65,536. The vec
+// gets room for all of them first. The answers are `ok` and how many came, or `err` with 12
+// if there is no room and with 5 for each error of the host.
+let lower_pour : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let most := lower_scalar b e f arg at;
+    let vptr := lower_scalar b e f (next_sibling b arg) at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let ask  := ir_new_i32_block e f 1;
+        let grow := ir_new_block e f 0 0 at;
+        let read := ir_new_block e f 0 0 at;
+        let last := ir_new_i32_block e f 2;
+        let cut  := emit_const32 e f 65536 at;
+        let _    := ir_end_test e f (emit_binary e f op_lt_u most cut at)
+          ask (ir_vlist_push e f most at) 1 ask (ir_vlist_push e f cut at) 1;
+        let _     := ir_enter_block     f ask;
+        let count := ir_blk_args_vstart f ask;
+        let len_p := heap_addr_at e f vptr 4 at;
+        let len   := emit_load32 e f len_p at;
+        let cap   := emit_load32 e f (heap_addr_at e f vptr 8 at) at;
+        let free  := emit_binary e f op_sub cap len at;
+        let zero  := emit_const32 e f 0 at;
+        let full  := command_pair e f (emit_const32 e f 12 at) zero;
+        let lost  := ir_new_block e f 0 0 at;
+        let _     := host_when e f (emit_binary e f op_lt_u free count at) grow read;
+        let _     := ir_enter_block f grow;
+        let need  := emit_binary e f op_add len count at;
+        let _     := lower_vec_append_grow e f lost vptr len cap need 1 1 at;
+        let _     := ir_end_jump f read 0 0;
+        let _     := ir_enter_block f lost;
+        let _     := ir_end_jump f last full 2;
+        let _     := ir_enter_block f read;
+        lower_poured e f vptr len count last at
+      )
+  )
+
+// Go on to `last` with 0 or the number of an error, and with how many bytes came.
+let lower_poured :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vptr len count last at -> (
+    let good  := ir_new_block e f 0 0 at;
+    let zero  := emit_const32 e f 0 at;
+    let told  := emit_const32 e f 8 at;
+    let next  := emit_binary e f op_add (emit_load32 e f vptr at) len at;
+    let _     := emit_store32 e f zero next at;
+    let _     := emit_store32 e f (emit_const32 e f 4 at) count at;
+    let args  := command_pair e f zero zero;
+    let _     := ir_vlist_push e f (emit_const32 e f 1 at) at;
+    let _     := ir_vlist_push e f told at;
+    let cause := emit_rt_call_n e f host_fd_read args 4 1 at;
+    let fault := command_pair e f (emit_const32 e f host_no_progress at) zero;
+    let _     := ir_end_test e f cause last fault 2 good 0 0;
+    let _     := ir_enter_block f good;
+    let came  := emit_load32 e f told at;
+    let sum   := emit_binary e f op_add len came at;
+    let _     := emit_store32 e f (heap_addr_at e f vptr 4 at) sum at;
+    let _     := ir_end_jump f last (command_pair e f zero came) 2;
+    let _     := ir_enter_block     f last;
+    let why   := ir_blk_args_vstart f last;
+    let fine  := emit_binary e f op_eq why (emit_const32 e f 0 at) at;
+    let out   := ir_vlist_push e f fine at;
+    let _     := ir_vlist_push e f (why + 1) at;
+    let _     := ir_vlist_push e f why at;
+    (out, 3)
+  )
 
 // Both take the number of a stream first. A text has its length in front of its bytes.
 let lower_give : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
@@ -261,35 +343,4 @@ let host_emit_service_exit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let status   := ir_blk_args_vstart f end_blk;
     let _        := emit_rt_call e f host_rt_exit status at;
     ir_end_return f 0 0
-  )
-
-// rt_str_raw for WASI: send the bytes of the text. The host may take a part of them, and
-// then the rest follows. If it takes nothing, the program traps as `write` does.
-let coda_emit_rt_str_sent : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | b e o f -> (
-    let s     := ir_begin_rt e f 1 coda_i32 0 0;
-    let zero  := emit_const32 e f 0 0;
-    let start := emit_binary e f op_add s     (emit_const32 e f 4 0) 0;
-    let stop  := emit_binary e f op_add start (emit_load32  e f s 0) 0;
-    let loop  := ir_new_i32_block e f 1;
-    let some  := ir_new_block e f 0 0 0;
-    let next  := ir_new_block e f 0 0 0;
-    let lost  := ir_new_block e f 0 0 0;
-    let done  := ir_new_block e f 0 0 0;
-    let _     := ir_end_jump f loop (ir_vlist_push e f start 0) 1;
-    let _     := ir_enter_block     f loop;
-    let addr  := ir_blk_args_vstart f loop;
-    let left  := emit_binary e f op_sub stop addr 0;
-    let _     := host_when e f left some done;
-    let _     := ir_enter_block f some;
-    let taken := emit_send e f (emit_const32 e f 1 0) addr left 0;
-    let _     := host_when e f (emit_binary e f op_lt_s zero taken 0) next lost;
-    let _     := ir_enter_block f next;
-    let rest  := emit_binary e f op_add addr taken 0;
-    let _     := ir_end_jump f loop (ir_vlist_push e f rest 0) 1;
-    let _     := ir_enter_block f lost;
-    let _     := ir_end_trap f;
-    let _     := ir_enter_block f done;
-    let _     := ir_end_return f 0 0;
-    ir_add_rt_func b e o f "rt_str_raw"
   )

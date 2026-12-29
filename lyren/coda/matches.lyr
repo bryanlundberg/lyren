@@ -140,7 +140,7 @@ let lower_match_switch :
         let _       := match def_arm with
           | 0 -> ir_end_covered f scrut cstart count
           | _ -> ir_end_switch f scrut cstart count def_blk 0 0;
-        let r1 := coda_emit_switch_arms b e f st svs base cstart 0 count
+        let r1 := coda_emit_switch_arms b e f subject st svs base cstart 0 count
           join_blk tail at;
         let _  := store_word f ir_scratch_top_off base;
         let r2 := match def_arm with
@@ -220,20 +220,18 @@ let coda_push_switch_blks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
 
 let coda_emit_switch_arms :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool ->
-    u32 -> bool :=
-  | b e f subj_ty svs base cstart i count join_blk tail at -> match i < count with
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    bool -> u32 -> bool :=
+  | b e f subject subj_ty svs base cstart i n join_blk tail at -> match i < n with
     | false -> false
     | true  -> (
-      let blk  := load_word f (ir_case_row (cstart + i) + 4);
-      let arm  := coda_scratch_arm f (base + i);
-      let _    := ir_enter_block f blk;
-      let owns := dr_match_enter_arm f;
-      let _    := dr_bind_pattern_with b e f (first_child b arm) subj_ty
-        svs owns at;
-      let r1 := coda_lower_arm_body b e f (clause_body b arm) join_blk tail;
-      let r2 := coda_emit_switch_arms b e f subj_ty svs base cstart (i + 1) count
-        join_blk tail at;
+      let blk := load_word f (ir_case_row (cstart + i) + 4);
+      let arm := coda_scratch_arm f (base + i);
+      let _   := ir_enter_block f blk;
+      let _   := coda_bind_arm b e f subject (first_child b arm) subj_ty svs at;
+      let r1  := coda_lower_arm_body b e f (clause_body b arm) join_blk tail;
+      let r2  := coda_emit_switch_arms b e f subject subj_ty svs base cstart (i + 1)
+        n join_blk tail at;
       coda_either r1 r2
     )
 
@@ -432,9 +430,9 @@ let coda_test_tuple_or_rec :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f elem t vstart at -> match elem with
     | 0 -> (emit_const32 e f 1 at, 0)
-    | _ when node_kind b elem = tree_assignment ->
+    | _ when 0 < coda_fields_of e t ->
       coda_test_record b e f elem (coda_fields_of e t) vstart at
-    | _ -> coda_test_tuple b e f elem t vstart at
+    | _                             -> coda_test_tuple b e f elem t vstart at
 
 let coda_test_record :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -470,7 +468,8 @@ let coda_test_tuple :
       (0, 0)
     )
     | _ -> (
-      let (v1, n1) := coda_test_pattern b e f elem (type_first e t) vstart at;
+      let part := coda_labeled_part b elem;
+      let (v1, n1) := coda_test_pattern b e f part (type_first e t) vstart at;
       let next := next_sibling b elem;
       match next with
         | 0 -> (v1, n1)
@@ -480,6 +479,12 @@ let coda_test_tuple :
           (emit_binary e f op_and v1 v2 at, n1 + n2)
         )
     )
+
+// The pattern of a part with or without a label. The labels stand in the order of the type.
+let coda_labeled_part : bytes -> u32 -> u32 :=
+  | b elem -> match node_kind b elem = tree_assignment with
+    | true  -> next_sibling b (first_child b elem)
+    | false -> elem
 
 // Bind the names in pat to the words from vstart on in f's vlist. Returns the count.
 let coda_bind_pattern : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -583,9 +588,9 @@ let coda_bind_tuple_or_rec :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e f elem t vstart at -> match elem with
     | 0 -> 0
-    | _ when node_kind b elem = tree_assignment ->
+    | _ when 0 < coda_fields_of e t ->
       coda_bind_record b e f elem (coda_fields_of e t) vstart at
-    | _ -> coda_bind_tuple b e f elem t vstart at
+    | _                             -> coda_bind_tuple b e f elem t vstart at
 
 let coda_bind_record : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e f elem field vstart at -> match elem with
@@ -607,7 +612,8 @@ let coda_bind_tuple : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32
     | _ when opposite (type_kind e t = type_product) ->
       unsupported e missing_pattern (node_start b elem)
     | _ -> (
-      let used := coda_bind_pattern b e f elem (type_first e t) vstart at;
+      let part := coda_labeled_part b elem;
+      let used := coda_bind_pattern b e f part (type_first e t) vstart at;
       let rest := coda_bind_tuple b e f (next_sibling b elem) (type_second e t)
         (vstart + used) at;
       used + rest

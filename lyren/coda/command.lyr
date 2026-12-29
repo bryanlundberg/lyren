@@ -1,0 +1,436 @@
+// A program for the command line of a WebAssembly host, which an 'I' behind the 'P' of the
+// request asks for. See command.md for what it writes and where.
+//
+// Each call of the host costs more there than on a processor, and so does each byte of the
+// module. So a text goes out as a whole from where it lies, and what a program shows piece
+// by piece waits in the buffer of err_rt.lyr until its statement ends. Nothing that can trap
+// runs in between, so a trap loses no output.
+//
+//   0      what `compile_wasi` tells the host, 12 bytes
+//   12     1 while a statement writes to the error output
+//   16     how many bytes wait
+//   20     the bytes that wait, 4096 of them at most
+//   4160   the texts of the source, see data.lyr
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put)
+
+let command_stream_at := 12
+
+let command_front     := 16
+
+let command_waits     := 4096
+
+// The host takes a range, or an error ends the program.
+let rt_out := 50
+
+// Let a text wait.
+let rt_put := 51
+
+// Behind the records of the source stands one more, that of the end of a line.
+let command_begin : bytes -> bytes -> u32 :=
+  | o f -> match host_on_wasi o with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f fr_command_off 1;
+      store_word f fr_text_room_off (data_record_size 1)
+    )
+
+// The bytes that the records of a literal need. Each piece between two holes has one of
+// its own.
+let command_text_room : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b f node count -> match is_command f with
+    | false -> data_record_size count
+    | true  -> match first_child b node with
+      | 0 -> data_record_size count
+      | _ -> data_record_size (2 * count)
+
+let is_command : bytes -> bool :=
+  | f -> 0 < load_word f fr_command_off
+
+// Where the buffer of err_rt.lyr is.
+let waiting_at : bytes -> u32 :=
+  | f -> match is_command f with
+    | true  -> command_front
+    | false -> 0
+
+// Tell the buffer that a statement writes to the error output, or that one has ended.
+let command_turn : bytes -> bytes -> bool -> u32 -> u32 :=
+  | e f to_err at -> match is_command f with
+    | false -> 0
+    | true  -> (
+      let _    := store_word f fr_command_off 2;
+      let word := match to_err with
+        | true  -> 1
+        | false -> 0;
+      let place := emit_const32 e f command_stream_at at;
+      emit_store32 e f place (emit_const32 e f word at) at
+    )
+
+// Lower `log e`, `print e` or `println e`. A text that is known stands in the module as the
+// program writes it, with the end of the line.
+let command_written : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f word arg at -> (
+    let inner := unwrapped b arg;
+    let first := first_child b inner;
+    match true with
+      | _ when opposite (node_kind b inner = tree_text) ->
+        lower_written_text b e f word arg at
+      | _ when first = 0 -> command_known b e f word arg inner at
+      | _ when word = 12 -> lower_written_text b e f word arg at
+      | _                -> command_pieces b e f word inner first at
+  )
+
+let command_known :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f word arg inner at -> (
+    let start := node_start b inner;
+    let stop  := node_end   b inner;
+    let out   := alloc (stop - start + 16);
+    let len   := coda_decode_frag b e out start stop start stop at;
+    match true with
+      | _ when elaborate_failed e -> (0, 0)
+      | _ when word = 12 -> match spelled_as_is out 0 len with
+        | true  -> command_line e f word out len at
+        | false -> lower_written_text b e f word arg at
+      | _                -> command_line e f word out len at
+  )
+
+// Whether `log` shows these characters as they are.
+let spelled_as_is : bytes -> u32 -> u32 -> bool :=
+  | out i len -> match i < len with
+    | false -> true
+    | true  -> match get (out, 8 + i) with
+      | 34            -> false
+      | 36            -> false
+      | 92            -> false
+      | 127           -> false
+      | c when c < 32 -> false
+      | _ when opposite (reordering_at out (8 + i) (8 + len) = 0) -> false
+      | _ -> spelled_as_is out (i + 1) len
+
+// The quotes of a literal have more room than the end of the line.
+let command_line : bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f word out len at -> (
+    let whole := command_close word out len;
+    let _     := match whole with
+      | 0 -> 0
+      | _ -> command_say e f out whole at;
+    (0, 0)
+  )
+
+let command_close : u32 -> bytes -> u32 -> u32 :=
+  | word out len -> match word = word_print with
+    | true  -> len
+    | false -> (
+      let _ := put (out, 8 + len, 10);
+      len + 1
+    )
+
+// Give so many bytes of `out` to the host.
+let command_say : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f out len at -> command_known_text e f rt_str_raw out len at
+
+let command_known_text : bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | e f id out len at -> (
+    let record := data_intern_string e f out 8 len at;
+    let start  := emit_const32 e f (record + 4) at;
+    let count  := emit_const32 e f len at;
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> emit_text_call e f id (start, count) at
+  )
+
+let command_end_line : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
+    let line := alloc 16;
+    let _    := put (line, 8, 10);
+    command_say e f line 1 at
+  )
+
+// A text with holes needs no room of its own. First comes the value of each hole and then
+// the output. If a hole shows a number, the pieces go through the buffer.
+let command_pieces :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f word node first at -> (
+    let start := node_start b node;
+    let stop  := node_end   b node;
+    let out   := alloc (stop - start + 16);
+    let waits := opposite (all_texts b e first);
+    let (vs, _) := command_holes b e f first 0 0 at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let part := (out, start, stop, waits);
+        let _    := command_give b e f word part start first vs at;
+        let _    := match waits with
+          | true  -> command_end e f at
+          | false -> 0;
+        (0, 0)
+      )
+  )
+
+// Give what waits to the host, behind the last piece of a statement.
+let command_end : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match is_command f with
+    | false -> 0
+    | true  -> emit_rt_call_n e f 21 0 0 0 at
+
+let all_texts : bytes -> bytes -> u32 -> bool :=
+  | b e hole -> match hole with
+    | 0 -> true
+    | _ -> match hole_way b e hole with
+      | 0 -> all_texts b e (next_sibling b hole)
+      | _ -> false
+
+// The helper that shows the value of a hole, or 0 for a text and for all that
+// lower_one_hole makes a text of or refuses.
+let hole_way : bytes -> bytes -> u32 -> u32 :=
+  | b e hole -> (
+    let ty := coda_unloan e (coda_node_type b e (first_child b hole));
+    match true with
+      | _ when type_kind e ty = type_bool -> 1
+      | _ when exact_type e ty            -> 0
+      | _ when coda_is_int e ty           -> coda_int_rt_id e ty
+      | _                                 -> 0
+  )
+
+// Two values for each hole, a text or a word and the word again.
+let command_holes :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f hole from count at -> match true with
+    | _ when hole = 0 -> (from, count)
+    | _ when opposite (ir_goes_on e f) -> (0, 0)
+    | _ -> (
+      let (v, w) := command_hole b e f hole at;
+      let s := ir_vlist_start f;
+      let _ := ir_vlist_push_range e f from (count * 2) at;
+      let _ := ir_vlist_push e f v at;
+      let _ := ir_vlist_push e f w at;
+      command_holes b e f (next_sibling b hole) s (count + 1) at
+    )
+
+let command_hole : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f hole at -> (
+    let expr := first_child b hole;
+    match hole_way b e hole with
+      | 0 -> lower_one_hole b e f hole at
+      | _ -> (
+        let word := lower_scalar b e f expr (node_start b expr);
+        (word, word)
+      )
+  )
+
+// The literal text in front of a hole, the hole, and so on until the end of the literal.
+let command_give :
+  bytes -> bytes -> bytes -> u32 -> (bytes, u32, u32, bool) -> u32 -> u32 -> u32 ->
+    u32 -> u32 :=
+  | b e f word part from hole vs at -> (
+    let (out, start, stop, waits) := part;
+    let until := match hole with
+      | 0 -> stop
+      | _ -> node_start b hole;
+    let len   := coda_decode_frag b e out start stop from until at;
+    let whole := match hole with
+      | 0 -> command_close word out len
+      | _ -> len;
+    let _ := match true with
+      | _ when elaborate_failed e -> 0
+      | _ when whole = 0          -> 0
+      | _                         -> command_piece e f out whole waits at;
+    match hole with
+      | 0 -> 0
+      | _ -> (
+        let v    := ir_vlist_at f vs;
+        let text := (v, ir_vlist_at f (vs + 1));
+        let _    := match hole_way b e hole with
+          | 0 when waits -> emit_text_call e f rt_put     text at
+          | 0            -> emit_text_call e f rt_str_raw text at
+          | way          -> emit_rt_call   e f way        v    at;
+        command_give b e f word part (node_end b hole) (next_sibling b hole) (vs + 2) at
+      )
+  )
+
+// Up to four characters fit in the word of a call. A zero would end them there.
+let command_piece : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | e f out len waits at -> match true with
+    | _ when opposite waits     -> command_say e f out len at
+    | _ when has_zero out 0 len -> command_known_text e f rt_put out len at
+    | _ when len < 5 -> (
+      let word := emit_const32 e f (packed_piece out 0 len) at;
+      emit_rt_call e f 20 word at
+    )
+    | _              -> command_known_text e f rt_put out len at
+
+let has_zero : bytes -> u32 -> u32 -> bool :=
+  | out i len -> match i < len with
+    | false -> false
+    | true  -> match get (out, 8 + i) with
+      | 0 -> true
+      | _ -> has_zero out (i + 1) len
+
+// The first one is the lowest byte.
+let packed_piece : bytes -> u32 -> u32 -> u32 :=
+  | out i len -> match i < len with
+    | false -> 0
+    | true  -> get (out, 8 + i) + 256 * packed_piece out (i + 1) len
+
+// What the printers of values need stands in the masks before any of them is written.
+let command_close_needs : bytes -> bytes -> u32 :=
+  | o f -> match is_command f with
+    | false -> 0
+    | true  -> (
+      let own  := coda_expand_rt_mask (load_word o out_rt_off);
+      let puts := match host_is_needed o rt_put with
+        | true  -> true
+        | false -> coda_has_any own 721151;
+      let whole := match puts with
+        | true  -> coda_add_bit (coda_add_bit own 524288) 1048576
+        | false -> own;
+      let _ := store_word o out_rt_off whole;
+      match coda_has_any whole 537919488 with
+        | true  -> host_need o rt_out
+        | false -> 0
+    )
+
+let coda_has_any : u32 -> u32 -> bool :=
+  | mask bits -> match bits with
+    | 0 -> false
+    | _ -> match mask % 2 * (bits % 2) with
+      | 1 -> true
+      | _ -> coda_has_any (mask / 2) (bits / 2)
+
+// These come last. Then it is known whether some statement writes to the error output.
+let command_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f mask -> match is_command f with
+    | false -> 0
+    | true  -> command_emit_all b e o f mask
+
+let command_emit_all : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f mask -> (
+    let _ := match coda_has_bit mask 536870912 with
+      | true  -> command_emit_raw b e o f
+      | false -> 0;
+    let _ := match coda_has_bit mask 1048576 with
+      | true  -> command_emit_flush b e o f
+      | false -> 0;
+    let _ := match host_is_needed o rt_put with
+      | true  -> command_emit_put b e o f
+      | false -> 0;
+    match host_is_needed o rt_out with
+      | true  -> command_emit_out b e o f
+      | false -> 0
+  )
+
+// rt_out(addr, count, error) -> (): the loop ends when the host has taken all. An error or
+// a host that takes nothing ends the program. The last input is there only if some
+// statement writes to the error output.
+let command_emit_out : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let errs := command_has_errors f;
+    let more := match errs with
+      | true  -> 1
+      | false -> 0;
+    let addr   := ir_begin_words e f (2 + more) 0;
+    let one    := emit_const32 e f 1 0;
+    let stream := match errs with
+      | true  -> emit_binary e f op_add (addr + 2) one 0
+      | false -> one;
+    let loop  := ir_new_i32_block e f 2;
+    let some  := ir_new_block e f 0 0 0;
+    let all   := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f loop (command_pair e f addr (addr + 1)) 2;
+    let _     := ir_enter_block     f loop;
+    let from  := ir_blk_args_vstart f loop;
+    let left  := from + 1;
+    let _     := host_when e f left some all;
+    let _     := ir_enter_block f all;
+    let _     := ir_end_return f 0 0;
+    let _     := ir_enter_block f some;
+    let taken := emit_send e f stream from left 0;
+    let _     := emit_check e f
+      (emit_binary e f op_lt_s (emit_const32 e f 0 0) taken 0) 0;
+    let next := emit_binary e f op_add from taken 0;
+    let rest := emit_binary e f op_sub left taken 0;
+    let _    := ir_end_jump f loop (command_pair e f next rest) 2;
+    host_print b e o f rt_out
+  )
+
+let command_has_errors : bytes -> bool :=
+  | f -> load_word f fr_command_off = 2
+
+let command_pair : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f a z -> (
+    let pair := ir_vlist_push e f a 0;
+    let _    := ir_vlist_push e f z 0;
+    pair
+  )
+
+// rt_str_raw(start, count) -> (): nothing waits when a whole text goes out.
+let command_emit_raw : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let from := ir_begin_words e f 2 0;
+    let zero := match command_has_errors f with
+      | true  -> emit_const32 e f 0 0
+      | false -> 0;
+    let _ := command_end_out e f from (from + 1) zero;
+    ir_add_rt_func b e o f "rt_str_raw"
+  )
+
+// End a function with the output of a range.
+let command_end_out : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f from count stream -> (
+    let given := command_pair e f from count;
+    let more  := match command_has_errors f with
+      | true  -> ir_vlist_push e f stream 0
+      | false -> 0;
+    let _ := host_needs_part f rt_out;
+    match more with
+      | 0 -> ir_end_tail f (rt_fn_base + rt_out) given 2
+      | _ -> ir_end_tail f (rt_fn_base + rt_out) given 3
+  )
+
+let host_needs_part : bytes -> u32 -> u32 :=
+  | f id -> store_word f ir_host_mask_off
+    (coda_add_bit (load_word f ir_host_mask_off) (host_bit id))
+
+// rt_err_flush() -> (): give the bytes that wait to the stream of the statement.
+let command_emit_flush : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _      := ir_begin_rt e f 0 0 0 0;
+    let at     := emit_const32 e f command_front 0;
+    let count  := emit_load32 e f at 0;
+    let stream := command_stream e f;
+    let _      := emit_store32 e f at (emit_const32 e f 0 0) 0;
+    let _ := command_end_out e f (emit_const32 e f (command_front + 4) 0) count stream;
+    ir_add_rt_func b e o f "rt_err_flush"
+  )
+
+let command_stream : bytes -> bytes -> u32 :=
+  | e f -> match command_has_errors f with
+    | true  -> emit_load32 e f (emit_const32 e f command_stream_at 0) 0
+    | false -> 0
+
+// rt_put(start, count) -> (): a text behind what waits. If both are too long for the
+// buffer, what waits goes out and then the text from where it lies.
+let command_emit_put : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let from  := ir_begin_words e f 2 0;
+    let count := from + 1;
+    let at    := emit_const32 e f command_front 0;
+    let used  := emit_load32 e f at 0;
+    let whole := emit_binary e f op_add used count 0;
+    let fits  := ir_new_block e f 0 0 0;
+    let long  := ir_new_block e f 0 0 0;
+    let most  := emit_const32 e f command_waits 0;
+    let _     := host_when e f (emit_binary e f op_lt_u most whole 0) long fits;
+    let _     := ir_enter_block f fits;
+    let first := emit_const32 e f (command_front + 4) 0;
+    let _     := emit_copy e f (emit_binary e f op_add first used 0) from count 0;
+    let _     := emit_store32 e f at whole 0;
+    let _     := ir_end_return f 0 0;
+    let _     := ir_enter_block f long;
+    let _     := emit_rt_call_n e f 21 0 0 0 0;
+    let _     := command_end_out e f from count (command_stream e f);
+    host_print b e o f rt_put
+  )

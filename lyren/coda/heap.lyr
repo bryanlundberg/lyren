@@ -240,10 +240,11 @@ let lower_heap_ctor :
     | true  -> (unsupported e missing_expression at, 0)
     | false -> (
       let pty := coda_ctor_payload e index ty at;
-      let (pvs, _) := lower_expr b e f arg false;
+      let (pvs, pvc) := lower_expr b e f arg false;
       match true with
         | _ when elaborate_failed e            -> (0, 0)
         | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+        | _ when is_command f -> node_make e f ty index pty (pvs, pvc) at
         | _ -> (
           let pbytes := heap_type_bytes e f pty at;
           let addr   := heap_alloc e f (4 + pbytes) at;
@@ -266,8 +267,10 @@ let heap_test_ctor :
         (emit_binary e f op_eq v imm at, 1)
       )
       | _ -> (
-        let tag_v := heap_read_sum_tag e f t v at;
-        let t_ok  := emit_binary e f op_eq tag_v (emit_const32 e f tag at) at;
+        let t_ok := match node_keeps_tag e f t with
+          | false -> node_is_block e f t v at
+          | true  -> emit_binary e f op_eq (heap_read_sum_tag e f t v at)
+            (emit_const32 e f tag at) at;
         match coda_plain_pattern b e held with
           | true  -> (t_ok, 1)
           | false -> (
@@ -281,7 +284,8 @@ let heap_test_ctor :
             let _        := ir_push_case e f 0 join_blk z_vl 1 at;
             let _        := ir_end_switch f t_ok cstart 1 hit_blk 0 0;
             let _        := ir_enter_block f hit_blk;
-            let (pvs, _) := heap_load_value e f pty v 4 at;
+            let place    := node_offset e f t pty at;
+            let (pvs, _) := heap_load_value e f pty v place at;
             let (p_ok, _) := coda_test_pattern b e f held pty pvs at;
             let pvl := ir_vlist_push e f p_ok at;
             let _   := ir_end_jump f join_blk pvl 1;
@@ -296,7 +300,7 @@ let heap_test_ctor :
 // even `v` loads `load32(v)`. Otherwise `v` is always a heap pointer.
 let heap_read_sum_tag : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f t v at -> match coda_sum_has_nullary e t with
-    | false -> emit_load32 e f v at
+    | false -> node_read_tag e f t v at
     | true  -> (
       let is_imm   := emit_binary e f op_and v (emit_const32 e f 1 at) at;
       let j_atype  := load_word f ir_atype_count_off;
@@ -312,7 +316,7 @@ let heap_read_sum_tag : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let ivl      := ir_vlist_push e f itag at;
       let _        := ir_end_jump f join_blk ivl 1;
       let _        := ir_enter_block f ptr_blk;
-      let ptag     := emit_load32 e f v at;
+      let ptag     := node_read_tag e f t v at;
       let pvl      := ir_vlist_push e f ptag at;
       let _        := ir_end_jump f join_blk pvl 1;
       let _        := ir_enter_block f join_blk;
@@ -323,9 +327,15 @@ let heap_read_sum_tag : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let heap_bind_ctor :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e f ctor held t v at -> (
-    let pty := coda_ctor_payload e ctor t at;
-    let (pvs, _) := heap_load_value e f pty v 4 at;
+    let pty  := coda_ctor_payload e ctor t at;
+    let owns := match is_command f with
+      | true  -> dr_bind_owns f
+      | false -> false;
+    let (pvs, _) := coda_layout_load e f pty v (node_offset e f t pty at) owns at;
     let _ := coda_bind_pattern b e f held pty pvs at;
+    let _ := match owns with
+      | true  -> dr_push_raw e f dr_kind_node t 0 v ctor at
+      | false -> 0;
     1
   )
 

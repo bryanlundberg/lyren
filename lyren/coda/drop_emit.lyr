@@ -67,9 +67,7 @@ let dr_emit_one_drop_fn : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
         let vs  := ir_vlist_start f;
         let _   := ir_vlist_push_seq e f (ir_blk_args_vstart f blk) ac at;
         let _   := dr_emit_body e f ty vs at;
-        let _   := match ir_blk_ended f (ir_cur_blk f) with
-          | true  -> 0
-          | false -> ir_end_return f 0 0;
+        let _   := dr_end_owner f;
         match elaborate_failed e with
           | true  -> 0
           | false -> (
@@ -83,18 +81,18 @@ let dr_emit_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let t := resolve e ty;
     match type_kind e t with
       | 3 -> text_emit_drop e f (ir_vlist_at f vs) at
-      | 6 when 0 < fields_of e t -> dr_drop_fields_rev e f (fields_of e t) vs at
-      | 6  -> dr_emit_body e f (type_second e t) vs at
+      | 6 when 0 < fields_of e t -> dr_drop_fields e f (fields_of   e t) vs at
+      | 6  -> dr_emit_body   e f (type_second e t) vs at
       | 7  -> dr_drop_option e f t vs at
       | 15 -> dr_drop_cell e f t (ir_vlist_at f vs) at
       | 27 -> match 0 < coda_fields_of e t with
-        | true  -> dr_drop_fields_rev e f (coda_fields_of e t) vs at
-        | false -> dr_emit_body e f (type_first e t) vs at
+        | true  -> dr_drop_fields e f (coda_fields_of e t) vs at
+        | false -> dr_emit_body   e f (type_first     e t) vs at
       | 29 -> dr_drop_box e f t (ir_vlist_at f vs) at
       | 30 -> dr_drop_vec e f t (ir_vlist_at f vs) at
-      | 33 -> dr_drop_result   e f t vs at
-      | 43 -> dr_drop_sum      e f t vs at
-      | 44 -> dr_drop_prod_rev e f t vs at
+      | 33 -> dr_drop_result e f t vs at
+      | 43 -> dr_drop_sum    e f t vs at
+      | 44 -> dr_drop_prod   e f t vs at
       | 46 -> dr_drop_array e f t (ir_vlist_at f vs) at
       | _  -> 0
   )
@@ -110,15 +108,81 @@ let dr_drop_box : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _      := ir_end_switch f addr cs 1 live_b 0 0;
     let _      := ir_enter_block f live_b;
     let _      := match dr_type_owns e f inner at with
-      | false -> 0
+      | false -> dr_free_raw e f (own_raw_box (inner, addr)) at
       | true  -> (
         let (ivs, ivc) := coda_layout_load e f inner addr 0 false at;
-        dr_drop_value e f inner ivs ivc at
+        dr_drop_held e f inner ivs ivc (own_raw_box (inner, addr)) at
       );
-    let (k, al) := req_box_class_align e inner at;
-    let _ := req_emit_free e f addr k al at;
-    let _ := ir_end_jump f done_b 0 0;
+    let _ := dr_end_owner f;
     ir_enter_block f done_b
+  )
+
+// A block whose contents are on their way out.
+let own_raw := (
+  | own_raw_box  (u32, u32)
+  | own_raw_node (u32, u32, u32)
+)
+
+let dr_free_raw : bytes -> bytes -> own_raw -> u32 -> u32 :=
+  | e f raw at -> match raw with
+    | own_raw_box (inner, addr)    -> (
+      let (k, al) := req_box_class_align e inner at;
+      req_emit_free e f addr k al at
+    )
+    | own_raw_node (t, ctor, addr) -> node_free e f t ctor addr at
+
+// Drop what a block holds and give the block back. This goes first unless a part is still
+// inside, so that a chain ends in a tail call.
+let dr_drop_held : bytes -> bytes -> u32 -> u32 -> u32 -> own_raw -> u32 -> u32 :=
+  | e f ty vs vc raw at -> match coda_holds_place e ty true true 0 with
+    | true  -> (
+      let _ := dr_drop_value e f ty vs vc at;
+      dr_free_raw e f raw at
+    )
+    | false -> (
+      let _ := dr_free_raw e f raw at;
+      dr_drop_value e f ty vs vc at
+    )
+
+// End a drop helper here, with its last call as a tail call.
+let dr_end_owner : bytes -> u32 :=
+  | f -> (
+    let last := load_word f (ir_blk_row (ir_cur_blk f) + 16);
+    let row  := ir_inst_row last;
+    match true with
+      | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+      | _ when last = 0 -> ir_end_return f 0 0
+      | _ when opposite (load_word f (row + 4) = op_call) -> ir_end_return f 0 0
+      | _ -> (
+        let _ := ir_take_last f last;
+        ir_end_tail f (load_word f (row + 8)) (load_word f (row + 12))
+          (load_word f (row + 16))
+      )
+  )
+
+// Take the last instruction of the current block out of it.
+let ir_take_last : bytes -> u32 -> u32 :=
+  | f last -> (
+    let row   := ir_blk_row (ir_cur_blk f);
+    let first := load_word f (row + 12);
+    match first = last with
+      | true  -> (
+        let _ := store_word f (row + 12) 0;
+        store_word f (row + 16) 0
+      )
+      | false -> (
+        let before := ir_inst_before f first last;
+        let _      := store_word f (ir_inst_row before) 0;
+        store_word f (row + 16) before
+      )
+  )
+
+let ir_inst_before : bytes -> u32 -> u32 -> u32 :=
+  | f at last -> (
+    let next := load_word f (ir_inst_row at);
+    match next = last with
+      | true  -> at
+      | false -> ir_inst_before f next last
   )
 
 // Drop a `vec elem`: drop elements from `len - 1` down to `0`, then free buf.
@@ -222,62 +286,120 @@ let dr_drop_option : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _      := ir_end_switch f (ir_vlist_at f vs) cs 1 some_b 0 0;
     let _      := ir_enter_block f some_b;
     let _      := dr_drop_value e f inner (vs + 1) ic at;
-    let _      := ir_end_jump f done_b 0 0;
+    let _      := dr_end_owner f;
     ir_enter_block f done_b
   )
 
 let dr_drop_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f t vs at -> (
-    let t1     := resolve e (type_first  e t);
-    let t2     := resolve e (type_second e t);
-    let n1     := coda_flat_count e f t1 at;
-    let n2     := coda_flat_count e f t2 at;
-    let b0     := ir_new_block e f 0 0 at;
-    let b1     := ir_new_block e f 0 0 at;
-    let done_b := ir_new_block e f 0 0 at;
-    let cs     := ir_case_start f;
-    let _      := ir_push_case e f 0 b0 0 0 at;
-    let _      := ir_end_switch f (ir_vlist_at f vs) cs 1 b1 0 0;
-    let _      := ir_enter_block f b0;
-    let _      := match is_either e t with
+    let t1 := resolve e (type_first  e t);
+    let t2 := resolve e (type_second e t);
+    let n1 := coda_flat_count e f t1 at;
+    let n2 := coda_flat_count e f t2 at;
+    let b0 := ir_new_block e f 0 0 at;
+    let b1 := ir_new_block e f 0 0 at;
+    let cs := ir_case_start f;
+    let _  := ir_push_case e f 0 b0 0 0 at;
+    let _  := ir_end_switch f (ir_vlist_at f vs) cs 1 b1 0 0;
+    let _  := ir_enter_block f b0;
+    let _  := match is_either e t with
       | true  -> dr_drop_value e f t1 (vs + 1) n1 at
       | false -> dr_drop_value e f t2 (vs + 1 + n1) n2 at;
-    let _ := ir_end_jump f done_b 0 0;
+    let _ := dr_end_owner f;
     let _ := ir_enter_block f b1;
-    let _ := match is_either e t with
+    match is_either e t with
       | true  -> dr_drop_value e f t2 (vs + 1 + n1) n2 at
-      | false -> dr_drop_value e f t1 (vs + 1) n1 at;
-    let _ := ir_end_jump f done_b 0 0;
-    ir_enter_block f done_b
+      | false -> dr_drop_value e f t1 (vs + 1) n1 at
   )
 
-let dr_drop_prod_rev : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+// Drop the parts of a tuple, the last one first. Only one that may hold itself waits for
+// the end, so that a chain ends in a tail call.
+let dr_drop_prod : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f comp vs at -> (
+    let (place, ty) := match is_command f with
+      | false -> (0, 0)
+      | true  -> dr_link_of_prod e f comp vs (0, 0) at;
+    let _ := dr_drop_prod_rev e f comp vs (place, ty) at;
+    dr_drop_link e f place ty at
+  )
+
+let dr_link_of_prod :
+  bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e f comp vs best at -> match comp with
+    | 0 -> best
+    | _ -> (
+      let t1   := type_first e comp;
+      let next := match dr_type_has e f t1 at true with
+        | true  -> (vs, t1)
+        | false -> best;
+      dr_link_of_prod e f (type_second e comp) (vs + coda_flat_count e f t1 at) next at
+    )
+
+let dr_drop_link : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f place ty at -> match ty with
+    | 0 -> 0
+    | _ -> dr_drop_value e f ty place (coda_flat_count e f ty at) at
+
+let dr_drop_prod_rev : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | e f comp vs link at -> (
     let t1 := type_first  e comp;
     let t2 := type_second e comp;
     let n1 := coda_flat_count e f t1 at;
     let _  := match t2 with
       | 0 -> 0
-      | _ -> dr_drop_prod_rev e f t2 (vs + n1) at;
-    dr_drop_value e f t1 vs n1 at
+      | _ -> dr_drop_prod_rev e f t2 (vs + n1) link at;
+    dr_drop_part e f t1 vs n1 link at
   )
 
-let dr_drop_fields_rev : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f field vs at -> match field with
+let dr_drop_part :
+  bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | e f ty vs vc link at -> (
+    let (place, held) := link;
+    match true with
+      | _ when held = 0   -> dr_drop_value e f ty vs vc at
+      | _ when place = vs -> 0
+      | _                 -> dr_drop_value e f ty vs vc at
+  )
+
+let dr_drop_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f field vs at -> (
+    let (place, ty) := match is_command f with
+      | false -> (0, 0)
+      | true  -> dr_link_of_fields e f field vs (0, 0) at;
+    let _ := dr_drop_fields_rev e f field vs (place, ty) at;
+    dr_drop_link e f place ty at
+  )
+
+let dr_link_of_fields :
+  bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e f field vs best at -> match field with
+    | 0 -> best
+    | _ -> (
+      let fty  := field_type e field;
+      let next := match dr_type_has e f fty at true with
+        | true  -> (vs, fty)
+        | false -> best;
+      let behind := vs + coda_flat_count e f fty at;
+      dr_link_of_fields e f (next_field e field) behind next at
+    )
+
+let dr_drop_fields_rev : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | e f field vs link at -> match field with
     | 0 -> 0
     | _ -> (
       let fty := field_type e field;
       let cnt := coda_flat_count e f fty at;
-      let _   := dr_drop_fields_rev e f (next_field e field) (vs + cnt) at;
-      dr_drop_value e f fty vs cnt at
+      let _   := dr_drop_fields_rev e f (next_field e field) (vs + cnt) link at;
+      dr_drop_part e f fty vs cnt link at
     )
 
 let dr_drop_sum : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f t vs at -> (
     let index := type_second e t;
-    match family_record e index with
-      | true  -> dr_drop_fields_rev e f (fields_of e t) vs at
-      | false -> dr_drop_inline_sum e f t (first_constructor e index) vs at
+    match true with
+      | _ when coda_is_heap_sum e t  -> node_drop e f t (ir_vlist_at f vs) at
+      | _ when family_record e index -> dr_drop_fields e f (fields_of e t) vs at
+      | _ -> dr_drop_inline_sum e f t (first_constructor e index) vs at
   )
 
 let dr_drop_inline_sum : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -309,7 +431,7 @@ let dr_drop_sum_arms :
           let _ := dr_drop_value e f pty vs n at;
           n
         );
-      let _   := ir_end_jump f done_b 0 0;
+      let _   := dr_end_owner f;
       let nxt := later_constructor e (type_second e t) ctor;
       dr_drop_sum_arms e f t nxt sbase (i + 1) done_b (vs + cnt) at
     )

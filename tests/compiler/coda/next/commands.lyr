@@ -1,0 +1,73 @@
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+// Each program of program mode is a command of WASI too, see
+// lyren/coda/command.md. The engine of the Wasm suite is the host.
+
+// Lower the last program of made_entry once more, as a command. It has to write the same and
+// to end the same way.
+let command_agrees : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir name wrote end -> match made_command dir name with
+    | false -> 0
+    | true  -> command_answers dir name "0 _start" wrote end
+
+// A section of command_programs.txt states what the command writes as one of
+// host_programs.txt does, see stated_lines. `//< ` is what it reads, and `//? trap` says that
+// it traps.
+let run_command_program : bytes -> bytes -> u32 :=
+  | dir name -> (
+    let source := section_source dir "command-" name |> load;
+    let src    := section_source dir "command-" name;
+    let _      := prepare_pair dir (alloc 65536) src (append_bytes dir "entry.tree")
+      (append_bytes dir "next-checked") "P" (append_bytes dir "entry-pair") true name;
+    let _       := append_bytes "no command: " name |> require (made_command dir name);
+    let given   := stated_lines source 60;
+    let request := match size given with
+      | 0 -> "0 _start"
+      | _ -> append_bytes "0 _start < " given;
+    let end := match size (stated_lines source 63) with
+      | 0 -> "return\n"
+      | _ -> "trap\n";
+    command_answers dir name request (stated_lines source 62) end
+  )
+
+// Leave the command in case.wasm. It has two pages of memory, since the engine has little
+// room. The engine knows none of the vectors in text_scan and the programs of
+// entry_lane_programs.txt. The answer for these and those of beyond_engine is false.
+let made_command : bytes -> bytes -> bool :=
+  | dir name -> (
+    let pair    := load (append_bytes dir "entry-pair");
+    let request := append_bytes dir "command-pair";
+    let _       := save request (append_bytes "PI\x02" (slice pair 1 (size pair)));
+    let module  := append_bytes dir "command.cw";
+    let _       := run dir (append_bytes dir "coda-emit") request module 0;
+    let _       := observe_file dir (append_bytes dir "check") module 0 "";
+    let _       := optimized dir "optimize" "small" module "command-opt.cw";
+    let opt     := append_bytes dir "command-opt.cw";
+    let front   := append_bytes dir "command-front";
+    let _       := save front (append_bytes "front\n" (load opt));
+    let _ := run dir (append_bytes dir "wasi") front (append_bytes dir "case.wasm") 0;
+    match true with
+      | _ when equal_prefix name "lane_" 5 -> false
+      | _ when same name "text_scan"       -> false
+      | _ when beyond_engine name          -> false
+      | _                                  -> true
+  )
+
+// One runs longer than the budget of the engine, and one asks for its arguments, which the
+// engine does not have.
+let beyond_engine : bytes -> bool :=
+  | name -> match same name "clause_loops" with
+    | true  -> true
+    | false -> same name "host_no_arguments"
+
+// The host has no error output, so a command that writes there traps.
+let command_answers : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir name request wrote end -> (
+    let wanted := match size wrote with
+      | 0 -> end
+      | _ -> append_bytes wrote (append_bytes "\n" end);
+    append_bytes "wrong answer of the command " name
+      |> require (same (engine_answer dir request) wanted)
+  )

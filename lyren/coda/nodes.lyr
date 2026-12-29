@@ -1,0 +1,163 @@
+// The nodes of a sum that holds itself, in a command: blocks as those of a box, which the
+// drop of their owner gives back. Elsewhere they come from the heap of heap.lyr, which
+// never frees.
+//
+// A constructor without a payload is the number `tag * 2 + 1` and needs no block. If only
+// one other is there, its nodes keep no tag.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The tag of a node with a payload.
+let node_read_tag : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t addr at -> match node_keeps_tag e f t with
+    | true  -> emit_load32 e f addr at
+    | false -> (
+      let only := node_payload_ctor e t (first_constructor e (type_second e t));
+      emit_const32 e f (coda_ctor_tag e t only) at
+    )
+
+let node_keeps_tag : bytes -> bytes -> u32 -> bool :=
+  | e f t -> match is_command f with
+    | false -> true
+    | true  -> 1 < node_payloads e t (first_constructor e (type_second e t))
+
+let node_payloads : bytes -> u32 -> u32 -> u32 :=
+  | e t ctor -> match ctor with
+    | 0 -> 0
+    | _ -> (
+      let rest := node_payloads e t (later_constructor e (type_second e t) ctor);
+      match node_has_payload e ctor with
+        | true  -> rest + 1
+        | false -> rest
+    )
+
+let node_has_payload : bytes -> u32 -> bool :=
+  | e ctor -> type_kind e (declaration_type e ctor) = type_arrow
+
+let node_payload_ctor : bytes -> u32 -> u32 -> u32 :=
+  | e t ctor -> match true with
+    | _ when ctor = 0                -> 0
+    | _ when node_has_payload e ctor -> ctor
+    | _ -> node_payload_ctor e t (later_constructor e (type_second e t) ctor)
+
+let node_is_block : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t addr at -> match coda_sum_has_nullary e t with
+    | false -> emit_const32 e f 1 at
+    | true  -> (
+      let odd := emit_binary e f op_and addr (emit_const32 e f 1 at) at;
+      emit_bool_not e f odd at
+    )
+
+// Ask for a node of a constructor and fill it. The payload is dropped if there is no room.
+let node_make :
+  bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e f t ctor payload values at -> (
+    let (vs, vc)   := values;
+    let (k, align) := node_class e f t payload at;
+    let addr := req_emit_box e f k align at;
+    let full := ir_new_block e f 0 0 at;
+    let good := ir_new_block e f 0 0 at;
+    let _    := host_when e f addr good full;
+    let _    := ir_enter_block f full;
+    let _    := dr_drop_value e f payload vs vc at;
+    let _    := eff_raise_or_trap e f (fixed_failure failure_oom) at;
+    let _    := ir_enter_block f good;
+    let _    := match node_keeps_tag e f t with
+      | false -> 0
+      | true  -> emit_store32 e f addr
+        (emit_const32 e f (coda_ctor_tag e t ctor) at) at;
+    let _ := coda_layout_store e f payload addr (node_offset e f t payload at) vs at;
+    ir_vlist_one e f addr at
+  )
+
+// Where the payload of a node begins. The tag is in front of it.
+let node_offset : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t payload at -> match is_command f with
+    | false -> 4
+    | true  -> match node_keeps_tag e f t with
+      | false -> 0
+      | true  -> larger 4 (coda_layout_align e payload at)
+
+// The size class of a node and its alignment, as `req_box_class_align` has them.
+let node_class : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f t payload at -> (
+    let align := larger 4 (coda_layout_align e payload at);
+    let whole := larger 1
+      (node_offset e f t payload at + coda_layout_size e payload at);
+    let total := match 8 < align with
+      | true  -> whole + align
+      | false -> whole;
+    (req_size_class total 0 8, align)
+  )
+
+// Give the block of a node of a constructor back.
+let node_free : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f t ctor addr at -> (
+    let (k, align) := node_class e f t (coda_ctor_payload e ctor t at) at;
+    req_emit_free e f addr k align at
+  )
+
+// Drop a value of the sum.
+let node_drop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t addr at -> (
+    let first := first_constructor e (type_second e t);
+    let done  := ir_new_block e f 0 0 at;
+    let live  := ir_new_block e f 0 0 at;
+    let _     := match coda_sum_has_nullary e t with
+      | false -> ir_end_jump f live 0 0
+      | true  -> (
+        let odd := emit_binary e f op_and addr (emit_const32 e f 1 at) at;
+        host_when e f odd done live
+      );
+    let _ := ir_enter_block f live;
+    let _ := match node_keeps_tag e f t with
+      | false -> 0
+      | true  -> (
+        let tag   := emit_load32 e f addr at;
+        let cases := ir_case_start f;
+        let count := node_cases e f t first 0 at;
+        ir_end_covered f tag cases count
+      );
+    let _ := node_drop_each e f t first addr (live + 1) at;
+    ir_enter_block f done
+  )
+
+let node_cases : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f t ctor count at -> match ctor with
+    | 0 -> count
+    | _ -> (
+      let next := later_constructor e (type_second e t) ctor;
+      match node_has_payload e ctor with
+        | false -> node_cases e f t next count at
+        | true  -> (
+          let block := ir_new_block e f 0 0 at;
+          let _     := ir_push_case e f (coda_ctor_tag e t ctor) block 0 0 at;
+          node_cases e f t next (count + 1) at
+        )
+    )
+
+let node_drop_each : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f t ctor addr block at -> match ctor with
+    | 0 -> 0
+    | _ -> (
+      let next := later_constructor e (type_second e t) ctor;
+      match node_has_payload e ctor with
+        | false -> node_drop_each e f t next addr block at
+        | true  -> (
+          let _ := match node_keeps_tag e f t with
+            | true  -> ir_enter_block f block
+            | false -> 0;
+          let _ := node_drop_one e f t ctor addr at;
+          node_drop_each e f t next addr (block + 1) at
+        )
+    )
+
+let node_drop_one : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f t ctor addr at -> (
+    let payload := coda_ctor_payload e ctor t at;
+    let offset  := node_offset e f t payload at;
+    let (vs, vc) := coda_layout_load e f payload addr offset false at;
+    let _ := dr_drop_held e f payload vs vc (own_raw_node (t, ctor, addr)) at;
+    dr_end_owner f
+  )

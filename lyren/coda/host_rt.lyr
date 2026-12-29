@@ -22,7 +22,7 @@ let host_close_needs : bytes -> u32 :=
     let _ := match host_is_needed o host_argument with
       | false -> 0
       | true  -> (
-        let _  := host_need o host_is_text;
+        let _  := host_need o rt_text_end;
         let _  := host_need o host_arg_count;
         let _  := host_need o host_arg_size;
         let _  := host_need o host_arg_copy;
@@ -61,12 +61,10 @@ let host_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _ := match host_is_needed o rt_text_back with
       | true  -> text_emit_rt_back b e o f
       | false -> 0;
-    match host_is_needed o host_argument with
-      | true  -> (
-        let _ := host_emit_rt_argument b e o f;
-        host_emit_rt_is_text b e o f
-      )
-      | false -> 0
+    let _ := match host_is_needed o host_argument with
+      | true  -> host_emit_rt_argument b e o f
+      | false -> 0;
+    text_emit_parts b e o f
   )
 
 // rt_send(stream, addr, count) -> i32: `write` of macOS until no signal comes first. C
@@ -74,7 +72,7 @@ let host_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
 // `__error` gives the address, and `memcpy` brings the four bytes there into the memory.
 let host_emit_rt_send : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let stream := host_begin e f 3;
+    let stream := ir_begin_words e f 3 1;
     let count  := emit_unary e f op_extend_u (stream + 2) 0;
     let again  := ir_new_block e f 0 0 0;
     let done   := ir_new_block e f 0 0 0;
@@ -109,7 +107,7 @@ let host_emit_rt_send : bytes -> bytes -> bytes -> bytes -> u32 :=
 // that waits. The answer is 0 or the reason, as that of give_rest in program_host.lyr.
 let host_emit_rt_give : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let stream := host_begin e f 3;
+    let stream := ir_begin_words e f 3 1;
     let zero   := emit_const32 e f 0 0;
     let known  := emit_binary e f op_lt_u
       (emit_binary e f op_sub stream (emit_const32 e f 1 0) 0) (emit_const32 e f 2 0) 0;
@@ -119,8 +117,6 @@ let host_emit_rt_give : bytes -> bytes -> bytes -> bytes -> u32 :=
     let some   := ir_new_block e f 0 0 0;
     let next   := ir_new_block e f 0 0 0;
     let lost   := ir_new_block e f 0 0 0;
-    let none   := ir_new_block e f 0 0 0;
-    let why    := ir_new_block e f 0 0 0;
     let start  := ir_vlist_push e f (stream + 1) 0;
     let _      := ir_vlist_push e f (stream + 2) 0;
     let _      := ir_end_test e f known loop start 2 other 0 0;
@@ -141,11 +137,12 @@ let host_emit_rt_give : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _      := ir_vlist_push e f rest 0;
     let _      := ir_end_jump f loop behind 2;
     let _      := ir_enter_block f lost;
-    let _      := host_when e f taken why none;
-    let _      := ir_enter_block f none;
-    let _      := host_return e f (emit_const32 e f host_no_progress 0);
-    let _      := ir_enter_block f why;
-    let _      := host_return e f (emit_binary e f op_sub zero taken 0);
+    let why    := emit_const32 e f host_no_progress 0;
+    // A command learns no reason.
+    let reason := match is_command f with
+      | true  -> why
+      | false -> host_either e f taken (emit_binary e f op_sub zero taken 0) why;
+    let _ := host_return e f reason;
     host_print b e o f host_give
   )
 
@@ -158,7 +155,7 @@ let host_text_pages := 128
 // no room, and like a literal nobody frees it.
 let host_emit_rt_argument : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let index  := host_begin e f 1;
+    let index  := ir_begin_words e f 1 1;
     let number := emit_binary e f op_add index (emit_const32 e f 1 0) 0;
     let count  := emit_rt_call_n e f host_arg_count 0 0 1 0;
     let given  := ir_new_block e f 0 0 0;
@@ -230,16 +227,16 @@ let host_copy_argument :
     let _     := ir_vlist_push e f to     0;
     let _     := ir_vlist_push e f count  0;
     let _     := emit_rt_call_n e f host_arg_copy taken 3 0 0;
-    let whole := ir_vlist_push e f to    0;
-    let _     := ir_vlist_push e f count 0;
-    let _    := host_when e f (emit_rt_call_n e f host_is_text whole 2 1 0) spelt wrong;
-    let _    := ir_enter_block f spelt;
-    let _    := emit_store32 e f text count 0;
-    let _    := emit_store32 e f slot text  0;
-    let ends := emit_binary e f op_and after (emit_const32 e f 4294967292 0) 0;
-    let _    := emit_store32 e f texts ends 0;
-    let _    := host_return e f text;
-    let _    := ir_enter_block f wrong;
+    let whole := emit_binary e f op_add to count 0;
+    let same  := emit_binary e f op_eq (text_call_end e f to whole 0) whole 0;
+    let _     := host_when e f same spelt wrong;
+    let _     := ir_enter_block f spelt;
+    let _     := emit_store32 e f text count 0;
+    let _     := emit_store32 e f slot text  0;
+    let ends  := emit_binary e f op_and after (emit_const32 e f 4294967292 0) 0;
+    let _     := emit_store32 e f texts ends 0;
+    let _     := host_return e f text;
+    let _     := ir_enter_block f wrong;
     host_stop e f "An argument is not text" 1
   )
 
@@ -247,6 +244,7 @@ let host_copy_argument :
 // and the status are those of a generated program, see ../generate/program.md.
 let host_stop : bytes -> bytes -> bytes -> u32 -> u32 :=
   | e f line status -> (
+    let _ := command_turn e f true 0;
     let _ := coda_print_write_text e f true line 0 0;
     let _ := coda_print_byte e f true 10 0;
     let _ := emit_rt_call_n e f 21 0 0 0 0;
@@ -254,84 +252,8 @@ let host_stop : bytes -> bytes -> bytes -> u32 -> u32 :=
     ir_end_trap f
   )
 
-// rt_is_text(addr, count) -> i32: whether the bytes are UTF-8 of chapter 14. The loop holds
-// how many bytes the character still needs, and from where to where the next one may be.
-let host_emit_rt_is_text : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | b e o f -> (
-    let addr  := host_begin e f 2;
-    let stop  := emit_binary e f op_add addr (addr + 1) 0;
-    let loop  := ir_new_i32_block e f 4;
-    let ended := ir_new_block e f 0 0 0;
-    let more  := ir_new_block e f 0 0 0;
-    let inner := ir_new_block e f 0 0 0;
-    let begin := ir_new_block e f 0 0 0;
-    let wrong := ir_new_block e f 0 0 0;
-    let _     := ir_end_jump f loop (host_awaits e f addr 0 (128, 192)) 4;
-    let _     := ir_enter_block     f loop;
-    let at    := ir_blk_args_vstart f loop;
-    let needs := at + 1;
-    let from  := at + 2;
-    let until := at + 3;
-    let _     := host_when e f (emit_binary e f op_lt_u at stop 0) more ended;
-    let _     := ir_enter_block f ended;
-    let zero  := emit_const32 e f 0 0;
-    let _     := host_return e f (emit_binary e f op_eq needs zero 0);
-    let _     := ir_enter_block f more;
-    let c     := emit_load8   e f at 0;
-    let one   := emit_const32 e f 1  0;
-    let next  := emit_binary e f op_add at    one 0;
-    let still := emit_binary e f op_sub needs one 0;
-    let _     := host_when e f needs inner begin;
-    let _     := ir_enter_block f inner;
-    let range := emit_binary e f op_sub until from 0;
-    let is_in := emit_binary e f op_lt_u (emit_binary e f op_sub c from 0) range 0;
-    let rest  := host_state e f next still (128, 192);
-    let _     := ir_end_test e f is_in loop rest 4 wrong 0 0;
-    let _     := ir_enter_block f begin;
-    let _     := host_begin_character e f c loop next wrong;
-    let _     := ir_enter_block f wrong;
-    let _     := host_return e f (emit_const32 e f 0 0);
-    host_print b e o f host_is_text
-  )
-
-// Start a function that takes so many i32 and gives one.
-let host_begin : bytes -> bytes -> u32 -> u32 :=
-  | e f nargs -> (
-    let _   := ir_reset f;
-    let _   := ir_push_i32_n e f (nargs + 1);
-    let _   := store_word f ir_fres_start_off nargs;
-    let _   := store_word f ir_fres_count_off 1;
-    let blk := ir_new_block e f 0 nargs 0;
-    let _   := ir_enter_block f blk;
-    ir_blk_args_vstart f blk
-  )
-
 let host_return : bytes -> bytes -> u32 -> u32 :=
   | e f vid -> ir_end_return f (ir_vlist_push e f vid 0) 1
-
-// Look at the first byte of a character. Only the byte behind it can have a range that is
-// narrower than from 128 to 191.
-let host_begin_character : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f c loop next wrong -> (
-    let two   := ir_new_block e f 0 0 0;
-    let three := ir_new_block e f 0 0 0;
-    let which := ir_new_block e f 0 0 0;
-    let four  := ir_new_block e f 0 0 0;
-    let last  := ir_new_block e f 0 0 0;
-    let whole := host_awaits e f next 0 (128, 192);
-    let _     := ir_end_test e f (host_is_from e f c 0 128) loop whole 4 two 0 0;
-    let _     := ir_enter_block f two;
-    let pair  := host_awaits e f next 1 (128, 192);
-    let _     := ir_end_test e f (host_is_from e f c 194 30) loop pair 4 three 0 0;
-    let _     := ir_enter_block f three;
-    let _     := host_when e f (host_is_from e f c 224 16) which four;
-    let _     := ir_enter_block f which;
-    let _     := host_narrow e f c loop next 2 (224, 160, 192) (237, 128, 160);
-    let _     := ir_enter_block f four;
-    let _     := host_when e f (host_is_from e f c 240 5) last wrong;
-    let _     := ir_enter_block f last;
-    host_narrow e f c loop next 3 (240, 144, 192) (244, 128, 144)
-  )
 
 // Whether a byte is one of so many from this one on.
 let host_is_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -344,38 +266,14 @@ let host_is_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let host_when : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f test yes no -> ir_end_test e f test yes 0 0 no 0 0
 
-// Go on behind a first byte. Two of them narrow the range of the next one, and each comes
-// with its range here.
-let host_narrow :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32, u32) ->
-    u32 :=
-  | e f c loop next needs low high -> (
-    let (least, low_range) := low;
-    let (most, high_range) := high;
-    let a  := host_awaits e f next needs low_range;
-    let z  := host_awaits e f next needs high_range;
-    let m  := host_awaits e f next needs (128, 192);
-    let cs := ir_case_start f;
-    let _  := ir_push_case e f least loop a 4 0;
-    let _  := ir_push_case e f most  loop z 4 0;
-    ir_end_switch f c cs 2 loop m 4
-  )
-
-let host_awaits : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
-  | e f next needs range -> host_state e f next (emit_const32 e f needs 0) range
-
-// What the loop goes on with: the next place, how many more bytes the character needs, and
-// the range of the next one, without its end.
-let host_state : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
-  | e f next needs range -> (
-    let (from, until) := range;
-    let low   := emit_const32 e f from  0;
-    let high  := emit_const32 e f until 0;
-    let state := ir_vlist_push e f next  0;
-    let _     := ir_vlist_push e f needs 0;
-    let _     := ir_vlist_push e f low   0;
-    let _     := ir_vlist_push e f high  0;
-    state
+// The first value if the test is not 0, or else the second.
+let host_either : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f test yes no -> (
+    let join := ir_new_i32_block e f 1;
+    let _    := ir_end_test e f test join (ir_vlist_push e f yes 0) 1
+      join (ir_vlist_push e f no 0) 1;
+    let _ := ir_enter_block f join;
+    ir_blk_args_vstart f join
   )
 
 let host_print : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=

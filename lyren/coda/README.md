@@ -55,9 +55,9 @@ vecs come from a heap behind the frames and go back to it when their owner ends,
 [requests.lyr](requests.lyr). A literal without holes is start data and takes nothing from
 a heap, so a program can read, compare, log and give it.
 Behind the `P` the input may have an `M` for a program that runs on
-[macOS](host.md#what-a-failed-write-reports) or an `I` for a [command of
-WASI](host.md#in-a-command-of-wasi), and then one byte from 1 to 64, the
-pages of the memory; without it a program with such a heap has 4096, and one for WASI 512.
+[macOS](host.md#what-a-failed-write-reports) or an `I` for a [command of WASI](command.md),
+and then one byte from 1 to 64, the pages of the memory; without it a program with such a
+heap has 4096, and one for WASI 512.
 The drop of a type
 that holds itself, such as a list of boxes, would call itself for each link and need any
 amount of stack. So a program with such a box or vec refuses, and a library never
@@ -65,7 +65,7 @@ frees one, see [owner_cycles.lyr](owner_cycles.lyr). A program that needs the
 bump heap, which never frees (a recursive sum, an atomic or a closure that escapes), still
 refuses with `unsupported memory@<offset>`, and so does a recursion that is no tail call
 and has a frame: how much room it may take is a question of
-[issue 3575](https://github.com/ubugeeei-prod/lyren/issues/3575).
+[issue 3575](https://github.com/ubugeeei-prod/lyren/issues/3575). A command has neither limit.
 
 The allocator of flat memory only moves a cursor through 1 MiB and never frees. The
 program traps at the end of that memory, without a word, after 262,143 cells of one
@@ -194,13 +194,13 @@ A constant of another type, as a record with an array, is made again at each loa
 | `slice t`, `slice t n` (`xs[a..b]`, `mut xs[a..b]`, `slice.len`, `slice.get`, `slice.at`) | Two `i32` words `(ptr, len)`; zero-copy sub-slicing (`ptr + from * stride`, `to - from`), bounds-checked `slice.get` returning `option`, and `slice.at` |
 | `vec t`, `provider` (`arena n`, top-level constant `provider`, `vec.empty_in`, `push`, `append`, `pop`, `truncate`, `len`, `capacity`, `view`, `xs[a..b]`, `mut xs[a..b]`) | `vec t` has an inline 16-byte header `[buf_ptr, len, cap, prov_ptr]` in frame storage (or inline in its owning container); `provider` is a 4-byte `[remaining_slots]` counter in frame storage (or an 8-byte `[cached_ptr, counter]` fixed slot for top-level constants); `alloc_error` is 0 words; doubling growth checks the provider and requests the new buffer via `rt_req_alloc` before deducting slots or freeing the old buffer (`rt_req_free`), rolling back to `err (elem, oom)` on either provider or flat-memory OOM; `append` requests room for all items at once in the same way, so a refusal adds none, and `truncate` drops the last item first; zero-byte elements (`fin 1`, single-constructor sums) take 0 buffer bytes; a range is a slice of the buffer as it is once both bounds have run, checked against the length and not the capacity. A provider is the address of its counter, so a function that makes one in its frame and whose result or failure can hold a provider or a function refuses with `unsupported memory@<offset>` |
 | Drops & move tracking (`drop x`, scope exit, reassignment, conditional moves, unwind) | Per-type non-recursive `rt_drop_<k>` helpers (0 frame bytes) drop owned non-cyclic `box`/`vec` values and containers in reverse acquisition order at scope exit, reassignment (`mut`/`cell.set`), `drop x`, and failure unwind; conditional moves across `match`/`attempt`/`&&`/`||` promote to a 1-bit frame drop flag; tail calls drop pending live bindings before `tail` (or demote to an ordinary call if an argument borrows a live drop) |
-| `string`, `str` (literals, raw, multiline, `"a ${x} b"` interpolation, `string.view`, `str.len`, `str.get`, `str.bytes`) | Single `i32` flat-memory pointer to `[i32 byte_len, u8 bytes...]` (4-byte aligned); plain string literals (and interpolated fragments over 32 bytes) are deduplicated into Coda F0 `"data"` at fixed addresses with zero runtime allocation; a text with holes in Program mode is [an owned block](data.md#texts-that-a-program-joins) that its drop gives back; works inside tuples, records, `option`, `result`, `cell`, `box`, arrays, vecs, and recursive sums. `str.bytes` gives the [slice](#octets-of-a-text) `(ptr + 4, byte_len)` of the record itself |
+| `string`, `str` (literals, raw, multiline, `"a ${x} b"` interpolation, `string.view`, `str.len`, `str.get`, `str.bytes`) | `str` is two `i32` words, where its bytes start and their number, and `string` a single `i32` flat-memory pointer to `[i32 byte_len, u8 bytes...]` (4-byte aligned); plain string literals (and interpolated fragments over 32 bytes) are deduplicated into Coda F0 `"data"` at fixed addresses with zero runtime allocation; a text with holes in Program mode is [an owned block](data.md#texts-that-a-program-joins) that its drop gives back; works inside tuples, records, `option`, `result`, `cell`, `box`, arrays, vecs, and recursive sums. `str.bytes` gives the [same two words](#octets-of-a-text) as a slice |
 | Function values & closures (`a -> b`, `\| x -> ...`, captures, partial application, over-application, higher-order calls) | Coda [P2](../../coda/graph/references.md) typed function references (`["fn", [inputs], [results]]`, `["ref", name]`, `["call_ref", ...]`, `["tail_ref", ...]`) for internal SSA function values as `(fn_ref, env_ptr)` pairs (`env = 0` for non-capturing functions so pure modules omit `"memory"`, an env for capturing lambdas and partial applications, in the frame when it cannot escape and in the bump heap otherwise, with each part at its own alignment; a captured array, or a value with a place in it as a record with a cell, is copied there, so a body with `state` or with a letter in its effects refuses it, and so does one whose result may lend it, and an array whose elements do not copy always refuses; a loan of a cell, a vec or an array is its address there, but any other loan is a copy of what it lends, so one with a cell in it refuses with `unsupported memory` wherever it would go to memory, and a partial application whose result may lend an array or a vec of such a copy refuses, too; `cl_trap_<k>` placeholders for `none`/inactive variants, and direct `call_ref`/`tail_ref` dispatch with no `cl_apply_<d>` switch table); falls back seamlessly per arrow type to closed defunctionalization (1-word `i32` odd tag `fn_tag * 2 + 1` or `[fn_tag, <caps...>]` heap env with `cl_apply_<d>` dispatchers) when an arrow type crosses an exported module boundary (forbidden by P2 `G10`), enters memory (`cell`/`box`/`array`/`slice`/`vec`/recursive sum/closure env), moves an array or a cell, or uses mixed/partial indirect arity |
 | Frame memory, request heap & flat memory (`"memory"`, `"room"`) | Emitted only when needed (zero overhead for pure modules). Program-mode and bump-free modules reserve `[0..4100)` for `rt_err`, `[4160..4800)` for the 640-byte request-allocator and constant-provider header, `[4800..4800+room)` for charge-addressed frames (`enter`/`room`/`leave`, reclaimed before every `return` and `tail`), and `[round_up(4800+room, 64)..pages*65536)` for the `8 * 2^k` request heap. The places of lent constants, a multiple of 64 bytes, stand in front of the request header, which moves up by them with all behind it. In Program mode the static strings start at `4160`, and all behind them moves up by the room of the literals in the source, a multiple of 64; mixed bump-heap Library modules keep the bump heap in `[4..1 MiB)`, the 640-byte request header at `[1 MiB..1049216)`, frames above `1049216`, and the request heap behind the frames, as World mode always does; outside of Program mode static strings make one `"data"` segment from `0` with the initial cursor and the deduplicated 4-byte-aligned records |
 | `+`, `-`, `*`, `&`, `\|`, `^`, `~` | Arithmetic wraps to the declared width. Binary bitwise operations preserve zero or sign extension. `~` flips just the declared bits for unsigned types and the whole word for signed types. See the [width tests](../../tests/compiler/coda/next/README.md). |
 | `checked.{add,sub,mul}`, `overflowing.{add,sub,mul}`, `saturating.{add,sub,mul}` | Exact overflow detection across `u1..u64` and `i1..i64` returning `option t`, `bool`, or clamped `t` |
 | `div`, `mod`, `quot`, `rem` | Unsigned `div_u`/`rem_u`; signed `div_s`/`rem_s` with floor adjustment for `div`/`mod` and narrow `INT_MIN / -1` normalization. With a written divisor 2^k, `div` and `mod` of a type with a sign are `shr_s` and `&` |
-| `u64 (u128 a * u128 b >> 64)` with two `u64` | `mul_high_u`. This is the only use of a `u128` so far |
+| `u64 (u128 a * u128 b >> 64)` with two `u64` | `mul_high_u`, and no `u128` in between |
 | `<<`, `>>` | Explicit `lt_u count width` -> `switch` -> `trap` guard on every dynamic count (`rule.md` & `semantics_shift`); literal counts `< width` skip the guard. `>>` fills with the sign bit for a signed type, `shr_s`, and with zeros for others, `shr_u` |
 | `<`, `>`, `<=`, `>=`, `=`, `decide_bool`, `!` | Signed/unsigned integer comparisons and unsigned byte-wise string comparisons (`rt_str_cmp`) in Coda (`i32` `0`/`1`) |
 | `&&`, `\|\|` | Short-circuiting `switch` and join block |
@@ -268,9 +268,8 @@ On x86-64 a function that has AVX2 joins the two halves of a `simd f32 8` into
 
 ### Octets of a text
 
-`str.bytes s` copies nothing. Its two words are the address behind the length of the record
-and that length, so a NUL or a character of several bytes needs no care, and the empty text
-gives a slice of length 0. A range of it goes to `simd.load` like one of an array.
+`str.bytes s` copies nothing. Its two words are those of the text, so a NUL or a character of
+several bytes needs no care, and the empty text gives a slice of length 0. A range of it goes to `simd.load` like one of an array.
 
 The slice is an alias of the text. Equal literals share one record in the start data, and
 nothing protects those bytes when a program runs. Three rules keep them as they are:
@@ -390,41 +389,38 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 9. [requests.lyr](requests.lyr) implements the free-list heap of boxes and vecs
    (`rt_req_alloc`, `rt_req_free`, `rt_req_class`), blocks of a wider alignment, and
    the pages of the module.
-10. [drops.lyr](drops.lyr) and [drop_emit.lyr](drop_emit.lyr) keep the owners of a
-   function, the flags of those that only one arm moves, `box p` patterns and the
-   drops of a failure, and emit one `rt_drop_<k>` for each type.
-   An entry stands for a whole value, so a field or an element that owns requests and
-   moves out of its owner refuses with `unsupported memory@<offset>`. A name that lost its
-   value keeps its entry, since an assignment can fill the place again, also in one arm
-   of a `match` only. `lower_lent` drops at the end of the scope what is made for a loan.
-   [owner_cycles.lyr](owner_cycles.lyr) finds the types that hold themselves.
-   Each declaration starts at most one search per module. Keep its answer
-   in two bits. Every four declarations share a visit mask and the index
-   of the last root to touch it. A new root ignores the old mask, so each
-   search pays only for the parts it reaches. A type can lead to a cycle
-   without belonging to it. Only cache the answer for the root.
-11. [heap.lyr](heap.lyr) implements the flat-memory bump allocator (including
-   8-byte-aligned allocation for 64-bit atomics), `cell`/`box` operations, and
-   recursive-sum nodes. [layout.lyr](layout.lyr), [layout_load.lyr](layout_load.lyr) and
+10. [drops.lyr](drops.lyr) and [drop_emit.lyr](drop_emit.lyr) keep the owners of a function,
+   the flags of those that only one arm moves, `box p` patterns and the drops of a failure,
+   and emit one `rt_drop_<k>` for each type. An entry stands for a whole value, so a field
+   or an element that owns requests and moves out of its owner refuses with `unsupported
+   memory@<offset>`. A name that lost its value keeps its entry, since an assignment can
+   fill the place again, also in one arm of a `match` only. `lower_lent` drops at the end of
+   the scope what is made for a loan. [owned_types.lyr](owned_types.lyr) finds the types
+   that own, [nodes.lyr](nodes.lyr) has the nodes of a [command](command.md#nodes) and
+   [owner_cycles.lyr](owner_cycles.lyr) finds the types that hold themselves. Each
+   declaration starts at most one search per module. Keep its answer in two bits. Every four
+   declarations share a visit mask and the index of the last root to touch it. A new root
+   ignores the old mask, so each search pays only for the parts it reaches. A type can lead
+   to a cycle without belonging to it. Only cache the answer for the root.
+11. [heap.lyr](heap.lyr) implements the flat-memory bump allocator (including 8-byte-aligned
+   allocation for 64-bit atomics), `cell`/`box` operations, and recursive-sum nodes.
+   [layout.lyr](layout.lyr), [layout_load.lyr](layout_load.lyr) and
    [layout_store.lyr](layout_store.lyr) place values as chapter 24 says, and
-   [frames.lyr](frames.lyr), [frame_calls.lyr](frame_calls.lyr), [frame_scan.lyr](frame_scan.lyr) and
-   [frame_graph.lyr](frame_graph.lyr) give each function its frame, move owned arrays
-   and cells between frames, and find the `"room"` of the whole graph of calls.
-   When a library or world uses frames, the tree scan marks each strongly
-   connected component that contains a non-tail call between its members.
-   Every member can reach that call and return along graph edges. No closed
-   walk can leave the component.
-   The scan borrows the heads, edges and search stack of the later Wire graph.
+   [frames.lyr](frames.lyr), [frame_calls.lyr](frame_calls.lyr),
+   [frame_scan.lyr](frame_scan.lyr) and [frame_graph.lyr](frame_graph.lyr) give each
+   function its frame, move owned arrays and cells between frames, and find the `"room"` of
+   the whole graph of calls. When a library or world uses frames, the tree scan marks each
+   strongly connected component that contains a non-tail call between its members. Every
+   member can reach that call and return along graph edges. No closed walk can leave the
+   component. The scan borrows the heads, edges and search stack of the later Wire graph.
    Only the flags survive. A name from another module leads the scan into its whole
-   declaration. It goes there once and copies the edges for each later use, unless that
-   one lies deeper or they pass the limit. Both searches store the parent and next edge
-   in the table so a long path uses constant host stack space.
-   After the last function, use the space for depth-first search to index
-   the function ids. Replace each call target with its row once, so the
-   search, cycle checks and frame sums all use the same rows.
-   [Suite 75](../../tests/compiler/coda/next/README.md) checks intersecting
-   cycles, a deep chain and forward calls whose ids share buckets with the
-   two synthetic rows.
+   declaration. It goes there once and copies the edges for each later use, unless that one
+   lies deeper or they pass the limit. Both searches store the parent and next edge in the
+   table so a long path uses constant host stack space. After the last function, use the
+   space for depth-first search to index the function ids. Replace each call target with its
+   row once, so the search, cycle checks and frame sums all use the same rows. [Suite
+   75](../../tests/compiler/coda/next/README.md) checks intersecting cycles, a deep chain
+   and forward calls whose ids share buckets with the two synthetic rows.
 12. [atomics.lyr](atomics.lyr) lowers `atomic t`, `atomic.new`, `load`, `store`,
    `swap`, `fetch_{add,sub,and,or,xor,min,max}` (CAS loop for min/max), and
    `fence` to Flat F3 atomic forms.
@@ -442,12 +438,14 @@ Static literals need no `rt_str_alloc` or runtime stores. A
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and
-    `string.view`/`str.len`/`str.get`/`str.bytes`.
+    `string.view`/`str.len`/`str.get`/`str.bytes`. [text_rt.lyr](text_rt.lyr) has `str.slice`
+    and `str.from_utf8`.
 17. [str_rt.lyr](str_rt.lyr) emits on-demand `rt_str_*` helpers for
     allocation, copying (more than 32 bytes with `copy`), decimal formatting, byte comparison, and spelled printing.
 18. [err_rt.lyr](err_rt.lyr) emits on-demand `rt_err_*` helpers for
     Program-mode stderr formatting via `send` (stream 2). [aside.lyr](aside.lyr) lowers
     `debug` and gives the printers for stdout a twin that writes there.
+    [command.lyr](command.lyr) has the output of a command.
 19. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
 20. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to F1 instructions.
     The [rounding members](../syntax/rounding_members.lyr) select the same
@@ -461,7 +459,8 @@ Static literals need no `rt_str_alloc` or runtime stores. A
     lowers the [tests for a processor](#features-of-the-processor).
 22. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
     comparison, logical and checked conversion operations. [products.lyr](products.lyr) has
-    the upper half of a product and the division by a power of two.
+    the upper half of a product and the division by a power of two, and
+    [long_ints.lyr](long_ints.lyr) has `u128` and `i128`.
 23. [bounded.lyr](bounded.lyr) lowers `checked`/`overflowing`/`saturating` arithmetic
     and plain-literal `log "..."`.
 24. [adts.lyr](adts.lyr) lowers zero fillers, options, results, sums, records

@@ -250,10 +250,6 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    `stop 1`), layouts, and frames with cells, arrays, `mut`
    places and closures, and boxes, vecs and providers with their drops: at the end of a
    scope, by a new value, by a move in one arm only and by a failure.
-   Each source is also lowered for WASI, request `PI`, and its command writes the same in
-   the engine of the [Wasm suite](../../wasm/README.md). That one has 32 pages, knows no
-   status, takes nothing for the error output and has no vectors, so programs with those
-   end there. [host_programs.lyr](host_programs.lyr) names the two that ask for more.
    In [entry_number_programs.txt](entry_number_programs.txt) `floor_powers` divides the
    least and the largest numbers with a sign by powers of two and by other divisors,
    `high_products` has the upper halves of products, and the arrays of `constant_numbers`
@@ -386,6 +382,13 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    is no UTF-8, and `host_beside_memory` arguments beside literals, frames and boxes.
    [Transcripts](../../../next/host/transcript.txt) run `written` and `words` both ways: with
    `--memory` a program goes through the generator.
+   [commands.lyr](commands.lyr) lowers each program of Program mode once more, as a
+   [command](../../../../lyren/coda/command.md), and runs it in the
+   [engine](../../wasm/README.md) of the Wasm suite, where it has to write the same and end
+   the same way. That engine has no vectors and few steps, so the lanes, `text_scan` and
+   `clause_loops` stay out. [command_programs.txt](command_programs.txt) has what only a
+   command can do: nodes of a sum whose blocks come back, also where the walk needs no
+   stack, input that a program reads, its error output, and the status of a failure.
    [entry_refusals.lyr](entry_refusals.lyr) holds
    what Program mode refuses. Missing or non-unit `main` entries and non-printable
    results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`

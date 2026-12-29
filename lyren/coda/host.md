@@ -21,9 +21,9 @@ a `write` or a `send`.
 
 The host stands behind `main` alone. In Library and World mode a row with `io` stays
 `unsupported effects`, as does one with `fs.read`, `fs.write`, `process`, `clock`, `random`,
-`net` or an operation of the program in every mode. Any other operation with `io`, as
-`pour_input`, is an `unsupported expression` at its declaration. An operation that a handler
-of the program answers is one too.
+`net` or an operation of the program in every mode. Any other operation with `io` is an
+`unsupported expression` at its declaration, and so is `pour_input` unless the program is a
+[command](command.md#input). An operation that a handler of the program answers is one too.
 
 ## Who writes what waits
 
@@ -76,14 +76,12 @@ so has `compile_wasi`. All others answer `unsupported imports` for arguments, al
 ## In a command of WASI
 
 An `I` behind the `P` of the request asks for a module that becomes a [command of
-WASI](../build/wasm.md#the-full-dialect). It differs in what the host does:
+WASI](../build/wasm.md#the-full-dialect). [command.md](command.md) describes what differs
+there. `main` returns for `success`, and `stop` ends the program for a failure. The service
+`exit` would ask for a page of memory in Preview 1, and a component has none.
 
-- Each `write` is a call of the host there, and nothing waits for more. So the text of a
-  `println` goes out with one `send`.
-- `main` returns for `success`, and `stop` ends the program for a failure. The service `exit`
-  would ask for a page of memory in Preview 1, and a component has none.
-- The memory has 512 pages in place of 4,096. A module takes them all when it starts, and
-  Node.js 22 ends without a word once it compiles a module with 1,024 or more for speed.
+The memory has 512 pages in place of 4,096. A module takes them all when it starts, and
+Node.js 22 ends without a word once it compiles a module with 1,024 or more for speed.
 
 ## The error output
 
@@ -96,8 +94,8 @@ Any other type is an `unsupported expression` at the call.
 
 ## For texts made at run time
 
-A text is one address, of its length and its bytes, and these functions ask for nothing else.
-So `print "${n}"` needs only the text. Whoever gives texts an owner has to know two things:
+These functions ask for nothing but where the bytes of a text start and how many there are. So
+`print "${n}"` needs only the text. Whoever gives texts an owner has to know two things:
 
 - A literal lies in front of the heap and the text of an argument behind it. Neither may go
   back, so a drop has to compare the address with both ends of the heap first.
