@@ -3,26 +3,14 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes)
-let env.deps.driver.native.host.(argument, host_error, transfer, read_file)
-let env.deps.driver.native.host.(argv, arg, no_args, argv_size, pack_argv)
-let env.deps.driver.native.host.(spawn, wait_process, redirect)
-let env.deps.driver.native.host.(exited, failed, signaled)
+let env.deps.driver.native.host.(argument, host_error, arg, argv_size, pack_argv)
+let env.deps.driver.native.host.(redirect)
 let env.deps.compiler.backends.native.host_process.(host_fork)
 let env.deps.compiler.backends.native.report_process.(host_command)
 let env.deps.compiler.backends.native.process.(process_exit)
-let env.std.text.copy.(take, concat)
-let env.x.nightly.core.refs.(dated, invalid_calendar, read_date, wrong_length)
 let env.x.nightly.command.(github_path)
-
-let out := ".work/nightly/response"
-
-let err := ".work/nightly/diagnostic"
-
-let {pub} fail : bytes -> u32 :=
-  | message -> (
-    let _ := transfer false 2 (concat ["nightly: ", message, "\n"]) 0;
-    process_exit 1
-  )
+let {pub} env.x.nightly.local.(fail, japanese_day, local, response)
+let env.x.nightly.local.(out, err, vector, status)
 
 let {pub} input : u32 -> bytes :=
   | at -> (
@@ -30,27 +18,6 @@ let {pub} input : u32 -> bytes :=
     match length with
       | _ when host_error length -> (let _ := fail "missing argument"; "")
       | _                        -> value
-  )
-
-// Use the original workflow creation time even on a rerun after midnight.
-let {pub} japanese_day : bytes -> bytes :=
-  | stamp -> (
-    let value := concat [stamp, " +9 hours"];
-    let raw   := local "/usr/bin/date" ["--utc", "--date", value, "+%F"];
-    let _     := match read_date raw with
-      | dated            -> 0
-      | wrong_length     -> fail "invalid date output"
-      | invalid_calendar -> fail "invalid calendar date";
-    take 10 raw
-  )
-
-let {pub} local : bytes -> [bytes] -> bytes :=
-  | command args -> (
-    let pid := spawn (arg (command, vector args)) "/dev/null" out err false;
-    let _   := match status pid with
-      | 0 -> 0
-      | _ -> fail "local command failed";
-    response 128
   )
 
 let {pub} github : [bytes] -> u32 :=
@@ -67,17 +34,6 @@ let {pub} github : [bytes] -> u32 :=
       | _ -> status pid
   )
 
-let vector : [bytes] -> argv :=
-  | args -> match args with
-    | []             -> no_args
-    | [head, ..tail] -> arg (head, vector tail)
-
-let status : u32 -> u32 :=
-  | pid -> match wait_process pid with
-    | exited code -> code
-    | failed _    -> fail "could not start process"
-    | signaled _  -> fail "child did not exit normally"
-
 let invoke : bytes -> u32 :=
   | packed -> (
     let _ := check (redirect "/dev/null" 0 0)   0;
@@ -91,12 +47,3 @@ let check : u32 -> u32 -> u32 :=
   | result expected -> match result = expected with
     | true  -> 0
     | false -> process_exit 127
-
-let {pub} response : u32 -> bytes :=
-  | limit -> (
-    let buf := alloc limit;
-    let n   := read_file out buf;
-    match host_error n with
-      | true  -> (let _ := fail "missing or oversized response"; "")
-      | false -> take n buf
-  )

@@ -33,6 +33,9 @@ publisher signature.
 native replay, emulation, differential replay, coverage, site integration
 and the scheduled Mac slot when selected. Pull requests exercise the
 [offline driver](offline.lyr) and a relocated package without publishing.
+The test process uses the [local command helpers](local.lyr) directly.
+This keeps the GitHub launcher out of the joined test unit. The offline
+publisher still exercises that launcher against the fixture CLI.
 Only the final job for a push to the upstream main branch has write access.
 Its last step supplies the job token to the [publisher](publish.lyr).
 The [host](host.lyr) passes explicit arguments to programs. Only the
