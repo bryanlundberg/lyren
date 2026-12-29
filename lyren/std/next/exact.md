@@ -106,6 +106,7 @@ value ok "[3973/1200, 4433/1200]"
 | `at x` | The one number `x` |
 | `around d x` | All numbers at most `d` away from `x` |
 | `plus y x`, `less y x`, `times y x` | `x + y`, `x - y` and `x * y` |
+| `over y x` | The least and greatest values of `x / y` when `y` excludes zero |
 | `has n x` | Whether `n` lies in `x` |
 | `width x` | How far the ends are from each other |
 | `cos d n`, `sin d n` | An interval of at most `d` that has the cosine or the sine of `n`, from -1 to 1 |
@@ -113,6 +114,14 @@ value ok "[3973/1200, 4433/1200]"
 
 - A product looks at all four products of the ends. `[-2, 3]` times `[-4, 1]` is
   `[-12, 8]`, and no pair of equal ends gives both numbers.
+- For division, either end of either interval can come first. A divisor
+  containing zero, even at an end, or a ratio with a zero denominator gives
+  `by_zero`. Only a bound that cannot fit after reduction gives `out_of_range`.
+  Divide the two pairs of ends that give the bounds directly. The reciprocal
+  of `1/18446744073709551615` is too large, but dividing that number by itself
+  still gives one.
+- [A trip](../../../tests/next/rational/quotients.lyr) of 99 to 101 km in
+  1.9 to 2.1 hours has an average speed between 330/7 and 1010/19 km/h.
 - `cos` and `sin` stop their series where the next term is at most `d`. The terms change
   signs and shrink, so the number lies between the last two sums. That is a proof and no
   measurement, as the [accuracy](math.md#accuracy) of the functions of `f64` is.

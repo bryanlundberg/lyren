@@ -401,8 +401,7 @@ The [laws](../../../tests/next/num/unsigned_laws.lyr) of the
 
 ## Storage, text and services
 
-[Bracket indexing](30-execution.md#indexing) may request `fail bounds`. Neither optional
-lookup by `slice.get` nor a statically bounded borrow by `slice.at` adds that effect.
+[Indexing](30-execution.md#indexing) may `fail bounds`. `slice.get` and `slice.at` cannot.
 See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/next/text.md#globs).
 
 | Path | Inputs | Result or requirement |
@@ -432,6 +431,7 @@ See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/n
 | simd.load | ref slice[A,N] | lanes[A,N] at [element alignment](35-abi.md#portable-lane-access) |
 | simd.store | lanes[A,N], mut slice[A,N] | unit at [element alignment](35-abi.md#portable-lane-access), beside [others on lanes](35-abi.md#lane-operations) |
 | math.sum | additive identity and operation, iter[A,E] | A / E and operation effects |
+| [num.interval.over](../../std/next/exact.md#intervals) | ref interval y, ref interval x | result interval cause, the tight bounds of x / y, by_zero for an invalid ratio or zero in y, out_of_range for an unrepresentable bound |
 | [stats.combine](../../std/next/stats.md#combining-batches) | ref sample, ref sample | option sample, pooling both batches with empty as identity and none on count overflow |
 | proof.decide | decision evidence for P | decision P, one of the two checked alternatives |
 
