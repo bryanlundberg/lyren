@@ -177,7 +177,7 @@ frame ends, in reverse order of acquisition, and a view never does.
   `t p` of a nominal type matches `p` with the representation in the same way. A numeral pattern matches the number it names and binds nothing:
   the signs and all words of the two are compared, since an `i128` -1 and
   18446744073709551615 share their first two words. A numeral that the
-  evaluator does not read as a value either, as `1e2`, is unsupported 1
+  evaluator cannot read as a value, as `0x1p64`, is unsupported 1
   once an arm with it is tried. Once the arm is taken, a binder of a field
   that holds a resource takes it out of the record, as chapter 26 moves `h`
   alone out of `s`: the arm drops it, or what it was given to does, and the

@@ -2,7 +2,7 @@
 // scalar that a written type names. literals.lyr reads a numeral and rounds.
 //
 // A literal is a numeral that is no integer in digits alone, one with a point
-// or an exponent, in a unit that names a floating type. It keeps the highest
+// or an exponent, outside the two words of small_numeral. It keeps the highest
 // 128 bits of the numeral's exact value, with the rest jammed into the lowest,
 // so rounding it to a format rounds the value once. Its record holds its sign,
 // then the exponent of its highest bit plus literal_offset in two bytes, its
@@ -115,8 +115,8 @@ let takes_float : bytes -> u32 -> u32 -> bool :=
 
 // Give a number the scalar that the checker typed it with, in its own
 // record, as sized does: every use of the record has that type. A floating
-// scalar rounds the exact value of the numeral, once. A literal that an
-// integer type takes, as u8 1e2, is unsupported.
+// scalar rounds the exact value of the numeral, once. An exact whole literal
+// of at most two words has already become an integer in new_literal.
 let settled : bytes -> u32 -> u32 -> u32 -> u32 :=
   | v value word at -> match value_kind v value with
     | _ when run_halted v                 -> value
@@ -248,8 +248,8 @@ let wide_bits : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
 // than 380 digits at a floating type alone, and this unit reads it sooner.
 let spells_literal : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b v i stop base -> match true with
-    | _ when opposite (floating_unit v)           -> false
     | _ when opposite (only_digits b i stop base) -> true
+    | _ when opposite (floating_unit v)           -> false
     | _ when base = 16 -> false
     | _                -> 380 < stop - i
 
@@ -299,10 +299,31 @@ let new_literal : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
       | false -> 0;
     let marks := (kept - one_exponent + literal_offset) * 65536 + sign;
     let at    := node_start b node;
-    let value := new_value v (value_literal + marks) second 0 high at;
-    let _     := new_value v value_u32 last 0 third at;
-    value
+    let shift := one_exponent + 63 - exponent;
+    match true with
+      | _ when whole_words high second third last shift -> (
+        let (upper, lower) := lowered high second shift;
+        small_numeral v upper lower (0 < sign) at
+      )
+      | _ when opposite (floating_unit v) -> lacking v lacking_expression at
+      | _ -> (
+        let value := new_value v (value_literal + marks) second 0 high at;
+        let _     := new_value v value_u32 last 0 third at;
+        value
+      )
   )
+
+// The last bit includes every bit below the significand. Before shifting
+// its upper half to the units place, require every discarded bit to be
+// zero. A negative shift or a magnitude below one lies outside 0 to 63.
+let whole_words : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | high second third last shift -> match true with
+    | _ when 63 < shift -> false
+    | _ when 0 < third  -> false
+    | _ when 0 < last   -> false
+    | _ when shift < 32 -> second % power_of_two shift = 0
+    | _ when 0 < second -> false
+    | _                 -> high % power_of_two (shift - 32) = 0
 
 // Whether the unit names a floating type, see run.lyr. Only then may a
 // numeral have one.

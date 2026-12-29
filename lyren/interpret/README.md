@@ -655,7 +655,7 @@ leading-dot projections that lack a written function type, what the
 [handlers](../elaborate/handlers.md) of a program do not take, destructors after partial moves
 and constructor clauses are missing, and so is the checker's choice between heads that one
 value class does not tell apart, as `u8` and `u32` inputs, for a numeral that no written
-type reached. So are a comparison chain, an integer written with a point or an exponent,
+type reached. So are a comparison chain, a [scaled integer](floats.md#literals) past 64 bits,
 a choice between heads by any other integer type, and the loan that a clause value bound
 in the caller's frame keeps while a later call takes the same place exclusively, which
 needs the liveness of that binding, since a clause value that no later use reaches keeps

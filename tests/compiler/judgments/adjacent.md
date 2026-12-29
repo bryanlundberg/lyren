@@ -13,8 +13,8 @@ The programs beside the scenarios of the [replay](README.md).
 | [hex](cases/hex.lyr) | judgments_max | `0xfF` checks as an octet and runs to 255. |
 | [hex_long](cases/hex_long.lyr) | judgments_max | `0xffffffffffffffff` is the largest `u64` and runs whole. |
 | [hex_untyped](cases/hex_untyped.lyr) | judgments_max | Without an expected type `0x100` is a `u32` and runs to 256. |
-| [hex_exponent](cases/hex_exponent.lyr) | judgments_max | `0x1.8p+1` is 3, so an octet holds it. The run is unsupported, since the evaluator reads no point or exponent. |
-| [hex_power](cases/hex_power.lyr) | judgments_max | `0x1p7` is 128. The run is unsupported and never reads the `p` as a digit. |
+| [hex_exponent](cases/hex_exponent.lyr) | judgments_max | `0x1.8p+1` is 3, so an octet holds it. The run gives `3`. |
+| [hex_power](cases/hex_power.lyr) | judgments_max | `0x1p7` is 128. The run gives `128`. |
 | [longer_word](cases/longer_word.lyr) | judgments_max | A `u128` holds 18446744073709551616, which runs whole in three words, never truncated to 0. |
 | [signed_argument](cases/signed_argument.lyr) | judgments_max | An `i8` input takes `(-128)`, and the run returns -128, the least `i8`, with its sign. |
 | [argument](cases/argument.lyr) | judgments_range | An octet input rejects the argument 256 at the numeral. |
@@ -25,14 +25,14 @@ The programs beside the scenarios of the [replay](README.md).
 | [returned_range](cases/returned_range.lyr) | judgments_range | No octet holds 256 as the body of `\| () : u8 -> 256`: rejected at the numeral. |
 | [hex_range](cases/hex_range.lyr) | judgments_range | No octet holds `0x100`, 256. |
 | [hex_fraction](cases/hex_fraction.lyr) | judgments_range | No integer type holds `0x1.8`, one and a half. |
-| [decimal_point](cases/decimal_point.lyr) | judgments_max | `2.0` is 2, so an octet holds it. The run is unsupported, since the evaluator reads no decimal point. |
-| [decimal_exponent](cases/decimal_exponent.lyr) | judgments_max | `1e2` is 100, so an octet holds it. The run is unsupported, since the evaluator reads no decimal exponent. |
-| [decimal_exponent_fraction](cases/decimal_exponent_fraction.lyr) | judgments_max | `1.5e1` is 15, so an octet holds it. The run is unsupported, since the evaluator reads no decimal point or exponent. |
+| [decimal_point](cases/decimal_point.lyr) | judgments_max | `2.0` is 2, so an octet holds it. The run gives `2`. |
+| [decimal_exponent](cases/decimal_exponent.lyr) | judgments_max | `1e2` is 100, so an octet holds it. The run gives `100`. |
+| [decimal_exponent_fraction](cases/decimal_exponent_fraction.lyr) | judgments_max | `1.5e1` is 15, so an octet holds it. The run gives `15`. |
 | [decimal_exponent_range](cases/decimal_exponent_range.lyr) | judgments_range | `3e2` is 300, which no octet holds. |
 | [decimal_exponent_small](cases/decimal_exponent_small.lyr) | judgments_range | `1e-1` is one tenth, which no integer type holds. |
-| [decimal_negative](cases/decimal_negative.lyr) | judgments_max | `-128.0` is the least `i8`. The run is unsupported, since the evaluator reads no decimal point. |
+| [decimal_negative](cases/decimal_negative.lyr) | judgments_max | `-128.0` is the least `i8`. The run gives `-128`. |
 | [decimal_negative_unsigned](cases/decimal_negative_unsigned.lyr) | judgments_range | `-1.0` is negative, which no octet holds. |
-| [decimal_zero_exponent](cases/decimal_zero_exponent.lyr) | judgments_max | Zero stays zero under a huge exponent. The run is unsupported, since the evaluator reads no decimal exponent. |
+| [decimal_zero_exponent](cases/decimal_zero_exponent.lyr) | judgments_max | Zero stays zero under a huge exponent. The run gives `0`. |
 | [decimal_exponent_huge](cases/decimal_exponent_huge.lyr) | judgments_range | A nonzero value with a huge exponent is out of range. |
 | [negative](cases/negative.lyr) | judgments_range | No octet holds `-1`: a type error, never wrapped to 255. |
 | [signed_range](cases/signed_range.lyr) | judgments_range | No `i8` holds 128, although it holds -128. |
@@ -187,6 +187,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [shared_early](cases/shared_early.lyr) | shared_bare | The same limit applies when the sum comes before the second width. |
 | [later_effects](cases/later_effects.lyr) | judgments_sort | A first branch that is pure and a later one that logs join to a function that may log: the run logs `noisy` once and returns 3. |
 | [later_joined](cases/later_joined.lyr) | judgments_sort | A first branch that logs fixes a function that may log, and a pure one fits there: the run logs `noisy` once and returns 3. |
+| [scaled_words](cases/scaled_words.lyr) | decimal_exponent | Decimal scaling keeps the low bit of 2^53 + 1. The binary powers are 2^32 and the magnitude of the least i64. A fraction beside them keeps its format. |
 | [pattern_first](cases/pattern_first.lyr) | judgments_guard | `0` matches the arm of 0 and the run returns 7, as the generated code does. |
 | [pattern_rest](cases/pattern_rest.lyr) | judgments_guard | 5 matches no numeral, so the final `_` runs: 9. |
 | [pattern_hex](cases/pattern_hex.lyr) | judgments_guard | `0xff` names 255, however the subject spells it: 1. |
@@ -196,7 +197,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [pattern_guard](cases/pattern_guard.lyr) | judgments_guard | The guard of the first `0` fails, so the second `0` runs: 2. |
 | [pattern_all](cases/pattern_all.lyr) | judgments_guard | 0 and 1 are every value of a `u1`, so the match is exhaustive without a name: 3. |
 | [pattern_i128](cases/pattern_i128.lyr) | judgments_guard | -1 and 18446744073709551615 share their low 64 bits and still differ: 2. |
-| [pattern_exponent](cases/pattern_exponent.lyr) | judgments_guard | `1e2` is 100, a pattern of a `u8`. The run is unsupported, since the evaluator reads no exponent, and never skips the arm. |
+| [pattern_exponent](cases/pattern_exponent.lyr) | judgments_guard | `1e2` is 100, a pattern of a `u8`. The run gives `1`. |
 | [pattern_range](cases/pattern_range.lyr) | judgments_guard | No octet is 256: a type error at the pattern, never truncated to 0. |
 | [pattern_negative](cases/pattern_negative.lyr) | judgments_guard | No `u32` is `-1`: a type error at the pattern. |
 | [pattern_truth](cases/pattern_truth.lyr) | judgments_guard | A truth value is no number: a type error at `0`. |

@@ -35,6 +35,14 @@ hundred numerals such as `1e-4965` or one of 40,000 digits fit in a run, and mor
 end with `limit 6`. The format that takes the literal does not matter: 150 such as
 `1e-4000` fit at `f32`.
 
+An integer written with a point or exponent can use the same two words as
+one written in digits when its magnitude is below 2^64. The evaluator checks
+that every bit below the units place is zero, including the bit that records
+any discarded remainder. It then applies the sign. A [pattern](../../tests/compiler/judgments/cases/pattern_exponent.lyr)
+compares this integer directly. A [sequence number](../../tests/compiler/judgments/cases/scaled_words.lyr)
+of 90071992547409930e-1 thus keeps its last bit even though rounding it to
+`f64` would lose that bit. Larger scaled integers remain unsupported.
+
 ## Operators
 
 [reals.lyr](reals.lyr) runs `+`, `-`, `*` and `/` on two numbers of one format,
