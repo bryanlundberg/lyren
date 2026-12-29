@@ -357,6 +357,20 @@ and multiplying by four on the right give one map because
 `(n + n) * (n + n) = 4 * (n * n)`. [Multiplying by three](../../../tests/dependent/library/broken_span.lyr)
 fails the path obligation.
 
+## Suspensions
+
+[Suspension](suspension.lyr) takes the pushout of two points along a
+type `a`. Each `x : a` gives a path `meridian a x` from `north a` to
+`south a`. The eliminator `sections` takes a value over each pole and
+a path over each meridian. For maps into a fixed type, `extend`
+takes ordinary paths. The law `eta` recovers a map from these data.
+
+The [circle example](../../../tests/dependent/library/meridians.lyr)
+suspends the Booleans. Its family has a bit over both poles.
+Transport along one meridian preserves the bit and along the other
+flips it. These two paths have the same ends and cannot be equal,
+so the circle is not a set.
+
 ## Laws of numbers
 
 [numbers.lyr](numbers.lyr) holds the laws of natural numbers that need induction. The
