@@ -374,14 +374,15 @@ let told_parts : bytes -> u32 -> bool :=
     | _ when told_pattern b part -> told_parts b (next_sibling b part)
     | _                          -> false
 
-// Where a call applies a clause directly, the product itself can tell the
-// input. Keep each label with its field type. Leave the ordinary check to
-// take the values in order, and the whole-type test to whole_told.
+// For a clause applied directly, a product, an array or an arithmetic
+// expression can tell the input. Leave the ordinary check to take values
+// in order, and the whole-type test to whole_told.
 let applied_argument : bytes -> bytes -> u32 -> u32 :=
   | b e argument -> (
     let given := unwrapped b argument;
     let first := first_child b given;
     match node_kind b given with
+      | 6 when arithmetic_node b given -> told_arithmetic b e given told_depth
       | 9 when node_kind b first = tree_assignment -> told_fields b e first 0 0
       | 29 -> match node_kind b first with
         | 9  -> told_array b e (first_child b first) 0 0 (node_start b given)
@@ -390,6 +391,34 @@ let applied_argument : bytes -> bytes -> u32 -> u32 :=
       | _  -> told_part b e argument told_depth
   )
 
+// A fixed-width sum, difference or product has the width and sign of
+// its left operand, or the right one after a numeral. Follow only that
+// side. Neither the range of a numeral nor a default tells a width.
+let told_arithmetic : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node depth -> match true with
+    | _ when depth = 0 -> 0
+    | _ when opposite (elaborate_step e (node_start b node)) -> 0
+    | _ when arithmetic_node b node -> (
+      let left    := first_child b node;
+      let first   := unwrapped b left;
+      let operand := match true with
+        | _ when is_char b first      -> first
+        | _ when numeral_node b first -> unwrapped b (next_sibling b left)
+        | _                           -> first;
+      told_arithmetic b e operand (depth - 1)
+    )
+    | _ -> match told_part b e node depth with
+      | 0     -> 0
+      | given -> (
+        let ty := resolve e (read_number e given);
+        match true with
+          | _ when ty = default_word () -> 0
+          | _ when exact_type e ty      -> 0
+          | _ when integer_type e ty    -> ty
+          | _                           -> 0
+      )
+
+// Keep each label with its field type.
 let told_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e field first last -> match field with
     | _ when elaborate_failed e -> 0

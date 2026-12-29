@@ -208,6 +208,11 @@ A [text with a hole](../.x/spec/14-data.md#literal-ownership) gives its input
 the type `string`. The hole is checked at the argument. The clause may borrow
 the owner but cannot move it twice (INF.APP.189–190). Without a hole the text
 still waits for context to choose between `str` and `string`.
+For fixed-width addition, subtraction and multiplication, the operand that
+sets the width gives the input its type. In `(| n -> n + 1) (1 + u8 254)`
+the right operand sets it to `u8`. The result wraps to zero. Two bare
+numerals leave the width open. See
+[INF.APP.206–210](../.x/tests/inference/application/constraints.lyr).
 In `| n -> (| m -> m + n) a` with `a : u32`, `m` does not wait, so the
 clause proves `n`. The arguments are still checked where they stand, after the head,
 so no move goes back with a type, see
