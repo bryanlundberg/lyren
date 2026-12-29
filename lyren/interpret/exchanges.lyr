@@ -111,6 +111,14 @@ let given_loan : bytes -> bytes -> u32 -> u32 :=
 // of a local, a field or an element, and a loan of an owner is it.
 let place_storage : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v place at -> (
+    let (storage, _) := place_and_loan b v place at;
+    storage
+  )
+
+// A name can be a local or a capture. Keep the loan that found the
+// storage so a write through either name renews the same field.
+let place_and_loan : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v place at -> (
     let root  := written_root b place;
     let named := node_kind b root = tree_name;
     let held  := match true with
@@ -119,11 +127,11 @@ let place_storage : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when opposite (local_place b v root) -> lacking v lacking_expression at
       | _                                      -> evaluate b v root take_loan;
     match true with
-      | _ when run_halted v -> 0
-      | _ when 0 < named_array b v place held -> held
-      | _ when loan_node v held               -> value_first v held
-      | _ when owned_storage v held           -> held
-      | _                                     -> lacking v lacking_expression at
+      | _ when run_halted v -> (0,    0)
+      | _ when 0 < named_array b v place held -> (held, 0)
+      | _ when loan_node v held               -> (value_first v held, held)
+      | _ when owned_storage v held           -> (held, 0)
+      | _                                     -> (lacking v lacking_expression at, 0)
   )
 
 // What the place holds, in a record that no write changes. The array of a name keeps its
@@ -185,30 +193,23 @@ let fill_stored : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _ := match fits with
       | true  -> begin_owning v value
       | false -> 0;
-    let _ := match true with
-      | _ when run_halted v  -> 0
-      | _ when opposite fits -> lacking v lacking_expression at
-      | _ when 0 < row -> (
-        let whole := with_part b v place (value_first v row) value true at;
-        match run_halted v with
-          | true  -> 0
-          | false -> match loan_node v row with
-            | true  -> replace_storage v (value_first v row) whole
-            | false -> store_word v (row + 4) whole
-      )
-      | _ -> (
-        let storage := place_storage b v place at;
-        let whole   := match run_halted v with
-          | true  -> 0
-          | false -> with_part b v place storage value true at;
-        match run_halted v with
-          | true  -> 0
-          | false -> replace_storage v storage whole
-      );
+    let (storage, loan) := match true with
+      | _ when run_halted v    -> (0, 0)
+      | _ when opposite fits   -> (lacking v lacking_expression at, 0)
+      | _ when row = 0         -> place_and_loan b v place at
+      | _ when loan_node v row -> (value_first v row, row)
+      | _                      -> (value_first v row, 0);
+    let whole := match run_halted v with
+      | true  -> 0
+      | false -> with_part b v place storage value true at;
     match run_halted v with
       | true  -> 0
       | false -> (
-        let _ := renewed_field b v place row;
+        let _ := match true with
+          | _ when row = 0  -> replace_storage v storage whole
+          | _ when 0 < loan -> replace_storage v storage whole
+          | _               -> store_word v (row + 4) whole;
+        let _ := renewed_field b v place loan;
         place_takes v value
       )
   )

@@ -34,7 +34,9 @@ borrowed field acquires it again, including when both values hold no box.
 For example, in [MEM.PLACE.310](../.x/tests/ownership/places/empty_paths.lyr)
 a call gives `y` a new item holding `none`, then gives that item a box.
 The item ends first because the call replaced it after `x` arrived.
-Writing just the box would have left `x` first to drop.
+Writing just the box would have left `x` first to drop. The write follows the
+loan even when a clause captures another name for it, as in
+[MEM.PLACE.311](../.x/tests/ownership/places/empty_paths.lyr).
 
 ## Uses beside a loan
 
