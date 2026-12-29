@@ -3,7 +3,7 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, size)
 let env.package.cmp.(same)
 let env.package.text.copy
-let env.package.text.rules.alignment.(mark)
+let env.package.text.rules.alignment.(mark, pad_cell)
 let env.package.text.table
 
 // Whether a table has these lines.
@@ -89,6 +89,20 @@ let rejected : table.side -> u32 -> u32 :=
         | true  -> 1
         | false -> 0
 
+// The body stays untouched, as do the bytes outside the padded cell.
+// On failure even the first padding byte must stay unchanged.
+let padded : u32 -> u32 -> u32 -> u32 :=
+  | at free length ->
+    let out := copy.filled 46 8
+    let (fits, (start, next)) := pad_cell out at table.middle free length
+    match fits with
+      | false -> match same out "........" with
+        | true  -> 0
+        | false -> 1
+      | true  -> match same out ".  .   ." with
+        | true  -> 10 * start + next
+        | false -> 1
+
 let items := short_items 400 [["item", "amount"]]
 
 let short_items : u32 -> [[bytes]] -> [[bytes]] :=
@@ -122,6 +136,17 @@ env.test (
     | expect (table.aligned "  " [] [[""]] |> is [""]) to_be 1
     | expect (table.aligned "  " [] [] |> size) to_be 0
     | expect (table.aligned " " [] [["a", "b"], ["c"]] |> is ["a b", "c"]) to_be 1
+
+  | it "reserves the whole padded cell before writing at a nonzero offset"
+    | expect (padded 1 5 1) to_be 37
+    | expect (padded 1 5 3) to_be 0
+    | expect (padded 1 4294967295 1) to_be 0
+    | expect (padded 4294967295 0 1) to_be 0
+
+  | it "trims spaces across missing cells and keeps a final tab"
+    | expect (table.aligned " " [] [["a  ", ""], ["b"]] |> is ["a", "b"]) to_be 1
+    | expect (table.aligned " \t" [] [["a",    ""]]  |> is ["a \t"])  to_be 1
+    | expect (table.aligned ""    [] [["\x00", "x"]] |> is ["\x00x"]) to_be 1
 
   | it "leaves short Markdown rules unchanged"
     | expect (rejected table.left   0) to_be 1

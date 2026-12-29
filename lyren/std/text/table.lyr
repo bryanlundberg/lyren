@@ -5,12 +5,12 @@
 // a cell or knows how wide the terminal is, and a tab counts for nothing.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, size)
+let env.s0.mem.(alloc, bytes, put, size)
 let env.package.cmp.(larger)
 
 let env.package.encoding.little
 
-let env.package.text.rules.alignment.(cell_size, escape_cell, mark, padding)
+let env.package.text.rules.alignment.(cell_size, escape_cell, mark, pad_cell)
 let {pub} env.package.text.rules.alignment.(left, middle, right, side)
 let env.package.text.rules.byte_runs.(line_bounds, line_end)
 let env.package.text.ascii
@@ -25,9 +25,10 @@ let measure := (
   | unicode cluster.table
 )
 
-// How a table is laid out: how it measures a text, the number of its columns, and
-// a region with the width of each.
-let layout := new (ruler : measure, count : u32, widths : bytes)
+// The layout records the ruler and column widths. Reuse one gap per
+// column across rows so a Unicode cell needs only one measurement
+// while rendering it.
+let layout := new (ruler : measure, count : u32, widths : bytes, gaps : bytes)
 
 // The rows with a text such as "  " or " | " between two columns. The sides are
 // those of the first columns, and all others stand on the left. A row with fewer
@@ -43,7 +44,10 @@ let aligned_from : bytes -> [side] -> layout -> [[bytes]] -> [bytes] -> bytes :=
     | [cells, ..rest] ->
       let line := line_of between plan sides cells
       let stop := ascii.unpadded_size line
-      aligned_from between sides plan rest ["\n", copy.take stop line, ..done]
+      let body := match stop = size line with
+        | true  -> line
+        | false -> copy.take stop line
+      aligned_from between sides plan rest ["\n", body, ..done]
 
 // The rows as a table of GitHub's Markdown. The first row has the names of the
 // columns. A | in a cell gets a backslash and a line break becomes <br>, and any
@@ -80,27 +84,43 @@ let rule_from : layout -> [side] -> u32 -> [bytes] -> [bytes] :=
         rule_from plan others (column + 1) [rule, ..done]
 
 let line_of : bytes -> layout -> [side] -> [bytes] -> bytes :=
-  | between plan sides cells -> cells_from plan sides cells 0 [] |> copy.join between
+  | between plan sides cells ->
+    let length := line_size plan (size between) cells 0 0
+    let out    := alloc length
+    let _      := cells_into out between plan sides cells 0 0
+    out
 
-// The cells of a line from a column on, each with its spaces.
-let cells_from : layout -> [side] -> [bytes] -> u32 -> [bytes] -> [bytes] :=
-  | plan sides cells column done -> match column with
-    | _ when column = count_of plan -> list.reversed done
+let line_size : layout -> u32 -> [bytes] -> u32 -> u32 -> u32 :=
+  | plan separator cells column length -> match column with
+    | _ when column = count_of plan -> length
     | _ ->
-      let (first, others) := side_of sides
-      let (text, rest)    := cell_of cells
-      let cell := text_width plan text |> placed first (width_at plan column) text
-      cells_from plan others rest (column + 1) [cell, ..done]
+      let layout (gaps := gaps, ..) := plan
+      let (text, rest) := cell_of cells
+      let free := width_at plan column - text_width plan text
+      let _    := little.store gaps free (4 * column)
+      let at   := match column with
+        | 0 -> length
+        | _ -> length + separator
+      line_size plan separator rest (column + 1) (at + size text + free)
 
-let placed : side -> u32 -> bytes -> u32 -> bytes :=
-  | where width text own -> match width - own with
-    | 0    -> text
-    | free ->
-      let (front, back) := padding where free
-      let cell := alloc (size text + free)
-      let at   := copy.fill cell 32 front 0 |> copy.into cell text
-      let _    := copy.fill cell 32 back at
-      cell
+let cells_into :
+  bytes -> bytes -> layout -> [side] -> [bytes] -> u32 -> u32 -> u32 :=
+  | out between plan sides cells column at -> match column with
+    | _ when column = count_of plan -> at
+    | _ ->
+      let layout (gaps := gaps, ..) := plan
+      let free := little.load gaps (4 * column)
+      let (first, others) := side_of sides
+      let (text, rest) := cell_of cells
+      let start := match column with
+        | 0 -> at
+        | _ -> copy.into out between at
+      let (fits, (body, next)) := pad_cell out start first free (size text)
+      match fits with
+        | false -> put (out, size out, 0)
+        | true  ->
+          let _ := copy.into out text body
+          cells_into out between plan others rest (column + 1) next
 
 let side_of : [side] -> (side, [side]) :=
   | sides -> match sides with
@@ -128,9 +148,14 @@ let measured : u32 -> [[bytes]] -> layout :=
   | least rows ->
     let count  := most_cells rows 0
     let widths := alloc (4 * count)
-    let plan   := layout (ruler := ruler_for rows, count := count, widths := widths)
-    let _      := start_widths widths least 0
-    let _      := widen_rows plan rows
+    let plan   := layout (
+      ruler  := ruler_for rows,
+      count  := count,
+      widths := widths,
+      gaps   := alloc (4 * count),
+    )
+    let _ := start_widths widths least 0
+    let _ := widen_rows plan rows
     plan
 
 let most_cells : [[bytes]] -> u32 -> u32 :=
