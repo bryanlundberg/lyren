@@ -84,9 +84,12 @@ letters with two bytes. A loop looks at the end and not after each part.
 
 For 0 through 9, `add_u64` and `add_i64` push one byte directly. For other
 integers they write pairs of digits from the right in a stack buffer, then
-append the sign and all digits together. With five bytes free,
+append the sign and all digits together. `add_f64` formats finite nonzero
+numbers in a 32-byte stack buffer the same way without allocating an
+intermediate string. With five bytes free,
 [full.lyr](../../../tests/next/text/builder/full.lyr) checks that a refused
-`-10002` leaves the text unchanged and that `-1002` still fits.
+`-10002` or `-100.25` leaves the text unchanged and that `-1002` or `-12.5`
+still fits.
 
 The [programs](../../../tests/next/text/builder/) try each length of a character, numbers
 of each length and the [laws](../../.x/spec/46-library-laws.md#texts-in-place).

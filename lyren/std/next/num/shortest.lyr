@@ -7,10 +7,10 @@ let env.core.(
   arith.(bits, div),
   array.(array),
   bool.(bool, false, true),
-  effect.(fail),
+  effect.(fail, state),
   failure.(oom),
-  mem.(alloc),
-  num.(f64, i32, u32, u64, u128),
+  mem.(alloc, mut, stack),
+  num.(f64, i32, u8, u32, u64, u128),
   option.(none, option, some),
   result.(err, ok),
   text.(str, string),
@@ -34,98 +34,158 @@ let {pub} shown : f64 -> string / alloc, fail oom :=
           | 0 -> "inf"
           | _ -> "-inf"
       )
-      | w -> match digits w with
-        | (n, 0)     -> (
-          match neg with
-            | 0 -> "${n}"
-            | _ -> "-${n}"
-        )
-        | (n, power) -> (
-          let sign : str := match neg with
-            | 0 -> ""
-            | _ -> "-";
-          placed sign n power
-        )
+      | w -> (
+        let buf  := mut (stack.array u8 32);
+        let from := write_finite neg w buf;
+        match from ≤ 32 with
+          | true  -> (
+            match str.from_utf8 buf[from..32] with
+              | ok text -> "${text}"
+              | err _   -> ""
+          )
+          | false -> ""
+      )
   )
 
-let placed : str -> u64 -> i32 -> string / alloc, fail oom :=
-  | sign n power -> (
+// Write a finite nonzero number (1 <= w < 0x7ff0000000000000, neg in {0, 1})
+// right-aligned into buf[from..32], returning from. Max length is 25 bytes.
+let {package} write_finite : u64 -> u64 -> mut {r} (array u8 32) -> u32 / state r :=
+  | neg w buf -> (
+    let (n, power) := digits w;
+    let from := placed n power buf;
+    match neg with
+      | 0 -> from
+      | _ when 0 < from ∧ from ≤ 32 -> (
+        buf[from - 1] := 45;
+        from - 1
+      )
+      | _                           -> from
+  )
+
+// Arrange n * 10^power right-aligned in buf[from..32] without copying digits.
+let placed : u64 -> i32 -> mut {r} (array u8 32) -> u32 / state r :=
+  | n power buf -> (
     let size  := size_of n;
     let point := i32 (size & 31) + power;
-    let count := u32 ((0 - power) & 31);
     match point with
-      | _ when 21 < point -> raised sign n size (point - 1)
+      | _ when 21 < point -> write_exp n size (point - 1) buf
       | _ when 0 ≤ power  -> (
-        let zeros := u32 (power & 31);
-        "${sign}${n}${fours zeros}${few zeros}"
+        let at := fill_zeros 32 (u32 (power & 31)) buf;
+        let _  := write_fixed at size n buf;
+        at - size
       )
       | _ when 0 < point  -> (
-        let unit := ten_to count;
-        let left := part n unit;
-        pointed sign left (n - left * unit) count
+        let frac := u32 ((0 - power) & 31);
+        let left := write_fixed 32 frac n buf;
+        let dot  := 32 - frac;
+        match 0 < dot ∧ dot ≤ 32 with
+          | true  -> (
+            buf[dot - 1] := 46;
+            let lead := size - frac;
+            let _    := write_fixed (dot - 1) lead left buf;
+            dot - 1 - lead
+          )
+          | false -> 32
       )
-      | _ when -6 < point -> pointed sign 0 n count
-      | _                 -> raised sign n size (point - 1)
+      | _ when -6 < point -> (
+        let _  := write_fixed 32 size n buf;
+        let at := fill_zeros (32 - size) (u32 ((0 - point) & 7)) buf;
+        match 1 < at ∧ at ≤ 32 with
+          | true  -> (
+            buf[at - 1] := 46;
+            buf[at - 2] := 48;
+            at - 2
+          )
+          | false -> at
+      )
+      | _                 -> write_exp n size (point - 1) buf
   )
 
-// A number with so many digits behind the point.
-let pointed : str -> u64 -> u64 -> u32 -> string / alloc, fail oom :=
-  | sign left rest count -> (
-    let zeros := count - size_of rest;
-    "${sign}${left}.${fours zeros}${few zeros}${rest}"
+let write_exp : u64 -> u32 -> i32 -> mut {r} (array u8 32) -> u32 / state r :=
+  | n size exp buf -> (
+    let mag := match exp < 0 with
+      | true  -> u32 ((0 - exp) & 1023)
+      | false -> u32 (exp & 1023);
+    let e_len := match mag < 10 with
+      | true  -> 1
+      | false -> match mag < 100 with
+        | true  -> 2
+        | false -> 3;
+    let _     := write_fixed 32 e_len (u64 mag) buf;
+    let e_num := 32 - e_len;
+    let at    := match 1 < e_num ∧ e_num ≤ 32 with
+      | true  -> (
+        buf[e_num - 1] := match exp < 0 with
+          | true  -> 45
+          | false -> 43;
+        buf[e_num - 2] := 101;
+        e_num - 2
+      )
+      | false -> e_num;
+    match size with
+      | 1 when 0 < at ∧ at ≤ 32 -> (
+        let digit := u8 ((48 + n) & 127);
+        buf[at - 1] := digit;
+        at - 1
+      )
+      | 1 -> at
+      | _ -> (
+        let frac := size - 1;
+        let head := write_fixed at frac n buf;
+        let dot  := at - frac;
+        match 1 < dot ∧ dot ≤ 32 with
+          | true  -> (
+            let digit := u8 ((48 + head) & 127);
+            buf[dot - 1] := 46;
+            buf[dot - 2] := digit;
+            dot - 2
+          )
+          | false -> at
+      )
   )
 
-let raised : str -> u64 -> u32 -> i32 -> string / alloc, fail oom :=
-  | sign n size power -> (
-    let side : str := match power < 0 with
-      | true  -> "-"
-      | false -> "+";
-    let much := match power < 0 with
-      | true  -> 0 - power
-      | false -> power;
-    let unit := ten_to (size - 1);
-    let left := part n unit;
-    let all  := match size with
-      | 1 -> "${sign}${n}"
-      | _ -> pointed sign left (n - left * unit) (size - 1);
-    "${all}e${side}${much}"
+// Write exactly k decimal digits of n backwards ending at at (<= 32), returning n / 10^k.
+let write_fixed : u32 -> u32 -> u64 -> mut {r} (array u8 32) -> u64 / state r :=
+  | _ 0 n _ -> n
+  | at 1 n buf when 0 < at ∧ at ≤ 32 -> (
+    let more := div n 10;
+    buf[at - 1] := u8 ((48 + n - more * 10) & 127);
+    more
   )
+  | at k n buf when 1 < at ∧ at ≤ 32 ∧ 1 < k -> (
+    let more := div n 100;
+    let pair := u32 (n - more * 100);
+    let tens := div pair 10;
+    buf[at - 2] := u8 (48 + tens);
+    buf[at - 1] := u8 (48 + pair - tens * 10);
+    write_fixed (at - 2) (k - 2) more buf
+  )
+  | _ _ n _ -> n
 
-let part : u64 -> u64 -> u64 :=
-  | n unit when 0 < unit -> div n unit
-  | _ _ -> 0
+let fill_zeros : u32 -> u32 -> mut {r} (array u8 32) -> u32 / state r :=
+  | at 0 _ -> at
+  | at k buf when 3 < at ∧ at ≤ 32 ∧ 3 < k -> (
+    buf[at - 1] := 48;
+    buf[at - 2] := 48;
+    buf[at - 3] := 48;
+    buf[at - 4] := 48;
+    fill_zeros (at - 4) (k - 4) buf
+  )
+  | at k buf when 0 < at ∧ at ≤ 32 -> (
+    buf[at - 1] := 48;
+    fill_zeros (at - 1) (k - 1) buf
+  )
+  | at _ _ -> at
 
-// How many digits a number has. That is one for 0, too.
+// Decimal digit count of n (1..18), split at 10^8 and stepping by 100 (<= 4 steps).
 let size_of : u64 -> u32 :=
-  | n -> sized n 10 1
+  | n when n < 100000000 -> sized n 10 1
+  | n -> sized n 1000000000 9
 
 let sized : u64 -> u64 -> u32 -> u32 :=
-  | n past size when past ≤ n ∧ size < 20 -> sized n (past * 10) (size + 1)
-  | _ _ size -> size
-
-let ten_to : u32 -> u64 :=
-  | n -> tens n 1
-
-let tens : u32 -> u64 -> u64 :=
-  | 0 v -> v
-  | n v -> tens (n - 1) (v * 10)
-
-// So many zeros, up to 20, are a multiple of four and what is left.
-let fours : u32 -> str :=
-  | n -> match n >> 2 with
-    | 0 -> ""
-    | 1 -> "0000"
-    | 2 -> "00000000"
-    | 3 -> "000000000000"
-    | 4 -> "0000000000000000"
-    | _ -> "00000000000000000000"
-
-let few : u32 -> str :=
-  | n -> match n & 3 with
-    | 0 -> ""
-    | 1 -> "0"
-    | 2 -> "00"
-    | _ -> "000"
+  | n ten size when size < 17 ∧ ten * 10 ≤ n -> sized n (ten * 100) (size + 2)
+  | n ten size when ten ≤ n -> size + 1
+  | _ _ size                -> size
 
 // A finite number above zero as n * 10^power, from its bits.
 let digits : u64 -> (u64, i32) :=
