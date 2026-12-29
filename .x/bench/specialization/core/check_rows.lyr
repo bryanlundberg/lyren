@@ -1,17 +1,24 @@
 let env.core.(
+  array.(vec),
   bool.(bool, false, true),
-  effect.(diverge),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
   num.(u8, u32),
   option.(none, some),
   text.(str),
 )
 let env.std.host.(exit, failure, success)
-let env.x.bench.specialization.core.rows.(checked_case, checked_row)
+let env.x.bench.specialization.core.rows.(
+  checked_capture, checked_case, checked_row, prepare_verifier
+)
 
-let main : () -> exit / diverge :=
+let storage := arena 2048
+
+let main : () -> exit / alloc, fail oom, state, diverge :=
   | () ->
     match examples () ∧ label "O8" 79 ∧ label "d8" 100 ∧ wrong () ∧ framing () with
-      | true  -> success
+      | true  -> reuse ()
       | false -> failure 1
 
 // R8 has nine bindings, of which only one is the root. O8 and d8
@@ -72,4 +79,51 @@ let framing : () -> bool / diverge :=
     let short   := refused "U8" 52 "256,1,1,0,52\n\u{0}";
     let padded  := refused "U8" 52 "256,1,1,0,0,052\n\u{0}";
     blank ∧ extra ∧ missing ∧ short ∧ padded
+  )
+
+// Test the space limit independently of the verifier's actual values.
+// The guard after the sentinel belongs to the previous row.
+let reuse : () -> exit / alloc, fail oom, state, diverge :=
+  | () -> (
+    let row : vec u8 := mut (vec.empty_in storage ());
+    fill row;
+    match vec.len row with
+      | 68 -> (
+        let empty  := prepare_verifier (mut row[0..68]) 0;
+        let short  := prepare_verifier (mut row[0..66]) 66;
+        let large  := prepare_verifier (mut row[0..68]) 67;
+        let huge   := prepare_verifier (mut row[0..68]) 4294967295;
+        let full   := prepare_verifier (mut row[0..67]) 66;
+        let guards := (row[0], row[65], row[66], row[67]);
+        match (empty, short, large, huge, full, guards) with
+          | (false, false, false, false, true, (88, 88, 0, 88)) -> occupied ()
+          | _                                                   -> failure 1
+      )
+      | _  -> failure 1
+  )
+
+let fill : mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | row when vec.len row < 68 -> (
+    vec.push 88 row;
+    fill row
+  )
+  | _                         -> ()
+
+// An LF or NUL belongs to the verifier. A second byte, always NUL,
+// belongs to the host. Ignore any later bytes from the previous row.
+let occupied : () -> exit / diverge :=
+  | () -> (
+    let id    := str.bytes "U8";
+    let lf    := str.bytes "256,1,1,0,0,52\n\u{0}old\n";
+    let nul   := str.bytes "256,1,1,0,0,52\u{0}\u{0}old\n";
+    let stale := str.bytes "256,1,1,0,0,52\nX\u{0}";
+    let a     := checked_capture id 52 lf    15;
+    let b     := checked_capture id 52 nul   15;
+    let c     := checked_capture id 52 stale 15;
+    let d     := checked_capture id 52 nul   14;
+    let e     := checked_capture id 52 lf    16;
+    let f     := checked_capture id 52 lf    4294967295;
+    match (a, b, c, d, e, f) with
+      | (some (14, _), some (14, _), none, none, none, none) -> success
+      | _                                                    -> failure 1
   )

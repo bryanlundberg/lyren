@@ -94,6 +94,10 @@ two-byte label and the exact length of the emitted body. For example,
 the R8 printer emits nine bindings. The row must report one root and
 eight named locals. The fields use the writer's decimal spelling, with
 no padding. LF or NUL ends the row before the host's extra NUL.
+The host rejects an empty capture or more than 66 bytes before copying
+from the record store. It keeps the occupied length and writes a fresh
+sentinel into the same 137 bytes later used for timings and CSV. Only
+the checked counters and label survive that reuse.
 Run the [reader checks](core/check_rows.lyr) after boot from the root.
 
 ```bash

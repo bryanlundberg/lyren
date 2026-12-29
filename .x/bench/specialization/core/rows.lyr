@@ -2,14 +2,15 @@
 // verifier's six counters against both before publishing any of them.
 let env.core.(
   array.(slice),
-  effect.(diverge),
-  mem.(ref),
+  bool.(bool, false),
+  effect.(diverge, state),
+  mem.(mut, ref),
   num.(u8, u32),
   option.(none, option, some),
 )
 let env.std.num.words.(places, read_decimal, spells)
 let env.x.(
-  bench.core.answers.(captured_line, verifier_line),
+  bench.core.answers.(reuse_capture, verifier_end),
   bench.specialization.core.contract.(limits, scenario, tree_size),
 )
 
@@ -20,29 +21,43 @@ let {pub} checked_row :
     | some (end, _) -> some end
     | none          -> none
 
-// Carry only the checked values into the measurement phase. Neither
-// the label nor the verifier buffer needs to stay borrowed.
 let {pub} checked_case :
   ref (slice u8) -> u32 -> ref (slice u8) ->
     option (u32, ((u8, u8), (u32, u32, u32, u32, u32))) / diverge :=
-  | id bytes row when (slice.len id = 2) ∧ slice.len row ≤ 67 -> (
-    let mode := scenario (u32 id[0]);
-    let size := tree_size (u32 id[1]);
-    match (mode, size, captured_line verifier_line row) with
-      | (some (kind, _), some (depth, n), some end) -> (
-        let (steps, joins, locals, ceiling) := limits kind depth n;
-        match bytes with
-          | _ when bytes ≤ ceiling -> (
-            let values := (n, steps, joins, locals, bytes);
-            match counters row values end with
-              | some stop -> some (stop, ((id[0], id[1]), values))
-              | none      -> none
-          )
-          | _                      -> none
-      )
-      | _                                           -> none
-  )
+  | id bytes row when 0 < slice.len row ->
+    checked_capture id bytes row (slice.len row - 1)
   | _ _ _ -> none
+
+// Allow six u32 values, five commas and one delimiter. Install the
+// host sentinel before the copy, even after a longer CSV or timing row.
+let {pub} prepare_verifier : mut (slice u8) -> u32 -> bool / state :=
+  | row used when 0 < used ∧ used ≤ 66 -> reuse_capture row used
+  | _ _ -> false
+
+// Carry only checked values into the measurement phase. The host
+// overwrites the row with times and finally with the complete CSV.
+let {pub} checked_capture :
+  ref (slice u8) -> u32 -> ref (slice u8) -> u32 ->
+    option (u32, ((u8, u8), (u32, u32, u32, u32, u32))) / diverge :=
+  | id bytes row used
+    when (slice.len id = 2) ∧ used ≤ 66 ∧ used < slice.len row ∧ (row[used] = 0) -> (
+      let mode := scenario (u32 id[0]);
+      let size := tree_size (u32 id[1]);
+      match (mode, size, verifier_end row used) with
+        | (some (kind, _), some (depth, n), some end) -> (
+          let (steps, joins, locals, ceiling) := limits kind depth n;
+          match bytes with
+            | _ when bytes ≤ ceiling -> (
+              let values := (n, steps, joins, locals, bytes);
+              match counters row values end with
+                | some stop -> some (stop, ((id[0], id[1]), values))
+                | none      -> none
+            )
+            | _                      -> none
+        )
+        | _                                           -> none
+    )
+  | _ _ _ _ -> none
 
 // The verifier counts the root separately from the named locals.
 let counters :
