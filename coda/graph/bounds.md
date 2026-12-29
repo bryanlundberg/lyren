@@ -216,6 +216,33 @@ of a third parameter to the product. Check the quotient as before,
 then accumulate both the quotient and remainder. This adds 8388607
 copies of the field offset to the expected sum.
 
+### Packed fields
+
+If p is a multiple of 2^s and r is below 2^s, the low s bits of
+`p + r`, `p | r` and `p xor r` are r. The high bits of r and the low
+bits of p are zero, so neither input can carry into the other. The
+[rules](../rules/fold.lyr) use the equality of a low mask and a
+remainder by the next power of two.
+
+Look for an unsigned remainder by a known k, or either operand of
+AND equal to k - 1. Compare the upper bound on r with k. Require
+the [remainder mask](#bit-slices) of p by k to be zero. That test
+also requires a power of two. A mask with holes, a varying divisor
+or a zero modulus gives no such identity. Keep the general
+[record test](#fields-of-a-record) for other strides.
+
+In [packed_fields](../../tests/compiler/coda/graph/modules/packed_fields.coda)
+the high part of `toggled` can wrap during a shift. Its low four bits
+are still zero. In `partial` only two bits are clear. Adding 4 and 5
+then keeping the low three bits gives 1. In `spare` bit 2 is missing
+from the mask, so a low field of 7 gives 3.
+
+To time the guard in `loop`, export it alone and widen both low masks
+to 8388607 and the high mask to -8388608. Give it 8388607 turns and
+vary the second argument. Check the low word of 8388607 × 8388606 / 2.
+Compare both module size and time. Fewer Wasm instructions do not
+guarantee a faster loop after a second compiler lowers it.
+
 ## Scaled indices
 
 Multiplying by a power of two shifts both masks left. A bit shifted

@@ -1,9 +1,17 @@
 # Runs of a module
 
-[Suite 51](runs.lyr) reads [runs.txt](runs.txt). Each line is `NAME | MODULE | REQUEST |
+[Suite 51](runs.lyr) reads [runs.txt](runs.txt) and [arithmetic.txt](arithmetic.txt)
+with [pure_runs](requests.lyr). Each line is `NAME | MODULE | REQUEST |
 ANSWER`, a [request](../../../../coda/graph/README.md#run-a-module) to the interpreter
 and the whole answer. The answers were worked out from the rules by hand, including the
 fuel: `sum 5` takes two transitions before its loop, five a round and two after it.
+
+Put new pure arithmetic cases in the second table. Both tables go through
+the same passes, word splitting, machine model and program suites. Each
+starts its own row count, preserving the lanes of the first table.
+The C entries used by the machine model cannot supply a budget for
+`chk` in any function. For an equivalent control with a trapping edge
+see `loop` in [packed_fields](modules/packed_fields.coda).
 
 The lines of [actions.txt](actions.txt) and
 [remaining_actions.txt](remaining_actions.txt) have the same form. Their modules have
@@ -25,7 +33,7 @@ with halves, and [suite 69](../linux/README.md) starts them as programs.
 
 Use [flat.txt](flat.txt) for runs with flat memory, including [flat](modules/flat.coda)
 with `load16`, `load64`, `store16`, `store64`, `copy` and `fill`. Even a pure export
-of [use_counts](modules/use_counts.coda) belongs here. For `runs.txt` the
+of [use_counts](modules/use_counts.coda) belongs here. For both pure tables the
 [machine model](../machine/README.md) lowers every export as an entry for C,
 which cannot provide memory for a sibling export. The interpreter and the engine
 run them. Each run is also wrapped as a program for WASI. With the line `adapter` the memory of such a program can grow, so the program checks the ends of its ranges itself, and also each address that can lie behind the memory. The suite adds a page to one and builds that compiler with a limit one byte too far, and the engine has to notice it. Another compiler forgets to [give back](../../../../coda/graph/wasi_streams.lyr) the bytes that a program lends to its host. [flat.lyr](flat.lyr) holds each write to

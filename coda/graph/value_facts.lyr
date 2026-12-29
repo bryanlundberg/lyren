@@ -217,7 +217,8 @@ let aligned : bytes -> u32 -> u32 -> u32 :=
   )
 
 // For i * k + r the quotient by k is i and the remainder is r.
-// The caller excludes zero divisors. As in unscaled, return the
+// A low mask may also recover r. The caller excludes zero divisors
+// and passes a single value for a mask. As in unscaled, return the
 // value number plus one or zero when no operand can replace the use.
 let {pub} part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b p op d low high -> match stand.meaning_of p with
@@ -225,8 +226,11 @@ let {pub} part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | stand.other_value -> match stand.definition b p with
       | 0  -> 0
       | at -> match cells.load b at with
-        | 1             -> from_sum b at op d low high
+        | 1             -> combined b at op d low high
+        | 9             -> combined b at op d low high
+        | 10            -> combined b at op d low high
         | _ when op = 5 -> 0
+        | _ when op = 8 -> 0
         | 3             -> from_product b at d (units b op d low high) 0
         | 11            -> from_product b at d (units b op d low high) 0
         | _             -> 0
@@ -240,16 +244,47 @@ let units : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     )
     | _  -> (low, high)
 
-// Either side of the sum may be a product. Try both orders, but
-// only one level of addition, even when both terms are sums.
-let from_sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// The low field may have been packed with addition, OR or XOR.
+// Only addition also admits the general record decomposition.
+let combined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at op d low high -> (
-    let x    := cells.load b (at + 2) |> stand.resolve b;
-    let y    := cells.load b (at + 4) |> stand.resolve b;
-    let size := units b op d low high;
-    match field b x y op d size with
-      | 0 -> field b y x op d size
-      | v -> v
+    let x      := cells.load b (at + 2) |> stand.resolve b;
+    let y      := cells.load b (at + 4) |> stand.resolve b;
+    let result := match op with
+      | 8                 -> packed b x y (low + 1)
+      | 5 when low = high -> packed b x y low
+      | _                 -> 0;
+    match result with
+      | 0 when op = 8 -> 0
+      | 0 when cells.load b at = 1 -> (
+        // Try both orders, but only one level of addition.
+        let size := units b op d low high;
+        match field b x y op d size with
+          | 0 -> field b y x op d size
+          | v -> v
+      )
+      | _                          -> result
+  )
+
+// split proves the other operand has zero low bits only for a
+// nonzero power of two. This also excludes masks with holes and
+// an all-ones mask whose successor wraps to zero.
+let packed : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x y k -> match tag_of b x y k with
+    | 0 -> tag_of b y x k
+    | v -> v
+
+let tag_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p r k -> (
+    let (_, high) := interval b r;
+    match high < k with
+      | false -> 0
+      | true  -> (
+        let (_, may) := bit_facts.split 5 (bits b p) k;
+        match may with
+          | 0 -> r + 1
+          | _ -> 0
+      )
   )
 
 let field : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=

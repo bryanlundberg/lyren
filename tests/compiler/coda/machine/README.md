@@ -259,7 +259,7 @@ requires a budget that these entries do not provide. For example,
 `checks_swap` in [longer](../graph/modules/longer.coda) branches to `trap`
 when either word is wrong.
 
-- All [runs of suite 51](../graph/runs.txt) that end with a result or a
+- All [pure runs of suite 51](../graph/runs.md) that end with a result or a
   trap have to end the same way. One of them computes 532 rows of numbers.
 - [runs.txt](runs.txt) has runs that show other limits, such as the 256 KiB of
   stack that the machine code may use. It also has calls with more than 16
