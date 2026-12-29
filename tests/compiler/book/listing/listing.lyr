@@ -219,3 +219,56 @@ let mark_counts :
 let follows : bytes -> bytes -> u32 -> bool :=
   | html label i when slice.len label ≤ i -> marker html label (i - slice.len label) i
   | _ _ _ -> false
+
+// Links occur only inside an entry. An example precedes its trait link,
+// and neither kind can occur twice in a row.
+let progress := (
+  | outside
+  | opened
+  | example
+  | trait_link
+)
+
+let {pub} references :
+  bytes -> (bytes, bytes, bytes) -> (bytes, bytes) -> u32 ->
+    option (u32, u32, u32) / diverge :=
+  | html tags links end when end ≤ slice.len html ->
+    scan_links html tags links 0 end outside (0, 0, 0)
+  | _ _ _ _ -> none
+
+let scan_links :
+  bytes -> (bytes, bytes, bytes) -> (bytes, bytes) -> u32 -> u32 -> progress ->
+    (u32, u32, u32) -> option (u32, u32, u32) / diverge :=
+  | html tags links i end state totals when i < end ∧ i < slice.len html -> (
+    let (row, close, anchor) := tags;
+    let (local, external) := links;
+    let (a, b, both) := totals;
+    let j := i + 1;
+    match u32 html[i] with
+      | 60 when marker html row i end    -> (
+        match state with
+          | outside -> scan_links html tags links j end opened totals
+          | _       -> none
+      )
+      | 60 when marker html close i end  -> (
+        match state with
+          | outside -> none
+          | _       -> scan_links html tags links j end outside totals
+      )
+      | 104 when marker html local i end -> (
+        match state with
+          | opened when follows html anchor i ->
+            scan_links html tags links j end example (a + 1, b, both)
+          | _                                 -> none
+      )
+      | 104 when marker html external i end ∧ follows html anchor i -> (
+        match state with
+          | opened  -> scan_links html tags links j end trait_link (a, b + 1, both)
+          | example -> scan_links html tags links j end trait_link (a, b + 1, both + 1)
+          | _       -> none
+      )
+      | 104 when marker html external i end -> none
+      | _ -> scan_links html tags links j end state totals
+  )
+  | _ _ _ _ _ outside totals -> some totals
+  | _ _ _ _ _ _ _            -> none
