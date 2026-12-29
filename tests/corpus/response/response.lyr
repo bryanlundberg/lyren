@@ -6,7 +6,7 @@ let env.core.(
   bool.(bool, false, true),
   effect.(diverge),
   num.(u32),
-  text.(bytes),
+  text.(bytes, str),
 )
 
 // Only a matching observation (10) can turn into a mismatch (12) here.
@@ -37,9 +37,60 @@ let arena_word : bytes -> u32 -> u32 :=
       )
   | _ _ -> 0
 
+// Walk the expected fields. Even after a mismatch the top-level status
+// can still report unsupported. The decoder rejects duplicate keys.
+let {pub} classify : bytes -> u32 -> u32 -> u32 / diverge :=
+  | b expected actual -> (
+    match tag_at b actual with
+      | 123 -> compare_fields b (expected + 12) (past b expected) actual 10
+      | _   -> 13
+  )
+
+let compare_fields : bytes -> u32 -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | _ i end _ code when i = end -> code
+  | b i end actual code -> (
+    let value := reply_field b i actual;
+    let next  := past b (i + 12);
+    let skip  := literal_field b i (str.bytes "status")
+      ∧ literal_field b value (str.bytes "unsupported");
+    match skip with
+      | true  -> 11
+      | false -> match agrees b (i + 12) value with
+        | true  -> compare_fields b next end actual code
+        | false -> compare_fields b next end actual 12
+  )
+
+// Skip the entire value of each unrelated member. A key inside an
+// object in diagnostics cannot stand in for a missing observation.
+let {pub} reply_field : bytes -> u32 -> u32 -> u32 / diverge :=
+  | b key actual -> find_key b key (actual + 12) (past b actual)
+
+let find_key : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | b key i end when i < end -> (
+    match equal_string b key i with
+      | true  -> i + 12
+      | false -> find_key b key (past b (i + 12)) end
+  )
+  | _ _ _ _ -> 0
+
+let literal_field : bytes -> u32 -> bytes -> bool / diverge :=
+  | _ 0 _ -> false
+  | b item expected -> (
+    match tag_at b item with
+      | 34 when arena_word b (item + 4) = slice.len expected ->
+        same_range b (arena_word b item + 1) expected 0 (slice.len expected)
+      | _                                                    -> false
+  )
+
+let same_range : bytes -> u32 -> bytes -> u32 -> u32 -> bool / diverge :=
+  | _ _ _ _ 0 -> true
+  | b i c j n when i < slice.len b ∧ j < slice.len c ∧ (b[i] = c[j]) ->
+    same_range b (i + 1) c (j + 1) (n - 1)
+  | _ _ _ _ _ -> false
+
 // An expected field is a string or a trace of strings. A missing record
 // cannot agree with an empty string or an empty trace.
-let {pub} agrees : bytes -> u32 -> u32 -> bool / diverge :=
+let agrees : bytes -> u32 -> u32 -> bool / diverge :=
   | _ _ 0 -> false
   | b want actual -> match (tag_at b want, tag_at b actual) with
     | (34, 34) -> equal_string b want actual
@@ -58,15 +109,10 @@ let equal_string : bytes -> u32 -> u32 -> bool / diverge :=
   | b left right -> (
     let n := arena_word b (left + 4);
     match arena_word b (right + 4) with
-      | m when m = n -> same_range b (arena_word b left + 1) (arena_word b right + 1) n
+      | m when m = n ->
+        same_range b (arena_word b left + 1) b (arena_word b right + 1) n
       | _            -> false
   )
-
-let same_range : bytes -> u32 -> u32 -> u32 -> bool / diverge :=
-  | _ _ _ 0 -> true
-  | b i j n when i < slice.len b ∧ j < slice.len b ∧ (b[i] = b[j]) ->
-    same_range b (i + 1) (j + 1) (n - 1)
-  | _ _ _ _ -> false
 
 // Each string occupies one record, regardless of its decoded length.
 // Compare in order and require both lists to finish together.

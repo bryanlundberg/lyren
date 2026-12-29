@@ -122,7 +122,11 @@ decoded in a separate process so a malformed reply counts as a single
 error. The [protocol](../README.md) describes filtering and exit codes.
 
 The [response comparison](response/response.lyr) reads the decoded strings
-and 12-byte records of that JSON reader. Traces must agree in length,
+and 12-byte records of that JSON reader. It compares each required key
+with the decoded top-level keys of the reply, skipping entire subtrees
+such as diagnostics. A top-level unsupported status takes precedence
+over missing or mismatched observations in either field order.
+Traces must agree in length,
 element type and order. Ordinary runs ignore extra fields such as diagnostics.
 With `--boundaries`, a matching response with extra fields fails. An
 unsupported response remains a skip and a non-object remains an error,

@@ -3,7 +3,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
-let env.package.corpus.response.(agrees, boundary)
+let env.package.corpus.response.(boundary, classify, reply_field)
 let env.package.corpus.response.verdicts.(
   accepted_source, compiler_reply, dependent_reply, filter_reply, rejected_source,
   no_verdict
@@ -19,6 +19,7 @@ let probe_policy : u32 -> u32 :=
     let b      := alloc 305000;
     let _      := compiler_probes 0;
     let _      := trace_probes b;
+    let _      := field_probes b;
     let _      := decoded_probes b;
     probe_rows b probes 0
   )
@@ -82,6 +83,24 @@ let check_reply : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
     let code := response_code b obj (size text);
     let _    := require (code = ordinary);
     require (boundary b (field b obj "expect") 280000 code = strict)
+  )
+
+// Status can follow the observation. Only top-level decoded keys count.
+let field_probes : bytes -> u32 :=
+  | b -> (
+    let row     := "{\"expect\":{\"value\":\"x\",\"status\":\"accepted\"}}";
+    let _       := copy_into b 1 row 0;
+    let obj     := json b (size row);
+    let skip    := "{\"value\":false,\"st\\u0061tus\":\"unsuppor\\u0074ed\"}";
+    let _       := check_reply b obj skip 11 11;
+    let nested  := "{\"note\":[{\"value\":\"x\"}],\"status\":\"accepted\"}";
+    let _       := check_reply b obj nested 12 12;
+    let decoy   := "{\"a\":{\"status\":\"unsupported\"},\"value\":\"x\"}";
+    let _       := check_reply b obj decoy 12 12;
+    let key     := "{\"value\\u0000\":\"x\",\"status\":\"accepted\"}";
+    let _       := check_reply b obj key 12 12;
+    let escaped := "{\"status\":\"accepted\",\"v\\u0061lue\":\"x\"}";
+    check_reply b obj escaped 10 10
   )
 
 // An empty field is still required. An escaped zero is data, and
@@ -158,42 +177,12 @@ let variants : bytes -> u32 -> u32 -> (bytes, bytes, bytes, bytes) -> u32 :=
       )
   )
 
-// The transport treats traps and signals separately from these four codes.
-let classify : bytes -> u32 -> u32 -> u32 :=
-  | b expected actual -> match kind (b, actual) with
-    | 123 -> (
-      let status := field b actual "status";
-      let end    := following b expected;
-      match status with
-        | _ when matches b status "unsupported"               -> 11
-        | _ when required_fields b (expected + 12) end actual -> 10
-        | _                                                   -> 12
-    )
-    | _   -> 13
-
-let required_fields : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b i end actual -> match i with
-    | _ when i = end -> true
-    | _ -> (
-      let value := find_key b i (actual + 12) (following b actual);
-      match value with
-        | _ when agrees b (i + 12) value ->
-          required_fields b (following b (i + 12)) end actual
-        | _                              -> false
-    )
-
-let find_key : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b key i end -> match i with
-    | _ when i = end          -> 0
-    | _ when same_key b key i -> i + 12
-    | _                       -> find_key b key (following b (i + 12)) end
-
 // Change one required value at a time in an independently parsed response.
 let check_fields : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b expected actual i -> match i with
     | _ when i = following b expected -> 0
     | _ -> (
-      let value := find_key b i (actual + 12) (following b actual);
+      let value := reply_field b i actual;
       let p     := start_at b value;
       let old   := get (b, p);
       let _     := put (b, p, 110);
