@@ -38,7 +38,10 @@ frame ends, in reverse order of acquisition, and a view never does.
   of a declared function with one clause, the checker can mark each name
   that stays with its owner. The evaluator runs the call if at least one
   argument is such a shared loan and every other argument is another one or
-  a declared function, which owns nothing. Otherwise the call still gives
+  a declared function, which owns nothing. A local or capture can hold
+  [that function](../../tests/compiler/execution/cases/letter_hidden.lyr).
+  Its value distinguishes it from a closure or a partial application, even
+  when the name hides a declaration. Otherwise the call still gives
   `unsupported 2`. See [letter_written](../../tests/compiler/execution/cases/letter_written.lyr)
   and [letter_identity](../../tests/compiler/execution/cases/letter_identity.lyr).
 - Where no argument shows the loan, the checker does. In `some h` for an
