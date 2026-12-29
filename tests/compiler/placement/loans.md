@@ -8,6 +8,7 @@ evaluator say of them.
 | --- | --- | --- |
 | lent_owner | Calls borrow a list and a tree of boxes, and pass them on. | Each drops once at the end of `main`, then `value 18` |
 | lent_cell | A shared cell passes through concrete and generic calls and a pipeline. A temporary cell holds a wider option. | `value (some 37, none, some 0, some 41, some 4294967297)` |
+| lent_cell_choice | Two cells come from distinct providers. A loan that may name either cannot store a local tree. | unsupported expression at `leaf` |
 | lent_cell_return | A write through a returned cell loan drops the old tree. The caller drops the new one. | `heap-2`, `log written`, `heap-3`, then `value 6` |
 | lent_cell_shape | A cell of `u32` cannot supply a loan of a cell of `option a`. | unsupported instance at `c` |
 | lent_unit | A shared loan of unit takes no word. Its argument still runs once. | `log middle`, then `value 7` |
@@ -60,8 +61,9 @@ evaluator say of them.
 | lent_place_read | Pass that loan to a second function and read the original place after its last use. | `value (5, 3)` |
 
 The checker rejects lent_shared and lent_cell_shape for type at the same offsets
-as the generator's verdicts and accepts the others. The
-evaluator gives the same values, and `value 6`, `value 3`, `value 6` and
+as the generator's verdicts. It leaves lent_cell_choice unsupported for region
+and accepts the others. The evaluator gives the same values, and
+`value 6`, `value 3`, `value 6` and
 `value 2` for lent_after, lent_behind, lent_field_named and
 lent_field_boxes, `value 2` for lent_boxes_element,
 lent_boxes_tuple, lent_boxes_whole and lent_nodes_element, and `value 1` for

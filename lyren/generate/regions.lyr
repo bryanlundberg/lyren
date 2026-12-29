@@ -50,6 +50,15 @@ let region_shared := 2147483648
 let shares_region : u32 -> bool :=
   | mask -> mask / region_shared = 1
 
+// A store through a cell or slice may only use providers that the target
+// already reaches. A union of alternative targets cannot prove that for
+// either one. A global value needs no provider from the target.
+let region_allows : u32 -> u32 -> bool :=
+  | allowed more -> match more % region_shared with
+    | 0 -> true
+    | _ when shares_region allowed -> false
+    | local -> union_of allowed local = allowed
+
 // What a part of a value reaches for which nobody kept that, given what the whole does.
 let doubted_region : u32 -> u32 :=
   | mask -> match true with
@@ -301,9 +310,12 @@ let admit_marks : bytes -> u32 -> u32 -> u32 -> u32 :=
 // The bits of an input from variable number on.
 let admit_type : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g ty number at -> match true with
-    | _ when places_owner ty    -> admit_region g number (words_of ty) at
-    | _ when owns_texts g ty    -> 0
-    | _ when holds_owner ty     -> admit_regions g ty     number at
+    | _ when places_owner ty -> admit_region g number (words_of ty) at
+    | _ when stays_lent ty   -> match served_type g (lent_inside ty) with
+      | true  -> admit_region g number 1 at
+      | false -> 0
+    | _ when owns_texts g ty -> 0
+    | _ when holds_owner ty  -> admit_regions g ty     number at
     | _ when owned ty           -> admit_region  g number 1      at
     | _ when ty = type_provider -> admit_region  g number 1      at
     | _ when slice_served g ty  -> admit_region  g number 1      at
@@ -344,10 +356,10 @@ let reaches_input : bytes -> u32 -> u32 -> u32 -> bool :=
       | _ -> mask_has summary (input_region g index word)
 
 // Join a match arm's region into the match's result region. Merging two distinct
-// regions for a slice or exclusive loan marks region_shared so a write through the
-// joined value cannot store one candidate's provider into another. seen records
-// whether a non-never arm has already landed (agreed is already non-zero under an
-// explicit return type, and global arenas also have region 0).
+// regions for a slice, cell loan or exclusive loan marks region_shared. A write
+// through the joined value cannot put one provider into another target. seen
+// records whether a non-never arm has landed. With an explicit return type,
+// agreed is already nonzero, and global arenas also have region 0.
 let join_arm_region : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
   | g ty value seen more -> match ty = type_never with
     | true  -> 0
@@ -358,6 +370,7 @@ let join_arm_region : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
         | _ when opposite seen   -> more
         | _ when current = more  -> current
         | _ when is_slice ty     -> doubted_region joined
+        | _ when stays_lent ty   -> doubted_region joined
         | _ when is_exclusive ty -> doubted_region joined
         | _                      -> joined;
       set_region g value next
