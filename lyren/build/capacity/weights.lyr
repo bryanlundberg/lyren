@@ -346,3 +346,43 @@ let {pub} note_layout : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, 
     let length  := (b - profile) + (colon - package) + (a - target) + (c - suffix) + 2;
     (length, package, target, profile, suffix)
   )
+
+// Classify before add_candidate reuses the key column. A second slash
+// makes the first component a profile, even for a profile named linked.
+let {pub} standing_of :
+  ref (slice u8) -> ref (slice u8) -> u32 -> entries.view -> u32 -> ref (slice u8) ->
+    ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    entries.standing :=
+  | input cells budget seen row stamp lint linked config suites log root plans plan -> (
+    let at  := entries.entry_word cells row entries.name_start;
+    let end := at + entries.entry_word cells row entries.name_size;
+    match entries.place_bounds input at end with
+      | none when tag_is input at end stamp           -> entries.kept budget
+      | none when entries.prefix_in lint input at end -> entries.may_go
+      | none -> entries.foreign
+      | some (slash, none) when tag_is input at slash linked -> entries.may_go
+      | some (slash, none) when tag_is input at slash config ->
+        config_entry input (slash + 1) end cells budget seen row log root plans plan
+      | some (_, none) -> entries.foreign
+      | some (_, some (start, stop)) when tag_is input start stop suites ->
+        entries.may_go
+      | some (_, some _) -> match entries.entry_word cells row entries.has_key with
+        | 0 -> entries.foreign
+        | _ -> entries.named seen (entries.entry_word cells row entries.in_graph)
+  )
+
+// The log itself always stays. At zero budget the driver can regenerate
+// the other configuration files, even if it only saw the root rows.
+let config_entry :
+  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> u32 -> entries.view -> u32 ->
+    ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    entries.standing :=
+  | input leaf end cells budget seen row log root plans plan -> match budget with
+    | _ when tag_is input leaf end log -> entries.stays
+    | 0 -> entries.may_go
+    | _ when tag_is input leaf end root            -> entries.stays
+    | _ when tag_is input leaf end plans           -> entries.stays
+    // An earlier lyr had a file for each plan.
+    | _ when entries.prefix_in plan input leaf end -> entries.may_go
+    | _ -> entries.named seen (entries.entry_word cells row entries.in_graph)

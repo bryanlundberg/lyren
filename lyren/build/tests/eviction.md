@@ -203,3 +203,22 @@ of path parts exhausted the filter before the last note.
 Append the first note once more. The first product must now stay and
 the second one must go. Expect a 55-byte reply. Neither lookup may
 change the spelling of the retained note.
+
+## Configuration rows and lint stamps
+
+Use budget zero, root `/w/` and two empty lines for the graph and notes.
+List one byte each for `/w/.config/000000` through `/w/.config/119999`
+in ascending order. Expect exit zero, 120,000 entries and 120,000 KiB
+released, budget zero, an empty line and the same paths in order, each
+followed by a zero byte. Check all 2,160,017 bytes. Copying the special
+names for each row could stop output partway through the listing.
+
+Repeat with `/w/lint.000000.key` through `/w/lint.119999.key`. The
+counts stay the same. These are keys, so the paths must appear in
+reverse order. Expect 2,280,017 bytes in all.
+
+As a control, list only `1025 /w/.config/use.log`. Even at budget
+zero the log must stay. Expect two zeros separated by a tab, then
+`-` and an empty line. Append an `s` to the name and repeat. Now
+expect one release of two KiB, budget zero, an empty line and
+`/w/.config/use.logs` followed by a zero byte.

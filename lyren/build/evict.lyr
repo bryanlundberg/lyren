@@ -37,25 +37,25 @@ let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, size)
 let env.package.capacity.entries.(
   active_target, count_start, defer_key, delimiter, entry_mark, entry_word,
-  file_action, flatten_package, foreign, graph_end, has_key,
-  header_span, in_graph, keep_file, kept, key_last, key_start, kib_sum, listed_file,
-  listed_row, lookup, mark_note, mark_present, may_go, name_size, name_start, named,
-  next_entry, next_use, notes_end, owner_in, place_bounds,
+  file_action, flatten_package, foreign, graph_end,
+  header_span, keep_file, key_last, key_start, kib_sum, listed_file,
+  listed_row, lookup, mark_note, mark_present, may_go,
+  next_entry, next_use, notes_end, owner_in,
   prefix_in, print_now, products, products_of, record_file, retained_note, root_rows,
-  row_span, save_index, settled, standing, stays, table_space, use_number, view,
+  row_span, save_index, settled, stays, table_space, use_number, view,
   whole_graph,
 )
 let env.package.capacity.weights.(
   add_candidate, b0_library, b0_program, binary_target, empty, full_order, graph_target,
   include_size, library_target, merge_step, native_program, note_layout, order_for,
   package_target, profile_target, progress, release_pending, release_ranked, runs,
-  select_row, start_merge, start_release, target_layout, totals, use_run, wasm_program,
+  select_row, standing_of, start_merge, start_release, target_layout, totals, use_run,
+  wasm_program,
 )
 let env.std.io.input.(all, fill, more)
 let env.std.io.print
 let env.std.num.words.(decimal_at, decimal_span)
 let env.std.text.copy.(append, into, part_into, slice, take)
-let env.std.text.rules.substrings.(is_slice)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -80,7 +80,7 @@ let answer : bytes -> u32 :=
     let limit   := add_notes entries (end + 1) last 1;
     let tags    := ("profile", "package", "library", "binary", "suite");
     let seen    := add_graph entries rows end [] "" root_rows tags;
-    let (pending, tally) := weighed entries budget seen 0 0 empty;
+    let (pending, tally) := weigh entries budget seen;
     let current := start_release tally;
     let mode    := order_for tally budget;
     let (valid, result) := match mode with
@@ -271,60 +271,38 @@ let add_targets : table -> [output] -> bytes -> bytes -> bool -> u32 :=
     )
 
 // The entries that may go, and what all of them take.
+let weigh : table -> u32 -> view -> (u32, totals) :=
+  | entries budget seen -> (
+    let names := ("lint.key", "lint.", "linked", ".config", ".suites");
+    let keys  := ("use.log", "root.key", "plans.key", "plan.");
+    weighed entries budget seen names keys 0 0 empty
+  )
+
 let weighed :
-  table -> u32 -> view -> u32 -> u32 -> totals -> (u32, totals) :=
-  | entries budget seen cursor open tally -> (
-    let table (cells := cells, rows := rows, ..) := entries;
+  table -> u32 -> view -> (bytes, bytes, bytes, bytes, bytes) ->
+    (bytes, bytes, bytes, bytes) -> u32 -> u32 -> totals -> (u32, totals) :=
+  | entries budget seen names keys cursor open tally -> (
+    let table (input := input, cells := cells, rows := rows) := entries;
     let row := next_entry cells cursor;
     match row with
       | _ when row = rows -> (open, tally)
       | _ -> (
+        let (stamp, lint, linked, config, suites) := names;
+        let (log, root, plans, plan) := keys;
+        let status := standing_of input cells budget seen row
+          stamp lint linked config suites log root plans plan;
         let next := row + 1;
         let kib  := entry_word cells row kib_sum;
-        match standing_of entries budget seen row with
-          | foreign -> weighed entries budget seen next open tally
-          | stays -> weighed entries budget seen next open (include_size tally kib true)
-          | may_go -> match add_candidate cells open row with
+        match status with
+          | foreign -> weighed entries budget seen names keys next open tally
+          | stays   -> weighed entries budget seen names keys next open
+            (include_size tally kib true)
+          | may_go  -> match add_candidate cells open row with
             | 4294967295 -> (write 256, tally)
-            | count ->
-              weighed entries budget seen next count (include_size tally kib false)
+            | count -> weighed entries budget seen names keys next count
+              (include_size tally kib false)
       )
   )
-
-let standing_of : table -> u32 -> view -> u32 -> standing :=
-  | entries budget seen row -> (
-    let table (input := input, cells := cells, ..) := entries;
-    let at  := entry_word cells row name_start;
-    let end := at + entry_word cells row name_size;
-    let (nested, (slash, span)) := place_bounds input at end;
-    let (inside, (start, stop)) := span;
-    match nested with
-      | false -> match at with
-        | _ when is_slice "lint.key" input at end -> kept budget
-        | _ when prefix_in "lint." input at end   -> may_go
-        | _                                       -> foreign
-      | true  -> match inside with
-        | false -> match slash with
-          | _ when is_slice "linked" input at slash  -> may_go
-          | _ when is_slice ".config" input at slash ->
-            config_entry input (slash + 1) end cells budget seen row
-          | _                                        -> foreign
-        | true  -> match entry_word cells row has_key with
-          | _ when is_slice ".suites" input start stop -> may_go
-          | 0 -> foreign
-          | _ -> named seen (entry_word cells row in_graph)
-  )
-
-let config_entry : bytes -> u32 -> u32 -> bytes -> u32 -> view -> u32 -> standing :=
-  | input leaf end cells budget seen row -> match end with
-    | _ when is_slice "use.log" input leaf end   -> stays
-    | _ when is_slice "root.key" input leaf end  -> kept budget
-    | _ when is_slice "plans.key" input leaf end -> kept budget
-
-    // An earlier lyr had a file for each plan.
-    | _ when prefix_in "plan." input leaf end    -> may_go
-    | _ when budget = 0 -> may_go
-    | _                 -> named seen (entry_word cells row in_graph)
 
 // The full module can read both buffers or update just the table.
 // Finish each comparison before writing the selected row.
