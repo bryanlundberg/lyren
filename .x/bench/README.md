@@ -35,8 +35,9 @@ The [test](core/check_samples.lyr) reads the words with the binary library
 and checks the bytes beside the row as well. The library report checks
 that all four columns fit before placing Lyren, Go, Rust and MoonBit
 handles. An unavailable tool still occupies a column with a zero handle.
-The writer checks the stride and the number of whole
-rows before multiplying, so an invalid column cannot wrap back to row zero.
+The launcher and both writers require whole rows. A column is checked
+before multiplication, and a measured round must fit its own row even
+when the table has room for more words.
 
 Both reports rotate the starting column once per round. An unavailable
 tool keeps its place in that rotation. The row stride includes one

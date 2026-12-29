@@ -3,12 +3,31 @@
 let env.core.(
   arith.(div, rem),
   array.(slice),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(diverge, state),
   mem.(mut, ref),
   num.(u8, u32),
   option.(none, option, some),
 )
+
+// The two language reports reserve one word per row for the program.
+// Round zero writes nothing. Check the stride before the insertion can
+// move a time into the next program handle.
+let {pub} keep_report_time :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool / state :=
+  | table stride row round us
+    when 0 < stride
+      ∧ whole_rows (slice.len table) stride
+      ∧ row < slice.len table
+      ∧ decide_bool (rem row stride = 0)
+      ∧ round < div stride 4 -> keep_time table row round us
+  | _ _ _ _ _ -> false
+
+let whole_rows : u32 -> u32 -> bool :=
+  | bytes stride
+    when 8 ≤ stride ∧ stride ≤ bytes ∧ (rem stride 4 = 0) ∧ (rem bytes stride = 0) ->
+      true
+  | _ _ -> false
 
 // Round zero is the warmup. Check the last slot before shifting any word.
 let {pub} keep_time : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
@@ -67,15 +86,11 @@ let {pub} readings : ref (slice u8) -> u32 -> u32 -> (bool, u32, u32, u32) :=
 // Return the round, next slot, column, row offset and executable handle.
 let {pub} next_launch :
   ref (slice u8) -> u32 -> u32 -> u32 -> option (u32, u32, u32, u32, u32) / diverge :=
-  | table stride round slot
-    when 8 ≤ stride
-      ∧ stride ≤ slice.len table
-      ∧ (rem stride 4 = 0)
-      ∧ (rem (slice.len table) stride = 0) -> (
-        let columns := div (slice.len table) stride;
-        let rounds  := div stride 4;
-        seek_launch table stride columns rounds round slot
-      )
+  | table stride round slot when 0 < stride ∧ whole_rows (slice.len table) stride -> (
+    let columns := div (slice.len table) stride;
+    let rounds  := div stride 4;
+    seek_launch table stride columns rounds round slot
+  )
   | _ _ _ _ -> none
 
 let seek_launch :
@@ -186,10 +201,9 @@ let {pub} keep_peak : mut (slice u8) -> u32 -> u32 -> bool / state :=
 let {pub} library_slots :
   mut (slice u8) -> u32 -> (u32, u32, u32, u32) -> bool / state :=
   | table stride (lyren, go, rust, moon)
-    when 8 ≤ stride
-      ∧ (rem stride 4 = 0)
-      ∧ (div (slice.len table) stride = 4)
-      ∧ (rem (slice.len table) stride = 0) -> (
+    when 0 < stride
+      ∧ whole_rows (slice.len table) stride
+      ∧ decide_bool (div (slice.len table) stride = 4) -> (
         let a := set_program table stride 0 lyren;
         let b := set_program table stride 1 go;
         let c := set_program table stride 2 rust;
@@ -202,9 +216,8 @@ let {pub} library_slots :
 // multiplying and leave the measured times untouched, even for a skip.
 let {pub} set_program : mut (slice u8) -> u32 -> u32 -> u32 -> bool / state :=
   | table stride column handle
-    when 8 ≤ stride
-      ∧ (rem stride 4 = 0)
-      ∧ (rem (slice.len table) stride = 0)
+    when 0 < stride
+      ∧ whole_rows (slice.len table) stride
       ∧ column < div (slice.len table) stride -> store table (column * stride) handle
   | _ _ _ _ -> false
 
