@@ -61,33 +61,52 @@ let starts_last : bytes -> u32 :=
   )
 
 // Whether a call in last position, whose arguments are bound from base on, takes
-// over the running frame. Arguments left over apply to its value.
-let replaces_frame : bytes -> u32 -> u32 -> u32 -> bool :=
-  | v last left base -> match last with
-    | 0 -> false
-    | _ -> match left with
-      | 0 -> drops_nothing v (load_word v 20) base
-      | _ -> false
+// over the running frame. Arguments left over apply to its value. A plain mut
+// local in a unit without raw pointers has no destructor and cannot be reached
+// once a captureless tail call has evaluated purely plain arguments.
+let replaces_frame : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | v last left base captures -> match true with
+    | _ when last = 0 -> false
+    | _ when 0 < left -> false
+    | _ -> (
+      let keeps := match true with
+        | _ when run_marked v mark_pointers -> true
+        | _ when 0 < captures               -> true
+        | _ -> opposite (plain_arguments v base (run_binding_count v));
+      drops_nothing v (load_word v 20) base keeps
+    )
+
+let plain_arguments : bytes -> u32 -> u32 -> bool :=
+  | v i count -> match i = count with
+    | true  -> true
+    | false -> match run_binding_state v i = held_owner with
+      | false -> false
+      | true  -> match rests_plain v (run_binding_value v i) with
+        | true  -> plain_arguments v (i + 1) count
+        | false -> false
 
 // Whether the bindings from i up to base may end before the call does. An owner
 // of a resource or a future, an arena, a place that a pointer may reach and a loan
 // that waits for its call last until the body ends.
-let drops_nothing : bytes -> u32 -> u32 -> bool :=
-  | v i base -> match i = base with
+let drops_nothing : bytes -> u32 -> u32 -> bool -> bool :=
+  | v i base keeps -> match i = base with
     | true  -> true
     | false -> (
       let row   := run_binding_row i;
       let value := run_binding_value v i;
+      let kept  := match keeps with
+        | true  -> get (v, row + 9) = 1
+        | false -> false;
       match run_binding_state v i with
-        | _ when 0 < held_arenas v i  -> false
-        | _ when get (v, row + 9) = 1 -> false
-        | 2 -> drops_nothing v (i + 1) base
-        | 3 -> drops_nothing v (i + 1) base
+        | _ when 0 < held_arenas v i -> false
+        | _ when kept                -> false
+        | 2 -> drops_nothing v (i + 1) base keeps
+        | 3 -> drops_nothing v (i + 1) base keeps
         | 6 -> false
         | 4 when lent_whole_owns v value        -> false
-        | _ when rests_plain v value            -> drops_nothing v (i + 1) base
+        | _ when rests_plain v value            -> drops_nothing v (i + 1) base keeps
         | _ when unshareable v held_owner value -> false
-        | _                                     -> drops_nothing v (i + 1) base
+        | _                                     -> drops_nothing v (i + 1) base keeps
     )
 
 // Leave the clause to the frame that runs the body: run_body runs it once
@@ -244,66 +263,99 @@ let release_from : bytes -> bytes -> u32 -> u32 -> u32 :=
       release_from b v base at
     )
 
-// Earlier loops may account for some transfers. Check that ordinary evaluation
-// has visited each node of the cycle. A round returns to the same clause,
-// so only its input changes. Leave the incomplete round and the zero arm
-// to ordinary evaluation. Never change the record that supplied the input. A debugger
-// can stop in every round.
-let batch_countdown : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v base clause -> match true with
-    | _ when 0 < load_word v run_stop -> 0
-    | _ when opposite (run_binding_count v = base + 1) -> 0
-    | _ when 0 < load_word v 64     -> 0
-    | _ when 0 < held_arenas v base -> 0
-    | _ when opposite (run_binding_state v base = held_owner) -> 0
-    | _ -> (
-      let value := run_binding_value v base;
+let plain_u32s : bytes -> u32 -> u32 -> bool :=
+  | v i end -> match i = end with
+    | true  -> true
+    | false -> (
+      let value := run_binding_value v i;
       match true with
-        | _ when opposite (value_kind v value = value_u32)  -> 0
-        | _ when opposite (value_second v value = word_u32) -> 0
-        | _ -> (
-          let n := value_first v value;
-          let (stride, calls) := countdown_cycle b v clause clause n 0 0;
-          match stride with
-            | 0 -> 0
-            | _ -> finish_rounds v base n stride calls (node_start b clause)
-        )
+        | _ when 0 < held_arenas v i -> false
+        | _ when opposite (run_binding_state v i = held_owner) -> false
+        | _ when opposite (value_kind v value = value_u32)     -> false
+        | _ when opposite (value_second v value = word_u32)    -> false
+        | _ -> plain_u32s v (i + 1) end
     )
 
-// Charge one step per call. Saturate the charge before adding it so even a
-// full-width input reaches the ordinary step and trace check in run_enter.
-let finish_rounds : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | v base n stride calls at -> (
-    let steps := n / stride * calls;
+// Earlier loops may account for some transfers. Check that ordinary evaluation
+// has visited each node of the cycle. A round returns to the same clause,
+// so only its inputs change. Leave the incomplete round and the zero arm
+// to ordinary evaluation. Never change the record that supplied an input. A debugger
+// can stop in every round. run_next is zero here, so run_next + 4 and + 8 hold
+// the round's linear slope and offset for an accumulator.
+let batch_countdown : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v base clause -> (
+    let count := run_binding_count v - base;
     match true with
-      | _ when run_step_limit < steps -> take_steps v run_step_limit
+      | _ when 0 < load_word v run_stop + load_word v 64 -> 0
+      | _ when 1 < count - 1 -> 0
+      | _ when opposite (plain_u32s v base (base + count)) -> 0
+      | _ -> (
+        let _ := put4 (v, run_next + 4, 0);
+        let _ := put4 (v, run_next + 8, 0);
+        let n := value_first v (run_binding_value v base);
+        let (stride, calls) := countdown_cycle b v clause clause n (count = 2) 0 0;
+        match stride with
+          | 0 -> 0
+          | _ -> finish_rounds v base (count = 2) n stride calls (node_start b clause)
+      )
+  )
+
+// Charge one step per call. Check the quotient before multiplying so even a
+// full-width input reaches the ordinary step and trace check in run_enter.
+let finish_rounds : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v base two n stride calls at -> (
+    let rounds := n / stride;
+    let steps  := rounds * calls;
+    match true with
+      | _ when run_step_limit / calls < rounds         -> take_steps v run_step_limit
       | _ when run_step_limit < steps + load_word v 24 -> take_steps v steps
       | _ -> (
         let _    := take_steps v steps;
         let left := number_of v (n % stride) word_u32 at;
-        store_word v (run_binding_row base + 4) left
+        let _    := store_word v (run_binding_row base + 4) left;
+        match two with
+          | false -> 0
+          | true  -> (
+            let slope  := load_word v (run_next + 4);
+            let offset := load_word v (run_next + 8);
+            let tri    := match rounds % 2 with
+              | 0 -> rounds / 2 * (rounds - 1)
+              | _ -> rounds * ((rounds - 1) / 2);
+            let acc   := value_first v (run_binding_value v (base + 1));
+            let total := acc + rounds * (slope * n + offset) - slope * stride * tri;
+            let kept  := number_of v total word_u32 at;
+            store_word v (run_binding_row (base + 1) + 4) kept
+          )
       )
   )
 
-// Follow only calls already evaluated with a single named input and no
+// Follow only calls already evaluated with one or two named u32 inputs and no
 // guard. Each subtraction consumes part of the remaining distance to zero,
 // so neither the stride nor the number of calls can wrap.
 let countdown_cycle :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b v start clause left stride calls -> (
-    let body    := clause_body b clause;
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
+  | b v start clause left two stride calls -> (
     let pattern := first_input b clause;
     let input   := written_name b pattern;
+    let second  := next_sibling b pattern;
+    let acc     := match two with
+      | true  -> written_name b second
+      | false -> 0;
+    let inputs_ok := match true with
+      | _ when opposite (node_kind b input = tree_name) -> false
+      | _ when opposite two              -> second = 0
+      | _ when second = 0                -> false
+      | _ when 0 < next_sibling b second -> false
+      | _                                -> node_kind b acc = tree_name;
     match true with
-      | _ when calls = run_declaration_limit            -> (0, 0)
-      | _ when 0 < next_sibling b clause                -> (0, 0)
-      | _ when 0 < clause_guard b clause                -> (0, 0)
-      | _ when 0 < next_sibling b pattern               -> (0, 0)
-      | _ when opposite (node_kind b input = tree_name) -> (0, 0)
-      | _ when opposite (node_kind b body = tree_match) -> (0, 0)
-      | _ when opposite (known_number v body = 1)       -> (0, 0)
+      | _ when calls = run_declaration_limit -> (0, 0)
+      | _ when 0 < next_sibling b clause + clause_guard b clause -> (0, 0)
+      | _ when opposite inputs_ok -> (0, 0)
       | _ -> (
-        let (next, by) := countdown_arm b v input (first_child b body);
+        let (body, cur) := countdown_seq b v input acc (clause_body b clause) stride;
+        let (next, by)  := match body with
+          | 0 -> (0, 0)
+          | _ -> countdown_arm b v input cur (first_child b body) stride;
         match true with
           | _ when next = 0     -> (0, 0)
           | _ when by = 0       -> (0, 0)
@@ -311,25 +363,68 @@ let countdown_cycle :
           | _ when next = start -> (stride + by, calls + 1)
           | _ -> (
             let _ := take_steps v 1;
-            countdown_cycle b v start next (left - by) (stride + by) (calls + 1)
+            countdown_cycle b v start next (left - by) two (stride + by) (calls + 1)
           )
       )
   )
 
-let countdown_arm : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | b v input subject -> (
+let countdown_seq : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v input acc node stride -> match true with
+    | _ when node = 0 -> (0, 0)
+    | _ when next_sibling b node = 0 -> match true with
+      | _ when node_kind b node = tree_match -> match known_number v node = 1 with
+        | true  -> (node, acc)
+        | false -> (0, 0)
+      | _ when acc = 0 -> (0, 0)
+      | _ when node_with b node tree_group 40 -> (
+        let seq := first_child b node;
+        match true with
+          | _ when opposite (node_kind b seq = tree_sequence) -> (0, 0)
+          | _ when 0 < node_detail b seq -> (0, 0)
+          | _ -> countdown_seq b v input acc (first_child b seq) stride
+      )
+      | _                                     -> (0, 0)
+    | _ when acc = 0 -> (0, 0)
+    | _ -> (
+      let (rhs, next_acc) := match true with
+        | _ when node_kind b node = tree_binding -> (
+          let patterns := first_child b node;
+          let local    := first_child b patterns;
+          let after    := next_sibling b patterns;
+          match true with
+            | _ when 0 < node_detail b node + next_sibling b local -> (0, 0)
+            | _ when opposite (node_kind b local = tree_name)      -> (0, 0)
+            | _ when wildcard b local -> (0, 0)
+            | _ when node_kind b after = tree_signature -> (0, 0)
+            | _ -> (initial_value b v after, local)
+        )
+        | _ when node_with b node 25 role_update -> (
+          let target := first_child b node;
+          match same_local b v (inside_parentheses b target) acc with
+            | true  -> (next_sibling b target, acc)
+            | false -> (0, 0)
+        )
+        | _                                      -> (0, 0);
+      match true with
+        | _ when next_acc = 0 -> (0, 0)
+        | _ when linear_u32 b v input acc rhs stride 4 ->
+          countdown_seq b v input next_acc (next_sibling b node) stride
+        | _                                            -> (0, 0)
+    )
+
+let countdown_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v input acc subject stride -> (
     let first := first_child b (next_sibling b subject);
     let other := next_sibling b first;
     let test  := first_input b first;
     match true with
-      | _ when opposite (node_kind b subject = tree_name) -> (0, 0)
-      | _ when opposite (known_number v subject = input)  -> (0, 0)
+      | _ when opposite (same_local b v subject input) -> (0, 0)
       | _ when other = 0                -> (0, 0)
       | _ when 0 < next_sibling b other -> (0, 0)
       | _ when opposite (node_kind b test = tree_number)       -> (0, 0)
       | _ when opposite (zero_pattern v (known_number v test)) -> (0, 0)
       | _ when opposite (wildcard b (first_input b other))     -> (0, 0)
-      | _ -> countdown_call b v input (clause_body b other)
+      | _ -> countdown_call b v input acc (clause_body b other) stride
   )
 
 let zero_pattern : bytes -> u32 -> bool :=
@@ -338,40 +433,123 @@ let zero_pattern : bytes -> u32 -> bool :=
     | _ when 0 < value_first v value -> false
     | _                              -> value_third v value = 0
 
-let countdown_call : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | b v input call -> match node_kind b call = tree_apply with
+let countdown_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v input acc call stride -> match node_kind b call = tree_apply with
     | false -> (0, 0)
     | true  -> (
-      let head := first_child b call;
-      let arg  := next_sibling b head;
+      let head    := first_child b call;
+      let arg     := next_sibling b head;
+      let arg2    := next_sibling b arg;
+      let args_ok := match acc with
+        | 0 -> arg2 = 0
+        | _ -> match arg2 with
+          | 0 -> false
+          | _ -> next_sibling b arg2 = 0;
+      let target := called_clause b v head;
       match true with
-        | _ when opposite (node_kind b head = tree_name)       -> (0, 0)
-        | _ when opposite (known_number v head = fact_unbound) -> (0, 0)
-        | _ when arg = 0                -> (0, 0)
-        | _ when 0 < next_sibling b arg -> (0, 0)
+        | _ when target = 0       -> (0, 0)
+        | _ when arg = 0          -> (0, 0)
+        | _ when opposite args_ok -> (0, 0)
         | _ when opposite (node_with b arg tree_group 40) -> (0, 0)
         | _ when node_fact b arg = stage_value            -> (0, 0)
         | _ -> (
-          let sub   := first_child b arg;
-          let found := lookup_declaration b v head;
+          let sub := first_child b arg;
+          let ok  := match acc with
+            | 0 -> true
+            | _ -> linear_u32 b v input acc arg2 stride 4;
           match true with
-            | _ when found = 0 -> (0, 0)
+            | _ when opposite ok -> (0, 0)
             | _ when opposite (node_with b sub tree_infix 45) -> (0, 0)
-            | _ -> (
-              let target := run_declaration_value v (found - 1);
-              (first_clause b target, countdown_stride b v input (first_child b sub))
-            )
+            | _ -> (target, countdown_stride b v input (first_child b sub))
         )
     )
 
 let countdown_stride : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v input left -> (
-    let right := next_sibling b left;
+  | b v input left -> match same_local b v left input with
+    | false -> 0
+    | true  -> match u32_literal b v (next_sibling b left) with
+      | 0     -> 0
+      | value -> value_first v value
+
+let u32_literal : bytes -> bytes -> u32 -> u32 :=
+  | b v node -> match true with
+    | _ when opposite (node_kind b node = tree_number)           -> 0
+    | _ when opposite (load_word v (scalar_row node) = word_u32) -> 0
+    | _                                                          -> known_number v node
+
+let called_clause : bytes -> bytes -> u32 -> u32 :=
+  | b v head -> match true with
+    | _ when opposite (node_kind b head = tree_name)       -> 0
+    | _ when opposite (known_number v head = fact_unbound) -> 0
+    | _ -> match lookup_declaration b v head with
+      | 0     -> 0
+      | found -> first_clause b (run_declaration_value v (found - 1))
+
+let same_local : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v node binder -> match node_kind b node = tree_name with
+    | true  -> known_number v node % fact_place = binder
+    | false -> false
+
+let linear_acc : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v input acc expr stride depth -> match true with
+    | _ when same_local b v expr acc -> true
+    | _ when opposite (node_with b expr tree_infix 43) -> false
+    | _ -> (
+      let left  := first_child b expr;
+      let right := next_sibling b left;
+      match true with
+        | _ when same_local b v (inside_parentheses b left) acc  ->
+          linear_u32 b v input 0 right stride depth
+        | _ when same_local b v (inside_parentheses b right) acc ->
+          linear_u32 b v input 0 left stride depth
+        | _                                                      -> false
+    )
+
+// When acc is nonzero, accept acc, acc + linear(n), or linear(n) + acc.
+// When acc is zero, add a pure u32 expression linear in input into run_next + 4..8.
+let linear_u32 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v input acc node stride depth -> (
+    let expr := inside_parentheses b node;
+    let num  := u32_literal b v expr;
     match true with
-      | _ when opposite (node_kind b left = tree_name)              -> 0
-      | _ when opposite (known_number v left = input)               -> 0
-      | _ when opposite (node_kind b right = tree_number)           -> 0
-      | _ when opposite (load_word v (scalar_row right) = word_u32) -> 0
-      | _ when known_number v right = 0 -> 0
-      | _                               -> value_first v (known_number v right)
+      | _ when node_fact b node = stage_value -> false
+      | _ when node_fact b expr = stage_value -> false
+      | _ when 0 < acc -> linear_acc b v input acc expr stride depth
+      | _ when same_local b v expr input -> (
+        let _ := put4 (v, run_next + 4, load_word v (run_next + 4) + 1);
+        let _ := put4 (v, run_next + 8, load_word v (run_next + 8) - stride);
+        true
+      )
+      | _ when 0 < num   -> (
+        let _ := put4 (v, run_next + 8, load_word v (run_next + 8) + value_first v num);
+        true
+      )
+      | _ when depth = 0 -> false
+      | _ when node_with b expr tree_infix 43 -> (
+        let left := first_child b expr;
+        match linear_u32 b v input 0 left stride (depth - 1) with
+          | true  -> linear_u32 b v input 0 (next_sibling b left) stride (depth - 1)
+          | false -> false
+      )
+      | _ when node_kind b expr = tree_apply  -> (
+        let head   := first_child b expr;
+        let arg    := next_sibling b head;
+        let helper := match true with
+          | _ when arg = 0                -> 0
+          | _ when 0 < next_sibling b arg -> 0
+          | _ when opposite (same_local b v (inside_parentheses b arg) input) -> 0
+          | _ -> called_clause b v head;
+        match helper with
+          | 0 -> false
+          | _ -> (
+            let param := first_input b helper;
+            let pname := written_name b param;
+            match true with
+              | _ when 0 < next_sibling b helper + clause_guard b helper +
+                next_sibling b param -> false
+              | _ when opposite (node_kind b pname = tree_name) -> false
+              | _ -> linear_u32 b v pname 0 (clause_body b helper) stride (depth - 1)
+          )
+      )
+      | _                                     -> false
   )

@@ -1,0 +1,137 @@
+// RUN.PTR - 28-computation, Functions, tail calls with written locals: reusing a
+// frame around a plain mut local keeps argument evaluation, destructor order and
+// enclosing handlers intact.
+
+// Mutual tail recursion with a written local batches both clauses across 200,001
+// turns, including the incomplete final round.
+let mutual_written_tail := (
+  id := "RUN.PTR.038",
+  law := "R044",
+  source := raw """
+    let even : u32 -> u32 -> u32 / diverge :=
+      | n sum -> (
+        let acc := mut sum;
+        acc := acc + n;
+        match n with
+          | 0 -> acc
+          | _ -> odd (n - 1) acc
+      )
+
+    let odd : u32 -> u32 -> u32 / diverge :=
+      | n sum -> (
+        let acc := mut sum;
+        acc := acc + 2;
+        match n with
+          | 0 -> acc
+          | _ -> even (n - 1) acc
+      )
+
+    let main : () -> u32 / diverge :=
+      | () -> even 200001 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "1410465411", native := pass),
+)
+
+// A tail-call argument may write a local mut cell before the jump, and the frame
+// is reused only after the arguments finish evaluating.
+let argument_writes_local := (
+  id := "RUN.PTR.039",
+  law := "R044",
+  source := raw """
+    let bump : mut {s} u32 -> u32 / state s :=
+      | x -> (
+        x := x + 2;
+        x + 1
+      )
+
+    let turns : u32 -> u32 -> u32 / diverge :=
+      | n sum -> (
+        let local := mut sum;
+        match n with
+          | 0 -> local
+          | _ -> turns (n - 1) (bump local)
+      )
+
+    let main : () -> u32 / diverge :=
+      | () -> turns 500 10
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "1510", native := pass),
+)
+
+// A mut local that owns a box keeps its frame alive across the final call, so the
+// callee drops its own box before the caller drops the replaced outer box.
+let owned_mut_tail := (
+  id := "RUN.PTR.040",
+  law := "R044",
+  source := raw """
+    let finish : box u32 -> u32 :=
+      | _ -> 7
+
+    let hold : u32 -> u32 / alloc, fail oom :=
+      | n -> (
+        let outer := mut (box n);
+        outer := box (n + 1);
+        match n with
+          | 0 -> 0
+          | _ -> finish (box (n + 2))
+      )
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> hold 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    drops := ("hold", "finish", "hold"),
+    destroys := ("box", "box", "box"),
+    native := pass,
+  ),
+)
+
+// Deep tail recursion with a mut local under a handler keeps the handler active
+// when the zero arm performs its request.
+let handled_written_tail := (
+  id := "RUN.PTR.041",
+  law := "R044",
+  source := raw """
+    let get : () -> u32 / get
+
+    let keep : u32 -> (() -> a / (get, e)) -> (a, u32) / e :=
+      | s (get () k) -> k s s
+      | s x          -> (x, s)
+
+    let turns : u32 -> u32 -> u32 / get, diverge :=
+      | (n : u32) (sum : u32) -> (
+        let more := mut sum;
+        more := more + n;
+        match n with
+          | 0 -> more + get ()
+          | _ -> turns (n - 1) more
+      )
+
+    let main :=
+      | () -> with keep 42
+        turns 200000 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "(2820230858, 42)", native := pass),
+)

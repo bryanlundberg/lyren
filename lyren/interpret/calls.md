@@ -78,9 +78,10 @@ takes no level of evaluation for its turns, and only the limits on steps and val
 end it. The value of the loop has the type that each of its clauses writes.
 
 The frame stays until the call ends when something in it lasts as long: a resource
-or a future that it owns, an arena, or a place that a pointer reads. The frame
-also stays for an immediate call that owns captures. The call then
-runs in a frame of its own, one level deeper.
+or a future that it owns, an arena, or a place that a pointer reads. A plain `mut`
+local in a unit without raw pointers may still end once a captureless tail call has
+evaluated purely plain arguments. The frame also stays for an immediate call that
+owns captures. The call then runs in a frame of its own, one level deeper.
 
 ## Counting down in one frame
 
@@ -88,16 +89,20 @@ Reusing the frame still leaves a step for every expression and a fresh
 value for every subtraction. Every 1,024 transfers, the evaluator looks
 for complete rounds it can run together. It checks each node of the cycle
 for the bindings and numbers found by ordinary evaluation. Each clause
-must take one number and match it against zero,
-then call a declaration with that number minus a positive `u32` literal
-in the unguarded fallback arm.
+must take one `u32` counter, or a `u32` counter and a `u32` accumulator
+updated only by pure affine `u32` additions, and match the counter against
+zero, then call a declaration with that counter minus a positive `u32`
+literal in the unguarded fallback arm.
 
 If a round takes `k` calls and subtracts `s` in total, an input `n` permits
 `n / s` whole rounds. Every proper prefix subtracts less than `s`, so no
 skipped test sees zero and no subtraction wraps. Charge one step for each
-call and give the same clause a new value, `n % s`. The rest runs normally,
+call and give the same clause a new value, `n % s`, plus the closed-form
+accumulator modulo $2^{32}$ when present. The rest runs normally,
 including the zero arm, any effects it performs and the enclosing handlers.
-[RUN.EVAL.062 and 071–081](../.x/tests/evaluation/terms/calls.lyr) cover
+[RUN.EVAL.062 and 071–081](../.x/tests/evaluation/terms/calls.lyr) and
+[RUN.PTR.017–018](../.x/tests/evaluation/units/pointers.lyr) and
+[RUN.PTR.038–041](../.x/tests/evaluation/units/pointer_tails.lyr) cover
 the result, cleanup and cases that must keep evaluating each turn.
 
 ## Waiting for an integer
