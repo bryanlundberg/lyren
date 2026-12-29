@@ -102,33 +102,45 @@ Playground で開く
 
 ## 実習　投稿履歴に署名を付ける {#wrappers-byline}
 
-掲示板の履歴を 1 件ずつ出力します．投稿番号に続いて投稿者の番号を載せ，後からその人の投稿をたどれるようにします．S0 の例 [identifiers.lyr](/ja/playground/?example=identifiers) を Playground で開き，入力を空にして実行します．[テストの期待値](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は `post 42 by user 7` と改行です．
+[identifiers.lyr](/ja/playground/?example=full/identifiers) を開いて実行すると
+`post 42 by user 7` と改行が出ます．これで同じ人の投稿をたどれます．
 
-`main` を読むと，先に用意するのは投稿者の `author` で，先に表示するのは投稿の `reply` です．表示順を変えても番号の意味が分かるように，それぞれの接頭辞をどの関数が引き受けているか探してください．
+`main` で先に束縛するのは `author`，先に表示するのは `reply` です．
+番号の意味を示す接頭辞はどこから来るのでしょうか．
 
 ## 番号を取り出す場所を決める {#wrappers-formatting}
 
-`show_post` は `post_id n` で番号を取り出し，`emit "post "` に続けて `emit n` を呼びます．`show_user` は `user_id` を受け取り，先に `user ` と書きます．両方の関数で，何の番号かを表示するところまで型の違いを利用し，数字の書き方は共通の `emit` に任せています．
+`show_post` はパターン `post n` で番号を取り出し，`"post ${n}"` で表示を
+作ります．`show_user` はパターン `user n` で著者の番号を取り出します．
+二つの結果を `main` の文字列で組み合わせます．
 
-試しに `show_user author` を `show_user reply` にすると E11 になります．一方，`show_user` の中で接頭辞だけを `"post "` に書き換えても，元の呼び出しは検査を通ります．型が合っていても出力は `post 42 by post 7` になります．出力のテストには数字と一緒に接頭辞も残しましょう．
+`show_user` に `reply` を渡すと，利用者の番号が必要な場所に投稿の番号が
+来たため，Check が `N30` を報告します．引数を戻し，`show_user` の接頭辞だけを
+`post` に変えると，検査を通って `post 42 by post 7` と出ます．
+出力のテストには接頭辞も含めましょう．
 
 ## 表示した番号をもう一度使いたい {#wrappers-receipt}
 
-接頭辞を戻します．投稿番号を行末にも載せるため，`let _ := show_post reply;` の左辺で `_` を `last` に変えたとします．この値を使えば 42 を再利用できるでしょうか．
+接頭辞を戻し，`main` の閉じ引用符の直前に ` / ${show_post reply}` を
+加えます．表示は `post 42 by user 7 / post 42` です．最初の呼び出しでは
+識別子のコピーを使うので，もう一度 `reply` を使えます．
 
-数を受け取る `emit` は，42 を 10 で割った商の 4 を先に出力します．最後の式は余りの 2 に 48 を足した `write 50` です．その戻り値が `show_post` からも返るので，`last` は 50 です．末尾の改行の前に `let _ := emit " / ";` と `let _ := emit last;` を足すと，行末は ` / 50` になります．
-
-ここで `post_id last` と包み直せば投稿の型には戻せますが，別の投稿を指してしまいます．区切りの後の `emit last` を `show_post reply` に置き換えると，元の番号を使って ` / post 42` と表示できます．
+`let last := show_post reply;` と束縛して `show_post last` を呼ぶと
+どうなるでしょうか．最初の結果はすでに文字列です．表示用の文字列を
+再利用するなら，直接 `${last}` と書けます．
 
 ## 練習問題　編集者を記録する {#wrappers-editor}
 
-元の例に `let editor := user_id 9;` を加えます．投稿者に続けて ` edited by user 9` と表示するには，改行の前に何を足しますか．編集者の位置に投稿者を渡すミスは検査で見つかるでしょうか．
+`println` の前に `let editor := user 9;` を加えます．投稿を編集した人を
+表示するには，文字列の末尾に何を加えればよいでしょうか．
 
-答えは `let _ := emit " edited by ";` と `let _ := show_user editor;` です．後者に `author` を渡しても，どちらも `user_id` なので検査を通ります．投稿者と編集者が同じ人の履歴だけでは，誤った表示も正しく見えます．別の人が編集した履歴を一つ残し，7 と 9 がそれぞれどの語の後に現れるか確かめます．
+` edited by ${show_user editor}` と加えます．ここで `author` を渡しても，
+両方とも `user_id` 型なので検査は通ります．別の人が編集した投稿を残し，
+7 と 9 の前にどの言葉が来るか確かめましょう．
 
 ## 参照資料 {#section-4}
 
 :::sources
 [Lyren · Declarations](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/elaborate/declarations.md) ·
-[Typed identifiers](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/identifiers.lyr)
+[Typed identifiers](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/identifiers.lyr)
 :::

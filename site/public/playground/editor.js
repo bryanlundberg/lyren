@@ -288,6 +288,13 @@ const examples = {
   'full/order':t('Read JSON','JSON を読む'), 'full/tax':t('Decimal numbers','十進数の計算'),
   'full/site':t('Web page','Web ページ')
 }
+const workshops = {
+  'full/count':t('Lines, words and bytes','行，単語，バイト'),
+  'full/clauses':t('Message size','メッセージの長さ'),
+  'full/uppercase':t('Part labels','部品ラベル'),
+  'full/identifiers':t('Post bylines','投稿と著者'),
+  'full/frames':t('Framed input','フレームの読み取り')
+}
 const examplesInS0 = {
   uppercase:t('Uppercase','大文字に変換'), count:t('Word count','単語を数える'),
   frames:t('Framed input','フレームの読み取り'), clauses:t('Clauses','パターンと節'),
@@ -354,6 +361,7 @@ $('reset').onclick = () => {
 }
 example.onchange = () => choose(example.value)
 group(t('Examples','サンプル'),Object.entries(examples))
+group(t('Workshops','実習'),Object.entries(workshops))
 group(t('Examples in S0','S0 のサンプル'),Object.entries(examplesInS0))
 try {
   const items = await (await fetch('/playground/examples/index.json')).json()

@@ -1,0 +1,65 @@
+// Each record gives a byte count, a colon, the payload and a comma.
+let env.core.(
+  array.(slice),
+  effect.(diverge, log),
+  io.(println),
+  num.(u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+
+let input := "5:hello,5:lyren,\n12:cut short,"
+
+let frame := (
+  | payload (u32, u32)
+  | refused (u32, string)
+)
+
+let main :=
+  | () -> match str.len input with
+    | n when 1024 < n -> println "input over 1024 bytes"
+    | _               -> frames input 0
+
+// One line per complete record. Stop at the first refusal, keeping the
+// output of earlier records.
+let frames : str -> u32 -> () / log, diverge :=
+  | text i -> match skip (str.bytes text) i with
+    | at when at < str.len text -> (
+      match length_at (str.bytes text) at at 0 with
+        | payload (start, stop) -> (
+          // The colon and comma guarantee character boundaries.
+          match str.slice start stop text with
+            | ok part -> println "${part}"
+            | err _   -> println "invalid text";
+          frames text (stop + 1)
+        )
+        | refused (offset, why) -> println "error at byte ${offset}: ${why}"
+    )
+    | _                         -> ()
+
+let skip : bytes -> u32 -> u32 :=
+  | data i when i < slice.len data -> (
+    match data[i] with
+      | 10 -> skip data (i + 1)
+      | _  -> i
+  )
+  | _ i -> i
+
+let length_at : bytes -> u32 -> u32 -> u32 -> frame :=
+  | data first at n when at < slice.len data -> (
+    match u32 data[at] with
+      | _ when 1024 < n    -> refused (first, "length over the buffer")
+      | 58 when at = first -> refused (at,    "no length")
+      | 58                 -> payload_at data (at + 1) n
+      | b when b - 48 < 10 -> length_at data first (at + 1) (n * 10 + b - 48)
+      | _                  -> refused (at, "not a digit")
+  )
+  | _ _ at _ -> refused (at, "no colon")
+
+let payload_at : bytes -> u32 -> u32 -> frame :=
+  | data start n when start + n < slice.len data -> (
+    match data[start + n] with
+      | 44 -> payload (start, start + n)
+      | _  -> refused (start + n, "no comma")
+  )
+  | _ start _ -> refused (start, "frame past the input")

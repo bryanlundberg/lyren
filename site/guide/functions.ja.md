@@ -82,31 +82,43 @@ Playground で開く
 
 受信箱の一覧を作ります．手元に本文が届いている項目もあれば，長さだけが先に届く項目もあります．一覧には空なら `zero`，データがあれば `some bytes` と表示します．本文が届いた途端にラベルが変わってしまうと，利用者は内容が変わったと誤解するかもしれません．二つの入力から同じラベルを作る方法を考えましょう．
 
-S0 の例 [clauses.lyr](/ja/playground/?example=clauses) を Playground で開き，標準入力は空にします．`main` の二つの `print` は，それぞれラベルの先頭を表す位置 0 から書き始めます．[テストの期待値](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr)は 1 行目が `zero`，2 行目が `some bytes` です．改行は `describe` が返す各ラベルの末尾に入っています．
+[clauses.lyr](/ja/playground/?example=full/clauses) を開いて実行しましょう．
+1 行目は `zero`，2 行目は `some bytes` です．`println` が改行を加えます．
+`message` の作り方が二つあることに注目してください．
 
-## 型で節を絞り，長さで文言を決める {#functions-domain}
+## 構築子で節を選び，長さで表示を決める {#functions-domain}
 
-`describe "lyren"` の引数はバイト列を表す `bytes` です．コンパイラはこの型から `(text : bytes)` の節を選べます．ここで `text` は本文全体です．`size text` が返す 5 は `u32` なので，次の `describe` は数を受け取る二つの節を使います．5 は 0 に一致せず，残りを引き受ける `_` で `some bytes` に決まります．
+`body "lyren"` の構築子 `body` が本文を持ちます．パターン `body text` で
+本文に名前を付け，`str.len text` で 5 バイトと分かります．
+`label 5` では 0 に一致せず，ワイルドカードの節に進みます．
 
-同じ名前をもう一度呼んでも，本文の長さを何度も測ることはありません．数の節はどちらも直接ラベルを返します．2 番目の呼び出しを `print (describe 5) 0` に変えると，長さだけが届いた場合を試せます．出力の 2 行目を比べてください．
+2 番目の呼び出しを `println (describe (length 5))` に変えてみてください．
+`length` の節は数が分かっているので，そのまま `label` を呼べます．
+2 行目の表示は変わりません．
 
 ## 1 バイトだけを特別扱いする {#functions-singular}
 
-一覧で短い本文を見つけやすくするため，数の 0 の節と `_` の節の間に `| (1 : u32) : bytes -> "one byte\n"` を足します．二つの引数を `"X"` と `1` にすると，どちらの行にも `one byte` が出ます．文言の変更は一か所で済みました．
+`label` のワイルドカードの前に `| 1 -> "one byte"` を挿入します．
+`describe` に `body "X"` と `length 1` を渡すと，両方の行に
+`one byte` と出ます．変更したのは 1 か所だけです．
 
-この設計では，長さが等しい本文は全部同じ扱いです．たとえば空白一つの本文も `"X"` と同じ表示になります．空白だけの本文を空と見なすには，内容を調べられる段階で判定する必要があります．長さしか分からない一覧では，その判定を保留する手もあります．
+空白 1 個の本文と `"X"` の表示は同じです．空白しかない本文を空と扱うなら，
+いつ判定できるでしょうか．長さだけが届いた段階では本文を待つ必要があります．
 
 ## 練習問題　数字のゼロを受信する {#functions-zero-text}
 
-追加した節を残し，`describe` に順に `"0"` と `0` を渡します．各行のラベルは何でしょうか．さらに数の `_` の節を消すと，この 2 件だけなら検査を通るでしょうか．
+新しい節を残して `body "0"` と `length 0` を `describe` に渡しましょう．
+どの表示になりますか．`label` のワイルドカードを消すとどうなりますか．
 
-答えは `one byte` と `zero` です．引用符の中の数字は 1 バイトの本文です．数の 0 は長さそのものです．`_` を消すと [E53](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/clauses/README.md#diagnostics-and-negative-replay) になります．たとえば長さ 2 に一致する節がありません．検査ではその型で受け取れる値をすべて扱う必要があります．
+数字の文字は 1 バイトです．長さとして渡した値は 0 です．表示は順に
+`one byte` と `zero` です．ワイルドカードを消すと `N30` が出ます．
+`label` は 2 などほかの長さにも答える必要があります．
 
-[次の章](/ja/learn/guards/)では ガードを順に調べて，先頭のバイトに対応する記号を選びます．
+[次の章](/ja/learn/guards/)では順番にガードを試して，先頭バイトの印を選びます．
 
 ## 参照資料 {#section-4}
 
 :::sources
 [Lyren · Output](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#output) ·
-[S0 · Evaluation](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#evaluation)
+[Message labels](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/clauses.lyr)
 :::

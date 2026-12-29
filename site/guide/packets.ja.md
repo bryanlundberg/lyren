@@ -88,13 +88,13 @@ Playground で開く
 
 ## コンマの欠落を検出する位置 {#frame-end}
 
-S0 の[フレームの解析例](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/frames.lyr)では，長さを表す十進数，コロン，本文，コンマの順に読みます．`2:AZ,` の先頭を位置 0 とすると，本文は位置 2 から始まり，コンマは位置 4 に来ます．`payload_at` で数える残り 3 バイトは，本文 2 バイトと区切り 1 バイトにぴったりです．`AZ` を出力し，位置 5 から処理を続けます．
+[フレームの解析例](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/frames.lyr)では，長さを表す十進数，コロン，本文，コンマの順に読みます．`2:AZ,` の先頭を位置 0 とすると，本文は位置 2 から始まり，コンマは位置 4 に来ます．`payload_at` で数える残り 3 バイトは，本文 2 バイトと区切り 1 バイトにぴったりです．`AZ` を出力し，位置 5 から処理を続けます．
 
 コンマを消すと残りは 2 バイトです．本文の先頭の位置 2 で `frame past the input` と報告されます．今度はコンマを `!` に置き換えます．残りが 3 バイトあるので位置 4 を調べることができ，そこで `no comma` と報告されます．報告された位置の違いから，どちらの検査が先かを読み取れます．
 
 ## 実習　途中で止まった一括取り込みを調べる {#batch-import}
 
-[フレームの読み取り](/ja/playground/?example=frames)を開き，標準入力をそのまま実行します．1 行目は `5:hello,5:lyren,`，2 行目は `12:cut short,` で，末尾に改行はありません．取り込み先には最初の 2 件がもう届いています．どこを直し，どこから送り直せばよいでしょうか．
+[フレームの読み取り](/ja/playground/?example=full/frames)を開き，`input` を変えずに実行します．1 行目は `5:hello,5:lyren,`，2 行目は `12:cut short,` で，末尾に改行はありません．取り込み先には最初の 2 件がもう届いています．どこを直し，どこから送り直せばよいでしょうか．
 
 出力の最初の 2 行は `hello` と `lyren`，3 行目は `error at byte 20: frame past the input` です．先頭の 2 件は各 8 バイトで，間に区切りの改行はありません．続く LF を `frames` が読み飛ばすので，3 件目の長さは位置 17，本文は `12:` の後の位置 20 から始まります．エラーの位置から送り直すと長さの欄が抜けてしまいます．
 
@@ -108,13 +108,19 @@ S0 の[フレームの解析例](https://github.com/ubugeeei-prod/lyren/blob/mai
 
 失敗したら次のコンマまで飛ばす案を，正常な `3:a,b,1:X,` で検討します．最初の本文は位置 2 から 4 の `a,b` です．位置 3 のコンマで切ると，次の長さを `b` から読もうとしてしまいます．長さに従えば位置 5 が区切りで，出力は順に `a,b` と `X` の 2 行です．
 
-位置 3 のコンマを LF 1 個に替えてみましょう．本文の長さは同じまま，表示は `a`，`b`，`X` の 3 行になります．出力の行数を受領した件数として記録すると，再送の判断を誤ります．件数を数えるなら `payload` の枝で 1 件ずつ数えます．
+`"3:a\nb,1:X,"` で位置 3 を LF 1 個に替えてみましょう．本文の長さは同じまま，表示は `a`，`b`，`X` の 3 行になります．出力の行数を受領した件数として記録すると，再送の判断を誤ります．件数を数えるなら `payload` の枝で 1 件ずつ数えます．
 
 ## 課題　先頭の成功も消える境界を探す {#batch-capacity}
 
 `1:A,` に LF を 1020 個続けた場合と，1021 個続けた場合の出力を紙の上で予想してください．どちらも先頭のレコードは正しく書けています．
 
-合計 1024 バイトなら，`fill` の次の読み取りで入力が尽きます．`frames` は `A` と改行を出し，残りの LF を読み飛ばします．もう 1 バイトあると `fill` はそれを格納せずに 1025 を返します．`main` で `input over 1024 bytes` と改行だけを出し，解析を始める前に終わります．
+合計 1024 バイトなら，`frames` は `A` と改行を出し，残りの LF を読み飛ばします．
+もう 1 バイトあると，解析の前に `main` の長さの検査に引っかかります．
+出力は `input over 1024 bytes` と改行だけです．
+
+長さはバイト単位です．`"3:あ,"` と `"1:あ,"` で試しましょう．
+前者は「あ」を出力します．後者では位置 3 が文字の途中です．
+文字列を切り出す前にその位置で `no comma` が出ます．
 
 ## 仕上げの課題　欠損を見分ける {#project}
 
@@ -128,5 +134,5 @@ S0 の[フレームの解析例](https://github.com/ubugeeei-prod/lyren/blob/mai
 
 :::sources
 [Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing) ·
-[Frame parser](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/frames.lyr)
+[Frame parser](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/frames.lyr)
 :::

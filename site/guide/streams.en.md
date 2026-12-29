@@ -91,9 +91,9 @@ After writing, match the original `b`. For 46 finish with `scan (count + 1)`. Fo
 
 ## Workshop — count words in a manuscript delivered in parts {#word-tally}
 
-A long manuscript arrives in several pieces. You want to discard each piece as it arrives and still report lines, words and bytes for the whole manuscript. Open [Word count](/playground/?example=count) and establish the result for one uninterrupted input. The first line reads `one two` and the second reads `three`. Both end with a newline.
+A long manuscript arrives in several pieces. You want to discard each piece as it arrives and still report lines, words and bytes for the whole manuscript. Open [Lines, words and bytes](/playground/?example=full/count) and find the string named `input`. Run it in one piece first. The first line reads `one two` and the second reads `three`. Both end with a newline.
 
-Work out the three fields of the `tally` that `main` unpacks. There are two LF bytes for `line_end` to count and three words. The first line takes eight bytes including the space and LF, the second six. Expect `2 3 14` followed by a newline. Delete just the last LF and you get `1 3 13`. You can still see two lines on screen. This counter measures line endings.
+Work out the three fields of the `tally` returned to `main`. There are two LF bytes for `line_end` to count and three words. The first line takes eight bytes including the space and LF, the second six. Expect `2 3 14` followed by a newline. Delete just the last LF and you get `1 3 13`. You can still see two lines on screen. This counter measures line endings.
 
 ## Decide what to carry across a break {#word-carry}
 
@@ -117,5 +117,5 @@ Only 9, 10 and 32 map to `gap` in `place_of`. The dot is 46, so the two single w
 
 :::sources
 [S0 · Nested calls](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#nested-calls) ·
-[Uppercase](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/uppercase.lyr)
+[Lines, words and bytes](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/count.lyr)
 :::

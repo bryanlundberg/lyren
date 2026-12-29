@@ -65,13 +65,18 @@ Remove the quotes from `"76"` and press Check in Playground. The declaration ask
 
 Give each seat a letter. Put a space between seats in the same row and a newline at the end of each row. This tiny venue has A and B in front and C behind them. Before you send the plan to the printer, check that the program receiving it can see two rows and three seats.
 
-Use the S0 example [count.lyr](/playground/?example=count) as your inspector. Open it in Playground in another tab. First give it two lines of standard input, `one two` and `three`. Press Return after the last line too. The [recorded test result](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr) is `2 3 14`. The columns count newlines, words and bytes, in that order. The first line takes eight bytes including the space and newline. The second takes six.
+Open [count.lyr](/playground/?example=full/count) in another tab. Run
+it with `input` set to `"one two\nthree\n"`. The result is `2 3 14`.
+The columns count newlines, words and bytes, in that order. The first
+line takes eight bytes including the space and newline. The second takes six.
 
 ## Write out the seats {#hello-seat-bytes}
 
 In the original tab, use `"A B\nC"` for `letter` and keep `println letter`. The `\n` ends the first row and `println` ends the second. Sketch the seats on paper and draw a circle wherever a space or newline goes. Three letters and three circles give you six bytes.
 
-Run the program and transfer the output, including its final newline, to standard input in the other tab. Expect `2 3 6`. What if every seat needs a two-letter name? Keep the spaces and you still have three words. The lines `AA BB` and `CC` give `2 3 9`.
+To count the exact output, set `input` in the other tab to `"A B\nC\n"`.
+Expect `2 3 6`. What if every seat needs a two-letter name? Keep the spaces
+and you still have three words. Try `"AA BB\nCC\n"` to get `2 3 9`.
 
 ## Exercise — a wider aisle and the number of seats {#hello-aisle}
 

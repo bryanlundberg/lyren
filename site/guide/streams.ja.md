@@ -91,9 +91,9 @@ Playground で開く
 
 ## 実習　原稿を分けて単語を数える {#word-tally}
 
-長い原稿が何回かに分かれて届きます．先に届いた分を捨てても，最後に原稿全体の行数，単語数，バイト数を報告できるようにしましょう．[単語を数える](/ja/playground/?example=count)を開き，まず分割しない場合の答えを確かめます．入力は 1 行目が `one two`，2 行目が `three` で，両方の末尾に改行があります．
+長い原稿が何回かに分かれて届きます．先に届いた分を捨てても，最後に原稿全体の行数，単語数，バイト数を報告できるようにしましょう．[行，単語，バイト](/ja/playground/?example=full/count)を開き，`input` を分割せずに実行します．入力は 1 行目が `one two`，2 行目が `three` で，両方の末尾に改行があります．
 
-`main` が取り出す `tally` の 3 項目を順に求めます．`line_end` が数える LF は 2 個，単語は 3 個です．最初の行は空白と LF を含めて 8 バイト，次は 6 バイトなので，出力は `2 3 14` と改行です．最後の LF だけを消すと `1 3 13` になります．画面では依然として 2 行に見えても，この集計で数えるのは行末の印です．
+`main` が受け取る `tally` の 3 項目を順に求めます．`line_end` が数える LF は 2 個，単語は 3 個です．最初の行は空白と LF を含めて 8 バイト，次は 6 バイトなので，出力は `2 3 14` と改行です．最後の LF だけを消すと `1 3 13` になります．画面では依然として 2 行に見えても，この集計で数えるのは行末の印です．
 
 ## 境目で引き継ぐ値を選ぶ {#word-carry}
 
@@ -117,5 +117,5 @@ Playground で開く
 
 :::sources
 [S0 · Nested calls](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#nested-calls) ·
-[Uppercase](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/playground/examples/uppercase.lyr)
+[Lines, words and bytes](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/count.lyr)
 :::

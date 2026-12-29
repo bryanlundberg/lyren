@@ -90,19 +90,26 @@ For `"7"`, the byte is 55. The subtraction gives the number 7 and interpolation 
 
 ## Workshop — capitalize parts labels {#guards-labels}
 
-Prepare labels for a shelf. Convert lowercase ASCII letters in part numbers to capitals and keep digits, hyphens and spaces in place. Open the S0 program [uppercase.lyr](/playground/?example=uppercase) in Playground. Start with the [test input](https://github.com/ubugeeei-prod/lyren/blob/main/tests/compiler/playground/programs.lyr), `hello, playground` followed by a newline. Expect `HELLO, PLAYGROUND` and a newline. Conversion continues on both sides of the comma and the single space survives.
+Prepare labels for a shelf. Open [uppercase.lyr](/playground/?example=full/uppercase)
+and run the program with `"hello, playground\n"`. The result is
+`HELLO, PLAYGROUND` and a newline. The comma and space stay in place.
 
-Now try `az-19 B`. Of the values read by `copy`, only the end marker never reaches `upper`. The rest pass through one at a time. Only the first two bytes change. How can one guard check both ends of the lowercase alphabet?
+Set `input` to `"az-19 B"`. The loop appends the result of `upper` to a
+vector for each byte. It turns the vector back into text after the last
+byte. How can one guard check both ends of the lowercase alphabet?
 
 ## Measure the distance from a {#guards-distance}
 
 In `byte - 97 < 26`, the 97 is the position of `a`. Counting from there puts `a` itself at 0 and `z` at 122 minus 97, or 25. Both distances are below 26, so subtract 32 from each original value. The results are 65 and 90, giving the label `AZ-19 B`. The two subtractions serve different purposes. One tests membership and the other produces the output.
 
-What about the hyphen at 45? Subtracting 97 from 45 on paper gives a negative number. Under the [S0 arithmetic rules](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#evaluation), subtracting one from zero in `u32` wraps around to 4294967295. Going 52 below zero lands at 4294967244. That fails the test against 26, so the last arm returns the original 45.
+The hyphen has value 45. Here `byte` has type `u8`, so subtracting 97
+wraps around to 204. That fails the comparison with 26. The last arm
+keeps the original 45. The bytes of a multibyte character also fall
+outside the lowercase range. Try `"あéx"` to get `あéX`.
 
 ## Preserve the x between dimensions {#guards-dimensions}
 
-The printer asks to keep the lowercase letter in dimensions like `3x4`. Insert `| 120 -> byte` immediately before the guard in `upper`. The 120 stands for `x`. Now `ab 3x4` becomes `AB 3x4`. Move that line just below the guard. By the time you reach it, the guard has already handled 120 as a lowercase letter at distance 23. The result is `AB 3X4`.
+The printer asks to keep the lowercase letter in dimensions like `3x4`. Insert `| 120 -> 120` immediately before the guard in `upper`. The 120 stands for `x`. Now `ab 3x4` becomes `AB 3x4`. Move that line just below the guard. By the time you reach it, the guard has already handled 120 as a lowercase letter at distance 23. The result is `AB 3X4`.
 
 Putting the exception first is convenient if you want to preserve every `x`. What happens in a warehouse where part numbers can contain an `x` too?
 
@@ -116,5 +123,5 @@ The rule gives `Ax 3x4 3xA`. The target is `AX 3x4 3XA`. The last two items shar
 
 :::sources
 [Lyren · Indexing](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/30-execution.md#indexing) ·
-[S0 · I/O](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md#evaluation)
+[Part labels](https://github.com/ubugeeei-prod/lyren/blob/main/site/guide/examples/std/uppercase.lyr)
 :::

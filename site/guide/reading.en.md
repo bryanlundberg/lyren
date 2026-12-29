@@ -95,31 +95,43 @@ Try `println (signal (45 < 43))`. The comparison gives `false`, the matching cla
 
 ## Workshop — read the contract of a size label {#describe-labels}
 
-You need a short label for the size of a transfer. Sometimes you have the data and sometimes the sender has supplied only a length. Open the S0 example [Clauses](/playground/?example=clauses) and find the definition of `describe`, a candidate for both jobs. The inputs in this example live in `main`. Leave standard input empty.
+You need a short size label for a transfer. Sometimes you have the data
+and sometimes the sender supplies only a length. Open [Message size](/playground/?example=full/clauses).
+Find `message` and its two constructors.
 
-Cover the final `0` in each call to `print` with your finger. It gives the position where printing starts. Inside the remaining parentheses, `describe ""` and `describe "lyren"` choose the labels. Run the example and expect `zero` on the first line and `some bytes` on the second. Both newlines come from the strings that `describe` returns.
+Run the example. The first line says `zero` and the second says
+`some bytes`. Both newlines come from `println`. Which function decides
+what the labels say?
 
-## Group clauses with the same name by type {#describe-groups}
+## Follow the two constructors to a common result {#describe-groups}
 
-Can the second row, `(_ : u32)`, catch calls intended for `(text : bytes)` below it? Divide a sheet of paper into two columns. Copy the two `u32` clauses on the left and the single `bytes` clause on the right. The argument type at each call determines the column at compile time.
+Copy the two clauses of `describe` side by side. The `body` arm takes
+a string and the `length` arm takes a number. Both pass a `u32` to
+`label`. Circle the expression that computes that number in each arm.
 
-The argument `"lyren"` takes us to the right column. There `size text` gives 5. The next call to `describe` takes a `u32`, so move to the left column. Only now do we test for zero. The value 5 matches the remaining case, `_`. Calling the same name again never sends us back to measure the string a second time.
+For `body "lyren"`, the byte count is 5. The first pattern in `label`
+tests for 0, so 5 reaches the wildcard. A `length 5` message skips
+the count and reaches the same pattern.
 
 ## Try two routes to the same label {#describe-routes}
 
-Change the first call to `describe 0` and the second to `describe 5`. Both start in the left column and the display stays the same. A caller with just a length can get the label without manufacturing five bytes of data.
+In `main`, use `length 0` and `length 5` in place of the two bodies.
+You can now predict the display without knowing the spelling of either message.
 
-What about `describe "0"`? There is one byte between the quotes, so the number passed to the left column is 1. The result reads `some bytes`. If the sender supplies a length written in decimal digits, you still need a separate step to parse those digits as a number.
+What about `body "0"`? It contains one byte and gives `some bytes`.
+If the sender writes the length using decimal digits, you still need
+a separate step to parse those digits as a number.
 
 ## Exercise — give a single byte its own label {#describe-singular}
 
-Display `one byte` only for length 1. Add just one row to the definition so it works for both raw data and a length. Which arguments would you use to check your change?
-
-Insert `| (1 : u32) : bytes -> "one byte\n"` immediately before the `(_ : u32)` row. Both `describe "A"` and `describe 1` should return `one byte` with a trailing newline. Try the original empty string and `"lyren"` as well to check that lengths on either side still get their old labels. With only those two original examples, you could delete the new row without noticing.
+Add `| 1 -> "one byte"` immediately before the wildcard in `label`.
+Check `body "A"` and `length 1`, then the original empty string and
+`"lyren"`. Which of these tests would catch an accidental deletion of
+the new clause? Only the first two visit it.
 
 ## Follow the computation into machine code {#lowering}
 
-Undo the edit and press Run. C0 translates the source to an intermediate instruction stream called B0. The Wasm backend turns B0 into the module your browser executes.
+For this step, open the [S0 version](/playground/?example=clauses) and press Run. C0 translates the source to an intermediate instruction stream called B0. The Wasm backend turns B0 into the module your browser executes.
 
 Select a block in the B0 tab and switch to x86-64. The Linux backend turns the same B0 into machine code. It reserves 64 bytes per instruction. The first starts at `0x400140`, the next at `0x400180`. The listing skips the NOPs that fill unused space.
 

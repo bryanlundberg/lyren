@@ -146,6 +146,15 @@ in `main`. The worker checks all four sign choices, the fixed maps and the
 polynomial for orbits of size one, two and four. The separate
 [general project](../lyren/examples/galois/) uses S0.
 
+The tutorial workshops use `full/count`, `full/uppercase`, `full/frames`,
+`full/clauses` and `full/identifiers`. The [Playground build](tools/playground.lyr)
+copies them from [the guide programs](guide/examples/std/). The shorter
+names still open the S0 programs, including the machine code exercise in
+[Reading Lyren](guide/reading.en.md#lowering). After a site build, run
+`node --test --test-name-pattern="tutorial workshops" site/tests/worker.cjs`
+to compare the two dialects on sample edits. Record the default output
+in the [CLI transcript](guide/examples/std/transcript.txt).
+
 Edit `input` in the [compiler workshop](guide/ex-compiler.en.md) to try a
 translation. The [native suite](tests/compiler_project.lyr) checks 30 fixed
 cases and 2,916 generated cases against independently computed output.
