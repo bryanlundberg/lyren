@@ -243,6 +243,28 @@ vary the second argument. Check the low word of 8388607 × 8388606 / 2.
 Compare both module size and time. Fewer Wasm instructions do not
 guarantee a faster loop after a second compiler lowers it.
 
+### Packed indices
+
+The upper part of `(i × k) | r` or `(i × k) xor r` is i if k is
+a power of two, r is below k and i × k fits in a word. Then every
+possible set bit of r lies below every possible set bit of the
+product. Both operations agree with addition and the
+[record test](#fields-of-a-record) applies in either order.
+
+An unsigned right shift supplies k through its low five count bits.
+An unsigned division must have a single known power of two as its
+divisor. For example, `(1 × 3) xor 1` is 2 and its quotient by 3 is
+zero. A common variable stride of 2 or 3 is insufficient as well.
+
+In [packed_indices](../../tests/compiler/coda/graph/modules/packed_indices.coda)
+`toggled` uses an unknown count whose low five bits always give 2.
+In `wrapped`, shifting 2^28 left four places loses the whole index.
+The field can still be recovered, but the index cannot.
+
+To time `loop` alone, widen its trip mask to 8388607 and vary the tag.
+For 8388607 turns the sum must have the same low word as in the
+[low field loop](#packed-fields).
+
 ## Scaled indices
 
 Multiplying by a power of two shifts both masks left. A bit shifted

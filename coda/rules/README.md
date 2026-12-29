@@ -73,6 +73,7 @@ not zero, since the program stops there otherwise.
 | `(x * k) / k` for a positive k when the unsigned product fits | ranges | `scaled_index` |
 | Quotient and remainder of `i * k + r` by k when r < k and the sum fits | ranges | `record_parts` |
 | A low field joined to an aligned word with addition, OR or XOR | ranges | `low_field`, `field_of_or`, `field_of_xor` |
+| The index above a low field when the product fits | ranges | `index_of_or`, `index_of_xor` |
 | Low bits after wrapping, adding and scaling by a multiple of 2^t | [bit facts](../graph/bit_facts.lyr) | [`keep_low`, `low_sum`, `low_scale`](fold.lyr) |
 | Low bits of a product with both factors variable | [product masks](../graph/bounds.md#bits-of-a-word) | [`low_product`](fold.lyr) |
 | Low bits when both factors are affine in the same value | [affine products](../graph/bounds.md#products-of-affine-forms) | [`low_quadratic`](fold.lyr) |
