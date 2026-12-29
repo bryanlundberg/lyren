@@ -457,11 +457,11 @@ the case count before adding one.
 [affine.lyr](affine.lyr) writes an i32 as `scale * base + offset` modulo 2^32.
 Walk back up to eight sums, differences, products or left shifts with a
 literal. [even](even.lyr) uses this form for steps and [abreast](vectors.md#loops-in-lanes)
-for addresses. For a common base, subtract scales and offsets first.
-Equal scales give a constant. Otherwise map the current interval of the
-base through the difference, even if the operands predate the
-[branch](../../tests/compiler/coda/graph/loops.md#path-differences).
-Wrapping still prevents inferring unsigned order from a difference.
+for addresses. Map the base interval at the [use](../../tests/compiler/coda/graph/loops.md#path-differences)
+through the difference of the two forms. Equal scales give a constant.
+For [unsigned order](../../tests/compiler/coda/graph/loops.md#unsigned-order)
+compare the two words at each end and on both sides of each wrap.
+A difference modulo 2^32 alone cannot tell which word is smaller.
 
 [evolution.lyr](evolution.lyr) looks for a non-entry header with all initial
 edges seen and exactly one jump still to come. If the next value has the

@@ -481,3 +481,30 @@ modulo 1, 2, 4, 8, 16, 32 and 64. For each of the 8,128 combinations,
 enumerate a full cycle of remainders and check the greatest overshoot.
 Place the limit where exactly that much space remains, then try one unit
 less when the overshoot is positive. Also check steps 2^31 and 2^32 − 2.
+
+## Unsigned order
+
+Run `ranges dead` on [word_order](modules/word_order.coda). Compare
+[the result](modules/word_order_less.coda), [edits](remaining.txt),
+[calls](arithmetic.txt) and [instruction counts](steps.txt).
+
+For `a <u b`, take the positive part of the ordinary difference b − a
+after reducing each word. A minimum above zero proves the test true.
+A maximum of zero proves it false. Between consecutive wraps the
+ordinary difference is linear and its positive part is monotone.
+[distances.lyr](distances.lyr) checks both extrema by repeated addition
+on the 180,000 inputs used for [trip peaks](#trip-peaks). The maximum
+also bounds [scalar trip counts](#ordered-trip-bounds).
+
+In `tight`, 9x is below 8x + 8 for every x in 0..7. With 8x + 7 in
+`touch` the last input gives equality. The reverse test in `never`
+is always false. In `branch` both expressions predate the test on x.
+Only its true arm restricts x to 0..7. In `upper`, x is in −7..−1 on
+that arm. The edits also compare each expression with a literal.
+
+In `wrap` the two words alternate between the lower and upper halves
+together. In `jump` they separate at x = 2. In `middle` the comparison
+of 2x − 12 with x − 8 succeeds at both ends of 0..7 but fails at 4
+and 5. Keep the comparisons of independent bases and of x + 1 with
+x + 2 for unrestricted x. In `loop`, each visit restricts x to 0..7,
+so 8x is below 9x + 16. The trap and both products disappear.

@@ -1,6 +1,6 @@
-// Largest nonnegative distance from p + m*i to q + n*i for i in
+// Bounds on the positive part of the distance from p + m*i to q + n*i for i in
 // 0..width. Compute both words modulo 2^32 before comparing them.
-// Return the greatest word if the number of wraps is not bounded.
+// Return the full range if the number of wraps is not bounded.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.package.graph.bounds
@@ -8,19 +8,25 @@ let env.package.graph.bounds
 let env.package.graph.extrema.(greater, lesser)
 
 let {pub} peak : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | width m p n q -> (
+    let (_, high) := span width m p n q;
+    high
+  )
+
+let {pub} span : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | width m p n q -> match fits width m n with
-    | true  -> maximum width m p n q
+    | true  -> pieces width m p n q
     | false -> (
       // Doubling a scale near 2^31 gives a small step. The even
       // offsets have at least as many steps as the odd offsets.
       let x := m + m;
       let y := n + n;
       match fits (width / 2) x y with
-        | false -> bounds.most
+        | false -> (0, bounds.most)
         | true  -> (
-          let even := maximum (width / 2) x p y q;
-          let odd  := maximum ((width - 1) / 2) x (p + m) y (q + n);
-          greater even odd
+          let (a, z) := pieces (width / 2) x p y q;
+          let (b, w) := pieces ((width - 1) / 2) x (p + m) y (q + n);
+          (lesser a b, greater z w)
         )
     )
 
@@ -34,14 +40,17 @@ let fits : u32 -> u32 -> u32 -> bool :=
       | bounds.too_much -> false
   )
 
-// Between wraps the ordinary difference is linear. Take both ends
-// of every piece, including the indices on either side of each wrap.
-let maximum : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// Between wraps the ordinary difference is linear. Clamping it to
+// zero preserves monotonicity. Take both ends of each piece, including
+// the indices on either side of each wrap.
+let pieces : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | width m p n q -> (
-    let ends := greater (distance p q) (distance (p + m * width) (q + n * width));
-    let x    := before width m p;
-    let y    := before width n q;
-    let best := around width m p n q x ends;
+    let first := distance p q;
+    let last  := distance (p + m * width) (q + n * width);
+    let ends  := (lesser first last, greater first last);
+    let x     := before width m p;
+    let y     := before width n q;
+    let best  := around width m p n q x ends;
     match x = y with
       | true  -> best
       | false -> around width m p n q y best
@@ -59,11 +68,14 @@ let before : u32 -> u32 -> u32 -> u32 :=
     | _ when 0 - m < m -> p / (0 - m)
     | _                -> (bounds.most - p) / m
 
-let around : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let around : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
   | width m p n q i best -> match i < width with
     | false -> best
     | true  -> (
       let x := p + m * i;
       let y := q + n * i;
-      greater best (greater (distance x y) (distance (x + m) (y + n)))
+      let (low, high) := best;
+      let a := distance x y;
+      let b := distance (x + m) (y + n);
+      (lesser low (lesser a b), greater high (greater a b))
     )
