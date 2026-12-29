@@ -319,10 +319,11 @@ Two empty files leave the two header bytes and the entire tree.
 The controls also check the single-input parser and checker requests
 `I` and `C` with a NUL inside the input.
 
-After collecting the input, `--suite` runs `groups DIR/ --copies` and
-requires a quiet zero exit before checking the rows. After verifying the pin
-listing, the controls run `groups DIR/ --destruction`. The group checks
-the final solve request and the early settler request before returning.
+After collecting the input, `--suite` runs `groups DIR/ --controls` and
+requires a quiet zero exit before checking the rows. This runs the
+`--copies` checks and the [duplicate field controls](listings.md#duplicate-fields).
+After verifying the pin listing, the controls run `groups DIR/ --destruction`.
+The group checks the final solve request and the early settler request.
 The controls require quiet success before testing failed stages. Running
 both sets of checks in the group runner keeps the two programs below
 the [generator limit](../../../lyren/generate/arena.lyr).

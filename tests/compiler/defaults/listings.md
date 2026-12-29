@@ -106,3 +106,22 @@ test "$status" = 1
 test ! -s "$trial/out"
 echo "listing differs from tests/compiler/defaults/pins.txt" | cmp - "$trial/err"
 ```
+
+## Duplicate fields
+
+The [reader](check.lyr) accepts at most one occurrence of each field
+it uses on a row. Otherwise two readers could select different values
+for the same comparison. For example, adding a second `"rule": "scope"`
+after `"rule": "type"` in the row for `byte` used to leave the full listing
+unchanged. Now the comparator reports `rows: duplicate field` and exits 1.
+
+The [group controls](probes/probes.lyr) repeat each of `id`, `scenario`,
+`neighbor`, `status`, `rule` and `feature` with a conflicting value, the
+same value and an empty string. A space before the colon is allowed.
+The positive case uses `"id"` as a scenario description as well as a key.
+Only a key introduces a field. The reader still checks string syntax,
+so a missing closing quote has its own diagnostic.
+
+Run `groups DIR/ --controls` after building the comparator and the
+request filter. This includes `groups DIR/ --copies`, which can also run
+on its own without the comparator.
