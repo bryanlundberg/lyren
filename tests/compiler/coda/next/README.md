@@ -261,7 +261,7 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    `stop 1`), layouts, and frames with cells, arrays, `mut`
    places and closures, and boxes, vecs and providers with their drops: at the end of a
    scope, by a new value, by a move in one arm only and by a failure.
-   The seven loops in [joined_programs.txt](joined_programs.txt) also run for
+   The eight loops in [joined_programs.txt](joined_programs.txt) also run for
    100,000 turns each in one page. In `joined_replaced` the right side of
    `s := "${s}!"` reads either a literal or a joined text. Each turn compares
    the result to an independently constructed string, adding 1 for equal bytes
@@ -288,6 +288,12 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    in the empty field. The next write makes D before releasing C if present.
    At scope exit the local gives back A and the record gives back B and D.
    Check `ABCDcabdABDabd` against `boxed_refill` and run both paths in one page.
+   In `joined_wide` the first 32 leaves move together, including A. A local
+   takes C from the last of 64 leaves. Both locals end before the remaining
+   record, whose high word still owns B and, on one path, D in place of C.
+   The two paths give `ABCDcadbABCcab`. In [across_mask_words](place_programs.txt)
+   the replacement covers leaves 26 through 33 after either end moves.
+   [part_of_many](counter_refusals.txt) refuses the 65th owner.
    In `copied_slice` the copy of a slice holds a multibyte character and
    a zero byte after its original dies. Three copies per turn, without any
    interpolation, have to fit in one page over 100,000 turns. In

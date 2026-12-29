@@ -605,3 +605,55 @@ let step : u32 -> u32 / state, alloc, fail oom :=
 
 let main : () -> (u32, u32) / state, alloc, fail oom :=
   | () -> (step 0, step 1)
+
+=== across_mask_words
+// The last eight span both mask words. Move the last owner in one
+// arm and the first in the other before replacing all eight at once.
+// A whole write then sees either no owners or just one missing.
+let eight := new (
+  a : box u32, b : box u32, c : box u32, d : box u32,
+  e : box u32, f : box u32, g : box u32, h : box u32,
+)
+
+let many := (a : eight, b : eight, c : eight, d : eight)
+
+let row := (lead : box u32, fields : many)
+
+let make : u32 -> eight / alloc, fail oom :=
+  | n -> eight (
+    a := box n, b := box 2, c := box 3, d := box 4,
+    e := box 5, f := box 6, g := box 7, h := box (n + 1),
+  )
+
+let first : many -> eight :=
+  | m -> m.a
+
+let take : box u32 -> u32 :=
+  | (box n) -> n
+
+let step : u32 -> u32 / state, alloc, fail oom :=
+  | n -> (
+    let p := mut (row (
+      lead := box 1,
+      fields := many (a := make 10, b := make 20, c := make 30, d := make 40),
+    ));
+    let old := match n with
+      | 0 -> p.fields.d.h
+      | _ -> p.fields.d.a;
+    p.fields.d := make 50;
+    let kept := match n with
+      | 0 -> (
+        let all := p;
+        take all.fields.d.h
+      )
+      | _ -> take p.fields.d.a;
+    p := row (
+      lead := box 2,
+      fields := many (a := make 11, b := make 21, c := make 31, d := make 41),
+    );
+    let group := first p.fields;
+    kept + take old + take p.lead + take group.h
+  )
+
+let main : () -> (u32, u32) / state, alloc, fail oom :=
+  | () -> (step 0, step 1)

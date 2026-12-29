@@ -2,13 +2,13 @@
 // for `box` and `vec` owners in next_coda.
 //
 // The per-function drop stack follows the instance tables in `f`.
-//   - Each entry (32 bytes): (kind, ty, binder, vstart, vcount, state, flag_addr, taken)
+//   - Each entry (32 bytes): (kind, ty, binder, vstart, vcount, state, low, high)
 //     kind:  1 = SSA value slice, 2 = frame place addr, 3 = raw box block,
 //            4 = the provider in place before a scope, see providers.lyr
 //            5 = the block of a node whose parts have moved out, see nodes.lyr
 //            6 = the number of an open file, see kept_files.lyr
-//     state: 0 = moved/dead, 1 = live, 2 = dynamic frame flag at flag_addr, 3 = some parts
-//            have moved, see parts.lyr
+//     state: 0 = moved/dead, 1 = live, 2 = a frame flag, 3 = a static mask,
+//            4 = two frame flags. See parts.lyr for the last two words.
 //   - Snapshots store outer entries' static states across `match` arms.
 //   - Per-module `dr_fn_table` interns one iterative `rt_drop_<k>` helper per
 //     distinct owning type (emitted by `drop_emit.lyr`).
@@ -68,7 +68,9 @@ let dr_snap_base     := dr_entry_base + 8192
 
 let part_table_base  := dr_snap_base  + 8192
 
-let own_known_base   := part_table_base + 256
+let part_limit       := 64
+
+let own_known_base   := part_table_base + 8 * part_limit
 
 // Each group of four declarations has one byte of permanent answers
 // and a halfword of visits for the most recent search to touch it.
@@ -229,12 +231,13 @@ let dr_overwrite_slot : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
         let _      := ir_end_switch f flg cs 1 live_b 0 0;
         let _      := ir_enter_block f dead_b;
         let _      := coda_layout_store e f lhs_ty addr 0 vs at;
-        let whole  := emit_const32 e f (part_whole e f row at) at;
-        let _      := emit_store32 e f faddr whole at;
-        let _      := ir_end_jump f done_b 0 0;
-        let _      := ir_enter_block f live_b;
-        let _      := dr_overwrite_live e f addr lhs_ty vs at;
-        let _      := ir_end_jump f done_b 0 0;
+        let (low, _) := part_whole e f row at;
+        let whole := emit_const32 e f low at;
+        let _     := emit_store32 e f faddr whole at;
+        let _     := ir_end_jump f done_b 0 0;
+        let _     := ir_enter_block f live_b;
+        let _     := dr_overwrite_live e f addr lhs_ty vs at;
+        let _     := ir_end_jump f done_b 0 0;
         ir_enter_block f done_b
       )
   )
@@ -351,6 +354,11 @@ let dr_mark_moved : bytes -> bytes -> u32 -> u32 -> u32 :=
         let row   := dr_entry_row (found - 1);
         let state := load_word f (row + 20);
         match state with
+          | 4 -> (
+            let zero := emit_const32 e f 0 at;
+            let _    := emit_store32 e f (load_word f (row + 28)) zero at;
+            emit_store32 e f (load_word f (row + 24)) zero at
+          )
           | 2 -> emit_store32 e f (load_word f (row + 24))
             (emit_const32 e f 0 at) at
           | _ -> store_word f (row + 20) 0
@@ -377,7 +385,7 @@ let dr_any_live : bytes -> u32 -> u32 -> bool :=
       | false -> dr_any_live f (i + 1) n
 
 // Give each outer binding that `node` or a sibling after it mentions a flag in the frame
-// that says whether it is live (`state == 2`). It begins with the state before the
+// that says whether it is live (state 2 or 4). It begins with the state before the
 // branch: one arm may move what is live, or fill a moved place again. The siblings
 // count: callers pass the first arm of a match or the first step after an attempt.
 let dr_prepare_branch : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -392,15 +400,9 @@ let dr_promote_walk : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32
       let binder := load_word f (row + 8);
       let _      := match true with
         | _ when state = 2  -> 0
+        | _ when state = 4  -> 0
         | _ when binder = 0 -> 0
-        | _ when dr_ast_mentions_kids b e node binder 0 -> (
-          let faddr := fr_alloc_slot e f 4 4 at;
-          let (left, taken) := part_begin e f row at;
-          let _ := emit_store32 e f faddr (emit_const32 e f left at) at;
-          let _ := store_word f (row + 20) 2;
-          let _ := store_word f (row + 28) taken;
-          store_word f (row + 24) faddr
-        )
+        | _ when dr_ast_mentions_kids b e node binder 0 -> part_begin e f row at
         | _                                             -> 0;
       dr_promote_walk b e f node (i + 1) n at
     )
@@ -496,7 +498,10 @@ let dr_emit_one : bytes -> bytes -> u32 -> u32 -> u32 :=
     match state with
       | 0 -> 0
       | 1 -> dr_emit_entry_body e f kind ty vs vc at
-      | 3 -> part_drop e f row 0 faddr part_all at
+      | 3 -> part_drop e f row (0, 0) (faddr, load_word f (row + 28))
+        (part_all, part_all) at
+      | 4 -> part_drop e f row (part_flags e f row at) (part_all, part_all)
+        (part_all, part_all) at
       | _ -> (
         let flg    := emit_load32 e f faddr at;
         let drop_b := ir_new_block e f 0 0 at;
@@ -507,7 +512,7 @@ let dr_emit_one : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _      := ir_enter_block f drop_b;
         let _      := match load_word f (row + 28) with
           | 0     -> dr_emit_entry_body e f kind ty vs vc at
-          | taken -> part_drop e f row flg taken part_all at;
+          | taken -> part_drop e f row (flg, 0) (taken, 0) (part_all, 0) at;
         let _ := ir_end_jump f skip_b 0 0;
         ir_enter_block f skip_b
       )

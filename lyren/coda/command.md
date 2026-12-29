@@ -147,4 +147,4 @@ among those that `next_coda` refuses.
   fail](#functions-that-can-fail).
 - A name with `mut` in an arm of a sum without nodes. In `some (n : mut u32)` it is fine, and
   so is `element (_, (later : mut list))`.
-- A [part](parts.lyr) that moves out of a record with more than 31 parts that own something.
+- A [part](parts.lyr) that moves out of a record with more than 64 owning leaves.

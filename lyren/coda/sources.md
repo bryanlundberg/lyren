@@ -69,7 +69,9 @@
 10. [drops.lyr](drops.lyr) and [drop_emit.lyr](drop_emit.lyr) keep the owners of a function,
    the flags of those that only one arm moves, `box p` patterns and the drops of a failure,
    and emit one `rt_drop_<k>` for each type. An entry stands for a whole value, and
-   [parts.lyr](parts.lyr) keeps a mask of its live leaves. A write after a move drops
+   [parts.lyr](parts.lyr) keeps up to 64 live bits in the last two words of an
+   entry. Across branches a value with more than 32 leaves uses two frame flags.
+   Test the high word first even if the low word is empty. A write after a move drops
    only the live leaves under the target. It sets their bits and those of the leaves
    it restores, keeping the other fields as they were.
    [The refill cases](../../tests/compiler/coda/next/place_programs.txt) cover
