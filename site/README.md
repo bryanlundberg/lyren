@@ -147,6 +147,13 @@ The [worker tests](tests/worker.cjs) compare the output with the original
 they run both the starter and the suggested fix. Expect just `F` and `P`
 respectively, without a newline.
 
+The [header exercise](guide/native.en.md#batches) extends the
+[homepage model](ui/header_model.lyr) to whole batches in full Lyren.
+The [worker test](tests/worker/header.cjs) compares its bit sets with a
+queue of individual states. After building the site, run
+`node --test --test-name-pattern="header model" site/tests/worker.cjs`.
+Keep the S0 masks for thresholds 1, 2 and 3 in [assets.lyr](tests/assets.lyr).
+
 In the full [Galois workshop](guide/ex-galois.en.md), change the four digits
 in `main`. The worker checks all four sign choices, the fixed maps and the
 polynomial for orbits of size one, two and four. The separate

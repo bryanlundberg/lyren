@@ -106,11 +106,41 @@ With a threshold of two, we discover states zero, one, two and three. Consumptio
 
 Exercise: can a threshold of three cause a short read? No. The mask is still 15. Yet if the sender stops after two bytes, the receiver can wait forever. The property we checked says nothing about progress.
 
+## Try a whole batch at a time {#batches}
+
+Open [Header model](/playground/?example=full/header_model) in the Playground.
+Each call to `check` gives the capacity, the bytes that must arrive together
+and the minimum number of bytes before a read. A read still consumes two.
+The first three calls reproduce the homepage masks.
+
+| Call | Mask | Waiting | Stuck |
+| --- | --- | --- | --- |
+| `check 3 1 1` | 31 | 0 | 0 |
+| `check 3 1 2` | 15 | 0 | 0 |
+| `check 3 1 3` | 15 | 4 | 0 |
+| `check 3 2 3` | 5 | 4 | 4 |
+| `check 4 3 2` | 31 | 0 | 0 |
+
+Each column is a set of occupancies. A value of 4 means bit 2 alone is
+set. In `waiting`, a complete header is present but the guard prevents a
+read. In `stuck`, neither action is possible. For `3 1 3`, another byte
+can arrive when two are present. For `3 2 3`, two more bytes would take
+the occupancy to four. The next batch cannot fit and the read cannot start.
+
+Only `mask` includes the short-read flag. The flag is the bit just above
+the capacity. With capacity four it has value 32, so 31 in the last row
+means all five occupancies are reachable without a short read. Follow
+`0 → 3 → 1 → 4 → 2` to see why a read can make another arrival possible.
+
+Change the fourth call to `check 3 2 2`. The mask stays 5 and both other
+columns become zero. Try batch sizes from 1 to the capacity. A `u32` has
+room for occupancies 0 through 30 and one flag.
+
 ## Prove a fact for every chunk size {#theorem}
 
 Some questions need no new run for a different capacity. In [bounds.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/dependent/bounds.lyr), `in_chunk` takes evidence for `i < stop` and `stop ≤ size` and derives `i < size`. The example instantiates the theorem at 1, 3 and 5. Its proof works for arbitrary natural numbers.
 
-This proves an index bound. Arrival order and overall parser correctness remain separate questions. Today we run the model in S0, check the slice example in the full dialect and send the theorem to the dependent checker. All three are written in Lyren, with separate entry points.
+This proves an index bound. Arrival order and overall parser correctness remain separate questions. The homepage computes its masks in S0. The editable model and the slice example run in the full dialect. The theorem goes to the dependent checker.
 
 ## Sources {#section-3}
 

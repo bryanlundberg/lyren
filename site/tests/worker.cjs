@@ -378,6 +378,7 @@ test('fragments and compilation do not execute the program', async () => {
 })
 
 require('./worker/tutorial.cjs')({ test, example, ask, full })
+require('./worker/header.cjs')({ test, example, full })
 require('./worker/workshops.cjs')({ test, example, load, full })
 
 test('unknown name and invalid source point at the original UTF-16 text', async () => {

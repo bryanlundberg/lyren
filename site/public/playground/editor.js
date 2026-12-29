@@ -291,6 +291,7 @@ const examples = {
 }
 const workshops = {
   'full/count':t('Lines, words and bytes','行，単語，バイト'),
+  'full/header_model':t('Header model','ヘッダのモデル'),
   'full/clauses':t('Message size','メッセージの長さ'),
   'full/uppercase':t('Part labels','部品ラベル'),
   'full/identifiers':t('Post bylines','投稿と著者'),
