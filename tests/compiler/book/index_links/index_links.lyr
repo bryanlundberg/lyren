@@ -1,0 +1,52 @@
+// Pair links with draft sections in reading order. Page counts alone
+// cannot distinguish a missing target from a duplicate of its neighbor.
+let env.core.(
+  array.(slice),
+  bool.(decide_bool),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+let env.std.text.rules.substrings.(next_span)
+
+let {pub} page_count :
+  bytes -> bytes -> bytes -> bytes -> u32 -> option u32 / diverge :=
+  | draft html section link end
+    when end ≤ slice.len html ∧ 0 < slice.len section ∧ 0 < slice.len link ->
+      pages draft html section link end 0 0 0
+  | _ _ _ _ _ -> none
+
+let pages :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 ->
+    option u32 / diverge :=
+  | draft html section link end i j count -> (
+    let source := next_span section draft i;
+    let target := next_span link    html  j;
+    match (source, target) with
+      | (none, none) -> some count
+      | (some (_, a), some (_, b)) when b < end -> (
+        match anchor_length draft html a b end 0 with
+          | some n ->
+            pages draft html section link end (a + n + 1) (b + n + 1) (count + 1)
+          | none   -> none
+      )
+      | _                                       -> none
+  )
+
+// Both double quotes must follow the same nonempty, case-sensitive id.
+// In particular, a shorter valid id must not match a longer one.
+let anchor_length :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> option u32 / diverge :=
+  | draft html i j end n
+    when i < slice.len draft
+      ∧ j < end
+      ∧ j < slice.len html
+      ∧ decide_bool (draft[i] = html[j]) -> (
+        match u32 draft[i] with
+          | 34 when 0 < n -> some n
+          | 34            -> none
+          | _             -> anchor_length draft html (i + 1) (j + 1) end (n + 1)
+      )
+  | _ _ _ _ _ _ -> none

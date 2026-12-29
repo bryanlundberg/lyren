@@ -1,13 +1,15 @@
 let env.memory := 4
 
+let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, size)
 let env.deps.compiler.backends.native.process.(select_output)
 let env.deps.driver.native.host.(append_bytes, read_file)
-let env.package.compiler.book.content.(find_text, reject_change)
+let env.package.compiler.book.content.(find_text, reject_change, whole_file)
+let env.package.compiler.book.index_links.(page_count)
 let env.package.compiler.book.mini
 let env.package.compiler.book.scan.(occurrences)
-let env.package.compiler.native.checks.(checked, identical, path_arg, require)
+let env.package.compiler.native.checks.(checked, fail, identical, path_arg, require)
 let env.package.compiler.native.run.(compile, observe, run)
 let env.package.compiler.native.units.(join)
 
@@ -21,7 +23,7 @@ let main : u32 -> u32 :=
     let draft := "lyren/.x/book/language-design.html";
     let page  := append_bytes dir "contents.html";
     let _     := run dir index draft page 0;
-    let _     := check_links page;
+    let _     := check_links draft page;
     let copy  := append_bytes dir "contents-copy.html";
     let _     := run dir index draft copy 0;
     identical page copy
@@ -64,15 +66,31 @@ let check_two_pages : bytes -> bytes -> u32 :=
     reject_change dir tool good (find_text good "script>" 0) 120
   )
 
-let check_links : bytes -> u32 :=
-  | path -> (
-    let html   := alloc 65536;
-    let n      := checked (read_file path html) path;
-    let target := "<li><a href=\"language-design.html#";
-    let _      := require (occurrences html target    0 n 0 = 394) "Page count";
-    let _      := require (occurrences html "<script" 0 n 0 = 0)   "Script in index";
+let check_links : bytes -> bytes -> u32 :=
+  | draft path -> (
+    let html    := alloc 65536;
+    let n       := checked (read_file path html) path;
+    let target  := "<li><a href=\"language-design.html#";
+    let section := "<section id=\"";
+    let _       := reject_index "@p7\""        "#p70\"";
+    let _       := reject_index "@p0a\"@p0b\"" "#p0b\"#p0a\"";
+    let _       := reject_index "@p0a\"@p0b\"" "#p0a\"";
+    let _       := reject_index "@p0a\""       "#p0a\"#p0b\"";
+    let (valid, count) := page_count (whole_file draft) html section target n;
+    let _      := require valid "Contents targets in draft order";
+    let _      := require (count = 394) "Page count";
+    let _      := require (occurrences html "<script" 0 n 0 = 0) "Script in index";
     let first  := find_text html "html#top\">Lyren" 0;
     let picker := find_text html "html#std1\"><span>14.1</span>"  first;
     let lab    := find_text html "html#partA1\"><span>A.1</span>" picker;
     find_text html "html#lr394\"><span>19.74</span>" lab
+  )
+
+// Isolate the paired walk from the fixed page count and sample labels.
+let reject_index : bytes -> bytes -> u32 :=
+  | draft html -> (
+    let (accepted, _) := page_count draft html "@" "#" (size html);
+    match accepted with
+      | true  -> fail "Accepted mismatched contents links"
+      | false -> 0
   )
