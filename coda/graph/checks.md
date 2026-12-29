@@ -272,6 +272,23 @@ too few units would [end there](../.x/spec/semantics.md) and no longer trap at t
 A later load of the whole word also gets it from one store, and a processor has to wait
 longer for a word that two stores have written.
 
+### Tagged byte addresses
+
+For each check, load and store, [project](affine.lyr) the address at
+its own scale before looking up the base, scale and byte offset. For
+example, clearing the top two bits or setting bit 30 of x leaves
+`4*x` unchanged modulo 2^32. Changing bit zero can move a byte.
+This equality does not prove that an access fits or that no write
+comes between the loads. Keep the same width, trap and state tests.
+
+In [tagged_bytes](../../tests/compiler/coda/graph/modules/tagged_bytes.coda),
+`read` and `write` become word accesses and `halves` becomes one
+64-bit store. In `partial`, the second byte may go elsewhere. In
+`between`, a store changes the memory state. See the
+[result](../../tests/compiler/coda/graph/modules/tagged_bytes_less.coda),
+[calls](../../tests/compiler/coda/graph/data.txt) and
+[instruction counts](../../tests/compiler/coda/graph/steps.txt).
+
 ## A load that nobody reads
 
 A program that reads one field of a record often reads all words of it. A load whose
