@@ -191,11 +191,9 @@ let named_vec : bytes -> bytes -> u32 -> u32 :=
       | _               -> 0
   )
 
-// An element stays in the vec past the call that put it there. One that may hold a
-// loan would need the region of the vec, so it is unsupported, unless the value holds
-// none, see unowned.lyr. A box or a vec has its region in its own type, and check_move
-// compares it with that of the vec. What a type parameter stands for is a question for
-// whoever uses the function.
+// A loan needs a holder, see vec_loans.lyr. Without one, the element must
+// hold no loan, see unowned.lyr. A box or a vec has a region in its type
+// that check_move compares with the region of the vec.
 let keeps_element : bytes -> u32 -> u32 -> u32 :=
   | e element at -> match true with
     | _ when elaborate_failed e            -> 0
@@ -222,7 +220,7 @@ let carries_nothing : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ when 0 < find_local b e node -> false
     | _ when opposite (node_kind b node = tree_clauses) ->
       declares_clauses b e (find_declaration b e node)
-    | _ when pure_arrow e element -> copies_names b e (first_child b node)
+    | _ when pure_arrow e element -> copies_names b e (first_child b node) false
     | _                           -> false
 
 let declares_clauses : bytes -> bytes -> u32 -> bool :=
@@ -239,26 +237,27 @@ let pure_arrow : bytes -> u32 -> bool :=
       | _                                           -> pure_arrow e (type_second e t)
   )
 
-// Whether each local around a clause that a node, a later sibling or a node below them
-// names holds a plain value for good, since a clause lends a place that may change. A
-// name that the clause binds itself counts too if a local outside is spelled so.
-let copies_names : bytes -> bytes -> u32 -> bool :=
-  | b e node -> match true with
+// Only a vec that takes on the loans of the clause can allow shared references.
+// Count even a name bound inside if a local outside has the same spelling.
+let copies_names : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e node shared -> match true with
     | _ when node = 0 -> true
-    | _ when opposite (elaborate_step e 0)  -> false
-    | _ when opposite (plain_name b e node) -> false
-    | _ when opposite (branch e 0)          -> false
-    | _ when ascended e (copies_names b e (first_child b node)) ->
-      copies_names b e (next_sibling b node)
-    | _                                                         -> false
+    | _ when opposite (elaborate_step e 0)         -> false
+    | _ when opposite (plain_name b e node shared) -> false
+    | _ when opposite (branch e 0)                 -> false
+    | _ when ascended e (copies_names b e (first_child b node) shared) ->
+      copies_names b e (next_sibling b node) shared
+    | _                                                                -> false
 
-let plain_name : bytes -> bytes -> u32 -> bool :=
-  | b e node -> (
+let plain_name : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e node shared -> (
     let found := find_local b e node;
     match true with
       | _ when found = 0          -> true
       | _ when is_mutable e found -> false
-      | _                         -> keeps_plain e (binding_type e (found - 1))
+      | _ when keeps_plain e (binding_type e (found - 1)) -> true
+      | _ when shared -> shared_plain e (binding_type e (found - 1))
+      | _             -> false
   )
 
 let keeps_plain : bytes -> u32 -> bool :=
@@ -492,8 +491,8 @@ let mark_vec : bytes -> bytes -> u32 -> u32 -> u32 :=
 // decides request fail bounds, as division does for zero_divisor. An index that
 // no index type holds is refuted, and so is the length of the same vec, see
 // ends_vec. One past u32 is not read yet.
-let check_bounds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e node index held -> (
+let check_bounds : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b e node index held empty -> (
     let operand := first_child b node;
     let at      := node_start b node;
     let whole   := unwrapped b index;
@@ -504,6 +503,7 @@ let check_bounds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> resolve e (synth b e index use_consume);
     match true with
       | _ when elaborate_failed e -> 0
+      | _ when empty              -> reject_rule e rule_type at
       | _ when numeral -> match numeral_holds b e whole ty with
         | true  -> request_bounds b e node held held
         | false -> match numeral_holds b e whole (later_scalar type_target_index) with
@@ -610,6 +610,7 @@ let store_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let domain  := new_type e type_mut held 0 0 at;
     let callee  := new_type e type_arrow domain (prim type_unit) 0 at;
     let owner   := binding_type e (named_local b e root - 1);
+    let empty   := still_empty e (named_local b e operand);
     let value   := next_sibling b target;
     let around  := open_call e;
     let _       := match lend_input b e domain operand use_exclusive with
@@ -617,7 +618,7 @@ let store_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> reject_rule e rule_type at;
     let lent    := end_argument b e callee operand 0 1 base;
     let row     := reserve_vec b e target lent;
-    let _       := check_bounds b e (unwrapped b target) index held;
+    let _       := check_bounds b e (unwrapped b target) index held empty;
     let written := enter_write b e target root;
     let mark    := loan_count e;
     let _       := match elaborate_failed e with

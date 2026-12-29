@@ -30,18 +30,38 @@ let finish_member : bytes -> bytes -> vec_member -> u32 -> (u32, u32) -> u32 :=
       | no_member      -> 0
   )
 
-// Only an element type whose loans can all be texts takes them on, see a_place in
-// loan_types.lyr: a value of any other type with room for a loan may hold one whose
-// region the vec cannot keep, or a provider or a future.
 let pushed_element : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
   | b e value pushed at -> (
     let (element, base) := pushed;
     let holder := own_vec b e (next_sibling b value) element;
     match true with
       | _ when holder = 0 -> vec_keeps b e value element at
-      | _ when opposite (free_of e element a_place) -> keeps_element e element at
-      | _ -> take_rows e base (loan_count e) (holder, 1) at
+      | _ when takes_element b e (unwrapped b value) (resolve e element) ->
+        take_rows e base (loan_count e) (holder, 1) at
+      | _ -> keeps_element e element at
   )
+
+// A local vec can hold the loans of texts and shared references to plain
+// values, including those captured by a pure clause. An empty inner vec
+// of such references brings no loans. A populated one needs its own proof.
+let takes_element : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node ty -> match true with
+    | _ when free_of e ty a_place -> true
+    | _ when type_kind e ty = type_vec   -> match true with
+      | _ when opposite (node_kind b node = tree_apply) -> false
+      | _ when makes_vec b e (first_child b node) ->
+        shared_plain e (type_first e ty)
+      | _                                         -> false
+    | _ when type_kind e ty = type_arrow -> match true with
+      | _ when opposite (node_kind b node = tree_clauses) -> false
+      | _ when pure_arrow e ty -> copies_names b e (first_child b node) true
+      | _                      -> false
+    | _                                  -> shared_plain e ty
+
+let shared_plain : bytes -> u32 -> bool :=
+  | e ty -> match resolve e ty with
+    | t when type_kind e t = type_ref -> keeps_plain e (type_first e t)
+    | _                               -> false
 
 // The binding, counted from one, of a vec that this computation owns, or zero.
 let own_vec : bytes -> bytes -> u32 -> u32 -> u32 :=

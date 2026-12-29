@@ -114,13 +114,18 @@ let main :=
   unsupported or an effect error anywhere else. See [proofs](#proofs-about-a-length). An
   index that is no integer, or a negative one, is a type error, and so is `vec.len xs` or
   `vec.capacity xs` as an index of the same `xs`, since no element stands
-  there. A call that returns a shared vec loan has no stable length to compare
+  there. The same applies to every index of a local made by `vec.empty_in`
+  while it is known to be empty. Check that fact before the access itself
+  borrows the vec, including for a write or an exclusive loan. An earlier
+  exclusive loan, a capture or a guard can end that knowledge. See
+  [MEM.ALLOC.863–869](../.x/tests/ownership/allocation/vec_bounds.lyr).
+  A call that returns a shared vec loan has no stable length to compare
   with another call, so an inferred row includes `fail bounds`. Indexing borrows
   the vec through the result. Its owner still drops it on success or failure.
   A numeral above the greatest `u32` is unsupported.
 - **Elements.** An element stays in the vec past the call that put it there.
-  One that may hold a loan, a future or a provider, also in a record, a sum or a
-  cell, is unsupported, since the type of the vec has no place for its region.
+  The type of the vec has no place for the region of a loan, a future or a
+  provider. An element that may hold one needs more evidence.
   Where the only loans that the type has room for are texts, a value that holds no
   loan of anybody goes in anyway: a text literal without holes, which lives as long as
   the program, a number, a local without room for a loan, a name of the top level, and
@@ -142,6 +147,11 @@ let main :=
   [texts](../.x/tests/ownership/allocation/vec_texts.lyr), MEM.ALLOC.730–733 and
   750–766, and the [views that move](../.x/tests/ownership/allocation/vec_moved_views.lyr),
   767–778.
+  A local vec also takes on the loan of a shared reference to a plain
+  copyable value in `vec.push h xs`. A later use of the vec keeps the loan
+  live, and a reference returned by `vec.pop` still borrows the original
+  place. See [MEM.ALLOC.870–871](../.x/tests/ownership/allocation/vec_pops.lyr)
+  and [MEM.ALLOC.872](../.x/tests/ownership/allocation/vecs.lyr).
 - **Vecs of vecs.** A `vec (vec t)` owns the vecs in it, and so does one
   whose elements are records, options or sums with vecs. Each vec has the arena of
   its own provider, which must last as long as the vec that it goes into. `vec.push
@@ -150,13 +160,17 @@ let main :=
   `vec.len xs` proves `xs[i]`. A numeral index can also identify a vec whose
   length proves the inner access, as described below. For a variable index,
   lend `xs[i]` to a function with its own guard. `xs[i][j][k] := e;` and a range
-  such as `xs[i][1..2]` are unsupported.
+  such as `xs[i][1..2]` are unsupported. A fresh `vec.empty_in r ()` pushed
+  into a local `vec (vec (ref u32))` carries no loans. This does not establish
+  the lifetime of references in an arbitrary row.
 - **Functions.** The type `u32 -> u32` does not tell what a function captured. So
-  `vec.push f xs` takes a function only where the program shows that it holds
-  nothing of the kind: `f` is a declared function, or a clause without effects whose
-  outer names are numbers and other values that copy and never change. A local that
-  holds a function, a function with some of its arguments and `xs[i] := f;` are
-  unsupported.
+  `vec.push f xs` takes a declared function or a clause without effects whose
+  outer names are numbers and other values that copy and never change.
+  A clause pushed directly into a local vec may also capture shared
+  references to such values. The vec keeps their loans, as in
+  [MEM.ALLOC.873–875](../.x/tests/ownership/allocation/vec_functions.lyr).
+  A local that holds a function, a function with some of its arguments and
+  `xs[i] := f;` are unsupported.
 - **Generic functions.** A type parameter may be such an element, so
   `add : a -> mut (vec a) -> ()` may push its `a`. Each use of a function whose type
   names a `vec a`, or an `f a` where `f` may be `vec`, asks what `a` is once the

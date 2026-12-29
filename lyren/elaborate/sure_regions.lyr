@@ -123,6 +123,52 @@ let serves_scope : bytes -> bytes -> u32 -> bool :=
     | 0  -> false
     | ty -> type_kind e ty = type_alloc
 
+// A direct helper can put a box from the current arena into the caller's
+// vec. Require the same lifetime evidence as for a push at the call site.
+let check_vec_fill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e head argument end at -> (
+    let region := current_region e;
+    let (_, clause) := selector_target b e head;
+    let kept := match true with
+      | _ when clause = 0 -> false
+      | _ when end = 0    -> false
+      | _ when opposite (ends_surely e region end) -> false
+      | _ when named_vec b e argument = 0          -> false
+      | _ when opposite (fills_vec b e clause)     -> false
+      | _ -> lasting b e argument end = lasts_longer;
+    match kept with
+      | true  -> check_kept b e argument region region
+      | false -> unclear_region e reason_call_store at
+  )
+
+// One unguarded clause with the body (vec.push (box e) xs; ()).
+let fills_vec : bytes -> bytes -> u32 -> bool :=
+  | b e clause -> (
+    let patterns := first_child b clause;
+    let input    := first_child b patterns;
+    let body     := unwrapped b (next_sibling b patterns);
+    let call     := first_child b body;
+    let last     := next_sibling b call;
+    let head     := first_child b (unwrapped b call);
+    let item     := next_sibling b head;
+    let made     := unwrapped b item;
+    let target   := next_sibling b item;
+    match true with
+      | _ when input_name b input = 0   -> false
+      | _ when 0 < next_sibling b input -> false
+      | _ when opposite (node_kind b body = tree_sequence)            -> false
+      | _ when opposite (node_kind b (unwrapped b call) = tree_apply) -> false
+      | _ when opposite (unit_group b last) -> false
+      | _ when 0 < next_sibling b last      -> false
+      | _ when opposite (family_word b e head = word_vec) -> false
+      | _ when opposite (node_kind b made = tree_apply)   -> false
+      | _ when opposite (meant_word b e (first_child b made) = word_box) -> false
+      | _ when opposite (node_kind b target = tree_name)                 -> false
+      | _ -> match member_of b (next_sibling b (first_child b head)) with
+        | pushes -> selector_binds b e (input_name b input) target
+        | _      -> false
+  )
+
 // What a local holds at a use: what the last write put there, or the value of its let.
 // Nothing else may have named the place, see one_name.
 let local_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=

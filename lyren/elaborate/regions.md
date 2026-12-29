@@ -162,6 +162,13 @@ what it holds. A write of one into an older place is rejected if two things hold
   [MEM.ALLOC.220](../.x/tests/ownership/allocation/vec_fields.lyr). The scope may only
   lend the arena to `alloc` or to a new vec.
 
+For a call such as `fill xs`, a single unguarded clause with the body
+`(vec.push (box e) xs; ())` shows that the caller's vec keeps a box from
+the current arena. The checker follows the binding of the input and the
+prelude operations, then checks whether the vec outlives the arena.
+Allocating a temporary box alone leaves nothing in the vec. See
+[MEM.ALLOC.150 and 876](../.x/tests/ownership/allocation/vec_regions.lyr).
+
 Both ask that the place, or the local, has one name. Until the write, each use of it may
 only be a write, one that surely ran before: around it stand groups, steps of a sequence,
 the value of a `let` and scopes of an arena, and nothing else. No other local may keep a
