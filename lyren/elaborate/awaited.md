@@ -297,6 +297,12 @@ the left operand sets it. The shift count must still fit the width, see
 An ordering comparison, `∧` or `∨` tells `bool`. The operands still have to
 fit and evaluation still short-circuits, see
 [INF.APP.243–249](../.x/tests/inference/application/boundaries.lyr).
+The complement `~` keeps its operand's width and sign, and `¬` tells
+`bool`, see [INF.APP.252–256](../.x/tests/inference/application/boundaries.lyr).
+An argument of a known call can supply the same information. In
+`(| x -> x) (some (u8 3 + 1))` the sum tells `u8`, so the constructor
+tells `option u8`. The sum still has to check where it stands, see
+[INF.APP.303–309](../.x/tests/inference/application/arguments.lyr).
 In `| n -> (| m -> m + n) a` with `a : u32`, `m` does not wait, so the
 clause proves `n`. The arguments are still checked where they stand, after the head,
 so no move goes back with a type, see
