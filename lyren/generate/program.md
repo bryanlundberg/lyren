@@ -322,6 +322,11 @@ Coda](#through-coda). To go that way takes 7 to 15 ms more.
 `find_host` submits a request of kind 11 for [program_names.lyr](program_names.lyr), with the
 messages of [program_questions.lyr](program_questions.lyr). Its deadline is that of a
 question, so it is due with an answer or with its time, and the driver may ask the next
-server then. A program without lookups has none of this. The drivers use no text in quotes
+server then. For one candidate it asks for A records first and AAAA second.
+The request keeps the IPv4 text and count while another task uses the answer window.
+A failure of the second question leaves the first addresses available. The limit of
+32 addresses applies to both families together, including entries in `/etc/hosts`.
+[The packet test](../../tests/compiler/program/dns.txt) checks both families in memory.
+A program without lookups has none of this. The drivers use no text in quotes
 where a program can come often: each evaluation takes
 [new memory](../.x/spec/s0/README.md#byte-literals-in-revision-3) that nobody gives back.

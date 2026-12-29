@@ -42,9 +42,12 @@ For a native program the first of these that knows the name has the last word:
    [rules.lyr](../../../tests/next/net/dns/rules.lyr) has these.
 2. `/etc/hosts`.
 3. The name servers of `/etc/resolv.conf`, or one on this machine if the file names none. The
-   first three `nameserver` lines with an address of IPv4 count, the last `search` or
+   first three `nameserver` lines with an IPv4 or IPv6 address count, the last `search` or
    `domain` line, and of the `options` `ndots`, `timeout` and `attempts`.
 
+Both addresses and name servers can be IPv4 or IPv6. For each candidate name the
+resolver asks for IPv4 addresses first and IPv6 addresses next. If only the first
+question yields addresses, a failure of the second still gives those addresses.
 A question goes over UDP, from a new port each time and with a number that nobody can guess.
 A server that says that there is no such name ends the search for it, and the next name of
 the search list has its turn. If no server can tell, the search stops, since a later name could be
@@ -52,7 +55,6 @@ another host.
 
 ## What this version does not do
 
-- **Native IPv6** is missing, both the addresses and the name servers.
 - **Long answers.** An answer that is cut to the size of a message counts with the
   addresses that it has. One without any is `failed`, since nothing asks again over TCP.
 - **Other sources.** `/etc/nsswitch.conf`, mDNS and the settings that macOS keeps outside

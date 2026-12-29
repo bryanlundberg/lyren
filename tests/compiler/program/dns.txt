@@ -1,0 +1,120 @@
+// Two UDP sockets on ephemeral loopback ports. No name service or
+// system configuration is needed. Both ends run in this process.
+let main :=
+  | (_ : u32) -> (
+    let m     := alloc 180000;
+    let place := waiting_records 8;
+    let text  := "nameserver 2001:db8::53\nnameserver 192.0.2.1\n";
+    let _ := check_server text place 0 10 28;
+    let _ := check_server text place 1 2 16;
+    let _ := write 32;
+    let server := local_datagram 0;
+    let client := local_datagram 0;
+    let _ := to_peer m client server;
+    let _ := to_peer m server client;
+    let _ := write 32;
+    let a := "\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x01\x00\x04\xc0\x00\x02\x07";
+    let _ := packet m a 0;
+    let _ := exchange m client server 1 16;
+    let last := gather_addresses m (3456, 3472) (1, 1) 1700 1700;
+    let _ := save_four m 1 1700 (last - 1700);
+    let _ := set_word m 1700 0;
+    let _ := set_word m (1700 + find_limit) 32;
+    let prior := restore_four m 1 1700;
+    let _ := packet m "\xc0\x0c\x00\x1c\x00\x01\x00\x00\x00\x01\x00\x10" 0;
+    let _ := set_word m 3468 3087860000;
+    let _ := set_word m 3472 0;
+    let _ := set_word m 3476 0;
+    let _ := set_word m 3480 33554432;
+    let _ := exchange m client server 28 28;
+    let _ := host_close client;
+    let _ := host_close server;
+    let _ := signal (gather_addresses m (3456, 3484) (1, 1) 1700 prior = prior);
+    let _ := signal (gather_addresses m (3456, 3483) (1, 28) 1700 1700 = 0);
+    let end := gather_addresses m (3456, 3484) (1, 28) 1700 prior;
+    let _ := signal (word_at m (1700 + find_limit) = 2);
+    let _ := set_word m (1700 + find_limit) 32;
+    let _ := signal (gather_addresses m (3456, 3484) (1, 28) 1700 end = end);
+    let _ := write 32;
+    tell_addresses m 1700 end
+  )
+
+let local_datagram : u32 -> u32 :=
+  | _ -> (
+    let place := alloc 16;
+    let _ := local_server place;
+    let fd := host_socket (82, 2, message_kind, 0, "");
+    let _ := signal (host_socket (99, fd, 0, 16, place) = 0);
+    fd
+  )
+
+let to_peer : bytes -> u32 -> u32 -> u32 :=
+  | m fd peer -> (
+    let (_, port) := host_read_port m peer;
+    let place := alloc 16;
+    let _ := local_server place;
+    let _ := put (place, 2, port / 256);
+    let _ := put (place, 3, port % 256);
+    signal (host_socket (85, fd, 0, 16, place) = 0)
+  )
+
+let receive_packet : bytes -> u32 -> u32 -> u32 :=
+  | m fd at -> (
+    let poll := alloc 8;
+    let _ := set_word poll 0 fd;
+    let _ := set_word poll 4 1;
+    match host_poll (1000, poll) with
+      | 1 -> host_socket (91, fd, at, 512, m)
+      | _ -> 0
+  )
+
+// The question names one host "a" and has a fresh id. Check QTYPE
+// and the Internet class without depending on that id.
+let exchange : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m client server kind length -> (
+    let _ := put (m, 100, 97);
+    let _ := block_put m 1 find_type kind;
+    let n := put_question m 1 (100, 101) (0, 0);
+    let _ := signal (n = 19);
+    let q := 4 + find_question * 4;
+    let _ := block_put m 1 4 n;
+    let _ := signal (host_socket (89, client, q, n, m) = 19);
+    let _ := signal (receive_packet m server 3437 = 19);
+    let _ := signal (word_at m 3452 = 16777216 + 256 * kind);
+    let _ := put (m, 3439, 129);
+    let _ := put (m, 3444, 1);
+    let _ := signal (host_socket (89, server, 3437, n + length, m) = n + length);
+    let _ := set_word m 3456 0;
+    let heard := receive_packet m client 3437;
+    let _ := signal (heard = n + length);
+    let _ := signal (is_answer m 1 3437 heard);
+    write 32
+  )
+
+let check_server : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | text place k family width -> (
+    let _ := signal (server_at text 0 (size text) k place);
+    let _ := signal (get (place, 0) = family);
+    let _ := signal (server_port place family = width);
+    signal (get (place, 3) = 53)
+  )
+
+let signal : bool -> u32 :=
+  | true  -> write 89
+  | false -> write 78
+
+let packet : bytes -> bytes -> u32 -> u32 :=
+  | m data i -> match i = size data with
+    | true  -> 0
+    | false -> (
+      let _ := put (m, 3456 + i, get (data, i));
+      packet m data (i + 1)
+    )
+
+let tell_addresses : bytes -> u32 -> u32 -> u32 :=
+  | m i end -> match i = end with
+    | true  -> write 10
+    | false -> (
+      let _ := write (get (m, i));
+      tell_addresses m (i + 1) end
+    )

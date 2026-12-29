@@ -1,7 +1,7 @@
 // The questions that a program of a user sends to its name servers, see program_names.lyr
 // for the words of a request and of its block. /etc/resolv.conf says whom to ask:
 //
-//   nameserver 192.0.2.1       a server, the first three of those with an address of IPv4.
+//   nameserver 192.0.2.1       a server, the first three with numeric addresses.
 //                              Without any it is this machine
 //   search example.com lan     what to put behind a name, or domain with one word. The
 //                              last of these lines counts
@@ -10,8 +10,8 @@
 //                              often each server is asked
 //
 // The next name of the search has its turn only when a server says that there is no such
-// name or that it has no address of IPv4. As long as no server can tell, a later name could
-// be another host.
+// name or that it has no address of either family. As long as no server
+// can tell, a later name could be another host.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -26,15 +26,15 @@ let ask_server : bytes -> u32 -> u32 :=
     let count := server_count m w end place;
     let often := setting m w end word_attempts 2 5 |> at_least_one;
     match tries < count * often with
-      | false -> end_finding m request 1 (block_word m block 2)
+      | false -> done_asking m request (block_word m block 2)
       | true  -> match write_question m block w end with
-        | 0 -> end_finding m request 1 no_host
+        | 0 -> done_asking m request no_host
         | 1 -> ask_next_name m request
         | length -> (
           let _ := block_put m block 4 length;
           let _ := match server_at m w end (tries % count) place with
             | true  -> 0
-            | false -> set_word place 4 16777343;
+            | false -> local_server place;
           setting m w end word_timeout 5 30
             |> at_least_one
             |> send_question m request place
@@ -51,6 +51,7 @@ let ask_next_name : bytes -> u32 -> u32 :=
     let block := block_word m request 9;
     let _     := block_put m block 0 (block_word m block 0 + 1);
     let _     := block_put m block 1 0;
+    let _     := block_put m block find_type 1;
     ask_server m request
   )
 
@@ -76,7 +77,8 @@ let leave_server : bytes -> u32 -> u32 :=
 // else, and the system tells it if nobody listens there.
 let send_question : bytes -> u32 -> bytes -> u32 -> u32 :=
   | m request place seconds -> (
-    let socket := host_socket (82, 2, message_kind, 0, "");
+    let family := get (place, 0);
+    let socket := host_socket (82, family, message_kind, 0, "");
     match host_failed socket with
       | true  -> ask_again m request (0 - socket)
       | false -> (
@@ -84,10 +86,8 @@ let send_question : bytes -> u32 -> bytes -> u32 -> u32 :=
         let q     := block_start m block + find_question * 4;
         let _     := block_put m request 7 socket;
         let _     := block_put m request 8 2;
-        let _     := set_word place 0  889192450;
-        let _     := set_word place 8  0;
-        let _     := set_word place 12 0;
-        let met   := host_socket (85, socket, 0, 16, place);
+        let width := server_port place family;
+        let met   := host_socket (85, socket, 0, width, place);
         let sent  := match host_failed met with
           | true  -> met
           | false -> host_socket (89, socket, q, block_word m block 4, m);
@@ -99,6 +99,22 @@ let send_question : bytes -> u32 -> bytes -> u32 -> u32 :=
             let _ := block_put m request 2 part;
             wait_server m request
           )
+      )
+  )
+
+let server_port : bytes -> u32 -> u32 :=
+  | place family -> (
+    let _ := set_word place 0 (889192448 + family);
+    match family with
+      | 10 -> (
+        let _ := set_word place 4 0;
+        let _ := set_word place 24 0;
+        28
+      )
+      | _ -> (
+        let _ := set_word place 8 0;
+        let _ := set_word place 12 0;
+        16
       )
   )
 
@@ -139,60 +155,131 @@ let is_answer : bytes -> u32 -> u32 -> u32 -> bool :=
       | _ -> same_name m (q + 12) (q + length) (w + 12) (w + length)
   )
 
-// The third octet has a bit for an answer that is cut. What it has counts, and without
-// any address it tells nothing. Nor does one whose records do not end where it does.
-let take_answer : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m request w n -> (
+// Keep the IPv4 addresses in the request while the task waits for
+// IPv6. The answer window may be used by other tasks in the meantime.
+let saved_at : bytes -> u32 -> u32 :=
+  | m block -> block_start m block + 4 * find_saved
+
+let save_four : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m block first length -> (
+    let _ := block_put m block 139 length;
+    let _ := block_put m block 140 (word_at m (first + find_limit));
+    copy_octets m first (saved_at m block) length
+  )
+
+let restore_four : bytes -> u32 -> u32 -> u32 :=
+  | m block first -> match block_word m block 139 with
+    | 0 -> first
+    | n -> (
+      let _ := copy_octets m (saved_at m block) first n;
+      let _ := set_word m (first + find_limit) (block_word m block 140);
+      first + n
+    )
+
+// An unavailable IPv6 answer must not lose the IPv4 addresses.
+let done_asking : bytes -> u32 -> u32 -> u32 :=
+  | m request cause -> (
     let block := block_word m request 9;
-    let first := w - find_room;
-    let count := get (m, w + 6) * 256 + get (m, w + 7);
-    let start := w + block_word m block 4;
-    let last  := match get (m, w + 3) % 16 with
-      | 0 -> gather_addresses m (start, w + n) count first first
-      | _ -> first;
-    match get (m, w + 3) % 16 with
-      | 0 when first < last -> (
-        let _ := leave_server m request;
-        give_addresses m request first last
+    let first := answer_place m;
+    let last  := restore_four m block first;
+    match first < last with
+      | true  -> give_addresses m request first last
+      | false -> end_finding m request 1 cause
+  )
+
+let take_answer : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m request w n -> match get (m, w + 3) % 16 with
+    | 0 -> (
+      let block := block_word m request 9;
+      let first := w - find_room;
+      let prior := restore_four m block first;
+      let count := get (m, w + 6) * 256 + get (m, w + 7);
+      let start := w + block_word m block 4;
+      let kind  := block_word m block find_type;
+      let last  := gather_addresses m (start, w + n) (count, kind) first prior;
+      match true with
+        | _ when last = 0 -> ask_again m request not_helpful
+        | _ when prior < last -> finish_family m request first last
+        | _ when get (m, w + 2) / 2 % 2 = 1 -> ask_again m request not_helpful
+        | _ -> finish_family m request first last
+    )
+    | 3 -> (
+      let block := block_word m request 9;
+      let _     := leave_server m request;
+      match block_word m block 139 with
+        | 0 -> ask_next_name m request
+        | _ -> done_asking m request no_host
+    )
+    | _ -> ask_again m request not_helpful
+
+// Ask for AAAA for this same search candidate even when it had no A.
+// Only when both are empty may the search move to a different name.
+let finish_family : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m request first last -> (
+    let block := block_word m request 9;
+    let _     := leave_server m request;
+    match block_word m block find_type with
+      | 1 -> (
+        let _ := save_four m block first (last - first);
+        let _ := block_put m block find_type 28;
+        let _ := block_put m block 1 0;
+        ask_server m request
       )
-      | 0 when last = first -> match get (m, w + 2) / 2 % 2 with
-        | 0 -> leave_name m request
-        | _ -> ask_again m request not_helpful
-      | 3 -> leave_name m request
-      | _ -> ask_again m request not_helpful
+      | _ when last = first -> ask_next_name m request
+      | _ -> give_addresses m request first last
   )
 
-let leave_name : bytes -> u32 -> u32 :=
-  | m request -> (
-    let _ := leave_server m request;
-    ask_next_name m request
-  )
-
-// The records of the answer. An address of IPv4 is the type 1 with 4 octets, and any other
-// record is most often the name behind another name, whose addresses follow. Give where
-// the text ends, or 0 if a record is cut and there was no address before it.
-let gather_addresses : bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
-  | m span count first to -> (
-    let (from, end) := span;
+// Keep Internet records of the requested family. A name behind another
+// name may precede its addresses. Do not take a partial record.
+let gather_addresses :
+  bytes -> (u32, u32) -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | m span query first to -> (
+    let (from, end)   := span;
+    let (count, kind) := query;
     let at := record_start m from end;
     match true with
       | _ when count = 0     -> to
       | _ when end < at + 10 -> any_behind first to
       | _ -> (
-        let kind   := get (m, at) * 256 + get (m, at + 1);
         let length := get (m, at + 8) * 256 + get (m, at + 9);
         let next   := at + 10 + length;
-        let place  := waiting_records 8;
-        match true with
-          | _ when end < next -> any_behind first to
-          | _ when kind * 256 + length = 260 -> (
-            let _    := set_word place 4 (word_at m (at + 10));
-            let more := put_address m place first to;
-            gather_addresses m (next, end) (count - 1) first more
+        match end < next with
+          | true  -> any_behind first to
+          | false -> (
+            let more := record_address m at length kind first to;
+            gather_addresses m (next, end) (count - 1, kind) first more
           )
-          | _ -> gather_addresses m (next, end) (count - 1) first to
       )
   )
+
+let record_address : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m at length kind first to -> (
+    let place := waiting_records 8;
+    match true with
+      | _ when word_at m at = 16777472 -> match kind with
+        | 1 when length = 4 -> (
+          let _ := set_word place 0 2;
+          let _ := set_word place 4 (word_at m (at + 10));
+          put_address m place first to
+        )
+        | _ -> to
+      | _ when word_at m at = 16784384 -> match kind with
+        | 28 when length = 16 -> (
+          let _ := set_word place 0 10;
+          let _ := copy_record m place (at + 10) 8;
+          put_address m place first to
+        )
+        | _ -> to
+      | _ -> to
+  )
+
+let copy_record : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | m place from i -> match i with
+    | 24 -> 0
+    | _  -> (
+      let _ := set_word place i (word_at m from);
+      copy_record m place (from + 4) (i + 4)
+    )
 
 let any_behind : u32 -> u32 -> u32 :=
   | first to -> match first < to with
@@ -287,7 +374,7 @@ let put_question : bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 :=
       | _ -> (
         let _ := put (m, to, 0);
         let _ := put (m, to + 1, 0);
-        let _ := put (m, to + 2, 1);
+        let _ := put (m, to + 2, block_word m block find_type);
         let _ := put (m, to + 3, 0);
         let _ := put (m, to + 4, 1);
         to + 5 - q
@@ -360,7 +447,7 @@ let server_at : bytes -> u32 -> u32 -> u32 -> bytes -> bool :=
     let next := word_stop  m at   stop;
     match true with
       | _ when stop = 0 -> false
-      | _ when read_address m place 4 at next 0 0 -> match k with
+      | _ when name_address m place at next -> match k with
         | 0 -> true
         | _ -> server_at m stop end (k - 1) place
       | _                                         -> server_at m stop end k place

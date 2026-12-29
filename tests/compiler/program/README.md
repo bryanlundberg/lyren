@@ -16,6 +16,12 @@ workers gets [15 MiB](../../../lyren/generate/room.lyr). To reproduce
 shows. To add one, write both files. A program without its `.out` and an `.out` without
 its program stop the replay, and it prints how many runs passed.
 
+[dns.txt](dns.txt) is an S0 test of the packed runtime itself. Two sockets on
+ephemeral UDP ports exchange DNS packets on loopback. The replay checks server families,
+port and address widths, both question types, interrupted storage, a short record,
+a different family, the answer limit and the resulting text without an external
+name server.
+
 Keep each program self-contained. The replay passes one image straight to the
 checker, without resolving package imports. For example, [brimful](brimful.lyr)
 and [overfull](overfull.lyr) grow a string by 16 bytes at a time. Doubling it

@@ -141,13 +141,13 @@ The number of an error is that of the system, so nobody at a port is `err 111` o
 
 ## Names of hosts
 
-`find_host` gives the addresses that a host has, with one space between two of
+`find_host` gives the IPv4 and IPv6 addresses that a host has, with one space between two of
 them and at most 32. A program should use [`env.std.net.dns`](../std/next/dns.md) instead.
 [EFF.HOST.079 and 080](../.x/tests/effects/host/waits.lyr) show lookups beside each other
 and a declaration without `async`.
 
 The machine asks nobody about an address, about `localhost` and the names below it, or
-about a text that can be no name. For native IPv4, `/etc/hosts` has the first word, and the name servers
+about a text that can be no name. For native lookups, `/etc/hosts` has the first word, and the name servers
 of `/etc/resolv.conf` the last. [The runtime](../generate/program_names.lyr) does this
 itself, so other tasks run meanwhile. `err 200` says that there is no such host, 111 that no
 server answered on every
