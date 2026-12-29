@@ -1,0 +1,178 @@
+// Base32 for byte fields. Only the five low bits of a sign matter.
+// A partial group must have the unique zero-filled spelling.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.text.normal
+
+let {pub} alphabet := (
+  | standard
+  | extended
+)
+
+let {pub} padding := (
+  | padded
+  | compact
+)
+
+let {pub} problem := (
+  at   : u32,
+  what : mistake
+)
+
+let {pub} mistake := (
+  | stray
+  | unfinished
+  | loose_bits
+  | wrong_padding
+  | no_room
+  | no_text
+)
+
+let page := arena 4294967295
+
+let {pub} encode : alphabet -> padding -> bytes -> string / alloc, fail oom :=
+  | style fill data -> (
+    let out := mut (vec.empty_in page ());
+    write 0 0 0 data style out;
+    match fill with
+      | compact -> ()
+      | padded  -> pad ((8 - (vec.len out & 7)) & 7) out;
+    normal.text_of out
+  )
+
+// Before each byte, live is in 0..4. Eight new bits always give
+// one sign and give a second when there were at least two left.
+let write :
+  u32 -> u32 -> u32 -> bytes -> alphabet -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | at live bits data style out when at < slice.len data -> (
+    let next := (bits << 8) | u32 data[at];
+    digit style (next >> ((live + 3) & 31)) out;
+    match live < 2 with
+      | true  -> write (at + 1) (live + 3) next data style out
+      | false -> (
+        let shift := (live - 2) & 31;
+        digit style (next >> shift) out;
+        write (at + 1) (live - 2) next data style out
+      )
+  )
+  | _ 0 _ _ _ _             -> ()
+  | _ live bits _ style out -> digit style (bits << ((5 - live) & 31)) out
+
+let digit : alphabet -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | style bits out -> (
+    let n := bits & 31;
+    let b := match style with
+      | standard when n < 26 -> n + 65
+      | standard             -> n + 24
+      | extended when n < 10 -> n + 48
+      | extended             -> n + 55;
+    put (u8 (b & 127)) out
+  )
+
+let put : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | b out -> match vec.push b out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let pad : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _   -> ()
+  | n out -> (
+    put 61 out;
+    pad (n - 1) out
+  )
+
+let {pub} decode : alphabet -> padding -> str -> vec u8 / alloc, fail problem :=
+  | style fill source -> (
+    let out := mut (vec.empty_in page ());
+    into style fill out source;
+    out
+  )
+
+// On any error the original length and content remain visible.
+let {pub} into :
+  alphabet -> padding -> mut {r} (vec u8) -> str -> () / alloc, fail problem, state r :=
+  | style fill out source -> (
+    let before := vec.len out;
+    let input  := str.bytes source;
+    match with (attempt problem) (read 0 0 0 input style fill out) with
+      | ok ()   -> ()
+      | err why -> (
+        vec.truncate before out;
+        fail why
+      )
+  )
+
+let read :
+  u32 -> u32 -> u32 -> bytes -> alphabet -> padding -> mut {r} (vec u8) ->
+    () / alloc, fail problem, state r :=
+  | at live bits data style fill out when at < slice.len data -> (
+    let b := data[at];
+    match b with
+      | 61 -> finish at live bits fill data
+      | _  -> (
+        let next := (bits << 5) | value style at b;
+        match live < 3 with
+          | true  -> read (at + 1) (live + 5) next data style fill out
+          | false -> (
+            let shift := (live - 3) & 31;
+            let byte  := u8 ((next >> shift) & 255);
+            keep at byte out;
+            read (at + 1) (live - 3) next data style fill out
+          )
+      )
+  )
+  | at live bits data _ fill _ -> finish at live bits fill data
+
+// Five or more leftover bits stand for a whole superfluous sign.
+// Otherwise the last sign must have zero in each unused position.
+let finish : u32 -> u32 -> u32 -> padding -> bytes -> () / fail problem :=
+  | at live _ _ _ when 4 < live -> wrong at unfinished
+  | at live bits _ _ when 0 < at ∧ 0 < (bits & mask live) -> wrong (at - 1) loose_bits
+  | at _ _ padded  data -> fillers ((8 - (at & 7)) & 7) at data
+  | at _ _ compact data -> fillers 0 at data
+
+let mask : u32 -> u32 :=
+  | live -> (u32 1 << (live & 31)) - 1
+
+let fillers : u32 -> u32 -> bytes -> () / fail problem :=
+  | 0 at data when at = slice.len data -> ()
+  | n at data when 0 < n ∧ at < slice.len data -> (
+    match data[at] with
+      | 61 -> fillers (n - 1) (at + 1) data
+      | _  -> wrong at wrong_padding
+  )
+  | _ at _ -> wrong at wrong_padding
+
+let wrong : u32 -> mistake -> a / fail problem :=
+  | at what -> fail (problem (at := at, what := what))
+
+let value : alphabet -> u32 -> u8 -> u32 / fail problem :=
+  | standard _ b when b - 65 < 26 -> u32 b - 65
+  | standard _ b when b - 50 < 6  -> u32 b - 24
+  | extended _ b when b - 48 < 10 -> u32 b - 48
+  | extended _ b when b - 65 < 22 -> u32 b - 55
+  | _ at _ -> wrong at stray
+
+let keep : u32 -> u8 -> mut {r} (vec u8) -> () / alloc, fail problem, state r :=
+  | at b out -> match vec.push b out with
+    | ok _  -> ()
+    | err _ -> wrong at no_room
+
+let {pub} text : alphabet -> padding -> str -> string / alloc, fail problem :=
+  | style fill source -> (
+    let out := decode style fill source;
+    match str.from_utf8 (vec.view out) with
+      | ok made -> "${made}"
+      | err at  -> wrong at no_text
+  )
+
+let env.module := env.std.encoding.base32

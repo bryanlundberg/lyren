@@ -63,6 +63,7 @@ the module header that gives its import path.
 | [stats.lyr](stats.lyr) and [stats/paired.lyr](stats/paired.lyr) | `env.std.stats` for [samples](stats.md) and [paired readings](stats.md#paired-readings) |
 | [hash.lyr](hash.lyr) | `env.std.hash`, see [hashes](hash.md) |
 | [derive.lyr](derive.lyr) | `env.std.derive`, see [functions that fields tell](derive.md) |
+| [encoding/base32.lyr](encoding/base32.lyr) | [Base32 and Base32hex](base32.md) |
 | [encoding/hex.lyr](encoding/hex.lyr), [encoding/base64.lyr](encoding/base64.lyr) and [encoding/html.lyr](encoding/html.lyr) | `env.std.encoding.hex`, see [hexadecimal digits](encoding.md#hexadecimal-digits), `env.std.encoding.base64`, see [Base64](encoding.md#base64), and `env.std.encoding.html`, see [texts inside of HTML](encoding.md#texts-inside-of-html) |
 | [encoding/quote.lyr](encoding/quote.lyr) | `env.std.encoding.quote`, see [quoted bytes](encoding.md#quoted-bytes) |
 | [encoding/csv.lyr](encoding/csv.lyr) and [encoding/pem.lyr](encoding/pem.lyr) | `env.std.encoding.csv`, see [tables as texts](csv.md), and `env.std.encoding.pem`, see [blocks with a label](encoding.md#blocks-with-a-label) |

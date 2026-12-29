@@ -1,0 +1,112 @@
+let env.core.(
+  array.(vec),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  encoding.base32,
+  encoding.base32.(compact, padded, standard, extended),
+  encoding.hex,
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "encodes every final group and decodes it again"
+      example ""       ""
+      example "f"      "MY======"
+      example "fo"     "MZXQ===="
+      example "foo"    "MZXW6==="
+      example "foob"   "MZXW6YQ="
+      example "fooba"  "MZXW6YTB"
+      example "foobar" "MZXW6YTBOI======"
+      example "茶"     "5CGLM==="
+    with it "preserves zero and high bytes with both alphabets"
+      let packet := bytes "\x00\x7f\x80\xff"
+      expect (base32.encode standard compact packet) "AB7YB7Y"
+      expect (base32.encode extended padded  packet) "01VO1VO="
+      expect (base32.encode extended compact (bytes "foobar")) "CPNMUOJ1E8"
+      expect (base32.text extended padded "CPNMUOJ1E8======") "foobar"
+      expect (base32.text extended compact "T26BC") "茶"
+      let data := base32.decode extended compact "01VO1VO"
+      expect (hex.encode hex.lower (vec.view data)) "007f80ff"
+    with it "assigns all 32 values in both alphabets"
+      let abc      := "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+      let xyz      := "0123456789ABCDEFGHIJKLMNOPQRSTUV"
+      let first    := base32.decode standard compact abc
+      let second   := base32.decode extended padded  xyz
+      let expected := "00443214c74254b635cf84653a56d7c675be77df"
+      expect (hex.encode hex.lower (vec.view first))  "${expected}"
+      expect (hex.encode hex.lower (vec.view second)) "${expected}"
+      expect (base32.encode standard padded  (vec.view second)) "${abc}"
+      expect (base32.encode extended compact (vec.view first))  "${xyz}"
+    with it "rejects impossible lengths and nonzero tail bits"
+      expect (read compact "A")        "unfinished 1"
+      expect (read compact "AAA")      "unfinished 3"
+      expect (read compact "AAAAAA")   "unfinished 6"
+      expect (read padded  "MZ======") "bits 1"
+      expect (read padded  "MZXR====") "bits 3"
+      expect (read compact "MZXW7")    "bits 4"
+      expect (read compact "MZXW6YR")  "bits 6"
+    with it "requires exactly the selected spelling"
+      expect (read compact "MY")        "f"
+      expect (read compact "MY=")       "padding 2"
+      expect (read padded  "MY")        "padding 2"
+      expect (read padded  "MY=====")   "padding 7"
+      expect (read padded  "MY======A") "padding 8"
+      expect (read padded  "MY===A==")  "padding 5"
+      expect (read padded  "=")         "padding 0"
+      expect (read padded  "MZXW6YTB=") "padding 8"
+      expect (read compact "MY ")       "stray 2"
+      expect (read compact "my")        "stray 0"
+      expect (read compact "M0")        "stray 1"
+      expect (read compact "M茶")       "stray 1"
+    with it "counts decoded bytes for invalid text"
+      expect (read padded  "74======") "text 0"
+      expect (read compact "AB7YB7Y")  "text 2"
+    with it "rolls back even after a complete group"
+      let large := arena 512
+      let tiny  := arena 1
+      let out   := mut (vec.empty_in large ())
+      let small := mut (vec.empty_in tiny  ())
+      base32.into standard compact out   "MY"
+      base32.into standard compact small "MY"
+      expect (appended out   "MZXW6YTBMZ") "bits 9/66"
+      expect (appended out   "MZXW6YTB*")  "stray 8/66"
+      expect (appended out   "MZXW6YTBOI") "ok/66666f6f626172"
+      expect (appended small "MZXW6YTB")   "room 1/66"
+
+let example : str -> str -> () / alloc, fail oom, fail base32.problem, missed :=
+  | original wire -> (
+    expect (base32.encode standard padded (str.bytes original)) "${wire}";
+    expect (base32.text standard padded wire) "${original}"
+  )
+
+let read : base32.padding -> str -> string / alloc :=
+  | form source ->
+    match with (attempt base32.problem) (base32.text standard form source) with
+      | ok text -> text
+      | err why -> report why
+
+let report : base32.problem -> string :=
+  | why -> match why.what with
+    | base32.stray         -> "stray ${why.at}"
+    | base32.unfinished    -> "unfinished ${why.at}"
+    | base32.loose_bits    -> "bits ${why.at}"
+    | base32.wrong_padding -> "padding ${why.at}"
+    | base32.no_room       -> "room ${why.at}"
+    | base32.no_text       -> "text ${why.at}"
+
+let appended : mut {r} (vec u8) -> str -> string / alloc, state r :=
+  | out source -> (
+    let result := with attempt base32.problem
+      base32.into standard compact out source;
+    let prefix := match result with
+      | ok ()   -> "ok"
+      | err why -> report why;
+    "${prefix}/${hex.encode hex.lower (vec.view out)}"
+  )

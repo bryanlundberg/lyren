@@ -245,7 +245,7 @@ Annex K go where the function without the suffix goes.
 | [`encoding`](https://pkg.go.dev/encoding@go1.27.5) | [`encoding`](surface.md#encodings) |
 | [`encoding/ascii85`](https://pkg.go.dev/encoding/ascii85@go1.27.5) | [`encoding.base64`](surface.md#encodings) |
 | [`encoding/asn1`](https://pkg.go.dev/encoding/asn1@go1.27.5) | [`encoding.asn1`](surface.md#encodings) |
-| [`encoding/base32`](https://pkg.go.dev/encoding/base32@go1.27.5) | [`encoding.base64`](surface.md#encodings) |
+| [`encoding/base32`](https://pkg.go.dev/encoding/base32@go1.27.5) | [`encoding.base32`](surface.md#encodings) |
 | [`encoding/base64`](https://pkg.go.dev/encoding/base64@go1.27.5) | [`encoding.base64`](surface.md#encodings) |
 | [`encoding/binary`](https://pkg.go.dev/encoding/binary@go1.27.5) | [`encoding.binary`](surface.md#encodings) |
 | [`encoding/csv`](https://pkg.go.dev/encoding/csv@go1.27.5) | [`encoding.csv`](surface.md#encodings) |

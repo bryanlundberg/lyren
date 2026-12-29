@@ -1,0 +1,62 @@
+// Store an export number in a filename. The index is a fixed-width
+// big-endian word, so sorting the compact Base32hex stems by byte
+// puts the reports in numeric order.
+let env.core.(
+  array.(vec),
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  encoding.base32,
+  encoding.base32.(compact, extended),
+  encoding.binary,
+  testing.(expect, it, suite),
+  text,
+)
+
+let main :=
+  | () -> with suite
+    with it "names report files and recovers the exact index"
+      expect (report 0)  "0000000.csv"
+      expect (report 42) "00000AG.csv"
+      expect (report 4294967295) "VVVVVVO.csv"
+      let file := report 2147483648
+      expect (number (string.view file)) "2147483648"
+      expect (number "00000AG.csv") "42"
+      expect (number "VVVVVVO.csv") "4294967295"
+    with it "rejects extra octets and alternate spellings for the same index"
+      expect (number "00000AG")         "-"
+      expect (number "00000AG.csv.csv") "-"
+      expect (number "00000AG=.csv")    "-"
+      expect (number "00000AH.csv")     "-"
+      expect (number "00000ag.csv")     "-"
+      expect (number "00000AG0.csv")    "-"
+
+let report : u32 -> string / alloc, fail oom, fail binary.problem :=
+  | index -> (
+    let page  := arena 16;
+    let bytes := mut (vec.empty_in page ());
+    binary.put_u32 binary.big index bytes;
+    let stem := base32.encode extended compact (vec.view bytes);
+    "${stem}.csv"
+  )
+
+let number : str -> string / alloc :=
+  | name -> match text.drop_end ".csv" name with
+    | some stem when str.len stem = 7 -> (
+      match with (attempt base32.problem) (index_of stem) with
+        | ok (some n) -> "${n}"
+        | _           -> "-"
+    )
+    | _                               -> "-"
+
+let index_of : str -> option u32 / alloc, fail base32.problem :=
+  | stem -> (
+    let bytes := base32.decode extended compact stem;
+    binary.u32_at binary.big 0 (vec.view bytes)
+  )
