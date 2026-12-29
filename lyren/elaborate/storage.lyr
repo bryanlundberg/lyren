@@ -237,28 +237,29 @@ let nodes_without : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The arena of the provider that a call gives its callee for p, where the callee is a
 // checked function of the unit with one clause, a scope of alloc p around a body that
 // builds anew, as | (p : provider) -> with alloc p (sample ()), also as the sequence
-// (let _ := with (alloc p); sample ()). The scope serves the outermost slot of the
-// result from the provider of the argument, by chapter 25, so the result keeps its
-// arena for sure. Zero for any other call.
+// (let _ := with (alloc p); sample ()) and behind bindings that come first. The scope
+// serves the outermost slot of the result from the provider of the argument, by
+// chapter 25, so the result keeps its arena for sure. Zero for any other call.
 let built_by_input : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e head ty -> (
     let found  := checked_callee b e (unwrapped b head);
     let clause := match found with
       | 0 -> 0
       | _ -> only_clause b (declaration_value e (found - 1));
-    let scope := match clause with
-      | 0 -> 0
+    let (first, scope) := match clause with
+      | 0 -> (0, 0)
       | _ -> (
         let body := unwrapped b (clause_body b clause);
         match node_kind b body with
-          | 10 when next_sibling b (first_child b body) = 0 -> first_child b body
-          | _                                               -> body
+          | 10 when node_detail b body = 0 ->
+            (first_child b body, last_sibling b (first_child b body))
+          | _                              -> (body, body)
       );
     match true with
       | _ when scope = 0                -> 0
       | _ when applies_part b e head ty -> 0
       | _ -> match node_kind b scope with
-        | 28 -> scope_input b e (first_child b clause) scope head ty
+        | 28 -> scope_input b e (first_child b clause) first scope head ty
         | _  -> 0
   )
 
@@ -266,9 +267,10 @@ let built_by_input : bytes -> bytes -> u32 -> u32 -> u32 :=
 // where the body of the scope builds anew: a call that does, or a constructor with a
 // payload or a match of them, as body_builds asks of the body of a clause, so
 // with alloc p (node (leaf n, leaf 2)) does too. Neither alloc nor the function or the
-// constructor that the body names may be a pattern of the clause.
-let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e patterns scope head ty -> (
+// constructor that the body names may be a pattern of the clause or of a binding before
+// the scope, and only a call or a constructor stands behind such bindings.
+let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e patterns first scope head ty -> (
     let handler := unwrapped b (first_child b scope);
     let alloc   := first_child b handler;
     let input   := next_sibling b alloc;
@@ -289,11 +291,19 @@ let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let builds := match anew with
       | true  -> true
       | false -> body_builds b e 0 patterns body (resolve e ty);
+    let hidden := match first = scope with
+      | true  -> false
+      | false -> match node_kind b body = tree_apply with
+        | true  -> binds_before b e first scope call
+        | false -> true;
     match true with
       | _ when opposite served        -> 0
       | _ when opposite named         -> 0
       | _ when opposite builds        -> 0
+      | _ when hidden                 -> 0
       | _ when hides b patterns alloc -> 0
+      | _ when binds_before b e first scope alloc -> 0
+      | _ when binds_before b e first scope input -> 0
       | _ -> (
         let callee   := load_word e region_callee;
         let argument := first_argument b head;
@@ -303,3 +313,16 @@ let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | provider -> named_arena e provider
       )
   )
+
+// Whether an element of a sequence before its scope may change what the scope means
+// by a name: one that is no binding, a binding that installs a handler for the rest,
+// or one whose patterns hold a name like this one. A walk that runs out says so.
+let binds_before : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e element scope name -> match true with
+    | _ when element = scope -> false
+    | _ when element = 0     -> true
+    | _ when opposite (elaborate_step e 0)                 -> true
+    | _ when opposite (node_kind b element = tree_binding) -> true
+    | _ when 0 < opened_handler b e element                -> true
+    | _ when hides b (first_child b element) name          -> true
+    | _ -> binds_before b e (next_sibling b element) scope name

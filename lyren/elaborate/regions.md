@@ -74,13 +74,15 @@ that leaves the local arena:
   [storage.lyr](storage.lyr).
 - A call that builds such a tree in a scope of the provider that it is given, as
   `build a` for `build := | (p : provider) -> with alloc p (sample ())`, also behind
-  `let _ := with (alloc p);`. The callee has one clause, that scope is its body, and
-  the body of the scope builds anew: a call that does, a constructor with a payload or
-  a match whose arms all are, as `body_builds` asks of a clause. So the tree keeps the
-  arena of the argument for `p`, as
-  [MEM.ALLOC.791, 792, 796 and 797](../.x/tests/ownership/allocation/builders.lyr) show.
-  A pattern of the clause named `alloc` or as the function or the constructor called
-  hides it. See `built_by_input` in [storage.lyr](storage.lyr).
+  `let _ := with (alloc p);`. The callee has one clause, that scope is its body or the
+  last element of it behind plain bindings, and the body of the scope builds anew: a
+  call that does, a constructor with a payload or a match whose arms all are, as
+  `body_builds` asks of a clause. So the tree keeps the arena of the argument for `p`,
+  as [MEM.ALLOC.791, 792, 796, 797 and 803](../.x/tests/ownership/allocation/builders.lyr)
+  show. A pattern of the clause named `alloc` or as the function or the constructor
+  called hides it, and so does a binding before the scope that names `p` or one of
+  those, as `let p := r;` does. A match stands behind no binding. See `built_by_input`
+  in [storage.lyr](storage.lyr).
 - A sequence gives the handler `alloc p` of such an arena, directly or through
   a local or the arms of a match. The handler keeps the arena whether or not a
   scope installs it, and [chapter 28](../.x/spec/28-computation.md#handler-values)
