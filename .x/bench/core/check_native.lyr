@@ -6,7 +6,10 @@ let env.core.(
   num.(u8, u32),
   option.(none, some),
 )
-let env.samples.(keep_peak, keep_time, native_launch, native_readings, scale_readings)
+let env.samples.(
+  keep_native_time, keep_peak, keep_scale_time, keep_time, native_launch,
+  native_readings, scale_readings,
+)
 let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
 
 let storage := arena 2048
@@ -31,7 +34,7 @@ let main : () -> exit / alloc, fail problem, state, diverge :=
           | (some (0, _, _, _, _), some (16909060, 13, 2, 4294967295, 0)) -> true
           | _                                                             -> false;
         match (schedule ∧ first ∧ specialization (), last, short, past) with
-          | (true, some (23, 13, 2, 4294967295, 65536), none, none) -> peaks data
+          | (true, some (23, 13, 2, 4294967295, 65536), none, none) -> check_slots data
           | _                                                       -> failure 1
       )
       | _   -> failure 1
@@ -90,12 +93,15 @@ let specialization : () -> bool / state :=
       0,
       0
     ];
-    let a       := keep_time (mut data[0..28]) 4 1 9;
-    let b       := keep_time (mut data[0..28]) 4 2 4;
-    let c       := keep_time (mut data[0..28]) 4 3 1;
-    let d       := keep_time (mut data[0..28]) 4 4 7;
-    let e       := keep_time (mut data[0..28]) 4 5 5;
+    let a       := keep_scale_time (mut data[0..28]) 0 9;
+    let b       := keep_scale_time (mut data[0..28]) 1 4;
+    let c       := keep_scale_time (mut data[0..28]) 2 1;
+    let d       := keep_scale_time (mut data[0..28]) 3 7;
+    let e       := keep_scale_time (mut data[0..28]) 4 5;
     let extra   := keep_time (mut data[0..28]) 4 6 3;
+    let late    := keep_scale_time (mut data[0..28]) 5 3;
+    let wrapped := keep_scale_time (mut data[0..28]) 4294967295 3;
+    let cut     := keep_scale_time (mut data[0..27]) 0 3;
     let short   := scale_readings data[0..27];
     let row     := scale_readings data[0..28];
     let low     := keep_peak (mut data[0..28]) 0 16383;
@@ -103,7 +109,7 @@ let specialization : () -> bool / state :=
     let updated := match scale_readings data[0..28] with
       | some (5, 1, 9, 16385) -> low ∧ high
       | _                     -> false;
-    match (extra, short, row, data[0]) with
+    match (extra ∨ late ∨ wrapped ∨ cut, short, row, data[0]) with
       | (false, none, some (5, 1, 9, 16384), 17) -> a ∧ b ∧ c ∧ d ∧ e ∧ updated
       | _                                        -> false
   )
@@ -135,6 +141,23 @@ let peaks : mut (vec u8) -> exit / state :=
     let row     := native_readings data[0..144] 36;
     match (retained ∧ equal ∧ missing, clipped, wrapped, row) with
       | (true, false, false, some (16909060, 13, 2, 4294967295, 16909061)) -> success
+      | _                                                                  -> failure 1
+  )
+  | _                            -> failure 1
+
+// Keep the handle at byte 36 intact even if the preceding row is full.
+let check_slots : mut (vec u8) -> exit / state :=
+  | data when 144 ≤ vec.len data -> (
+    let warm    := keep_native_time (mut data[0..144]) 0   0 99;
+    let extra   := keep_native_time (mut data[0..144]) 0   8 99;
+    let shifted := keep_native_time (mut data[0..144]) 4   1 99;
+    let cut     := keep_native_time (mut data[0..143]) 108 1 99;
+    let past    := keep_native_time (mut data[0..144]) 4294967292 1 99;
+    let last    := keep_native_time (mut data[0..144]) 108 7 17;
+    let next    := native_readings data[0..144] 36;
+    let row     := native_readings data[0..144] 108;
+    match (warm ∨ extra ∨ shifted ∨ cut ∨ past, last, next, row) with
+      | (false, true, some (16909060, _, _, _, _), some (0, 13, 2, 34, 0)) -> peaks data
       | _                                                                  -> failure 1
   )
   | _                            -> failure 1

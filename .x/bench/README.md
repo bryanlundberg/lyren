@@ -121,6 +121,9 @@ to check sparse slots, zero RSS and a truncated final slot. The same
 check exercises the specialization report's five timings. Its 28-byte
 row leaves the first word unused and keeps peak RSS in the second word.
 Insertion starts after those two words. The third timing is the median.
+The native writer accepts measured rounds 1 to 7. The specialization
+writer takes indices 0 to 4. Both check the row before insertion so an
+extra measurement cannot overwrite the next executable handle.
 
 After the executable name the [native CSV writer](core/csv.lyr) needs
 at most 58 bytes for the five measured fields, sample count and LF.
