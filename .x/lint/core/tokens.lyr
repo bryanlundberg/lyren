@@ -196,8 +196,14 @@ let {pub} row_plan : row_kind -> u32 -> u32 -> u32 -> u32 -> (bool, u32) :=
   | helper_row _ helper _ _   -> (true, helper)
   | value_row other _ _ _     -> (true, other)
 
-// Leading env starts a test. After let it marks an import. Neither owns a slot.
-// Resume after the head word, or at zero to signal the end of input.
+// Only helpers can produce findings. Once one exists, keep the call
+// pairs immediately after the last row, including any unnamed rows.
+let {pub} pair_start : row_kind -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | helper_row _ base stride row -> base + stride * row
+  | _ 0 _ _ _          -> 0
+  | _ pairs _ stride _ -> pairs + stride
+
+// env starts a test, let env an import. Neither claims a slot. Stop at zero.
 let {pub} source_row :
   ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
     ref (slice u8) -> (u32, u32, u32, row_kind) :=
@@ -230,8 +236,7 @@ let keyword : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
         )
   | _ _ _ _ -> false
 
-// Start just after let. A scope occupies three tokens, including its braces.
-// Only the public scope exempts a function from the order rule.
+// After let, only a public scope (three tokens with braces) exempts a function.
 let {pub} declaration :
   ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) ->
     (u32, u32, role) :=
@@ -278,8 +283,7 @@ let signature : u32 -> ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
       | _ -> signature (left - 1) data stop end result
   )
 
-// Type builders may precede their callers. Only a result annotation
-// outside the binders and before the arrow counts.
+// Only a result type outside binders before the arrow exempts a type builder.
 let gives_type : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> ref (slice u8) -> bool :=
   | 0 _ _ _ _ _ -> false
   | left data at end depth result -> (
@@ -299,8 +303,7 @@ let gives_type : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> ref (slice u8) ->
       | _  -> gives_type (left - 1) data stop end 0 result
   )
 
-// The path buffer is reused. Compare only the bytes of this path and
-// check the length before subtracting the extension.
+// Check the extension length before subtracting from the reused path length.
 let {pub} path_suffix : ref (slice u8) -> u32 -> ref (slice u8) -> bool :=
   | path n part when slice.len part ≤ n ∧ n ≤ slice.len path ->
     spells path (n - slice.len part) n part
@@ -328,8 +331,7 @@ let {pub} name_slot : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -
     place
   )
 
-// A missing result means the row itself is short. Otherwise return
-// the slot result, with owner zero for a declaration that has no name.
+// None means a short row. Unnamed rows succeed with owner zero.
 let {pub} declare_row :
   mut (slice u8) -> u32 -> u32 -> u32 -> row_kind -> u32 -> u32 -> u32 -> u32 -> u32 ->
     u32 -> u32 -> u32 -> option (bool, u32) / state :=
@@ -410,8 +412,7 @@ let {pub} row_fields : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool / stat
   )
   | _ _ _ _ _ -> false
 
-// Duplicates keep their owner and self-link. A new claim writes the four-byte
-// link and the two-byte row number together.
+// Duplicates self-link. A fresh claim sets the four-byte link and two-byte owner.
 let {pub} claim_name : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 / state :=
   | data row link place 0
     when 0 < row ∧ row < 65536 ∧ 2 ≤ slice.len data ∧ place ≤ slice.len data - 2 -> (
@@ -421,9 +422,8 @@ let {pub} claim_name : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 / state
     )
   | _ _ _ _ owner -> owner
 
-// Follow the cleanup links in reverse declaration order. A row with
-// no name slot points back into itself. Return the first row that the
-// adapter must check if a link or its slot is truncated.
+// Clear in reverse. Unnamed rows self-link. Return the first row whose
+// link or slot is short so the adapter can retry with checked reads.
 let {pub} clear_names : mut (slice u8) -> u32 -> u32 -> u32 -> u32 / state :=
   | data rows links stride
     when 0 < rows

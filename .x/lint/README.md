@@ -257,6 +257,33 @@ for i in {1..7}; do
 done | "$lyr" exec .x/lint/order.lyr | cmp - <(dense_answers)
 ```
 
+## Replay files with no private helpers
+
+Only a helper can produce an L9 finding. Calls from tests can make a helper
+public. No call makes an import, value or public function into a helper.
+The [row reader](core/tokens.lyr) keeps the call table offset at zero until
+the first helper, then advances it past every remaining declaration.
+
+Run this in Bash to check that the [adapter](order.lyr) clears names even
+when it skips linking. The last file reuses `f` as a private helper.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+printf -v imports 'let env.library.(a, b, c, d, e, f, g)\n%.0s' {1..250}
+{
+  for i in {1..80}; do
+    printf 'imports.lyr\0%slet {pub} f := | x -> x\n\0' "$imports"
+  done
+  printf 'last.lyr\0let f := | x -> x\nlet env.demo.(a)\n'
+  printf 'let m := | x -> f x\n\0'
+} | "$lyr" exec .x/lint/order.lyr | cmp - <(
+  printf '\0%.0s' {1..80}
+  printf 'L9@1:1 Function above its first caller\t'
+  printf 'Move it below m, which calls it first.\n\0'
+)
+```
+
 ## Replay a long import list
 
 An import has no local function signature. Searching for an arrow or

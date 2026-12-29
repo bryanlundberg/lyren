@@ -16,7 +16,7 @@ let env.x.lint.core.paths.(
 let env.x.lint.core.coordinates.(first_place, next_digit)
 let env.x.lint.core.tokens.(caller_label, label_byte, line_of)
 let env.x.lint.core.tokens.(clear_names, declare_row, next_finding)
-let env.x.lint.core.tokens.(source_row)
+let env.x.lint.core.tokens.(pair_start, source_row)
 let env.x.lint.core.tokens.(
   link_calls, outcome, linked, read_slot, write_word, read_rows
 )
@@ -280,18 +280,22 @@ let order_of : bytes -> u32 -> [(bytes, bool)] -> bool :=
 let file : bytes -> u32 -> rule -> u32 :=
   | b end fixed -> (
     let rule (_, (env_name, binding, public, result), text) := fixed;
-    let rows  := declare b 0 end 0 env_name binding public result;
-    let calls := link b end (row_at (rows + 1));
-    let _     := check b 1 rows calls 0 1 text;
+    let (rows, pairs) := declare b 0 end 0 0 env_name binding public result;
+    // Both passes count the same row heads. A call cannot target its
+    // own row, so the final declaration has no later caller. Keep it
+    // in the graph as a caller and stop the finding scan one row sooner.
+    let _ := match pairs with
+      | 0 -> 0
+      | _ -> check b 1 (rows - 1) (link b end pairs) pairs 0 1 text;
     forget b rows
   )
 
 let declare :
-  bytes -> u32 -> u32 -> u32 -> bytes -> bytes -> bytes -> bytes -> u32 :=
-  | b i end rows env_name binding public result -> (
+  bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> bytes -> bytes -> (u32, u32) :=
+  | b i end rows pairs env_name binding public result -> (
     let (stop, from, to, kind) := source_row b i end env_name binding public result;
     match stop with
-      | 0 -> rows
+      | 0 -> (rows, pairs)
       | _ -> (
         let row := rows + 1;
         let (opened, slot) := declare_row b row from to kind at_rows row_size
@@ -304,7 +308,8 @@ let declare :
               | true  -> result
               | false -> half b result
           );
-        declare b stop end row env_name binding public result
+        let next := pair_start kind pairs at_rows row_size row;
+        declare b stop end row next env_name binding public result
       )
   )
 
@@ -358,16 +363,16 @@ let word : bytes -> u32 -> u32 :=
   | b at -> half b at + 65536 * half b (at + 2)
 
 // Lines count from one, and the one of last is line.
-let check : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> message -> u32 :=
-  | b row rows calls last line text -> (
+let check : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> message -> u32 :=
+  | b row rows calls pairs last line text -> (
     let (found, start, first) :=
-      next_finding b row rows calls at_rows row_size (row_at (rows + 1)) helper;
+      next_finding b row rows calls at_rows row_size pairs helper;
     match found with
       | 0 -> 0
       | _ -> (
         let here := line_of b start last line;
         let _    := report b here (row_at first) text;
-        check b (found + 1) rows calls start here text
+        check b (found + 1) rows calls pairs start here text
       )
   )
 
