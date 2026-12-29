@@ -16,7 +16,7 @@ A `nat` is 160 bits and an `int` 160 with its sign, inline and without storage, 
 holds every number of a fixed width here. Nothing wraps: `+`, `-` and `*` count the bits
 that their result can have, from
 
-- the digits of a numeral,
+- the digits of a numeral, including one bound by matching `some` on a literal,
 - the width of `x` under `nat x` or `int x`,
 - the operands of an operator inside.
 
@@ -40,5 +40,5 @@ shows.
 
 - `div` and its siblings of a type of 33 to 127 bits other than 64.
 - Integers of more than 128 bits, unsupported `name`.
-- Sums of exact numbers behind a name, as `y + 1` after `let y := nat x;`.
+- Sums of exact numbers behind a let binding, as `y + 1` after `let y := nat x;`.
 - A cell of a `nat` or an `int`, as of a `u128`.

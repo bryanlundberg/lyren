@@ -57,6 +57,7 @@ have the rules for [guards and patterns](guards.md) and for
   the sum is an octet. An open numeral usually defaults to `u32`, a
   [fraction](fractions.md) to `rational`. Comparisons, holes and arithmetic on
   whole numerals alone returned directly by the unit entry keep exact integers.
+  A match at that entry also keeps an exact sum of a whole payload and a numeral.
   Thus `let main := | () -> 1 - 2` gives −1 in the evaluator. The generator
   cannot lower that exact result. For `let f := | () -> 4294967295` the sum `f
   () + 1` remains unsupported, while `f () + u32 1` has the width of that
