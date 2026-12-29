@@ -32,19 +32,17 @@ then at x+4. A reload at x can take the first value. With x+3 in
 fields through the third write. In `merge`, two different states reach
 the reload, so neither branch can give the answer on its own.
 
-[Loads](../../../../coda/graph/loads.lyr) asks for a
-[constant difference](../../../../coda/graph/affine.lyr) between the
-addresses, including through tags as in `scaled`. For a fact about w
-bytes at x, a four-byte store at y can overlap only if `y - x` is
-between -3 and w-1. Add three modulo 2^32 and test against w+2 as
-an unsigned word. A successful access never wraps around the memory.
-The first access and the intervening store keep their traps.
+[Loads](../../../../coda/graph/loads.lyr) bounds the difference between
+the addresses, including through tags as in `scaled`. For a fact about
+w bytes at x, a four-byte store at y can overlap only if `y - x` lies
+in `[-3, w - 1]` modulo 2^32. [Residues](#separate-slots) can rule out
+overlap even when the difference varies. Both accesses keep their traps.
 
-Save the difference for the pair of SSA values. In `width`,
-the same difference lets a byte survive but leaves a word exposed.
-Check the full key on each hit and clear all 32 slots at the start
-of a function. A miss recomputes the distance. The 256 bytes follow
-the unread stores in the scratch space of this pass.
+Cache both bounds for the pair of SSA values. In `width`, the same
+bounds let a byte survive but leave a word exposed. Check the full key
+on each hit and clear all 32 slots at the start of a function. A miss
+recomputes both bounds. The 256 bytes follow the unread stores in the
+scratch space of this pass.
 
 The [board suite](../board/README.md) also reads the action tables.
 Its target has no start data. Seed nonzero bytes with plain stores
@@ -57,18 +55,17 @@ instruction before a trapping store.
 
 ## Store widths
 
-For a plain store of s bytes at y, the forbidden interval for
-`y - x` becomes [1-s, w-1]. Add s-1 to the saved difference
-and compare with w+s-2. An unknown difference counts as zero,
-which belongs to the interval for every pair of widths. A store
-that writes an unknown number of bytes still ends the old state.
-So do calls, copies, fills and atomic operations.
+For a plain store of s bytes at y, compare the first cached bound
+with w and the second with s-1. If either falls short, the earlier
+fact cannot pass this store. A store that writes an unknown number
+of bytes still ends the old state. So do calls, copies, fills and
+atomic operations.
 
 In [store_widths](modules/store_widths.coda), `change` first writes
 one byte at x-1, then two at the same address. Only the first store
 leaves the word at x intact. In `reverse` the same pair of addresses
-appears in the opposite order of widths. Check the width on each
-use of the cached difference. In `chain`, the last store can add
+appears in the opposite order of widths. Check both widths on each
+use of the cached bounds. In `chain`, the last store can add
 a fact about its own byte without losing the first byte.
 
 Compare the [result](modules/store_widths_less.coda), [calls](loop_actions.txt)
