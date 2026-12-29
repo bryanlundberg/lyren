@@ -133,13 +133,14 @@ let print_row : (u32, u32) -> u32 -> (u32, u32, u32) -> u32 :=
   | tools runs program -> (
     let (lyr, dir) := tools;
     let (name, call, answer) := program;
-    let stride := 4 + 4 * runs;
-    let table  := alloc (stride * column_count);
-    let _      := store_word table 0 (build_lyren lyr dir name);
-    let _      := store_calls table stride call 1;
-    let _      := rounds table stride answer runs 0;
-    let _      := out (cat (literal "| `") name (literal "` |"));
-    let _      := print_cells table stride 0;
+    let (valid, (stride, bytes_needed)) := table_size runs column_count;
+    let _     := ensure valid "Timing table too large.\n";
+    let table := alloc bytes_needed;
+    let _     := store_word table 0 (build_lyren lyr dir name);
+    let _     := store_calls table stride call 1;
+    let _     := rounds table stride answer 0 0;
+    let _     := out (cat (literal "| `") name (literal "` |"));
+    let _     := print_cells table stride 0;
     out (lf 0)
   )
 
@@ -172,28 +173,16 @@ let store_calls : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 let rounds : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | table stride answer runs i -> match i with
-    | _ when runs < i -> 0
-    | _ -> (
-      let _ := round table stride answer i 0;
-      rounds table stride answer runs (i + 1)
-    )
-
-let round : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | table stride answer i j -> match j with
-    | _ when j = column_count -> 0
-    | _ -> (
-      let column := (i + j) % column_count;
-      let row    := stride * column;
-      let argv   := load_word table row;
-      let _      := match argv with
-        | 0 -> 0
-        | _ -> (
-          let us := timed argv column answer;
-          ensure (keep_time table row i us) "Missing timing slot.\n"
-        );
-      round table stride answer i (j + 1)
-    )
+  | table stride answer round slot -> (
+    let (found, (i, next, column, row, path)) := next_launch table stride round slot;
+    match found with
+      | false -> 0
+      | true  -> (
+        let us := timed path column answer;
+        let _  := ensure (keep_time table row i us) "Missing timing slot.\n";
+        rounds table stride answer i next
+      )
+  )
 
 // The microseconds of one run. Those of a program in Lyren go from the start of its
 // process to its end, and the original tells how long its benchmark took without the

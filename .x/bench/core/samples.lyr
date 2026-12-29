@@ -4,9 +4,10 @@ let env.core.(
   arith.(div, rem),
   array.(slice),
   bool.(bool, false, true),
-  effect.(state),
+  effect.(diverge, state),
   mem.(mut, ref),
   num.(u8, u32),
+  option.(none, option, some),
 )
 
 // Round zero is the warmup. Check the last slot before shifting any word.
@@ -60,3 +61,43 @@ let {pub} readings : ref (slice u8) -> u32 -> u32 -> (bool, u32, u32, u32) :=
     (true, word table row, word table (row + 4), word table middle)
   )
   | _ _ _ -> (false, 0, 0, 0)
+
+// Rotate the starting column on every round, including the warmup at
+// round zero. A missing executable still occupies its turn in the cycle.
+// Return the round, next slot, column, row offset and executable handle.
+let {pub} next_launch :
+  ref (slice u8) -> u32 -> u32 -> u32 -> option (u32, u32, u32, u32, u32) / diverge :=
+  | table stride round slot
+    when 8 ≤ stride
+      ∧ stride ≤ slice.len table
+      ∧ (rem stride 4 = 0)
+      ∧ (rem (slice.len table) stride = 0) ->
+        seek_launch table stride (div (slice.len table) stride) round slot
+  | _ _ _ _ -> none
+
+let seek_launch :
+  ref (slice u8) -> u32 -> u32 -> u32 -> u32 ->
+    option (u32, u32, u32, u32, u32) / diverge :=
+  | table stride columns round slot when 0 < columns ∧ 0 < stride -> (
+    match round with
+      | _ when div stride 4 ≤ round -> none
+      | _ when slot = columns       -> seek_launch table stride columns (round + 1) 0
+      | _ when slot < columns -> (
+        let column := rem (round + slot) columns;
+        let row    := column * stride;
+        match word table row with
+          | 0      -> seek_launch table stride columns round (slot + 1)
+          | handle -> some (round, slot + 1, column, row, handle)
+      )
+      | _                     -> none
+  )
+  | _ _ _ _ _ -> none
+
+// Every row needs one word for the executable plus one per measured
+// round. A wrapped stride would silently select fewer rounds.
+let {pub} table_size : u32 -> u32 -> option (u32, u32) :=
+  | runs columns when 0 < runs ∧ 0 < columns ∧ runs < div 1073741823 columns -> (
+    let stride := 4 * (runs + 1);
+    some (stride, stride * columns)
+  )
+  | _ _ -> none

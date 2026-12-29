@@ -34,6 +34,14 @@ to check the warmup, ascending and descending values, ties and a short row.
 The [test](core/check_samples.lyr) reads the words with the binary library
 and checks the bytes beside the row as well.
 
+Both reports rotate the starting column once per round. An unavailable
+tool keeps its place in that rotation. The row stride includes one
+handle and one word per measured round, so the selector can recover
+the number of rounds from it. Both reports reject a table size that
+would wrap a 32-bit word before allocating the table.
+Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_launches.lyr`
+to check sparse columns, the warmup, the last launch and size limits.
+
 For a populated column the [cell writer](core/cells.lyr) needs a 24-byte
 buffer. It truncates both times to tenths of a millisecond and uses the
 upper middle sample for an even run count. A missing program gives ` |`.

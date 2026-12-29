@@ -71,15 +71,16 @@ let language_count := 4
 
 let print_row : (u32, u32, u32) -> u32 -> u32 -> u32 :=
   | (lyr, dir, moon) runs name -> (
-    let stride := 4 + 4 * runs;
-    let table  := alloc (stride * language_count);
-    let _      := store_word table 0 (build_lyren lyr dir name);
-    let _      := store_word table stride (build_go dir name);
-    let _      := store_word table (2 * stride) (build_rust   dir  name);
-    let _      := store_word table (3 * stride) (moon_program moon name);
-    let want   := first_line (answer (load_word table 0));
-    let _      := rounds table stride want runs 0;
-    let cells  := cat (cell table stride 0) (cell table stride 1)
+    let (valid, (stride, bytes_needed)) := table_size runs language_count;
+    let _     := ensure valid "Timing table too large.\n";
+    let table := alloc bytes_needed;
+    let _     := store_word table 0 (build_lyren lyr dir name);
+    let _     := store_word table stride (build_go dir name);
+    let _     := store_word table (2 * stride) (build_rust   dir  name);
+    let _     := store_word table (3 * stride) (moon_program moon name);
+    let want  := first_line (answer (load_word table 0));
+    let _     := rounds table stride want 0 0;
+    let cells := cat (cell table stride 0) (cell table stride 1)
       (append (cell table stride 2) (cell table stride 3));
     out (cat (literal "| `") (append name (literal "` |")) (append cells (lf 0)))
   )
@@ -179,27 +180,16 @@ let first_line : u32 -> u32 :=
   | text -> slice text 0 (line_end (buffer text) 0)
 
 let rounds : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | table stride want runs i -> match i with
-    | _ when runs < i -> 0
-    | _ -> (
-      let _ := round table stride want i 0;
-      rounds table stride want runs (i + 1)
-    )
-
-let round : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | table stride want i j -> match j with
-    | _ when j = language_count -> 0
-    | _ -> (
-      let row  := stride * ((i + j) % language_count);
-      let path := load_word table row;
-      let _    := match path with
-        | 0 -> 0
-        | _ -> (
-          let us := timed path want;
-          ensure (keep_time table row i us) "Missing timing slot.\n"
-        );
-      round table stride want i (j + 1)
-    )
+  | table stride want round slot -> (
+    let (found, (i, next, _, row, path)) := next_launch table stride round slot;
+    match found with
+      | false -> 0
+      | true  -> (
+        let us := timed path want;
+        let _  := ensure (keep_time table row i us) "Missing timing slot.\n";
+        rounds table stride want i next
+      )
+  )
 
 let timed : u32 -> u32 -> u32 :=
   | path want -> (
