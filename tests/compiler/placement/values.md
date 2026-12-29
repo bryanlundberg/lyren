@@ -453,7 +453,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | option_kinds | Options of a record and of a text, in fields and results. | `value (entry (key 1, name none, place none), entry (key 2, name some "b", place some (point (x 3, y 4))), (0, 12))` |
 | option_arms | Arms that look into the payload: a numeral, a guard, a bool and parts. | `value ((1, 2, 3), (2, 0, 1), (1, 5, 106))` |
 | option_letters | A type parameter that stands for a payload or for an option. | `value (some (some 2), (true, 3, 3), (some true, some 3))` |
-| option_guessed | A first arm `none` whose type only the second arm tells. | unsupported expression at `true` |
+| option_guessed | A first arm `none` whose type only the second arm tells. | `value none` |
 | option_unread | `match none with` and a pattern `some true`. | unsupported expression at `true` |
 | option_opened | The same for the `x` of `some x`, which a match compares with `true`. | unsupported expression at `true` |
 | option_array | `main` gives `some [1, 2]`. | unsupported result at `main` |
@@ -650,9 +650,9 @@ leaves the others unsupported.
 
 It accepts the programs of options, marks and fields, nominal_opened, clauses_guarded,
 words_held, words_many, tuple_ends, enum_main, enum_arms, enum_full, enum_held, open_told
-and open_owned, whose runs give the same values and logs, and also option_guessed,
-option_array, option_wider, marks_past, unit_doubled and open_guessed, whose verdicts are
-the generator's own. It rejects enum_cover and enum_other at the same offsets and leaves
+and open_owned, whose runs give the same values and logs, and also option_array,
+option_wider, marks_past, unit_doubled and open_guessed, whose verdicts are the
+generator's own. It rejects enum_cover and enum_other at the same offsets and leaves
 open_called and open_held unsupported. Its verdict and run of enum_array are enum_main's.
 
 The programs of [functions that call each other](cycles.md), of

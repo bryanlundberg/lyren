@@ -652,11 +652,11 @@ explicit region annotations, a direct initializer that names its destination,
 pinning, cancellation outside the [supported cleanup cases](turns.md#children-that-pause)
 and what [arrays](arrays.md), [vecs](vecs.md#not-yet), [results](results.md#what-is-missing) and
 [owners in them](holders.md#not-yet) lack are missing, and so are a [long block](parts.md) as a value that moves an owner from outside,
-a `none` whose type only a later arm tells, a report of a value other than a
-number, a bool, unit, text or an option, a result, a product, an array or a sum of
-these, a sum of `nat` or `int` that nothing bounds, a quotient of two integers of 33 to
-127 bits but 64, the other prelude words that the checker reads, an integer with a
-point or an exponent, a box of `()`, a
+a `none` whose type only a later arm tells, if that option holds more than a word or an
+owner, a report of a value other than a number, a bool, unit, text or an option, a
+result, a product, an array or a sum of these, a sum of `nat` or `int` that nothing
+bounds, a quotient of two integers of 33 to 127 bits but 64, the other prelude words
+that the checker reads, an integer with a point or an exponent, a box of `()`, a
 match whose arms do not all give a text literal where a `str` is checked, a hole of another type than an integer or a
 text, as a bool, and freeing a built text. Recursion through a
 function without a written result type and an implicit input `{e : effect}` are
