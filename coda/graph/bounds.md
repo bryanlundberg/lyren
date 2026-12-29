@@ -80,6 +80,27 @@ To add a rule, check the masks against concrete results in
 a case where a bit decides the answer and one where it still varies. Facts
 learned on a branch hold only on that branch and where it dominates.
 
+## Squares
+
+When both operands of an i32 product resolve to the same value, write
+it as `r + d*k`, where d is the lowest free bit and r is the fixed
+suffix below it. The squares start at `r*r`. Their first difference
+is `2*r*d + d*d` and each later difference grows by `2*d*d`.
+Use the common power of two of those two numbers for the residue.
+[`low_square`](../rules/fold.lyr) proves the result by induction on k.
+For example every odd square is 1 modulo 8. The squares of 3 and 5
+also agree modulo 16, but the next square, 49, breaks that agreement.
+
+If r is zero, k can be even or odd. Its square modulo four is 0 or 1.
+Scaling by `d*d` leaves all lower bits clear and the next bit above
+`d*d` clear too. Subtract twice that unit from the mask `0 - d*d`.
+For d at least 65536 the result is the constant zero after wrapping.
+
+In [square_bits](../../tests/compiler/coda/graph/modules/square_bits.coda)
+the low two bits in `index` select one of two bytes. In `joined` either
+2 or 6 reaches the block, so the low five bits of its square give 4.
+Two different odd operands can still give 3 modulo 8 in `different`.
+
 ## Bits at a join
 
 [value_facts.lyr](value_facts.lyr) keeps masks for i32 definitions during one
