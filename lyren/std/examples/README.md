@@ -11,7 +11,7 @@ lyr run lyren/std/examples/photos.lyr
 | --- | --- | --- |
 | [feed](s0/feed.lyr) | Turns an RSS feed into a page, with whole links and without the ones that run a script | [xml](../encoding/README.md#xml), [html](../encoding/README.md#texts-inside-of-other-texts), [url](../net/README.md#urls), [template](../text/README.md#templates) |
 | [guest_book](guest_book.lyr) | Answers an HTTP form using a cookie and escapes both inputs for HTML | [http](../next/http.md), [percent](../next/encoding.md#texts-inside-of-a-url), [html](../next/encoding.md#texts-inside-of-html) |
-| [login](s0/login.lyr) | Follows the answer of a server: the next request has the right target, host and cookie | [http](../net/http/README.md), [cookie](../net/http/README.md#cookies), [url](../net/README.md#urls) |
+| [login](login.lyr) | Follows a relative redirect after login and sends the cookies for the new path | [url](../next/url.md), [text](../next/text.md) |
 | [letter](s0/letter.lyr) | Lists the parts of a mail with their names, types and sizes | [multipart](../encoding/mime/README.md), [table](../text/README.md#tables) |
 | [strangers](strangers.lyr) | Finds the addresses in a log that are in no allowed network | [regex](../regex/README.md), [address and block](../next/address.md) |
 | [expenses](s0/expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/README.md#tables), [digits](../num/README.md#numerals), [table](../text/README.md#tables) |
@@ -25,6 +25,12 @@ lyr run lyren/std/examples/photos.lyr
 name cookie and splits the form before decoding it, so `%26` in a message stays
 part of the message. The HTTP writer counts the escaped body, including its
 last newline. The two versions print the same 137 bytes.
+
+[login](login.lyr) reads the 303 response from the [S0 example](s0/login.lyr).
+It follows a relative link on the same server. The fragment stays out of the
+request, the port stays in the Host field and only the root cookie goes to
+`/home`. A cookie for `/admin` would also go to `/admin/users`, but it would
+stay out of a request for `/administrator`.
 
 The programs in [s0](s0) read an empty input, as in
 `lyr run lyren/std/examples/s0/feed.lyr < /dev/null`. The [S0 version of

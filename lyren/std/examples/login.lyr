@@ -1,0 +1,105 @@
+// Follow a redirect after login. Both cookies came from this host, but only
+// cookies for the new path go into the next request.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host.(success), io.(print, println), net.url, text, text.ascii)
+
+let form := "https://tea.example:8443/account/login"
+
+let main :=
+  | () -> (
+    let start   := "HTTP/1.1 303 See Other\r\nLocation: ../home?from=login#top\r\n";
+    let session := "Set-Cookie: sid=31d4; Path=/; HttpOnly\r\n";
+    let admin   := "Set-Cookie: admin=0; Path=/admin\r\n";
+    let answer  := "${start}${session}${admin}Content-Length: 0\r\n\r\n";
+    match with (attempt url.problem) (follow (string.view answer)) with
+      | err why    -> println (url.message why)
+      | ok request -> print request;
+    success
+  )
+
+let follow : str -> string / alloc, fail oom, fail url.problem :=
+  | response -> match text.cut "\r\n\r\n" response with
+    | none -> "Incomplete response.\n"
+    | some (head, _) when text.starts "HTTP/1.1 303 " head -> redirect head
+    | _                                                    -> "It stays here.\n"
+
+// This example follows a relative link on the same server.
+let redirect : str -> string / alloc, fail oom, fail url.problem :=
+  | head -> match text.lines location none head with
+    | none -> "It stays here.\n"
+    | some link -> (
+      let page := url.parse form;
+      let next := url.parse (string.view link);
+      match (next.scheme, next.server) with
+        | (none, none) -> (
+          let resolved := url.resolve page next;
+          request (directory page.path) head (url.parse (string.view resolved))
+        )
+        | _            -> "Expected a relative link.\n"
+    )
+
+let request : str -> str -> url.url -> string :=
+  | base head place -> match url.request_host place with
+    | none -> "No host.\n"
+    | some host -> (
+      let target  := url.request_target place;
+      let cookies := text.lines (collect base place.path) "" head;
+      let fields  := match string.view cookies with
+        | "" -> ""
+        | _  -> "Cookie: ${cookies}\n";
+      "GET ${target} HTTP/1.1\nHost: ${host}\n${fields}\n"
+    )
+
+let location : option string -> str -> option string :=
+  | (some link) _ -> some link
+  | none line     -> match text.cut ":" line with
+    | some (key, value) when ascii.same "Location" key -> some "${text.trim value}"
+    | _                                                -> none
+
+let collect : str -> str -> string -> str -> string :=
+  | base path sent line -> match text.cut ":" line with
+    | some (key, value) when ascii.same "Set-Cookie" key ->
+      add base path sent (text.trim value)
+    | _                                                  -> sent
+
+let add : str -> str -> string -> str -> string :=
+  | base path sent cookie -> (
+    let (pair, rest) := match text.cut ";" cookie with
+      | some parts -> parts
+      | none       -> (cookie, "");
+    let scope := text.split ";" attribute "${base}" rest;
+    match text.cut "=" pair with
+      | some ("", _) -> sent
+      | some _ when covers (string.view scope) path -> (
+        match string.view sent with
+          | "" -> "${pair}"
+          | _  -> "${sent}; ${pair}"
+      )
+      | _                                           -> sent
+  )
+
+let attribute : string -> str -> string :=
+  | scope part -> match text.cut "=" (text.trim part) with
+    | some (key, value) when ascii.same "Path" key ∧ text.starts "/" value -> "${value}"
+    | _                                                                    -> scope
+
+let directory : str -> str :=
+  | path -> match text.cut_last "/" path with
+    | some ("",   _) -> "/"
+    | some (base, _) -> base
+    | none           -> "/"
+
+// A prefix must end at a directory boundary. /admin never covers /administrator.
+let covers : str -> str -> bool :=
+  | scope path -> match text.drop_start scope path with
+    | none      -> false
+    | some ""   -> true
+    | some rest -> text.ends "/" scope ∨ text.starts "/" rest
