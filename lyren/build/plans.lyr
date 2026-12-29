@@ -240,7 +240,7 @@ let plans_ahead : planning -> bytes -> bytes :=
       | 0 -> plans
       | _ -> (
         let key := plan_key planned;
-        let _   := stored_plans planned key requests plans 0;
+        let _   := stored_plans planned key requests plans;
         plan_together planned requests plans (next_missing requests plans 0)
       )
   )
@@ -253,17 +253,72 @@ let next_missing : bytes -> bytes -> u32 -> u32 :=
     | _ when 0 < load_word plans i    -> next_missing requests plans (i + 4)
     | _                               -> i
 
-let stored_plans : planning -> (u32, u32) -> bytes -> bytes -> u32 -> u32 :=
-  | planned key requests plans i -> match size requests - i with
-      | 0 -> 0
+// A batch used to walk the whole slot for each request. Index its complete
+// pairs once. Each pair has at least two length words, so even at the
+// shortest possible stride the table has an empty cell. A cell holds the
+// first offset plus one, or zero. Keep the first even if its stamp is stale.
+let stored_plans : planning -> (u32, u32) -> bytes -> bytes -> u32 :=
+  | planned key requests plans -> (
+    let planning (plans := kept, ..) := planned;
+    match size requests with
+      | _ when size kept = 1 -> 0
+      | 4 -> store_word plans 0 (stored_plan planned key (load_word requests 0))
       | _ -> (
-        let request := load_word requests i;
-        let plan    := match request with
-          | 0 -> 0
-          | _ -> stored_plan planned key request;
-        let _ := store_word plans i plan;
-        stored_plans planned key requests plans (i + 4)
+        let cells := alloc ((size kept / 8 + 1) * 4);
+        let _     := index_plans kept cells 0;
+        read_plans (kept, cells) key requests plans 0
       )
+  )
+
+let index_plans : bytes -> bytes -> u32 -> u32 :=
+  | kept cells i -> match field_end kept i with
+    | 0    -> 0
+    | next -> match field_end kept next with
+      | 0   -> 0
+      | end -> (
+        let slot := plan_cell (kept, cells) kept (i + 4) (next - i - 4);
+        let _    := match load_word cells slot with
+          | 0 -> store_word cells slot (i + 1)
+          | _ -> 0;
+        index_plans kept cells end
+      )
+
+// A hash chooses only where to start. Compare the entire request, including
+// its profile, and use find_plan for the same stamp check as a single build.
+let plan_cell : (bytes, bytes) -> bytes -> u32 -> u32 -> u32 :=
+  | (kept, cells) name at n -> (
+    let h := hash_letter name at (at + n) 0;
+    probe_plan (kept, cells) name at n (h % (size cells / 4) * 4)
+  )
+
+let probe_plan : (bytes, bytes) -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | (kept, cells) name at n slot -> match load_word cells slot with
+    | 0   -> slot
+    | pos -> (
+      let same := match load_word kept (pos - 1) = n with
+        | true  -> equal_words kept (pos + 3) name at n
+        | false -> false;
+      match same with
+        | true  -> slot
+        | false -> probe_plan (kept, cells) name at n ((slot + 4) % size cells)
+    )
+
+let read_plans : (bytes, bytes) -> (u32, u32) -> bytes -> bytes -> u32 -> u32 :=
+  | (kept, cells) key requests plans i -> match size requests - i with
+    | 0 -> 0
+    | _ -> (
+      let plan := match load_word requests i with
+        | 0 -> 0
+        | request -> (
+          let wanted := buffer request;
+          let slot   := plan_cell (kept, cells) wanted 0 (size wanted - 1);
+          match load_word cells slot with
+            | 0   -> 0
+            | pos -> find_plan kept key request wanted (pos - 1)
+        );
+      let _ := store_word plans i plan;
+      read_plans (kept, cells) key requests plans (i + 4)
+    )
 
 // The planner reads fewer bytes than this, see plan.lyr.
 let graph_room := 524288
