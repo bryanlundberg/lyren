@@ -9,6 +9,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
+let env.package.compiler.inspection.listing.(contains, find_text, recorded, same_at)
 
 // Where lookups run: the scratch directory, the lookup tool and the
 // listing's descriptor.
@@ -136,13 +137,6 @@ let expect_answer : bytes -> bytes -> u32 :=
     require exact "inspection: unexpected answer"
   )
 
-let same_at : bytes -> bytes -> u32 -> u32 -> bool :=
-  | text pattern i k -> match size pattern - k with
-    | 0 -> true
-    | _ -> match get (text, i + k) - get (pattern, k) with
-      | 0 -> same_at text pattern i (k + 1)
-      | _ -> false
-
 // Run a tool on a prepared input, expecting the given exit status, and add
 // the case's name, standard output and status to the listing.
 let observe_case : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bytes :=
@@ -150,11 +144,24 @@ let observe_case : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bytes :=
     let output := scratch dir "case.out";
     let _      := run dir tool input output code;
     let answer := load output 1024;
+    let _      := record_case dir name;
     let _      := write_text fd (append_bytes "case " (append_bytes name "\n"));
     let _      := write_text fd answer;
     let _ := write_text fd (append_bytes "exit " (append_bytes (digits code) "\n"));
     answer
   )
+
+// The groups run sequentially in separate processes. Keep the names
+// of inspection scenarios apart from each tool's arbitrary output.
+let record_case : bytes -> bytes -> u32 :=
+  | dir name -> match same_at name "inspection_" 0 0 with
+    | false -> 0
+    | true  -> (
+      let path := scratch dir "inspection-names.out";
+      let fd   := checked (open_file path 1089 384) path;
+      let _    := write_text fd (append_bytes name "\n");
+      checked (host_close fd) path
+    )
 
 // A whole file of at most capacity bytes.
 let load : bytes -> u32 -> bytes :=
@@ -247,16 +254,6 @@ let lookup_input : bytes -> u32 -> bytes -> bytes -> bytes :=
     path
   )
 
-let contains : bytes -> bytes -> bool :=
-  | text pattern -> find_text text pattern 0 < size text
-
-// The first index of pattern in text from i on, or the size of text.
-let find_text : bytes -> bytes -> u32 -> u32 :=
-  | text pattern i -> match true with
-    | _ when size text < i + size pattern -> size text
-    | _ when same_at text pattern i 0     -> i
-    | _                                   -> find_text text pattern (i + 1)
-
 // A refusal is exactly one line that starts with its verdict.
 let refused : bytes -> bytes -> u32 :=
   | answer verdict -> (
@@ -267,17 +264,16 @@ let refused : bytes -> bytes -> u32 :=
 
 // Each acceptance row, realized when a case of its name ran.
 let row_status : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | rows cases fd start -> match true with
+  | rows names fd start -> match true with
     | _ when size rows < start + 1 -> 0
     | _ -> (
       let stop   := find_text rows "\n" start;
       let id     := row_id (span rows start stop);
-      let title  := append_bytes "case " (append_bytes id "\n");
       let status := match true with
-        | _ when contains cases title -> " realized\n"
-        | _                           -> " pending\n";
+        | _ when recorded names id 0 -> " realized\n"
+        | _                          -> " pending\n";
       let _ := write_text fd (append_bytes "row " (append_bytes id status));
-      row_status rows cases fd (stop + 1)
+      row_status rows names fd (stop + 1)
     )
 
 // The id of one acceptance row, between "id":" and the next quote.
@@ -286,7 +282,11 @@ let row_id : bytes -> bytes :=
     let from := find_text line "\"id\":\"" 0 + 6;
     let _    := require (from < size line) "inspection: row without id";
     let rest := span line from (size line);
-    span rest 0 (find_text rest "\"" 0)
+    let end  := find_text rest "\"" 0;
+    let _    := require (end < size rest) "inspection: unclosed id";
+    let id   := span rest 0 end;
+    let _    := require (same_at id "inspection_" 0 0) "inspection: unknown id";
+    id
   )
 
 // A lookup request: the sidecar, the image and the subject's offset.

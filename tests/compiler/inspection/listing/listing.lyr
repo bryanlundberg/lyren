@@ -1,0 +1,60 @@
+// Shared by the inspection and profile replays. Tool output can be
+// shorter than a verdict or lack a required field.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+let {pub} same_at : bytes -> bytes -> u32 -> u32 -> bool / diverge :=
+  | text pattern i k
+    when i ≤ slice.len text ∧ slice.len pattern ≤ slice.len text - i -> (
+      match k with
+        | _ when k = slice.len pattern -> true
+        | _ when k < slice.len pattern ∧ i + k < slice.len text -> (
+          match text[i + k] with
+            | c when c = pattern[k] -> same_at text pattern i (k + 1)
+            | _                     -> false
+        )
+        | _                                                     -> false
+    )
+  | _ _ _ _ -> false
+
+// The first match at or after i, or the length on a miss. Check i
+// before subtracting so even an offset past the end reports a miss.
+let {pub} find_text : bytes -> bytes -> u32 -> u32 / diverge :=
+  | text pattern i when i < slice.len text ∧ slice.len pattern ≤ slice.len text - i -> (
+    match same_at text pattern i 0 with
+      | true  -> i
+      | false -> find_text text pattern (i + 1)
+  )
+  | text _ _ -> slice.len text
+
+let {pub} contains : bytes -> bytes -> bool / diverge :=
+  | text pattern -> find_text text pattern 0 < slice.len text
+
+// Only whole lines from the separate record of names count. In
+// particular, a partial last write cannot realize a row.
+let {pub} recorded : bytes -> bytes -> u32 -> bool / diverge :=
+  | names id i when i < slice.len names -> (
+    let stop := line_end names i;
+    match stop with
+      | _ when stop = slice.len names  -> false
+      | _ when stop - i = slice.len id -> (
+        match same_at names id i 0 with
+          | true  -> true
+          | false -> recorded names id (stop + 1)
+      )
+      | _                              -> recorded names id (stop + 1)
+  )
+  | _ _ _ -> false
+
+let line_end : bytes -> u32 -> u32 / diverge :=
+  | text i when i < slice.len text -> (
+    match u32 text[i] with
+      | 10 -> i
+      | _  -> line_end text (i + 1)
+  )
+  | text _ -> slice.len text

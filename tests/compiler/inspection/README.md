@@ -96,7 +96,10 @@ The cases cover these observations.
   of the lookup. `origins` refuses a 256-byte name, which no reader would
   take, before it writes a sidecar byte.
 
-A row is realized when a case of the same name ran. The others are listed
+A row is realized when a case of the same name ran. The groups append
+each such name to a separate file after checking the tool's exit status.
+The [full Lyren reader](listing/listing.lyr) matches complete lines there,
+so a case title in tool output cannot realize a row. Other rows are listed
 as pending. The whole listing must match [rows.txt](rows.txt), so every
 range and offset there comes from the tools.
 
