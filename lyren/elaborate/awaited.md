@@ -415,8 +415,19 @@ would on their own. In `(| (xs, n) -> xs[0] + n) ([u8 1], u8 2)` the first part
 tells an array of one byte. See
 [INF.APP.224–228](../.x/tests/inference/application/shapes.lyr). In
 `(| p -> p.age + 1) (age := u8 7,)` the argument tells a product with the label
-`age` and the type `u8`. Each field must tell its type and each label must be
-unique. See [INF.APP.195–199](../.x/tests/inference/application/constraints.lyr).
+`age` and the type `u8`. The whole product needs a type for each field and
+each label must be unique. See
+[INF.APP.195–199](../.x/tests/inference/application/constraints.lyr).
+
+A projection can tell just the selected type. In
+`(| n -> n + 1) (age := u8 255, name := "A").age` the text can leave its
+type open while the byte fixes the width of the sum. The argument still
+checks and evaluates all fields in source order. See
+[INF.APP.447–453](../.x/tests/inference/application/order.lyr).
+Two records in an array may tell the element type together. One gives
+the type of `age`, the other that of `ready`. A later age still has to fit
+the first byte, see [INF.APP.454–455](../.x/tests/inference/application/arguments.lyr).
+
 A loan of a whole type also tells, as
 does a function between whole types that may run again. A function that a call
 may consume still waits. See
