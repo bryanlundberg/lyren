@@ -377,19 +377,24 @@ let told_parts : bytes -> u32 -> bool :=
 // For a clause applied directly, a product, an array or an arithmetic
 // expression can tell the input. Leave the ordinary check to take values
 // in order, and the whole-type test to whole_told.
-let applied_argument : bytes -> bytes -> u32 -> u32 :=
-  | b e argument -> (
-    let given := unwrapped b argument;
-    let first := first_child b given;
-    match node_kind b given with
-      | 6 when arithmetic_node b given -> told_arithmetic b e given told_depth
-      | 9 when node_kind b first = tree_assignment -> told_fields b e first 0 0
-      | 29 -> match node_kind b first with
-        | 9  -> told_array b e (first_child b first) 0 0 (node_start b given)
-        | 10 -> 0
-        | _  -> told_array b e first 0 0 (node_start b given)
-      | _  -> told_part b e argument told_depth
-  )
+// Spend one level for each nested product or array, as told_tuple does.
+let applied_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e argument depth -> match depth with
+    | 0 -> 0
+    | _ -> (
+      let given := unwrapped b argument;
+      let first := first_child b given;
+      let at    := node_start b given;
+      match node_kind b given with
+        | 6 when arithmetic_node b given -> told_arithmetic b e given depth
+        | 9 when node_kind b first = tree_assignment ->
+          told_fields b e first 0 0 (depth - 1)
+        | 29 -> match node_kind b first with
+          | 9  -> told_array b e (first_child b first) 0 0 at (depth - 1)
+          | 10 -> 0
+          | _  -> told_array b e first 0 0 at (depth - 1)
+        | _  -> told_part b e argument depth
+    )
 
 // A fixed-width sum, difference or product has the width and sign of
 // its left operand, or the right one after a numeral. Follow only that
@@ -419,29 +424,29 @@ let told_arithmetic : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
 
 // Keep each label with its field type.
-let told_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e field first last -> match field with
+let told_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e field first last depth -> match field with
     | _ when elaborate_failed e -> 0
     | 0 -> first
     | _ -> (
       let (name, value) := labeled_value b field;
       match name with
         | 0 -> 0
-        | _ -> match told_part b e value (told_depth - 1) with
+        | _ -> match applied_argument b e value depth with
           | 0  -> 0
           | ty -> (
             let at    := node_start b field;
             let label := next_label b e name first last rule_type missing_expression at;
             let (start, made) := with_component e first last ty label at;
-            told_fields b e (next_sibling b field) start made
+            told_fields b e (next_sibling b field) start made depth
           )
     )
 
 // Like synth_array, count the elements and let a numeral take its type from
 // a later element. Once the type is known only count the rest. check_array
 // still checks every element, its use and its range, in source order.
-let told_array : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e item ty count at -> match true with
+let told_array : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e item ty count at depth -> match true with
     | _ when elaborate_failed e -> 0
     | _ when item = 0 -> match ty with
       | 0 -> 0
@@ -450,12 +455,12 @@ let told_array : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let next := next_sibling b item;
       match ty with
-        | 0 -> match told_part b e item (told_depth - 1) with
+        | 0 -> match applied_argument b e item depth with
           | 0 when numeral_node b (unwrapped b item) ->
-            told_array b e next 0 (count + 1) at
+            told_array b e next 0 (count + 1) at depth
           | 0 -> 0
-          | t -> told_array b e next t (count + 1) at
-        | _ -> told_array b e next ty (count + 1) at
+          | t -> told_array b e next t (count + 1) at depth
+        | _ -> told_array b e next ty (count + 1) at depth
     )
 
 // What an argument tells, where that is a whole type, or zero. A loan of one tells too,
@@ -464,7 +469,7 @@ let told_array : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // shows how often a function runs, so the stages after this one take any as such a
 // function. One whose call may consume it keeps waiting.
 let whole_told : bytes -> bytes -> u32 -> u32 :=
-  | b e argument -> match applied_argument b e argument with
+  | b e argument -> match applied_argument b e argument told_depth with
     | 0  -> 0
     | ty -> (
       let t    := resolve e ty;
