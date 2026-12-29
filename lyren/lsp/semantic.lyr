@@ -8,7 +8,7 @@ let env.s0.mem.(alloc, bytes, get, put)
 
 let semantic_result : bytes -> u32 -> u32 :=
   | b left -> (
-    let _    := drain left;
+    let (start, stop) := token_limits left;
     let root := load_tree b;
     let e    := alloc elaborate_shared;
     let g    := alloc (completion_base + completion_size);
@@ -18,10 +18,30 @@ let semantic_result : bytes -> u32 -> u32 :=
         let kinds := alloc syntax_end_step;
         let _     := token_kinds b e g kinds 0;
         let _     := say_text "{\"data\":[" 0;
-        let _     := say_tokens b g kinds (alloc 12) (node_end b root) 0 (0, 0, 0);
+        let end   := node_end b root;
+        let _     := match true with
+          | _ when end < start  -> 0
+          | _ when start = stop -> 0
+          | _ -> (
+            let at := match name_around g start start with
+              | name_at first -> first
+              | no_name       -> start;
+            say_tokens b g kinds (alloc 12) (end, stop) at (0, 0, 0)
+          );
         say_text "]}" 0
       )
       | _                            -> say_text "null" 0
+  )
+
+// T carries either the ID alone or the ID and both byte offsets. Keep a
+// token crossing either endpoint whole. Its declaration may be anywhere.
+let token_limits : u32 -> (u32, u32) :=
+  | 0    -> (0, syntax_end_step)
+  | left -> (
+    let (start, rest) := read_number left 0;
+    let (stop, after) := read_number rest 0;
+    let _ := drain after;
+    (start, stop)
   )
 
 // One byte per possible origin. Zero covers locals and ordinary values.
@@ -52,30 +72,34 @@ let token_kinds : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
 // and comments. Skip the whole spelling to keep tokens disjoint. Never enter
 // the generated names behind the root of a template.
 let say_tokens :
-  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 :=
-  | b g kinds cursor end at previous -> match true with
-    | _ when end = at -> 0
-    | _ when stands_at g at -> (
-      let width  := length_at g at;
-      let origin := origin_of g at;
-      let kind   := match stands_for_field g at with
-        | true  -> 4
-        | false -> get (kinds, origin);
-      match true with
-        | _ when width = 0        -> say_tokens b g kinds cursor end (at + 1) previous
-        | _ when end - at < width -> say_tokens b g kinds cursor end (at + 1) previous
-        | _ when kind = 6 -> say_tokens b g kinds cursor end (at + width) previous
-        | _ -> (
-          let (line, col) := position_of b cursor at;
-          let (_, past)   := position_of b cursor (at + width);
-          let mark := match at = origin with
-            | true  -> 1
-            | false -> 0;
-          let _ := say_token previous line col (past - col) kind mark;
-          say_tokens b g kinds cursor end (at + width) (line, col, 1)
-        )
-    )
-    | _                     -> say_tokens b g kinds cursor end (at + 1) previous
+  bytes -> bytes -> bytes -> bytes -> (u32, u32) -> u32 -> (u32, u32, u32) -> u32 :=
+  | b g kinds cursor span at prev -> (
+    let (end, stop) := span;
+    match true with
+      | _ when end = at             -> 0
+      | _ when opposite (at < stop) -> 0
+      | _ when stands_at g at -> (
+        let width  := length_at g at;
+        let origin := origin_of g at;
+        let kind   := match stands_for_field g at with
+          | true  -> 4
+          | false -> get (kinds, origin);
+        match true with
+          | _ when width = 0        -> say_tokens b g kinds cursor span (at + 1) prev
+          | _ when end - at < width -> say_tokens b g kinds cursor span (at + 1) prev
+          | _ when kind = 6 -> say_tokens b g kinds cursor span (at + width) prev
+          | _ -> (
+            let (line, col) := position_of b cursor at;
+            let (_, past)   := position_of b cursor (at + width);
+            let mark := match at = origin with
+              | true  -> 1
+              | false -> 0;
+            let _ := say_token prev line col (past - col) kind mark;
+            say_tokens b g kinds cursor span (at + width) (line, col, 1)
+          )
+      )
+      | _                     -> say_tokens b g kinds cursor span (at + 1) prev
+  )
 
 // LSP counts from the previous start, not its end. On a new line the
 // character offset counts from column zero.

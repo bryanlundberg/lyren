@@ -278,7 +278,15 @@ name. The legend lists variables, functions, types, constructors
 (`enumMember`), field labels (`property`) and modules (`namespace`) in that
 order. Unresolved names and individual imports of unknown kind keep their
 lexical coloring. S0, configurations and snapshots without a complete tree
-return `null`. The server supports whole documents only.
+return `null`.
+
+For `textDocument/semanticTokens/range`, the router checks both UTF-16
+positions and appends their byte offsets to T, each after a tab. The scope
+walk still sees the entire document. The reply includes each name that
+overlaps the half-open range, including a whole name cut by either edge.
+The first delta counts from the beginning of the document. An empty range
+has no tokens. A reversed range or a position inside a surrogate pair is
+an invalid request (`-32602`).
 
 [relative]: https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_semanticTokens
 

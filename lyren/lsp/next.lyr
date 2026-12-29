@@ -55,6 +55,7 @@ let outline_form := (
   | symbols
   | folds
   | tokens
+  | token_range
   | selections
   | fixes
   | local_rename
@@ -68,6 +69,7 @@ let {package} offers_outline : message -> bool :=
     | symbols      -> true
     | folds        -> true
     | tokens       -> true
+    | token_range  -> true
     | selections   -> true
     | fixes        -> true
     | local_rename -> true
@@ -75,14 +77,15 @@ let {package} offers_outline : message -> bool :=
 
 let outline_of : message -> outline_form :=
   | request -> match true with
-    | _ when about "semanticTokens/full" request -> tokens
-    | _ when about "documentSymbol" request      -> symbols
-    | _ when about "foldingRange" request        -> folds
-    | _ when about "selectionRange" request      -> selections
-    | _ when about "codeAction" request          -> fixes
-    | _ when about "prepareRename" request       -> local_rename
-    | _ when about "rename" request              -> local_rename
-    | _                                          -> no_outline
+    | _ when about "semanticTokens/range" request -> token_range
+    | _ when about "semanticTokens/full" request  -> tokens
+    | _ when about "documentSymbol" request       -> symbols
+    | _ when about "foldingRange" request         -> folds
+    | _ when about "selectionRange" request       -> selections
+    | _ when about "codeAction" request           -> fixes
+    | _ when about "prepareRename" request        -> local_rename
+    | _ when about "rename" request               -> local_rename
+    | _                                           -> no_outline
 
 let {package} outline : message -> reader -> bytes -> u32 -> u32 :=
   | request dialect text uri -> (
@@ -98,13 +101,14 @@ let {package} outline : message -> reader -> bytes -> u32 -> u32 :=
 // the host. Even a document without a tree must reject invalid positions.
 let places_of : outline_form -> message -> bytes -> position.locations :=
   | form request text -> match form with
-    | selections -> match array_at "/params/positions" request with
+    | selections  -> match array_at "/params/positions" request with
       | json.missing -> position.invalid
       | json.found positions -> (
         let doc := doc_of request;
         let (item, last) := json.inside doc positions;
         position.locate_many text doc item last
       )
+    | token_range -> position.locate_range request text
     | fixes -> position.locate_range request text
     | _     -> position.offsets (alloc 0)
 
@@ -118,7 +122,11 @@ let tree_request : message -> outline_form -> bytes -> u32 -> bytes -> u32 :=
     | folds        -> tree_head 82 request
     | tokens       -> tree_head 84 request
     | local_rename -> rename request text uri
-    | selections -> (
+    | token_range -> (
+      let _ := tree_head 84 request;
+      position_offsets points 0
+    )
+    | selections  -> (
       let _ := tree_head 80 request;
       position_offsets points 0
     )

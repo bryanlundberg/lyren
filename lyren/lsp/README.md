@@ -613,9 +613,9 @@ U for references, W for these with the declaration, C for a completion and T for
 semantic tokens. [B and Y](rename.md) prepare and perform a local rename.
 For P the byte offset of each position follows the ID, and for B, C, D, H, L,
 U, W and Y that of the cursor, each after a tab. For C the number of names to
-look at follows that, and for A the offsets of both ends of the range follow
-the ID. For N the first and last requested lines follow it. For A, D, L, U
-and W the JSON-encoded URI comes last, after a tab.
+look at follows that. For A and for T with a range, the offsets of both
+ends follow the ID, each after a tab. For N the first and last requested
+lines follow it. For A, D, L, U and W the JSON-encoded URI comes last, after a tab.
 The host sends H to `lsp_hover`, B, C, D, L, T, U, W and Y to `lsp_names`
 and the other syntax requests to `lsp_syntax`. Each receives the request byte,
 the remaining packet and a tree image on success. Each writes a complete reply.
