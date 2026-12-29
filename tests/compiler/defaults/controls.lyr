@@ -13,7 +13,7 @@ let env.plan.(malformed_verdict, observation, only_checked, run_if_accepted)
 
 let env.std.(
   host.(
-    argument, command, exit, failure, print, print_error, program, success,
+    argument, command, exit, failure, finished, print, print_error, program, success,
     with_argument, with_input, with_input_from, with_output_to
   ),
   process,
@@ -155,10 +155,13 @@ let replay : str -> string -> option string -> exit / async, io, process :=
     match process.output command with
       | err _ -> failure 1
       | ok ended when ended.status = 0 -> listing verifier ended.text
-      | ok ended -> (
-        let _ := print_error ended.text;
-        failure 1
-      )
+      | ok ended -> report_failure ended
+  )
+
+let report_failure : finished -> exit / io :=
+  | ended -> (
+    let _ := print_error ended.text;
+    failure ended.status
   )
 
 // The standalone comparator can replay a partial input. Only --suite
@@ -188,8 +191,10 @@ let output : string -> exit / io :=
     | ok () -> success
     | err _ -> failure 1
 
-let controls : str -> option string -> () / async, diverge, fail str, process :=
+let controls : str -> option string -> () / async, diverge, fail str, io, process :=
   | path request -> (
+    replay_status 37;
+    replay_status 143;
     bare_id path;
     verdicts path;
     adjacent_verdicts path;
@@ -202,6 +207,13 @@ let controls : str -> option string -> () / async, diverge, fail str, process :=
     framing ();
     requests request
   )
+
+// An ordinary mismatch exits 1. Other failures and signals must retain
+// their distinct statuses. Empty output keeps the control itself quiet.
+let replay_status : u8 -> () / fail str, io :=
+  | code -> match report_failure (finished (status := code, text := "")) with
+    | failure got when got = code -> ()
+    | _                           -> fail "comparator status"
 
 let verdicts : str -> () / async, fail str, process :=
   | path -> (

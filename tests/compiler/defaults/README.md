@@ -249,7 +249,10 @@ with rows.txt before the controls print it. The native driver still checks
 both captured listings independently.
 The program writes the listing to stdout
 on success or sends the partial listing to stderr on failure, so the log
-includes the failing row and reason.
+includes the failing row and reason. The final replay preserves the
+comparator's nonzero exit status, including 128 plus the signal number.
+A host error without a status still gives 1. The controls exercise
+status 37 and signal status 143 separately from ordinary mismatches.
 The inputs distinguish a pending row from a missing verdict and a
 checked neighbor from a scenario with a missing or completed run.
 The adjacent controls change the observed rule of `byte` or omit it.
