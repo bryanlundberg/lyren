@@ -107,6 +107,19 @@ test ! -s "$trial/out"
 echo "listing differs from tests/compiler/defaults/pins.txt" | cmp - "$trial/err"
 ```
 
+## Scenario diagnostics
+
+A scenario can omit both diagnostic fields. If it supplies a nonempty
+detail, a rejection takes `rule` and an unsupported result takes `feature`.
+An acceptance has no diagnostic. Adjacent cases still require the
+appropriate detail for a rejection or unsupported result.
+
+For example, adding `"feature":"type"` to the rejection of `apply_scalar`
+used to pass just like `"rule":"type"`. Adding `"rule":"entries"` to
+`direct` matched the first word of the run. Both changes left the entire
+listing unchanged. The [controls](probes/probes.lyr) keep the verdict
+fixed and check the omitted, correct, swapped and combined keys.
+
 ## Duplicate fields
 
 The [reader](check.lyr) accepts at most one occurrence of each field
