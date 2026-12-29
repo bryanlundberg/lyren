@@ -138,6 +138,7 @@ test('ASCII lessons keep byte boundaries and non-ASCII text', async () => {
     ]],
     ['ex-rotate', 'xyz! Zoo\n', 'abc! Zrr\n', [
       ['', ''], ['azAZ-9', 'dcAZ-9'], ['éø\nabc', 'éø\ndef'], ['wxyz', 'zabc'],
+      ['az', 'vu', ['rotate 3', 'rotate 4294967295']],
       ['abc! Zrr\n', 'xyz! Zoo\n', ['rotate 3', 'rotate 23']]
     ]]
   ])

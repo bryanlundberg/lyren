@@ -34,7 +34,7 @@ let rotate : u32 -> builder -> u32 -> builder / alloc, fail oom :=
 
 let turn : u32 -> u32 -> u32 :=
   | code _     when code < 97  -> code
-  | code shift when code < 123 -> 97 + mod (code - 97 + shift) 26
+  | code shift when code < 123 -> 97 + mod (code - 97 + mod shift 26) 26
   | code _ -> code
 
 ```
@@ -52,6 +52,8 @@ Playground で開く
 `utf8.fold` は Unicode のスカラー値を 1 つずつ `rotate` に渡します．変換した文字をビルダーに順に追加します．文字列に `é` を加えてみましょう．値が 233 なので，そのまま残ります．
 
 `x` の文字コードから 97 を引くと，先頭を 0 とした位置は 23 です．3 を足すと 26 になり，26 で割った余りは 0 です．ここに 97 を足すと `a` に戻ります．
+
+位置に足す前に，移動量を 26 で割った余りにします．`"az"` に `rotate 4294967295` を試してみましょう．余りは 21 なので，結果は `vu` です．元の移動量をそのまま `z` の位置に足すと `u32` の範囲を超えます．
 
 ## 元の文字に戻す {#section-3}
 

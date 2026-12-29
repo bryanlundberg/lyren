@@ -34,7 +34,7 @@ let rotate : u32 -> builder -> u32 -> builder / alloc, fail oom :=
 
 let turn : u32 -> u32 -> u32 :=
   | code _     when code < 97  -> code
-  | code shift when code < 123 -> 97 + mod (code - 97 + shift) 26
+  | code shift when code < 123 -> 97 + mod (code - 97 + mod shift 26) 26
   | code _ -> code
 
 ```
@@ -52,6 +52,8 @@ Run with `"xyz! Zoo\n"` in `main`. You get `abc! Zrr` and a newline. The punctua
 `utf8.fold` passes one Unicode scalar at a time to `rotate`. The builder collects the results. Try adding `é` to the string. Its code is 233, so it passes through unchanged.
 
 Subtracting 97 puts `x` at position 23. Adding 3 gives 26. The remainder after division by 26 is zero, so adding 97 takes you back to `a`.
+
+Reduce the shift modulo 26 before adding it to the position. Try `rotate 4294967295` on `"az"`. This shift moves each letter 21 places, giving `vu`. Adding the full shift to the position of `z` would overflow a `u32`.
 
 ## Undo the rotation {#section-3}
 
