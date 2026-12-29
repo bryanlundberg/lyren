@@ -28,6 +28,10 @@ links for quoted attributes. A malformed link or a scheme other than
 HTTP or HTTPS gives `#`. The S0 example uses the general
 [XML reader](../encoding/README.md#xml).
 
+Move the channel's title and link below its last item. The heading and
+resolved links stay the same. An item's title and link belong to that
+item alone, even if they appear first in the feed.
+
 Try `Tea &#38; Caf&#xE9; &#x1F375;` as the channel title. Both programs print
 `<h1>Tea &amp; Café 🍵</h1>`. Each reference is read once, so `&#38;lt;`
 prints as `&amp;lt;`. The full example leaves an unknown or invalid reference
