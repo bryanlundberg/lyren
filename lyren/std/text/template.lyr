@@ -6,7 +6,7 @@
 // that fills a page calls encoding.html for them first.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(alloc, bytes, size)
 let env.package.cmp.(same)
 
 let env.package.num.digits
@@ -16,8 +16,8 @@ let env.package.text.copy
 let env.package.text.find
 let env.package.text.list
 let env.package.text.rules.template_marks.(
-  byte_at, close_brace, end_mark, exhausted, form, head_form, invalid, mark_at,
-  no_sort, open_brace, quoted_close, quoted_open, same_sort, unfinished, with_sort,
+  byte_at, close_brace, end_mark, exhausted, form, head_form, invalid, literal_run,
+  mark_at, no_sort, open_brace, same_sort, unfinished, with_sort,
 )
 let {pub} env.package.text.rules.template_marks.(
   sort, wants_words, wants_number, wants_rows, flaw, open_hole, lone_brace,
@@ -146,14 +146,25 @@ let sort_of : bytes -> [(bytes, sort)] -> knowing :=
 
 let step_at : bytes -> u32 -> step :=
   | text at -> match mark_at text at with
-    | quoted_open  -> piece ("{", at + 2)
-    | quoted_close -> piece ("}", at + 2)
-    | open_brace   -> hole_at text at |> with_line text at
-    | close_brace  -> misfit (at, lone_brace)
-    | exhausted    -> misfit (at, no_end)
+    | open_brace  -> hole_at text at |> with_line text at
+    | close_brace -> misfit (at, lone_brace)
+    | exhausted   -> misfit (at, no_end)
     | _ ->
-      let stop := scan.until_either 123 125 text at
-      piece (copy.slice at (start_of_mark text stop) text, stop)
+      let (stop, pairs) := literal_run text at
+      let end := start_of_mark text stop
+      let out := alloc (end - at - pairs)
+      let _   := copy_literal out text at end pairs 0
+      piece (out, stop)
+
+// Copy through the first byte of each remaining escape and skip the
+// second. The final span has no escapes.
+let copy_literal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | out text at end pairs to -> match pairs with
+    | 0 -> copy.part_into out text at end to
+    | _ ->
+      let brace := scan.until_either 123 125 text at
+      let next  := copy.part_into out text at (brace + 1) to
+      copy_literal out text (brace + 2) end (pairs - 1) next
 
 let hole_at : bytes -> u32 -> step :=
   | text at ->
