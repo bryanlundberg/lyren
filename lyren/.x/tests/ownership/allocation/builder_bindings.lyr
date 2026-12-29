@@ -1,0 +1,130 @@
+// MEM.ALLOC - chapter 25, Scope and evaluation, with Regions and checking: the builders
+// of builders.lyr whose match stands behind plain bindings. Each arm is a scope of
+// alloc p for the provider that the builder is given, so the tree lives in the arena of
+// the caller's argument, unless a binding before the match gives one of the names that
+// an arm uses for its scope another meaning.
+
+// A plain binding before the match names nothing that its arms use for the scope, so
+// each arm still serves the tree from p.
+let matched_behind_binding := (
+  id := "MEM.ALLOC.811",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let build : provider -> u32 -> tree / alloc, fail oom :=
+      | p n -> (
+        let m := n + 1;
+        match m with
+          | 1 -> with alloc p
+            leaf 7
+          | _ -> with alloc p
+            node (leaf m, leaf 2)
+      )
+
+    let main :=
+      | () -> (
+        let a := arena 3;
+        let t := build a 1;
+        t
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 20, text := "t"),
+    message := "t holds the node that build a 1 made in a, which ends first.",
+  ),
+)
+
+// The control of MEM.ALLOC.811: main reads both trees before a ends, 7 and 2 and 2.
+let behind_binding_read := (
+  id := "MEM.ALLOC.812",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let build : provider -> u32 -> tree / alloc, fail oom :=
+      | p n -> (
+        let m := n + 1;
+        match m with
+          | 1 -> with alloc p
+            leaf 7
+          | _ -> with alloc p
+            node (leaf m, leaf 2)
+      )
+
+    let main :=
+      | () -> (
+        let a := arena 4;
+        let z := build a 0;
+        let t := build a 1;
+        total z + total t
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "11", native := pass),
+)
+
+// Pending: the binding before the match names sample, so the arms call other, which
+// serves its leaf from r. The tree outlives a, and the checker, which only knows that
+// the call may keep what it is given, leaves this unsupported rather than rejected.
+let callee_bound_before := (
+  id := "MEM.ALLOC.813",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let r := arena 3
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let sample :=
+      | () -> node (leaf 1, leaf 2)
+
+    let other :=
+      | () -> with alloc r
+        leaf 3
+
+    let build :=
+      | (p : provider) (n : u32) -> (
+        let sample := other;
+        match n with
+          | 0 -> with alloc p
+            sample ()
+          | _ -> with alloc p
+            sample ()
+      )
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a := arena 1;
+          build a 1
+        );
+        total kept
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := accept,
+  ),
+)

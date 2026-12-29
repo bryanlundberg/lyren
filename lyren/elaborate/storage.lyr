@@ -267,51 +267,63 @@ let nodes_without : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
 // serves the outermost slot of the result from the provider of the argument, by
 // chapter 25, so the result keeps its arena for sure. The clauses before gave found,
 // and each has to give the same. The body of a clause outside of any match may be a
-// match whose arms all serve so, as the clauses of a function with patterns become;
-// around holds the patterns of the clause of that match. Zero for any other callee.
+// match whose arms all serve so, as the clauses of a function with patterns become,
+// also behind bindings that come first; outer is the clause of that match. Zero for
+// any other callee.
 let built_by_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e around clause head ty found left -> match true with
+  | b e outer clause head ty found left -> match true with
     | _ when clause = 0 -> found
     | _ when left = 0   -> 0
     | _ when opposite (node_kind b clause = 13) -> 0
     | _ -> (
-      let patterns := first_child b clause;
-      let body     := unwrapped b (clause_body b clause);
-      let arms     := next_sibling b (first_child b body);
-      let (first, scope) := match node_kind b body with
-        | 10 when node_detail b body = 0 ->
-          (first_child b body, last_sibling b (first_child b body))
-        | _                              -> (body, body);
+      let (first, scope) := sequence_ends b (unwrapped b (clause_body b clause));
+      let arms := next_sibling b (first_child b scope);
       let word := match true with
         | _ when node_kind b scope = 28 ->
-          scope_input b e around patterns first scope head ty
-        | _ when 0 < around -> 0
-        | _ when opposite (node_kind b body = tree_match)   -> 0
+          scope_input b e outer clause first scope head ty
+        | _ when 0 < outer -> 0
+        | _ when opposite (node_kind b scope = tree_match)  -> 0
         | _ when opposite (node_kind b arms = tree_clauses) -> 0
-        | _ -> built_by_input b e patterns (first_child b arms) head ty 0 left;
+        | _ -> built_by_input b e clause (first_child b arms) head ty 0 left;
       let next := next_sibling b clause;
       match true with
         | _ when word = 0     -> 0
-        | _ when found = 0    -> built_by_input b e around next head ty word (left - 1)
-        | _ when word = found -> built_by_input b e around next head ty word (left - 1)
+        | _ when found = 0    -> built_by_input b e outer next head ty word (left - 1)
+        | _ when word = found -> built_by_input b e outer next head ty word (left - 1)
         | _                   -> 0
     )
+
+// The first and the last element of a body that is a plain sequence, or the body twice.
+// The elements before the last are the bindings that come first.
+let sequence_ends : bytes -> u32 -> (u32, u32) :=
+  | b body -> match node_kind b body with
+    | 10 when node_detail b body = 0 ->
+      (first_child b body, last_sibling b (first_child b body))
+    | _                              -> (body, body)
 
 // The arena of the argument for the input p that the handler alloc p of a scope names,
 // where the body of the scope builds anew: a call that does, or a constructor with a
 // payload or a match of them, as body_builds asks of the body of a clause, so
 // with alloc p (node (leaf n, leaf 2)) does too. Neither alloc nor the function or the
-// constructor that the body names may be a pattern of the clause, of the one around it
-// or of a binding before the scope, and only a call or a constructor stands behind such
-// bindings.
+// constructor that the body names may be a pattern of the clause, of the outer one
+// whose match the clause is an arm of, or of a binding before the scope or before that
+// match, and only a call or a constructor stands behind such bindings.
 let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e around patterns first scope head ty -> (
-    let handler := unwrapped b (first_child b scope);
-    let alloc   := first_child b handler;
-    let input   := next_sibling b alloc;
-    let body    := unwrapped b (scope_body_of b scope);
-    let call    := first_child b body;
-    let served  := match node_kind b handler = tree_apply with
+  | b e outer clause first scope head ty -> (
+    let patterns := first_child b clause;
+    let handler  := unwrapped b (first_child b scope);
+    let alloc    := first_child b handler;
+    let input    := next_sibling b alloc;
+    let body     := unwrapped b (scope_body_of b scope);
+    let call     := first_child b body;
+    let (around, outer_first, outer_last) := match outer with
+      | 0 -> (0, 0, 0)
+      | _ -> (
+        let outer_body := unwrapped b (clause_body b outer);
+        let (start, stop) := sequence_ends b outer_body;
+        (first_child b outer, start, stop)
+      );
+    let served := match node_kind b handler = tree_apply with
       | true  -> prelude_head b e alloc word_alloc
       | false -> false;
     let named := match node_kind b input = tree_name with
@@ -327,11 +339,14 @@ let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u3
     let builds := match anew with
       | true  -> true
       | false -> body_builds b e around patterns body (resolve e ty);
-    let hidden := match first = scope with
-      | true  -> false
-      | false -> match node_kind b body = tree_apply with
-        | true  -> binds_before b e first scope call
-        | false -> true;
+    let alone := match first = scope with
+      | true  -> outer_first = outer_last
+      | false -> false;
+    let hidden := match true with
+      | _ when alone -> false
+      | _ when opposite (node_kind b body = tree_apply) -> true
+      | _ when binds_before b e first scope call        -> true
+      | _ -> binds_before b e outer_first outer_last call;
     match true with
       | _ when opposite served        -> 0
       | _ when opposite named         -> 0
@@ -339,8 +354,10 @@ let scope_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u3
       | _ when hidden                 -> 0
       | _ when hides b patterns alloc -> 0
       | _ when hides b around alloc   -> 0
-      | _ when binds_before b e first scope alloc -> 0
-      | _ when binds_before b e first scope input -> 0
+      | _ when binds_before b e first scope alloc            -> 0
+      | _ when binds_before b e first scope input            -> 0
+      | _ when binds_before b e outer_first outer_last alloc -> 0
+      | _ when binds_before b e outer_first outer_last input -> 0
       | _ -> (
         let callee   := load_word e region_callee;
         let argument := first_argument b head;
