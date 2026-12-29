@@ -243,8 +243,11 @@ checks each position against the alphabets of RFC 4648. It tries every
 last sign for loose bits and checks the bytes and error offsets around
 the end of a 768-byte run. The reader checks four groups together before
 writing their bytes. The reader loads eight signs together and the writer
-stores eight together so native code can share address checks. The tests put
-a bad sign at each of the 16 positions with more input behind it. When a
+stores eight together so native code can share address checks. Once the input
+or the output has room for fewer than four groups, the writer finishes up to
+three whole triples in a separate loop. They still go into the same append.
+A refusal of the final padded group leaves those triples in the builder.
+The tests put a bad sign at each of the 16 positions with more input behind it. When a
 block has a bad sign, [cases.lyr](../../../tests/next/encoding/base64/cases.lyr)
 checks that the reader tries to append the complete groups before reporting
 the sign, even when the vec has no room for those groups. The
