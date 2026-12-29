@@ -3,6 +3,7 @@
 // A terminal gives most characters one cell. A letter of East Asia and an
 // emoji take two, and a mark that joins the letter before it takes none. The
 // caret stands below its character when both lines count the same cells.
+let env.core.bool.(true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get)
@@ -14,12 +15,12 @@ let {pub} column_of : bytes -> u32 -> u32 -> u32 :=
   | b start point -> characters b start point 1
 
 let characters : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i point n -> (
-    let next := behind b i;
-    match next with
-      | _ when point < next -> n
-      | _                   -> characters b next point (n + 1)
-  )
+  | b i point n -> match point - i with
+    | 0 -> n
+    | _ when get (b, i) < 128 -> characters b (i + 1) point (n + 1)
+    | _ -> match behind b i with
+      | next when point < next -> n
+      | next -> characters b next point (n + 1)
 
 // The index behind a character. A byte that begins none stands alone.
 let behind : bytes -> u32 -> u32 :=
@@ -34,36 +35,48 @@ let behind : bytes -> u32 -> u32 :=
 // point, and at most 144 cells are shown.
 let {pub} excerpt : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b start point end -> (
-    let before := cells b start point 0;
-    let first  := match before with
-      | _ when 72 < before -> skip b start (before - 72)
-      | _                  -> start;
+    let (first, indent) := window b start point 0;
     let _ := emit "\n  | ";
     let _ := draw b first end 144;
     let _ := emit "\n  | ";
-    let _ := blanks (cells b first point 0);
+    let _ := blanks indent;
     write 94
   )
 
-let cells : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i point n -> (
-    let next := behind b i;
-    match next with
-      | _ when point < next -> n
-      | _                   -> cells b next point (n + cells_of b i next)
-  )
+// Walk back only as far as the left edge. Include joining marks at the
+// edge and leave a wide character out when just one cell would fit.
+let window : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b start i n -> match i with
+    | _ when i = start -> (i, n)
+    | _ when get (b, i - 1) < 128 -> match n with
+      | 72 -> (i, n)
+      | _  -> window b start (i - 1) (n + 1)
+    | _ -> (
+      let lead := previous b start i (i - 1);
+      let from := match behind b lead with
+        | end when end < i -> i - 1
+        | _                -> lead;
+      let next := behind b from;
+      // A point inside a scalar has the column of its leading byte.
+      let wide := match next with
+        | _ when i < next -> 0
+        | _               -> cells_of b from next;
+      match n + wide with
+        | more when 72 < more -> (i, n)
+        | more                -> window b start from more
+    )
+
+// Look for a lead within four bytes. If its scalar does not reach the
+// point, the last byte stands alone, just as in the forward scan.
+let previous : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start point i -> match true with
+    | _ when i = start             -> i
+    | _ when point - i = 4         -> i
+    | _ when get (b, i) - 128 < 64 -> previous b start point (i - 1)
+    | _                            -> i
 
 let cells_of : bytes -> u32 -> u32 -> u32 :=
   | b i next -> character b i next |> visible |> width
-
-let skip : bytes -> u32 -> u32 -> u32 :=
-  | b i n -> (
-    let next := behind b i;
-    let wide := cells_of b i next;
-    match n with
-      | _ when wide < n -> skip b next (n - wide)
-      | _               -> next
-  )
 
 let draw : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i end room -> match i with
