@@ -136,48 +136,47 @@ let wide_operation : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, 
   | g b ty operator first second at -> (
     let words := words_of ty;
     let low   := begin_words g words at;
-    let _     := match words with
+    let count := match words with
       | 4 when integer_bits ty = 128 -> long_operation g b operator first second
       | _ -> (
         let _ := operation_name g ty operator;
-        let _ := emit_values g b first words;
-        emit_values g b second words
+        words
       );
+    let _ := emit_values g b first  count;
+    let _ := emit_values g b second count;
     let _ := emit_byte g 59;
     (ty, low)
   )
 
 let operation_name : bytes -> u32 -> u32 -> u32 :=
-  | g ty operator -> (
-    let form := integer_form ty;
-    match true with
-      | _ when is_sized ty -> match operator with
-        | 43 -> call_helper g helper_sum        form
-        | 45 -> call_helper g helper_difference form
-        | _  -> call_helper g helper_product    form
-      | _ -> match operator with
-        | 43 -> emit_text g "wide_sum"
-        | 45 -> emit_text g "wide_difference"
-        | _  -> emit_text g "wide_product"
-  )
+  | g ty operator -> match is_sized ty with
+    | true  -> (
+      let helper := match operator with
+        | 43 -> helper_sum
+        | 45 -> helper_difference
+        | _  -> helper_product;
+      call_helper g helper (integer_form ty)
+    )
+    | false -> (
+      let name := match operator with
+        | 43 -> "wide_sum"
+        | 45 -> "wide_difference"
+        | _  -> "wide_product";
+      emit_text g name
+    )
 
-// Two numbers of 128 bits. A product of two that came from 64 bits needs no more than
-// the product of these.
+// Select the runtime operation and return the number of input words.
+// Only a product with both upper halves zero can take two shorter inputs.
 let long_operation : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b operator first second -> match operator with
-    | 43 -> long_call g b "long_sum" first second 4
-    | 45 -> long_call g b "long_difference" first second 4
-    | _ when opposite (ends_in_zeros g b first)  ->
-      long_call g b "long_product" first second 4
-    | _ when opposite (ends_in_zeros g b second) ->
-      long_call g b "long_product" first second 4
-    | _ -> long_call g b "whole_product" first second 2
-
-let long_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b name first second words -> (
+  | g b operator first second -> (
+    let (name, count) := match operator with
+      | 43 -> ("long_sum",        4)
+      | 45 -> ("long_difference", 4)
+      | _ when opposite (ends_in_zeros g b first) -> ("long_product",    4)
+      | _ when ends_in_zeros g b second           -> ("whole_product", 2)
+      | _                                         -> ("long_product", 4);
     let _ := emit_text g name;
-    let _ := emit_values g b first words;
-    emit_values g b second words
+    count
   )
 
 // Whether both words of the upper half are known to be 0.
