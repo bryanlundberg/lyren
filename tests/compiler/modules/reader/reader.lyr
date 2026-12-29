@@ -1,0 +1,166 @@
+// Suite 67 compares the module writer's byte offsets with a fragment
+// of the complete input, including any preceding shared modules.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+// In "unsupported type: wide", the first colon separates the verdict
+// from the required source prefix. The prefix may itself contain colons.
+let {pub} refused_at : bytes -> bytes -> bytes -> bool :=
+  | outcome source said -> (
+    let colon := boundary outcome 0 58;
+    let end   := slice.len said;
+    match colon with
+      | _
+        when 0 < colon
+          ∧ byte_at outcome colon 58
+          ∧ colon + 2 < slice.len outcome
+          ∧ byte_at outcome (colon + 1) 32
+          ∧ same_part outcome 0 colon said 0
+          ∧ byte_at said colon 64
+          ∧ byte_at said (end - 1) 10 -> (
+            match number_span said (colon + 1) (end - 1) with
+              | some i -> same_part outcome (colon + 2) (slice.len outcome) source i
+              | none   -> false
+          )
+      | _ -> false
+  )
+
+let boundary : bytes -> u32 -> u32 -> u32 :=
+  | text i c when i < slice.len text -> (
+    match u32 text[i] with
+      | x when x = c -> i
+      | 10           -> i
+      | _            -> boundary text (i + 1) c
+  )
+  | _ i _ -> i
+
+let byte_at : bytes -> u32 -> u32 -> bool :=
+  | text i c when i < slice.len text -> decide_bool (u32 text[i] = c)
+  | _ _ _ -> false
+
+let same_part : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
+  | _ i stop _ _ when i = stop -> true
+  | a i stop b j when i < slice.len a ∧ j < slice.len b -> (
+    match a[i] with
+      | c when c = b[j] -> same_part a (i + 1) stop b (j + 1)
+      | _               -> false
+  )
+  | _ _ _ _ _ -> false
+
+// Both offsets and answer values are decimal u32s. The first digit
+// can be zero only when it is the whole number.
+let number_span : bytes -> u32 -> u32 -> option u32 :=
+  | text i stop when i < stop ∧ stop ≤ slice.len text ∧ i < slice.len text -> (
+    match text[i] with
+      | 48 when i + 1 < stop -> none
+      | _                    -> more_digits text i stop 0
+  )
+  | _ _ _ -> none
+
+let more_digits : bytes -> u32 -> u32 -> u32 -> option u32 :=
+  | _ i stop n when i = stop -> some n
+  | text i stop n when i < slice.len text ∧ n ≤ 429496729 -> (
+    let c := u32 text[i];
+    match c with
+      | _ when decide_bool (n = 429496729) ∧ 53 < c -> none
+      | _ when 48 ≤ c ∧ c ≤ 57 -> (
+        let digit := c - 48;
+        more_digits text (i + 1) stop (10 * n + digit)
+      )
+      | _                      -> none
+  )
+  | _ _ _ _ -> none
+
+let {pub} accepted_source_reply : bytes -> bytes -> bool :=
+  | said expected when slice.len said = slice.len expected ->
+    same_part expected 0 (slice.len expected) said 0
+  | _ _ -> false
+
+let {pub} stale_reply : bytes -> bytes -> bool :=
+  | said code when same_part code 0 (slice.len code) said 0 -> (
+    let end := slice.len said - 1;
+    match number_span said (slice.len code) end with
+      | some _ -> byte_at said end 10
+      | none   -> false
+  )
+  | _ _ -> false
+
+// Give the ends of the name, header and source. Each section must
+// have a header, a nonempty outcome and a source ending in a newline.
+let {pub} section : bytes -> u32 -> bytes -> option (u32, u32, u32) / diverge :=
+  | text at marker when same_part marker 0 (slice.len marker) text at -> (
+    let name  := at + slice.len marker;
+    let space := boundary text name 32;
+    let first := space + 1;
+    let end   := boundary text first 10;
+    match space with
+      | _
+        when name < space
+          ∧ byte_at text space 32
+          ∧ first < end
+          ∧ end < slice.len text
+          ∧ valid_outcome text first end -> (
+            let after := source_end text (end + 1);
+            match after with
+              | _ when end + 1 < after -> some (space, end, after)
+              | _                      -> none
+          )
+      | _ -> none
+  )
+  | _ _ _ -> none
+
+let valid_outcome : bytes -> u32 -> u32 -> bool :=
+  | text first end when first < slice.len text -> (
+    match text[first] with
+      | c when 48 ≤ c ∧ c ≤ 57  -> (
+        match number_span text first end with
+          | some _ -> true
+          | none   -> false
+      )
+      | c when 97 ≤ c ∧ c ≤ 122 -> (
+        let colon := boundary text first 58;
+        match colon with
+          | _ when first < colon ∧ colon + 2 < end -> byte_at text (colon + 1) 32
+          | _                                      -> false
+      )
+      | _                       -> false
+  )
+  | _ _ _ -> false
+
+let source_end : bytes -> u32 -> u32 / diverge :=
+  | text i when i < slice.len text -> (
+    match text[i] with
+      | 61 -> i
+      | _  -> (
+        let end := boundary text i 10;
+        match end with
+          | _ when end < slice.len text -> source_end text (end + 1)
+          | _                           -> 0
+      )
+  )
+  | _ i -> i
+
+// The module table and the prelude use newline and space delimiters.
+// Adjacent words share a delimiter. Count a name only at both boundaries.
+let {pub} word_count : bytes -> bytes -> u32 -> u32 :=
+  | row name mark -> count_from row name mark 0 0
+
+let count_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | row name mark i n when i < slice.len row -> (
+    let start := i + 1;
+    let after := start + slice.len name;
+    match u32 row[i] with
+      | c
+        when decide_bool (c = mark)
+          ∧ byte_at row after mark
+          ∧ same_part name 0 (slice.len name) row start ->
+            count_from row name mark start (n + 1)
+      | _ -> count_from row name mark start n
+  )
+  | _ _ _ _ n -> n

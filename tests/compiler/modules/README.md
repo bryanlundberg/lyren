@@ -12,6 +12,13 @@ not write.
 | A number | The public function `answer` of the written module gives it. |
 | `unsupported type: wide` | The writer refuses the module with these words, and the source goes on with `wide` at the place that it names. |
 
+The [case reader](reader/reader.lyr) checks each `=== name outcome` header
+and keeps the exact source bytes through the last newline. Answer values and
+diagnostic offsets are decimal `u32` numbers with no leading zeros. A refusal
+must be one complete line. Its offset counts from the start of the input to the
+writer, including any shared modules. The first colon and space in the expected
+outcome separate the verdict from the source fragment.
+
 All written modules are closed modules of one S0 program, which C0 compiles. A source
 that begins with an import, as `let env.case.shared_shapes`, stands behind the modules so
 far whose names begin with `shared`. So the checker reads them once more, and the text of
