@@ -76,6 +76,9 @@ and the issue links in the [handoff](../../.github/START_HERE.md#current-handoff
 The [target reader](parse/check_targets.lyr) checks each linked test path
 against a whole line in the shard manifest. A decision row with several
 files and issues lists the issues in order for each file.
+The [source check](parse/check_sources.lyr) distinguishes an unrelated
+file from an unlisted Lyren source. An unclosed second link fails after
+the first file's associations have been written to the temporary report.
 An issue about a file appears once for that file. Only direct associations
 count as linked cases. Closing an issue leaves all claims unchanged.
 
