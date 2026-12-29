@@ -242,3 +242,88 @@ let lent_back := (
     verdict := accept,
   ),
 )
+
+// A pure caller must account for the failure inferred at the range.
+let inferred_end_in_pure_call := (
+  id := "MEM.ALLOC.857",
+  source := raw """
+    let count :=
+      | (xs : ref (vec u32)) -> slice.len xs[0..2]
+
+    let first : ref (vec u32) -> u32 :=
+      | xs -> count xs
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 4, text := "first : ref (vec u32) -> u32"),
+    message := "count can fail with bounds if xs has fewer than two elements.",
+  ),
+)
+
+// The end of an empty prefix is always within the vec.
+let inferred_zero_end := (
+  id := "MEM.ALLOC.858",
+  source := raw """
+    let count :=
+      | (xs : ref (vec u32)) -> slice.len xs[0..0]
+
+    let first : ref (vec u32) -> u32 :=
+      | xs -> count xs
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// Each insert returns only after a successful push. The caller of read
+// needs no fail bounds once the two insertions establish the length.
+let inferred_proven_end := (
+  id := "MEM.ALLOC.859",
+  source := raw """
+    let insert : a -> mut (vec a) -> () / alloc, fail oom, state :=
+      | x xs -> match vec.push x xs with
+        | ok _  -> ()
+        | err _ -> fail (oom ())
+
+    let read :=
+      | (xs : mut (vec u32)) -> (
+        insert 7 xs;
+        insert 8 xs;
+        slice.len xs[0..2]
+      )
+
+    let first : mut (vec u32) -> u32 / alloc, fail oom, state :=
+      | xs -> read xs
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// Checking the range leaves its element on loan through the lookup.
+let pop_before_read := (
+  id := "MEM.ALLOC.860",
+  source := raw """
+    let r := arena 15
+
+    let main :=
+      | () -> (
+        let xs : vec u32 := mut (vec.empty_in r ());
+        vec.push 7 xs;
+        vec.push 9 xs;
+        let i   := u32 1;
+        let got := xs[0..2] |> slice.get i;
+        let _   := vec.pop xs;
+        match got with
+          | some n -> n + 1
+          | none   -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 10, text := "vec.pop xs"),
+    message := "The pop would remove the element that got still borrows.",
+  ),
+)

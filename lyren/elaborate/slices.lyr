@@ -212,7 +212,8 @@ let range_step : bytes -> u32 -> u32 -> u32 :=
 // type error, as a refuted index is. One that is not proved here waits for the
 // prover, see settle_range.
 let checked_range : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, elements) :=
-  | b e node from to extent -> (
+  | b e node from to held -> (
+    let extent := stated_extent e held;
     let length := extent - 1;
     let low    := numeral_node b (unwrapped b from);
     let high   := numeral_node b (unwrapped b to);
@@ -255,7 +256,8 @@ let checked_range : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, elements
         note_standing b e failure_bounds (match true with
           | _ when passes_length b e from lower limit -> proof_barred
           | _ when passes_length b e to upper limit   -> proof_barred
-          | _                                         -> proof_open)
+          | _ when high -> vec_end_ahead b e node held last
+          | _           -> proof_open)
       );
     let stated := match low with
       | true  -> high
@@ -274,6 +276,21 @@ let told_extent : u32 -> u32 :=
   | extent -> match closed_index (extent - 1) with
     | true  -> extent
     | false -> 0
+
+// Even a literal end above zero can exceed a vec's length. A resize
+// marked possible_length may let the settling filter prove the range,
+// so do not add a failure to the inferred row ahead of that proof.
+let vec_end_ahead : bytes -> bytes -> u32 -> u32 -> u32 -> prospect :=
+  | b e node held last -> match true with
+    | _ when last = 0 -> proof_open
+    | _ when opposite (type_kind e held = type_vec) -> proof_open
+    | _ -> (
+      let found := named_local b e (first_child b node);
+      match true with
+        | _ when noted_zero e found = possible_length -> proof_open
+        | _ when length_open e found -> proof_barred
+        | _                          -> proof_open
+    )
 
 // Whether a bound is a name that may hold any value of its type, some of them past the
 // length. limit is the least number past it, which is 1 where the length is hidden. Both
@@ -312,7 +329,7 @@ let synth_range : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _    := ranges_over b e operand owner found use at;
     let stop := loan_count e;
     let _    := lend_operand b e operand owner;
-    let (extent, part) := checked_range b e node from to (stated_extent e held);
+    let (extent, part) := checked_range b e node from to held;
     let _ := end_value e stop held_by_value false;
     let _ := match node_kind b (lent_node b e operand) with
       | _ when elaborate_failed e -> 0

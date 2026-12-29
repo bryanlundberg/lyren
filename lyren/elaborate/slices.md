@@ -20,6 +20,13 @@ A vec has to be a local or an input, as for [`vec.view`](vecs.md), and no
 field. While something uses the range, the vec cannot grow, shrink, move or end, and
 `mut xs[a..b]` leaves no other use of it. The length of the vec is not in its type,
 so each bound but 0 needs a proof or a check, also a numeral.
+In `xs[0..2] |> slice.get i` a short vec fails before the lookup. On a
+valid range an index past the end gives `none`. For a positive literal
+end the [inferred row](effects.md#checks) includes `fail bounds` when
+`xs` is an input of unknown length or a local lent exclusively, as
+after an unchecked push. When a guard or a
+[resize](vecs.md#proofs-about-a-length) may establish a lower bound,
+the checker still waits for the proof.
 [MEM.ALLOC](../.x/tests/ownership/allocation/vec_ranges.lyr) and
 [RUN.STORE](../.x/tests/evaluation/units/vec_ranges.lyr) show both.
 
