@@ -46,6 +46,13 @@ let lock_word : bytes -> u32 -> bool :=
     | _ when guard_word b head      -> true
     | _                             -> reads_shared_guard b head
 
+// Word two distinguishes a recovery handle from an ordinary guard.
+// Both keep the same loan, move once and block suspension. Only a
+// poisoned pattern can give out a recovery handle.
+let ordinary_guard := 0
+
+let recovery_guard := 1
+
 // A mutex or either guard in a type.
 let lock_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e head argument at -> match true with
@@ -60,11 +67,8 @@ let lock_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       match true with
         | _ when mutex_word b head      -> owner
         | _ when lock_error_name b head -> error_of_lock e owner 0 at
-        | _                             -> guard_of e owner 0 at
+        | _                             -> guard_type e owner 0 ordinary_guard at
     )
-
-let guard_of : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e owner region at -> guard_type e owner region 0 at
 
 let guard_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e owner region recovery at -> (
@@ -75,15 +79,9 @@ let guard_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     new_type e type_guard (new_type e type_ref owner region 0 at) recovery 0 at
   )
 
-// Word two distinguishes a recovery handle from an ordinary guard.
-// Both keep the same loan, move once and block suspension. Only a
-// poisoned pattern can give out a recovery handle.
-let recovery_of : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e owner region at -> guard_type e owner region 1 at
-
 let error_of_lock : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e owner region at ->
-    new_type e type_lock_error (recovery_of e owner region at) 0 0 at
+    new_type e type_lock_error (guard_type e owner region recovery_guard at) 0 0 at
 
 let lock_pattern : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head argument subject at -> match lock_case b head with
@@ -345,7 +343,8 @@ let mutex_type : bytes -> mutex_member -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let access := match request < try_reader with
           | true  -> exclusive
           | false -> owner;
-        let given   := new_type e type_result (guard_of e access region at) cause 0 at;
+        let guard   := guard_type e access region ordinary_guard at;
+        let given   := new_type e type_result guard cause 0 at;
         let effects := match request % 2 = 1 with
           | true  -> state + effect_async
           | false -> state;
@@ -353,7 +352,7 @@ let mutex_type : bytes -> mutex_member -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
       | repairs_mutex  -> (
         let test := new_type e type_arrow contents (prim type_bool) 0 at;
-        let held := recovery_of e exclusive region at;
+        let held := guard_type e exclusive region recovery_guard at;
         let rest := new_type e type_arrow held (prim type_bool) state at;
         new_type e type_arrow test rest 0 at
       )
