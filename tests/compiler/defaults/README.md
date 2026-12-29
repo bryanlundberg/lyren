@@ -197,6 +197,13 @@ calls and a transparent alias. The field sums are identical for a
 shared binding and two calls, so compare the logs too. These pins do
 not exercise generic `default ()` resolution.
 
+The `import` and `reexport` pins use [closed modules](../../../lyren/elaborate/modules.md#scopes).
+Renaming a public type preserves its unit entry and gives no raw entry.
+The public re-export must still log once and return the original nominal
+type. A hidden declaration fails at the import, and a local import fails
+at the next module's use of the alias. These check access to the type
+itself. They leave the private unit dictionary scenario pending.
+
 cases.jsonl takes no new rows, since new test data stays out of JSONL.
 A pinned program in [pins/](pins/) has no expect field. Its line in
 pins.txt states the whole observation instead: the checker's verdict
@@ -240,6 +247,11 @@ suites when adding a pin.
 | [alias_unit](pins/alias_unit.lyr) | alias | The alias runs the original unit entry. |
 | [wrap_unit](pins/wrap_unit.lyr) | alias | A new wrapper does not inherit that entry. |
 | [wrap_value](pins/wrap_value.lyr) | alias | Wrapping the inner value adds a second drop. |
+| [import_unit](pins/import_unit.lyr) | alias | The renamed type runs its unit entry. |
+| [import_raw](pins/import_raw.lyr) | bypass | Renaming gives no raw entry. |
+| [import_hidden](pins/import_hidden.lyr) | private | A private type cannot be renamed by a client. |
+| [reexport_unit](pins/reexport_unit.lyr) | alias | The public import keeps the original constructor. |
+| [reexport_hidden](pins/reexport_hidden.lyr) | private | A local rename is hidden from the client. |
 
 ## Controls
 
