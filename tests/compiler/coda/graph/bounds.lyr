@@ -157,9 +157,25 @@ let masks : u32 -> u32 -> u32 -> u32 :=
       let one    := checked_mask 10 i j x y (bit_facts.xor_bits (a, b) (c, d));
       let join   := bit_facts.join (a, b) (c, d);
       let misses := contains 0 i j x join + contains 0 i j y join;
-      let extra  := paired i j + slices i j x (a, b) + misses;
+      let gap    := suffix i j (x - y) (a, b) (c, d) bits;
+      let extra  := gap + paired i j + slices i j x (a, b) + misses;
       masks i (j + 1) (faults + sum + sub + mul + pair + both + any + one + extra)
     )
+
+// Supply a true suffix of the sampled difference. Intersect the masks
+// directly to check that no bit of either result is lost.
+let suffix :
+  u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) -> u32 :=
+  | i j z x y independent -> (
+    let step  := number.power ((i + j) % 32);
+    let known := bit_facts.residue z step 0;
+    let (must, _) := bit_facts.or_bits independent known;
+    let (_, may)  := bit_facts.and_bits independent known;
+    let (first, bits) := bit_facts.difference x y known;
+    match z < first with
+      | true  -> report 2 i j
+      | false -> exact_bits must may bits + contains 2 i j z bits
+  )
 
 // Cover every shift with the high bits of the count free and the
 // concrete count a whole turn larger. Then try all single-bit divisors.
@@ -249,9 +265,9 @@ let exact_bits : u32 -> u32 -> (u32, u32) -> u32 :=
       | _               -> report 0 low high
   )
 
-// For all 81 pairs of masks on four bits, add the words they admit
-// to each of the other 81 sets. Every varying bit must vary in the
-// inferred masks too, and every constant bit must survive.
+// For all 81 pairs of masks on four bits, add and subtract each
+// of the 81 sets. Every varying bit must vary in the inferred masks
+// too, and every constant bit must survive.
 let sums : u32 -> u32 -> u32 :=
   | i faults -> match i with
     | 65536 -> faults
@@ -263,17 +279,31 @@ let sums : u32 -> u32 -> u32 :=
       // The intersections can only lose bits. Equality needs both
       // required masks to fit inside their possible masks.
       let more := match number.common a b + number.common c d with
-        | k when k = a + c -> (
-          let (lo, hi) := all_sums k (b - a) (d - c) (d - c) (k, k);
-          exact_bits lo hi (bit_facts.sum (a, b) (c, d))
-        )
+        | k when k = a + c -> totals a b c d
         | _                -> 0;
       sums (i + 1) (faults + more)
     )
 
-// Add every subset of the free bits to the two minima. Subtracting
-// one and masking gives the preceding subset in unsigned order.
-let all_sums : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+// For subtraction enumerate the right operand down from d instead of
+// up from c. Each pair has the form (a + x) - (d - y).
+let totals : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b c d -> (
+    let (_, (lo, hi)) := outcomes (a + c) (b - a) (d - c);
+    let (least, (p, q)) := outcomes (a - d) (b - a) (d - c);
+    let (first, bits) := bit_facts.difference (a, b) (c, d) (0, bounds.most);
+    let short := match least < first with
+      | true  -> report 2 least first
+      | false -> 0;
+    short + exact_bits p q bits + exact_bits lo hi (bit_facts.sum (a, b) (c, d))
+  )
+
+let outcomes : u32 -> u32 -> u32 -> (u32, (u32, u32)) :=
+  | k left right -> all_sums k left right right (k, (k, k))
+
+// Add every subset of the free bits. Subtracting one and masking
+// gives the preceding subset in unsigned order.
+let all_sums :
+  u32 -> u32 -> u32 -> u32 -> (u32, (u32, u32)) -> (u32, (u32, u32)) :=
   | base left right y known -> (
     let next := row_sums (base + y) left left known;
     match y with
@@ -281,10 +311,11 @@ let all_sums : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
       | _ -> all_sums base left right (number.common right (y - 1)) next
   )
 
-let row_sums : u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+let row_sums : u32 -> u32 -> u32 -> (u32, (u32, u32)) -> (u32, (u32, u32)) :=
   | base left x known -> (
+    let (least, bits) := known;
     let k    := base + x;
-    let next := bit_facts.join known (k, k);
+    let next := (bounds.lesser least k, bit_facts.join bits (k, k));
     match x with
       | 0 -> next
       | _ -> row_sums base left (number.common left (x - 1)) next

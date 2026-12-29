@@ -99,6 +99,26 @@ bits 1 and 2 clear on every visit, even across zero. In `ends` the
 two operands can each be 0 or 1. Both extreme sums are even, yet the
 two mixed sums are odd. The check must stay.
 
+## Borrows
+
+For subtraction a free input bit can flip the output just as for
+[addition](#carries). At every other position i, a borrow comes in
+exactly when the part of the left word below i is smaller than that
+of the right word. With masks `(a, b)` and `(c, d)` compare the bits of
+`a - d` and `b - c`. These choices maximize and minimize the borrow
+at every position, including when the whole subtraction wraps.
+
+In [borrow_bits](../../tests/compiler/coda/graph/modules/borrow_bits.coda)
+the index before subtraction ends in 010 or 011. Subtracting 1 always
+leaves bit 2 clear. In `borrow` the input ends in 000 or 001, so the
+same subtraction can give 111 and the check must stay.
+
+An [affine difference](#scalar-evolution) can also fix bits that the
+independent masks leave free. In `coupled` the word x ends in 000 or
+001. The masks for x and `3 - x` force bit 2 of their difference to
+one. Its affine form `2*x - 3` fixes bit 0 as well. Combine the two
+facts to fold the projection onto bits 0 and 2 to 5.
+
 ## Bit slices
 
 For an i32 shift by a fixed count, each output bit is zero or a copy of
@@ -284,13 +304,11 @@ use the [same rule as for streams](vectors.md#loops-in-lanes) on the two
 affine expressions. Thus `19*x + 7 - 3*x` always ends in four bits
 representing 7, and `8*x + 1 - (12*y + 3)` always ends in binary `10`.
 
-The [masks of the operands](value_facts.lyr) can supply another residue,
-for instance after a join. Subtract their required bits and take the
-common power of two dividing their two masks of varying bits. This
-allows a borrow into every higher position. Both proofs give a suffix of
-the same word. Keep the longer one. Intersect its bounds with the bounds
-from the turn interval, but save only the masks for later bit operations.
-The endpoints of an arbitrary interval need not be valid masks.
+The [masks of the operands](value_facts.lyr) can fix other bits, for
+instance after a join. Take the suffix from the affine residue and the
+higher bits from the [borrow test](#borrows). Intersect the resulting
+bounds with the turn interval, but save only the masks for later bit
+operations. The endpoints of an arbitrary interval need not be valid masks.
 
 A nonzero residue rules out equality, even with no trip count. A bit
 required in one operand and forbidden in the other does too. Test both
@@ -300,10 +318,10 @@ Either proof can remove an unreachable exit. The loop can still trap or
 run forever. A difference alone cannot establish unsigned order.
 
 If the difference is a multiple of `unit` and cannot be zero, its least
-possible unsigned value is at least `unit`. Recover that power of two
-by negating the `may` mask of the zero residue, which is `-unit`. Keep
-the masks unchanged. Both 4 and 8 are positive multiples of 4, but only
-one of them has the bit of weight 4 set.
+possible unsigned value is at least `unit`. Use the lowest set bit of
+`may` for that power of two. In `apart` the mask is 11 and 1 is possible.
+Negating 11 would give a false lower bound. Keep the masks unchanged.
+Both 4 and 8 are positive multiples of 4, but only one has bit 2 set.
 
 For trip counts a switch tests an i32 comparison. Its sole case
 must be 0 or 1. Either arm can enter the only block that jumps back.

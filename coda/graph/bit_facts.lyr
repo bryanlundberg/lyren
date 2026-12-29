@@ -65,27 +65,30 @@ let {pub} sum : (u32, u32) -> (u32, u32) -> (u32, u32) :=
   | x y -> (
     let (a, b) := x;
     let (c, d) := y;
-    let start := a + c;
-    match either (b - a) (d - c) with
-      | 0 -> (start, start)
-      | free when free = most -> (0, most)
-      | free -> (
-        let unit := common_factor free 0 1;
-        // If every bit above the suffix is free, the residue
-        // already gives the entire answer.
-        match free + unit with
-          | 0 -> (
-            let low := start % unit;
-            (low, low + free)
-          )
-          | _ -> (
-            let last := b + d;
-            let same := both start last;
-            let all  := start + last - same;
-            (same - both same free, either all free)
-          )
-      )
+    extremes (a + c) (b + d) (either (b - a) (d - c))
   )
+
+// At each bit outside free, the two extreme carries or borrows
+// determine all possible results.
+let extremes : u32 -> u32 -> u32 -> (u32, u32) :=
+  | start last free -> match free with
+    | 0 -> (start, start)
+    | _ when free = most -> (0, most)
+    | _ -> (
+      let unit := common_factor free 0 1;
+      // If every bit above the suffix is free, the residue
+      // already gives the entire answer.
+      match free + unit with
+        | 0 -> (
+          let low := start % unit;
+          (low, low + free)
+        )
+        | _ -> (
+          let same := both start last;
+          let all  := start + last - same;
+          (same - both same free, either all free)
+        )
+    )
 
 // The least word at or above low that fits both masks, or low if
 // even may falls short. Drop the last bit. An odd lower bound with
@@ -149,21 +152,37 @@ let {pub} longer : (u32, u32) -> (u32, u32) -> (u32, u32) :=
       | _                        -> y
   )
 
-// A borrow can change every bit above the common suffix.
+// A borrow into a fixed bit is greatest at the least left and
+// greatest right operand, and least at the opposite corner.
 let {pub} difference :
   (u32, u32) -> (u32, u32) -> (u32, u32) -> (u32, (u32, u32)) :=
   | x y known -> (
     let (a, b) := x;
     let (c, d) := y;
-    let found := residue (a - c) (b - a) (d - c);
-    let (must, may) := longer found known;
+    let found := extremes (a - d) (b - c) (either (b - a) (d - c));
+    let (must, may) := with_suffix found known;
     // A required bit that the other operand cannot have excludes zero.
-    // For a zero residue, may is -unit. The first positive difference
-    // is then at least unit. This improves only the bound, never must.
+    // The first positive difference is at least the lowest set bit of
+    // may. Negating may would require all higher bits to be free.
     let first := match must with
-      | 0 when apart x y -> 0 - may
+      | 0 when may = 0   -> 0
+      | 0 when apart x y -> common_factor may 0 1
       | _                -> must;
     (first, (must, may))
+  )
+
+// An affine residue fixes the suffix below unit. Keep every higher
+// fixed bit from the independent masks, even above a varying bit.
+let with_suffix : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | found known -> (
+    let (low, high) := known;
+    match low - high with
+      | 0    -> known
+      | 1    -> found
+      | unit -> (
+        let (a, b) := found;
+        (a - a % unit + low, b - b % unit + low)
+      )
   )
 
 // Bound base plus arbitrary multiples of x and y. The lowest bit that

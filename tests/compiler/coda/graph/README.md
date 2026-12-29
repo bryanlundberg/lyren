@@ -458,7 +458,7 @@ every three-bit number with every mask of fixed bits and repeats both in the
 top three bits. For all 4,096 pairs, each bit of the sum, difference, literal
 and variable products, AND, OR and XOR must fit the answer. The difference
 must meet its lower bound. Check squares, joins, all shifts and all single-bit
-divisors. Require exact sum masks for the 81 × 81 pairs on four bits. Test
+divisors. Require exact sum and difference masks for all 81 × 81 four-bit pairs. Test
 all 8^4 affine products against their first three values. Enumerate keys
 for 11,016 four-bit intervals with masks. Require exact `capacity` and both
 ends from `ceiling` for nonempty sets. Check all words and all odd words too.
