@@ -15,17 +15,21 @@ That moves the reported byte offsets by 42 and 39 respectively.
 ## Measurements
 
 Native macOS arm64, one process at a time, C0 wide without Coda.
-Both builds give the same status and bytes. A successful check is silent.
-The last column gives the number of records allocated and the high-water
-mark in live 20-byte records, including kernel scratch.
+All three builds give the same status and bytes. A successful check is silent.
+Only the two P columns compare the walk control with reuse. All other
+counts come from the probe with reuse. The last column gives the total
+allocations and the peak number of live 20-byte records, including kernel
+scratch.
 
-| Source | Verdict | C | S | P before | P after | Hits | Records / peak |
+| Source | Verdict | C | S | P walk | P reuse | Hits | Records / peak |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | pair | yes | 7/0 | 512/0 | 0/0 | 0/0 | 0 | 4480 / 4218 |
 | pair-late | E37@2431 at v | 3/0 | 258/0 | 0/0 | 0/0 | 0 | 3033 / 2771 |
-| path4 | yes | 469/264 | 1898/614 | 120/88 | 44/12 | 12 | 1769 / 1166 |
-| path8 | yes | 942/613 | 4623/1128 | 2040/1976 | 92/28 | 28 | 4388 / 3444 |
-| path-late | E38@357 at refl | 82/44 | 2514/369 | 16/0 | 16/0 | 0 | 3107 / 3089 |
+| path4 | yes | 471/264 | 1808/614 | 120/88 | 44/12 | 12 | 1653 / 1047 |
+| path8 | yes | 942/613 | 3117/1138 | 2040/1976 | 92/28 | 28 | 2357 / 1407 |
+| path-late | E38@357 at refl | 82/44 | 984/369 | 16/0 | 16/0 | 0 | 1067 / 1049 |
+| path16 | yes | 2339/1522 | 5855/2225 | 22982/22854 | 188/60 | 60 | 4070 / 2220 |
+| path16-late | E38@405 at refl | 211/102 | 1892/768 | 32/0 | 32/0 | 0 | 1626 / 1608 |
 
 C, S and P give total requests / repeats of the same ordered records
 since the last arena rewind or write to the round counter. C counts
@@ -35,8 +39,16 @@ P counts visits to two applications under a nonempty dimension pairing,
 including hits. The pairing is part of the key. A hit skips both children.
 See [the walk](../../lyren/compiler/dependent/composition.lyr) and
 [probes 46–49](../../tests/compiler/evidence/mutations.md) for the limits
-on reuse. The negative path has no such hit. Counts refer to the whole
+on reuse. Neither negative path has a hit. Counts refer to the whole
 check, including any kernel replay.
+
+At depth 16 the walk can reach its visit limit and fall back to ordinary
+conversion. This changes the other counts too. The walk peaks at 2,245
+records. All builds skip [demand at multiplier zero](../../lyren/compiler/dependent/uses.lyr)
+after checking the scope. Before that change, opening the type of f while
+counting uses of the inserted endpoints exhausted the arena at 191,555
+records (`E39@312`). The depth 16 checks are new results, so compare
+elapsed times only at depths where both revisions finish successfully.
 
 ## Reproduce
 
@@ -96,13 +108,14 @@ for mode in plain probe walk; do
     *) exit 2 ;;
   esac
 done
-for name in pair pair-late path4 path8 path-late; do
+for name in pair pair-late path4 path8 path-late path16 path16-late; do
   "$u/make" "$name" > "$u/source"
   : > "$u/want"
   expected=0
   case $name in
     pair-late) expected=1; printf 'E37@2431\n' > "$u/want" ;;
     path-late) expected=1; printf 'E38@357\n' > "$u/want" ;;
+    path16-late) expected=1; printf 'E38@405\n' > "$u/want" ;;
   esac
   for mode in plain walk probe; do
     code=0

@@ -203,9 +203,10 @@ though the value alone would pass.
 ## Active scope and call arguments
 
 The [scopes probe](../../../lyren/compiler/dependent/tests/cases.scopes.lyr)
-starts its own numbering. It first checks a sum that uses both parameters
-and a declaration with inputs x and y. Each change below gives E38@0
-except the controls 0, 9, 15, 17, 19, 20, 22 and 23, which give K.
+starts its own numbering. It checks a declaration with inputs x and y,
+preceded in bytes 0–25 by a sum that uses both parameters. Each change
+below gives E38@0 except the controls 0, 9, 15, 17, 19, 20, 22, 23 and
+200, which give K.
 
 | Byte | Change or control |
 | --- | --- |
@@ -226,6 +227,7 @@ except the controls 0, 9, 15, 17, 19, 20, 22 and 23, which give K.
 | 22 | Supply the named level |
 | 23, 24 | Skip the implicit level and visit or omit the supplied type |
 | 25 | Omit the type under the last label of a pair type |
+| 200, 201 | Spend x at multiplier zero under the active scope or the outer scope alone |
 
 For a test build, pass the outer `env` to `clause_body` in `bound`.
 The new cell is correct but `let x : nat := 3 let main := | (x @ 0 : nat) -> x * 0`

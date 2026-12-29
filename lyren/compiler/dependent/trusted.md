@@ -272,6 +272,13 @@ Synthesis, spending an inserted term and recording a lookup all check
 the exact active scope. When a sum demands all parameters, it takes
 one key at a time, moving both scopes down the chain together.
 
+After that scope check, [spending an inserted normal form](uses.lyr)
+stops at multiplier zero. No child can increase it or record a runtime
+use. This avoids opening the same function type at every copy of a
+[shared path endpoint](../../../.x/bench/conversion.md). Written terms
+still need synthesis, and the kernel still checks the normal form.
+See [scope cases 200 and 201](../../../tests/compiler/evidence/usages.md#active-scope-and-call-arguments).
+
 A body with inserted levels gets a copy of the locals with those
 levels at the end. The kernel walks the copy once, comparing the name
 and local entry of every cell in order, including the end of the chain.
