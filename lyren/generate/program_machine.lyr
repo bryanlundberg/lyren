@@ -360,56 +360,15 @@ let slot_free : bytes -> u32 -> u32 :=
   )
 
 // Drop a value. Its slot goes to the free list as it is, and the next one that takes
-// it drops what it owns, see slot_emptied. So a drop takes the same short time for a
-// leaf and for a long list, and needs no nested calls.
+// it drops what it owns, see slot_emptied. With counted handles or custom destructors,
+// drain_slots in program_vecs.lyr drains owned fields in reverse order immediately.
 let slot_drop : bytes -> u32 -> u32 :=
   | m handle -> match true with
     | _ when last_handle < handle -> 0
-    | _ when eager_slots = 1      -> drain_slots m (push_slot m handle 0)
+    | _ when eager_slots = 1      -> drain_slots m handle 0
     | _ -> (
       let _ := put4 (m, handle * 16 + machine_slot_next, get4 (m, 8));
       put4 (m, 8, handle)
-    )
-
-// With counted handles a later upgrade observes whether the last strong
-// one ended, even under another box. Walk the ordinary slots now, using
-// their last word for the pending list, separate from the free list.
-let push_slot : bytes -> u32 -> u32 -> u32 :=
-  | m handle next -> match true with
-    | _ when last_handle < handle  -> next
-    | _ when counted_handle handle -> (
-      let _ := count_release m handle;
-      next
-    )
-    | _ -> (
-      let _ := put4 (m, handle * 16 + machine_slot_next, next);
-      handle
-    )
-
-// A counted handle ends in push_slot itself. Leave the parent on the list
-// until its second field has ended, even when that field owns a tree of slots.
-let drain_slots : bytes -> u32 -> u32 :=
-  | m handle -> match handle with
-    | 0 -> 0
-    | _ -> (
-      let slot   := slot_record handle;
-      let layout := get (m, slot + 1);
-      match layout / 8 % 2 with
-        | 1 -> (
-          let _ := put (m, slot + 1, layout - 8);
-          drain_slots m (push_slot m (slot_second m handle) handle)
-        )
-        | _ -> (
-          let _     := drop_blocks m slot layout;
-          let next  := get4 (m, slot + 12);
-          let first := match layout / 2 % 2 with
-            | 1 -> push_slot m (slot_first m handle) next
-            | _ -> next;
-          let _ := put4 (m, slot, 0);
-          let _ := put4 (m, slot + 12, get4 (m, 8));
-          let _ := put4 (m, 8, handle);
-          drain_slots m first
-        )
     )
 
 // Drop what the first slot of the free list owned, whose words these were, and take the

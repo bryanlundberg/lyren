@@ -2,7 +2,7 @@
 // test shares with it, and runtime_events.lyr has these buffers for a test.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get4, put4)
+let env.s0.mem.(bytes, get, get4, put4)
 
 // Whether a provider grants count slots at once, for the buffer of a vec. The heap
 // does not count, and an arena gets none back.
@@ -164,3 +164,58 @@ let turn_space : bytes -> u32 -> (u32, u32) :=
     | _ when count < turn_room + 1 -> (machine_number_base, turn_room)
     | _ when word_at m 48 = 0      -> (machine_output_base, machine_output_capacity)
     | _                            -> (machine_number_base, turn_room)
+
+// With counted handles or custom destructors, drain owned fields in reverse
+// order immediately, linking waiting parents through their next-slot word.
+let drain_slots : bytes -> u32 -> u32 -> u32 :=
+  | m handle waiting -> match true with
+    | _ when counted_handle handle -> (
+      let _ := count_release m handle;
+      drain_slots m immediate_base waiting
+    )
+    | _ when last_handle < handle  -> match waiting with
+      | 0 -> 0
+      | _ -> (
+        let slot   := slot_record waiting;
+        let layout := get (m, slot + 1);
+        let first  := match layout / 2 % 2 with
+          | 1 -> slot_first m waiting
+          | _ -> immediate_base;
+        let next := get4 (m, slot + 12);
+        let _    := drop_block m (layout / 16) (slot_first m waiting);
+        let _    := put4 (m, slot, 0) + put4 (m, slot + 12, get4 (m, 8));
+        let _    := put4 (m, 8, waiting);
+        drain_slots m first next
+      )
+    | _ -> (
+      let slot   := slot_record handle;
+      let layout := get (m, slot + 1);
+      let first  := match layout / 2 % 2 with
+        | 1 -> slot_first m handle
+        | _ -> immediate_base;
+      let last := match layout / 8 % 2 with
+        | 1 -> slot_second m handle
+        | _ -> immediate_base;
+      match true with
+        | _ when last_handle < last  -> (
+          let _ := drop_blocks m slot layout;
+          let _ := put4 (m, slot, 0) + put4 (m, slot + 12, get4 (m, 8));
+          let _ := put4 (m, 8, handle);
+          drain_slots m first waiting
+        )
+        | _ when last_handle < first -> match layout / 32 % 2 with
+          | 0 -> (
+            let _ := drop_blocks m slot layout;
+            let _ := put4 (m, slot, 0) + put4 (m, slot + 12, get4 (m, 8));
+            let _ := put4 (m, 8, handle);
+            drain_slots m last waiting
+          )
+          | _ -> (
+            let _ := put4 (m, slot + 12, waiting);
+            drain_slots m last handle
+          )
+        | _ -> (
+          let _ := put4 (m, slot + 12, waiting);
+          drain_slots m last handle
+        )
+    )
