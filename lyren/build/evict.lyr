@@ -35,7 +35,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
-let env.package.capacity.entries.(entry_suffix, field_ends, path_parts, row_span)
+let env.package.capacity.entries.(
+  entry_suffix, field_ends, file_lines, path_parts, raw_span, row_span,
+)
 let env.std.checksum.fnv
 let env.std.cmp.(equal, greater, less, order, same, same_run, texts, words)
 let env.std.collections.words.(load, store)
@@ -57,13 +59,13 @@ let main : u32 -> u32 :=
 
 let answer : bytes -> u32 :=
   | input -> (
-    let rows := scan.next_line input 0;
+    let (_, rows) := raw_span input 0;
     let (graph, notes) := input_rows input rows [];
     let (used, last) := input_rows input (notes + 1) [];
     let files   := last + 1;
     let budget  := decimal_at input 0;
     let root    := slice (scan.until 9 input 0 + 1) (rows - 1) input;
-    let entries := line_count input files 0 |> table_for input;
+    let entries := file_lines input files |> table_for input;
     let _       := add_files entries root files;
     let _       := add_notes entries used 1;
     let _       := add_graph entries graph [] "";
@@ -92,11 +94,6 @@ let input_rows : bytes -> u32 -> [bytes] -> ([bytes], u32) :=
       input_rows input next [slice at stop input, ..acc]
     )
 
-let line_count : bytes -> u32 -> u32 -> u32 :=
-  | input at count -> match at with
-    | _ when at < size input -> line_count input (scan.next_line input at) (count + 1)
-    | _                      -> count
-
 // A hash table of the entries that have files. A row has a word for each of the
 // columns below. One whose name has no bytes is free, as more than half are.
 let table := new (input : bytes, cells : bytes, rows : u32)
@@ -119,7 +116,7 @@ let table_for : bytes -> u32 -> table :=
 // A line of wc has the bytes of a file and its path. The last one has the sum
 // and no path. A name with a line end makes lines that are no paths either.
 let line := (
-  | file (start : u32, stop : u32, kib : u32) // where the name below .work is
+  | file (start : u32, kib : u32) // where the name below .work is
   | other_line
 )
 
@@ -128,11 +125,12 @@ let add_files : table -> bytes -> u32 -> u32 :=
     let table (input := input, ..) := entries;
     match at with
       | _ when at < size input -> (
+        let (stop, next) := raw_span input at;
         let _ := match line_at input root at with
           | other_line -> 0
-          | file (start := start, stop := stop, kib := kib) ->
+          | file (start := start, kib := kib) ->
             slice start stop input |> add_file entries start kib;
-        scan.next_line input at |> add_files entries root
+        add_files entries root next
       )
       | _                      -> 0
   )
@@ -145,7 +143,6 @@ let line_at : bytes -> bytes -> u32 -> line :=
     match path with
       | _ when find.is_at root input path -> file (
         start := path + size root,
-        stop  := scan.line_end input at,
         kib   := (count + 1023) / 1024,
       )
       | _                                 -> other_line
@@ -528,9 +525,10 @@ let print_files : table -> [bytes] -> bytes -> u32 -> u32 :=
     let table (input := input, ..) := entries;
     match at with
       | _ when at < size input -> (
+        let (stop, next) := raw_span input at;
         let left := match line_at input root at with
           | other_line -> keys
-          | file (start := start, stop := stop, ..) -> (
+          | file (start := start, ..) -> (
             let name := slice start stop input;
             let path := slice (start - size root) stop input;
             let (whole, key) := owner name;
@@ -538,7 +536,7 @@ let print_files : table -> [bytes] -> bytes -> u32 -> u32 :=
               | 0 -> keys
               | _ -> print_unless_key keys key path
           );
-        scan.next_line input at |> print_files entries left root
+        print_files entries left root next
       )
       | _                      -> print_paths keys
   )
