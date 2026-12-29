@@ -47,8 +47,8 @@ and `(0, 4294967295)` allows every word. A 1 in `may - must` is a free bit.
   operand. Keep the tighter bound. For `xor_bits` either free input bit makes
   the output bit free. The others are the xor of the two fixed bits.
 - **Low bits.** A word differs from `must` by a sum of free bits. If the first
-  free bit is at position s, this difference is divisible by 2^s. For a sum,
-  take the smaller power of two from the two operands. For a literal product,
+  free bit is at position s, this difference is divisible by 2^s. A sum keeps
+  at least the shorter fixed suffix of its operands. For a literal product,
   multiply the difference by that literal. A zero difference modulo 2^32
   after scaling fixes the entire word. [The laws](../rules/README.md#proved)
   cover the arithmetic once the input congruences hold.
@@ -79,6 +79,25 @@ To add a rule, check the masks against concrete results in
 [suite 52](../../tests/compiler/coda/graph/README.md#passes). Give the consumer
 a case where a bit decides the answer and one where it still varies. Facts
 learned on a branch hold only on that branch and where it dominates.
+
+## Carries
+
+Consider adding two words with masks `(a, b)` and `(c, d)`. Any bit
+free in either input is free in the independent sum. Flipping just that
+input bit cannot change the carry into it. On every other bit the two
+input bits are fixed, so only the incoming carry can vary.
+
+The carry into bit i is one if the two parts below i add up to at least
+2^i. Among words allowed by the masks, a and c minimize those parts
+and b and d maximize them. For each fixed pair of input bits, keep
+the result bit exactly when `a + c` and `b + d` agree there. This
+argument uses the lower bits of each operand and survives a word wrap.
+
+In [carry_bits](../../tests/compiler/coda/graph/modules/carry_bits.coda)
+the seed in `loop` ends in 000 or 001. Adding a multiple of 8 leaves
+bits 1 and 2 clear on every visit, even across zero. In `ends` the
+two operands can each be 0 or 1. Both extreme sums are even, yet the
+two mixed sums are odd. The check must stay.
 
 ## Bit slices
 
@@ -239,7 +258,8 @@ between addresses.
 edges seen and exactly one jump still to come. If the next value has the
 input itself as base and scale one, every visit gives `seed + k * step`.
 A zero step preserves the seed. Otherwise adding an arbitrary multiple of
-the step preserves just the common low bits, even on wrap.
+the step preserves every fixed bit below its lowest set bit, including
+those above a free bit of the seed. See [carries](#carries).
 
 The second half of `stand.grafted` has 4,095 slots. A header takes one
 slot per input for the least seed and the nonzero step. When the first

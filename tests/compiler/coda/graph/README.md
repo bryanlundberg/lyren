@@ -458,10 +458,10 @@ every three-bit number with every mask of fixed bits and repeats both in the
 top three bits. For all 4,096 pairs, each bit of the sum, difference, literal
 and variable products, AND, OR and XOR must fit the answer. The difference
 must meet its lower bound. Check squares, joins, all shifts and all single-bit
-divisors. For affine products test all 8^4 sets of three-bit coefficients
-against the first three products. Enumerate keys for 11,016 four-bit intervals
-with masks. If any exist, require the exact count from `capacity` and both ends
-from `ceiling`. Check the full word and all odd words too.
+divisors. Require exact sum masks for the 81 × 81 pairs on four bits. Test
+all 8^4 affine products against their first three values. Enumerate keys
+for 11,016 four-bit intervals with masks. Require exact `capacity` and both
+ends from `ceiling` for nonempty sets. Check all words and all odd words too.
 In [stretched](stretched.lyr) `b4095` keeps both products, `b4096` just the
 first. In `z4095` identity shifts must leave room for a product's low bits.
 Compare the last index, exit and trip count with repeated addition for
