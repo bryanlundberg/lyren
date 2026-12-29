@@ -141,8 +141,12 @@ compat.jsonl. A disagreement traps. Each checked row writes one digit
 from 0 through 5 in order of severity (compatible, rebuild, review, major,
 ABI break, block). A later change cannot hide a higher severity.
 
-The S0 reader compares JSON fields. The [policy](compat/policy.lyr) ranks
-those differences in full Lyren. After boot, replay the
+The S0 reader compares decoded strings and ordered array items. JSON
+escape spelling and spacing between items cannot change the verdict.
+The [full Lyren policy](compat/policy.lyr) chooses the comparison for each
+field and ranks the differences. Parameters keep their order. Requirements,
+guarantees and the constructors of an open sum use inclusion instead.
+After boot, replay the
 [extra cases](compiler/models/extra.jsonl) of suite 65 with
 
 ```sh
@@ -150,7 +154,7 @@ cat tests/contract.jsonl tests/compiler/models/extra.jsonl |
   "$(cat .work/boot-path)" exec tests/compat.lyr
 ```
 
-Expect `045204230503` without a newline. An ABI change needs a rebuild
+Expect `04520423050300300004203` without a newline. An ABI change needs a rebuild
 unless the contract promises stability. With a Unicode change in the same
 edit, a review outranks the rebuild in either field order. A stable ABI
 break outranks both. Compare budgets against the last published edit,

@@ -7,11 +7,11 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes)
 let env.package.compat.policy.(
-  abi_break, binary, block, budget, closed_constructors, compatible,
-  demands_covered, difference, level, major, meaning, open_constructors_kept,
-  pin, promises_kept, rate, rebuild, review, severity, silent, unknown, worse
+  abi_break, binary, block, budget, ceiling, closed_constructors, comparison_for,
+  compatible, demands_covered, difference, fixed, guarantees, level, major,
+  open_constructors_kept, pin, pinning, promises_kept, rate, rebuild, representation,
+  requirements, review, severity, variants, worse
 )
-let env.std.cmp
 let env.std.encoding.json
 let env.std.io.input
 let env.std.text.copy
@@ -110,35 +110,46 @@ let change_of : json.document -> u32 -> terms -> severity :=
     let old   := before words edit;
     let next  := json.value_of name;
     match next with
-      | _ when json.is_same doc old next -> compatible
-      | _                                -> rate (difference_of words doc old next edit)
+      | _ when unchanged doc old next -> compatible
+      | _                             -> rate (difference_of words doc old next edit)
   )
+
+// Escaping a string or adding space around array elements changes
+// the source, but leaves the published contract unchanged.
+let unchanged : json.document -> u32 -> u32 -> bool :=
+  | doc old next -> match true with
+    | _ when json.is_same doc old next -> true
+    | _ when json.is_string doc old    -> json.is (json.text_of doc old) doc next
+    | _ when json.is_array doc old     -> match json.is_array doc next with
+      | false -> false
+      | true  -> (
+        let (a, end) := json.inside doc old;
+        let (b, stop) := json.inside doc next;
+        same_items doc a end b stop
+      )
+    | _                                -> false
+
+let same_items : json.document -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | doc a end b stop -> match a with
+    | _ when a = end  -> b = stop
+    | _ when b = stop -> false
+    | _ when unchanged doc a b ->
+      same_items doc (json.after doc a) end (json.after doc b) stop
+    | _                        -> false
 
 // Compare only the values named by this field. New requirements must
 // already hold, while new guarantees have to include the old ones.
 let difference_of : bytes -> json.document -> u32 -> u32 -> terms -> difference :=
-  | name doc old next edit -> match true with
-    | _ when is_in ["layout", "symbol", "target", "abi"] name ->
-      binary (holds "stable" edit)
-    | _ when is_in ["unicode", "overload"] name -> meaning
-    | _ when is_in ["effect", "needs", "borrow", "returned"] name ->
-      demands_covered (covers doc old next)
-    | _ when cmp.same "guarantees" name   -> promises_kept (covers doc next old)
-    | _ when cmp.same "constructors" name -> match holds "open_sum" edit with
+  | name doc old next edit -> match comparison_for name with
+    | fixed reason   -> reason
+    | representation -> binary (holds "stable" edit)
+    | requirements   -> demands_covered (covers doc old next)
+    | guarantees     -> promises_kept (covers doc next old)
+    | variants -> match holds "open_sum" edit with
       | true  -> open_constructors_kept (covers doc next old)
       | false -> closed_constructors
-    | _ when cmp.same "budget" name -> budget (natural doc old, natural doc next)
-    | _ when cmp.same "pin" name    -> pin (json.is_true doc next)
-    | _ when is_in ["edition", "syntax", "diagnostic", "release"] name -> silent
-    | _ when is_in ["body", "sound", "edition_supported"] name         -> silent
-    | _                                                                -> unknown
-
-let is_in : [bytes] -> bytes -> bool :=
-  | names name -> match names with
-    | [] -> false
-    | [first, ..rest] -> match true with
-      | _ when cmp.same first name -> true
-      | _                          -> is_in rest name
+    | ceiling  -> budget (natural doc old, natural doc next)
+    | pinning  -> pin (json.is_true doc next)
 
 // The change is compatible if a list has every item of another one.
 let covers : json.document -> u32 -> u32 -> bool :=
@@ -156,14 +167,22 @@ let covers_from : json.document -> u32 -> u32 -> u32 -> bool :=
 let has : json.document -> u32 -> u32 -> bool :=
   | doc list item -> (
     let (first, end) := json.inside doc list;
-    has_from doc item end first
+    match json.is_string doc item with
+      | true  -> has_text doc (json.text_of doc item) end first
+      | false -> has_from doc item end first
   )
+
+let has_text : json.document -> bytes -> u32 -> u32 -> bool :=
+  | doc text end at -> match at with
+    | _ when at = end            -> false
+    | _ when json.is text doc at -> true
+    | _                          -> has_text doc text end (json.after doc at)
 
 let has_from : json.document -> u32 -> u32 -> u32 -> bool :=
   | doc item end at -> match at with
-    | _ when at = end                 -> false
-    | _ when json.is_same doc at item -> true
-    | _                               -> json.after doc at |> has_from doc item end
+    | _ when at = end              -> false
+    | _ when unchanged doc at item -> true
+    | _                            -> json.after doc at |> has_from doc item end
 
 let natural : json.document -> u32 -> u32 :=
   | doc value -> match json.integer_of doc value with
