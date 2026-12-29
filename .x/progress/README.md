@@ -111,7 +111,9 @@ invalid number.
 The [span searches](parse/spans.lyr) stop at the end of the current field
 or line. A handoff column needs a space on each side of the pipe. An escaped
 pipe inside a cell stays in the text, and a partial separator at the end of
-a row cannot supply a missing column.
+a row cannot supply a missing column. The area list and its issue links
+use the same [three cell spans](parse/check_cells.lyr), including empty
+cells. A missing separator fails before a missing closing pipe.
 
 In a decision queue scope, both `R001-R003` and `R001–R003` include
 all three rules. Validate the first rule before checking that the second
