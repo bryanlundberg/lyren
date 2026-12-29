@@ -7,8 +7,9 @@ the [guard replay](../guards/README.md). [replay.lyr](replay.lyr) builds the
 parse filter, the checker's two filters and the evaluator's two. All
 but the first load the parse filter's tree image instead of parsing. For every
 [scenario program](../../../lyren/.x/tests/defaults/) and every
-[adjacent program](cases/) it writes the image with request `I` and runs
-the checker on it with request `C`. For each accepted scenario program,
+[adjacent program](cases/) the [request filter](request.lyr) writes `I`
+and copies the fixture bytes to the parser in chunks of up to 65536 bytes.
+The checker reads the image with request `C`. For each accepted scenario program,
 request `E` of the settling filter then writes the resolutions of its `default`
 calls. The [full observation program](observe.lyr) runs the evaluator
 on request `L` with that image and those resolutions, piping its binary
@@ -260,8 +261,12 @@ filter failing makes the program fail.
 set -eo pipefail
 lyr=${LYREN:-$(cat .work/boot-path)}
 "$lyr" build --dialect full tests/compiler/defaults/observe.lyr --out "$w/observe"
+"$lyr" build --dialect full tests/compiler/defaults/request.lyr --out "$w/request"
 tools=$(dirname "$lyr")/workspace-tools
-printf I | cat - lyren/.x/tests/defaults/direct.lyr | "$tools/lsp_parse" > "$w/tree"
+fixture=lyren/.x/tests/defaults/direct.lyr
+printf I | cat - "$fixture" | "$tools/lsp_parse" > "$w/expected-tree"
+"$w/observe" "$w/request" "$tools/lsp_parse" < "$fixture" > "$w/tree"
+cmp "$w/expected-tree" "$w/tree"
 printf C | cat - "$w/tree" | "$tools/lsp_check" > "$w/known"
 printf E | cat - "$w/known" "$w/tree" | "$tools/lsp_settle" > "$w/resolutions"
 printf L | cat - "$w/tree" "$w/resolutions" > "$w/run-input"

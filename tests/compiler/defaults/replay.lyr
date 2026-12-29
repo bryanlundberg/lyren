@@ -59,6 +59,7 @@ let build_programs : bytes -> bytes -> u32 :=
     let runtime  := next_filter dir "defaults-runtime.lyr" "generate/program";
     let tools    := (collect, generate, binder, runtime);
     let _        := build_program dir buffer tools "check"    "defaults-compare"  false;
+    let _        := build_program dir buffer tools "request"  "defaults-prefix"   false;
     let _        := build_program dir buffer tools "controls" "defaults-controls" true;
     build_program dir buffer tools "observe" "defaults-run" true
   )
@@ -149,15 +150,12 @@ let build_tools : bytes -> bytes -> (bytes, bytes) -> bytes -> bytes -> bytes ->
       | _ -> expect_exit pid 0 "defaults tools"
   )
 
-// A filter's input: the request byte, then the file at path.
-let request_input : bytes -> bytes -> bytes -> bytes -> bytes :=
-  | dir buffer request path -> (
-    let file := append_bytes dir "defaults-request";
-    let fd   := checked (open_file file 577 384) file;
-    let _    := write_part fd request 0 1;
-    let _    := source_part fd buffer path;
-    let _    := checked (host_close fd) file;
-    file
+// Both pairs of filters run under the full pipeline program.
+let pipeline : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir id first second input output -> (
+    let exe  := append_bytes dir "defaults-run";
+    let args := arg (exe, arg (first, arg (second, no_args)));
+    capture dir args input output id
   )
 
 // Write the fixture's tree image with the parse filter, run the checker's
@@ -169,8 +167,9 @@ let request_input : bytes -> bytes -> bytes -> bytes -> bytes :=
 let run_fixture : bytes -> bytes -> fixture_use -> u32 -> bytes -> bytes -> u32 :=
   | dir buffer use listing id path -> (
     let image   := append_bytes dir "defaults-image";
+    let prefix  := append_bytes dir "defaults-prefix";
     let parse   := append_bytes dir "defaults-parse";
-    let _       := run dir parse (request_input dir buffer "I" path) image 0;
+    let _       := pipeline dir id prefix parse path image;
     let verdict := append_bytes dir "defaults-verdict";
     let _       := check_image dir buffer "defaults" image verdict;
     let said    := alloc 256;
@@ -187,9 +186,7 @@ let run_fixture : bytes -> bytes -> fixture_use -> u32 -> bytes -> bytes -> u32 
         let running   := solved_request dir buffer "defaults" image;
         let evaluator := append_bytes dir "defaults-evaluate";
         let observer  := append_bytes dir "defaults-observe";
-        let pipeline  := append_bytes dir "defaults-run";
-        let args      := arg (pipeline, arg (evaluator, arg (observer, no_args)));
-        let _         := capture dir args running observed id;
+        let _         := pipeline dir id evaluator observer running observed;
         let _         := write_part listing " " 0 1;
         source_part listing buffer observed
       )
