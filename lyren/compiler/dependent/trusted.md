@@ -306,6 +306,16 @@ old one, the kernel checks the register against the request. A wrong
 restore is visible on return from the enclosing context. A declaration
 or group must finish at multiplier one.
 
+An inline clause starts its own inputs at one. The elaborator saves the
+enclosing factor on the call stack and in the fresh binder key's empty
+position word, plus one to distinguish erasure from an empty word.
+A lookup folds the saved factors up to its own entry in the verified
+scope. The count, lookup mark and occurrence all use that product.
+On return the checker verifies the inner context and the saved word,
+clears the word and restores the caller's factor. Which clause boundaries
+a capture crosses remains a calculation of the elaborator. The kernel
+checks the records and normal form as before.
+
 For a call with a known input, `uses.multiplier` asks the kernel to
 check the product immediately. The kernel uses its normal form rule
 with the outer multiplier and the input usage. A zero outer multiplier

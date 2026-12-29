@@ -457,6 +457,10 @@ let shared :=
   to an input that a function never uses, E49 says to write `@ 0` in its signature.
   Products other than `q` times `q` are unrestricted, which only rejects more programs.
   An implicit argument that the checker inserts counts like a written one.
+  Count only the factors between a use and the binder it names. In
+  `twice (| (n @ 1 : nat) -> n + x)` the clause uses its own `n` once,
+  while the use of `x` also counts the input of `twice`. See
+  [TYP.USAGE.040–058](../../.x/tests/types/usage/inline.lyr).
 - The usage and braces belong to the binder key. Substitution keeps them
   and conversion compares them, so a function that reads its input cannot
   stand in for `∀ (v @ 0 : nat) -> u32`.

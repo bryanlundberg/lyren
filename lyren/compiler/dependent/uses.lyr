@@ -90,9 +90,9 @@ let {super} spend : bytes -> u32 -> u32 -> u32 :=
       | _ when env = 0        -> 0
       | 1 -> (
         let local := terms.local_of b env term;
-        let _     := observe b env term local;
-        let _     := occurrence b local term;
-        demand b local
+        let m     := observe b env term local;
+        let _     := occurrence b local term m;
+        demand b local m
       )
       | _ -> spend_parts b env term;
     arena.leave b 0
@@ -339,6 +339,64 @@ let {super} scaled : bytes -> u32 -> u32 :=
       | _                         -> 2
   )
 
+// The first ordinary input under a non-unit multiplier starts a new count.
+// The key of a clause input is fresh and has no spelling of its own. While
+// the body is open its empty position word holds the enclosing multiplier
+// plus one. Only a lookup that crosses this binder sees that factor.
+let {super} begin_input : bytes -> u32 -> u32 :=
+  | b local -> (
+    let outer := load32 b 56;
+    match true with
+      | _ when outer = 1              -> 1
+      | _ when local = 0              -> 1
+      | _ when arena.failed b         -> 1
+      | _ when get (b, local + 2) = 0 -> 1
+      | _ when 0 < arena.at_pos b (first b local) -> (
+        let _ := arena.reject b 38 0;
+        1
+      )
+      | _ -> (
+        let key := first b local;
+        let _   := store32 b (key + 4) (outer + 1);
+        let _   := store32 b 56 1;
+        outer
+      )
+  )
+
+let {super} end_input : bytes -> u32 -> u32 -> u32 :=
+  | b local outer -> match outer with
+    | 1 -> 0
+    | _ -> (
+      let _   := kernel_uses.verify_context b 1;
+      let key := first b local;
+      let _   := match arena.at_pos b key = outer + 1 with
+        | true  -> store32 b (key + 4) 0
+        | false -> arena.reject b 38 0;
+      store32 b 56 outer
+    )
+
+// Multiply only as far as the binder. A zero anywhere on that path
+// erases a capture. Equal symbolic factors stay symbolic, as in scaled.
+let between : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env local m -> match true with
+    | _ when m = 0                -> 0
+    | _ when local = 0            -> m
+    | _ when env = 0              -> m
+    | _ when second b env = local -> m
+    | _ -> (
+      let entry := second b env;
+      let mark  := match get (b, entry + 2) with
+        | 0 -> 0
+        | _ -> arena.at_pos b (first b entry);
+      let next := match mark with
+        | 0            -> m
+        | 1            -> 0
+        | _ when m = 1 -> mark - 1
+        | _ when mark = m + 1 -> m
+        | _                   -> 2;
+      between b (third b env) local next
+    )
+
 // A restricted input advances from 1 to 2 for one runtime lookup
 // and saturates at 3 for more. An unannotated input only needs to
 // distinguish no demand (4) from some (5), even for inserted terms.
@@ -346,28 +404,30 @@ let {super} observe : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env term found -> (
     let _     := kernel_uses.verify_scope b env;
     let local := kernel_uses.verify_lookup b env term found;
-    match get (b, local + 2) with
-      | 0 -> 0
-      | _ when load32 b 56 = 0 -> 0
-      | 4 -> put (b, local + 2, 5)
-      | 5 -> 0
+    let m     := between b env local (load32 b 56);
+    let _     := match get (b, local + 2) with
+      | 0            -> 0
+      | _ when m = 0 -> 0
+      | 4            -> put (b, local + 2, 5)
+      | 5            -> 0
       | _ when tag_of b (second b local) = 70 -> 0
       | 1 -> put (b, local + 2, 2)
-      | _ -> put (b, local + 2, 3)
+      | _ -> put (b, local + 2, 3);
+    m
   )
 
 // Record the resolved identity and multiplier before reduction,
 // independently of the count below. The position word of a restricted
 // local links to its occurrence. A second use leaves an unlinked
 // record that the kernel will reject even if the count stayed one.
-let {super} occurrence : bytes -> u32 -> u32 -> u32 :=
-  | b local key -> match get (b, local + 2) with
+let {super} occurrence : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b local key m -> match get (b, local + 2) with
     | 0 -> 0
-    | mark when 3 < mark     -> 0
-    | _ when load32 b 56 = 0 -> 0
+    | mark when 3 < mark -> 0
+    | _ when m = 0       -> 0
     | _ when tag_of b (second b local) = 70 -> 0
     | _ -> (
-      let event := arena.node b 93 0 local key (load32 b 56);
+      let event := arena.node b 93 0 local key m;
       let _     := suspect b local;
       store32 b (local + 4) event
     )
@@ -406,15 +466,12 @@ let keep_common : bytes -> u32 -> u32 :=
 // A local entry sums its runtime demand in the third field. Uses on one
 // path add up. A single use of q stays symbolic, and every other sum is
 // unrestricted.
-let {super} demand : bytes -> u32 -> u32 :=
-  | b local -> (
-    let m := load32 b 56;
-    match true with
+let {super} demand : bytes -> u32 -> u32 -> u32 :=
+  | b local m -> match true with
       | _ when local = 0         -> 0
       | _ when m = 0             -> 0
       | _ when third b local = 0 -> store32 b (local + 16) m
       | _                        -> store32 b (local + 16) 2
-  )
 
 let spend_both : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env left right -> (
