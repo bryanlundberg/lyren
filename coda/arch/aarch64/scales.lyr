@@ -540,28 +540,49 @@ let bias : bytes -> u32 -> u32 :=
         | _                         -> 0
     | _ -> 0
 
-// Turn lt_u (16) into lt_s (17) with a 12-bit immediate. The sum and
-// an i32 literal both take three cells and define one word. Reuse the sum for k
-// only when this comparison is its only reader. The old literals can be shared.
+// Undo the two sign flips before changing unsigned order to signed.
+// Each sum must belong to this block and have no other reader.
 let compare : bytes -> u32 -> u32 -> u32 :=
   | b start at -> match literal_of b at with
-    | 0     -> 0
+    | 0     -> compare_words b start at
     | place -> (
       let k    := constants.low b (cells.load b place) - sign_bit;
       let side := 2 * at + 6 - place;
-      let v    := cells.load b side;
-      let from := constants.definition b v;
-      match k with
-        | _ when 4095 < k     -> 0
-        | _ when from < start -> 0
-        | _ when cells.load b (reads v) = 1 -> match bias b from with
+      match forms.fits_compare b at k with
+        | false -> 0
+        | true  -> match original b start side with
           | 0 -> 0
           | x -> (
-            let _ := cells.load b x |> cells.store b side;
-            let _ := cells.store b place v;
-            let _ := cells.store b from  0;
-            let _ := cells.store4 b (from + 2) k;
+            // A sum and an i32 literal both take three cells. Reuse the
+            // sum for k so the old literal can still have other readers.
+            let v    := cells.load b side;
+            let from := constants.definition b v;
+            let _    := cells.load b x |> cells.store b side;
+            let _    := cells.store b place v;
+            let _    := cells.store b from  0;
+            let _    := cells.store4 b (from + 2) k;
             cells.store b at 17
           )
-        | _                                 -> 0
     )
+
+// Keep the operand order even when the constants stood on opposite sides.
+let compare_words : bytes -> u32 -> u32 -> u32 :=
+  | b start at -> match original b start (at + 2) with
+    | 0    -> 0
+    | left -> match original b start (at + 4) with
+      | 0     -> 0
+      | right -> (
+        let _ := cells.load b left  |> cells.store b (at + 2);
+        let _ := cells.load b right |> cells.store b (at + 4);
+        cells.store b at 17
+      )
+
+let original : bytes -> u32 -> u32 -> u32 :=
+  | b start place -> (
+    let v    := cells.load b place;
+    let from := constants.definition b v;
+    match from with
+      | _ when from < start               -> 0
+      | _ when cells.load b (reads v) = 1 -> bias b from
+      | _                                 -> 0
+  )

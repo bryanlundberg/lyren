@@ -84,12 +84,12 @@ A low mask after a logical right shift selects a field within the word with `ubf
 
 The [generator](../../../lyren/generate/lowering.md) adds 2^31 to both sides of
 a signed comparison of 32 bits so S0 can compare them as unsigned words. This
-flips only the sign bit. When one side is a literal, [scales.lyr](scales.lyr)
-undoes the flip on that literal and compares the other word directly with it
-using signed order. The sum must be in this block with no other reader, and
-the recovered literal must fit in 12 unsigned bits. The
-[tests](../../../tests/compiler/coda/graph/modules/compared.coda) include a
-sum that an edge still needs and a comparison on 64 bits. Both keep the sum.
+flips only the sign bit. [scales.lyr](scales.lyr) compares the original
+words in signed order when both sums belong to this block and have no other
+reader. One side may instead be a literal whose original value fits
+[`cmp` or `cmn`](forms.lyr), including a multiple of 4096 or a small negative.
+The [tests](../../../tests/compiler/coda/graph/modules/compared.coda) keep
+the sums when an edge needs one, a bias differs or the operation is on i64.
 
 For [#3829](https://github.com/ubugeeei-prod/lyren/issues/3829), build
 `lyr build --dialect full .x/bench/awfy/bounce.lyr --out .work/bounce` after
