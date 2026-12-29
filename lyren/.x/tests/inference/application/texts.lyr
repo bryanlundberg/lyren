@@ -1,0 +1,291 @@
+// INF.APP - 42, Inference across an application: a clause value whose body is a text
+// with a hole gives a string, since only a hole fixes a text to string. So the result
+// of the function type that the clause value fills is a string before its inputs are
+// read, and the accumulator of a fold takes that type, as a written (line : string)
+// would give it. A text without a hole may be a str too and tells nothing.
+//
+// Each source is a fresh module, and a check covers its entire unit.
+
+// No signature names the result of main, and "voters:" may be a str or a string.
+let fold_names := (
+  id := "INF.APP.620",
+  source := raw """
+    let person := (
+      name : string,
+      age  : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b / e) -> list a -> list b / e, alloc, fail :=
+      | _ nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let main :=
+      | () -> (
+        let mio   := person (name := "Mio", age := 31);
+        let leo   := person (name := "Leo", age := 19);
+        let names := map (| p -> p.name) (cons (mio, cons (leo, nil)));
+        fold (| line name -> "${line} ${name}") "voters:" names
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "\"voters: Mio Leo\"", native := pass),
+)
+
+// A rule renderer folds records into a multiline text.
+let rule_page := (
+  id := "INF.APP.621",
+  source := raw """"
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let main :=
+      | () -> (
+        let first  := rule (id := "R001", level := 2);
+        let second := rule (id := "R002", level := 5);
+        let page   := fold (| page r -> """
+          ${page}
+            <li>${r.id}: ${r.level}</li>
+          """) "<ul>" (cons (first, cons (second, nil)));
+        "${page}\n</ul>"
+      )
+    """",
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "\"<ul>\\n  <li>R001: 2</li>\\n  <li>R002: 5</li>\\n</ul>\"",
+    native := pass,
+  ),
+)
+
+// The fold is the argument of another generic call.
+let nested_fold := (
+  id := "INF.APP.622",
+  source := raw """
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let wrap : a -> option a :=
+      | x -> some x
+
+    let main :=
+      | () -> (
+        let first := rule (id := "R1", level := 1);
+        let rules := cons (first, cons (rule (id := "R2", level := 2), nil));
+        wrap (fold (| line r -> "${line}+${r.id}") "" rules)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "some \"+R1+R2\"", native := pass),
+)
+
+// map gives the texts that the fold joins.
+let mapped_lines := (
+  id := "INF.APP.623",
+  source := raw """
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let map : (a -> b / e) -> list a -> list b / e, alloc, fail :=
+      | _ nil            -> nil
+      | f (cons (x, xs)) -> cons (f x, map f xs)
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let main :=
+      | () -> (
+        let first := rule (id := "R1", level := 1);
+        let rules := cons (first, cons (rule (id := "R2", level := 2), nil));
+        let lines := map (| r -> "${r.id}=${r.level}") rules;
+        fold (| line l -> "${line} ${l}") "levels:" lines
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "\"levels: R1=1 R2=2\"", native := pass),
+)
+
+// The start between the clause and the list tells the accumulator first, so the text
+// that the clause gives is no u32.
+let numeral_start := (
+  id := "INF.APP.624",
+  source := raw """
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let main :=
+      | () -> (
+        let rules := cons (rule (id := "R1", level := 1), nil);
+        fold (| line r -> "${line} ${r.id}") (u32 0) rules
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := result_mismatch,
+    at := (line := 19, text := "\"\${line} \${r.id}\""),
+    message := "The fold starts from a u32, and the clause gives a string.",
+  ),
+)
+
+// The written result of main still decides, and the text that the clause gives is no
+// u32.
+let numeral_result := (
+  id := "INF.APP.625",
+  source := raw """
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let main : () -> u32 :=
+      | () -> (
+        let rules := cons (rule (id := "R1", level := 1), nil);
+        fold (| line r -> "${line} ${r.id}") "start" rules
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := result_mismatch,
+    at := (line := 19, text := "\"\${line} \${r.id}\""),
+    message := "The clause gives a string where main promises a u32.",
+  ),
+)
+
+// Only a body that is the text itself tells, since the body is read no further. One
+// that ends in a text behind a let still waits.
+let text_behind_let := (
+  id := "INF.APP.626",
+  source := raw """
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let main :=
+      | () -> (
+        let rules := cons (rule (id := "R1", level := 1), nil);
+        fold (
+          | line r -> (
+            let id := r.id;
+            "${line} ${id}"
+          )
+        ) "rules:" rules
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "\"rules: R1\""),
+)
+
+// What the fold gives is the string that the clause gives, which adds no number.
+let numeric_use := (
+  id := "INF.APP.627",
+  source := raw """
+    let rule := (
+      id    : string,
+      level : u32,
+    )
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let fold : (b -> a -> b / e) -> b -> list a -> b / e :=
+      | _ total nil            -> total
+      | f total (cons (x, xs)) -> fold f (f total x) xs
+
+    let main :=
+      | () -> (
+        let rules := cons (rule (id := "R1", level := 1), nil);
+        let page  := fold (| line r -> "${line} ${r.id}") "rules:" rules;
+        page + 1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := operand_type,
+    at := (line := 20, text := "page"),
+    message := "The fold gives a string, and addition takes numbers.",
+  ),
+)

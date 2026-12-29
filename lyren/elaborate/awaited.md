@@ -80,6 +80,16 @@ element does not check an index, run a call or move an owner. See
 [returned inputs](told_returns.lyr) and
 [the selection cases](../.x/tests/inference/application/selections.lyr).
 
+A clause value whose body is a text with a hole gives a `string`, since only a hole
+fixes a text to string. It tells that among the arguments of such a call, and where it
+is checked against the function type that it fills, if its first input is a name or a
+tuple of names. So
+`line` is a `string` in `fold (| line name -> "${line} ${name}") "voters:" names` for
+`fold : (b -> a -> b) -> b -> list a -> b`, though the literal `"voters:"` could be a
+`str`, and `(u32 0)` in its place is a type error. A request of a handler takes no such
+step, and a body that ends in a text behind a `let` tells nothing, see
+[INF.APP.620–627](../.x/tests/inference/application/texts.lyr).
+
 An argument can be the first use of a later function. In
 `(| n -> n + 1) (f 3)`, the checker visits the declaration of
 `f : u8 -> u8` in its own scope before reading its result. A generic function
