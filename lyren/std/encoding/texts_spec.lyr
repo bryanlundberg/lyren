@@ -13,11 +13,17 @@ let is : bytes -> bytes -> u32 :=
     | true  -> 1
     | false -> 0
 
-// The meaning, or the letters no and the index of the wrong byte.
-let unquoted : bytes -> bytes :=
-  | text -> match quote.decode text with
-    | quote.means meaning -> meaning
-    | quote.wrong at      -> digits.decimal at |> copy.append "no"
+let means : bytes -> quote.decoded -> u32 :=
+  | wanted seen -> match seen with
+    | quote.means data -> is wanted data
+    | quote.wrong _    -> 0
+
+let wrong_at : u32 -> quote.decoded -> u32 :=
+  | wanted seen -> match seen with
+    | quote.means _  -> 0
+    | quote.wrong at -> match at with
+      | _ when at = wanted -> 1
+      | _                  -> 0
 
 let quoted_between : u32 -> u32 :=
   | _ -> (
@@ -46,6 +52,11 @@ let numbered : bytes -> u32 -> bytes :=
     )
     | _                       -> region
 
+let mixed := "\"a\\x00\\t\\xFf\\\"\\\\\""
+
+let round_trip : bytes -> quote.decoded :=
+  | data -> quote.encode data |> quote.decode
+
 env.test (
   let env.test.(expect, to_be);
 
@@ -63,34 +74,39 @@ env.test (
     | expect (quote.encode "\x1f ~\x7f\xff" |> is "\"\\x1f ~\\x7f\\xff\"") to_be 1
 
   | it "reads what a text in quotes means"
-    | expect (unquoted "\"a b\"" |> is "a b") to_be 1
-    | expect (unquoted "\"\""    |> is "")    to_be 1
-    | expect (unquoted "\"\\\"\\\\\\n\"" |> is "\"\\\n") to_be 1
-    | expect (unquoted "\"\\x4a\\xC3\""  |> is "J\xc3")  to_be 1
-    | expect (every_byte 0 |> quote.encode |> unquoted |> is (every_byte 0)) to_be 1
+    | expect (quote.decode "\"a b\"" |> means "a b") to_be 1
+    | expect (quote.decode "\"\""    |> means "")    to_be 1
+    | expect (quote.decode "\"\\\"\\\\\\n\"" |> means "\"\\\n") to_be 1
+    | expect (quote.decode "\"\\x4a\\xC3\""  |> means "J\xc3")  to_be 1
+    | expect (every_byte 0 |> round_trip |> means (every_byte 0)) to_be 1
 
   | it "reads adjacent escapes of different lengths"
-    | expect (unquoted "\"a\\x00\\t\\xFf\\\"\\\\\"" |> is "a\x00\t\xff\"\\") to_be 1
+    | expect (quote.decode mixed |> means "a\x00\t\xff\"\\") to_be 1
+
+  | it "keeps error offsets distinct from decoded text"
+    | expect (quote.decode "\"no3\"" |> means    "no3") to_be 1
+    | expect (quote.decode "\"no3\"" |> wrong_at 3)     to_be 0
+    | expect (quote.decode "\"a\"b"  |> means    "no3") to_be 0
 
   | it "names the first byte that means nothing in quotes"
-    | expect (unquoted ""         |> is "no0") to_be 1
-    | expect (unquoted "a"        |> is "no0") to_be 1
-    | expect (unquoted "\"a"      |> is "no2") to_be 1
-    | expect (unquoted "\"a\"b"   |> is "no3") to_be 1
-    | expect (unquoted "\"\n\""   |> is "no1") to_be 1
-    | expect (unquoted "\"\\q\""  |> is "no2") to_be 1
-    | expect (unquoted "\"\\"     |> is "no2") to_be 1
-    | expect (unquoted "\"\\x4\"" |> is "no4") to_be 1
-    | expect (unquoted "\"\\x"    |> is "no3") to_be 1
+    | expect (quote.decode ""         |> wrong_at 0) to_be 1
+    | expect (quote.decode "a"        |> wrong_at 0) to_be 1
+    | expect (quote.decode "\"a"      |> wrong_at 2) to_be 1
+    | expect (quote.decode "\"a\"b"   |> wrong_at 3) to_be 1
+    | expect (quote.decode "\"\n\""   |> wrong_at 1) to_be 1
+    | expect (quote.decode "\"\\q\""  |> wrong_at 2) to_be 1
+    | expect (quote.decode "\"\\"     |> wrong_at 2) to_be 1
+    | expect (quote.decode "\"\\x4\"" |> wrong_at 4) to_be 1
+    | expect (quote.decode "\"\\x"    |> wrong_at 3) to_be 1
 
   | it "counts error offsets in the input after a hexadecimal escape"
-    | expect (unquoted "\"\\x41\\xG0\"" |> is "no7") to_be 1
-    | expect (unquoted "\"\\x41\\x0g\"" |> is "no8") to_be 1
-    | expect (unquoted "\"\\x41\\x0"    |> is "no8") to_be 1
-    | expect (unquoted "\"\\x41\\"      |> is "no6") to_be 1
-    | expect (unquoted "\"\\x41\\n"     |> is "no7") to_be 1
-    | expect (unquoted "\"\\x41\"x"     |> is "no6") to_be 1
-    | expect (unquoted "\"\\x41\x80\""  |> is "no5") to_be 1
+    | expect (quote.decode "\"\\x41\\xG0\"" |> wrong_at 7) to_be 1
+    | expect (quote.decode "\"\\x41\\x0g\"" |> wrong_at 8) to_be 1
+    | expect (quote.decode "\"\\x41\\x0"    |> wrong_at 8) to_be 1
+    | expect (quote.decode "\"\\x41\\"      |> wrong_at 6) to_be 1
+    | expect (quote.decode "\"\\x41\\n"     |> wrong_at 7) to_be 1
+    | expect (quote.decode "\"\\x41\"x"     |> wrong_at 6) to_be 1
+    | expect (quote.decode "\"\\x41\x80\""  |> wrong_at 5) to_be 1
 
   | it "writes the characters of markup as entities"
     | expect (html.encode "a<b && c>d" |> is "a&lt;b &amp;&amp; c&gt;d") to_be 1

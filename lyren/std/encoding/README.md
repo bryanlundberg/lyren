@@ -95,6 +95,11 @@ quote before allocation. It advances by the spelling it read, so a bad digit
 after `\x41` still has its offset in the input. For example, the `g` in
 `"\x41\x0g"` is at byte 8. The adapter uses the same reader to fill the result.
 
+[quote.lyr](quote.lyr) re-exports the reader’s `decoded` type. Match its
+constructors to tell a successful `means "no3"` from `wrong 3`. The former is
+the three bytes between the quotes in `"no3"`. The latter is the offset of
+the trailing `b` in `"a"b`.
+
 ## Tables
 
 [csv.lyr](csv.lyr) reads and writes the comma-separated values of RFC 4180.
