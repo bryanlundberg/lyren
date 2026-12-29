@@ -365,7 +365,9 @@ same bytes.
 Its [second table](../../../.x/bench/workspace.md#rebuilds-after-library-edits)
 tracks three consumers of the [same libraries](packages/shared/). It checks
 which calls reach an edited body, the bytes the programs write, and whether
-the key and image stay intact after a rejected edit. The [mixed](mixed/)
+the key and image stay intact after a rejected edit. A spurious length in
+the library field must force a rebuild even when every source byte still
+agrees. The [mixed](mixed/)
 workspace also exercises an S0 library between a program or suite and two
 full-dialect modules.
 

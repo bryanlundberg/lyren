@@ -35,19 +35,11 @@ let unchanged_product :
             let kind := unit_kind_of b;
             let (selector, linker, keys) := unit_tools plan b mode kind;
             let planning (dir := dir, graph := graph, ..) := planned;
-            let first   := line_end b 0 + 1;
-            let window  := alloc (chunk (length_only dir + size b, 4096));
-            let modular := match get (b, first) with
-              | 0 -> has_module dir b (first + 1) window
-              | _ -> has_module dir b first window;
-            let split := match keys with
-              | 0 -> false
-              | _ -> modular;
-            let fixed  := fixed_fields plan linker mode kind modular;
+            let window := alloc (chunk (length_only dir + size b, 4096));
             let _      := host_lock (key, 1);
             let walked := (key, b, dir, graph);
-            let (matched, prepared) :=
-              key_has_plan walked window selector keys split fixed;
+            let tail   := key_tail (plan, linker, mode, kind);
+            let (matched, prepared) := key_has_plan walked window selector keys tail;
             let found := match matched with
               | false -> no_product prepared
               | true  -> whole_product path key use prepared;
@@ -126,48 +118,64 @@ let row_kind := (
 // for their paths and the tool that compares consumers or 0.
 let key_walk := new (u32, bytes, u32, u32, row_kind, bytes, u32)
 
+// A consumer of full modules has a length before even its first stretch
+// of S0. At least one more length must fit behind it. Only key_module
+// can consume those bytes. An ambiguous prefix can at worst lead to
+// the ordinary lookup.
+let library_start : u32 -> u32 -> u32 -> (u32, u32) :=
+  | key keys total -> match keys with
+    | 0                -> (total, 0)
+    | _ when total < 8 -> (total, 0)
+    | _ -> (
+      let part := key_word key;
+      match total - 8 < part with
+        | false -> (part, total - 4 - part)
+        | true  -> (
+          let _ := position_fd key 20;
+          (total, 0)
+        )
+    )
+
+// Which tools belong in the tail depends on the dialects seen on the walk.
+let key_tail := new (u32, u32, u32, unit_kind)
+
 // Whether a key has this very input of an S0 product, as product_inputs would write it.
 // The key has the sources in the order of the plan, so this process compares each with
 // its file while it reads both, and nothing changed costs no copy of them.
 let key_has_plan :
-  (u32, bytes, u32, u32) -> bytes -> u32 -> u32 -> bool -> [u32] ->
+  (u32, bytes, u32, u32) -> bytes -> u32 -> u32 -> key_tail ->
     (bool, [prepared_module]) :=
-  | (key, b, dir, graph) window selector keys split fixed -> (
+  | (key, b, dir, graph) window selector keys tail -> (
     let first := line_end b 0 + 1;
     let _     := position_fd key 16;
-    let total := key_word key;
-    let (part, left) := match split with
-      | false -> (total, 0)
-      | true  -> (
-        let part := key_word key;
-        (part, total - part - 4)
-      );
+    let (part, left) := library_start key keys (key_word key);
     match get (b, first) with
       | 0 -> (
         let walk := key_walk (key, b, dir, graph, interface_rows, window, keys);
         let n    := length_only selector;
         match key_has key 0 (selector + 4) n with
-          | true  -> key_rows walk (first + 1) n part left [] [] fixed
+          | true  -> key_rows walk (first + 1) n part left [] [] tail
           | false -> (false, [])
       )
       | _ -> (
         let walk := key_walk (key, b, dir, graph, plain_rows, window, 0);
-        key_rows walk first 0 part left [] [] fixed
+        key_rows walk first 0 part left [] [] tail
       )
   )
 
 // The rows from i on. seen bytes of the part of the libraries in front of them agree,
 // and left bytes follow that part. full has the modules so far, the last one first.
 let key_rows :
-  key_walk -> u32 -> u32 -> u32 -> u32 -> [u32] -> [prepared_module] -> [u32] ->
+  key_walk -> u32 -> u32 -> u32 -> u32 -> [u32] -> [prepared_module] -> key_tail ->
     (bool, [prepared_module]) :=
-  | walk i seen part left full prepared fixed -> (
+  | walk i seen part left full prepared tail -> (
     let key_walk (key, b, dir, graph, kind, window, keys) := walk;
     match get (b, i) with
+      | 0 when 0 < left -> (false, prepared)
       | 0 when keys = 0 -> match part - seen with
-        | 0 -> (key_ends key fixed, prepared)
+        | 0 -> (key_matches key keys full prepared tail, prepared)
         | _ -> (false, prepared)
-      | 0 -> (key_ends key [keys, ..in_order full fixed], prepared)
+      | 0 -> (key_matches key keys full prepared tail, prepared)
       | _ -> (
         let end  := line_end b i + 1;
         let path := workspace_path dir (column b i) window;
@@ -186,7 +194,7 @@ let key_rows :
               | false -> false;
             let _ := io_result (host_close src);
             match agreed with
-              | true  -> key_rows walk end (before + n) part left full prepared fixed
+              | true  -> key_rows walk end (before + n) part left full prepared tail
               | false -> (false, prepared)
           )
           | in_full -> (
@@ -194,7 +202,7 @@ let key_rows :
             let (files, mapped) := full_module_key path;
             let saved := [prepared_module (i, files, mapped), ..prepared];
             let row   := append (row_head b i end kind (length_only mapped)) mapped;
-            key_module walk end row (seen, part, left) full saved fixed
+            key_module walk end row (seen, part, left) full saved tail
           )
       )
   )
@@ -211,35 +219,44 @@ let has_head : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
         | _               -> false
 
 // Go on behind a module of the full dialect. Its row stands between the other sources,
-// or in the fixed part if there is a consumer, and then it ends a part of the libraries.
+// or among the fixed fields of a consumer, where it ends a part of the libraries.
 let key_module :
-  key_walk -> u32 -> u32 -> (u32, u32, u32) -> [u32] -> [prepared_module] -> [u32] ->
+  key_walk -> u32 -> u32 -> (u32, u32, u32) -> [u32] -> [prepared_module] -> key_tail ->
     (bool, [prepared_module]) :=
-  | walk i row (seen, part, left) full prepared fixed -> (
+  | walk i row (seen, part, left) full prepared tail -> (
     let key_walk (key, _, _, _, _, _, keys) := walk;
     match keys with
       | 0 -> match key_has key 0 (row + 4) (length_only row) with
-        | true -> key_rows walk i (seen + length_only row) part left full prepared fixed
+        | true  -> key_rows walk i (seen + length_only row) part left full prepared tail
         | false -> (false, prepared)
+      | _ when left < 4    -> (false, prepared)
       | _ when seen = part -> (
         let next := key_word key;
-        key_rows walk i 0 next (left - next - 4) [row, ..full] prepared fixed
+        match left - 4 < next with
+          | true -> (false, prepared)
+          | false -> key_rows walk i 0 next (left - next - 4) [row, ..full] prepared tail
       )
       | _                  -> (false, prepared)
+  )
+
+// Only a consumer with full modules has a split library field. A library
+// itself can have full modules inline, with their tools still in its key.
+let key_matches : u32 -> u32 -> [u32] -> [prepared_module] -> key_tail -> bool :=
+  | key keys full prepared tail -> (
+    let key_tail (plan, linker, mode, kind) := tail;
+    let modular := match prepared with
+      | []       -> false
+      | [_, .._] -> true;
+    let fixed := fixed_fields plan linker mode kind modular;
+    match keys with
+      | 0 -> key_ends key fixed
+      | _ -> key_ends key [keys, ..in_order full fixed]
   )
 
 let in_order : [u32] -> [u32] -> [u32] :=
   | full rest -> match full with
     | []            -> rest
     | [row, ..more] -> in_order more [row, ..rest]
-
-// Whether a row from i on is a module of the full dialect.
-let has_module : u32 -> bytes -> u32 -> bytes -> bool :=
-  | dir b i window -> match get (b, i) with
-    | 0 -> false
-    | _ -> match dialect_there (workspace_path dir (column b i) window) with
-      | in_full -> true
-      | in_s0   -> has_module dir b (line_end b i + 1) window
 
 // The next word of a key, or one that no length has.
 let key_word : u32 -> u32 :=
