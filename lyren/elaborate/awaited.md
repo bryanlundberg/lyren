@@ -180,13 +180,15 @@ is the type of its input, since every number is copied and lends nothing. In a
 declaration [the calls fix it](#a-number-that-the-calls-fix). In a local a
 later use fixes it as it fixes a numeral of the local: in `let twice := | n -> 2 * n`
 the call `twice (u32 4)` makes `n` a `u32`, and the numerals are checked where the
-declaration ends, see [TYP.TERM.072–076](../.x/tests/types/terms/inputs.lyr). One
-input that still waits outside the clause, as `m` in `| n -> (| m -> m + n)`, needs
-such a type by then too, since nothing would refuse it once the first had a type, see
-[TYP.TERM.082–088](../.x/tests/types/terms/returned.lyr); a second one keeps the first
-waiting. A type that holds a function or a loan other than a text needs a written one:
-the stages after this one read from it how often a function runs and whether an input
-lends.
+declaration ends, see [TYP.TERM.072–076](../.x/tests/types/terms/inputs.lyr).
+Each input waiting outside the clause, as `b` and `c` in
+`| a -> (| b -> (| c -> a + b + c))`, needs such a type by then too. Nothing
+would refuse it once the first took its type. The checker keeps up to five
+such names and leaves the first waiting if it cannot check all of them, see
+[TYP.TERM.082–090](../.x/tests/types/terms/returned.lyr).
+A type that holds a function or a loan other than a text needs a written type.
+The stages after this one read from it how often a function runs and whether an
+input lends.
 
 Each later verdict still refuses an input that waits, so an error in the clause, as a
 second move of the input, is `unsupported binder`, see

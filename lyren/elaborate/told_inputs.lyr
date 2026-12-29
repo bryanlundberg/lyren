@@ -48,24 +48,16 @@ let told_inputs : bytes -> bytes -> u32 -> u32 -> told_widths -> u32 :=
     let clause := first_child b value;
     let name   := load_word e untold_name;
     let other  := load_word e untold_unsure;
-    let sure   := match true with
-      | _ when other = 0                -> true
-      | _ when other < syntax_node_base -> false
-      | _ when noted_type e other = 0   -> false
-      | _ when told_whole e (noted_type e other) -> true
-      | _ -> match widths with
-        | whole_types -> false
-        | open_widths -> is_open e (noted_type e other);
     let proved := match true with
       | _ when load_word e untold_at = 0     -> false
       | _ when elaborate_failed e            -> false
       | _ when 0 < load_word e untold_open   -> false
       | _ when 0 < load_word e untold_form   -> false
       | _ when 0 < load_word e untold_borrow -> false
-      | _ when opposite sure                 -> false
       | _ when opposite (node_kind b value = tree_clauses) -> false
       | _ when 0 < next_sibling b clause -> false
       | _ when opposite (clause_around b e name (name + 20) = clause) -> false
+      | _ when opposite (others_told e other widths) -> false
       | _ -> each_told b e (first_child b (first_child b clause)) ty widths;
     match proved with
       | false -> ty
@@ -76,22 +68,53 @@ let told_inputs : bytes -> bytes -> u32 -> u32 -> told_widths -> u32 :=
       )
   )
 
-// One where the uses since the first input that waits may not prove its type: a use
-// suggested one that others would fit too, or more inputs wait outside its clause. The
-// name of one such input stands here instead, see await_elsewhere. keep_awaited clears
-// it with the words of refusals.lyr that keep that input.
+// Zero when just the first clause waits, one when a suggestion, a pattern or
+// too many names prevent a proof, otherwise the end of the names below.
+// keep_awaited clears the word for the next clause.
 let untold_unsure := 86060
 
-// Another input waits too, see keep_awaited. One beside the first is in the clause that
-// may prove both. Nothing would refuse any other once the first had a type, so one name
-// elsewhere, as m in | n -> (| m -> m + n), has to have a type that its clause tells by
-// then too, see take_told. Any more makes the first unsure.
+// The five words between held_checks and verdict_kind hold the name nodes
+// of inputs that wait outside the first clause, as b and c in
+// | a -> (| b -> (| c -> a + b + c)). Their types may still be unknown
+// until the innermost body has been checked.
+let untold_others := 86076
+
 let await_elsewhere : bytes -> bytes -> u32 -> u32 :=
-  | b e pattern -> match true with
-    | _ when beside_awaited b e pattern                 -> 0
-    | _ when opposite (node_kind b pattern = tree_name) -> store_word e untold_unsure 1
-    | _ when 0 < load_word e untold_unsure              -> store_word e untold_unsure 1
-    | _ -> store_word e untold_unsure pattern
+  | b e pattern -> (
+    let next := match load_word e untold_unsure with
+      | 0  -> untold_others
+      | at -> at;
+    match true with
+      | _ when beside_awaited b e pattern -> 0
+      | _ when next = 1 -> 0
+      | _ when opposite (next < verdict_kind) -> store_word e untold_unsure 1
+      | _ when opposite (node_kind b pattern = tree_name) ->
+        store_word e untold_unsure 1
+      | _ -> (
+        let _ := store_word e next pattern;
+        store_word e untold_unsure (next + 4)
+      )
+  )
+
+// Nothing would refuse one of these inputs after the first takes its type.
+// Require the same evidence as each_told for every one of them.
+let others_told : bytes -> u32 -> told_widths -> bool :=
+  | e end widths -> match end with
+    | 0 -> true
+    | 1 -> false
+    | _ when end = untold_others -> true
+    | _ -> (
+      let ty   := noted_type e (load_word e (end - 4));
+      let sure := match true with
+        | _ when ty = 0          -> false
+        | _ when told_whole e ty -> true
+        | _ -> match widths with
+          | whole_types -> false
+          | open_widths -> is_open e ty;
+      match sure with
+        | false -> false
+        | true  -> others_told e (end - 4) widths
+    )
 
 // Whether each input from this pattern on has a type that the clause tells in full.
 let each_told : bytes -> bytes -> u32 -> u32 -> told_widths -> bool :=
