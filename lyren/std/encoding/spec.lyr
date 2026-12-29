@@ -107,18 +107,23 @@ let adjacent : u32 -> u32 :=
     let stop   := leb128.store_signed row 4294967231 next;
     let second := guards.written row stop "[\xe5\x8e\x26\xbf\x7f" pad;
     let closed := guards.close row stop;
-    first * second * closed * is "[\xe5\x8e\x26\xbf\x7f]" row
+    first * second * guards.filled row "[\xe5\x8e\x26\xbf\x7f]" closed
   )
 
-// A stop outside the row cannot close it or change the written bytes.
-let cannot_close : u32 -> u32 :=
-  | stop -> (
-    let row := alloc 3;
-    let _   := guards.prepare row;
-    let _   := leb128.store row 128 1;
-    match guards.close row stop with
-      | 0 -> is "[\x80\x01" row
-      | _ -> 0
+// The row ends immediately after 128. Check it after each refused append.
+let cannot_append : u32 -> u32 :=
+  | at -> (
+    let row      := alloc 3;
+    let expected := "[\x80\x01";
+    let _        := guards.prepare row;
+    let stop     := leb128.store row 128 1;
+    let saved    := guards.written row stop expected 0;
+    let signed   := leb128.write_signed row 0 stop;
+    let first    := guards.retained row expected stop signed;
+    let unsigned := leb128.write_unsigned row 0 at;
+    let second   := guards.retained row expected stop unsigned;
+    let closed   := guards.close row at;
+    saved * first * second * guards.retained row expected stop closed
   )
 
 let short_write : u32 -> bool -> u32 -> u32 -> u32 :=
@@ -226,14 +231,20 @@ env.test (
     | expect (leb128.width 16384)     to_be 3
     | expect (leb128.width 2097152)   to_be 4
     | expect (leb128.width 268435456) to_be 5
-    | expect (adjacent     0)  to_be 1
-    | expect (adjacent     63) to_be 1
-    | expect (cannot_close 3)  to_be 1
-    | expect (cannot_close 4294967295) to_be 1
+    | expect (adjacent 0)  to_be 1
+    | expect (adjacent 63) to_be 1
     | expect (leb128.store (alloc 2) 0 1) to_be 2
     | expect (leb128.store_signed (alloc 2) 4294967232 1) to_be 2
     | expect (stores true 4294967232 "\x40") to_be 1
     | expect (stores true 2147483647 "\xff\xff\xff\xff\x07") to_be 1
+
+  | it "keeps a complete word after a rejected append"
+    | expect (cannot_append 3) to_be 1
+    | expect (cannot_append 4294967295) to_be 1
+    | expect (guards.retained "[A" "[A" 2 (false, 0)) to_be 1
+    | expect (guards.retained "[A" "[A" 1 (false, 0)) to_be 0
+    | expect (guards.retained "[A" "[A" 2 (true,  2)) to_be 0
+    | expect (guards.retained "[?" "[A" 2 (false, 0)) to_be 0
 
   | it "requires the absolute stop after the two leading guards"
     | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[?A?", 3)) to_be 1
