@@ -10,8 +10,6 @@ let env.package.graph.cells
 
 let env.package.graph.stand
 
-let env.package.graph.number
-
 let env.package.graph.bounds
 
 let env.package.graph.bit_facts
@@ -167,11 +165,18 @@ let {pub} result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
     | 9 -> refine b v low high (bit_facts.or_bits  (bits b x) (bits b y))
     | 10 when 0 < row b x + row b y ->
       refine b v low high (bit_facts.xor_bits (bits b x) (bits b y))
-    | 11 when notes.least b y = notes.greatest b y ->
-      scale b v x (number.power (notes.least b y % 32)) low high
-    | 3 when notes.least b y = notes.greatest b y  ->
+    | 12 when row b x + row b y = 0 -> (low, high)
+    | _ when op - 11 < 3 -> shifted b op v x y low high
+    | 4 when row b x = 0 -> (low, high)
+    | _ when op - 4 < 2  -> (
+      let (a, z) := notes.endpoints b y;
+      match a with
+        | _ when a = z -> projected b v x low high (bit_facts.split op (bits b x) a)
+        | _            -> (low, high)
+    )
+    | 3 when notes.least b y = notes.greatest b y ->
       scale b v x (notes.least b y) low high
-    | 3 when notes.least b x = notes.greatest b x  ->
+    | 3 when notes.least b x = notes.greatest b x ->
       scale b v y (notes.least b x) low high
     | 3 when x = y ->
       refine b v low high (bit_facts.square (bits b x))
@@ -179,6 +184,26 @@ let {pub} result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
     | 1 when 0 < row b x + row b y ->
       refine b v low high (bit_facts.sum (bits b x) (bits b y))
     | _                            -> (low, high)
+
+let shifted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b op v x y low high -> (
+    let (a, z) := notes.endpoints b y;
+    let count := match a with
+      | _ when a = z -> (a, z)
+      | _            -> bits b y;
+    let moved := bit_facts.shift op (bits b x) count;
+    match op with
+      | 11 -> refine b v low high moved
+      | _  -> projected b v x low high moved
+  )
+
+// Only a left shift can turn a prefix into a mask with holes. In the
+// other cases keep an interval prefix without spending a scratch row.
+let projected :
+  bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b v x low high masks -> match row b x with
+    | 0 -> tighten low high masks
+    | _ -> refine b v low high masks
 
 // Nonconstant intervals leave the low bit free. Even with no rows the
 // two forms can share a base, as in i * (i + 1). Substitute its known
@@ -207,7 +232,12 @@ let scale : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 
 let refine : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) :=
   | b v low high masks -> (
-    let (must, may) := masks;
     let _ := save b v masks;
+    tighten low high masks
+  )
+
+let tighten : u32 -> u32 -> (u32, u32) -> (u32, u32) :=
+  | low high masks -> (
+    let (must, may) := masks;
     (bounds.greater low must, bounds.lesser high may)
   )

@@ -80,6 +80,30 @@ To add a rule, check the masks against concrete results in
 a case where a bit decides the answer and one where it still varies. Facts
 learned on a branch hold only on that branch and where it dominates.
 
+## Bit slices
+
+For an i32 shift by a fixed count, each output bit is zero or a copy of
+one input bit. A signed right shift can copy the sign into several places.
+Apply the [word operation](number.lyr) to `must` and `may` separately.
+The first gives every required bit, the second every possible bit.
+For the count only the low five bits matter. If none of those bits is
+free, the shift is fixed even if its operand varies.
+
+Unsigned division and remainder by a power of two copy the high and low
+parts of the dividend. Require the whole divisor to be fixed and nonzero.
+A signed quotient rounds toward zero and a nonzero signed remainder has
+the sign of its dividend, so neither follows this rule.
+
+When only the leading bits are known, the high or low part also has
+only a fixed prefix. Tighten the interval without allocating a mask row.
+A left shift can add fixed low zeros, so retain its mask too.
+
+In [bit_slices](../../tests/compiler/coda/graph/modules/bit_slices.coda)
+`index` clears bit 5 before shifting right by 35. Bit 2 of the result
+is clear, so the low three bits index just four bytes. In `count` the
+shift amount can be any word ending in 00011. In `zero` the divisor can
+be 8 or 0. The remainder by 8 would be 1 but the divisor can still trap.
+
 ## Products of affine forms
 
 The factors of a product can vary together. Use [affine forms](affine.lyr)
