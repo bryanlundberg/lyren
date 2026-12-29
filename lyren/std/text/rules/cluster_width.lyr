@@ -1,0 +1,47 @@
+// Column counts for the grapheme state table in unicode/cluster.lyr.
+let env.core.(
+  arith.(div),
+  array.(slice),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+let returned : u32 := 4
+
+let pictured : u32 := 12
+
+// States r (after CR) and p (Prepend) can join the first ASCII byte.
+// Leave the last byte for the table too, since a mark may follow it.
+let {pub} ascii_run : ref (slice u8) -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | _ _ state at when state - returned < 2 -> (at, 0)
+  | text stop _ at when at < stop ∧ stop ≤ slice.len text -> (
+    match text[at] with
+      | 13 -> (at, 0)
+      | byte when byte < 128 -> more text stop at byte 0
+      | _                    -> (at, 0)
+  )
+  | _ _ _ at -> (at, 0)
+
+let more : ref (slice u8) -> u32 -> u32 -> u8 -> u32 -> (u32, u32) :=
+  | text stop at byte cells
+    when at < slice.len text ∧ at + 1 < stop ∧ stop ≤ slice.len text -> (
+      match text[at + 1] with
+        | 13 -> (at, cells)
+        | next when 127 < next     -> (at, cells)
+        | next when byte - 32 < 95 -> more text stop (at + 1) next (cells + 1)
+        | next -> more text stop (at + 1) next cells
+    )
+  | _ _ at _ cells -> (at, cells)
+
+// A width of 3 is one column of an emoji that may grow to two.
+let {pub} shown : u32 -> u32 :=
+  | 3   -> 1
+  | own -> own
+
+// U+FE0F and visible additions to a pictograph (states x and j) consume
+// just the missing column. A zero-width mark leaves it available.
+let {pub} joined : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | _ lacks 65039 _ -> (lacks, 0)
+  | state lacks _ 0 when state - pictured < 2 -> (0, lacks)
+  | state lacks _ _ when state - pictured < 2 -> (lacks, 0)
+  | _ _ _ own -> (shown own, div own 3)

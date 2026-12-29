@@ -4,6 +4,7 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
+let env.package.text.rules.cluster_width.(ascii_run, joined, shown)
 let env.package.text.scalar
 let env.package.text.unicode.pages
 let env.package.text.unicode.tables.clusters
@@ -39,10 +40,6 @@ let started  := 1
 let other    := 2
 
 let separate := 3
-
-let returned := 4
-
-let pictured := 12
 
 // The numbers of the code points, and the steps from each state for each number.
 let {pub} table := new (bytes, bytes)
@@ -143,12 +140,7 @@ let measure :
   | numbers steps text stop state lacks at groups cells -> match at < stop with
       | false -> (groups, cells)
       | true  -> (
-        let byte := get (text, at);
-        let (end, more) := match true with
-          | _ when 127 < byte           -> (at, 0)
-          | _ when byte = 13            -> (at, 0)
-          | _ when state - returned < 2 -> (at, 0)
-          | _                           -> ascii_run text stop at byte 0;
+        let (end, more) := ascii_run text stop state at;
         match end - at with
           | 0 -> (
             let (code, next) := code_at text stop at;
@@ -170,21 +162,6 @@ let measure :
             (cells + more)
       )
 
-// Pass over ASCII, where every byte is a cluster and the printable ones have one
-// column. The last byte stays for the table, since a mark can follow it, and so
-// does the one before CR.
-let ascii_run : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | text stop at byte cells -> match at + 1 < stop with
-    | false -> (at, cells)
-    | true  -> (
-      let next := get (text, at + 1);
-      match true with
-        | _ when 127 < next     -> (at, cells)
-        | _ when next = 13      -> (at, cells)
-        | _ when byte - 32 < 95 -> ascii_run text stop (at + 1) next (cells + 1)
-        | _                     -> ascii_run text stop (at + 1) next cells
-    )
-
 // The code point at an index of a text that ends at stop, and the index after it. A
 // scalar that goes on behind stop is a damaged one there.
 let code_at : bytes -> u32 -> u32 -> (u32, u32) :=
@@ -194,19 +171,3 @@ let code_at : bytes -> u32 -> u32 -> (u32, u32) :=
       | true  -> (65533, at + 1)
       | false -> (code, next)
   )
-
-// The columns that a code point adds to its cluster, and what the cluster lacks then.
-// U+FE0F asks for the emoji form, and what joins a pictograph shows as a part of it.
-// Both add only what an emoji lacks, so that it always gets two columns.
-let joined : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | state lacks code own -> match true with
-    | _ when code = 65039 -> (lacks, 0)
-    | _ when state - pictured < 2 -> match own with
-      | 0 -> (0, lacks)
-      | _ -> (lacks, 0)
-    | _                           -> (shown own, own / 3)
-
-// A width of 3 is one column of an emoji that can have two.
-let shown : u32 -> u32 :=
-  | 3   -> 1
-  | own -> own
