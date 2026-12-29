@@ -168,8 +168,10 @@ let read : option u32 -> u32 :=
   dependent checker reads so far. This dialect takes an import of one and refuses a use
   for `scope`.
 - The parse filter writes `lazy`, `expr`, `quote`, `splice` and `derive` out, so no tree
-  has them later. `spend_word` marks the name of each, and the walk over all nodes in
-  `note_spent` finds the marks.
+  has them later. `spend_word` marks the name of each, and `index_spent` collects the marks
+  by module in one walk over the node records. `note_spent` reads just that module's
+  list. The scan for the import position also resumes at the preceding boundary
+  unless the next declaration points back into earlier source.
 
 [core_words.lyr](../.x/tests/library/modules/core_words.lyr) and
 [core_imports.lyr](../.x/tests/library/modules/core_imports.lyr) have a case for each

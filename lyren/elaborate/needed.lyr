@@ -6,27 +6,30 @@
 // word with each code: its row plus one and its place there. Then come a byte for each
 // word of each row, whether the module being read lacks it, and for each row the first use
 // of such a word plus one. Then come the rows themselves, each with a zero at its end,
-// since every call of core_row takes memory. Last stand the kind of file that was asked
+// since every call of core_row takes memory. Then come the kind of file that was asked
 // for and whether the module declares a word itself. Only one of env.core can do that, and
-// such a module gives words and imports none.
+// such a module gives words and imports none. Three words keep the position of
+// the scan for the boundary between modules.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get, put, size)
 
-let needed_codes := group_arena_size
+let needed_codes  := group_arena_size
 
-let needed_words := group_arena_size + 256
+let needed_words  := group_arena_size + 256
 
-let needed_first := needed_words + core_rows * 32
+let needed_first  := needed_words + core_rows * 32
 
-let needed_rows  := needed_first + core_rows * 4
+let needed_rows   := needed_first + core_rows * 4
 
-let needed_asks  := needed_rows  + core_rows * 96
+let needed_asks   := needed_rows  + core_rows * 96
 
-let needed_gives := needed_asks + 4
+let needed_gives  := needed_asks  + 4
 
-let needed_size  := 256 + core_rows * 132 + 8
+let needed_cursor := needed_gives + 4
+
+let needed_size   := 256 + core_rows * 132 + 20
 
 // Some words belong to the dependent checker alone. In a program such a name, as max or
 // path, is one that the file forgot to import from elsewhere.
@@ -215,6 +218,10 @@ let needed_lines : bytes -> bytes -> bytes -> needed_kind -> u32 -> u32 :=
       let _ := declare_each b e (first_child b root);
       let _ := classify_declarations b e g;
       let _ := forget_verdict e;
+      let _ := store_word g (needed_cursor + 4) (first_child b root);
+      let _ := match kind with
+        | asks_expansion -> 0
+        | _              -> index_spent b (load_word b 20);
       note_words b e g root 0 0
     )
 
@@ -247,34 +254,69 @@ let print_module : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let start := node_start b (declaration_name e first);
       let own   := name_module b (declaration_name e first);
-      let begin := end_before b (first_child b root) start 0;
-      let _     := match asked_kind g with
-        | asks_expansion -> 0
-        | _              -> note_spent b g own syntax_node_base (load_word b 20);
-      let _ := print_needed g begin 0;
+      let begin := module_boundary b g root start;
+      let _     := note_spent b g (load_word b (spent_head own));
+      let _     := print_needed g begin 0;
       store_word g needed_gives 0
     )
 
-// The words of a module that a pass of the parse filter has written out. They stand in no
-// tree, so the walk above never meets them.
-let note_spent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b g own node last -> match node < last with
-    | false -> 0
-    | true  -> (
-      let _ := match node_kind b node with
-        | 1 when node_fact b node = name_spent -> match name_module b node = own with
-          | true  -> mark_word b g node
-          | false -> 0
+// The parser writes some words out. Their names stand in no tree, so collect
+// them once by module. The unused token table of the loaded tree has 480,000
+// bytes. Use a zeroed head for each module byte and one link per node, at
+// most 1,024 + 65,520 * 4 bytes. E leaves every list empty.
+let spent_head : u32 -> u32 :=
+  | own -> syntax_table_base + own * 4
+
+let spent_link : u32 -> u32 :=
+  | node -> syntax_table_base + 1024 + (node - syntax_node_base) / 20 * 4
+
+// Prepend in reverse order so each list has the order of the node records.
+let index_spent : bytes -> u32 -> u32 :=
+  | b end -> match end with
+    | _ when end = syntax_node_base -> 0
+    | _ -> (
+      let node := end - 20;
+      let _    := match node_kind b node with
+        | 1 when node_fact b node = name_spent -> (
+          let head := spent_head (name_module b node);
+          let _    := store_word b (spent_link node) (load_word b head);
+          store_word b head node
+        )
         | _                                    -> 0;
-      note_spent b g own (node + 20) last
+      index_spent b node
     )
 
-// Where the last declaration in front of a place ends, or zero. The imports of the module
-// that begins there do not count.
-let end_before : bytes -> u32 -> u32 -> u32 -> u32 :=
+let note_spent : bytes -> bytes -> u32 -> u32 :=
+  | b g node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := mark_word b g node;
+      note_spent b g (load_word b (spent_link node))
+    )
+
+// Resume at the first declaration that extended past the preceding start.
+// Every skipped end was at most that start. If a generated name points
+// back into earlier source, scan again from the root.
+let module_boundary : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b g root at -> (
+    let (next, found) := match at < load_word g needed_cursor with
+      | true  -> end_before b (first_child b root) at 0
+      | false -> (
+        let node := load_word g (needed_cursor + 4);
+        let last := load_word g (needed_cursor + 8);
+        end_before b node at last
+      );
+    let _ := store_word g needed_cursor at;
+    let _ := store_word g (needed_cursor + 4) next;
+    let _ := store_word g (needed_cursor + 8) found;
+    found
+  )
+
+// Return the first declaration still to visit and the last non-import end.
+let end_before : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b node at found -> match node with
-    | 0 -> found
-    | _ when at < node_end b node -> found
+    | 0 -> (0,    found)
+    | _ when at < node_end b node -> (node, found)
     | _ when imports_names b node -> end_before b (next_sibling b node) at found
     | _ -> end_before b (next_sibling b node) at (node_end b node)
 
