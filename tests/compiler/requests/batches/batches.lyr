@@ -1,0 +1,58 @@
+// Each part of a complete batch starts at a unit boundary. Count units
+// independently of the fixture answers, even for refusals such as E39.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+let {pub} answered : u32 -> bytes -> bytes -> bytes -> bool / diverge :=
+  | 0 head body replies -> (
+    match units head 0 0 with
+      | none -> false
+      | some count -> match units body 0 count with
+        | none       -> false
+        | some total -> lines replies 0 total
+  )
+  | _ _ _ _ -> false
+
+// The lifetime and place count precede pairs of words. Check the
+// remaining space before adding a length supplied by the request.
+let units : bytes -> u32 -> u32 -> option u32 / diverge :=
+  | b i n when i = slice.len b      -> some n
+  | b i _ when slice.len b - i < 12 -> none
+  | b i n -> (
+    let places := request_word b (i + 4);
+    match places with
+      | _ when 1 < request_word b i -> none
+      | _ when 8192 < places        -> none
+      | _ when slice.len b - i - 12 < places * 8 -> none
+      | _ -> (
+        let text := i + 12 + places * 8;
+        let len  := request_word b (text - 4);
+        match len with
+          | _ when slice.len b - text < len -> none
+          | _                               -> units b (text + len) (n + 1)
+      )
+  )
+
+let request_word : bytes -> u32 -> u32 :=
+  | b i when i < slice.len b ∧ 4 ≤ slice.len b - i -> (
+    let low  := u32 b[i] + 256 * u32 b[i + 1];
+    let high := u32 b[i + 2] + 256 * u32 b[i + 3];
+    low + 65536 * high
+  )
+  | _ _ -> 4294967295
+
+// The caller also compares each answer with its expected proof result.
+let lines : bytes -> u32 -> u32 -> bool / diverge :=
+  | b i 0 -> decide_bool (i = slice.len b)
+  | b i n when i < slice.len b -> (
+    match b[i] with
+      | 10 -> lines b (i + 1) (n - 1)
+      | _  -> lines b (i + 1) n
+  )
+  | _ _ _ -> false

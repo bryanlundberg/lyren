@@ -26,8 +26,17 @@ To check which phase runs out, omit `recheck_from kernel start` in
 [`prove`](../../../lyren/compiler/dependent/declarations.lyr) in a test
 build. The two E39 answers should change to K.
 
-A second process gets a unit that is too long and then a short one. Two others get a
-request that ends in a word and one that ends in a text. They must fail without an answer.
+For each complete batch, [the full Lyren reader](batches/batches.lyr)
+counts units from their little-endian lengths, including the place tables.
+The filter must exit successfully and give one line per unit, even when
+a proof fails. Replay still compares the exact bytes of each fixture.
+Suite 66 lists the reader before replay in [its sources](../suites.lyr)
+so that the existing flat join can call it.
+
+One process gets a unit that is too long and then a short one.
+Two others get a request that ends in a word or a text. They must exit 1
+without an answer. A cut through the place table of a second request must
+also give exit 1, with just the first answer on stdout.
 
 Another process gets [numbers.lyr](../../../lyren/std/proof/numbers.lyr) and
 [words.lyr](../../../lyren/std/proof/words.lyr) as its library and then the
