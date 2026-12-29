@@ -20,7 +20,10 @@ let leading : u32 -> ref (slice u8) -> u32 -> u32 -> bool -> (u32, u32) :=
         leading (left - 1) data (line_end data at) end false
       | x when (x = 34) ∨ (x = 39) ->
         leading (left - 1) data (quote_end data x (at + 1) false) end false
-      | x when head ∧ in_word x    -> (at, word_end data (at + 1))
+      | x when head ∧ in_word x    -> (
+        let (stop, _) := word data (at + 1) x;
+        (at, stop)
+      )
       | _                          -> leading (left - 1) data (at + 1) end false
   )
   | _ _ _ end _ -> (end, end)
@@ -80,13 +83,13 @@ let following :
   u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     (u32, u32, u32) :=
   | left data at end row before rows stride names count when 0 < left -> (
-    let (kind, start, stop) := token data at end;
+    let (kind, start, stop, key) := scan (end - at) data at end;
     match kind with
       | 0 -> (row, 0, 0)
       | 97 when opens data kind start ->
         following (left - 1) data stop end (row + 1) kind rows stride names count
       | 97 -> (
-        let (place, owner) := lookup data start stop rows stride names count;
+        let (place, owner) := lookup data start stop rows stride names count key;
         // An exhausted table needs a checked read even though it has no owner.
         let found := match owner with
           | 0 -> decide_bool (place = slice.len data)
@@ -102,10 +105,11 @@ let following :
 
 // Until the NUL at end, return 97 for words, the byte of a mark or zero for end.
 let {pub} token : ref (slice u8) -> u32 -> u32 -> (u32, u32, u32) :=
-  | data at end -> scan (end - at) data at end
+  | data at end -> match scan (end - at) data at end with
+    | (kind, start, stop, _) -> (kind, start, stop)
 
 // Skipping a comment, a quoted span or one blank consumes at least a byte.
-let scan : u32 -> ref (slice u8) -> u32 -> u32 -> (u32, u32, u32) :=
+let scan : u32 -> ref (slice u8) -> u32 -> u32 -> (u32, u32, u32, u32) :=
   | left data at end when 0 < left ∧ at < end ∧ at < slice.len data -> (
     let x := u32 data[at];
     match x with
@@ -114,10 +118,11 @@ let scan : u32 -> ref (slice u8) -> u32 -> u32 -> (u32, u32, u32) :=
       | 39            -> scan (left - 1) data (quote_end data x (at + 1) false) end
       | 47 when at + 1 < slice.len data ∧ decide_bool (data[at + 1] = 47) ->
         scan (left - 1) data (line_end data at) end
-      | _ when in_word x -> (97, at, word_end data (at + 1))
-      | _                -> (x, at, at + 1)
+      | _ when ¬in_word x -> (x, at, at + 1, 0)
+      | _ -> match word data (at + 1) x with
+        | (stop, key) -> (97, at, stop, key)
   )
-  | _ _ _ end -> (0, end, end)
+  | _ _ _ end -> (0, end, end, 0)
 
 // The quote ends at its mate, an unescaped line feed or the end of input.
 let quote_end : ref (slice u8) -> u32 -> u32 -> bool -> u32 :=
@@ -145,9 +150,15 @@ let in_word : u32 -> bool :=
   | 95 -> true
   | x  -> x - 97 < 26 ∨ x - 48 < 10 ∨ x - 65 < 26 ∨ 127 < x
 
-let word_end : ref (slice u8) -> u32 -> u32 :=
-  | data at when at < slice.len data ∧ in_word (u32 data[at]) -> word_end data (at + 1)
-  | _ at -> at
+// Hash the bytes as the call reader consumes them. Declarations use
+// the same recurrence on a known span, including u32 wraparound.
+let word : ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
+  | data at key when at < slice.len data -> (
+    match u32 data[at] with
+      | x when in_word x -> word data (at + 1) (key * 31 + x)
+      | _                -> (at, key)
+  )
+  | _ at key -> (at, key)
 
 let {pub} is_word : u32 -> bool :=
   | x -> decide_bool (x = 97)
@@ -327,7 +338,8 @@ let same : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> u32 -> bool :=
 // for a new name or the buffer end on a short or full table.
 let {pub} name_slot : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | data start stop rows stride names count -> (
-    let (place, _) := lookup data start stop rows stride names count;
+    let key := name_hash data start stop;
+    let (place, _) := lookup data start stop rows stride names count key;
     place
   )
 
@@ -354,7 +366,8 @@ let {pub} register_name :
       ∧ 24 ≤ stride
       ∧ rows ≤ slice.len data
       ∧ row ≤ div (slice.len data - rows) stride -> (
-        let (place, owner) := lookup data start stop rows stride names count;
+        let key := name_hash data start stop;
+        let (place, owner) := lookup data start stop rows stride names count key;
         let link := rows + stride * (row - 1) + 20;
         match claim_name data row link place owner with
           | 0     -> (false, place)
@@ -362,10 +375,11 @@ let {pub} register_name :
       )
   | data _ _ _ _ _ _ _ -> (false, slice.len data)
 
-let lookup : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | data start stop rows stride names n when 0 < n ->
-    probe n data start stop rows stride names n (rem (name_hash data start stop) n)
-  | data _ _ _ _ _ _ -> (slice.len data, 0)
+let lookup :
+  ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | data start stop rows stride names n key when 0 < n ->
+    probe n data start stop rows stride names n (rem key n)
+  | data _ _ _ _ _ _ _ -> (slice.len data, 0)
 
 let probe :
   u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
@@ -637,15 +651,6 @@ let {pub} same_name : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool :=
     same data start data from to
   | _ _ _ _ _ -> false
 
-// Count from the last finding in declaration order, not the start of the file.
-let {pub} line_of : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
-  | data stop at line when at < stop ∧ at < slice.len data -> (
-    match data[at] with
-      | 10 -> line_of data stop (at + 1) (line + 1)
-      | _  -> line_of data stop (at + 1) line
-  )
-  | _ _ _ line -> line
-
 // Read both words before clipping. A short row needs a checked read.
 let {pub} caller_label : ref (slice u8) -> u32 -> u32 -> (bool, u32, u32, bool) :=
   | data at limit when 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
@@ -659,8 +664,3 @@ let {pub} caller_label : ref (slice u8) -> u32 -> u32 -> (bool, u32, u32, bool) 
 let {pub} label_end : u32 -> u32 -> u32 -> (u32, bool) :=
   | start stop limit when limit < stop - start -> (start + limit, true)
   | _ stop _ -> (stop, false)
-
-// Replace each non-ASCII byte separately, even within one scalar.
-let {pub} label_byte : u32 -> u32 :=
-  | x when 126 < x -> 63
-  | x              -> x
