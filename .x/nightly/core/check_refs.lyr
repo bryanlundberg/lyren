@@ -4,16 +4,19 @@ let env.core.(
   bool.(false, true),
   effect.(fail, state),
   mem.(alloc, arena, mut),
-  num.(u8),
+  num.(u8, u32),
   option.(none, some),
   text.(str),
 )
+
 let env.refs.(
   daily_row, first_result, invalid, looking, record_serial, retry, row, tag_layout
 )
 let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
 
-let storage := arena 128
+let storage      := arena 128
+
+let tail_storage := arena 128
 
 // The bad cursor must not claim a slot. Both odd serials start in the
 // second slot, so accepting the last one requires a probe across the end.
@@ -31,10 +34,31 @@ let main : () -> exit / alloc, fail problem, state :=
         let full  := record_serial (mut b[0..8]) 2 2 2 (looking 3);
         match (over, first, again, last, full) with
           | (some (0, false), none, some (0, false), some (1, true), some (0, false)) ->
-            tags ()
+            partial_slots ()
           | _ -> failure 1
       )
       | _ -> failure 2
+  )
+
+// Eleven bytes hold two serials. A collision in the second slot must
+// wrap to the first, leaving all three trailing bytes alone.
+let partial_slots : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in tail_storage ());
+    put_u32 little 0   b;
+    put_u32 little 0   b;
+    put_u32 little 255 b;
+    match vec.len b with
+      | 12 -> (
+        let left := record_serial (mut b[0..11]) 1 72  144 (retry 1);
+        let last := record_serial (mut b[0..11]) 3 144 144 (retry 1);
+        let full := record_serial (mut b[0..11]) 5 144 144 (retry 1);
+        let tail := (u32 b[8], u32 b[9], u32 b[10]);
+        match (left, last, full, u32 b[0], u32 b[4], tail) with
+          | (none, some (1, true), some (0, false), 3, 1, (255, 0, 0)) -> tags ()
+          | _                                                          -> failure 6
+      )
+      | _  -> failure 7
   )
 
 // The result holds both the complete length and the decimal width.
