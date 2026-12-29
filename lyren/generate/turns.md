@@ -118,7 +118,7 @@ future then carries a [dispatcher tag](stored.md#arms-that-give-different-functi
 and its captures. A call in an arm has to bind its result before adding
 those tags. A submitted child carries its [queue link](#selected-handles)
 and stays in its original scope. The arms must agree on the operation,
-field labels and layout, including the scope and result of each task.
+field labels, child results and the scope of each submitted task.
 
 When a child owns a handle, the match first tries the concrete group.
 If the code differs, [the next pass](one_of.lyr) tags the children.
@@ -126,16 +126,24 @@ If the code differs, [the next pass](one_of.lyr) tags the children.
 paths. In 616 both arms call the same function, so ten empty children
 still take zero words.
 
-A [selected child](queues.lyr) that owns captures moves as a closure.
-Its first word selects the code. The remaining words hold the captures
-in their original order. The [dispatcher](dispatch.lyr) is specific to
-that product and the result type. Its [start frame](resumes.lyr) uses
-the product to release the captures if the child never runs. After a
-pause the running child owns its cleanup. See [failure and drop order
-in 617–618](../.x/tests/ownership/sharing/join_slots.lyr) and
-[cancellation in 619–620](../.x/tests/ownership/sharing/race_captures.lyr).
-Different capture types or counts in corresponding owned children still
-give unsupported `expression`, even when the result types agree.
+A [selected child](queues.lyr) moves once. Its first word selects the code.
+The captures follow in their original order. The [dispatcher](dispatch.lyr)
+groups these children by width and result type. A word can hold an
+`arc` on one path and a box on another. The tag identifies the closure
+and therefore the type of each capture on the chosen path.
+
+If the tagged children still have different widths, the match tries again
+with room for the widest child seen so far. Shorter captures get trailing
+zeros. Each new width costs one [retry record](taken.lyr). The whole group
+must fit in [40 words](products.lyr). See [625–626](../.x/tests/ownership/sharing/join_slots.lyr)
+for different handle types and a third arm that widens the first two.
+
+Both an unopened group and a [frame cancelled before its first poll](resumes.lyr)
+use the [same tag to drop the actual captures](holders.lyr). After a pause the
+running child owns its cleanup. See [617–618](../.x/tests/ownership/sharing/join_slots.lyr)
+for drop order, [619–620 and 627–629](../.x/tests/ownership/sharing/race_captures.lyr)
+for races and [630](../.x/tests/ownership/sharing/contents.lyr) for failure
+before a sibling starts.
 
 [RUN.UNIT.593–616](../.x/tests/evaluation/units/group_values.lyr) check
 selection, suspension, failure, cleanup and scope exit. In RUN.UNIT.613

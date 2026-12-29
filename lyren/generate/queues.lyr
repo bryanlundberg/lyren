@@ -13,7 +13,7 @@ let race_register  := 2784
 // and the capture words, just as a direct call of the dispatcher would.
 let future_index : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b known at -> match is_stored known with
-    | true  -> dispatcher g b known 0 at
+    | true  -> dispatcher g b known at
     | false -> shape_code g known - 1
 
 // Mark the body before settling pauses. A plain await shares the
@@ -88,85 +88,70 @@ let enter_task_path : bytes -> u32 :=
     before
   )
 
-// A selected child that owns captures is a one-shot closure, never a
-// copyable place. Its dispatcher takes just the tag and the captures.
-// Key it by their full product type and the result so every arm has
-// the same drop action, including cancellation before the first poll.
+// A selected child moves once. Its tag chooses both the callee and,
+// until the first poll, the drop action. Keep the width in the entry
+// so a drop helper can recover it from the product table alone.
+// These owners lie above declarations and below checked_owner.
 let child_owner := 65529
 
-let selected_child : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b node ty value -> match true with
-    | _ when opposite (is_function ty)              -> (ty, value)
-    | _ when opposite (holds_owner ty)              -> kept_value g b node ty value
-    | _ when 0 < dispatched g (shape_code g ty - 1) -> (ty, value)
-    | _ -> (
-      let at     := node_start b node;
-      let result := typed_result g b (shape_code g ty - 1) at;
-      let _      := wait_part g type_word at;
-      let count  := capture_types g ty 0 at;
-      let layout := close_product g 0 (count + 1) lacking_expression at;
-      let _      := wait_part g layout at;
-      let _      := wait_part g result at;
-      let place  := entry_kept g child_owner 2 at;
-      match generation_failed g with
-        | true  -> (0, 0)
-        | false -> (
-          let signature := type_stored_base + place * 128 + words_of layout;
-          let index     := dispatcher g b signature 0 at;
-          let tag       := arm_number g b ty index 0 at;
-          let draft     := new_shape g (index + 1) 0;
-          let _         := hold_type g draft 0 layout at;
-          let child     := close_shape g draft at;
-          let _         := push_unwind g 0 (constant_operand tag) at;
-          let _         := push_words g ty value 0 0 at;
-          (child, gather_words g b (words_of layout) at)
+let selected_child : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node ty value choice -> match is_function ty with
+    | false -> (ty, value)
+    | true  -> (
+      let at    := node_start b node;
+      let width := choice - keeps_choice;
+      let words := larger_of width (words_of ty + 1);
+      let moves := match width with
+        | 0 -> holds_owner ty
+        | _ -> true;
+      match true with
+        | _ when opposite moves    -> kept_value g b node ty value
+        | _ when row_words < words -> not_lowered g at
+        | _ -> (
+          let result := typed_result g b (shape_code g ty - 1) at;
+          let _      := wait_part g type_unit at;
+          let _      := wait_part g result    at;
+          let place  := entry_kept g (child_owner - words) 2 at;
+          let wanted := type_stored_base + place * 128 + owner_mark + words;
+          store_known g b ty value wanted at
         )
-    )
-
-// Ignore names and code identity. Keep the order and types of the captures.
-let capture_types : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g ty index at -> match index = part_count g ty with
-    | true  -> index
-    | false -> (
-      let _ := wait_part g (part_type g ty index) at;
-      capture_types g ty (index + 1) at
     )
 
 // A local group can leave its records behind. Only a choice between
 // arms needs dispatcher tags for futures and queue links for tasks.
-let carry_group : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
-  | g b ty choosing at -> (
+let carry_group : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b ty choice at -> (
     let task    := ty - type_task_base;
     let record  := task_record task;
     let word    := load_word g (record + 4);
-    let movable := match choosing with
-      | true  -> true
-      | false -> load_word g record = 0;
+    let movable := match choice with
+      | 0 -> load_word g record = 0
+      | _ -> true;
     match true with
       | _ when generation_failed g         -> (0, 0)
       | _ when opposite (group_state word) -> not_lowered g at
       | _ when opposite movable            -> not_lowered g at
       | _ -> keep_group g b task word (load_word g (record + 8))
-          (load_word g (record + 12)) choosing at
+          (load_word g (record + 12)) choice at
   )
 
 // The variable made by spawn may belong to just one arm. Pass its
 // queue link through the group before the enclosing code reuses it.
-let carry_task : bytes -> bytes -> (u32, u32) -> bool -> u32 -> (u32, u32) :=
-  | g b part choosing node -> (
+let carry_task : bytes -> bytes -> (u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | g b part choice node -> (
     let (ty, value) := part;
     let at   := node_start b node;
     let word := group_word ty;
     match true with
       | _ when generation_failed g -> (0, 0)
       | _ when 0 < word -> match true with
-        | _ when opposite choosing -> part
+        | _ when choice = no_choice -> part
         | _ -> (
           let task := unpack_group g b word ty value node at;
-          carry_group g b (type_task_base + task) true at
+          carry_group g b (type_task_base + task) choice at
         )
       | _ when opposite (is_task ty)     -> part
-      | _ when opposite (submitted g ty) -> carry_group g b ty choosing at
+      | _ when opposite (submitted g ty) -> carry_group g b ty choice at
       | _ -> (
         let index := ty - type_task_base;
         let _     := match ends_draft g with

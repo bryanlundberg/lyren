@@ -134,6 +134,8 @@ let placed_type : bytes -> u32 -> u32 :=
     let first := words_of (load_word g (product_word (place + 2)));
     let marks := place * 128 + owner_mark + words;
     match true with
+      | _ when child_owner - owner < row_words + 1 ->
+        type_stored_base + place * 128 + owner_mark + (child_owner - owner)
       | _ when owns_variant g owner     -> (
         let count := load_word g (product_word place);
         type_variant_base + place * 128 + owner_mark + 1 + widest_part g place count
@@ -168,12 +170,32 @@ let part_words : bytes -> u32 -> u32 :=
     words_between g (place + 2) (place + 2 + count) 0
   )
 
-// The body of the helper for an option, a result or a sum. Its input v0 is the tag.
+// For a sum or a selected child, v0 tells which payload to drop.
 let emit_cases : bytes -> u32 -> u32 :=
   | g ty -> (
     let _ := emit_text g "match v0 with";
-    let _ := emit_case_from g ty 0;
+    let _ := match is_stored ty with
+      | true  -> emit_child_drops g (find_dispatcher g ty 0) 0
+      | false -> emit_case_from g ty 0;
     emit_byte g 10
+  )
+
+// Tags are indices in the arm table for the whole unit.
+// Only its own arms have a compatible payload behind v0.
+let emit_child_drops : bytes -> u32 -> u32 -> u32 :=
+  | g index number -> (
+    let record := arm_record number;
+    match true with
+      | _ when number = load_word g generate_stored_base ->
+        emit_text g "\n    | _ -> 0"
+      | _ when load_word g record = index -> (
+        let _ := emit_text    g "\n    | ";
+        let _ := emit_decimal g number;
+        let _ := emit_text    g " -> ";
+        let _ := emit_case g (load_word g (record + 4));
+        emit_child_drops g index (number + 1)
+      )
+      | _                                 -> emit_child_drops g index (number + 1)
   )
 
 let emit_case_from : bytes -> u32 -> u32 -> u32 :=

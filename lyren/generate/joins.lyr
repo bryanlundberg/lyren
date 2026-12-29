@@ -60,9 +60,9 @@ let needs_product : bytes -> u32 -> u32 -> bool :=
 // polled. Keep the concrete futures as a product until the await takes
 // it. Its ordinary unwind action releases them in reverse order.
 let keep_group :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
-  | g b whole word count owner choosing at -> (
-    let words := group_parts g b (whole + 1) (whole + 1 + count) 0 choosing at;
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b whole word count owner choice at -> (
+    let words := group_parts g b (whole + 1) (whole + 1 + count) 0 choice at;
     match generation_failed g with
       | true  -> (0, 0)
       | false -> (
@@ -76,8 +76,8 @@ let keep_group :
 
 // A group without owners can normally use its task records alone. Inside
 // a movable group its captures must travel with those of its siblings.
-let group_parts : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | g b child stop words choosing at -> match true with
+let group_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b child stop words choice at -> match true with
     | _ when child = stop        -> words
     | _ when generation_failed g -> words
     | _ -> (
@@ -85,10 +85,10 @@ let group_parts : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
       let known  := load_word g (record + 8);
       let value  := load_word g (record + 12);
       let (ty, operand) := match true with
-        | _ when choosing -> (
+        | _ when 0 < choice -> (
           let node := load_word g (record + 16);
-          let part := selected_child g b node known value;
-          carry_task g b part true node
+          let part := selected_child g b node known value choice;
+          carry_task g b part choice node
         )
         | _ when opposite (is_task known) -> (known, value)
         | _ when submitted g known        -> (known, 0)
@@ -96,11 +96,11 @@ let group_parts : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
           let task  := known - type_task_base;
           let inner := task_record task;
           keep_group g b task (load_word g (inner + 4)) (load_word g (inner + 8))
-            (load_word g (inner + 12)) false at
+            (load_word g (inner + 12)) no_choice at
         );
       let _    := wait_part g ty at;
       let more := push_words g ty operand 0 0 at;
-      group_parts g b (child + 1) stop (words + more) choosing at
+      group_parts g b (child + 1) stop (words + more) choice at
     )
 
 // Rebuild the child records where the group runs, using its current operands.
@@ -261,26 +261,23 @@ let note_losers : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let known := load_word g (task_record child + 8);
       let _     := match true with
-        | _ when is_task known   -> (
+        | _ when is_task known -> (
           let task   := known - type_task_base;
           let record := task_record task;
           match group_state (load_word g (record + 4)) with
             | true  -> note_losers g (task + 1) (task + 1 + load_word g (record + 8)) at
             | false -> 0
         )
-        | _ when is_stored known -> (
-          let index := find_dispatcher g known 0;
+        | _ -> (
+          let index := match is_stored known with
+            | true  -> find_dispatcher g known 0
+            | false -> shape_code g known - 1;
           match index < declared_count g with
             | false -> 0
             | true  -> (
               let _ := note_call g index at;
               mark_callee g index
             )
-        )
-        | _ -> (
-          let index := shape_code g known - 1;
-          let _     := note_call g index at;
-          mark_callee g index
         );
       note_losers g (child + 1) stop at
     )

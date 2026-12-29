@@ -424,3 +424,59 @@ let boxed_pair_before_failure := (
     native := pass,
   ),
 )
+
+// Failure drops the selected sibling in reverse order before the handler runs.
+let unpolled_sibling := (
+  id := "MEM.SHARE.630",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> (
+        let work := match false with
+          | true  -> (
+            let x := box (u32 1);
+            join (
+              future (u32 3),
+              future (
+                x;
+                ()
+              )
+            )
+          )
+          | false -> (
+            let y := arc.new (token 2);
+            let z := arc.new (token 3);
+            join (
+              future (refuse 7),
+              future (
+                log "wrong";
+                y;
+                z;
+                ()
+              )
+            )
+          );
+        let answer := with attempt
+          work.await;
+        match answer with
+          | err n -> log "caught ${n}"
+          | ok _  -> log "wrong"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 3", "closed 2", "caught 7"),
+    drops := ("drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)

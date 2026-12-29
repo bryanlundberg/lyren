@@ -22,14 +22,13 @@ let dispatched : bytes -> u32 -> u32 :=
     | true  -> declared_value g index
     | false -> 0
 
-let dispatcher : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b ty index at -> match index < declared_count g with
-    | true  -> match declared_value g index = ty with
-      | true  -> index
-      | false -> dispatcher g b ty (index + 1) at
-    | false -> match index = generate_declaration_limit with
-      | true  -> exceeded g exceeded_declarations at
-      | false -> (
+let dispatcher : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b ty at -> (
+    let index := find_dispatcher g ty 0;
+    match true with
+      | _ when index < declared_count g           -> index
+      | _ when index = generate_declaration_limit -> exceeded g exceeded_declarations at
+      | _ -> (
         let record := declaration_record index;
         let result := part_type g ty (part_count g ty - 1);
         let _      := clear_registers g record (record + 28);
@@ -39,6 +38,7 @@ let dispatcher : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let _      := lower_quietly g b index;
         index
       )
+  )
 
 let lower_quietly : bytes -> bytes -> u32 -> u32 :=
   | g b index -> (
@@ -55,13 +55,18 @@ let store_function : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     let known := match owned ty with
       | true  -> lacking g lacking_expression at
       | false -> function_for g b ty wanted at;
+    store_known g b known operand wanted at
+  )
+
+let store_known : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b known operand wanted at -> (
     let held := words_of known;
     match true with
       | _ when generation_failed g       -> (0, 0)
       | _ when known = 0                 -> not_lowered g at
       | _ when stored_room wanted < held -> not_lowered g at
       | _ -> (
-        let number := arm_number g b known (dispatcher g b wanted 0 at) 0 at;
+        let number := arm_number g b known (dispatcher g b wanted at) 0 at;
         let _      := push_unwind g 0 (constant_operand number) at;
         let _      := push_words g known operand 0 0 at;
         let _      := push_zeros g (stored_room wanted - held) 0 at;
@@ -434,7 +439,7 @@ let match_side : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> boo
 let call_kept : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b ty operand start early node -> (
     let at     := node_start b node;
-    let index  := dispatcher g b ty 0 at;
+    let index  := dispatcher g b ty at;
     let whole  := load_word g 100;
     let inputs := part_count g ty - 1;
     let ran    := match early with
@@ -495,12 +500,14 @@ let kept_arguments :
 // the arms themselves.
 let dispatch : bytes -> bytes -> u32 -> u32 :=
   | g b index -> (
-    let ty     := dispatched g index;
-    let _      := clear_marks g;
-    let _      := note_status g;
-    let inputs := match record_owner g ty = child_owner with
+    let ty := dispatched g index;
+    let _  := clear_marks g;
+    let _  := note_status g;
+    // Different captures can occupy the same word. Give the whole
+    // environment a single input region, like the payload of a sum.
+    let inputs := match holds_owner ty with
       | true  -> (
-        let _ := admit_type g (part_type g ty 0) 1 0;
+        let _ := admit_region g 1 (words_of ty) 0;
         0
       )
       | false -> admit_place g ty 0 (place_size g + 1);

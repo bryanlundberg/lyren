@@ -505,3 +505,135 @@ let held_pair := (
     heap := "2",
   ),
 )
+
+// Both arms run. The same word holds a counted handle or a box.
+let different_handles := (
+  id := "MEM.SHARE.625",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let choose :=
+      | flag -> match flag with
+        | true  -> (
+          let x := arc.new (token 1);
+          join (
+            future (
+              x;
+              u32 1
+            ),
+            future ()
+          )
+        )
+        | false -> (
+          let y := box (u32 2);
+          join (
+            future (
+              y;
+              u32 2
+            ),
+            future ()
+          )
+        )
+
+    let main :=
+      | () -> (
+        let (a, _) := (choose true).await;
+        let (b, _) := (choose false).await;
+        log "${a} ${b}"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "1 2"),
+    drops := ("drop", "main", "main"),
+    destroys := ("token", "arc", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// A third arm widens the first two. No body runs when these groups drop.
+let different_counts := (
+  id := "MEM.SHARE.626",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let choose :=
+      | flag -> match flag with
+        | 0 -> (
+          let x := arc.new (token 1);
+          join (
+            future (
+              x;
+              log "wrong"
+            ),
+            future ()
+          )
+        )
+        | 1 -> (
+          let p := arc.new (token 6);
+          let q := arc.new (token 7);
+          join (
+            future (
+              p;
+              q;
+              log "wrong"
+            ),
+            future ()
+          )
+        )
+        | _ -> (
+          let y := arc.new (token 2);
+          let z := arc.new (token 3);
+          let a := arc.new (token 4);
+          let b := arc.new (token 5);
+          join (
+            future (
+              y;
+              z;
+              a;
+              b;
+              log "wrong"
+            ),
+            future ()
+          )
+        )
+
+    let main :=
+      | () -> (
+        let one   := choose (u32 0);
+        let two   := choose (u32 1);
+        let three := choose (u32 2);
+        log "end"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "end", "closed 5", "closed 4", "closed 3",
+      "closed 2", "closed 7", "closed 6", "closed 1",
+    ),
+    drops := (
+      "drop", "main", "drop", "main",
+      "drop", "main", "drop", "main",
+      "drop", "main", "drop", "main",
+      "drop", "main",
+    ),
+    destroys := (
+      "token", "arc", "token", "arc",
+      "token", "arc", "token", "arc",
+      "token", "arc", "token", "arc",
+      "token", "arc",
+    ),
+    native := pass,
+    heap := "7",
+  ),
+)

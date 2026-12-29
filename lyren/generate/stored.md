@@ -102,13 +102,15 @@ arm that gives a function tells the arrow.
   is lowered again with that match known, as for a clause that takes an owner, see
   [one_of.lyr](one_of.lyr) and [taken.lyr](taken.lyr). A match whose arms give one
   function keeps the code of a direct call.
-- A run finds one such match. A program may have 32 of them, less the owners that clauses
-  take. The next one is unsupported `expression`.
+- A run finds one such match. There are 32 retry records shared with moves
+  into closures and changes of width in a returned group. The next request
+  gives unsupported `expression`.
 - What a place does not hold is unsupported here too, see below.
 
 A [selected child of a join or race](turns.md#returned-groups) can own
-its captures. It uses the dispatcher once and keeps its drop action in
-the enclosing group. The restrictions below apply to copyable places.
+its captures. It uses a separate entry for each width and result type.
+The [arm table](dispatch.lyr) tells the [drop helper](holders.lyr) what
+each tag holds. The restrictions below apply to copyable places.
 
 ## Not yet
 

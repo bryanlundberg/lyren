@@ -13,26 +13,48 @@ let env.s0.mem.(bytes)
 
 let keeps_choice := 4
 
+let no_choice    := 0
+
+// Read the most recent width requested by this match. An actual
+// captured name is a syntax node and lies above these markers.
+let match_choice : bytes -> u32 -> u32 -> u32 :=
+  | g first count -> match count with
+    | 0 -> no_choice
+    | _ -> (
+      let row := taken_record (count - 1);
+      let key := load_word g (row + 4);
+      match true with
+        | _ when opposite (load_word g row = first) -> match_choice g first (count - 1)
+        | _ when key - keeps_choice < row_words + 1 -> key
+        | _                                         -> match_choice g first (count - 1)
+    )
+
 // Owned groups keep their concrete children until two arms disagree.
 // Otherwise even empty futures would need a full place in the product.
 let needs_choice : u32 -> u32 -> bool :=
   | ty expected -> match true with
     | _ when ty = expected     -> false
-    | _ when 0 < group_word ty -> match holds_owner ty with
-      | true  -> group_word ty = group_word expected
+    | _ when 0 < group_word ty -> match group_word ty = group_word expected with
       | false -> false
+      | true  -> match holds_owner ty with
+        | true  -> true
+        | false -> holds_owner expected
     | _ when opposite (is_function expected) -> false
     | _ when is_stored ty -> true
     | _                   -> is_function ty
 
-let ask_choice : bytes -> u32 -> u32 -> u32 :=
-  | g first at -> (
-    let _ := match generation_failed g with
-      | true  -> 0
-      | false -> (
-        let _ := store_word g (generate_taken_base + 4) first;
-        store_word g (generate_taken_base + 8) keeps_choice
-      );
+// First try the exact width of each tagged child. If the arms still
+// disagree, give their children room for the widest payload seen so far.
+// A later arm can widen it again. note_taken rejects a repeated request.
+let ask_choice : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g first choice ty expected at -> (
+    let words := match true with
+      | _ when choice = no_choice -> 0
+      | _ when group_word ty = 0  -> 0
+      | _ -> larger_of (widest_part g (product_place ty) (part_count g ty))
+          (widest_part g (product_place expected) (part_count g expected));
+    let _ := store_word g (generate_taken_base + 4) first;
+    let _ := store_word g (generate_taken_base + 8) (keeps_choice + words);
     lacking g lacking_expression at
   )
 

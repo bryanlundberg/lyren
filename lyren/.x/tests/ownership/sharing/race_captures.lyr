@@ -375,3 +375,156 @@ let unpolled_choice := (
     heap := "2",
   ),
 )
+
+// Cancel each losing frame before its first poll, including one that can pause.
+let varied_losers := (
+  id := "MEM.SHARE.627",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let give_turn : () -> () / async
+
+    let choose :=
+      | flag -> match flag with
+        | true  -> (
+          let x := arc.new (token 1);
+          race (
+            future (u32 1),
+            future (
+              log "wrong";
+              x;
+              u32 2
+            )
+          )
+        )
+        | false -> (
+          let y := arc.new (token 2);
+          let z := arc.new (token 3);
+          race (
+            future (u32 3),
+            future (
+              give_turn ();
+              log "late";
+              y;
+              z;
+              u32 4
+            )
+          )
+        )
+
+    let main :=
+      | () -> (
+        let a := (choose true).await;
+        let b := (choose false).await;
+        log "${a} ${b}"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "closed 3", "closed 2", "1 3"),
+    drops := ("drop", "main", "drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc", "token", "arc"),
+    native := pass,
+    heap := "3",
+  ),
+)
+
+// Only the true arm has an owner. Its first child loses at the pause.
+let empty_winner := (
+  id := "MEM.SHARE.628",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let give_turn : () -> () / async
+
+    let choose :=
+      | flag -> match flag with
+        | false -> race (future (u32 4), future (u32 5))
+        | true  -> (
+          let x := arc.new (token 5);
+          race (
+            future (
+              give_turn ();
+              x;
+              u32 2
+            ),
+            future (u32 3)
+          )
+        )
+
+    let main :=
+      | () -> (
+        let a := (choose true).await;
+        let b := (choose false).await;
+        log "${a} ${b}"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 5", "3 4"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A tag distinguishes the two drop actions even though both use one word.
+let unopened_handles := (
+  id := "MEM.SHARE.629",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let choose :=
+      | flag -> match flag with
+        | true  -> (
+          let x := arc.new (token 1);
+          race (
+            future (
+              x;
+              log "wrong";
+              u32 1
+            ),
+            future (u32 5)
+          )
+        )
+        | false -> (
+          let y := box (u32 2);
+          race (
+            future (
+              y;
+              log "wrong";
+              u32 2
+            ),
+            future (u32 5)
+          )
+        )
+
+    let main :=
+      | () -> (
+        let a := choose true;
+        let b := choose false;
+        log "end"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("end", "closed 1"),
+    drops := ("main", "drop", "main"),
+    destroys := ("box", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)
