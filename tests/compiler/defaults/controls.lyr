@@ -14,7 +14,9 @@ let env.plan.(
   verdict_only
 )
 
-let env.probes.(double, expect_file, expect_output, requests, staged_request)
+let env.probes.(
+  destruction, double, expect_file, expect_output, requests, staged_request
+)
 
 let env.stages.(verdict)
 
@@ -119,84 +121,6 @@ let partial_verdict : str -> () / async, fail str, process :=
 let short_request : str -> () / async, fail str, process :=
   | dir ->
     expect_file "${dir}defaults-prefix" "${dir}defaults-settle.in" "short request" "C"
-
-// The ordinary observation only names the frame that drops each owner.
-// Ask D for their declaration names as well, in destruction order.
-let destruction : str -> () / async, fail str, process :=
-  | dir -> (
-    let pair := "pair,pair,end destroys";
-    trace dir "unwind_fill"  "${pair} right,left,reason failed reason 7@260";
-    trace dir "unwind_given" "${pair} left,right,reason failed reason 7@267";
-    trace dir "unwind_both"  "${pair} right,left,reason failed reason 7@269";
-    packet_drops dir;
-    target_drops dir;
-    stack_drops dir;
-    caught_drops dir
-  )
-
-// Both owners on success drop in main. Only D distinguishes the
-// completed item and its handle from two releases of the same type.
-let caught_drops : str -> () / async, fail str, process :=
-  | dir -> (
-    trace
-      dir "catch_fill"
-      "item,main destroys handle,reason logs owner,limit,caught value 7";
-    trace dir "catch_arg"  "main destroys reason logs caught value 8";
-    trace dir "catch_done" "main,main destroys item,handle logs owner,last,ok value 9"
-  )
-
-// The seal belongs to the box only after the call starts.
-let stack_drops : str -> () / async, fail str, process :=
-  | dir -> (
-    let owners := "end destroys page,seal,reason failed reason";
-    trace dir "stack_fill" "book,box,${owners} 7@222";
-    trace dir "stack_arg"  "book,main,${owners} 7@235";
-    let done  := "end,end,end,end destroys box,book,page,seal";
-    let value := "box (mark seal 2, item book (first page 3, last 9))";
-    trace dir "stack_done" "${done} value ${value}"
-  )
-
-let packet_drops : str -> () / async, fail str, process :=
-  | dir -> (
-    let packet := "packet,packet,packet,end destroys";
-    trace
-      dir "unwind_arg" "main,main,end destroys late,early,reason failed reason 8@405";
-    trace dir "unwind_gap"  "${packet} middle,late,early,reason failed reason 7@312";
-    trace dir "unwind_last" "${packet} middle,early,late,reason failed reason 7@310"
-  )
-
-// A fresh literal with an expected type has the same cleanup as a
-// direct call. Only the successful call drops a complete packet.
-let target_drops : str -> () / async, fail str, process :=
-  | dir -> (
-    let drops := "packet,packet,packet,end destroys middle,late,early,reason";
-    trace dir "target_call"   "${drops} failed reason 7@303";
-    trace dir "target_bound"  "${drops} failed reason 7@304";
-    trace dir "target_result" "${drops} failed reason 7@305";
-    let done  := "end,end,end,end destroys packet,late,middle,early logs called";
-    let value := "packet (a early 4, b middle 2, c late 6, d 9)";
-    trace dir "target_complete" "${done} value ${value}"
-  )
-
-let trace : str -> str -> string -> () / async, fail str, process :=
-  | dir id expected -> (
-    check_trace dir id;
-    let run :=
-      program "${dir}defaults-run"
-        |> with_argument "--destroy"
-        |> with_argument "${dir}";
-    expect_output run id 0 "entries 0 body - drops ${expected}\n"
-  )
-
-let check_trace : str -> str -> () / async, fail str, process :=
-  | dir id -> (
-    let check :=
-      program "${dir}defaults-run"
-        |> with_argument "--check"
-        |> with_argument "${dir}"
-        |> with_input_from "tests/compiler/defaults/pins/${id}.lyr";
-    expect_output check id 0 "accepted\n"
-  )
 
 // Stage the group's binary output before starting the controls. A failed
 // group may already have written valid rows. Never compare that prefix.
@@ -322,6 +246,7 @@ let row_fields : str -> () / async, fail str, process :=
   | path -> (
     verdicts path;
     scenario_detail path;
+    diagnostic_keys path;
     adjacent_verdicts path;
     accepted_neighbor path;
     offsets path;
@@ -391,6 +316,33 @@ let accepted_neighbor : str -> () / async, fail str, process :=
     check
       path "accepted offset" "x accepted@39${end}" 1
       "x replay FAIL verdict: differs from the status\n"
+  )
+
+// Keep the actual verdict fixed. Swapping the key used to leave the
+// entire listing unchanged, including the diagnostic word.
+let diagnostic_keys : str -> () / async, fail str, process :=
+  | path -> (
+    let row  := "{\"id\":\"x\",\"neighbor\":\"y\",\"status\":";
+    let bad  := "x rejected type@103\n${row}\"rejected\"";
+    let gap  := "x unsupported generic@218\n${row}\"unsupported\"";
+    let end  := "}\n// row x\n";
+    let both := ",\"rule\":\"type\",\"feature\":\"generic\"${end}";
+    let rule := "x replay FAIL rows: expected a rule\n";
+    check path "no rule" "${bad}${end}" 1 "${rule}";
+    check path "empty rule" "${bad},\"rule\":\"\"${end}" 1 "${rule}";
+    check path "swapped rule" "${bad},\"feature\":\"type\"${end}" 1 "${rule}";
+    check path "extra feature" "${bad}${both}" 1 "${rule}";
+    unsupported_keys path gap end both
+  )
+
+let unsupported_keys :
+  str -> string -> str -> string -> () / async, fail str, process :=
+  | path gap end both -> (
+    let feature := "x replay FAIL rows: expected a feature\n";
+    check path "no feature" "${gap}${end}" 1 "${feature}";
+    check path "empty feature" "${gap},\"feature\":\"\"${end}" 1 "${feature}";
+    check path "extra rule" "${gap}${both}" 1 "${feature}";
+    check path "swapped feature" "${gap},\"rule\":\"generic\"${end}" 1 "${feature}"
   )
 
 // A correct listing alone cannot tell whether the comparator checked

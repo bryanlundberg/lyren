@@ -117,16 +117,44 @@ let check_fixture : bytes -> u32 -> u32 -> (u32, u32) -> u32 / io, fail str, div
   | _ _ _ (said, end) when said = end -> fail "verdict: missing for a fixture"
   | input start stop (said, end) -> (
     let status := row_field input (bytes "\"status\"") start stop;
-    let (named, last) := row_field input (bytes "\"rule\"") start stop;
-    let rule := match last - named with
-      | 0 -> row_field input (bytes "\"feature\"") start stop
-      | _ -> (named, last);
     let (other, finish) := row_field input (bytes "\"neighbor\"") start stop;
-    let shown := compare_verdict input (said, end) status rule (other < finish);
+    let rule     := row_field input (bytes "\"rule\"")    start stop;
+    let feature  := row_field input (bytes "\"feature\"") start stop;
+    let adjacent := other < finish;
+    let expected := expected_detail input status adjacent rule feature;
+    let shown    := compare_verdict input (said, end) status expected adjacent;
     span input (said, shown);
     emit (bytes "\n");
     1
   )
+
+// A scenario can leave both fields out. A neighbor names its diagnostic
+// in the field for its status, even when the two words would print alike.
+let expected_detail :
+  bytes -> (u32, u32) -> bool -> (u32, u32) -> (u32, u32) ->
+    (u32, u32) / fail str, diverge :=
+  | input status adjacent (i, j) (k, l) -> (
+    let rejected    := word input status (bytes "rejected");
+    let unsupported := word input status (bytes "unsupported");
+    match adjacent with
+      | true when rejected    -> (
+        match i < j ∧ ¬(k < l) with
+          | true  -> (i, j)
+          | false -> fail "rows: expected a rule"
+      )
+      | true when unsupported -> (
+        match k < l ∧ ¬(i < j) with
+          | true  -> (k, l)
+          | false -> fail "rows: expected a feature"
+      )
+      | _ when i < j -> (i, j)
+      | _            -> (k, l)
+  )
+
+let word : bytes -> (u32, u32) -> bytes -> bool / diverge :=
+  | input (i, j) text when j - i = slice.len text ->
+    bytes_match input i text 0 (slice.len text)
+  | _ _ _ -> false
 
 let span : bytes -> (u32, u32) -> () / io, fail str :=
   | input (i, end) when i ≤ end ∧ end ≤ slice.len input -> emit input[i..end]
@@ -306,10 +334,9 @@ let compare_verdict :
   // A bare id has no separator. Reject it before subtracting span ends.
   | _ (said, stop) _ _ _ when stop < said   -> fail "verdict: differs from the status"
   | input (said, stop) status rule adjacent -> (
-    let accepted := bytes "accepted";
-    let entries  := bytes " entries ";
-    let verb     := part_end input verdict_word said stop;
-    let noun     := match stop - verb with
+    let entries := bytes " entries ";
+    let verb    := part_end input verdict_word said stop;
+    let noun    := match stop - verb with
       | 0 -> verb
       | _ -> part_end input verdict_detail (verb + 1) stop;
     let (start, end) := rule;
@@ -317,9 +344,7 @@ let compare_verdict :
     let rule_ok   := match start < end with
       | true  -> verb < stop ∧ same_part input (verb + 1) noun rule
       | false -> true;
-    let is_accepted := match decide_bool (verb - said = slice.len accepted) with
-      | true  -> bytes_match input said accepted 0 (slice.len accepted)
-      | false -> false;
+    let is_accepted := word input (said, verb) (bytes "accepted");
     match status_ok with
       | false           -> fail "verdict: differs from the status"
       | _ when ¬rule_ok -> fail "verdict: names another rule"

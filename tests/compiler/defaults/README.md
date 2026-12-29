@@ -159,7 +159,9 @@ expected answers.
   rows.txt pins them, and each rejected row has an accepted neighbor below
   that differs in one place.
 - An adjacent case names the rule of its rejection in `rule` and the
-  missing feature of an unsupported program in `feature`. Adjacent cases
+  missing feature of an unsupported program in `feature`. Supply exactly
+  one nonempty detail for these cases. Swapping keys used to leave the
+  entire listing unchanged, even for `byte` and `generalized`. Adjacent cases
   are only checked. An accepted adjacent verdict ends at `accepted`.
   A rejection or unsupported verdict uses a space before the detail.
   The standalone comparator used to accept `rejected@type@39` and

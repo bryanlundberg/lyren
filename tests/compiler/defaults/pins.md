@@ -79,7 +79,7 @@ the helper to consume the handle would leave the packet incomplete.
 
 The `unwind` pins distinguish the order of two drops in the same frame.
 The [normal listing](pins.txt) reports `pair,pair,end` in all three.
-The [controls](controls.lyr) also check the declaration names reported by
+The [destruction checks](probes/probes.lyr) compare the declaration names reported by
 [evaluator request D](../../../lyren/interpret/README.md). If both
 fields are explicit or both are omitted, construction acquires left
 then right. Supplying just the second field acquires right before the
