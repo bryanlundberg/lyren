@@ -1,0 +1,129 @@
+// The T request prints D and a sequence of facts, or one diagnostic.
+// Read the entire reply before the harness compares its observation.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+// The name at the offset of the last declaration must occur exactly
+// once there. A later use of the same spelling has its own offset.
+let {pub} interface_span :
+  bytes -> bytes -> u32 -> u32 -> option (u32, u32) / diverge :=
+  | reply source name end when name < end ∧ end ≤ slice.len source ∧ at reply 0 68 ->
+    facts reply source name end 1 none
+  | _ _ _ _ -> none
+
+let facts :
+  bytes -> bytes -> u32 -> u32 -> u32 -> option (u32, u32) ->
+    option (u32, u32) / diverge :=
+  | reply _ _ _ i found when i = slice.len reply -> found
+  | reply source name end i found -> match decimal reply i with
+    | some (pos, tab) when at reply tab 9 ∧ pos < slice.len source -> (
+      let start := tab + 1;
+      let after := field_end reply start;
+      let first := after + 1;
+      let last  := field_end reply first;
+      match after with
+        | _ when start < after ∧ at reply after 9 ∧ first < last ∧ at reply last 10 -> (
+          match decide_bool (pos = name) with
+            | false -> facts reply source name end (last + 1) found
+            | true when unclaimed found ∧ same_name reply start after source name end ->
+              facts reply source name end (last + 1) (some (first, last))
+            | _ -> none
+        )
+        | _ -> none
+    )
+    | _                                                            -> none
+
+let unclaimed : option (u32, u32) -> bool :=
+  | none   -> true
+  | some _ -> false
+
+let same_name : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | _ i stop _ j end when i = stop -> decide_bool (j = end)
+  | a i stop b j end when i < slice.len a ∧ j < end ∧ j < slice.len b -> (
+    match decide_bool (a[i] = b[j]) with
+      | true  -> same_name a (i + 1) stop b (j + 1) end
+      | false -> false
+  )
+  | _ _ _ _ _ _ -> false
+
+let field_end : bytes -> u32 -> u32 :=
+  | text i when i < slice.len text -> (
+    match text[i] with
+      | 9  -> i
+      | 10 -> i
+      | 13 -> i
+      | _  -> field_end text (i + 1)
+  )
+  | _ i -> i
+
+// Case rules have the same spelling as the code before the offset.
+let {pub} rule_code : bytes -> bool / diverge :=
+  | rule when at rule 0 69 -> (
+    match decimal rule 1 with
+      | some (code, end) when 0 < code -> decide_bool (end = slice.len rule)
+      | _                              -> false
+  )
+  | _                      -> false
+
+// Return the end of the code, the source position and the beginning
+// of the optional message. The final LF belongs to the one diagnostic.
+let {pub} diagnostic : bytes -> u32 -> option (u32, u32, u32) / diverge :=
+  | reply length when at reply 0 69 -> (
+    match decimal reply 1 with
+      | some (code, sign) when 0 < code ∧ at reply sign 64 -> (
+        match decimal reply (sign + 1) with
+          | some (offset, stop) when offset ≤ length -> message reply sign offset stop
+          | _                                        -> none
+      )
+      | _                                                  -> none
+  )
+  | _ _ -> none
+
+let message : bytes -> u32 -> u32 -> u32 -> option (u32, u32, u32) :=
+  | reply sign offset stop
+    when at reply stop 10 ∧ decide_bool (stop + 1 = slice.len reply) ->
+      some (sign, offset, stop)
+  | reply sign offset stop when at reply stop 32 -> (
+    let start := stop + 1;
+    let end   := field_end reply start;
+    match end with
+      | _
+        when start < end ∧ at reply end 10 ∧ decide_bool (end + 1 = slice.len reply) ->
+          some (sign, offset, start)
+      | _ -> none
+  )
+  | _ _ _ _ -> none
+
+// A single zero stands alone. Bound each decimal step before it wraps.
+let decimal : bytes -> u32 -> option (u32, u32) / diverge :=
+  | text i when i < slice.len text -> (
+    let c := u32 text[i];
+    match c with
+      | 48 -> some (0, i + 1)
+      | _ when 48 < c ∧ c < 58 -> reply_digits text (i + 1) (c - 48)
+      | _                      -> none
+  )
+  | _ _ -> none
+
+let reply_digits : bytes -> u32 -> u32 -> option (u32, u32) / diverge :=
+  | text i n when i < slice.len text -> (
+    let c := u32 text[i];
+    match c with
+      | _ when c < 48        -> some (n, i)
+      | _ when 57 < c        -> some (n, i)
+      | _ when n < 429496729 -> reply_digits text (i + 1) (10 * n + (c - 48))
+      | _ when decide_bool (n = 429496729) ∧ c ≤ 53 ->
+        reply_digits text (i + 1) (10 * n + (c - 48))
+      | _                                           -> none
+  )
+  | _ i n -> some (n, i)
+
+let at : bytes -> u32 -> u32 -> bool :=
+  | text i c when i < slice.len text -> decide_bool (u32 text[i] = c)
+  | _ _ _ -> false

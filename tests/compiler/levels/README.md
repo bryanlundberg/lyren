@@ -23,14 +23,19 @@ than the type that the last declaration is written with. The shared
 checked phase yet, so this adapter keeps its own reader for the family.
 
 The replay sends each source to the filter with request byte T and
-words its verdict as the case words the expected one.
+words its verdict as the case words the expected one. The
+[full Lyren reader](replies/replies.lyr) checks complete LF-terminated
+records. Codes and offsets use the checker’s decimal spelling, with no
+leading zeros or wraparound. A diagnostic can point just past the last
+byte of the source. A fact must point inside it.
 
 - `accepted: <type>` needs exit status 0 and `D` followed by the checked
   occurrences. The type is the one printed for the program's last
-  declaration, the interface a client sees.
+  declaration, the interface a client sees. Exactly one fact must give
+  that offset and it must spell the declaration’s name.
 - `rejected E<code> at <source> on line <n>: <message>` needs exit status
   1 and one diagnostic `E<code>@<offset>`. The source is the name at the
-  offset or another single byte there, and the message is the rest of
+  offset or a single UTF-8 scalar there, and the message is the rest of
   the line, left out when the checker prints none.
 - `blocked E39 at ...` is the same for E39, the checker's code for a
   source, arena or depth limit. A check stopped by a limit is incomplete,
