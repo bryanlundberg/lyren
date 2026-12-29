@@ -5,11 +5,11 @@ let env.core.(
   array.(vec),
   effect.(attempt, state),
   mem.(alloc, arena, mut),
-  num.(u8),
+  num.(u8, u32),
   result.(err, ok),
   text.(str, string),
 )
-let env.std.(encoding.hex, encoding.percent)
+let env.std.(encoding.hex, encoding.percent, text)
 
 let env.std.testing.(expect, it, missed, suite)
 
@@ -72,6 +72,10 @@ let main :=
       means "ab%c3(" "stands for bytes that are no text at offset 2"
       bytes_of "xy%2g" "has no hexadecimal digit at offset 4"
       means "é%20日" "é 日"
+    with it "writes across chunk boundaries and unchanged spans"
+      encode_chunks ()
+    with it "keeps prefixes on tight arenas and long decoded runs"
+      decode_chunks_and_oom ()
 
 let spells : str -> string -> () / missed :=
   | text wanted -> expect (percent.encode text) wanted
@@ -104,3 +108,80 @@ let put : mut {r} (vec u8) -> str -> string -> () / alloc, state r, missed :=
   | xs source wanted -> match with (attempt hex.problem) (percent.into xs source) with
     | ok _    -> expect "fine" wanted
     | err why -> expect (hex.message why) wanted
+
+let spaces_ok : u32 -> () / missed :=
+  | n -> (
+    let src  := text.repeat n " ";
+    let want := text.repeat n "%20";
+    spells (string.view src) want
+  )
+
+let encode_chunks : () -> () / missed :=
+  | () -> (
+    spaces_ok 8;
+    spaces_ok 9;
+    spaces_ok 63;
+    spaces_ok 64;
+    spaces_ok 85;
+    spaces_ok 86;
+    let a253 := text.repeat 253 "a";
+    let a254 := text.repeat 254 "a";
+    let a40  := text.repeat 40  "a";
+    let b40  := text.repeat 40  "b";
+    let s84  := text.repeat 84  " ";
+    let e84  := text.repeat 84  "%20";
+    spells (string.view "${string.view a253} ") "${string.view a253}%20";
+    spells (string.view "${string.view a254} ") "${string.view a254}%20";
+    spells (string.view a40) "${string.view a40}";
+    spells (string.view "${string.view a40} ") "${string.view a40}%20";
+    spells (
+      string.view " ${string.view a40} ${string.view b40}"
+    ) "%20${string.view a40}%20${string.view b40}";
+    // Byte 1 of é (%C3) finishes chunk 1 (255 bytes), leaving continuation byte 0xA9
+    // at chunk 2 start before a 40-byte unreserved run.
+    spells (
+      string.view "${string.view s84}\u{e9}${string.view a40}"
+    ) "${string.view e84}%C3%A9${string.view a40}"
+  )
+
+let decode_chunks_and_oom : () -> () / alloc, missed :=
+  | () -> (
+    // Full vec (len = cap = 8) in an exhausted 15-slot arena (1 + 2 + 4 + 8 = 15).
+    full_oom "%41%42%43%44%45%46%47%48" "finds no room for its bytes at offset 0";
+    full_oom "0123456789abcdef0123"     "finds no room for its bytes at offset 0";
+    full_oom "a%zz" "finds no room for its bytes at offset 0";
+    full_oom "%zz"  "has no hexadecimal digit at offset 1";
+    // Partially full vec (len = 8, cap = 16) in a 31-slot arena (1 + 2 + 4 + 8 + 16 = 31).
+    partial_oom
+      "0123456789abcdef" "finds no room for its bytes at offset 8"
+      "61616161616161613031323334353637";
+    partial_oom
+      "%41%42%43%44%45%2g" "has no hexadecimal digit at offset 17"
+      "61616161616161614142434445";
+    // Long decoded run crossing 128-byte chunk cap and 16+ byte direct literal run.
+    let e130 := text.repeat 130 "%41";
+    let w130 := text.repeat 130 "A";
+    let pad  := text.repeat 40  "0";
+    means (
+      string.view "${string.view e130}${string.view pad}%42"
+    ) "${string.view w130}${string.view pad}B"
+  )
+
+let full_oom : str -> string -> () / alloc, missed :=
+  | source wanted -> (
+    let room := arena 15;
+    let xs : vec u8 := mut (vec.empty_in room ());
+    put xs "aaaaaaaa" "fine";
+    put xs source     wanted;
+    expect (hex.encode hex.lower (vec.view xs)) "6161616161616161"
+  )
+
+let partial_oom : str -> string -> string -> () / alloc, missed :=
+  | source wanted kept_hex -> (
+    let room := arena 31;
+    let xs : vec u8 := mut (vec.empty_in room ());
+    put xs "aaaaaaaa0" "fine";
+    let _ := vec.pop xs;
+    put xs source wanted;
+    expect (hex.encode hex.lower (vec.view xs)) kept_hex
+  )
