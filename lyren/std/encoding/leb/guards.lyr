@@ -2,11 +2,13 @@
 // every remaining byte. A rejected write must preserve the entire slice.
 let env.core.(
   array.(slice),
+  bool.(bool, false, true),
   effect.(state),
   mem.(mut, ref),
   num.(u8, u32),
   option.(none, option, some),
 )
+let env.std.encoding.leb.(write_signed, write_unsigned)
 
 let {package} prepare : mut (slice u8) -> () / state :=
   | row -> frame row 63
@@ -43,14 +45,31 @@ let {package} filled : ref (slice u8) -> ref (slice u8) -> option u32 -> u32 :=
   | row expected (some stop) when stop = slice.len row -> written row stop expected 0
   | _ _ _ -> 0
 
-let {package} refused : ref (slice u8) -> option u32 -> u32 :=
-  | row none   -> intact row 0
-  | _ (some _) -> 0
+// A partial write can match one pad. Try each short slice with both.
+let {package} short_write : mut (slice u8) -> bool -> u32 -> u32 -> u32 / state :=
+  | row signed word at -> (
+    let marked := attempt_write row signed word at 63;
+    let blank  := attempt_write row signed word at 0;
+    marked * blank
+  )
 
-let intact : ref (slice u8) -> u32 -> u32 :=
-  | row i when i = slice.len row -> 1
-  | row i when i < slice.len row ∧ (row[i] = mark 63 i) -> intact row (i + 1)
-  | _ _ -> 0
+let attempt_write : mut (slice u8) -> bool -> u32 -> u32 -> u8 -> u32 / state :=
+  | row signed word at pad -> (
+    frame row pad;
+    let result := match signed with
+      | true  -> write_signed   row word at
+      | false -> write_unsigned row word at;
+    refused row pad result
+  )
+
+let {package} refused : ref (slice u8) -> u8 -> option u32 -> u32 :=
+  | row pad none -> intact row pad 0
+  | _ _ (some _) -> 0
+
+let intact : ref (slice u8) -> u8 -> u32 -> u32 :=
+  | row _ i when i = slice.len row -> 1
+  | row pad i when i < slice.len row ∧ (row[i] = mark pad i) -> intact row pad (i + 1)
+  | _ _ _ -> 0
 
 // Keep the blank and marked rows. The third has two leading guards and
 // room for a suffix even when the word takes five bytes.
