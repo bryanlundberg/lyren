@@ -537,23 +537,32 @@ let renamed_word : bytes -> bytes -> u32 -> bool :=
     | 0 -> 0 < find_declared g b name
     | _ -> true
 
-// The capacity of an arena, which a numeral gives, and the region of the next local
-// provider. named is where a numeral that is no u32 is a type error.
+// Argument arenas open before the arguments run. Read only a numeral or an
+// immutable word already in scope, so no effect can run ahead of its turn.
 let arena_room : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b value named -> (
     let count    := load_word g 88;
     let capacity := next_sibling b (first_child b value);
-    let start    := node_start b capacity;
-    let (status, _) := literal_value b start (node_end b capacity) 0;
+    let at       := node_start b named;
     match true with
-      | _ when opposite (node_kind b capacity = tree_number) ->
-        not_lowered g (node_start b named)
-      | _ when 0 < next_sibling b capacity -> not_lowered g (node_start b named)
-      | _ when status = literal_wide       -> mistyped g b named
-      | _ when 0 < status -> not_lowered g start
+      | _ when capacity = 0                -> not_lowered g at
+      | _ when 0 < next_sibling b capacity -> not_lowered g at
       | _ when count = local_region_limit ->
-        failed_pair (exceeded g exceeded_local_providers (node_start b named))
-      | _                                 -> (capacity, region_bit count)
+        failed_pair (exceeded g exceeded_local_providers at)
+      | _ when node_kind b capacity = tree_name   -> match find_local g b capacity with
+        | 0 -> not_lowered g at
+        | n when local_type g (n - 1) = type_word ->
+          (local_operand g (n - 1), region_bit count)
+        | _                                       -> not_lowered g at
+      | _ when node_kind b capacity = tree_number -> (
+        let start := node_start b capacity;
+        let (status, _) := literal_value b start (node_end b capacity) 0;
+        match status with
+          | 0 -> (capacity, region_bit count)
+          | _ when status = literal_wide -> mistyped g b named
+          | _                            -> not_lowered g start
+      )
+      | _                                         -> not_lowered g at
   )
 
 // A test prints the name of the provider in its events. A program prints none, and S0

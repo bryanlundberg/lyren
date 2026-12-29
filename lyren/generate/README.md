@@ -507,7 +507,11 @@ is checked against a written result, so `let b : bool := 3;` is rejected for typ
 and `let s : str := "a";` lends the literal's text. In a sequence, `let _ := with h;`
 protects the rest of the sequence with the handler `h`, as `let _ := with (alloc r);`
 and `let _ := with attempt;` do, and `let a := arena 3;` opens a [local
-provider](lowering.md) for the rest. An argument `arena n` opens one for its call, as
+provider](lowering.md) for the rest. The binding can give its type explicitly,
+as in `let a : provider := arena slots;`. The capacity can be a numeral or an
+immutable local `u32`. The [reservation program](../../tests/programs/reservation.lyr)
+tries pools of one and zero slots and retries in the outer pool only on failure.
+An argument `arena n` opens one for its call, as
 in `count (arena 1)`, and a call whose result still reaches it is unsupported. A match
 takes an integer subject and arms, guarded
 or not: numerals of its type that no earlier arm without a guard names, then a final `_`
@@ -625,8 +629,7 @@ the bounds and what the generated operations cost.
 ## Not yet
 
 What the [handlers](../elaborate/handlers.md) of a program do not take, naming a
-handler's input as in `let x := with h;`, a written type of a
-local provider, as in `let p : provider := arena 3;`, inputs of handler type,
+handler's input as in `let x := with h;`, inputs of handler type,
 constructor clauses that take values of several types, as in
 `new u32 with | (n : u8) -> 1 | (n : u32) -> n`,
 several clauses without a pattern but for those of one input `(p : t)` or one tuple

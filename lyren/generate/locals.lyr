@@ -182,14 +182,15 @@ let arena_within : bytes -> bytes -> u32 -> u32 :=
   | g b binding -> (
     let patterns := first_child b binding;
     let written  := next_sibling b patterns;
-    let unnamed  := match node_kind b written = tree_signature with
-      | true  -> 0
-      | false -> unnamed_arena g b written;
-    match unnamed with
-      | 0 when takes_apart b patterns               -> 0
-      | 0 when node_kind b written = tree_signature -> 0
-      | 0 when arena_value b written                -> written
-      | _                                           -> unnamed
+    let typed    := node_kind b written = tree_signature;
+    let value    := match typed with
+      | true  -> next_sibling b written
+      | false -> written;
+    match true with
+      | _ when takes_apart b patterns -> 0
+      | _ when makes_arena g b value  -> unwrapped b value
+      | _ when typed -> 0
+      | _            -> unnamed_arena g b value
   )
 
 // The rest of the sequence stands inside such a scope, one level deeper.
@@ -211,16 +212,23 @@ let open_scope : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32) :=
     let after    := next_sibling b patterns;
     let at       := node_start b binding;
     let arena    := arena_within g b binding;
-    let kind     := match arena = after with
-      | true  -> type_provider
-      | false -> type_alloc;
+    let typed    := node_kind b after = tree_signature;
     match true with
       | _ when rest = 0 -> not_lowered g at
-      | _ when node_kind b after = tree_signature   -> not_lowered g at
-      | _ when node_detail b binding = binding_with ->
-        handled_rest g b binding pattern after rest trailing at
+      | _ when node_detail b binding = binding_with -> match typed with
+        | true  -> not_lowered g at
+        | false -> handled_rest g b binding pattern after rest trailing at
       | _ when opposite (node_kind b pattern = tree_name) -> not_lowered g at
-      | _ -> open_local g b pattern arena kind rest trailing
+      | _ when typed -> (
+        let written := binding_type g b (first_child b after) 0;
+        let _       := checked_type g b arena type_provider written;
+        match generation_failed g with
+          | true  -> (0, 0)
+          | false -> open_local g b pattern arena type_provider rest trailing
+      )
+      | _ when arena = unwrapped b after ->
+        open_local g b pattern arena type_provider rest trailing
+      | _ -> open_local g b pattern arena type_alloc rest trailing
   )
 
 // let x := e; binds one name or the wildcard, let x : t := e; does so with the type t,
@@ -318,7 +326,7 @@ let bind_general : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // let x : t := e; checks e against the written type t, as a body is checked
 // against a written result, so x : str lends the text of a literal. A local
-// provider takes no written type yet. The marks are those of initial_value.
+// arena opens in open_scope. The marks are those of initial_value.
 let lower_typed : bytes -> bytes -> u32 -> (u32, u32, u32) :=
   | g b signature -> (
     let (value, marks) := initial_value g b (next_sibling b signature);

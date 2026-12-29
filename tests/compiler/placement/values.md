@@ -100,7 +100,9 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | typed_mismatch | `let b : bool := 3;`. | rejected type at `3` |
 | typed_string | A string input as a local of type `str`. | rejected type at `t` |
 | typed_match | A match of literals as a local of type `str`. | `value 4` |
-| typed_provider | `let p : provider := arena 3;`. | unsupported expression at `arena` |
+| typed_provider | `let p : provider := arena 3;`. | `value 4` |
+| typed_arena_escape | A box leaves the scope of its typed provider. | rejected region at `p` |
+| typed_arena_mismatch | A provider bound as a `u32`. | rejected type at `arena` |
 | typed_instance | A local of a sum of `bool`. | `value 3` |
 | bit_model | `&`, `\|`, `^`, `~`, a shift each way and a mask of low bits, on 0, 2^31 and 2^32 - 1 and on eleven random pairs. | the lines that Python's integers give |
 | bit_widths | The same operators, a mask and a `\|` with a numeral in hex and both shifts at `u8`, `i8`, `u16`, `i16` and `i32`, at the ends of each and on drawn pairs. | the lines that Python's integers give |
@@ -358,7 +360,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | arena_hex_local | `arena 0x2` as a local. | `value 3` |
 | arena_scope | `with (alloc (arena n))`, one inside another and twice in a row. | `arena+N` before each `arena-N`, then `value 12` |
 | arena_handler | `let h := alloc (arena 2);` serves two scopes. | `h+1 h-1 h+2 h-2`, then `value 8` |
-| arena_computed | A local as the capacity. | unsupported expression at `arena n` |
+| arena_computed | A local as the capacity. | `value 3` |
 | arena_passed | `count (arena 1)`, whose arena lasts for the call. | `arena+1 arena-1`, then `value 7` |
 | closure_name | `compose inc (compose inc (compose inc inc))`, which nests `compose` in itself. | `value 7` |
 | closure_held | Clauses that hold a word, a text and another clause, before `k` is bound again. | `log n2n2.`, then `value 126` |
@@ -510,8 +512,7 @@ text_full, text_count and text_bytes, whose runs give their texts, so limit 12 i
 generator's own. It accepts text_mixed and text_log_str: the literal of the first
 arm takes the `str` of the second one. text_applied and text_hole_str are unsupported there too,
 at the same offsets. It accepts typed_word, typed_text, typed_match and
-typed_provider, and the runs of the first three give the same values and
-log, and that of typed_provider gives 4. It rejects typed_mismatch and
+typed_provider. The runs give the same values and log. It rejects typed_mismatch and
 typed_string at the generator's offsets. It accepts the first four int
 programs, int_option, int_hex and int_field, whose runs give the same values
 and logs, does not read the recursion of int_tail, and rejects int_wide,
