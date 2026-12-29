@@ -242,6 +242,13 @@ Even an explicit `settings` value cannot pass through a unit-only
 constructor. The unit clause and a plain wrapper over the same payload
 return identical records with one drop each.
 
+The `scope` pins compare value labels and field declarations at
+[module scope](../../../lyren/.x/spec/07-defaults.md#values-at-module-scope).
+The value of `y` comes from the outer `x` at module scope, in a block and
+with an expected record type. A typed field makes the earlier `x` visible
+to the next initializer. Without an outer binding the value must fail at
+the reference to `x`.
+
 cases.jsonl takes no new rows, since new test data stays out of JSONL.
 A pinned program in [pins/](pins/) has no expect field. Its line in
 pins.txt states the whole observation instead: the checker's verdict
@@ -306,6 +313,11 @@ suites when adding a pin.
 | [custom_value](pins/custom_value.lyr) | bypass | An explicit payload is also refused. |
 | [custom_unit](pins/custom_unit.lyr) | direct | The unit entry constructs the payload. |
 | [custom_plain](pins/custom_plain.lyr) | plain | A plain wrapper takes the same record. |
+| [scope_file](pins/scope_file.lyr) | depend | Module labels leave x at 9. |
+| [scope_local](pins/scope_local.lyr) | depend | Block labels also leave x at 9. |
+| [scope_target](pins/scope_target.lyr) | depend | The record target preserves lookup. |
+| [scope_field](pins/scope_field.lyr) | depend | A declared field makes y read 1. |
+| [scope_missing](pins/scope_missing.lyr) | depend | A label cannot define x. |
 
 ## Controls
 
