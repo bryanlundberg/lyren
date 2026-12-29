@@ -281,6 +281,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | float_whole | The greatest `f64` below 2^64. | `value 18446744073709549568` |
 | float_infinity | `f64 (-1e400)`. | `value -inf` |
 | float_passed | An `f64` in calls, a match with a guard and an instance beside one at `f32`. | `value 0x1.6p+1` |
+| float_fast_mixed, float_fast_select | The checker rejects mixed arithmetic. The evaluator dispatches by profile and width. | rejected type at `y`, `value (2, 1, 3)` |
 | float_mixed | `x < n` of an `f64` and a `u32`. | rejected type at `n` |
 | float_wider | An `f32` where a call takes an `f64`. | rejected type at `f32` |
 | float_guess | `n < x` of an `f64` after `let n := 3;`. | unsupported expression at `x` |
@@ -594,11 +595,10 @@ The checker accepts name_float, float_relation, name_input, name_held, name_exac
 name_passed, whose run gives a function, which prints as `other`. It rejects
 name_member and name_value at the same offsets.
 
-It accepts float_rounded, float_order, float_least, float_whole, float_infinity,
-float_passed, float_sum, float_arithmetic, float_invalid and float_quotient, whose
-runs give the same values, and float_guess, whose run gives `true`. It rejects
-float_mixed and float_wider at the same offsets and float_whole_quotient, and
-leaves float_pattern and float_bounded unsupported.
+Runs agree for float_rounded, float_order, float_least, float_whole, float_infinity,
+float_passed, float_sum, float_arithmetic, float_invalid and float_quotient.
+The checker accepts float_guess (`true`), rejects float_mixed and float_wider at the same offsets
+and float_whole_quotient, and leaves float_pattern and float_bounded unsupported.
 
 Runs agree for cell_region, cell_second, cell_give, cell_contents, cell_named,
 cell_unmade, cell_piped, cell_piped_write, cell_result and cell_hidden (3).

@@ -371,7 +371,8 @@ Any of these may have a [module](../elaborate/modules.md) of its
 own and write its binding scope, as `let {pub} f := ...` does.
 
 An input's type is an integer of 1 to 128 bits, as `u8`, `i33` or `u128`, `nat`, `int`,
-`f32`, `f64`, `float 32`, `float 64`, `bool`, `str`, `string`, `option t`, `provider`, a
+`f32`, `f64`, `float 32`, `float 64`, [fast formats](../interpret/floats.md#fast-types)
+without contraction, `bool`, `str`, `string`, `option t`, `provider`, a
 cell `cell t` or `atomic t`, a box `box t` of anything but unit, `rc t`, `arc t`, `mutex
 t`, `guard t` or a declared sum, applied or not, or the input is `()`, which matches
 unit. A loan is `ref t` or `ref {r} t`, or `mut t` of anything but a cell. The prelude's
