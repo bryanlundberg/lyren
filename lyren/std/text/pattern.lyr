@@ -16,11 +16,11 @@ let env.package.text.copy
 let env.package.text.list.(reversed)
 
 let env.package.text.rules.glob_signs.(
-  character_next, class_open, class_start, ending, escaped_size, escape_tail,
-  item_at, items_end, literal, literal_fields, range_fields, incomplete_escape,
-  descending, ordered, name_next, nothing, question, recursive_name, retry_character,
-  component_end, component_start, last_characters, last_names, next_literal, next_range,
-  retry_name, sign_at, star,
+  character_next, class_open, class_start, ending, escaped_size, escape_tail, item_at,
+  items_end, literal, literal_fields, range_fields, incomplete_escape, descending,
+  ordered, name_next, nothing, question, recursive_name, retry_character, component_end,
+  component_range, component_start, last_characters, last_names, next_literal,
+  next_range, retry_name, sign_at, star,
 )
 
 // The sign * or one character of a set.
@@ -228,23 +228,32 @@ let try_character : bytes -> u32 -> [item] -> u32 -> bool :=
     match more with
       | false -> false
       | true  ->
-        let start := match first_set back with
-          | characters.only   code   -> next_literal text stop next code
-          | characters.among  ranges -> range_start text stop next ranges false
-          | characters.except ranges -> range_start text stop next ranges true
-          | characters.any           -> next
+        let start := candidate text stop next (first_set back) false
         covers text stop back start back start
+
+// Both kinds of star can skip impossible starts. A double star can
+// resume only at the beginning of a component.
+let candidate : bytes -> u32 -> u32 -> characters.set -> bool -> u32 :=
+  | text stop at set names -> match set with
+    | characters.only code     -> match names with
+      | true  -> component_start text at code
+      | false -> next_literal text stop at code
+    | characters.among  ranges -> range_start text stop at ranges false names
+    | characters.except ranges -> range_start text stop at ranges true  names
+    | characters.any -> at
 
 // A range alone decides membership. With several ranges, leave
 // the entire set to characters.has at the next character.
-let range_start : bytes -> u32 -> u32 -> [characters.range] -> bool -> u32 :=
-  | text stop at ranges outside -> match ranges with
+let range_start : bytes -> u32 -> u32 -> [characters.range] -> bool -> bool -> u32 :=
+  | text stop at ranges outside names -> match ranges with
     | [] -> at
     | [first, ..rest] -> match rest with
       | [_, .._] -> at
       | [] ->
         let characters.range (low, high) := first
-        next_range text stop at low high outside
+        match names with
+          | true  -> component_range text at low high outside
+          | false -> next_range text stop at low high outside
 
 // The first item constrains which retry positions can match.
 // An empty pattern and a star impose no restriction on that search.
@@ -308,17 +317,14 @@ let try_name : bytes -> [name] -> u32 -> bool :=
       | false -> false
       | true  -> attempt_names text back next
 
-// If the next name begins with a literal, it cannot match an empty
-// component. Keep the candidate as the retry point for later failures.
+// Keep the candidate as the retry point for later failures.
 let attempt_names : bytes -> [name] -> u32 -> bool :=
   | text names at ->
     let start := match names with
       | [] -> at
       | [first, .._] -> match first with
-        | several -> at
-        | single items -> match first_set items with
-          | characters.only code -> component_start text at code
-          | _                    -> at
+        | several      -> at
+        | single items -> candidate text (size text) at (first_set items) true
     leads text names start names start
 
 // The pattern that stands for one text alone, with a \ before each sign that

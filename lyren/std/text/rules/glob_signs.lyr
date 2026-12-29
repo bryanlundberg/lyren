@@ -132,7 +132,7 @@ let {pub} component_end : ref (slice u8) -> u32 -> u32 :=
 let {pub} component_start : ref (slice u8) -> u32 -> u32 -> u32 :=
   | text _ 47 -> slice.len text + 1
   | text at code when code < 128 -> ascii_name (slice.len text) text at code
-  | text at code                 -> other_name (slice.len text) text at code
+  | text at code                 -> component_range text at code code false
 
 // An ASCII match cannot fall within a multibyte character. Skip the
 // rest of the name if the first hit is inside it.
@@ -149,15 +149,30 @@ let ascii_name : u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
   )
   | _ text _ _ -> slice.len text + 1
 
-// Decode at component boundaries only. A damaged byte has its own
-// character code, distinct from a real replacement character.
-let other_name : u32 -> ref (slice u8) -> u32 -> u32 -> u32 :=
-  | left text at code when 0 < left ∧ at < slice.len text -> (
-    match read_character text at with
-      | some (c, _) when c = code -> at
-      | _ -> other_name (left - 1) text (component_end text at + 1) code
+// A leading class consumes a character. Even a negated class that
+// admits slash cannot match an empty component. Decode only the first
+// character so damaged bytes stay distinct from replacement characters.
+let {pub} component_range : ref (slice u8) -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | text at low high outside -> range_name (slice.len text) text at low high outside
+
+let range_name : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | left text at low high outside when 0 < left ∧ at < slice.len text -> (
+    match u32 text[at] with
+      | 47 -> range_name (left - 1) text (at + 1) low high outside
+      | byte when byte < 128 ∧ accepts byte low high outside        -> at
+      | byte when 127 < byte ∧ admits_head text at low high outside -> at
+      | _ ->
+        range_name (left - 1) text (component_end text (at + 1) + 1) low high outside
   )
-  | _ text _ _ -> slice.len text + 1
+  | _ text _ _ _ _ -> slice.len text + 1
+
+let admits_head : ref (slice u8) -> u32 -> u32 -> u32 -> bool -> bool :=
+  | _ _ _ high outside when high < 128 -> outside
+  | text at low high outside -> (
+    match read_character text at with
+      | some (code, _) -> accepts code low high outside
+      | none           -> false
+  )
 
 // A recursive wildcard must fill a complete path component.
 let {pub} recursive_name : ref (slice u8) -> u32 -> u32 -> bool :=
