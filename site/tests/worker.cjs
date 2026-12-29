@@ -378,44 +378,7 @@ test('fragments and compilation do not execute the program', async () => {
   assert.ok(result.wasm)
 })
 
-test('the browser lesson rebuilds links and preserves forward history until a visit', async () => {
-  const { lessonDialect } = await import('../public/playground/lessons.js')
-  assert.equal(lessonDialect('ex-browser'), 'full')
-  assert.equal(load('examples/ex-browser.in').length, 0)
-  const source = example('ex-browser')
-  const sample = source.match(/let input := """[^]*?"""/)[0]
-  async function run(input) {
-    const code = input === undefined ? source :
-      source.replace(sample, () => 'let input := ' + JSON.stringify(input))
-    const reply = await full('run', code)
-    assert.ok(reply.ok, reply.error)
-    assert.equal(reply.written, Buffer.byteLength(reply.output))
-    return reply.output
-  }
-
-  const guide = fs.readFileSync(path.join(__dirname, '../guide/examples/ex-browser.out'), 'utf8')
-  assert.equal(await run(), guide)
-  const a = '<a href="B">boat</a> <a href="C">town</a>'
-  const pages = 'A ' + a + '\nB <a href="C">bus</a>\nC town\n\n'
-  const versions = await run(pages + '1 b f 1 q w')
-  assert.deepEqual([...versions.matchAll(/^--- (.) /gm)].map(m => m[1]), ['A', 'B', 'A', 'B', 'C'])
-  assert.ok(versions.endsWith('> 1\n--- C / 32 cols ---\ntown\n'))
-  const failed = await run('A ' + a + '\r\nB boat\r\n\r\n1b2f')
-  assert.ok(failed.endsWith('> 2\nPage missing.\n> f\n--- B / 32 cols ---\nboat\n'))
-  const title = '--- A / 32 cols ---\n'
-  assert.equal(await run('A <p>&lt;x&gt; &amp; <b>a</b>z<br>hey<'), title + '<x> & az\nhey<\n')
-  assert.equal(await run('A ' + '<a href="B">x</a>'.repeat(10)),
-    title + '[1]x[2]x[3]x[4]x[5]x[6]x[7]x[8]x\n[9]xx\n')
-  const visits = await run('A <a href="A">x</a>\n\n' + '1'.repeat(64))
-  assert.equal(visits.split(title).length - 1, 64)
-  assert.ok(visits.endsWith('> 1\nHistory full.\n'))
-  assert.equal(await run('A' + 'a'.repeat(511)),
-    title + ('a'.repeat(32) + '\n').repeat(15) + 'a'.repeat(31) + '\n')
-  for (const bad of ['A' + 'a'.repeat(512), 'a test', 'A é']) {
-    assert.equal(await run(bad), 'Bad page or line too long.\n')
-  }
-  assert.equal(await run('A old\nA'), 'Missing page A.\n')
-})
+require('./worker/workshops.cjs')({ test, example, load, full })
 
 test('unknown name and invalid source point at the original UTF-16 text', async () => {
   const source = example('unknown')

@@ -9,6 +9,7 @@ export function lessonDialect(slug) {
   if (slug === 'ex-galois') return 'full'
   if (slug === 'ex-os') return 'full'
   if (slug === 'ex-browser') return 'full'
+  if (slug === 'ex-js') return 'full'
   return 's0'
 }
 
