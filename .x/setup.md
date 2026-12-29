@@ -28,13 +28,24 @@ nix shell "$lyren" -c lyr run
 nix shell "$lyren" -c lyr test
 ```
 
+### Pin Lyren in a flake
+
+Enable `nix-command` and `flakes` as in [the quick start](#use-the-compiler).
 The repository uses SHA-256 Git objects. Nix versions that expect a SHA-1 revision
-for `github:` inputs can still fetch the source archive. Another project can pin
-that archive and the compiler's dependencies with its own `flake.lock`:
+for `github:` inputs can still fetch the source archive. Use a commit archive for
+a project. The `main` archive changes as the branch advances. A lock file
+records its hash, but the URL no longer supplies the old source to a fresh machine.
+
+Replace `COMMIT` in the following `flake.nix` with all 64 hexadecimal digits of
+the commit ID. The first field of this command's output gives the tip of `main`.
+
+```sh
+git ls-remote https://github.com/ubugeeei-prod/lyren.git refs/heads/main
+```
 
 ```nix
 {
-  inputs.lyren.url = "tarball+https://github.com/ubugeeei-prod/lyren/archive/refs/heads/main.tar.gz";
+  inputs.lyren.url = "tarball+https://github.com/ubugeeei-prod/lyren/archive/COMMIT.tar.gz";
 
   outputs = { lyren, ... }: {
     packages.aarch64-darwin.default = lyren.packages.aarch64-darwin.lyren;
@@ -42,18 +53,69 @@ that archive and the compiler's dependencies with its own `flake.lock`:
 }
 ```
 
-Use `x86_64-linux` in both places on Linux. Run `nix run . -- --help` in that
-project. Commit its lock file and run `nix flake update lyren` to change the pin.
+The example targets Apple silicon. On x86-64 Linux, use `x86_64-linux` in both
+places. If the project uses Git, stage the new `flake.nix` so Nix can see it. Run
+`nix flake lock` and `nix run . -- --help` from the project root. Commit `flake.nix`
+and `flake.lock` together. To update Lyren, change the commit ID and run
+`nix flake lock` again.
+
 Both `packages.<system>.default` and `packages.<system>.lyren` install `bin/lyr`.
 Keep it with its private tools and standard library under `libexec/lyren`.
 
-To build with the nixpkgs of the other project instead, call the root
-[package.nix](../package.nix) from its outputs. It needs no further arguments and
-brings its own [linker for the Mac](nix/mold.nix):
+### Use your own nixpkgs
+
+The [flake](../flake.nix) calls [package.nix](../package.nix) with Lyren's pinned
+nixpkgs. The same file works with your own package set and includes the
+[linker for the Mac](nix/mold.nix). With `<nixpkgs>` on your Nix search path, run
+these commands from the root of a Lyren checkout. They print the help for
+`lyr` without enabling flakes.
+
+```sh
+compiler=$(nix-build --no-out-link -E '
+  let pkgs = import <nixpkgs> { };
+  in pkgs.callPackage ./package.nix { }
+')
+"$compiler/bin/lyr" --help
+```
+
+If Nix cannot find `<nixpkgs>`, pass `-I nixpkgs=/path/to/nixpkgs` to `nix-build`.
+
+In another project, use the [`lyren` input above](#pin-lyren-in-a-flake) with
+your own `pkgs`. Add the result to `nativeBuildInputs` so your build can run
+`lyr build`.
 
 ```nix
 pkgs.callPackage "${lyren}/package.nix" { }
 ```
+
+### Pin Lyren without flakes
+
+For a project that uses plain nixpkgs, keep the archive URL and hash together.
+Replace `COMMIT` with the [full commit ID](#pin-lyren-in-a-flake) in both
+examples below. Run this command to get the hash of the unpacked source.
+
+```sh
+nix-prefetch-url --unpack \
+  https://github.com/ubugeeei-prod/lyren/archive/COMMIT.tar.gz
+```
+
+Save the following as `lyren.nix` in your project. Replace `HASH` with the hash
+printed by the command. When you change the commit, fetch the new hash too.
+
+```nix
+{ callPackage }:
+
+let
+  source = builtins.fetchTarball {
+    url = "https://github.com/ubugeeei-prod/lyren/archive/COMMIT.tar.gz";
+    sha256 = "HASH";
+  };
+in
+callPackage (source + "/package.nix") { }
+```
+
+Use `pkgs.callPackage ./lyren.nix { }` as the compiler in your application.
+If you also provide a flake, it can call the same file and share the pin.
 
 ### Work on Lyren
 

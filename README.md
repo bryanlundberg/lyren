@@ -287,7 +287,10 @@ nix shell "$lyren" -c lyr test
 `lyr run` reuses the build and prints `Hello, hello!`. The default
 [`dev` profile](lyren/build/README.md#native-binaries-in-new-projects) builds
 a native executable. Run `lyr test` to check the two greetings in the suite.
-See [the Nix guide](.x/setup.md#with-nix) to pin the compiler in another flake.
+The [Nix guide](.x/setup.md#pin-lyren-in-a-flake) shows how to pin the compiler.
+With [your own nixpkgs](.x/setup.md#use-your-own-nixpkgs), build the compiler from
+[package.nix](package.nix) with `pkgs.callPackage ./package.nix { }` in a Lyren
+checkout. This works without flakes.
 
 Use a checkout that you trust, since a build runs its tasks without a sandbox.
 
