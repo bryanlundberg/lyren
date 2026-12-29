@@ -27,13 +27,13 @@ none.example
 
 ## Where an address comes from
 
-A [command of WASI 0.3](../../build/wasm.md#connections) answers addresses of IPv4 and
+A [command of WASI 0.2 or 0.3](../../build/wasm.md#connections) answers addresses of IPv4 and
 IPv6, names below and including `localhost` and invalid names itself. It asks the host for
 other names with `wasi:sockets/ip-name-lookup`. The result can have addresses of both
 families. An explicit `access-denied` gives `denied`. A permanent resolver failure or an
 unspecified host error gives `failed`. The
 [command test](../../../tests/next/commands/finds.lyr) runs without that permission.
-WASI Preview 1 and 0.2 refuse programs with lookups.
+WASI Preview 1 refuses programs with lookups.
 
 For a native program the first of these that knows the name has the last word:
 

@@ -1,0 +1,329 @@
+// The socket interfaces of WASI 0.2. All resources come from the
+// instances that define them. In particular, both streams and the clock
+// use the pollable that the socket methods return.
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+let env.package.graph.binary
+
+let env.package.component.part
+
+let env.package.component.glue
+
+let env.package.component.net_glue
+
+let env.package.component.wasi
+
+let env.package.component.file_calls
+
+let env.package.component.files
+
+let env.package.component.figures
+
+let env.package.component.interface_types
+
+let receive := "[method]resolve-address-stream.resolve-next-address"
+
+let listen  := "[method]resolve-address-stream.subscribe"
+
+// The clock instance, the poll interface and its pollable, then the
+// command's memory, its instance and its streams. Return the modules
+// that provide TCP, lookup and the next event.
+let {pub} connect :
+  bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 -> u32 -> (u32, u32, u32) :=
+  | b timing program tcp names -> (
+    let (_, _, event) := timing;
+    let (memory, shared, streams) := program;
+    let types := interface_types.begin b interface_types.network
+      |> interface_types.wanted b "UE" 0
+      |> addresses b tcp names
+      |> interface_types.finish b
+      |> wasi.asked b "wasi:sockets/network@0.";
+    let network := wasi.type_from b types "network";
+    let error   := wasi.type_from b types "error-code";
+    let common  := (network, error, event);
+    let get_net := interface_types.begin b interface_types.network
+      |> interface_types.imported b 85 "network" network
+      |> interface_types.function b "instance-network" 64 "" "O"
+      |> interface_types.finish b
+      |> wasi.asked b "wasi:sockets/instance-network@0.";
+    let (room, base, poll) := polling b timing get_net network;
+    let calls := match tcp with
+      | 0 -> 0
+      | _ -> (
+        let input  := wasi.type_from b streams "input-stream";
+        let output := wasi.type_from b streams "output-stream";
+        let bytes  := transfer b memory shared streams;
+        let host   := tcp_interface b types common input output;
+        let create := factory b types host error;
+        let first  := methods b (room, base) (host, create, streams) input output;
+        let code   := net_glue.tcp b;
+        start b room 28
+          |> imports b base
+          |> functions b "rv" bytes 0
+          |> functions b "bp" (base + 4) 0
+          |> functions b "ABCDEFGHIJKLMNOPQR" first 0
+          |> instantiate b code
+      );
+    let which := match names with
+      | 0 -> (0, poll)
+      | _ -> (
+        let host := lookup_interface b common (wasi.type_from b types "ip-address");
+        let code := names_module b room base host;
+        (code, code)
+      );
+    let (lookup, next) := which;
+    (calls, lookup, next)
+  )
+
+let addresses : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b tcp names at -> (
+    let to := match tcp with
+      | 0 -> at
+      | _ -> interface_types.wanted b "FA" 0 at;
+    match names with
+      | 0 -> to
+      | _ -> interface_types.wanted b "L" 0 to
+  )
+
+// Network and error-code belong to network. The pollable belongs to io/poll.
+let beginning : bytes -> (u32, u32, u32) -> u32 :=
+  | b (network, error, event) ->
+    interface_types.begin b interface_types.network
+      |> interface_types.imported b 85 "network" network
+      |> interface_types.imported b 69 "error-code" error
+      |> interface_types.imported b 80 "pollable" event
+
+let lookup_interface : bytes -> (u32, u32, u32) -> u32 -> u32 :=
+  | b common address ->
+    beginning b common
+      |> interface_types.imported b 76 "ip-address" address
+      |> interface_types.resolver b
+      |> interface_types.function b "resolve-addresses" 64 "network=H,name=S" "W"
+      |> interface_types.function b receive 64 "self=B" "7"
+      |> interface_types.function b listen 64 "self=B" "Q"
+      |> interface_types.finish b
+      |> wasi.asked b "wasi:sockets/ip-name-lookup@0."
+
+let tcp_interface : bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b types common input output -> (
+    let address := wasi.type_from b types "ip-socket-address";
+    beginning b common
+      |> interface_types.imported b 65 "ip-socket-address" address
+      |> interface_types.imported b 75 "input-stream" input
+      |> interface_types.imported b 90 "output-stream" output
+      |> signatures b 0
+      |> interface_types.finish b
+      |> wasi.asked b "wasi:sockets/tcp@0."
+  )
+
+let factory : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b types host error -> (
+    let family := wasi.type_from b types "ip-address-family";
+    let socket := wasi.type_from b host "tcp-socket";
+    interface_types.begin b interface_types.network
+      |> interface_types.imported b 70 "ip-address-family" family
+      |> interface_types.imported b 69 "error-code" error
+      |> interface_types.imported b 67 "tcp-socket" socket
+      |> interface_types.function b "create-tcp-socket" 64 "address-family=F" "W"
+      |> interface_types.finish b
+      |> wasi.asked b "wasi:sockets/tcp-create-socket@0."
+  )
+
+let method : u32 -> bytes :=
+  | k -> match k with
+    | 0 -> "[method]tcp-socket.start-bind"
+    | 1 -> "[method]tcp-socket.finish-bind"
+    | 2 -> "[method]tcp-socket.start-connect"
+    | 3 -> "[method]tcp-socket.finish-connect"
+    | 4 -> "[method]tcp-socket.start-listen"
+    | 5 -> "[method]tcp-socket.finish-listen"
+    | 6 -> "[method]tcp-socket.accept"
+    | 7 -> "[method]tcp-socket.local-address"
+    | _ -> "[method]tcp-socket.subscribe"
+
+let signatures : bytes -> u32 -> u32 -> u32 :=
+  | b k at -> match k with
+    | 9 -> at
+    | _ -> (
+      let inputs := match k with
+        | 0 -> "self=B,network=H,local-address=A"
+        | 2 -> "self=B,network=H,remote-address=A"
+        | _ -> "self=B";
+      let result := match k with
+        | 3 -> "4"
+        | 6 -> "5"
+        | 7 -> "T"
+        | 8 -> "Q"
+        | _ -> "R";
+      interface_types.function b (method k) 64 inputs result at
+        |> signatures b (k + 1)
+    )
+
+// The shared core functions, from base on, are alloc, free, network,
+// drop-network, block, drop-pollable, poll, timer, watch, cancel and next.
+let polling : bytes -> (u32, u32, u32) -> u32 -> u32 -> (u32, u32, u32) :=
+  | b (clock, events, event) get_net network -> (
+    let room := glue.lookup_room b;
+    let _    := part.text b "\x01\x00" part.open
+      |> binary.number b room
+      |> binary.byte   b 0
+      |> part.close b part.core_instance;
+    let shelf := part.fresh b part.a_core_instance 1;
+    let _     := binary.byte b 7 part.open
+      |> wasi.core_export b 2 shelf "m"
+      |> wasi.core_export b 0 shelf "a"
+      |> wasi.core_export b 0 shelf "f"
+      |> wasi.function_from b get_net "instance-network"
+      |> wasi.function_from b events figures.block_name
+      |> wasi.function_from b events "poll"
+      |> wasi.function_from b clock figures.event_name
+      |> part.close b part.alias;
+    let memory := part.fresh b part.a_core_memory 1;
+    let base   := part.fresh b part.a_core_function 2;
+    let first  := part.fresh b part.a_function 4;
+    let _      := binary.byte b 6 part.open
+      |> wasi.lower_plain b first
+      |> files.on_type b 3 network
+      |> wasi.lower_plain b (first + 1)
+      |> files.on_type b 3 event
+      |> files.lowered b (first + 2) (memory, base)
+      |> wasi.lower_plain b (first + 3)
+      |> part.close b part.canon;
+    let _    := part.fresh b part.a_core_function 6;
+    let code := net_glue.poll b;
+    let poll := start b memory 5
+      |> functions b "af" base 0
+      |> functions b "pt" (base + 6) 0
+      |> functions b "d" (base + 5) 0
+      |> instantiate b code;
+    let _ := binary.byte b 3 part.open
+      |> wasi.core_export b 0 poll "w"
+      |> wasi.core_export b 0 poll "c"
+      |> wasi.core_export b 0 poll "9"
+      |> part.close b part.alias;
+    let _ := part.fresh b part.a_core_function 3;
+    (memory, base, poll)
+  )
+
+let names_module : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b memory base host -> (
+    let stream := wasi.type_from b host "resolve-address-stream";
+    let _      := binary.byte b 3 part.open
+      |> wasi.function_from b host "resolve-addresses"
+      |> wasi.function_from b host receive
+      |> wasi.function_from b host listen
+      |> part.close b part.alias;
+    let first := part.fresh b part.a_function 3;
+    let _ := binary.byte b 4 part.open
+      |> lower b first 2 (memory, base)
+      |> wasi.lower_plain b (first + 2)
+      |> files.on_type b 3 stream
+      |> part.close b part.canon;
+    let read := part.fresh b part.a_core_function 4;
+    let code := net_glue.lookup b;
+    start b memory 11
+      |> imports b base
+      |> functions b "9" (base + 10) 0
+      |> functions b "rise" read 0
+      |> instantiate b code
+  )
+
+// Unlike the control calls the two byte transfers run in the program
+// memory. Its allocator puts the bytes of a read directly at their target.
+let transfer : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b memory shared streams -> (
+    let error := wasi.type_from b streams "error";
+    let _ := binary.byte b 3 part.open
+      |> wasi.core_export b 0 shared (allocator b)
+      |> wasi.function_from b streams "[method]input-stream.read"
+      |> wasi.function_from b streams "[method]output-stream.write"
+      |> part.close b part.alias;
+    let alloc := part.fresh b part.a_core_function 1;
+    let first := part.fresh b part.a_function 2;
+    let _     := binary.byte b 3 part.open
+      |> lower b first 2 (memory, alloc)
+      |> files.on_type b 3 error
+      |> part.close b part.canon;
+    let read := part.fresh b part.a_core_function 3;
+    let code := net_glue.transfer b;
+    let data := start b memory 3
+      |> functions b "rwd" read 0
+      |> instantiate b code;
+    let _ := binary.byte b 2 part.open
+      |> wasi.core_export b 0 data "r"
+      |> wasi.core_export b 0 data "w"
+      |> part.close b part.alias;
+    part.fresh b part.a_core_function 2
+  )
+
+let allocator : bytes -> bytes :=
+  | b -> match file_calls.taken b with
+    | 0 -> "a"
+    | _ -> "r"
+
+// A through R of sync_tcp.wat. A method that returns a resource alone
+// needs no memory. All other results have their place in lookup_room.
+let methods :
+  bytes -> (u32, u32) -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b rooms (host, create, streams) input output -> (
+    let socket := wasi.type_from b host "tcp-socket";
+    let error  := wasi.type_from b streams "error";
+    let _      := binary.byte b 14 part.open
+      |> wasi.function_from b create "create-tcp-socket"
+      |> aliases b host 0
+      |> wasi.function_from b streams "[method]input-stream.subscribe"
+      |> wasi.function_from b streams "[method]output-stream.subscribe"
+      |> wasi.function_from b streams "[method]output-stream.check-write"
+      |> wasi.function_from b streams "[method]output-stream.flush"
+      |> part.close b part.alias;
+    let first := part.fresh b part.a_function 14;
+    let _     := binary.byte b 18 part.open
+      |> lower b first 9 rooms
+      |> wasi.lower_getters b (first + 9) 3
+      |> lower b (first + 12) 2 rooms
+      |> files.on_type b 3 socket
+      |> files.on_type b 3 input
+      |> files.on_type b 3 output
+      |> files.on_type b 3 error
+      |> part.close b part.canon;
+    part.fresh b part.a_core_function 18
+  )
+
+let aliases : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b host k at -> match k with
+    | 9 -> at
+    | _ -> wasi.function_from b host (method k) at |> aliases b host (k + 1)
+
+let lower : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b first count rooms at -> match count with
+    | 0 -> at
+    | _ -> files.lowered b first rooms at |> lower b (first + 1) (count - 1) rooms
+
+let start : bytes -> u32 -> u32 -> u32 :=
+  | b memory count ->
+    part.text b "\x02\x01" part.open
+      |> binary.number b (count + 1)
+      |> part.name b "m"
+      |> binary.byte b 2
+      |> binary.number b memory
+
+let imports : bytes -> u32 -> u32 -> u32 :=
+  | b base at ->
+    functions b "afnd" base 0 at |> functions b "wc" (base + 8) 0
+
+let functions : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b names first k at -> match size names - k with
+    | 0 -> at
+    | _ ->
+      binary.byte b 1 at
+        |> binary.byte   b (get (names, k))
+        |> binary.byte   b 0
+        |> binary.number b (first + k)
+        |> functions b names first (k + 1)
+
+let instantiate : bytes -> u32 -> u32 -> u32 :=
+  | b code at -> (
+    let host := part.fresh b part.a_core_instance 2;
+    let _    := wasi.instantiated b 1 code host at |> part.close b part.core_instance;
+    host + 1
+  )

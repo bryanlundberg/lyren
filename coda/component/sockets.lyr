@@ -1,5 +1,5 @@
-// The connections of a command of WASI 0.3 over TCP. The module imports them from
-// `wasi_sockets`, which stands for `wasi:sockets/types`, and each function works on numbers:
+// The connections of a WASI component over TCP. The module imports them from
+// `wasi_sockets`, and each function works on numbers:
 //
 //   tcp_listen PORT HOST       a port N to call. HOST has the first number of an IPv4
 //                              address in its lowest byte
@@ -17,8 +17,8 @@
 //   tcp_close N                nothing, but the host forgets the port or the connection
 //
 // None but `tcp_next` waits. A result below 0 is the number of Linux for the reason of a
-// failure, and -11 says that there is nothing yet. All of this is in glue/talk.wat, which asks
-// the host for everything else, so a component has either all of the interface or nothing.
+// failure, and -11 says that there is nothing yet. WASI 0.3 uses glue/talk.wat
+// and WASI 0.2 uses the modules of sync_net.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, size)
@@ -29,6 +29,8 @@ let env.package.graph.binary
 let env.package.graph.host_type
 
 let env.package.graph.preview1
+
+let env.package.component.world
 
 let env.package.component.room
 
@@ -41,6 +43,8 @@ let env.package.component.wasi
 let env.package.component.flows
 
 let env.package.component.interface_types
+
+let env.package.component.sync_net
 
 let env.package.component.lookup
 
@@ -84,6 +88,27 @@ let gives : u32 -> bool :=
     | 10 -> false
     | _  -> true
 
+let {pub} available : bytes -> u32 -> bool :=
+  | b k -> match world.is_async b with
+    | true  -> match world.has b world.sockets with
+      | false -> false
+      | true  -> match k = resolver with
+        | true  -> world.has b world.lookup
+        | false -> true
+    | false -> match world.has b world.network with
+      | false -> false
+      | true  -> match world.has b world.instance_network with
+        | false -> false
+        | true  -> sync_available b k
+
+let sync_available : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | _ when k = resolver -> world.has b world.lookup
+    | 9 when world.has b world.lookup -> true
+    | _ -> match world.has b world.tcp with
+      | false -> false
+      | true  -> world.has b world.create_socket
+
 let {pub} is_call : bytes -> u32 -> bool :=
   | b at -> preview1.is_word b (host_type.module_name b at) "wasi_sockets" 0
 
@@ -115,6 +140,15 @@ let taken_from : bytes -> u32 -> u32 :=
 // The module of inner.lyr knows a function by one letter, and so does glue/talk.wat.
 let {pub} letter : u32 -> u32 :=
   | k -> 48 + k
+
+// Preview 2 gets the stream methods only for TCP. A standalone
+// lookup can still call tcp_next to wait for its result.
+let {pub} synchronous : bytes -> u32 :=
+  | b -> match world.is_async b with
+    | true  -> 0
+    | false -> wasi.least_one (
+      taken b - get (b, room.socket_calls + resolver) - get (b, room.socket_calls + 9)
+    )
 
 // What talk asks the host for, in this order. Only the call of a port may take long.
 let method : u32 -> bytes :=
@@ -165,10 +199,24 @@ let letters : bytes := "abcdefghijklnopqrstuvwxyzABC"
 
 // Put core functions behind the imports of the module and return the first. MEMORY is that of
 // the program, and CLOCK the instance of its clock.
-let {pub} connect : bytes -> u32 -> u32 -> u32 :=
-  | b memory clock -> match taken b with
+let {pub} connect : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 :=
+  | b program timing -> match taken b with
     | 0 -> 0
     | _ -> (
+      let (memory, _, _) := program;
+      let (clock, _, _)  := timing;
+      let names := get (b, room.socket_calls + resolver);
+      let (calls, lookup, next) := match world.is_async b with
+        | true  -> asynchronous b memory clock names
+        | false -> sync_net.connect b timing program (synchronous b) names;
+      let _ := binary.number b (taken b) part.open
+        |> given_from b (calls, lookup, next) 0
+        |> part.close b part.alias;
+      part.fresh b part.a_core_function (taken b)
+    )
+
+let asynchronous : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b memory clock resolves -> (
       let types  := interface b;
       let reason := wasi.type_from b types "error-code";
       let bytes  := flows.own_types b reason;
@@ -197,13 +245,10 @@ let {pub} connect : bytes -> u32 -> u32 -> u32 :=
         |> wasi.instantiated b 1 talk (shared + 1)
         |> part.close b part.core_instance;
       let given := part.fresh b part.a_core_instance 2 + 1;
-      let names := match get (b, room.socket_calls + resolver) with
+      let names := match resolves with
         | 0 -> 0
         | _ -> lookup.connect b given;
-      let _ := binary.number b (taken b) part.open
-        |> given_from b given names 0
-        |> part.close b part.alias;
-      part.fresh b part.a_core_function (taken b)
+      (given, names, given)
     )
 
 // The type of a stream of sockets that the component owns.
@@ -316,20 +361,22 @@ let named : bytes -> u32 -> u32 -> u32 -> u32 :=
       |> binary.number b n
 
 // Only what the module imports has a number.
-let given_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b instance names k at -> match k with
+let given_from : bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b modules k at -> match k with
     | _ when k = count -> at
     | _ -> (
+      let (instance, names, events) := modules;
       let next := match get (b, room.socket_calls + k) with
         | 0 -> at
         | _ ->
           part.text b "\x00\x00\x01" at
             |> binary.number b (match k with
+              | 9 -> events
               | _ when k = resolver -> names
               | _                   -> instance)
             |> binary.byte   b 1
             |> binary.byte   b (letter k);
-      given_from b instance names (k + 1) next
+      given_from b modules (k + 1) next
     )
 
 // The functions from the first one on, in an instance for the module.

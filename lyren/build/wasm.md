@@ -195,12 +195,13 @@ won
 
 #### Connections
 
-[`env.std.net.dns.lookup`](../std/next/dns.md) asks the host through
-`wasi:sockets/ip-name-lookup@0.3.0`. Lookups and connections can wait together. A host
+[`env.std.net.dns.lookup`](../std/next/dns.md) asks the host
+using `wasi:sockets/ip-name-lookup` on both `wasip2` and `wasip3`.
+Lookups and connections can wait together. A host
 must allow the lookup, except for addresses and local names that the command answers
 itself. With Wasmtime use `-S inherit-network,allow-ip-name-lookup`.
 
-[`env.std.net.tcp`](../std/next/tcp.md) works in a command of WASI 0.3, and with it the server
+[`env.std.net.tcp`](../std/next/tcp.md) works in a command of WASI 0.2 or 0.3, and with it the server
 of [`env.std.http`](../std/next/http.md). Tasks wait for callers, for bytes, for room to send
 and for a time beside each other, as on the host. [talks.lyr](../../tests/next/commands/talks.lyr)
 is a server with its clients in one program, and
@@ -215,8 +216,9 @@ $ wasmtime run -S inherit-network --dir . .work/wasip3/app/sends.wasm app/pi.lyr
 - **The host gives the network.** Wasmtime does it with `-S inherit-network`. Without that
   `listen` and `connect` fail with `denied`.
 - **Preview 1 cannot have them.** It has no function that opens a port or calls one, so
-  `wasip1` says that only `wasip3` has connections. WASI 0.2 has other interfaces for
-  them, which no component here uses yet.
+  `wasip1` directs the user to `wasip2` or `wasip3`.
+- [WASI 0.2](../../coda/component/README.md#connections-of-wasi-02) waits for
+  streams and deadlines with `poll`. The same program on WASI 0.3 uses a waitable set.
 - **An address can be IPv4 or IPv6,** as on the host. Both `listen` and `connect` take
   `localhost` and names below it as `127.0.0.1`. For other names `connect` asks the host
   for the addresses and tries them in order. Grant `allow-ip-name-lookup` as well for

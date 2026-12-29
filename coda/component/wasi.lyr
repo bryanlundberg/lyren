@@ -44,21 +44,29 @@ let {pub} has_streams : bytes -> u32 :=
 // input, of the standard output and of the error output, where a number without a meaning
 // is 0. READS is 1 for a program that reads.
 let {pub} interfaces : bytes -> u32 -> (u32, u32, u32, u32) :=
-  | b reads -> (
-    let writes := least_one (prints b + file_calls.calls b file_calls.writing);
+  | b reads -> with_sockets b reads 0
+
+// A TCP socket also supplies streams. Its nonblocking operations use
+// the pollable that belongs to the same interface as the clock's.
+let {pub} with_sockets : bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b reads event -> (
+    let tcp    := least_one event;
+    let inputs := least_one (reads + tcp);
+    let writes := least_one (prints b + file_calls.calls b file_calls.writing + tcp);
     let errors := types_of b 1
       |> exported b "error"
       |> resource b
       |> asked b "wasi:io/error@0.";
     let error   := type_from b errors "error";
-    let streams := 5 + 6 * (reads + writes)
+    let streams := 5 + 6 * (inputs + writes) + 14 * tcp
       |> types_of b
       |> outer_type b error
       |> exported b "error"
       |> same_as  b 0
       |> stream_error b
-      |> input_stream  b reads
-      |> output_stream b writes (5 + 5 * reads)
+      |> input_stream  b inputs
+      |> output_stream b writes (5 + 5 * inputs)
+      |> socket_streams b event
       |> asked b "wasi:io/streams@0.";
     let stdin := match reads with
       | 0 -> 0
@@ -187,6 +195,36 @@ let output_stream : bytes -> u32 -> u32 -> u32 -> u32 :=
         |> binary.byte b (first + 3)
         |> exported    b write_name
         |> function    b (first + 4)
+
+// Reuse the read and write signatures at 9 and 14. The handle
+// of the pollable is type 17 and check-write gives type 20.
+let socket_streams : bytes -> u32 -> u32 -> u32 :=
+  | b event at -> match event with
+    | 0 -> at
+    | _ ->
+      outer_type b event at
+        |> exported b "pollable"
+        |> same_as b 15
+        |> part.text b "\x01\x69\x10"
+        |> exported b "[method]input-stream.read"
+        |> function b 9
+        |> exported b "[method]output-stream.write"
+        |> function b 14
+        |> stream_method b "[method]input-stream.subscribe" 6 17 18
+        |> stream_method b "[method]output-stream.subscribe" 11 17 19
+        |> part.text b "\x01\x6a\x01\x77\x01\x04"
+        |> stream_method b "[method]output-stream.check-write" 11 20 21
+        |> stream_method b "[method]output-stream.flush" 11 13 22
+
+let stream_method : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b name self result type at ->
+    part.text b "\x01\x40\x01" at
+      |> part.name b "self"
+      |> binary.byte b self
+      |> binary.byte b 0
+      |> binary.byte b result
+      |> exported b name
+      |> function b type
 
 // An interface with a function that gives the stream whose type this is.
 let getter : bytes -> bytes -> bytes -> u32 -> u32 :=

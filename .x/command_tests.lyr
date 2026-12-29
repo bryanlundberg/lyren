@@ -369,62 +369,80 @@ let reads_beside : u32 -> u32 -> u32 :=
 // Connections over TCP, alone and beside a file. Preview 1 cannot open one.
 let connected_commands : u32 -> u32 -> u32 :=
   | dir home -> (
-    let _      := command home (command_line "talks" "host");
-    let _      := command home (command_line "talks" "three");
-    let native := append (literal "./") (command_path "host" "talks" "");
-    let path   := command_path "three" "talks" ".wasm";
-    let _      := valid_within home path 62464;
-    let binary := buffer (file (join home path));
-    let _      := never (contains binary 0 "wasi:filesystem/") "Unused file access.";
-    let _      := talks_well home native;
-    let _      := talks_well home (networked "talks");
-    let _      := ipv6_commands home;
-    let _      := command home (command_line "sends" "host");
-    let sender := append (literal "./") (command_path "host" "sends" "");
-    let _      := sends_file home sender;
-    let _      := command home (command_line "sends" "three");
-    let _      := sends_file home (networked "sends");
-    let _      := command home (command_line "port" "three");
-    let _      := wasm_command "three" "port"
-      |> ends_with_texts_of home 0 0 (literal "value err denied\n") "";
-    let _    := no_connections home "port" "one";
-    let _    := no_connections home "port" "two";
-    let _    := no_names home "one";
-    let _    := no_names home "two";
-    let _    := lookup_commands dir home;
-    let _    := short_command home "named" 2304 (2816, 2816);
+    let _ := socket_commands home "host" 0;
+    let _ := socket_commands home "two" 65536;
+    let _ := socket_commands home "three" 62464;
+    let _ := reject_line home (command_line "port" "one")
+      " needs connections, which require wasip2 or wasip3."
+      (command_path "one" "port" ".wasm");
+    let _ := reject_line home (command_line "finds" "one")
+      " looks for a host by its name, which requires wasip2 or wasip3."
+      (command_path "one" "finds" ".wasm");
+    let _ := short_command home "named" 2304 (2816, 2816);
     let line := literal "driver_net host_open_port\nvalue ()\n";
-    let _    := every_way home "named" 0 (0, 0) line "";
-    talks_to_itself dir
+    let _ := every_way home "named" 0 (0, 0) line "";
+    let _ := socket_modules dir "talks" "lookup" 0;
+    socket_modules dir "talks_2" "lookup_2" 1
   )
 
-// No network grant for the public command. Ask the host for localhost
-// directly as well, since the language answers that name on its own.
-let lookup_commands : u32 -> u32 -> u32 :=
-  | dir home -> (
-    let code := compiled dir "lookup" "resolve" "resolve.wasm" |> file |> buffer;
+// Both components exercise real streams, cancellation, refused connections,
+// IPv6, files alongside TCP and a host with no network grant.
+let socket_commands : u32 -> bytes -> u32 -> u32 :=
+  | home profile bound -> (
+    let _ := command home (command_line "talks" profile);
+    let _ := command home (command_line "sends" profile);
+    let _ := command home (command_line "ipv6" profile);
+    let good := literal "value ((ok 1, ok 1), ok 1, ";
+    let bad  := literal "err failed, err failed, err failed, err failed, ";
+    let text := cat good bad (literal "err failed, err unknown)\n");
+    let _ := ends_with_texts home (networked profile "ipv6" bound) 0 0 text "";
+    let _ := talks_well home (networked profile "talks" bound);
+    let _ := sends_file home (networked profile "sends" bound);
+    match bound with
+      | 0 -> 0
+      | _ -> (
+        let path := command_path profile "talks" ".wasm";
+        let _ := valid_within home path bound;
+        let code := buffer (file (join home path));
+        let _ := never (contains code 0 "wasi:filesystem/") "Unused file access.";
+        let _ := command home (command_line "port" profile);
+        let _ := wasm_command profile "port"
+          |> ends_with_texts_of home 0 0 (literal "value err denied\n") "";
+        let _ := command home (command_line "finds" profile);
+        let line := literal "127.0.0.1 ::1\n192.0.2.7 unknown failed\nvalue ()\n";
+        ends_with_texts home (wasm_command profile "finds") 0 0 line ""
+      )
+  )
+
+// Ask directly for localhost since the language answers that name itself.
+let socket_modules : u32 -> bytes -> bytes -> u32 -> u32 :=
+  | dir talks lookup sync -> (
+    let dns := compiled dir lookup "resolve" "resolve.wasm" |> file |> buffer;
     let line := literal "wasmtime\trun\t-S\tinherit-network,allow-ip-name-lookup\t";
-    let _    := command dir (append line (literal "resolve.wasm"));
-    let _    := glued dir code "lookup";
-    let _    := glued dir code "lookup_room";
-    let _    := command home (command_line "finds" "three");
-    let text := literal "127.0.0.1 ::1\n192.0.2.7 unknown failed\nvalue ()\n";
-    ends_with_texts home (wasm_command "three" "finds") 0 0 text ""
+    let _ := command dir (append line (literal "resolve.wasm"));
+    let _ := glued dir dns "lookup_room";
+    let tcp := compiled dir talks "talk" "talk.wasm" |> file |> buffer;
+    let _ := command dir (literal "wasmtime\trun\t-S\tinherit-network\ttalk.wasm");
+    match sync with
+      | 0 -> (
+        let _ := glued dir dns "lookup";
+        let _ := glued dir tcp "talk";
+        glued dir tcp "notes"
+      )
+      | _ -> (
+        let _ := glued dir dns "sync_lookup";
+        let _ := glued dir dns "sync_poll";
+        let _ := glued dir tcp "sync_tcp";
+        glued dir tcp "sync_bytes"
+      )
   )
 
-// A module of Coda calls each function for connections, and a wrong answer is a trap.
-let talks_to_itself : u32 -> u32 :=
-  | dir -> (
-    let code := compiled dir "talks" "talk" "talk.wasm" |> file |> buffer;
-    let _    := command dir (literal "wasmtime\trun\t-S\tinherit-network\ttalk.wasm");
-    let _    := glued dir code "talk";
-    glued dir code "notes"
-  )
-
-let networked : bytes -> u32 :=
-  | name ->
-    append (literal "wasmtime\trun\t-C\tcache=n\t-S\tinherit-network\t--dir\t.\t")
-      (command_path "three" name ".wasm")
+let networked : bytes -> bytes -> u32 -> u32 :=
+  | profile name bound -> match bound with
+    | 0 -> append (literal "./") (command_path profile name "")
+    | _ ->
+      append (literal "wasmtime\trun\t-C\tcache=n\t-S\tinherit-network\t--dir\t.\t")
+        (command_path profile name ".wasm")
 
 let talks_well : u32 -> u32 -> u32 :=
   | home line -> (
@@ -440,19 +458,6 @@ let talks_well : u32 -> u32 -> u32 :=
     ends_with_texts home line 0 0 (cat served waited wrong) ""
   )
 
-// Keep two listeners alive and connect to each on the IPv6 loopback address.
-let ipv6_commands : u32 -> u32 :=
-  | home -> (
-    let _      := command home (command_line "ipv6" "host");
-    let _      := command home (command_line "ipv6" "three");
-    let native := append (literal "./") (command_path "host" "ipv6" "");
-    let good   := literal "value ((ok 1, ok 1), ok 1, ";
-    let bad    := literal "err failed, err failed, err failed, err failed, ";
-    let text   := cat good bad (literal "err failed, err unknown)\n");
-    let _      := ends_with_texts home native 0 0 text "";
-    ends_with_texts home (networked "ipv6") 0 0 text ""
-  )
-
 let sends_file : u32 -> u32 -> u32 :=
   | home line -> (
     let path := literal "app/gunzip.lyr";
@@ -460,17 +465,6 @@ let sends_file : u32 -> u32 -> u32 :=
     let text := append size (literal " bytes\n");
     ends_with_texts home (cat line (literal "\t") path) 0 0 text ""
   )
-
-let no_connections : u32 -> bytes -> bytes -> u32 :=
-  | home name profile ->
-    reject_line home (command_line name profile) " needs connections, which only wasip3 has."
-      (command_path profile name ".wasm")
-
-let no_names : u32 -> bytes -> u32 :=
-  | home profile ->
-    reject_line home (command_line "finds" profile)
-      " looks for a host by its name, which only wasip3 can do."
-      (command_path profile "finds" ".wasm")
 
 // One module of Coda for both versions asks for the time and for random bits, and reads its
 // input. Then it waits until a time and asks once more. The other one uses no memory.

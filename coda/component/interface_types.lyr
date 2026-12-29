@@ -51,6 +51,8 @@ let {pub} lookup     := 2
 
 let {pub} sync_files := 3
 
+let {pub} network    := 4
+
 // Start one of these interfaces. Its count goes to the place behind the first two bytes.
 let {pub} begin : bytes -> u32 -> u32 :=
   | b which -> (
@@ -104,7 +106,7 @@ let {pub} wanted : bytes -> bytes -> u32 -> u32 -> u32 :=
 let is_letter : bytes -> u32 -> bool :=
   | b c -> match true with
     | _ when c - 65 < 26 -> true
-    | _ when c - 48 < 7  -> get (b, room.type_counts + 2) = sync_files
+    | _ when c - 48 < 8  -> 2 < get (b, room.type_counts + 2)
     | _                  -> false
 
 let place_of : u32 -> u32 :=
@@ -112,18 +114,22 @@ let place_of : u32 -> u32 :=
     | true  -> room.types + 26 + letter - 48
     | false -> room.types + letter - 65
 
+// A type from another interface and its local export share an identity.
+let {pub} imported : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b letter name type at -> (
+    let own := declared b 2;
+    let _   := put (b, place_of letter, own + 1);
+    wasi.outer_type b type at
+      |> wasi.exported b name
+      |> wasi.same_as b (own - 1)
+  )
+
 // The output stream belongs to wasi:io/streams. The file interface
 // re-exports that very resource as its second type.
 let {pub} with_output : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b writes stream at -> match writes with
     | 0 -> at
-    | _ -> (
-      let own := declared b 2;
-      let _   := put (b, place_of 48, own + 1);
-      wasi.outer_type b stream at
-        |> wasi.exported b "output-stream"
-        |> wasi.same_as b (own - 1)
-    )
+    | _ -> imported b 48 "output-stream" stream at
 
 let ready : bytes -> u32 -> u32 -> u32 :=
   | b letter at -> match primitive b letter + get (b, place_of letter) with
@@ -132,7 +138,8 @@ let ready : bytes -> u32 -> u32 -> u32 :=
         | 0 -> define b letter at
         | 1 -> define_socket b letter at
         | 2 -> define_lookup b letter at
-        | _ -> define_sync   b letter at;
+        | 3 -> define_sync   b letter at
+        | _ -> define_network b letter at;
       let _ := put (b, place_of letter, get (b, room.type_counts));
       next
     )
@@ -141,6 +148,7 @@ let ready : bytes -> u32 -> u32 -> u32 :=
 let primitive : bytes -> u32 -> u32 :=
   | b letter -> match letter with
     | 68 when get (b, room.type_counts + 2) = sockets -> 123
+    | 68 when get (b, room.type_counts + 2) = network -> 123
     | 71 -> 121
     | 77 -> 120
     | 78 -> 119
@@ -307,6 +315,46 @@ let define_socket : bytes -> u32 -> u32 -> u32 :=
         |> part.text b "\x7b\x7b\x7b\x7b\x7b\x7b\x7b\x7b"
         |> named b "ipv6-address"
     | _  -> plain b "\x6bS" at
+
+// Preview 2 names network (U), its borrow (H) and its handle (O).
+// In tcp and ip-name-lookup, C is the local resource, B its borrow,
+// V its handle and W the result that gives one. P is the pollable.
+// K and Z are the two streams, owned by the caller after connect or accept.
+let define_network : bytes -> u32 -> u32 -> u32 :=
+  | b letter at -> match letter with
+    | 69 ->
+      opened b "" 109 21 at
+        |> fields b "unknown,access-denied,not-supported,invalid-argument" alone
+        |> fields b "out-of-memory,timeout,concurrency-conflict,not-in-progress" alone
+        |> fields b "would-block,invalid-state,new-socket-limit" alone
+        |> fields b "address-not-bindable,address-in-use,remote-unreachable" alone
+        |> fields b "connection-refused,connection-reset,connection-aborted" alone
+        |> fields b "datagram-too-large,name-unresolvable" alone
+        |> fields b "temporary-resolver-failure,permanent-resolver-failure" alone
+        |> named b "error-code"
+    | 72 -> plain b "\x68U" at
+    | 76 -> define_lookup b 65 at
+    | 79 -> plain b "\x69U" at
+    | 81 -> plain b "\x69P" at
+    | 85 -> resource b "network" at
+    | 87 -> plain b "\x6a\x01V\x01E" at
+    | 48 -> plain b "\x69K" at
+    | 49 -> plain b "\x69Z" at
+    | 50 -> plain b "\x6f\x0201" at
+    | 51 -> plain b "\x6f\x03V01" at
+    | 52 -> plain b "\x6a\x012\x01E" at
+    | 53 -> plain b "\x6a\x013\x01E" at
+    | 54 -> plain b "\x6bL" at
+    | 55 -> plain b "\x6a\x016\x01E" at
+    | _  -> define_socket b letter at
+
+// The stream of addresses takes C in place of the socket of TCP.
+let {pub} resolver : bytes -> u32 -> u32 :=
+  | b at -> (
+    let next := resource b "resolve-address-stream" at;
+    let _    := put (b, place_of 67, get (b, room.type_counts));
+    next
+  )
 
 // A type in the binary format, with a letter in the place of each type that it names.
 let plain : bytes -> bytes -> u32 -> u32 :=

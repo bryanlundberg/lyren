@@ -25,6 +25,8 @@
 //
 //     import wasi:sockets/types@0.3.N;
 //     import wasi:sockets/ip-name-lookup@0.3.N;
+//   In 0.2, network and instance-network with ip-name-lookup or
+//   with tcp and tcp-create-socket take the place of types.
 //
 // A type is a number, a truth value, a character or, for an export, a text. Each other
 // thing of WIT is refused, so no world means less than it says.
@@ -150,6 +152,10 @@ let {pub} interface := (
   | random
   | sockets
   | lookup
+  | network
+  | instance_network
+  | tcp
+  | create_socket
 )
 
 let flag : interface -> u32 :=
@@ -166,6 +172,10 @@ let flag : interface -> u32 :=
     | random      -> room.others       + 7
     | sockets     -> room.socket_calls + 15
     | lookup      -> room.socket_calls + 14
+    | network     -> room.socket_calls + 16
+    | instance_network -> room.socket_calls + 17
+    | tcp         -> room.socket_calls + 18
+    | create_socket -> room.socket_calls + 19
 
 let {pub} has : bytes -> interface -> bool :=
   | b which -> get (b, flag which) = 1
@@ -358,9 +368,13 @@ let socket_interface : bytes -> u32 -> u32 -> u32 :=
   | b it start -> (
     let _  := scan.known b it "sockets" start;
     let at := scan.word b;
-    match names.spells b at "types" 0 with
-      | true  -> flag sockets
-      | false -> (
+    match true with
+      | _ when names.spells b at "types" 0 -> flag sockets
+      | _ when names.spells b at "network" 0 -> flag network
+      | _ when names.spells b at "instance-network" 0 -> flag instance_network
+      | _ when names.spells b at "tcp" 0 -> flag tcp
+      | _ when names.spells b at "tcp-create-socket" 0 -> flag create_socket
+      | _ -> (
         let _ := scan.known b at "ip-name-lookup" start;
         flag lookup
       )
@@ -427,7 +441,8 @@ let versioned : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := release b (get (b, at));
     let _ := release b 46;
     let _ := match get (b, at) with
-      | 50 when found - flag lookup < 2 -> scan.refuse_at 5 start
+      | 50 when found = flag sockets -> scan.refuse_at 5 start
+      | 51 when found - flag network < 4 -> scan.refuse_at 5 start
       | _                               -> digits b (at + 2) 0;
     let _ := match get (b, room.version) with
       | 0 -> cells.copy b at (at + 12) room.version

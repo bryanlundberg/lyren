@@ -352,7 +352,7 @@ The drivers choose when to advance the clock.
 | --- | --- | --- |
 | [program_loop.lyr](program_loop.lyr) | A program of a user | It sleeps in the system until a descriptor is ready or the monotonic clock reaches the deadline: in `epoll_wait` on Linux, see [queue_process.lyr](../compiler/backends/native/queue_process.lyr), and elsewhere in `poll`, see [poll_process.lyr](../compiler/backends/native/poll_process.lyr) |
 | [wasi_times.lyr](wasi_times.lyr) | A [command of WASI](../build/wasm.md#timers) | It sleeps in the host until the monotonic clock reaches the deadline. A file is always ready there, so no task waits for anything else |
-| [wasi3_net.lyr](wasi3_net.lyr) | One of WASI 0.3 with [connections](#connections-in-a-command-of-wasi) | It sleeps in the host until something happens on a connection or the clock reaches the deadline |
+| [wasi3_net.lyr](wasi3_net.lyr) | One of WASI 0.2 or 0.3 with [connections](#connections-in-a-command-of-wasi) | It sleeps in the host until something happens on a connection or the clock reaches the deadline |
 | [runtime_trace.lyr](runtime_trace.lyr) | A test, as in the evaluator | Its clock is a number, which moves to the deadline at once. A program or a file has the answer of the recorded run when it is submitted |
 | [runtime_rest.lyr](runtime_rest.lyr) | [Wasm poll](../build/web/poll.md) | The program [rests](#a-program-that-rests) until the host calls it again |
 | [runtime_poll.lyr](runtime_poll.lyr) | Wasm poll with host imports, workers or a unit that Coda refuses | It returns a ticket and advances to the next deadline or by the [time spent waiting for a reply](../build/web/promises.md#timed-replies) |
@@ -469,7 +469,7 @@ to io_uring can take its place, since the requests stay the same.
 ### Connections in a command of WASI
 
 [wasi3_net.lyr](wasi3_net.lyr) stands in the place of program_net.lyr for a component of WASI
-0.3, and program_talks.lyr is the same. A connection is a handle of the host there, and
+0.2 or 0.3. A connection is a handle of the adapter there, and
 [wasi3_net_calls.lyr](wasi3_net_calls.lyr) has the functions for it, which the component
 [makes from the streams of WASI](../../coda/component/README.md#connections-of-wasi-03).
 
@@ -479,7 +479,7 @@ same number. When the host names it, the driver clears the word of all of them, 
 tries again at its turn. If a request is given up, the wait of the host ends with the last
 one that has its number. A call that nobody waits for any more closes its connection.
 
-[webassembly.lyr](../cli/webassembly.lyr) selects this driver for `driver_net` or
+[webassembly.lyr](../cli/webassembly.lyr) selects this driver for `driver_find`, `driver_net` or
 `host_open_port` even in a string, else [wasi_times.lyr](wasi_times.lyr). Both use
 [wasi_loop.lyr](wasi_loop.lyr). Only a file request needs [program_paths.lyr](program_paths.lyr).
 Sockets and timers alone use [program_streams.lyr](program_streams.lyr).

@@ -43,14 +43,17 @@ world sums {
 | `import wasi:cli/exit@0.2.N` | What `stop` and the service `start exit` use |
 | `import wasi:cli/environment@0.2.N` | What the other [services of the start](#arguments) use |
 | `import wasi:filesystem/types@0.2.N`, `import wasi:filesystem/preopens@0.2.N` | What the module takes from `wasi_filesystem` for its [files](#files-of-wasi-03) |
-| `import wasi:sockets/ip-name-lookup@0.3.N` | Name lookups, with the clock and the socket types |
+| `import wasi:sockets/ip-name-lookup@0.2.N` | Name lookups, with the clock and the socket types of that version |
+| `import wasi:sockets/network@0.2.N` and `instance-network` | Network types and access for [Preview 2](#connections-of-wasi-02) |
+| `import wasi:sockets/tcp@0.2.N` and `tcp-create-socket` | Preview 2 TCP, with the network and clock |
 | `import wasi:sockets/types@0.3.N` | What the module takes from `wasi_sockets` for its [connections](#connections-of-wasi-03). They need the clock as well |
 | `import wasi:clocks/monotonic-clock@0.2.N` | What the module takes from `wasi_clocks`, see [time and random bits](#time-and-random-bits) |
 | `import wasi:random/random@0.2.N` | What it takes from `wasi_random` |
 | `export wasi:cli/run@0.2.N` | `main : () -> ()` of the module. It says that all went well unless it traps or stops |
 
-The interfaces can have `0.3.N` in the place of `0.2.N`, and then all of them do. Only 0.3
-has connections here.
+Use the same version throughout the world. Both accept the CLI, filesystem,
+clock, random and name lookup interfaces. Use `network` and `instance-network`
+for 0.2 sockets, `types` for 0.3.
 
 A type is `bool`, `char`, `string`, `f32`, `f64` or an integer from `s8` to `u64`. The module
 has the type that the [Canonical ABI][abi] gives it: an `i64`, `f32`, `f64`, two words for a
@@ -211,7 +214,7 @@ and the host. With WASI 0.2 that has these functions:
   failure of any kind is -1.
 - `fd_read` of WASI Preview 1 is the only import that the module can have beside the
   [services of the start](#arguments), the [time and random bits](#time-and-random-bits),
-  its [files](#files-of-wasi-02) and, with 0.3, [connections](#connections-of-wasi-03). It
+  its [files](#files-of-wasi-02) and [connections](#connections-of-wasi-03). It
   gives the number of bytes that the host has put into the first range of its list. The end of
   the input is 0 bytes, and a failure is 1.
 
@@ -277,6 +280,25 @@ The component names only the functions that the module calls and the types that 
 and lists, takes 3,751 bytes, and
 [folders.coda](../../tests/compiler/coda/graph/modules/folders.coda), which only makes a folder,
 takes 1,384.
+
+## Connections of WASI 0.2
+
+[Preview 2](sync_net.lyr) uses the same [core calls](#connections-of-wasi-03)
+as 0.3. [sync_tcp.wat](glue/sync_tcp.wat) finishes binding and listening
+before giving the caller a port. Connecting, accepting, reading and writing
+can return -11. A write takes only what `check-write` permits. The byte
+[transfers](glue/sync_bytes.wat) use the first twelve bytes of program memory
+and read into the caller's destination.
+
+[Polling](glue/sync_poll.wat) keeps one subscription per waiting end of a
+socket or [lookup](glue/sync_lookup.wat). A finite deadline adds a timer to
+the list. A ready event takes precedence over a simultaneous timeout.
+A lookup collects up to 32 addresses in host order, subscribing again if
+it must wait between addresses. Cancellation returns the pollable before
+the stream. Both use [private storage](glue/lookup_room.wat), one 1 KiB block
+per socket or lookup. A single poll list fits 16,384 entries including
+the timer. See the worlds for [TCP](../../tests/compiler/coda/component/worlds/talks_2.wit)
+and [lookup](../../tests/compiler/coda/component/worlds/lookup_2.wit).
 
 ## Connections of WASI 0.3
 
@@ -392,7 +414,7 @@ world.
 | `W2@N` | A name is no list of words with `-` between them, each with a small letter in front, or has more than 96 letters |
 | `W3@N` | The type is none of those above |
 | `W4@N` | The name or the interface is there already, or an export starts with `cabi-` |
-| `W5@N` | The package has no version, or the interface or its version is unknown. All interfaces have the same version of WASI 0.2 or 0.3, and those for connections have 0.3 |
+| `W5@N` | The package has no version, or the interface or its version is unknown. All interfaces have the same version of WASI 0.2 or 0.3 |
 | `W6@N` | There are too many functions, inputs or letters |
 | `W7@NAME` | The module or the world of the source does not export the function |
 | `W8@NAME` | The function has other types there than in the world, or an import takes a range or a hidden length |
@@ -416,7 +438,7 @@ world.
 | [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr) | The interfaces of the streams and of the end, and the small modules in front of them |
 | [flows.lyr](flows.lyr) | The streams of WASI 0.3 and their modules |
 | [files.lyr](files.lyr), [file_calls.lyr](file_calls.lyr) | The files of WASI 0.3: what stands between the module and the host, and the functions that a module can import |
-| [sockets.lyr](sockets.lyr) | The connections of WASI 0.3, both of these things |
+| [sockets.lyr](sockets.lyr) | Connections of both versions, with [sync_net.lyr](sync_net.lyr) for 0.2 |
 | [sync_files.lyr](sync_files.lyr), [sync_glue.lyr](sync_glue.lyr) | Synchronous file methods and result adapters for WASI 0.2 |
 | [interface_types.lyr](interface_types.lyr) | The types of the interfaces for files and for connections |
 | [figures.lyr](figures.lyr) | The interfaces of the time, of a wait and of random bits |

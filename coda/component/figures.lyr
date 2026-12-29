@@ -46,9 +46,9 @@ let {pub} count := 4
 
 let wait_name   := "wait-until"
 
-let event_name  := "subscribe-instant"
+let {pub} event_name  := "subscribe-instant"
 
-let block_name  := "[method]pollable.block"
+let {pub} block_name  := "[method]pollable.block"
 
 // The module and the name of an import.
 let row : u32 -> (bytes, bytes) :=
@@ -124,13 +124,15 @@ let {pub} letter : u32 -> u32 :=
 
 // Return the first of the core functions, that of the one that waits, and the instance of the
 // clock. ALSO is 1 if another part of the component waits with this clock and else 0.
-let {pub} connect : bytes -> u32 -> (u32, u32, u32) :=
-  | b also -> (
+let {pub} connect : bytes -> u32 -> (u32, u32) -> (u32, u32, u32) :=
+  | b also poll -> (
     let first := part.made b part.a_core_function;
     let waits := calls b 2;
     let (events, event) := match world.is_async b with
       | true  -> (0, 0)
-      | false -> event_of b waits;
+      | false -> match also with
+        | 0 -> event_of b waits 0
+        | _ -> poll;
     let clock := match calls b 0 + waits + also with
       | 0 -> 0
       | _ -> ask_clock b (wasi.least_one (waits + also)) event;
@@ -162,11 +164,11 @@ let number : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // What waits for an event of WASI 0.2: the instance of that interface and the type of an
 // event.
-let event_of : bytes -> u32 -> (u32, u32) :=
-  | b waits -> match waits with
+let {pub} event_of : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b waits many -> match waits with
     | 0 -> (0, 0)
     | _ -> (
-      let events := wasi.types_of b 4
+      let events := wasi.types_of b (4 + 4 * many)
         |> wasi.exported b "pollable"
         |> wasi.resource b
         |> part.text     b "\x01\x68\x00\x01\x40\x01"
@@ -174,9 +176,21 @@ let event_of : bytes -> u32 -> (u32, u32) :=
         |> part.text     b "\x01\x01\x00"
         |> wasi.exported b block_name
         |> wasi.function b 2
+        |> polling b many
         |> wasi.asked    b "wasi:io/poll@0.";
       (events, wasi.type_from b events "pollable")
     )
+
+// A list of borrowed pollables gives a list of ready indices.
+let polling : bytes -> u32 -> u32 -> u32 :=
+  | b many at -> match many with
+    | 0 -> at
+    | _ ->
+      part.text b "\x01\x70\x01\x01\x70\x79\x01\x40\x01" at
+        |> part.name b "in"
+        |> part.text b "\x03\x00\x04"
+        |> wasi.exported b "poll"
+        |> wasi.function b 5
 
 // The interface of the clock with what the module calls of it.
 let ask_clock : bytes -> u32 -> u32 -> u32 :=

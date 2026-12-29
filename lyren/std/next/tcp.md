@@ -47,7 +47,7 @@ Both also accept `localhost` and names below it, such as `Shop.LocalHost.`, for
 connection. It runs the callback only once, even if the callback fails. If no connection
 stands, the last error wins. A host without addresses gives `unknown`. An invalid port
 does not start a lookup. See [the recorded calls](../../../tests/next/tcp/hosts.run).
-A `wasip3` profile builds
+A `wasip2` or `wasip3` profile builds
 these programs for [WebAssembly](../../build/wasm.md#connections), too.
 
 [echo.lyr](../../../tests/next/tcp/echo.lyr) is a server and its client in one program,
