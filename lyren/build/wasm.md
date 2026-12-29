@@ -179,8 +179,10 @@ won
   `wasip1`, 1,229 for `wasip2` and 1,145 for `wasip3`.
 - [paired.lyr](../../tests/next/commands/paired.lyr) joins two timers and races two
   more. In the same profile order, it takes 1,023, 1,679 and 1,595 bytes through
-  `next_coda`. The generator took 11,037, 11,582 and 11,521 bytes. The example
-  with `spread` above still uses the generator.
+  `next_coda`. The generator took 11,037, 11,582 and 11,521 bytes.
+- In the example with `spread` above, all six jobs sleep for the same duration.
+  The command takes 2,343, 3,006 and 2,929 bytes through `next_coda`, down from
+  15,450, 15,968 and 15,907 bytes with the generator.
 
 #### Connections
 

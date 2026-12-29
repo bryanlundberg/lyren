@@ -77,9 +77,6 @@ let timer_earliest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     ir_blk_args_vstart f pick
   )
 
-// The ordinary lowering of pass_time writes to the empty output buffer
-// while we compute the delay. A path that returns without waiting leaves
-// zero. Keep the deadline in a value before reusing that buffer.
 let timer_start : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, timer_rest) :=
   | b e f child at -> match task_argument b e child word_future with
     | 0 -> (unsupported e missing_expression at, timer_steps 0)
@@ -108,21 +105,30 @@ let timer_start : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, timer_rest) :=
           timer_steps 0
         )
         | _ -> (
-          let addr := emit_const32 e f file_record at;
-          let _    := emit_store64 e f addr (emit_const64 e f 0 0 at) at;
-          let _    := store_word f fr_timer_off step;
-          let _    := lower_expr b e f step false;
-          let _    := store_word f fr_timer_off 0;
+          let span := timer_span b e f step at;
           match ir_goes_on e f with
             | false -> (0, timer_steps 0)
-            | true  -> (
-              let span := emit_load64 e f addr at;
-              let now  := figure_now e f true at;
-              let next := timer_resume rest pats vs;
-              (emit_binary e f op_add now span at, next)
-            )
+            | true  -> (timer_deadline e f span at, timer_resume rest pats vs)
         )
     )
+
+// The ordinary lowering of pass_time writes to the empty output buffer
+// while we compute the delay. A path that returns without waiting leaves
+// zero. Read the span before another child reuses that buffer.
+let timer_span : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f step at -> (
+    let addr := emit_const32 e f file_record at;
+    let _    := emit_store64 e f addr (emit_const64 e f 0 0 at) at;
+    let _    := store_word f fr_timer_off step;
+    let _    := lower_expr b e f step false;
+    let _    := store_word f fr_timer_off 0;
+    match ir_goes_on e f with
+      | false -> 0
+      | true  -> emit_load64 e f addr at
+  )
+
+let timer_deadline : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f span at -> emit_binary e f op_add (figure_now e f true at) span at
 
 let timer_resume : u32 -> u32 -> u32 -> timer_rest :=
   | rest pats vs -> match pats with

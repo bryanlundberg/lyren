@@ -103,8 +103,22 @@ so the library still decides how to handle negative and very large durations.
 After each wake the command reads the clock again. If neither timer is ready it
 waits for the time left. If both are ready the first argument runs first. A `race`
 runs only the winner's remaining steps. A `join` runs both and returns their results
-in argument order. A stored task, a second suspension in a child or a
-[`spread` of timers](../../tests/next/commands/timers.lyr) uses the generator.
+in argument order. Stored tasks and a second suspension in a child use the generator.
+
+For a [`spread` of equal delays](../../tests/next/commands/timers.lyr), starts and
+deadlines have the same order. [spread.lyr](spread.lyr) keeps one deadline per
+active lane in the loop's arguments. After the oldest timer fires, the command
+finishes that job and starts the next one in the freed slot. Time spent writing
+the result counts toward the other timers' waits.
+
+[spread_shape.lyr](spread_shape.lyr) checks the shared counter and the recursive
+join in the [library](../std/next/process.lyr) by following the calls and binders.
+The limit and count must be literals. Zero lanes means one and zero jobs means
+no calls. The loop has room for 127 lanes and one index. A lambda without
+captures can sleep and print text with the index, directly or through a helper
+that takes an integer literal and the text. Other cases, including a
+[delay that depends on the index](../../tests/compiler/wasm/command/varied.lyr),
+use the generator.
 
 ## Functions that can fail
 

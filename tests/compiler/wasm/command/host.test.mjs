@@ -9,7 +9,8 @@ import { after, test } from 'node:test'
 const lyr = resolve(process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim())
 const dir = mkdtempSync('.work/test-command-')
 after(() => rmSync(dir, { recursive: true, force: true }))
-const names = ['given', 'moment', 'drawn', 'paired']
+const coda = ['given', 'moment', 'drawn', 'paired', 'timers', 'lanes']
+const names = [...coda, 'varied']
 mkdirSync(dir + '/app')
 writeFileSync(dir + '/.config.lyr', `let env.std.build.(full, member, profile, wasip1, workspace)
 
@@ -26,7 +27,8 @@ ${names.map(name => `  binary (name := "${name}", source := "${name}.lyr"),\n`).
 `)
 
 const built = Object.fromEntries(names.map(name => {
-  const from = name === 'paired' ? 'tests/next/commands' : 'tests/compiler/wasm/command'
+  const from = ['paired', 'timers'].includes(name)
+    ? 'tests/next/commands' : 'tests/compiler/wasm/command'
   copyFileSync(`${from}/${name}.lyr`, `${dir}/app/${name}.lyr`)
   const { status, stdout, stderr } = spawnSync(
     lyr, ['build', '//app:' + name, '--profile', 'one'], { cwd: dir, encoding: 'utf8' })
@@ -39,7 +41,7 @@ const encoded = text => new TextEncoder().encode(text)
 
 // Run a command with functions of WASI that see its memory. The answer is what it writes to
 // each stream, its status, and whether it trapped.
-function run(name, functions = {}) {
+function run(name, functions = {}, onWrite = () => {}) {
   const wrote = ['', '', '']
   let memory
   let status = 0
@@ -54,6 +56,7 @@ function run(name, functions = {}) {
         total += size
       }
       view().setUint32(result, total, true)
+      onWrite()
       return 0
     },
     proc_exit(code) {
@@ -149,9 +152,10 @@ test('an error of the host for the arguments traps', () => {
 // Node.js 22 loses the memory of a module with 1,024 pages or more once it is hot.
 test('no command has more than 1,023 pages, and none grows', () => {
   assert.equal(withArguments([]).pages, 1023)
-  for (const { module } of Object.values(built))
-    assert.deepEqual(WebAssembly.Module.exports(module).map(({ name }) => name).sort(),
-      ['_start', 'memory'])
+  for (const key of coda) {
+    const exports = WebAssembly.Module.exports(built[key].module)
+    assert.deepEqual(exports.map(({ name }) => name).sort(), ['_start', 'memory'])
+  }
 })
 
 // The library asks for whole seconds of 32 bits, so 2 ** 61 is near the end.
@@ -173,10 +177,10 @@ test('the time comes from a clock that never goes back', () => {
 
 // A late wake puts both children in the same ready batch. The first
 // argument then wins even if its deadline was the later one.
-function timers(wake) {
+function timers(wake, name = 'paired', writeTime = 0n) {
   let now = 2n ** 53n + 7n
   const waits = []
-  const answer = run('paired', {
+  const answer = run(name, {
     clock_time_get(view, clock, precision, place) {
       assert.equal(clock, 1)
       view.setBigUint64(place, now, true)
@@ -189,14 +193,14 @@ function timers(wake) {
       const timeout = view.getBigUint64(sub + 24, true)
       const absolute = view.getUint16(sub + 40, true) & 1
       const delay = absolute ? timeout - now : timeout
-      assert.ok(delay > 0n && waits.length < 5)
+      assert.ok(delay > 0n && waits.length < 10)
       now += wake(delay, waits.length)
       waits.push(delay)
       view.setUint16(event + 8, 0, true)
       view.setUint32(written, 1, true)
       return 0
     },
-  })
+  }, () => { now += writeTime })
   assert.equal(answer.trapped, false)
   assert.equal(answer.status, 0)
   return { out: answer.out, waits }
@@ -212,6 +216,26 @@ test('timers ready in one batch run in argument order', () => {
   const { out, waits } = timers(() => 700_000_000_000n)
   assert.equal(out, 'later\nfirst\nlost\n1 2 3\n')
   assert.deepEqual(waits, [1_000_000n, 1_000_000n])
+})
+
+test('spread runs six equal delays three at a time', () => {
+  const { out, waits } = timers(delay => delay, 'timers')
+  assert.equal(out, 'first\nsecond\nwon\n0\n1\n2\n3\n4\n5\n')
+  assert.deepEqual(waits, [10n, 290n, 5n, 50n, 50n].map(ms => ms * 1_000_000n))
+})
+
+test('spread refills a free slot while the next job is still running', () => {
+  // Each write costs 10 ns. The first slot starts its next 100 ns delay
+  // before the second write, leaving only 90 ns once both have written.
+  const { out, waits } = timers(delay => delay, 'lanes', 10n)
+  assert.equal(out, 'job 0\njob 1\njob 2\njob 3\njob 4\nlast 0\nlast 1\n')
+  assert.deepEqual(waits, [10n, 10n, 100n, 90n, 90n, 20n])
+})
+
+test('a delay that depends on the job can finish out of order', () => {
+  const { out, waits } = timers(delay => delay, 'varied')
+  assert.equal(out, '1\n0\n')
+  assert.deepEqual(waits, [50n, 250n])
 })
 
 test('a failed clock read traps before a timer can poll', () => {

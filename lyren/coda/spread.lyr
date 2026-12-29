@@ -1,0 +1,224 @@
+// A bounded spread of equal delays. Starts are in index order and the
+// monotonic clock makes their deadlines nondecreasing. Keep the deadlines
+// in block arguments, with the oldest last. Finishing one job immediately
+// frees a slot, even if the others in the first group are still waiting.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_spread : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let n := next_sibling b arg;
+    let (ok, most, _) := coda_parse_numeral b arg;
+    let (valid, count, _) := coda_parse_numeral b n;
+    let width := match true with
+      | _ when most = 0     -> 1
+      | _ when count < most -> count
+      | _                   -> most;
+    let clause := only_clause b (unwrapped b (next_sibling b n));
+    match true with
+      | _ when opposite ok    -> (unsupported e missing_expression at, 0)
+      | _ when opposite valid -> (unsupported e missing_expression at, 0)
+      | _ when clause = 0     -> (unsupported e missing_expression at, 0)
+      // A Coda block takes at most 128 arguments, including the index.
+      | _ when 127 < width    -> (unsupported e missing_expression at, 0)
+      | _                     -> spread_jobs b e f clause width count at
+  )
+
+let spread_jobs :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f clause width count at -> (
+    let i    := spread_parts b (first_child b clause) tree_patterns 1;
+    let body := unwrapped b (clause_body b clause);
+    match true with
+      | _ when opposite (node_kind b i = tree_name)  ->
+        (unsupported e missing_expression at, 0)
+      | _ when opposite (spread_closed b e body i 0) ->
+        (unsupported e missing_expression at, 0)
+      | _ when count = 0 -> (0, 0)
+      | _ -> (
+        let (span, word, text) := spread_action b e f body i at;
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> spread_loop b e f width count span (i, word, text) at
+      )
+  )
+
+// Only the parameter may be free in the body. In particular, eliding
+// a call with no jobs must never elide a captured owner's drop.
+let spread_closed : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node pat depth -> match true with
+    | _ when node = 0   -> true
+    | _ when 96 < depth -> false
+    | _ when node_kind b node = tree_name -> match marked_meaning e node with
+      | means_local binder -> binder = pat
+      | means_declared _   -> true
+      | means_nothing      -> true
+      | means_prelude      -> true
+    | _ -> spread_closed_list b e (first_child b node) pat (depth + 1)
+
+let spread_closed_list : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node pat depth -> match node with
+    | 0 -> true
+    | _ when spread_closed b e node pat depth ->
+      spread_closed_list b e (next_sibling b node) pat depth
+    | _                                       -> false
+
+// Accept a direct delay, optionally followed by one write, or a helper
+// taking a constant integer and the text to write. Only the text may
+// depend on the index. Its holes can read that index and nothing else.
+let spread_action :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b e f body i at -> match true with
+    | _ when node_kind b body = tree_sequence -> (
+      let step := spread_parts b body tree_sequence 2;
+      spread_delay b e f step i 0 0 at
+    )
+    | _ -> (
+      let head := spread_parts b body tree_apply 3;
+      match node_kind b head = tree_name with
+        | false -> spread_delay b e f body i 0 0 at
+        | true  -> match marked_meaning e head with
+          | means_declared id -> spread_helper b e f head id i at
+          | _                 -> (unsupported e missing_expression at, 0, 0)
+    )
+
+let spread_helper :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b e f head id i at -> match only_clause b (declaration_value e id) with
+    | 0 -> (unsupported e missing_expression at, 0, 0)
+    | clause -> (
+      let number := next_sibling b head;
+      let text   := next_sibling b number;
+      let pat    := spread_parts b (first_child b clause) tree_patterns 2;
+      let ty     := coda_node_type b e number;
+      let body   := unwrapped b (clause_body b clause);
+      let step   := spread_parts b body tree_sequence 2;
+      match true with
+        | _ when inst_decl_is_poly_cached e f id ->
+          (unsupported e missing_generic at, 0, 0)
+        | _ when opposite (node_kind b number = tree_number) ->
+          (unsupported e missing_expression at, 0, 0)
+        | _ when opposite (coda_is_int e ty) ->
+          (unsupported e missing_expression at, 0, 0)
+        | _ when 64 < coda_int_width e ty -> (unsupported e missing_expression at, 0, 0)
+        | _ when opposite (coda_binds_name b e pat) ->
+          (unsupported e missing_expression at, 0, 0)
+        | _ when opposite (coda_binds_name b e (next_sibling b pat)) ->
+          (unsupported e missing_expression at, 0, 0)
+        | _ -> (
+          let value := lower_scalar b e f number at;
+          let _     := ir_bind_node f pat (ir_vlist_push e f value at) 1;
+          spread_delay b e f step i pat text at
+        )
+    )
+
+let spread_delay :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b e f step i pat given at -> (
+    let rest  := next_sibling b step;
+    let write := spread_parts b rest tree_apply 2;
+    let word  := coda_prelude_code b e write;
+    let arg   := next_sibling b write;
+    let text  := match pat with
+      | 0 -> arg
+      | _ -> given;
+    match true with
+      | _ when opposite (node_kind b step = tree_apply) ->
+        (unsupported e missing_expression at, 0, 0)
+      | _ when opposite (type_kind e (coda_node_type b e step) = type_unit) ->
+        (unsupported e missing_expression at, 0, 0)
+      | _ when opposite (spread_closed b e step pat 0) ->
+        (unsupported e missing_expression at, 0, 0)
+      | _ when rest = 0 -> (timer_span b e f step at, 0, 0)
+      | _ when opposite (writes_text word) ->
+        (unsupported e missing_expression at, 0, 0)
+      | _ when 0 < pat -> match spread_local b e arg (next_sibling b pat) with
+        | false -> (unsupported e missing_expression at, 0, 0)
+        | true  -> spread_write b e f step i word text at
+      | _              -> spread_write b e f step i word text at
+  )
+
+let spread_write :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b e f step i word text at -> match true with
+    | _ when opposite (node_kind b text = tree_text) ->
+      (unsupported e missing_expression at, 0, 0)
+    | _ when opposite (spread_holes b e (first_child b text) i) ->
+      (unsupported e missing_expression at, 0, 0)
+    | _ -> (timer_span b e f step at, word, text)
+
+let spread_holes : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e hole i -> match hole with
+    | 0 -> true
+    | _ when opposite (spread_local b e (first_child b hole) i) -> false
+    | _ -> spread_holes b e (next_sibling b hole) i
+
+// One loop serves every iteration. Only the initial fill depends on the
+// width. No job is started after the last index has been handed out.
+let spread_loop :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 ->
+    (u32, u32) :=
+  | b e f width count span (pat, word, text) at -> (
+    let start := load_word f ir_atype_count_off;
+    let _     := ir_push_atype e f coda_i32 at;
+    let args  := spread_initial e f span width at;
+    let loop  := ir_new_block e f start (width + 1) at;
+    let done  := ir_new_block e f 0 0 at;
+    let _     := ir_end_jump f loop args (width + 1);
+    let _     := ir_enter_block     f loop;
+    let i     := ir_blk_args_vstart f loop;
+    let _     := timer_until e f (i + width) at;
+    let _     := match word with
+      | 0 -> (0, 0)
+      | _ -> (
+        let _ := ir_bind_node f pat (ir_vlist_push e f i at) 1;
+        command_written b e f word text at
+      );
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let _ := spread_next e f loop done span width count at;
+        let _ := ir_enter_block f done;
+        (0, 0)
+      )
+  )
+
+// Take the clock readings in start order and push them in reverse order.
+let spread_initial : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f span width at -> match width with
+    | 0 -> ir_vlist_push e f (emit_const32 e f 0 at) at
+    | _ -> (
+      let _    := ir_push_atype e f coda_i64 at;
+      let stop := timer_deadline e f span at;
+      let args := spread_initial e f span (width - 1) at;
+      let _    := ir_vlist_push e f stop at;
+      args
+    )
+
+let spread_next : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f loop done span width count at -> (
+    let i      := ir_blk_args_vstart f loop;
+    let next   := emit_binary e f op_add i    (emit_const32 e f 1     at) at;
+    let end    := emit_binary e f op_eq  next (emit_const32 e f count at) at;
+    let more   := ir_new_block e f 0 0 at;
+    let _      := host_when e f end done more;
+    let _      := ir_enter_block f more;
+    let refill := ir_new_block e f 0 0 at;
+    let left   := emit_const32 e f (count - width) at;
+    let fresh  := emit_binary e f op_lt_u i left at;
+    // While draining, the unused slot can keep the old deadline.
+    let old  := spread_shift e f i next (i + width) width at;
+    let _    := ir_end_test e f fresh refill 0 0 loop old (width + 1);
+    let _    := ir_enter_block f refill;
+    let args := spread_shift e f i next (timer_deadline e f span at) width at;
+    ir_end_jump f loop args (width + 1)
+  )
+
+let spread_shift : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f i next stop width at -> (
+    let args := ir_vlist_push e f next at;
+    let _    := ir_vlist_push e f stop at;
+    let _    := ir_vlist_push_seq e f (i + 1) (width - 1) at;
+    args
+  )
