@@ -39,13 +39,16 @@ let main : u32 -> u32 :=
   | _ -> (
     let at := here 0;
     let place (tools := tools, work := work, coda := coda, kind := kind, ..) := at;
-    let _       := check_targets 0;
-    let _       := ensure_compiled tools;
-    let dirs    := cat (native_dir at) (literal "\t") (direct_dir at);
-    let _       := system_call "mkdir\t" (cat coda (literal "\t") dirs);
-    let _       := share_out compilers;
-    let _       := share_out objects;
-    let missing := refusals work 0 0;
+    let _    := check_targets 0;
+    let _    := ensure_compiled tools;
+    let dirs := cat (native_dir at) (literal "\t") (direct_dir at);
+    let _    := system_call "mkdir\t" (cat coda (literal "\t") dirs);
+    let _    := share_out compilers;
+    let _    := share_out objects;
+    let _    := match kind with
+      | linux      -> share_out linux_targets
+      | mac (_, _) -> 0;
+    let missing := refusals at 0 0;
     let known   := file (fixture "refused.txt") |> rows_for kind;
     let _       := match missing with
       | _ when same missing known -> 0
@@ -172,6 +175,7 @@ let fixture : bytes -> u32 :=
 let part := (
   | compilers
   | objects
+  | linux_targets
   | trials
   | builds
   | drawings
@@ -203,12 +207,13 @@ let start_workers : part -> u32 -> u32 -> u32 :=
         let first := option seeds 1;
         let last  := option (seeds + 1) 6;
         let _     := match all with
-          | compilers -> build_coda at i jobs
-          | objects   -> make_objects at i jobs
-          | trials    -> compare_runs at (file (fixture "runs.txt")) i jobs 0 0
-          | builds    -> compare_units at i jobs
-          | drawings  -> compare_drawn at (first + i) last jobs
-          | crews     -> check_crews at i jobs;
+          | compilers     -> build_coda at i jobs
+          | objects       -> make_objects at i jobs
+          | linux_targets -> lower_targets at i jobs
+          | trials        -> compare_runs at (file (fixture "runs.txt")) i jobs 0 0
+          | builds        -> compare_units at i jobs
+          | drawings      -> compare_drawn at (first + i) last jobs
+          | crews         -> check_crews at i jobs;
         process_exit 0
       )
       | _ -> start_workers all (i + 1) jobs
@@ -334,7 +339,7 @@ let make_object_from : place -> bytes -> u32 -> u32 -> u32 -> u32 :=
             let start := slice object 0 4;
             let _     := ensure (is start "\xcf\xfa\xed\xfe") "No object file.\n";
             match kind with
-              | linux -> make_program at name image plain module
+              | linux -> save (kept work name ".plain") plain
               | mac (_, _) -> (
                 let _ := link_object at (native_dir at) (literal name) object;
                 bind_program at (direct_dir at) name unit
@@ -343,17 +348,59 @@ let make_object_from : place -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-let make_program : place -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | at name image plain module -> (
+// A large module used to leave one worker lowering it twelve times in a row.
+// After all writers have exited, deal out the pairs of module and target.
+// The order here is also the order of the lines in refused.txt.
+let targets_per_filter := 12
+
+let lower_targets : place -> u32 -> u32 -> u32 :=
+  | at i jobs -> match i < darwin_unit_count * targets_per_filter with
+    | false -> 0
+    | true  -> (
+      let place (work := work, ..) := at;
+      let (name, kind, _) := darwin_paths (i / targets_per_filter);
+      let _ := match kind with
+        | digested -> match file_exists (kept work name ".refused") with
+          | true  -> 0
+          | false -> lower_target at name (i % targets_per_filter)
+        | _        -> 0;
+      lower_targets at (i + jobs) jobs
+    )
+
+let lower_target : place -> bytes -> u32 -> u32 :=
+  | at name slot -> (
+    let place (work := work, coda := coda, ..) := at;
+    let suffix := match slot with
+      | 11              -> ".cw"
+      | _ when slot < 5 -> ".cw"
+      | _               -> ".plain";
+    let module := file (kept work name suffix);
+    let why    := match slot with
+      | 11 -> make_program at name module
+      | 10 -> check_target name (program_of coda module) "\x02\x00\x3e\x00"
+      | _  -> match slot % 5 with
+        | 0 -> check_target name (arm64_program_of       coda module) "\x02\x00\xb7\x00"
+        | 1 -> check_target name (loongarch64_program_of coda module) "\x02\x00\x02\x01"
+        | 2 -> check_target name (ppc64le_program_of     coda module) "\x02\x00\x15\x00"
+        | 3 -> check_s390x coda name module
+        | _ -> check_target name (riscv64_program_of coda module) "\x02\x00\xf3\x00";
+    let row := match why with
+      | 0 -> literal "ok"
+      | _ -> why;
+    save (target_row work name slot) row
+  )
+
+// Only the optimized x64 worker installs the program and its direct control.
+let make_program : place -> bytes -> u32 -> u32 :=
+  | at name module -> (
     let place (tools := tools, work := work, coda := coda, ..) := at;
-    let _ := check_other_targets  work coda name module;
-    let _ := check_without_passes work coda name plain;
     match program_of coda module with
-      | refused why -> refuse work name why
+      | refused why -> refusal name why
       | given elf   -> (
         let _ := check_one_run tools name module elf;
         let _ := keep_program (native_dir at) (literal name) elf;
-        direct_program at (literal name) image
+        let _ := direct_program at (literal name) (file (kept work name ".b0"));
+        0
       )
   )
 
@@ -368,33 +415,14 @@ let check_one_run : u32 -> bytes -> u32 -> u32 -> u32 :=
     must_be (literal name) (same once elf) "It takes more than one run.\n"
   )
 
-let check_other_targets : u32 -> u32 -> bytes -> u32 -> u32 :=
-  | work coda name module -> (
-    let _ := check_target work name (arm64_program_of coda module) "\x02\x00\xb7\x00";
-    let _ := check_target work name (loongarch64_program_of coda module)
-      "\x02\x00\x02\x01";
-    let _ := check_target work name (ppc64le_program_of coda module) "\x02\x00\x15\x00";
-    let _ := check_s390x work coda name module;
-    check_target work name (riscv64_program_of coda module) "\x02\x00\xf3\x00"
-  )
-
-// The same for the module in front of the passes. Its few bytes make a larger graph than
-// behind them, and a lowerer that pays too little for them ends with `Out of fuel` for the
-// largest tools, see prices.lyr of coda/machine.
-let check_without_passes : u32 -> u32 -> bytes -> u32 -> u32 :=
-  | work coda name module -> (
-    let _ := check_other_targets work coda name module;
-    check_target work name (program_of coda module) "\x02\x00\x3e\x00"
-  )
-
-let check_target : u32 -> bytes -> step -> bytes -> u32 :=
-  | work name made arch -> match made with
-    | refused why -> refuse work name why
+let check_target : bytes -> step -> bytes -> u32 :=
+  | name made arch -> match made with
+    | refused why -> refusal name why
     | given elf   -> check_linux_elf elf arch
 
-let check_s390x : u32 -> u32 -> bytes -> u32 -> u32 :=
-  | work coda name module -> match s390x_program_of coda module with
-      | refused why -> refuse work name why
+let check_s390x : u32 -> bytes -> u32 -> u32 :=
+  | coda name module -> match s390x_program_of coda module with
+    | refused why -> refusal name why
       | given s390x -> check_linux_elf_be s390x "\x00\x02\x00\x16"
 
 let check_linux_elf : u32 -> bytes -> u32 :=
@@ -414,24 +442,47 @@ let kept : u32 -> bytes -> bytes -> u32 :=
   | work name end -> append (under work name) (literal end)
 
 let refuse : u32 -> bytes -> (bytes, u32) -> u32 :=
-  | work name (program, reason) -> (
+  | work name why -> save (kept work name ".refused") (refusal name why)
+
+let refusal : bytes -> (bytes, u32) -> u32 :=
+  | name (program, reason) -> (
     let why  := cat (literal program) (literal " ") reason;
     let line := cat (literal name)    (literal " ") why;
-    let path := kept work name ".refused";
-    append line (lf 0) |> append (optional path) |> save path
+    append line (lf 0)
   )
 
+// A missing row must fail even when the expected refusal list is empty.
+let target_row : u32 -> bytes -> u32 -> u32 :=
+  | work name slot -> append (kept work name ".target.") (digits slot)
+
+let target_rows : u32 -> bytes -> u32 -> u32 -> u32 :=
+  | work name slot lines -> match targets_per_filter - slot with
+    | 0 -> lines
+    | _ -> (
+      let row  := file (target_row work name slot);
+      let _    := ensure (0 < length row) "Empty target result.\n";
+      let next := match is row "ok" with
+        | true  -> lines
+        | false -> append lines row;
+      target_rows work name (slot + 1) next
+    )
+
 // The lines of all refused tools in the order of the units.
-let refusals : u32 -> u32 -> u32 -> u32 :=
-  | work i lines -> match i with
+let refusals : place -> u32 -> u32 -> u32 :=
+  | at i lines -> match i with
     | _ when i = darwin_unit_count -> lines
     | _ -> (
-      let (name, _, _) := darwin_paths i;
+      let place (work := work, kind := kind, ..) := at;
+      let (name, digest, _) := darwin_paths i;
       let more := optional (kept work name ".refused");
       let next := match more with
-        | 0 -> lines
+        | 0 -> match kind with
+          | mac (_, _) -> lines
+          | linux -> match digest with
+            | digested -> target_rows work name 0 lines
+            | _        -> lines
         | _ -> append lines more;
-      refusals work (i + 1) next
+      refusals at (i + 1) next
     )
 
 let count_lines : bytes -> u32 -> u32 -> u32 :=
