@@ -38,9 +38,9 @@ The access before did not trap, so all the bytes are in the memory, and the load
 could not have trapped. A `store8` tells what a `load8` gives only if its word is surely
 below 256. `load16` and `load64` stay, and tell nothing.
 
-A `store32` leaves [disjoint fields](../../tests/compiler/coda/graph/forward.md#disjoint-fields)
-as they were. Up to four recent facts can hold in the new state when a
-constant difference proves the store touches none of their bytes.
+A plain store leaves [disjoint fields](../../tests/compiler/coda/graph/forward.md#disjoint-fields)
+as they were. Keep up to four recent facts when the address difference and
+[both widths](../../tests/compiler/coda/graph/forward.md#store-widths) prove separation.
 
 The ways into a block can know different values for one address. The first `load32` from a
 literal address in a block then becomes an input of it, if nothing in front of the load

@@ -15,8 +15,9 @@
 //   The access before was at the same address, so all these bytes are inside of the memory.
 // - A load of 32 bits whose ways in all know what it reads becomes an input of its block,
 //   see joined.lyr.
-// - `store16`, `store64`, `copy`, `fill` and the atomic forms, a relaxed one and a fence
-//   too, give none, and `load16` and `load64` neither give nor take one.
+// - A plain store can preserve facts about bytes outside its range. Other
+//   widths give no new facts. Copies, fills and atomic forms, including a
+//   relaxed one and a fence, leave nothing known.
 //
 // A `store32` that cannot trap goes if another one writes the same word behind it in its
 // block and nothing between them reads the memory. What the memory holds after a trap is no
@@ -332,21 +333,35 @@ let other : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match code.operation b at with
       | 27 -> load b n at last v state count found byte8
       | 28 -> load b n at last v state count found wide32
-      | 33 -> (
-        let after := new_state b;
-        instructions b n next last more after (on_store8 b at after count) found
-      )
-      | 34 -> (
-        let after := new_state b;
-        let gone  := overwrite b at;
-        let still := count - carried_from count |> carry b at state after count;
-        instructions b n next last more after (on_store32 b at after still)
-          (found + gone)
-      )
-      | _  -> match changes b at with
-        | true  -> changed b n next last more count found
-        | false -> instructions b n next last more state count found
+      | op -> match store_width op with
+        | 0     -> match changes b at with
+          | true  -> changed b n next last more count found
+          | false -> instructions b n next last more state count found
+        | width -> (
+          let after := new_state b;
+          let gone  := match width with
+            | 4 -> overwrite b at
+            | _ -> 0;
+          let addr  := operand b (at + 2);
+          let still := count - carried_from count
+            |> carry b addr (width - 1) state after count;
+          let total := match width with
+            | 1 -> on_store8  b at after still
+            | 4 -> on_store32 b at after still
+            | _ -> still;
+          instructions b n next last more after total (found + gone)
+        )
   )
+
+// Only plain stores write a known number of bytes without a barrier.
+let store_width : u32 -> u32 :=
+  | op -> match op with
+    | 33 -> 1
+    | 34 -> 4
+    | 42 -> 2
+    | 43 -> 8
+    | 99 -> 16
+    | _  -> 0
 
 // Whether the memory can have other bytes behind the instruction at a place.
 let {pub} changes : bytes -> u32 -> bool :=
@@ -452,7 +467,7 @@ let overwrite_from : bytes -> u32 -> u32 -> u32 :=
     )
 
 // Take the last facts through a store when their bytes are disjoint
-// from its word. Keep the same bound on both queries and new facts.
+// from its bytes. Keep the same bound on both queries and new facts.
 let most_carried := 4
 
 let carried_from : u32 -> u32 :=
@@ -460,39 +475,39 @@ let carried_from : u32 -> u32 :=
     | true  -> count
     | false -> most_carried
 
-let carry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at state after count k -> match k with
+let carry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b target last state after count k -> match k with
     | _ when k = count -> cells.load4 b height
     | _ -> (
       let slot := fact k;
       let addr := cells.load b (slot + 2);
       let _    := match cells.load b (slot + 6) = state with
         | false -> 0
-        | true  -> match is_beside b addr (operand b (at + 2)) (cells.load b slot) with
+        | true  -> match is_beside b addr target last (cells.load b slot) with
           | false -> 0
           | true  -> (
             let known := cells.load b (slot + 4);
             record b (cells.load4 b height) (cells.load b slot) addr known after
           );
-      carry b at state after count (k + 1)
+      carry b target last state after count (k + 1)
     )
 
-// An access at x of width w and a store of four bytes at y overlap
-// only if y - x is in [-3, w - 1]. Shift this interval past the wrap
-// before comparing the distance. The actual store can still trap.
-let is_beside : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b x y kind -> match x = y with
+// A fact about w bytes at x and a store from y through y + last
+// can overlap only if y - x is in [-last, w - 1]. Shift both ends
+// by last before comparing. The actual store can still trap.
+let is_beside : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x y last kind -> match x = y with
     | true  -> false
     | false -> (
-      let last := match kind = byte8 with
-        | true  -> 3
-        | false -> 6;
-      last < shifted_gap b x y
+      let end := match kind = byte8 with
+        | true  -> last
+        | false -> last + 3;
+      end < gap_between b x y + last
     )
 
 // The definitions of both operands dominate the accesses. Later
 // substitutions cannot change them. Zero cannot prove separation.
-let shifted_gap : bytes -> u32 -> u32 -> u32 :=
+let gap_between : bytes -> u32 -> u32 -> u32 :=
   | b x y -> (
     let key  := 1 + x + 65536 * y;
     let slot := gaps + 8 * ((key * 2654435769) / (4294967295 / gap_count + 1));
@@ -502,7 +517,7 @@ let shifted_gap : bytes -> u32 -> u32 -> u32 :=
         let a   := affine.address b y;
         let c   := affine.address b x;
         let gap := match affine.difference b a c with
-          | affine.fixed d -> d + 3
+          | affine.fixed d -> d
           | affine.unknown -> 0;
         let _ := cells.store4 b slot key;
         let _ := cells.store4 b (slot + 4) gap;

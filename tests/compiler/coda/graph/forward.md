@@ -40,7 +40,7 @@ between -3 and w-1. Add three modulo 2^32 and test against w+2 as
 an unsigned word. A successful access never wraps around the memory.
 The first access and the intervening store keep their traps.
 
-Save the shifted difference for the pair of SSA values. In `width`,
+Save the difference for the pair of SSA values. In `width`,
 the same difference lets a byte survive but leaves a word exposed.
 Check the full key on each hit and clear all 32 slots at the start
 of a function. A miss recomputes the distance. The 256 bytes follow
@@ -54,3 +54,26 @@ See the [result](modules/disjoint_loads_less.coda), [calls](loop_actions.txt),
 [edits](remaining.txt) and [instruction counts](steps.txt). A repeat
 can replace a load by a local read. Saving that local can add one
 instruction before a trapping store.
+
+## Store widths
+
+For a plain store of s bytes at y, the forbidden interval for
+`y - x` becomes [1-s, w-1]. Add s-1 to the saved difference
+and compare with w+s-2. An unknown difference counts as zero,
+which belongs to the interval for every pair of widths. A store
+that writes an unknown number of bytes still ends the old state.
+So do calls, copies, fills and atomic operations.
+
+In [store_widths](modules/store_widths.coda), `change` first writes
+one byte at x-1, then two at the same address. Only the first store
+leaves the word at x intact. In `reverse` the same pair of addresses
+appears in the opposite order of widths. Check the width on each
+use of the cached difference. In `chain`, the last store can add
+a fact about its own byte without losing the first byte.
+
+Compare the [result](modules/store_widths_less.coda), [calls](loop_actions.txt)
+and [instruction counts](steps.txt). A [vector store](modules/vector_stores.coda)
+at x-16 ends just before the word at x. At x-15 it overwrites the first byte.
+Check its [result](modules/vector_stores_less.coda) and [calls](vector_loops.txt)
+with the interpreter. The instruction counter does not run vectors.
+The [edits](forwarding.txt) move each width across the boundary.
