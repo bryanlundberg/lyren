@@ -151,8 +151,21 @@ be divided or shifted down, and cut with `rem_u` 256 or a mask of 255.
 - Checks say of all four bytes that they are inside of the memory. Else the stores stay.
 - The address needs no alignment, as for a load.
 
-The highest byte first, words of 64 bits and bytes in several blocks are not joined yet.
-So an index that the program compares with a length between two bytes keeps them apart.
+The highest byte first, eight bytes and bytes in several blocks are not joined yet. So an
+index that the program compares with a length between two bytes keeps them apart.
+
+A program without words of 64 bits stores one, or a float, as its two halves:
+
+```text
+store32 a (wrap x);  store32 (a + 4) (wrap (x shr_u 32))
+```
+
+This becomes `store64 a x`, also without a check. An access is outside of the memory exactly
+if one of its halves is, so the run traps with either code. A division or a check may stand
+between the halves, as it ends the run with a trap, too. A `spend` may not: a run that has
+too few units would [end there](../.x/spec/semantics.md) and no longer trap at the first half.
+A later load of the whole word also gets it from one store, and a processor has to wait
+longer for a word that two stores have written.
 
 ## A load that nobody reads
 

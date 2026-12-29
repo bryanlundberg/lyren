@@ -10,6 +10,14 @@
 // since what the memory holds after a trap is no part of a run. Checks say of all four
 // bytes that they are inside of the memory, so none of the stores could have trapped.
 //
+// The two halves of a word of 64 bits become one store in the same way:
+//
+//   store32 a (wrap x); store32 (a + 4) (wrap (x shr_u 32))        store64 a x
+//
+// They need no check. The memory has less than 65,536 pages, so the word is outside of it
+// exactly if one of its halves is, and the run traps then as before. But no charge may
+// stand between them, since a run can also end there for want of units.
+//
 // gather.lyr goes over the function and asks here about each instruction.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -28,6 +36,8 @@ let env.package.graph.stand.(operand)
 
 let env.package.graph.regroup
 
+let env.package.graph.packed
+
 // The room behind the records of gather.lyr and in front of `ranges.extent`: how many bytes
 // of a word have been found, the root of the address of its first byte and what is added
 // to it, the word, the value with that address and the places of the bytes. Then the words
@@ -35,6 +45,9 @@ let env.package.graph.regroup
 let {pub} room := places.notes + 442376
 
 let found      := room
+
+// Stands there in place of a count while the last store was one of 32 bits.
+let half       := 8
 
 let root       := room + 4
 
@@ -61,6 +74,12 @@ let {pub} open_function : bytes -> u32 :=
 // A word ends with its block, and where something reads or changes the memory.
 let {pub} forget : bytes -> u32 :=
   | b -> cells.store b found 0
+
+// Units are paid here. Bytes can wait, as they are inside of the memory.
+let {pub} pay : bytes -> u32 :=
+  | b -> match cells.load b found with
+    | 8 -> forget b
+    | _ -> 0
 
 // Whether the bytes before an instruction can wait until the one behind it.
 let {pub} lets_wait : bytes -> u32 -> bool :=
@@ -136,13 +155,44 @@ let end_word : bytes -> u32 -> u32 -> u32 :=
       let _   := cells.store b (row + 6) (cells.load b whole);
       let _   := cells.store b word_count (n + 1);
       let _   := cells.load4 b bytes_at |> stand.settle b;
-      let _   := cells.load4 b (bytes_at + 4) |> stand.settle b;
-      let _   := cells.load4 b (bytes_at + 8) |> stand.settle b;
-      let _   := regroup.move_to b at regroup.with_word;
+      let _   := match code.operation b at with
+        | 33 -> (
+          let _ := cells.load4 b (bytes_at + 4) |> stand.settle b;
+          cells.load4 b (bytes_at + 8) |> stand.settle b
+        )
+        | _  -> 0;
+      let _ := regroup.move_to b at regroup.with_word;
       stand.shape b
     )
 
-// Note the address and the word of each store that becomes one of 32 bits. The notes
+// A word of 32 bits is stored at `key + sum`. Return 1 if that is the upper half of one of
+// 64 bits whose lower half was stored last.
+let {pub} store_half : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at key sum -> match upper_of b at key sum with
+    | 65535 -> (
+      let _ := cells.store4 b root  key;
+      let _ := cells.store4 b there sum;
+      let _ := cells.store b address (operand b (at + 2));
+      let _ := cells.store4 b bytes_at at;
+      let _ := cells.store  b found    half;
+      0
+    )
+    | x     -> (
+      let _ := cells.store b whole x;
+      let _ := forget b;
+      end_word b at (cells.load b word_count)
+    )
+
+// The word of 64 bits that a store completes, or `packed.nothing`.
+let upper_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at key sum -> match cells.load b found with
+    | 8 when cells.load4 b root = key -> match cells.load4 b there + 4 = sum with
+      | true  ->
+        operand b (at + 4) |> packed.word_of b (operand b (cells.load4 b bytes_at + 4))
+      | false -> packed.nothing
+    | _                               -> packed.nothing
+
+// Note the address and the word of each store that becomes a wider one. The notes
 // stand where gather.lyr had its facts, so this comes behind them. Return how many.
 let {pub} apply : bytes -> u32 :=
   | b -> apply_from b (cells.load b word_count) 0

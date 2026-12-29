@@ -91,3 +91,23 @@ counts in the program, since no processor of this kind was at hand to measure ti
 `cd` keeps its 239 moves and `mandelbrot` its 3. The other programs that were looked at, `json`,
 `havlak`, `bounce`, `storage` and `list`, have none. AArch64 had
 [gained 6 percent](../../coda/arch/aarch64/README.md#measuring-carried-floats) on its `nbody`.
+
+## Halves of a word in one store · 2026-12-29
+
+[gather](../../coda/graph/checks.md#words-that-a-program-writes-byte-by-byte) now writes the
+two halves of a word of 64 bits with one store. On a virtual machine with Linux x86-64, each
+program of [Are We Fast Yet](awfy/README.md) was built by `lyr build --dialect full` with the
+tools of `3abd9f64f7` and with the same ones after this change. `valgrind` counted 687.0
+million instructions for `cd` before and 3.68 % fewer after. The other eleven programs have
+the same counts as before, and all twelve print the same.
+
+The time of `cd` depends on where its code stands, so it was built with the code at three
+positions. Both programs ran in turns on one processor:
+
+| Position | Pairs | Median time change per pair |
+| --- | ---: | ---: |
+| As built | 133 | −4.7 % |
+| 8 bytes on | 158 | −7.8 % |
+| 19 bytes on | 183 | −6.3 % |
+
+A copy of the same program differed by 0.5 % in 141 pairs.
