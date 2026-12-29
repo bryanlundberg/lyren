@@ -6,7 +6,7 @@
 // the same thing of one connection have the same event, and both look again once it is there.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 
 let loop_round := machine_loop_base + 12
 
@@ -100,24 +100,29 @@ let is_alone : bytes -> u32 -> u32 -> bool :=
     | _ when block_word m request 6 = event -> false
     | _ -> block_word m request 4 |> is_alone m event
 
-// The address as a word, and whether the text and the port name one.
-let named_address : bytes -> u32 -> u32 -> (bool, u32) :=
-  | m host port -> (
-    let (start, length) := text_span m host;
-    let place := waiting_records 8;
-    let known := match port < 65536 with
-      | true  -> tcp_address m place start length
-      | false -> false;
-    (known, word_at place 4)
+// Both commands take an address by value. No reference to the scratch
+// bytes survives the call, even while the host connects in the background.
+let start_tcp : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m host port kind -> (
+    let (known, place) := peer_address m host port;
+    match known with
+      | false -> 0 - 22
+      | true -> match get (place, 0) with
+        | 10 -> wasi3_ipv6 (
+          kind, port, address_pair place 8, address_pair place 12,
+          address_pair place 16, address_pair place 20
+        )
+        | _ -> match kind with
+          | 0 -> wasi3_listen (port, word_at place 4)
+          | _ -> wasi3_call (port, word_at place 4)
   )
 
+let address_pair : bytes -> u32 -> u32 :=
+  | place at -> get (place, at) * 256 + get (place, at + 1)
+    + (get (place, at + 2) * 256 + get (place, at + 3)) * 65536
+
 let host_open_port : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m host port -> (
-    let (known, address) := named_address m host port;
-    match known with
-      | true  -> wasi3_listen (port, address) |> number_or_error
-      | false -> (1, 22)
-  )
+  | m host port -> start_tcp m host port 0 |> number_or_error
 
 let number_or_error : u32 -> (u32, u32) :=
   | answer -> match host_failed answer with
@@ -135,17 +140,12 @@ let host_drop_peer : bytes -> u32 -> (u32, u32) :=
 
 let begin_call : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m request host port -> (
-    let (known, address) := named_address m host port;
-    match known with
-      | false -> answer_net m request 1 22 0
-      | true  -> (
-        let number := wasi3_call (port, address);
-        match host_failed number with
-          | true  -> settle_net m request number
-          | false -> (
-            let _ := ask_later m request number 0;
-            call_again m request
-          )
+    let number := start_tcp m host port 1;
+    match host_failed number with
+      | true  -> settle_net m request number
+      | false -> (
+        let _ := ask_later m request number 0;
+        call_again m request
       )
   )
 

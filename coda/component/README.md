@@ -263,6 +263,7 @@ tells later that it is. The program sees nothing of that. It imports functions o
 | Import | Type | What it does |
 | --- | --- | --- |
 | `tcp_listen` | `(PORT, HOST) -> N` | Open a port. HOST is an address of IPv4 with its first number in the lowest byte, and the port 0 is one that is free |
+| `tcp_ipv6` | `(KIND, PORT, A, B, C, D) -> N` | Listen (0) or connect (1). Each word A to D holds two successive groups of IPv6, the earlier group in its low 16 bits. Flow and scope are zero |
 | `tcp_port` | `(N) -> i32` | The number of the port |
 | `tcp_accept` | `(N) -> i32` | The next connection of the port |
 | `tcp_connect` | `(PORT, HOST) -> N` | A connection that the host makes from now on |
@@ -282,8 +283,8 @@ event it asks for the same thing again, and there may still be nothing.
 connection in a memory of its own, see [notes.wat](glue/notes.wat), so the program gives
 nothing of its memory for that. The bytes themselves go from the program to the host without a
 stop there. A component has all of it as soon as the module calls one of these functions:
-[talk.coda](../../tests/compiler/coda/graph/modules/talk.coda), which calls each of them and
-talks to itself, takes 4,360 bytes.
+[talk.coda](../../tests/compiler/coda/graph/modules/talk.coda), which talks to itself
+over IPv4, and [ipv6.lyr](../../tests/next/commands/ipv6.lyr) both use that glue.
 
 The host has to give the program a network. In Wasmtime `-S inherit-network` does, and without
 that `tcp_listen` and `tcp_connected` give -13.

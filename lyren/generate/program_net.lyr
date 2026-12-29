@@ -12,19 +12,10 @@ let env.s0.mem.(bytes, get)
 // A stream that does not block and that closes at exec.
 let stream_kind := 526337
 
-// An address of IPv4 takes 16 octets: 2, the port with its high octet first, the four
-// numbers and zeros. Nothing waits here, so it lies where the records of a wait do.
-let peer_address : bytes -> u32 -> u32 -> (bool, bytes) :=
-  | m host port -> (
-    let (start, length) := text_span m host;
-    let place := waiting_records 8;
-    let _     := set_word place 0 (2 + port / 256 * 65536 + port % 256 * 16777216);
-    let _     := set_word place 8  0;
-    let _     := set_word place 12 0;
-    match port < 65536 with
-      | true  -> (tcp_address m place start length, place)
-      | false -> (false, place)
-  )
+let address_size : bytes -> u32 :=
+  | place -> match get (place, 0) with
+    | 10 -> 28
+    | _  -> 16
 
 // The option 2 lets a program that starts again have its port at once. Any word but zero
 // sets it, so the first one of the address does.
@@ -34,12 +25,12 @@ let host_open_port : bytes -> u32 -> u32 -> (u32, u32) :=
     match known with
       | false -> (1, 22)
       | true  -> (
-        let socket := host_socket (82, 2, stream_kind, 0, "");
+        let socket := host_socket (82, get (place, 0), stream_kind, 0, "");
         match host_failed socket with
           | true  -> (1, 0 - socket)
           | false -> (
             let _      := host_socket (108, socket, 1, 2,  place);
-            let bound  := host_socket (99,  socket, 0, 16, place);
+            let bound  := host_socket (99, socket, 0, address_size place, place);
             let opened := match bound with
               | 0 -> host_socket (100, socket, 128, 0, "")
               | _ -> bound;
@@ -122,14 +113,46 @@ let begin_call : bytes -> u32 -> u32 -> u32 -> u32 :=
     match known with
       | false -> answer_net m request 1 22 0
       | true  -> (
-        let socket := host_socket (82, 2, stream_kind, 0, "");
+        let socket := host_socket (82, get (place, 0), stream_kind, 0, "");
         match host_failed socket with
           | true  -> settle_net m request socket
           | false -> (
             let _ := ask_later m request socket (word_at place 0);
-            let _ := block_put m request 9 (word_at place 4);
+            let _ := save_address m request place;
             call_again m request
           )
+      )
+  )
+
+// A pending call keeps the family and port in word 8, then either
+// the IPv4 word or four words of IPv6, skipping the link at 11. Scratch may change
+// before the next poll. The port and address bytes stay in network order.
+let save_address : bytes -> u32 -> bytes -> u32 :=
+  | m request place -> match get (place, 0) with
+    | 10 -> (
+      let _ := block_put m request 9  (word_at place 8);
+      let _ := block_put m request 10 (word_at place 12);
+      let _ := block_put m request 12 (word_at place 16);
+      block_put m request 13 (word_at place 20)
+    )
+    | _ -> block_put m request 9 (word_at place 4)
+
+let restore_address : bytes -> u32 -> bytes -> u32 :=
+  | m request place -> (
+    let _ := set_word place 0 (block_word m request 8);
+    match get (place, 0) with
+      | 10 -> (
+        let _ := set_word place 4 0;
+        let _ := set_word place 8 (block_word m request 9);
+        let _ := set_word place 12 (block_word m request 10);
+        let _ := set_word place 16 (block_word m request 12);
+        let _ := set_word place 20 (block_word m request 13);
+        set_word place 24 0
+      )
+      | _ -> (
+        let _ := set_word place 4 (block_word m request 9);
+        let _ := set_word place 8 0;
+        set_word place 12 0
       )
   )
 
@@ -139,11 +162,8 @@ let call_again : bytes -> u32 -> u32 :=
   | m request -> (
     let place  := waiting_records 8;
     let socket := block_word m request 7;
-    let _      := set_word place 0 (block_word m request 8);
-    let _      := set_word place 4 (block_word m request 9);
-    let _      := set_word place 8  0;
-    let _      := set_word place 12 0;
-    let answer := host_socket (85, socket, 0, 16, place);
+    let _      := restore_address m request place;
+    let answer := host_socket (85, socket, 0, address_size place, place);
     match 0 - answer with
       | 0   -> 1
       | 56  -> 1

@@ -36,10 +36,15 @@ let answered :
 | `write stream data` | Sends all bytes, and waits while the other end has no room |
 
 `listen`, `accept` and `connect` give what `body` gives, or the error that kept it from
-running. An address is four numbers as in `127.0.0.1`, for IPv4. Both `listen` and
-`connect` also accept `localhost` and names below it, such as `Shop.LocalHost.`,
-for that address. This needs no name server. [`dns.lookup`](dns.md) finds
-those of a host by its name. IPv6 is missing. If nobody listens at a port, `connect` says `refused`. A `wasip3` profile builds
+running. Both take IPv4 numbers like `127.0.0.1` and IPv6 numbers like `::1` or
+`0:0:0:0:0:0:0:1`. An IPv6 address can end in four decimal octets with no leading
+zeros. Give the address without brackets, a zone or a port. See
+[ipv6.lyr](../../../tests/next/commands/ipv6.lyr) for two listeners at once.
+
+Both also accept `localhost` and names below it, such as `Shop.LocalHost.`, for
+`127.0.0.1`. This needs no name server. [`dns.lookup`](dns.md) finds the addresses
+of a host by its name. If nobody listens at a port, `connect` says `refused`.
+A `wasip3` profile builds
 these programs for [WebAssembly](../../build/wasm.md#connections), too.
 
 [echo.lyr](../../../tests/next/tcp/echo.lyr) is a server and its client in one program,

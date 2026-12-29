@@ -197,20 +197,7 @@
       (i32.shr_u (local.get $host) (i32.const 24))
       (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0)
       (i32.const 8))
-    (if (i32.eqz (local.tee $why (call $reason (i32.const 8))))
-      (then
-        (call $listen (local.get $socket) (i32.const 8))
-        (local.set $why (call $reason (i32.const 8)))))
-    (if (local.get $why)
-      (then
-        (call $drop_socket (local.get $socket))
-        (return (local.get $why))))
-    (local.set $port (call $slot (local.get $socket)))
-    (i32.store (local.get $port) (i32.load offset=12 (i32.const 0)))
-    (i32.store offset=4 (local.get $port) (i32.const 0))
-    (i32.store offset=8 (local.get $port) (i32.const 0))
-    (i32.store offset=16 (local.get $port) (i32.const 0))
-    (local.get $socket))
+    (call $listening (local.get $socket)))
 
   ;; Call a port. The number is there at once, and the next function says when it is connected.
   (func (export "1") (param $port i32) (param $host i32) (result i32)
@@ -223,14 +210,7 @@
     (i32.store offset=4 (local.get $at) (i32.const 0))
     (i32.store offset=8 (local.get $at) (local.get $port))
     (i32.store offset=10 align=2 (local.get $at) (local.get $host))
-    (i32.store offset=36 (local.get $at) (i32.const 0))
-    (local.set $port
-      (i32.shr_u
-        (call $connect (local.get $at) (i32.add (local.get $at) (i32.const 40)))
-        (i32.const 4)))
-    (if (local.get $port)
-      (then (call $watch (local.get $port) (i32.add (local.get $at) (i32.const 20)))))
-    (local.get $socket))
+    (call $calling (local.get $socket) (local.get $at)))
 
   ;; Whether the host has made the connection. It has two ends then.
   (func (export "2") (param $socket i32) (result i32)
@@ -372,4 +352,63 @@
       (then
         (call $drop (local.get $at))
         (if (i32.load offset=4 (local.get $at))
-          (then (call $drop_end (i32.load offset=4 (local.get $at)))))))))
+          (then (call $drop_end (i32.load offset=4 (local.get $at))))))))
+
+  ;; Both families use the same stream and task lifetime after bind or connect.
+  (func $listening (param $socket i32) (result i32)
+    (local $why i32) (local $port i32)
+    (if (i32.eqz (local.tee $why (call $reason (i32.const 8))))
+      (then
+        (call $listen (local.get $socket) (i32.const 8))
+        (local.set $why (call $reason (i32.const 8)))))
+    (if (local.get $why)
+      (then
+        (call $drop_socket (local.get $socket))
+        (return (local.get $why))))
+    (local.set $port (call $slot (local.get $socket)))
+    (i32.store (local.get $port) (i32.load offset=12 (i32.const 0)))
+    (i32.store offset=4 (local.get $port) (i32.const 0))
+    (i32.store offset=8 (local.get $port) (i32.const 0))
+    (i32.store offset=16 (local.get $port) (i32.const 0))
+    (local.get $socket))
+
+  (func $calling (param $socket i32) (param $at i32) (result i32)
+    (local $task i32)
+    (i32.store offset=36 (local.get $at) (i32.const 0))
+    (local.set $task
+      (i32.shr_u
+        (call $connect (local.get $at) (i32.add (local.get $at) (i32.const 40)))
+        (i32.const 4)))
+    (if (local.get $task)
+      (then (call $watch (local.get $task) (i32.add (local.get $at) (i32.const 20)))))
+    (local.get $socket))
+
+  ;; IPv6. The low half of each word is the earlier of two consecutive groups.
+  ;; Bind takes a flat variant. Connect borrows the record at the socket until
+  ;; it completes. Both have zero flow information and no scope id.
+  (func (export ";") (param $kind i32) (param $port i32)
+    (param $a i32) (param $b i32) (param $c i32) (param $d i32) (result i32)
+    (local $socket i32) (local $at i32)
+    (call $create (i32.const 1) (i32.const 8))
+    (if (local.tee $at (call $reason (i32.const 8))) (then (return (local.get $at))))
+    (local.set $socket (i32.load offset=12 (i32.const 0)))
+    (if (i32.eqz (local.get $kind))
+      (then
+        (call $bind (local.get $socket) (i32.const 1) (local.get $port) (i32.const 0)
+          (i32.and (local.get $a) (i32.const 65535)) (i32.shr_u (local.get $a) (i32.const 16))
+          (i32.and (local.get $b) (i32.const 65535)) (i32.shr_u (local.get $b) (i32.const 16))
+          (i32.and (local.get $c) (i32.const 65535)) (i32.shr_u (local.get $c) (i32.const 16))
+          (i32.and (local.get $d) (i32.const 65535)) (i32.shr_u (local.get $d) (i32.const 16))
+          (i32.const 0) (i32.const 8))
+        (return (call $listening (local.get $socket)))))
+    (local.set $at (call $slot (local.get $socket)))
+    (i32.store (local.get $at) (local.get $socket))
+    (i32.store offset=4 (local.get $at) (i32.const 1))
+    (i32.store offset=8 (local.get $at) (local.get $port))
+    (i32.store offset=12 (local.get $at) (i32.const 0))
+    (i32.store offset=16 (local.get $at) (local.get $a))
+    (i32.store offset=20 (local.get $at) (local.get $b))
+    (i32.store offset=24 (local.get $at) (local.get $c))
+    (i32.store offset=28 (local.get $at) (local.get $d))
+    (i32.store offset=32 (local.get $at) (i32.const 0))
+    (call $calling (local.get $socket) (local.get $at))))
