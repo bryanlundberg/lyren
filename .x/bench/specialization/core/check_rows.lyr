@@ -1,16 +1,21 @@
 let env.core.(
-  array.(vec),
+  array.(slice, vec),
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, arena, mut),
+  mem.(alloc, arena, mut, ref),
   num.(u8, u32),
   option.(none, some),
+  result.(err, ok),
   text.(str),
 )
 let env.std.host.(exit, failure, success)
-let env.x.bench.specialization.core.rows.(
-  checked_capture, checked_case, checked_row, prepare_verifier
+let env.x.(
+  bench.core.csv.(case_line),
+  bench.core.samples.(record_scale_sample, scale_readings),
+  bench.specialization.core.rows.(
+    checked_capture, checked_case, checked_row, prepare_verifier
+  ),
 )
 
 let storage := arena 2048
@@ -86,7 +91,7 @@ let framing : () -> bool / diverge :=
 let reuse : () -> exit / alloc, fail oom, state, diverge :=
   | () -> (
     let row : vec u8 := mut (vec.empty_in storage ());
-    fill row;
+    fill row 68;
     match vec.len row with
       | 68 -> (
         let empty  := prepare_verifier (mut row[0..68]) 0;
@@ -102,16 +107,16 @@ let reuse : () -> exit / alloc, fail oom, state, diverge :=
       | _  -> failure 1
   )
 
-let fill : mut (vec u8) -> () / alloc, fail oom, state, diverge :=
-  | row when vec.len row < 68 -> (
+let fill : mut (vec u8) -> u32 -> () / alloc, fail oom, state, diverge :=
+  | row n when vec.len row < n -> (
     vec.push 88 row;
-    fill row
+    fill row n
   )
-  | _                         -> ()
+  | _ _ -> ()
 
 // An LF or NUL belongs to the verifier. A second byte, always NUL,
 // belongs to the host. Ignore any later bytes from the previous row.
-let occupied : () -> exit / diverge :=
+let occupied : () -> exit / alloc, fail oom, state, diverge :=
   | () -> (
     let id    := str.bytes "U8";
     let lf    := str.bytes "256,1,1,0,0,52\n\u{0}old\n";
@@ -124,6 +129,47 @@ let occupied : () -> exit / diverge :=
     let e     := checked_capture id 52 lf    16;
     let f     := checked_capture id 52 lf    4294967295;
     match (a, b, c, d, e, f) with
-      | (some (14, _), some (14, _), none, none, none, none) -> success
+      | (some (14, _), some (14, _), none, none, none, none) -> replay ()
       | _                                                    -> failure 1
   )
+
+// Verifier text puts "1,1," at byte four, where the peak will go.
+// The first sample has to replace those bytes even for zero RSS.
+let replay : () -> exit / alloc, fail oom, state, diverge :=
+  | () -> (
+    let row : vec u8 := mut (vec.empty_in storage ());
+    match vec.append (str.bytes "256,1,1,0,0,52\n") row with
+      | err _ -> failure 1
+      | ok _  -> (
+        fill row 138;
+        measure row
+      )
+  )
+
+let measure : mut (vec u8) -> exit / state, diverge :=
+  | row when 138 ≤ vec.len row -> (
+    let ready   := prepare_verifier (mut row[0..137]) 15;
+    let checked := checked_capture (str.bytes "U8") 52 row[0..137] 15;
+    let a       := record_scale_sample (mut row[0..137]) 0 (20, 0);
+    let b       := record_scale_sample (mut row[0..137]) 1 (40, 0);
+    let c       := record_scale_sample (mut row[0..137]) 2 (30, 0);
+    let d       := record_scale_sample (mut row[0..137]) 3 (50, 0);
+    let e       := record_scale_sample (mut row[0..137]) 4 (10, 0);
+    let times   := scale_readings row[0..137];
+    match (ready ∧ a ∧ b ∧ c ∧ d ∧ e, checked, times) with
+      | (true, some (_, stats), some samples) -> (
+        let end := case_line stats (99, 77, 88) samples (mut row[0..137]);
+        printed row[0..138] end
+      )
+      | _                                     -> failure 1
+  )
+  | _                          -> failure 1
+
+let printed : ref (slice u8) -> u32 -> exit / diverge :=
+  | row end when 137 < slice.len row ∧ end ≤ 137 -> (
+    let want := "U8,256,1,1,0,0,52,99,77,88,30,10,50,NA\n";
+    match (str.from_utf8 row[0..end], row[137]) with
+      | (ok text, 88) when text = want -> success
+      | _                              -> failure 1
+  )
+  | _ _ -> failure 1
