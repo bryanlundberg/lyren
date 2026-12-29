@@ -170,6 +170,9 @@ upper bound for explicit targets and both endpoints of a range.
 Validate the first rule before checking that the second
 has all three digits. For example, `R000–R02` fails on zero first, while
 `R001–R02` reports an incomplete range.
+The [rule writer](parse/check_rule_text.lyr) reuses four bytes per range.
+It writes the leading `R` and all three digits each time. A short buffer
+or a value outside 1 through 999 leaves the previous target intact.
 
 The [field scanner](parse/fields.lyr) leaves ordinary UTF-8 runs intact.
 It distinguishes quotes, backslashes, tabs and carriage returns from the
