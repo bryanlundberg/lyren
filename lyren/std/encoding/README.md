@@ -92,7 +92,10 @@ five take a backslash and a letter or punctuation, and 158 take `\x` and two
 lowercase digits. With both quotes that takes 737 bytes. The [suite](texts_spec.lyr)
 compares the spelling of [all 256 bytes](quoted/octets.lyr) with a fixed line.
 The S0 adapter allocates the result or writes at the given offset and stops
-if it runs out of room.
+if it runs out of room. Run `lyr test //std/encoding:texts_spec --jobs 1` to
+check the entire destination, including guards. The byte reader follows
+each spelling at its offset in that row and must reach the closing quote
+before any suffix or adjacent text.
 
 The [reader](quoted/quoted.lyr) counts decoded bytes and checks the closing
 quote before allocation. It advances by the spelling it read, so a bad digit

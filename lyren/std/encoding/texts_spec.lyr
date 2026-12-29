@@ -16,10 +16,7 @@ let is : bytes -> bytes -> u32 :=
     | false -> 0
 
 let encodes : bytes -> bytes -> u32 :=
-  | data wanted -> (
-    let row := quote.encode data;
-    octets.encoded data row (same wanted row)
-  )
+  | data wanted -> octets.encoded data (quote.encode data) wanted
 
 let reads : bytes -> bytes -> u32 :=
   | input wanted -> agrees input wanted (quote.decode input)
@@ -32,7 +29,7 @@ let quoted_between : u32 -> u32 -> bytes -> bytes -> u32 :=
     let row := alloc (size wanted);
     let _   := octets.fill row start stop;
     let end := quote.into row data start;
-    octets.spans row data (start, stop) end (same wanted row)
+    octets.spans row data (start, stop) end wanted
   )
 
 // The byte writer can refuse a write. The public S0 adapter traps instead.
@@ -40,7 +37,7 @@ let spelling : u32 -> u32 -> (bool, u32) -> bytes -> u32 :=
   | byte start expected wanted -> (
     let row    := alloc (size wanted);
     let result := octets.spelling row byte start expected;
-    result * is wanted row
+    result * octets.matches row wanted
   )
 
 let adjacent : u32 -> u32 :=
@@ -48,11 +45,9 @@ let adjacent : u32 -> u32 :=
     let row   := alloc 14;
     let _     := octets.frame row 2 12;
     let at    := quote.into row "" 2;
-    let saved := same "<<\"\"????????>>" row;
-    let first := octets.spans row "" (2, 4) at saved;
+    let first := octets.spans row "" (2, 4) at "<<\"\"????????>>";
     let stop  := quote.into row "\x00\n" at;
-    let final := same "<<\"\"\"\\x00\\n\">>" row;
-    first * octets.spans row "\x00\n" (at, 12) stop final
+    first * octets.spans row "\x00\n" (at, 12) stop "<<\"\"\"\\x00\\n\">>"
   )
 
 let undone : bytes -> bytes :=
@@ -131,11 +126,17 @@ env.test (
     | expect (adjacent 0) to_be 1
 
   | it "requires both quote delimiters at their absolute offsets"
-    | expect (octets.spans "<\"\">" "" (1, 3) 3 true) to_be 1
-    | expect (octets.spans "<!\">"  "" (1, 3) 3 true) to_be 0
-    | expect (octets.spans "<\"!>"  "" (1, 3) 3 true) to_be 0
-    | expect (octets.spans "<\"\">" "" (1, 3) 2 true) to_be 0
-    | expect (octets.spans "<\"\">" "" (3, 1) 1 true) to_be 0
+    | expect (octets.spans "<\"\">" "" (1, 3) 3 "<\"\">") to_be 1
+    | expect (octets.spans "<!\">"  "" (1, 3) 3 "<!\">")  to_be 0
+    | expect (octets.spans "<\"!>"  "" (1, 3) 3 "<\"!>")  to_be 0
+    | expect (octets.spans "<\"\">" "" (1, 3) 2 "<\"\">") to_be 0
+    | expect (octets.spans "<\"\">" "" (3, 1) 1 "<\"\">") to_be 0
+
+  | it "reads each spelling up to the closing quote in a larger row"
+    | expect (octets.spans "<\"a\">" "a" (1, 4) 4 "<\"a\">") to_be 1
+    | expect (octets.spans "<\"a\">" "b" (1, 4) 4 "<\"a\">") to_be 0
+    | expect (octets.spans "<\"a\">" "a" (1, 4) 4 "<\"a\"!") to_be 0
+    | expect (quoted_between 1 9 "\"\xff" "<\"\\\"\\xff\">") to_be 1
 
   | it "fits one spelling exactly without reserving a closing quote"
     | expect (spelling 63  1 (true, 2) "<?")      to_be 1

@@ -1,15 +1,15 @@
 // Input for the quote and percent tests. Each possible byte appears once.
 let env.core.(
   array.(slice),
-  bool.(bool, true),
   effect.(state),
   mem.(mut, ref),
   num.(u8, u32),
   option.(none, option, some),
   result.(err, ok),
 )
-let env.std.encoding.quoted.(
-  decoded, decoded_width, means, read_byte, width, write_byte, wrong,
+let env.std.(
+  encoding.quoted.(decoded, decoded_width, means, read_byte, width, write_byte, wrong),
+  text.rules.substrings.(is_slice),
 )
 
 let {package} number : mut (slice u8) -> u32 / state :=
@@ -53,25 +53,39 @@ let framed : mut (slice u8) -> (u32, u32) -> u8 -> u32 -> () / state :=
   )
   | _ _ _ _ -> ()
 
-// Keep the literal comparison from the suite. An allocated spelling spans
-// the entire row and must decode to exactly the input size.
-let {package} encoded : ref (slice u8) -> ref (slice u8) -> bool -> u32 :=
-  | data row true when width data = slice.len row -> (
+let {package} encoded : ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> u32 :=
+  | data row wanted when width data = slice.len row -> (
     match decoded_width row with
-      | ok count when count = slice.len data -> 1
+      | ok count when count = slice.len data -> matches row wanted
       | _                                    -> 0
   )
   | _ _ _ -> 0
 
-// A bare quote is a delimiter even with more bytes after it. Check both
-// absolute positions in the caller's row, without slicing off its guards.
+// Compare the entire row, including guards and any unwritten suffix.
+let {package} matches : ref (slice u8) -> ref (slice u8) -> u32 :=
+  | row wanted when is_slice wanted row 0 (slice.len row) -> 1
+  | _ _ -> 0
+
+// Follow the byte reader at the writer's absolute offsets. The closing
+// delimiter can precede a suffix or the start of another quoted text.
 let {package} spans :
-  ref (slice u8) -> ref (slice u8) -> (u32, u32) -> u32 -> bool -> u32 :=
-  | row data (start, stop) end true
+  ref (slice u8) -> ref (slice u8) -> (u32, u32) -> u32 -> ref (slice u8) -> u32 :=
+  | row data (start, stop) end wanted
     when start < stop ∧ stop ≤ slice.len row ∧ (width data = stop - start) ->
       written (some stop) (some end)
+        * matches row wanted
         * delimiter_at row start
-        * delimiter_at row (stop - 1)
+        * check_from row data 0 (start + 1) (stop - 1)
+  | _ _ _ _ _ -> 0
+
+let check_from : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | input data i at close when i < slice.len data -> (
+    match read_byte input at with
+      | ok (b, stop) when at < stop ∧ stop ≤ close ∧ (b = data[i]) ->
+        check_from input data (i + 1) stop close
+      | _                                                          -> 0
+  )
+  | input _ _ at close when at = close -> delimiter_at input close
   | _ _ _ _ _ -> 0
 
 let delimiter_at : ref (slice u8) -> u32 -> u32 :=
@@ -114,26 +128,9 @@ let upper : u4 -> u8 :=
 // Check the public byte reader and the adapter against the same fixture.
 // The returned offsets must lead to the closing quote, which is not data.
 let {package} agrees : ref (slice u8) -> ref (slice u8) -> decoded -> u32 :=
-  | input wanted (means data)
-    when 0 < slice.len input ∧ (input[0] = 34) ∧ (slice.len wanted = slice.len data) ->
-      check_from input wanted data 0 1
+  | input wanted (means data) when 0 < slice.len input ∧ (input[0] = 34) ->
+    matches data wanted * check_from input data 0 1 (slice.len input - 1)
   | _ _ _ -> 0
-
-let check_from :
-  ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 :=
-  | input wanted data i at when i < slice.len wanted ∧ i < slice.len data -> (
-    match read_byte input at with
-      | ok (b, stop) when at < stop ∧ (b = wanted[i]) ∧ (b = data[i]) ->
-        check_from input wanted data (i + 1) stop
-      | _                                                             -> 0
-  )
-  | input _ _ _ at
-    when at < slice.len input ∧ (at + 1 = slice.len input) ∧ (input[at] = 34) -> (
-      match read_byte input at with
-        | err place when place = at -> 1
-        | _                         -> 0
-    )
-  | _ _ _ _ _ -> 0
 
 // Follow the byte reader's stops on malformed input. The adapter must
 // report the same source offset, even after a four-byte escape.
