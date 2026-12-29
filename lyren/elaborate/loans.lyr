@@ -524,13 +524,15 @@ let copy_rows : bytes -> u32 -> u32 -> u32 -> u32 -> portion -> u32 :=
 // A value of type ty leaves the scope of the bindings from mark on. A loan
 // of a place among them would outlive it. One that a loan input stands for
 // lives on outside, but not the slot of that input.
-let leave_scope : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e base mark ty at -> match loan_free e ty with
+// For a sequence, last names its final expression so a tuple can report
+// the component that escapes. An arm already has its own source offset.
+let leave_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e base mark ty last at -> match loan_free e ty with
     | true  -> 0
-    | false -> leave_from e base mark at
+    | false -> leave_from b e base mark last at
 
-let leave_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e i mark at -> match i < loan_count e with
+let leave_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e i mark last at -> match i < loan_count e with
     | false -> 0
     | true  -> (
       let place := loan_place e i;
@@ -547,8 +549,14 @@ let leave_from : bytes -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | 8 -> 0
         | 9 -> 0
-        | _ -> loan_conflict e (mask_has (loan_flags e i) loan_doubtful) at;
-      leave_from e (i + 1) mark at
+        | _ -> (
+          let flags := loan_flags e i;
+          let site  := match last with
+            | 0 -> at
+            | _ -> escaping_place b last flags;
+          loan_conflict e (mask_has flags loan_doubtful) site
+        );
+      leave_from b e (i + 1) mark last at
     )
 
 // The value of a body leaves it, a clause's or a future's, whose names start at mark.
@@ -563,7 +571,7 @@ let leave_body : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :
       let (base, start, node) := from;
       let _ := leave_owners b e base start;
       let _ := end_temporaries e base mark at;
-      let _ := leave_from e base mark at;
+      let _ := leave_from b e base mark 0 at;
       match node with
         | 0 -> use_value e base ty at
         | _ -> use_inside b e base ty node at

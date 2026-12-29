@@ -375,10 +375,8 @@ let store_between :
         let at := node_start b from;
         match storage_of b e into ty with
           | own_storage   -> match lent with
-            | brings_none    -> 0
-            | brings_perhaps -> store_rows e base (loan_count e)
-              (argument_number m, input, room) (target_local b e into, at)
-            | brings_loan    -> store_rows e base (loan_count e)
+            | brings_none -> 0
+            | _ -> store_rows e base (loan_count e)
               (argument_number m, input, room) (target_local b e into, at)
           | given_storage -> match lent with
             | brings_none    -> store_hidden b e into from named true at
@@ -484,26 +482,35 @@ let nth_argument : bytes -> u32 -> u32 -> u32 :=
     | _ when n = 1 -> argument
     | _            -> nth_argument b (next_sibling b argument) (n - 1)
 
+// A transfer and the check that precedes it must select the same rows.
+// A temporary and a dropped place both count as an owner here.
+let fits_store : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | e i flags number input room -> (
+    let place := loan_place e i;
+    let owner := match true with
+      | _ when 0 < loan_holder e i -> 0
+      | _ when opposite (flags % loan_part / loan_argument = number) -> 0
+      | _ when place = place_temporary -> 1
+      | _ when place = place_dropped   -> 1
+      | _                              -> lent_owner e i;
+    let (marks, _) := given_marks e input flags;
+    let fits := match input with
+      | 0 -> true
+      | _ -> shares_mark marks room 1;
+    match owner with
+      | 0 -> false
+      | _ -> fits
+  )
+
 // The rows from i on that came in with an input and that the room fits.
 let brought : bytes -> u32 -> u32 -> u32 -> u32 -> bringing -> bringing :=
   | e i number input room found -> match i < loan_count e with
       | false -> found
       | true  -> (
-        let flags := loan_flags e i;
-        let place := loan_place e i;
-        let owner := match true with
-          | _ when 0 < loan_holder e i -> 0
-          | _ when opposite (flags % loan_part / loan_argument = number) -> 0
-          | _ when place = place_temporary -> 1
-          | _ when place = place_dropped   -> 1
-          | _                              -> lent_owner e i;
-        let (marks, _) := given_marks e input flags;
-        let fits := match input with
-          | 0 -> true
-          | _ -> shares_mark marks room 1;
+        let flags    := loan_flags e i;
+        let fits     := fits_store e i flags number input room;
         let doubtful := mask_has flags loan_doubtful;
         let next     := match true with
-          | _ when owner = 0         -> found
           | _ when opposite fits     -> found
           | _ when opposite doubtful -> brings_loan
           | _ -> match found with
@@ -520,22 +527,9 @@ let store_rows : bytes -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32) -> u32 :=
       | true  -> (
         let (number, input, room) := source;
         let (holder, at)          := dst;
-        let flags := loan_flags e i;
-        let place := loan_place e i;
-        let owner := match true with
-          | _ when 0 < loan_holder e i -> 0
-          | _ when opposite (flags % loan_part / loan_argument = number) -> 0
-          | _ when place = place_temporary -> 1
-          | _ when place = place_dropped   -> 1
-          | _                              -> lent_owner e i;
-        let (marks, _) := given_marks e input flags;
-        let fits := match input with
-          | 0 -> true
-          | _ -> shares_mark marks room 1;
-        let _ := match true with
-          | _ when owner = 0     -> 0
-          | _ when opposite fits -> 0
-          | _                    -> store_one_row e i holder at;
+        let _ := match fits_store e i (loan_flags e i) number input room with
+          | false -> 0
+          | true  -> store_one_row e i holder at;
         store_rows e (i + 1) stop source dst
       )
 
