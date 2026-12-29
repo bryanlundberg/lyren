@@ -15,6 +15,18 @@ Another one has a loop that takes [four items a round](window.md).
 What changed for [containers in place](containers.md) and for programs with
 [other workers](workers.md) stands on pages of their own.
 
+## Timing the library and Are We Fast Yet
+
+Both reports use [the same clock conversion](core/timing.lyr) in full Lyren.
+The [imports](report_imports.lyr) come first after `--` in each build so
+the joined host and report can call the lowered modules. The host still
+captures the program's two output streams separately.
+
+After boot, run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check.lyr`
+from the root. The [check](core/check.lyr) exits silently with status zero.
+It covers decimal prefixes, the second colon in an upstream timing line,
+a tick across a second boundary and the one-hour limit.
+
 ## Native process probe
 
 The [native report](native.lyr) uses the [comparison driver](../compare.lyr)

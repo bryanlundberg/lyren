@@ -34,8 +34,8 @@ Run the report from the root of the repository on Linux x86-64, after `./x boot`
 ```sh
 work=$(mktemp -d)
 tools=$(dirname "$(cat .work/boot-path)")
-bash .x/join.sh lyren/build/native/records.lyr .x/native_host.lyr \
-  .x/bench/awfy/report.lyr | "$tools/bind" | "$tools/link" > "$work/report"
+bash .x/join.sh -- .x/bench/report_imports.lyr lyren/build/native/records.lyr \
+  .x/native_host.lyr .x/bench/awfy/report.lyr | "$tools/bind" | "$tools/link" > "$work/report"
 chmod 700 "$work/report"
 "$work/report" "$tools/lyr" "$work" 5
 ```
