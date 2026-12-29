@@ -216,44 +216,90 @@ let aligned : bytes -> u32 -> u32 -> u32 :=
       | _ -> 0
   )
 
-// In the other direction the product must fit before wrapping. The
-// caller excludes zero divisors. Look up a shift count only after
-// finding a candidate. Return the index plus one or zero as in unscaled.
-let {pub} index : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// For i * k + r the quotient by k is i and the remainder is r.
+// The caller excludes zero divisors. As in unscaled, return the
+// value number plus one or zero when no operand can replace the use.
+let {pub} part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b p op d low high -> match stand.meaning_of p with
     | stand.known -> 0
     | stand.other_value -> match stand.definition b p with
       | 0  -> 0
       | at -> match cells.load b at with
-        | 3  -> from_product b at op d low high
-        | 11 -> from_product b at op d low high
+        | 1             -> from_sum b at op d low high
+        | _ when op = 5 -> 0
+        | 3             -> from_product b at d (units b op d low high) 0
+        | 11            -> from_product b at d (units b op d low high) 0
+        | _             -> 0
+
+// Look up a shift count only after finding a candidate.
+let units : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b op d low high -> match op with
+    | 12 -> (
+      let k := shift_unit b d;
+      (k, k)
+    )
+    | _  -> (low, high)
+
+// Either side of the sum may be a product. Try both orders, but
+// only one level of addition, even when both terms are sums.
+let from_sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at op d low high -> (
+    let x    := cells.load b (at + 2) |> stand.resolve b;
+    let y    := cells.load b (at + 4) |> stand.resolve b;
+    let size := units b op d low high;
+    match field b x y op d size with
+      | 0 -> field b y x op d size
+      | v -> v
+  )
+
+let field : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b p r op d size -> match stand.meaning_of p with
+    | stand.known -> 0
+    | stand.other_value -> match stand.definition b p with
+      | 0  -> 0
+      | at -> match cells.load b at with
+        | 3  -> offset b at r op d size
+        | 11 -> offset b at r op d size
         | _  -> 0
 
-let from_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at op d low high -> (
+// Require every possible field to fit even the smallest stride.
+let offset : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b at r op d size -> (
+    let (least, _) := size;
+    let (_, last) := interval b r;
+    match last < least with
+      | false -> 0
+      | true  -> match from_product b at d size last with
+        | 0             -> 0
+        | _ when op = 5 -> r + 1
+        | i             -> i
+  )
+
+let from_product : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b at d size last -> (
     let x     := cells.load b (at + 2) |> stand.resolve b;
     let y     := cells.load b (at + 4) |> stand.resolve b;
     let scale := cells.load b at;
-    match op with
-      | 12                -> by_factor b scale x y (shift_unit b d)
-      | 4 when low = high -> by_factor b scale x y low
+    let (low, high) := size;
+    match high - low with
+      | 0 -> by_factor b scale x y low last
       // Equal ranges do not imply equal factors. For a variable
       // stride require the very same value on both operations.
-      | 4 when scale = 3 -> match d with
-        | _ when d = y -> exact_index b x high
-        | _ when d = x -> exact_index b y high
+      | _ when scale = 3 -> match d with
+        | _ when d = y -> exact_index b x high last
+        | _ when d = x -> exact_index b y high last
         | _            -> 0
       | _                -> 0
   )
 
-let by_factor : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scale x y k -> match k with
+let by_factor : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scale x y k last -> match k with
     | 0 -> 0
     | _ when scale = 11  -> match shift_unit b y with
-      | n when n = k -> exact_index b x k
+      | n when n = k -> exact_index b x k last
       | _            -> 0
-    | _ when fixed b y k -> exact_index b x k
-    | _ when fixed b x k -> exact_index b y k
+    | _ when fixed b y k -> exact_index b x k last
+    | _ when fixed b x k -> exact_index b y k last
     | _                  -> 0
 
 let fixed : bytes -> u32 -> u32 -> bool :=
@@ -264,12 +310,14 @@ let fixed : bytes -> u32 -> u32 -> bool :=
       | _ -> false
   )
 
-// Use the path to the division, even for a product before the guard.
-let exact_index : bytes -> u32 -> u32 -> u32 :=
-  | b x k -> (
+// At the division the entire sum must fit before wrapping.
+let exact_index : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x k last -> (
     let (_, high) := interval b x;
     match bounds.product high k with
-      | bounds.exact _  -> x + 1
+      | bounds.exact n  -> match bounds.most - n < last with
+        | true  -> 0
+        | false -> x + 1
       | bounds.too_much -> 0
   )
 

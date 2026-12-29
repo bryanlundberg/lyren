@@ -190,6 +190,32 @@ four and the shift by a multiplication and an unsigned division by the
 stride. Run with 8388607 turns. For every second argument the result
 must be the low word of 8388607 × 8388606 / 2.
 
+### Fields of a record
+
+For `i * k + r` the unsigned quotient by k is i and the remainder
+is r if r is below k and the whole address fits. The
+[proof](../rules/fold.lyr) gives both results in one `cuts` value.
+Use the same [stride test](#recovering-an-index) for both operations.
+For a right shift take the effective factor as the stride. Try either
+order of one addition, even if both sides are products.
+
+Compare the largest field offset with the smallest stride. Then check
+the product of the largest index and stride and subtract that product
+from 4294967295. The largest field offset must fit in the space left.
+This avoids wrapping in the check itself.
+
+In [record_parts](../../tests/compiler/coda/graph/modules/record_parts.coda),
+`stride` has offsets 0 to 15 and strides 16 to 31, so the two original
+values can replace both operations. In `past` the offset can be 12,
+the start of the next record. In `limit` the product 1431655765 × 3
+fits but adding one wraps. Keep both operations in each case.
+
+For a timing run, use the [same loop](#recovering-an-index) with bit
+seven of the stride set instead of bit zero. Add the low seven bits
+of a third parameter to the product. Check the quotient as before,
+then accumulate both the quotient and remainder. This adds 8388607
+copies of the field offset to the expected sum.
+
 ## Scaled indices
 
 Multiplying by a power of two shifts both masks left. A bit shifted
