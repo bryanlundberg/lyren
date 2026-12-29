@@ -428,8 +428,7 @@ let {pub} file_owner :
       | none     -> none
   )
 
-// The adapter has copied the request out of the input buffer. Reuse
-// its first limit bytes for marks, including the unused number zero.
+// Only the exact copy frees the input buffer for note marks.
 let {pub} reset_marks : mut (slice u8) -> u32 -> bool / state :=
   | _ 0 -> true
   | marks left when left ≤ slice.len marks -> (
@@ -444,15 +443,19 @@ let {pub} retained_use : ref (slice u8) -> u32 -> u32 -> option (u32, u32) :=
     | some (number, left) when number < limit -> some (number, left)
     | _                                       -> none
 
-// A final LF bounds every path and field scan in the filled prefix.
-// Otherwise the last row needs a buffer ending exactly at the last byte.
 let {pub} complete_lines : ref (slice u8) -> u32 -> bool :=
-  | input n when 0 < n ∧ n ≤ slice.len input -> (
-    match input[n - 1] with
-      | 10 -> true
-      | _  -> false
-  )
+  | input n when 0 < n ∧ n ≤ slice.len input -> decide_bool (input[n - 1] = 10)
   | _ _ -> false
+
+// End scans at n without adding a row. A final CR in an unterminated
+// note must stay data, so leave that case to the exact-length copy.
+let {pub} bound_input : mut (slice u8) -> u32 -> bool / state :=
+  | input n when 0 < n ∧ n < slice.len input ∧ (input[n - 1] = 13) -> false
+  | input n when n < slice.len input -> (
+    input[n] := 10;
+    true
+  )
+  | input n -> decide_bool (n = slice.len input)
 
 // The graph needs its separator. The use log can run to the last byte.
 let {pub} request_bounds : ref (slice u8) -> u32 -> option (u32, u32, u32, u32, u32) :=
@@ -460,12 +463,9 @@ let {pub} request_bounds : ref (slice u8) -> u32 -> option (u32, u32, u32, u32, 
     let (root, width, rows) := entries.header_span input;
     match entries.section_end input rows n with
       | none     -> none
-      | some end -> (
-        let last := match entries.section_end input (end + 1) n with
-          | some stop -> stop
-          | none      -> n;
-        some (root, width, rows, end, last)
-      )
+      | some end -> match entries.section_end input (end + 1) n with
+        | some last -> some (root, width, rows, end, last)
+        | none      -> some (root, width, rows, end, n)
   )
 
 // Probe PROFILE/PACKAGE/TARGET plus its extension without allocating

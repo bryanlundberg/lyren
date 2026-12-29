@@ -347,10 +347,21 @@ budget zero, an empty line and the paths in listing order, each with a
 zero byte after it. The 3,800,008-byte request gives 3,400,017 bytes.
 Copying the request left too little room for the table at 160,000 files.
 
-A final LF lets [the filter](../evict.lyr) read the original input region.
-The section and table scans must stop at the number of bytes read. Otherwise
-the unused tail can look like another file. Without a final LF the filter
-copies the exact request and clears the original region for use marks.
+Omit just the last LF and expect the same reply for 3,800,007 bytes.
+The section and table scans stop at the number of bytes read. When
+space remains, [the filter](../evict.lyr) writes LF just beyond that
+prefix to stop the last field and path scans. The extra byte cannot
+complete a section or add a file. A full region already ends at the
+right byte. With a final CR and space left over, the filter still copies
+the exact request so an unterminated note cannot acquire a CR LF ending.
+
+Check the region boundary with a single file. After the empty graph
+and log, write a row of `z` bytes, LF and `1 /w/linked/a`. Vary the
+padding to reach 4,194,303, 4,194,304 and 4,194,305 bytes in all.
+Repeat with a final LF or CR, adjusting the padding to keep the same
+lengths. At the two smaller sizes expect the one-file answer below,
+including CR in the path only when present. One byte over the limit
+must give exit zero with no output.
 
 For both endings, repeat with just `1 /w/linked/a` and a budget of zero.
 Expect one release of one KiB, budget zero, an empty line and the path
