@@ -1,0 +1,69 @@
+// A tree image drops trivia. Read full-line comments from the source,
+// keeping the structural folds first when the reply reaches its limit.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let comment_folds : bytes -> u32 -> u32 :=
+  | b count -> match count with
+    | _ when count = outline_limit -> count
+    | _ -> (
+      let _ := shield_literals b syntax_node_base;
+      // A leading byte order mark is trivia, as in lex_bom_end.
+      let start := match load_word b syntax_source_base % 16777216 with
+        | 12565487 -> 3
+        | _        -> 0;
+      comment_lines b start 0 0 count
+    )
+
+// A line that starts with // inside a multiline string is part of the
+// literal, even when the lexer rejected the string as one error token.
+// Mark its bytes in the unused table between the source and the nodes.
+// Visit records directly to include a bare expression and recovered text.
+let shield_literals : bytes -> u32 -> u32 :=
+  | b node -> match node with
+    | _ when node = load_word b 20 -> 0
+    | _ -> (
+      let _ := match node_kind b node with
+        | 3 -> shield_text b (node_start b node) (node_end b node)
+        | 4 -> shield_text b (node_start b node) (node_end b node)
+        | _ -> 0;
+      shield_literals b (node + 20)
+    )
+
+let shield_text : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i < end with
+    | false -> 0
+    | true  -> (
+      let _ := put (b, syntax_table_base + i, 1);
+      shield_text b (i + 1) end
+    )
+
+// Run counts the consecutive comment lines just before line.
+let comment_lines : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i line run count -> match true with
+    | _ when count = outline_limit -> count
+    | _ when i = source_length b   -> finish_comments line run count
+    | _ -> (
+      let at   := indent_end b i (source_length b);
+      let next := following_line b at (source_length b);
+      match comment_start b at with
+        | true  -> comment_lines b next (line + 1) (run + 1) count
+        | false -> comment_lines b next (line + 1) 0 (finish_comments line run count)
+    )
+
+let following_line : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match true with
+    | _ when i = end           -> end
+    | _ when line_break_at b i -> after_break b i
+    | _                        -> following_line b (i + 1) end
+
+let comment_start : bytes -> u32 -> bool :=
+  | b i -> match source_byte b i with
+    | 47 when source_byte b (i + 1) = 47 -> get (b, syntax_table_base + i) = 0
+    | _                                  -> false
+
+let finish_comments : u32 -> u32 -> u32 -> u32 :=
+  | line run count -> match run with
+    | _ when run < 2 -> count
+    | _              -> emit_fold (line - run) (line - 1) count true

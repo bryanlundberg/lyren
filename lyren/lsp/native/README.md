@@ -103,6 +103,8 @@ For `lsp_outline_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr`
 [document_symbols.lyr](../../../tests/compiler/lsp/document_symbols.lyr)
 and [outline.lyr](../../../tests/compiler/lsp/outline.lyr) to the prefix.
 It checks flat and hierarchical document symbols, folding and selections.
+For [comment folds](../comment_folds.lyr) it changes the open document from
+indented comments to complete and unfinished strings, then to comments alone.
 Run `"$dir/lsp_outline_tests" "$dir"` for `Next-dialect outline tests passed.`
 
 For `lsp_edit_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr`

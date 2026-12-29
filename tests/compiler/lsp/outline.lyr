@@ -9,6 +9,7 @@ let main : u32 -> u32 :=
     let _    := io_ensure (argc 0 = 2) "Usage: lsp_outline_tests /absolute/tool/dir\n";
     let path := tool (arg 1, "lsp");
     let _    := outline_queries path;
+    let _    := comment_runs path;
     let _    := nested_symbols path;
     let _    := overload_outline path;
     let _    := selection_queries path;
@@ -65,6 +66,40 @@ let outline_queries : bytes -> u32 :=
     let ask     := document ("documentSymbol", config, "\"id\":5,");
     let _       := submit c (append ask (literal "}}}"));
     let _       := exact (receive c) (outline_result "5" null);
+    finish c 0
+  )
+
+// Whole lines of comments fold together, including a final run without
+// a line ending. An inline comment, a gap or text inside a string cannot
+// supply a second line. Change the document to test the latest image.
+let comment_runs : bytes -> u32 :=
+  | path -> (
+    let c      := next_client path;
+    let docs   := literal "\\uFEFF// first\\r\\n// second\\r\\nlet x := (\\n";
+    let inner  := literal "\\t// a\\n  // b\\n  1\\n) // tail\\r// single\\r\\r";
+    let end    := literal "// final\\r// block\\r// here";
+    let _      := open_document c "x" "1" (cat docs inner end);
+    let _      := receive c;
+    let group  := literal "[{\"startLine\":2,\"endLine\":6},";
+    let first  := literal "{\"startLine\":0,\"endLine\":1,\"kind\":\"comment\"},";
+    let nested := literal "{\"startLine\":3,\"endLine\":4,\"kind\":\"comment\"},";
+    let last   := literal "{\"startLine\":9,\"endLine\":11,\"kind\":\"comment\"}]";
+    let reply  := append (cat group first nested) last;
+    let _      := expect_outline c "foldingRange" "1" reply;
+
+    let quote := literal "\\\"\\\"\\\"";
+    let text  := cat (literal "let s := raw") quote (literal "\\n// x\\n// y\\n");
+    let _     := change c "x" 2 (next_text (append text quote));
+    let _     := receive c;
+    let whole := literal "[{\"startLine\":0,\"endLine\":3}]";
+    let _     := expect_outline c "foldingRange" "2" whole;
+    let _     := change c "x" 3 (next_text text);
+    let _     := receive c;
+    let _     := expect_outline c "foldingRange" "3" whole;
+    let _     := change c "x" 4 (replacement "// one\\n// two");
+    let _     := receive c;
+    let only  := literal "[{\"startLine\":0,\"endLine\":1,\"kind\":\"comment\"}]";
+    let _     := expect_outline c "foldingRange" "4" only;
     finish c 0
   )
 

@@ -468,7 +468,9 @@ include children for constructors and fields.
 
 A declaration over several lines folds after its first line, as do
 multiline strings and groups in matching parentheses, brackets or braces inside
-it. Identical line ranges fold once. A reply lists at most 4,096 entries.
+it. [Runs of two or more comment lines](comment_folds.lyr) follow with kind
+`comment`. A blank line or code ends a run. Identical ranges fold once.
+A reply lists at most 4,096 entries.
 
 A selection grows from the innermost node around a position through
 every larger span to the whole source, so in `let f := | x -> (x + 1)`
