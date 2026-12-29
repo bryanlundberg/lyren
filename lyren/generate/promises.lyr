@@ -13,8 +13,7 @@ let promise_tag : bytes -> u32 -> u32 -> u32 :=
     | _ when ty = type_bool   -> 4
     | _ when ty = type_unit   -> 5
     | _ when ty = type_i32    -> 6
-    | _ when ty = type_f32    -> 7
-    | _ when ty = type_f64    -> 8
+    | _ when float_type ty    -> 7 + (ty - type_f32)
     | _                       -> lacking g lacking_import at
 
 let promise_reply : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -47,18 +46,8 @@ let emit_imports : bytes -> bytes -> u32 -> u32 :=
       let _ := match true with
         | _ when opposite (main_reaches g index) -> 0
         | _ when operation_word g b index = word_promise -> (
-          let name  := declared_name g index;
-          let at    := node_start b name;
-          let _     := distinct_import g b name index;
-          let first := first_input g b (index + 1);
-          let tag   := promise_reply g b first (declared_meaning g index) at;
-          let _     := emit_text g "//+";
-          let _     := emit_name g b name;
-          let _     := emit_byte g 32;
-          let _     := emit_byte g (48 + tag / 10);
-          let _     := emit_byte g (48 + tag % 10);
-          let _     := promise_inputs g b first 0 true;
-          emit_byte g 10
+          let _ := distinct_import g b (declared_name g index) index;
+          promise_call g b index (declared_meaning g index) 0 true
         )
         | _                                              -> 0;
       emit_imports g b (index + 1)
@@ -84,19 +73,36 @@ let distinct_import : bytes -> bytes -> u32 -> u32 -> u32 :=
 let emit_promise : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b index ty start -> (
     let name := declared_name g index;
-    let at   := node_start b name;
     match s0_name b name with
-      | false -> lacking g lacking_import at
+      | false -> lacking g lacking_import (node_start b name)
+      | true  -> promise_call g b index ty start false
+  )
+
+// The signature and the code that submits a request have the same name,
+// result tag and arguments. Only the signature needs a leading zero.
+let promise_call : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b index ty start signature -> (
+    let name  := declared_name g index;
+    let first := first_input g b (index + 1);
+    let tag   := promise_reply g b first ty (node_start b name);
+    let _     := match signature with
+      | true  -> emit_text g "//+"
+      | false -> emit_text g "(let r := promise_begin m (loop_submit m 0 0) \"";
+    let _ := emit_name g b name;
+    let _ := match signature with
       | true  -> (
-        let first := first_input g b (index + 1);
-        let tag   := promise_reply g b first ty at;
-        let _     := emit_text g "(let r := promise_begin m (loop_submit m 0 0) \"";
-        let _     := emit_name g b name;
-        let _     := emit_text    g "\" ";
-        let _     := emit_decimal g tag;
-        let _     := promise_inputs g b first start false;
-        emit_text g "; promise_submit m r)"
+        let _ := emit_byte g 32;
+        let _ := emit_byte g (48 + tag / 10);
+        emit_byte g (48 + tag % 10)
       )
+      | false -> (
+        let _ := emit_text g "\" ";
+        emit_decimal g tag
+      );
+    let _ := promise_inputs g b first start signature;
+    match signature with
+      | true  -> emit_byte g 10
+      | false -> emit_text g "; promise_submit m r)"
   )
 
 let promise_inputs : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
@@ -131,11 +137,12 @@ let promise_argument : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     | _ when tag = 5   -> 0
     | _ when signature -> emit_byte g (48 + tag)
     | _ -> (
+      let _ := emit_text g "; let _ := promise_";
       let _ := match tag with
-        | 2 -> emit_text g "; let _ := promise_bytes m"
-        | 8 -> emit_text g "; let _ := promise_double"
+        | 2 -> emit_text g "bytes m"
+        | 8 -> emit_text g "double"
         | _ -> (
-          let _ := emit_text g "; let _ := promise_input m ";
+          let _ := emit_text g "input m ";
           emit_decimal g tag
         );
       emit_arguments g b entry end
