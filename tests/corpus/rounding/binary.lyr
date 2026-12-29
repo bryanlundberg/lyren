@@ -4,9 +4,51 @@
 let env.core.(
   array.(slice),
   bool.(bool, false, true),
-  mem.(ref),
+  effect.(state),
+  mem.(mut, ref),
   num.(u8, u32),
 )
+
+// Write the exponent above the 52 fraction bits. Leave byte zero for
+// the sign. The caller builds the fraction by long division.
+let {pub} exponent_bits : mut (slice u8) -> u32 -> bool / state :=
+  | bits bias -> store_exponent bits 11 bias
+
+let store_exponent : mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | _ 0 0 -> true
+  | bits i n when 0 < i ∧ i < slice.len bits -> (
+    bits[i] := u8 (n & 1);
+    store_exponent bits (i - 1) (n >> 1)
+  )
+  | _ _ _ -> false
+
+// If the guard is set, a nonzero remainder breaks a tie upwards.
+// With no remainder, increment only an odd significand.
+let {pub} round_binary64 : mut (slice u8) -> bool -> bool / state :=
+  | bits sticky when 64 < slice.len bits ∧ 63 < slice.len bits -> (
+    match (bits[64], bits[63]) with
+      | (0, _)        -> true
+      | _ when sticky -> carry_bit bits 63
+      | (_, 1)        -> carry_bit bits 63
+      | _             -> true
+  )
+  | _ _ -> false
+
+// A carry through the fraction increments the exponent. It must never
+// reach the sign, even when the largest exponent rounds to infinity.
+let carry_bit : mut (slice u8) -> u32 -> bool / state :=
+  | bits i when 0 < i ∧ i < slice.len bits -> (
+    match bits[i] with
+      | 0 -> (
+        bits[i] := 1;
+        true
+      )
+      | _ -> (
+        bits[i] := 0;
+        carry_bit bits (i - 1)
+      )
+  )
+  | _ _ -> false
 
 let {pub} binary32 : ref (slice u8) -> u32 :=
   | bits -> (

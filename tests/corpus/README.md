@@ -29,7 +29,8 @@ Integer operations use decimal digit arrays. Floating-point conversion
 normalizes a decimal ratio, rounds to binary64 with ties to even, and
 rounds that result to binary32 when requested. This preserves the
 two conversions of the initial adapter. [The full Lyren module](rounding/binary.lyr)
-reads the rounded 64 bits and omits the extra bit used for the first rounding.
+writes the exponent and carries a rounded fraction into it. For binary32
+it reads the rounded 64 bits and omits the extra bit of the first rounding.
 Two inputs near 1 distinguish a tie in binary64 from
 a nonzero last bit. At 1 + 2⁻²⁴ + 2⁻⁵³ the first rounding gives 1 + 2⁻²⁴
 and the second gives 1. Adding 2⁻⁵² instead keeps the last bit of the
