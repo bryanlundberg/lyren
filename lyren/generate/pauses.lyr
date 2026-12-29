@@ -340,9 +340,9 @@ let meet_point : bytes -> bytes -> bool -> u32 -> u32 -> u32 -> u32 :=
   | g b narrow status value at -> (
     let point := pause_register g 4 + 1;
     let _     := set_pause_register g 4 point;
-    let _     := unbind g status;
-    let _     := unbind g value;
-    let _     := unbind g (value + 1);
+    let _     := match status with
+      | 0 -> 0
+      | _ -> unbind_from g status (value + 2);
     // Behind the status and the value, a step that binds all three takes one more.
     let bound := match narrow with
       | true  -> 3
@@ -381,20 +381,9 @@ let go_on : bytes -> bytes -> bool -> u32 -> u32 -> u32 :=
     let _     := open_resumed g b index (pause_register g 0);
     let _     := absent_groups g 1;
     let _     := open_wrappers g 0 1 0;
-    let _     := emit_on_line g 0 "let (";
-    let _     := emit_variable g status;
-    let _     := emit_text     g ", ";
-    let _     := emit_variable g value;
-    let _     := match narrow with
-      | true  -> (
-        let _ := emit_text g ") := ";
-        emit_narrowing g
-      )
-      | false -> (
-        let _ := emit_text g ", ";
-        let _ := emit_variable g (value + 1);
-        emit_text g ") := "
-      );
+    let _     := match status with
+      | 0 -> open_unit_call g
+      | _ -> reopen_step g narrow status value;
     emit_text g "resume m (frame_child m f) w"
   )
 
@@ -431,7 +420,8 @@ let load_kept : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ -> (
         let _ := emit_on_line g 0 "let ";
-        let _ := emit_kept_names g count last first 0;
+        let _ := emit_frame_variables g count last first 0;
+        let _ := end_list g count;
         let _ := emit_text g " := ";
         let _ := emit_kept_words g count i 0;
         emit_byte g 59
@@ -460,11 +450,11 @@ let open_wrappers : bytes -> u32 -> u32 -> u32 -> u32 :=
           open_wrappers g (i + 1) first word
         )
         | _ -> (
-          let next := load_kept g first (status - 1) word;
-          let _    := emit_on_line g 0 "let (";
-          let _    := emit_variable g status;
-          let _    := emit_text     g ", ";
-          let _    := emit_wrapped g (load_word g (wrapper_record i + 4));
+          let next   := load_kept g first (status - 1) word;
+          let value  := load_word g (wrapper_record i + 4);
+          let narrow := 0 < value / narrowed_wrapper;
+          let _      := reopen_step g narrow status (value % narrowed_wrapper);
+          let _      := emit_byte g 40;
           open_wrappers g (i + 1) (status + 1) next
         )
     )
@@ -487,9 +477,7 @@ let note_wrapper : bytes -> bool -> u32 -> u32 -> u32 :=
     let _      := match direct with
       | true  -> store_word g record 0
       | false -> (
-        let _ := unbind g status;
-        let _ := unbind g (value % narrowed_wrapper);
-        let _ := unbind g (value % narrowed_wrapper + 1);
+        let _ := unbind_from g status (value % narrowed_wrapper + 2);
         store_word g record status
       );
     let _ := store_word g (record + 4) value;
@@ -502,8 +490,10 @@ let leave_wrapper : bytes -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g direct attempt status value reached past -> match pauses_itself g with
       | false -> 0
       | true  -> (
-        let _    := set_pause_register g 12 (pause_register g 12 - 1);
-        let _    := bind_pair g direct status value;
+        let _ := set_pause_register g 12 (pause_register g 12 - 1);
+        let _ := match direct with
+          | true  -> 0
+          | false -> bind_first g status (value + 1);
         let kind := match attempt with
           | false -> 2
           | true  -> 2 + pause_register g 8 - past;
@@ -512,15 +502,6 @@ let leave_wrapper : bytes -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _ when pause_register g 4 = reached -> 0
           | _                                   -> set_pause_register g 24 kind
       )
-
-let bind_pair : bytes -> bool -> u32 -> u32 -> u32 :=
-  | g direct status value -> match direct with
-    | true  -> 0
-    | false -> (
-      let _ := put (g, bound_mark status, 1);
-      let _ := put (g, bound_mark value,  1);
-      put (g, bound_mark (value + 1), 1)
-    )
 
 // The arm of a status 3, if the step may give one.
 let emit_pause_arm : bytes -> u32 -> u32 :=
@@ -540,42 +521,57 @@ let emit_pause_arm : bytes -> u32 -> u32 :=
 
 let save_frame : bytes -> u32 -> u32 :=
   | g status -> (
-    let last  := status - 1;
+    let last := match status with
+      | 0 -> load_word g 36
+      | _ -> status - 1;
     let count := count_bound g 1 last 0;
     let index := load_word g 92 - 1;
-    let _     := emit_on_line g 2 "| 3 -> (";
-    let _     := emit_on_line g 4 "let p := frame_new m ";
-    let _     := emit_decimal g count;
-    let _     := emit_byte    g 32;
-    let _     := emit_decimal g (index * 64 + pause_register g 4);
-    let _     := emit_byte g 32;
-    let _     := emit_variable g (status + 1);
-    let _     := emit_byte g 59;
-    let _     := match count with
+    let _     := match status with
+      | 0 -> emit_on_line g 2 "| child when 1 < child -> ("
+      | _ -> emit_on_line g 2 "| 3 -> (";
+    let _ := emit_on_line g 4 "let p := frame_new m ";
+    let _ := emit_decimal g count;
+    let _ := emit_byte    g 32;
+    let _ := emit_decimal g (index * 64 + pause_register g 4);
+    let _ := emit_byte g 32;
+    let _ := match status with
+      | 0 -> emit_text g "(child - 2)"
+      | _ -> emit_variable g (status + 1);
+    let _ := emit_byte g 59;
+    let _ := match count with
       | 0 -> 0
       | _ -> (
         let _ := emit_on_line g 4 "let _ := ";
-        let _ := emit_saved g last 1 0;
+        let _ := emit_frame_variables g 0 last 1 0;
         emit_byte g 59
       );
     let _ := emit_on_line g 4 "(3, p, 0)";
     let _ := emit_on_line g 2 ")";
-    bind_pair g false status (status + 1)
+    match status with
+      | 0 -> 0
+      | _ -> bind_first g status (status + 2)
   )
 
-let emit_saved : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g last number i -> match true with
+// Save and restore in the same order. A nonempty list of names restores
+// the bindings. With no names to bind, write the stores instead.
+let emit_frame_variables : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g names last number i -> match true with
     | _ when last < number -> 0
-    | _ when get (g, bound_mark number) = 0 -> emit_saved g last (number + 1) i
+    | _ when get (g, bound_mark number) = 0 ->
+      emit_frame_variables g names last (number + 1) i
     | _ -> (
-      let _ := match i with
-        | 0 -> 0
-        | _ -> emit_text g " + ";
-      let _ := emit_text g "block_put m p ";
-      let _ := emit_decimal g (i + 2);
-      let _ := emit_byte     g 32;
+      let _ := match names with
+        | 0 -> (
+          let _ := match i with
+            | 0 -> 0
+            | _ -> emit_text g " + ";
+          let _ := emit_text g "block_put m p ";
+          let _ := emit_decimal g (i + 2);
+          emit_byte g 32
+        )
+        | _ -> emit_comma g names i;
       let _ := emit_variable g number;
-      emit_saved g last (number + 1) (i + 1)
+      emit_frame_variables g names last (number + 1) (i + 1)
     )
 
 // An attempt has no failure arm of its own, so it only checks where a point is inside.

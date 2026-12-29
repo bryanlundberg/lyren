@@ -8,7 +8,7 @@ let emit_resumes : bytes -> bytes -> u32 :=
   | g b -> match pause_register g 32 with
     | 0 -> 0
     | _ -> (
-      let _ := lower_points g b 0;
+      let _ := visit_points g b false 0;
       let _ := emit_text g "\nlet resume :=\n  | (m : bytes) (f w : u32) : ";
       let _ := emit_text g "(u32, u32, u32) -> (\n";
       let _ := match load_word g generate_call_rooms with
@@ -19,8 +19,8 @@ let emit_resumes : bytes -> bytes -> u32 :=
       let _ := match waits_for_times g with
         | false -> emit_text g "w, 0, 0)"
         | true  -> emit_text g "loop_moved m w, 0, 0)";
-      let _ := emit_text   g "\n      | _ -> match block_word m f 0 with";
-      let _ := emit_points g 0;
+      let _ := emit_text g "\n      | _ -> match block_word m f 0 with";
+      let _ := visit_points g b true 0;
       let _ := emit_joins_point     g;
       let _ := emit_submitted_point g;
       let _ := emit_queue_points    g;
@@ -41,18 +41,30 @@ let emit_resume_room : bytes -> u32 :=
     emit_text g "      | true  -> calls_full m\n      | false -> 0;\n"
   )
 
-let lower_points : bytes -> bytes -> u32 -> u32 :=
-  | g b index -> match index < declared_count g with
+// The dispatcher must cover exactly the functions from the first walk,
+// including point zero for a task that can be cancelled before it starts.
+let visit_points : bytes -> bytes -> bool -> u32 -> u32 :=
+  | g b dispatch index -> match index < declared_count g with
     | false -> 0
     | true  -> (
       let reached := match main_reaches g index with
         | true  -> get (g, point_count index)
         | false -> 0;
-      let _ := lower_from g b index 1 reached;
-      let _ := match mask_has (pause_flags g index) pause_started with
-        | true  -> emit_start g b index
-        | false -> 0;
-      lower_points g b (index + 1)
+      let started := mask_has (pause_flags g index) pause_started;
+      let _       := match dispatch with
+        | true  -> (
+          let first := match started with
+            | true  -> 0
+            | false -> 1;
+          emit_point g index first reached
+        )
+        | false -> (
+          let _ := lower_from g b index 1 reached;
+          match started with
+            | true  -> emit_start g b index
+            | false -> 0
+        );
+      visit_points g b dispatch (index + 1)
     )
 
 let lower_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -107,20 +119,6 @@ let emit_start : bytes -> bytes -> u32 -> u32 :=
     emit_text g "\n  )\n"
   )
 
-let emit_points : bytes -> u32 -> u32 :=
-  | g index -> match index < declared_count g with
-    | false -> 0
-    | true  -> (
-      let reached := match main_reaches g index with
-        | true  -> get (g, point_count index)
-        | false -> 0;
-      let first := match mask_has (pause_flags g index) pause_started with
-        | true  -> 0
-        | false -> 1;
-      let _ := emit_point g index first reached;
-      emit_points g (index + 1)
-    )
-
 let emit_point : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g index point reached -> match reached < point with
     | true  -> 0
@@ -133,17 +131,6 @@ let emit_point : bytes -> u32 -> u32 -> u32 -> u32 :=
       emit_point g index (point + 1) reached
     )
 
-let emit_kept_names : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g count last number i -> match true with
-    | _ when last < number -> end_list g count
-    | _ when get (g, bound_mark number) = 0 ->
-      emit_kept_names g count last (number + 1) i
-    | _ -> (
-      let _ := emit_comma g count i;
-      let _ := emit_variable g number;
-      emit_kept_names g count last (number + 1) (i + 1)
-    )
-
 let emit_kept_words : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g count from i -> match i = count with
     | true  -> end_list g count
@@ -154,20 +141,22 @@ let emit_kept_words : bytes -> u32 -> u32 -> u32 -> u32 :=
       emit_kept_words g count from (i + 1)
     )
 
-// The names behind the status of a step that opens again, and its (.
-let emit_wrapped : bytes -> u32 -> u32 :=
-  | g noted -> (
-    let _ := emit_variable g (noted % narrowed_wrapper);
-    match noted / narrowed_wrapper with
-      | 0 -> (
-        let _ := emit_text g ", ";
-        let _ := emit_variable g (noted + 1);
-        emit_text g ") := ("
-      )
-      | _ -> (
+// Restore a step or the binding around a resumed match or attempt.
+let reopen_step : bytes -> bool -> u32 -> u32 -> u32 :=
+  | g narrow status value -> (
+    let _ := emit_on_line g 0 "let (";
+    let _ := emit_variable g status;
+    let _ := emit_text     g ", ";
+    let _ := emit_variable g value;
+    match narrow with
+      | true  -> (
         let _ := emit_text g ") := ";
-        let _ := emit_narrowing g;
-        emit_text g "("
+        emit_narrowing g
+      )
+      | false -> (
+        let _ := emit_text g ", ";
+        let _ := emit_variable g (value + 1);
+        emit_text g ") := "
       )
   )
 

@@ -8,10 +8,10 @@ or `take_text` with `async` in its row, see
 
 ## Functions that pause
 
-S0 cannot leave a function in its middle. So a function that calls one of them, itself
-or through others, may give the status 3 and a frame instead of its value. The frame is
-a block of the machine with the variables that the function has bound, the frame of its
-callee and the number of the point.
+S0 cannot pause inside a function. A caller can return status 3 with a frame
+holding its bound variables, its child's frame and the number of the point.
+For a [unit call](values.lyr) outside a scope, the status and child stay in
+the check. [Later frames](../../.x/bench/retries.md#pauses) need neither.
 
 For each point the generator lowers the function once more and keeps what follows the
 point. That gives another S0 function, which loads the variables and goes on. The head

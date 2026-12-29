@@ -196,18 +196,8 @@ let begin_operation : bytes -> u32 -> (u32, u32) :=
 
 let begin_group : bytes -> u32 -> (u32, u32) :=
   | g at -> (
-    let status := fresh_variable g at;
-    let _      := note_flat g 2;
-    let value  := fresh_variable g at;
-    let second := fresh_variable g at;
-    let _      := emit_on_line g 0 "let (";
-    let _      := emit_variable g status;
-    let _      := emit_text     g ", ";
-    let _      := emit_variable g value;
-    let _      := emit_text     g ", ";
-    let _      := emit_variable g second;
-    let _      := emit_text     g ") := ";
-    (status, value)
+    let first := begin_words g 3 at;
+    (first, first + 1)
   )
 
 // How a call binds what it gets. A call_whole binds all three words. Where the value
@@ -220,9 +210,20 @@ let call_narrow := 1
 
 let call_spills := 2
 
-let call_form : bytes -> bool -> u32 -> u32 :=
-  | g direct ty -> match true with
-    | _ when direct               -> call_whole
+// A call returning unit can check the status and child inside a match.
+// A zero status number means no binding. The next free variable still
+// measures the room for the check in meet_point. A scope runs the
+// queue itself, so leave that call and its bindings to meet_queue.
+let call_unit := 3
+
+let call_form : bytes -> bool -> bool -> u32 -> u32 :=
+  | g direct paused ty -> match true with
+    | _ when direct -> call_whole
+    | _ when ty = type_unit -> match paused with
+      | false -> call_narrow
+      | true  -> match task_register g 4 with
+        | 0 -> call_unit
+        | _ -> call_narrow
     | _ when further_words ty = 0 -> call_narrow
     | _ when holds_owner ty       -> call_whole
     | _ when comes_late g (further_words ty + 2) 1 -> call_spills
@@ -233,6 +234,11 @@ let call_form : bytes -> bool -> u32 -> u32 :=
 let open_call : bytes -> bool -> u32 -> u32 -> (u32, u32) :=
   | g direct form at -> match true with
     | _ when form = call_whole -> open_group g direct at
+    | _ when form = call_unit  -> (
+      let _ := note_waiting g;
+      let _ := open_unit_call g;
+      (0, load_word g 36 + 1)
+    )
     | _ -> (
       let _ := note_waiting g;
       let (status, value) := begin_pair g at;
@@ -243,9 +249,18 @@ let open_call : bytes -> bool -> u32 -> u32 -> (u32, u32) :=
 let emit_narrowing : bytes -> u32 :=
   | g -> emit_text g "(let (x, y, z) := "
 
+let open_unit_call : bytes -> u32 :=
+  | g -> emit_on_line g 0 "match (let (x, y, z) := "
+
+// In the match alone, 0 and 1 still mean success and failure. A pause
+// carries the child plus two, including a zero child for give_turn.
+// Block numbers leave room for a frame header. save_frame takes the
+// two back off before storing the child in the usual frame.
 let close_call_form : bytes -> u32 -> u32 :=
   | g form -> match true with
     | _ when form = call_whole  -> 0
+    | _ when form = call_unit   ->
+      emit_text g "; match x with | 3 -> y + 2 | _ -> x) with"
     | _ when form = call_narrow -> emit_text g "; (x, y))"
     | _                         -> emit_text g "; (x, y + keep_second m x z))"
 
@@ -257,6 +272,7 @@ let close_narrow : bytes -> bool -> u32 :=
 // What a call in one of these forms gives, see landed_value.
 let landed_call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | g ty status value form direct at -> match true with
+    | _ when form = call_unit   -> (ty, 0)
     | _ when form = call_spills -> (
       let first := spilled_result g value (further_words ty) at;
       (ty, first)

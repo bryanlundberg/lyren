@@ -119,7 +119,21 @@ for id in 643 644 645; do
   } > "$u/$id.lyr"
 done
 
-for name in 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41; do
+for n in 0 1 8 21 32; do
+  {
+    echo 'let env.core.(num.(u8), task.(async))'
+    echo 'let give_turn : () -> () / async'
+    echo 'let step : u8 -> u8 / async :='
+    echo '  | n -> ('
+    for ((i = 0; i < n; i++)); do echo '    give_turn ();'; done
+    echo '    n'
+    echo '  )'
+    echo 'let main :='
+    echo '  | () -> step 6'
+  } > "$u/turn$n.lyr"
+done
+
+for name in 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41 turn{0,1,8,21,32}; do
   (printf I; cat "$u/$name.lyr") | "$t/lsp_parse" > "$u/image"
   (printf C; cat "$u/image") | "$t/lsp_check" > "$u/check"
   (printf Z; cat "$u/check" "$u/image") | "$t/lsp_settle" | grep -qx accepted
@@ -144,6 +158,16 @@ for name in 643 644 645 17x3 16x4 17x4 25x4 33x4 40 41; do
     visits=$(grep -c '^retry visit=' "$trace")
     printf '%s %s exit=%s visits=%s ' "$name" "$mode" "$after" "$visits"
     grep '^retry total ' "$trace"
+    case "$name" in
+      turn*)
+        peak=$(awk '/let p := frame_new m / {if ($6 > n) n = $6}
+                    END {print n+0}' "$u/plain")
+        echo "$name $mode bytes=$(wc -c < "$u/plain") peak_words=$peak"
+        case "$name" in
+          turn0) test "$peak" = 0 ;;
+          *) test "$peak" = 1 ;;
+        esac ;;
+    esac
   done
 done
 
@@ -164,6 +188,27 @@ grep -q '^retry total passes=26 peak=25 ' "$u/25x4.plain"
 test "$(grep -c '^retry visit=' "$u/16x4.drafts")" = 779
 test "$(grep -c '^retry visit=' "$u/16x4.plain")" = 827
 ```
+
+## Pauses
+
+The `turn` inputs keep one argument across repeated calls to `give_turn`.
+Count the largest payload in a generated `frame_new`, excluding its header
+and child. Bytes count the generator output before adding the runtime.
+Each input takes one pass. The two modes emit the same text.
+
+| Calls | Visits with drafts | Visits without drafts | Bytes | Peak words |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 2 | 4 | 740 | 0 |
+| 1 | 7 | 7 | 8,790 | 1 |
+| 8 | 14 | 14 | 25,640 | 1 |
+| 21 | 27 | 27 | 108,838 | 1 |
+| 32 | 38 | 38 | 231,642 | 1 |
+
+At 050ceb5af4 the first pause saved one word and each later pause saved
+two more. With 21 calls the largest frame saved 41 words and the output
+was 366,031 bytes. The 22nd call reached the binding and group limit.
+The [placement case](../../tests/compiler/placement/values/turn_sequence.lyr)
+also checks a child that pauses again before it logs its result.
 
 ## Read a trace
 
