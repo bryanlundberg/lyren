@@ -92,6 +92,9 @@ let step_prefix := 20
 // A call of a prelude word holds the argument being evaluated.
 let step_payload := 21
 
+// Hidden bindings own earlier arguments until the callee can take them.
+let step_argument := 22
+
 // What run_open_node holds between the start of an open call and its clause.
 let in_open := 1
 
@@ -268,6 +271,7 @@ let resume_pause : bytes -> bytes -> u32 -> u32 -> u32 :=
           after_payload b v (value_first v rest) (value_second v rest)
             (value_third v rest) given
         )
+        | 22 -> resume_argument b v pause at
         | _  -> go_on_turn b v (value_first v pause) at
     )
 
@@ -431,3 +435,32 @@ let rows_keep : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ when keeps_loan b v (value_second v row) value  -> true
     | _ when awaits_loan b v (value_second v row) value -> true
     | _ -> rows_keep b v (value_third v row) value
+
+// A suspended argument belongs to the caller. Restore the preceding
+// arguments before resuming it, then advance both cursors exactly once.
+let resume_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v pause at -> (
+    let rest     := value_first  v pause;
+    let pattern  := value_first  v rest;
+    let argument := value_second v rest;
+    let call     := value_third  v rest;
+    let callee   := value_first  v call;
+    let site     := value_third  v call;
+    let base     := run_binding_count v;
+    let _        := restore_rows v (value_second v pause) at;
+    let before   := load_word v 76;
+    let given    := resume_pause b v (value_third v pause) at;
+    match true with
+      | _ when run_halted v   -> release b v base site
+      | _ when paused v given ->
+        end_scope b v base (pause_step v step_argument rest given site) site
+      | _ -> (
+        let _      := bind_passed b v pattern given held_owner (node_start b argument);
+        let _      := keep_arenas v before;
+        let clause := callee_clause b v callee;
+        let inputs := first_input b clause;
+        let passed := pass_arguments b v inputs base (next_sibling b pattern)
+          (next_sibling b argument) in_open;
+        after_arguments b v callee clause base (value_second v call) in_open site passed
+      )
+  )

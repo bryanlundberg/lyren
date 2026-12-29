@@ -365,40 +365,6 @@ let braced : bytes -> u32 -> bool :=
     | true  -> node_detail b pattern = 123
     | false -> false
 
-// Bind each argument, left to right, as a hidden binding in the caller's
-// scope, so no argument sees an input of the callee. The inputs begin at
-// first and their arguments at base. Give the first input left without an
-// argument and the first argument left without an input, or zero for
-// either. An argument that halts stops the rest.
-let pass_arguments : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b v first base pattern argument ->
-    match true with
-      | _ when pattern = 0 -> (0, argument)
-      | _ when input_shape b v pattern = braced_shape ->
-        pass_arguments b v first base (next_sibling b pattern) argument
-      | _ when argument = 0 -> (pattern, 0)
-      | _ -> (
-        let changed := match node_fact b pattern = name_dictionary with
-          | true  -> reordered_inputs b pattern argument 0 0 false
-          | false -> 0;
-        match changed with
-          | 0 -> (
-            let _ := pass_one b v first base pattern argument;
-            match run_halted v with
-              | true  -> (0, 0)
-              | false -> pass_arguments b v first base (next_sibling b pattern)
-                (next_sibling b argument)
-          )
-          | _ -> (
-            let start := run_binding_row (run_binding_count v);
-            let rest  := pass_named b v first base pattern argument 0;
-            let _     := match run_halted v with
-              | true  -> 0
-              | false -> order_given b v argument start "" 0 changed;
-            rest
-          )
-      )
-
 // Bind the arguments that a partial application supplied, in order, to
 // the first inputs, as owners or views as they were bound when supplied,
 // and give the first input after them.
@@ -555,7 +521,32 @@ let call_chosen : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let inputs := first_input b clause;
     let base   := run_binding_count v;
     let rest   := bind_supplied b v inputs (callee_supplied v callee) at;
-    let (missing, left) := pass_arguments b v inputs base rest argument;
+    let turns  := match true with
+      | _ when open = 0            -> 0
+      | _ when 0 < waiting_input v -> 0
+      | _ when value_kind v callee = value_function -> open
+      | _                                           -> 0;
+    let passed := pass_arguments b v inputs base rest argument turns;
+    after_arguments b v callee clause base last open at passed
+  )
+
+let after_arguments :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32) -> u32 :=
+  | b v callee clause base last open at passed -> (
+    let (missing, left, inner) := passed;
+    match inner with
+      | 0 -> finish_chosen b v callee clause base last open at missing left
+      | _ -> (
+        let call := new_value v value_rest callee  last at   at;
+        let rest := new_value v value_rest missing left call at;
+        end_scope b v base (pause_step v step_argument rest inner at) at
+      )
+  )
+
+let finish_chosen :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v callee clause base last open at missing left -> (
     let index     := callee_index    v callee;
     let captures  := callee_captures v callee;
     let saturated := match run_halted v with

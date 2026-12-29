@@ -310,6 +310,14 @@ It consumes the payload once on success. If the payload fails or loses a
 race, the outer call has no effect. See
 [RUN.UNIT.659–663](../.x/tests/evaluation/units/payload_turns.lyr).
 
+Positional arguments passed by value to a declared function can pause.
+The caller keeps completed arguments as hidden bindings. The next turn resumes
+the current argument before moving to the next input. On failure or cancellation
+the pending argument drops first, then the earlier ones in reverse order.
+See [RUN.UNIT.664–668](../.x/tests/evaluation/units/argument_turns.lyr).
+This does not cover a pending pipeline input, reordered arguments, a borrowed
+argument or a call through a closure.
+
 A suspended tuple or array literal keeps its cursor and the hidden owners of
 the finished elements. Resumption continues at that cursor. Cancellation
 releases the owners in reverse order, as in
@@ -324,8 +332,7 @@ bindings without running a handler arm. See
 
 A turn is `unsupported` elsewhere:
 
-- in arguments other than prelude payloads and the value
-  of `mem.replace`, in a guard, in an indexed or traced write and under a
+- in other arguments, in a guard, in an indexed or traced write and under a
   user-defined handler,
 - where a value that is still being made holds an arena. One that a binding of the task or
   the child holds waits with it.

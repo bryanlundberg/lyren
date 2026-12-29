@@ -513,40 +513,82 @@ let names_instance : bytes -> bytes -> u32 -> bool :=
       | _                           -> names_constant b v head
   )
 
-let pass_one : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v first base pattern argument -> (
+// Bind each argument, left to right, as a hidden binding in the caller's
+// scope, so no argument sees an input of the callee. The inputs begin at
+// first and their arguments at base. Give the first input left without an
+// argument and the first argument left without an input, or zero for
+// either. A third word holds the paused operand, in which case both cursors
+// still identify the interrupted pair.
+let pass_arguments :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b v first base pattern argument open ->
+    match true with
+      | _ when pattern = 0 -> (0, argument, 0)
+      | _ when input_shape b v pattern = braced_shape ->
+        pass_arguments b v first base (next_sibling b pattern) argument open
+      | _ when argument = 0 -> (pattern, 0, 0)
+      | _ -> (
+        let changed := match node_fact b pattern = name_dictionary with
+          | true  -> reordered_inputs b pattern argument 0 0 false
+          | false -> 0;
+        match changed with
+          | 0 -> (
+            let inner := pass_one b v first base pattern argument open;
+            match true with
+              | _ when run_halted v -> (0, 0, 0)
+              | _ when 0 < inner    -> (pattern, argument, inner)
+              | _ -> pass_arguments b v first base (next_sibling b pattern)
+                (next_sibling b argument) open
+          )
+          | _ -> (
+            let start := run_binding_row (run_binding_count v);
+            let rest  := pass_named b v first base pattern argument 0;
+            let _     := match run_halted v with
+              | true  -> 0
+              | false -> order_given b v argument start "" 0 changed;
+            rest
+          )
+      )
+
+let pass_one : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v first base pattern argument open -> (
     let mode  := argument_mode b v first base pattern;
     let state := argument_state b v argument mode;
     let use   := match state = held_lent with
       | true  -> argument_use b v argument mode
       | false -> mode;
     let before := load_word v 76;
-    let given  := match run_marked v mark_updates with
+    let _      := match state = held_owner with
+      | true  -> hand_open v open argument
+      | false -> 0;
+    let given := match run_marked v mark_updates with
       | true  -> given_place b v pattern argument use state
       | false -> evaluate b v argument use;
     let value := match state = held_pending with
       | true  -> lent_argument b v pattern argument given
       | false -> given;
-    match run_halted v with
-      | true  -> 0
-      | false -> (
+    match true with
+      | _ when run_halted v   -> 0
+      | _ when paused v value -> value
+      | _ -> (
         let _ := bind_passed b v pattern value state (node_start b argument);
-        keep_arenas v before
+        let _ := keep_arenas v before;
+        0
       )
   )
 
 // A failure unwinds the hidden bindings in reverse source order.
 let pass_named :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b v first base pattern argument previous -> (
     let (p, a, _) := next_given b pattern argument previous 0 0 0 0;
     match true with
-      | _ when a = 0 -> (p, 0)
-      | _ when opposite (dictionary_input b p) -> pass_arguments b v first base p a
+      | _ when a = 0 -> (p, 0, 0)
+      | _ when opposite (dictionary_input b p) -> pass_arguments b v first base p a 0
       | _ -> (
-        let _ := pass_one b v first base p a;
+        let _ := pass_one b v first base p a 0;
         match run_halted v with
-          | true  -> (0, 0)
+          | true  -> (0, 0, 0)
           | false -> pass_named b v first base pattern argument a
       )
   )
