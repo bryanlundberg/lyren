@@ -20,12 +20,13 @@ let env.package.compiler.coda.graph.samples.(end, ends)
 
 // Visit the same pairs as bounds.lyr in a separate run. The reach
 // ranges over 1..17 independently of the number of operations.
-// Run affine bounds (a) and field checks (f) separately to limit steps.
+// Run affine bounds (a), shifted fields (f) and scaled fields (s) separately.
 let main : u32 -> u32 :=
   | _ -> (
     let faults := match read 0 with
       | 4294967295 -> pairs 0 0 0 0 0 + strides 0 0 1 0
       | 102        -> fields 0 0
+      | 115        -> scales 0 0
       | 97         -> peaks 0 0 0 + exits 1 1 0 0 + wraps 0 0 0 + bands 0 0 + sparse 0 0
       | _          -> 1;
     match faults with
@@ -46,21 +47,46 @@ let fields : u32 -> u32 -> u32 :=
       let q     := i % 16 * unit + 8;
       let limit := i / 16  % 16 * unit + 2 + i / 256 % 2;
       let next  := i / 256 % 16 * unit + 8 + i / 16  % 2;
-      let got   := affine_gaps.covers m p limit q next;
-      let want  := all_fields 16 m p limit q next;
+      let got   := affine_gaps.covers m p limit m q next;
+      let want  := all_fields 16 m p limit m q next;
       let bad   := match truth got = truth want with
         | true  -> 0
         | false -> report m p limit q next;
       fields (i + 1) (faults + bad)
     )
 
-let all_fields : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | left m x limit y next -> match left with
+// With distinct scales the analysis may keep a check when the run
+// wraps several times. Every proof must still hold for all indices.
+let scales : u32 -> u32 -> u32 :=
+  | i faults -> match i with
+    | 65536 -> faults
+    | _     -> (
+      let unit  := 268435456;
+      let m     := i / 4096 * unit;
+      let n     := i / 256 % 16 * unit;
+      let p     := 3 * unit + 2;
+      let q     := (i / 16 + i % 16) * unit + 8;
+      let limit := i / 16 % 16 * unit + 2 + i % 2;
+      let next  := i % 16 * unit + 8 + i / 16 % 2;
+      let bad   := match affine_gaps.covers m p limit n q next with
+        | false -> 0
+        | true  -> match all_fields 16 m p limit n q next with
+          | true  -> 0
+          | false -> report i m n limit next;
+      scales (i + 1) (faults + bad)
+    )
+
+let all_fields : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | left m x limit n y next -> match left with
     | 0 -> true
-    | _ when x < limit -> match y < next with
-      | false -> false
-      | true  -> all_fields (left - 1) m (x + m) limit (y + m) next
-    | _                -> all_fields (left - 1) m (x + m) limit (y + m) next
+    | _ -> (
+      let fails := match x < limit with
+        | true  -> misses (y < next)
+        | false -> false;
+      match fails with
+        | true  -> false
+        | false -> all_fields (left - 1) m (x + m) limit n (y + n) next
+    )
 
 // The coefficient 2^32 / unit - 1 takes one negative step of
 // size unit for each allowed change of the input. Compare the arc

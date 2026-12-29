@@ -78,8 +78,8 @@ lie in the same group of 16 bytes, at offsets 2 and 8. The first check lets thro
 groups 0 to 3, so the second address is at most 56. A limit of 56 would keep the
 second check. The write between them stays where it was.
 
-Keep the last comparison for each base. Require dominance and the same
-scale. Fields can lie in different groups, even when their addresses wrap.
+Keep the last comparison for each base. Require dominance. Fields can
+have different scales and lie in different groups, even across a wrap.
 
 ### Shifted fields
 
@@ -107,6 +107,36 @@ and [instruction counts](../../tests/compiler/coda/graph/steps.txt).
 Suite 52 runs [distances](../../tests/compiler/coda/graph/distances.lyr)
 with input `f` to compare 65,536 implications with direct enumeration.
 Every scale is a multiple of 2^28, so sixteen indices cover a full period.
+
+### Scaled fields
+
+Consider a second check `n*i + q < next`. Write the admitted first
+addresses as `low + s*j`. Then
+
+    (m/s)*i + floor(p/s) = j  modulo 2^32 / s.
+
+Since m/s is odd, [invert it](bounds.lyr) to recover i modulo that
+period. If s divides n, every representative gives the same second
+address. With `stride = n * inverse(m/s)` it starts at
+`q - stride * floor(p/s)` and advances by stride for each j.
+Use [affine_run](bounds.lyr) in the shorter direction. If the width
+overflows, allow every word and keep the second check.
+
+If s does not divide n, let d be the greatest power of two dividing n.
+Adding `2^31 / d` to i leaves the first address unchanged and toggles
+the high bit of the second. A limit at most 2^31 cannot accept both
+addresses. For a higher limit test the larger address by doubling
+n, q and next modulo 2^32. This removes the high bit from both sides.
+Repeat until s divides the new scale.
+
+In [scaled_fields](../../tests/compiler/coda/graph/modules/scaled_fields.coda),
+`4*i + 2 < 40` admits 0..9 plus any multiple of 2^30. In `split` the
+limit 10 misses three of the four groups. In `aliases` the limit is
+3 × 2^30 + 10, one above the greatest index. In `edge` it is one less.
+Compare the [result](../../tests/compiler/coda/graph/modules/scaled_fields_less.coda)
+and [calls](../../tests/compiler/coda/graph/remaining_actions.txt).
+Suite 52 sends `s` to [distances](../../tests/compiler/coda/graph/distances.lyr)
+to check each proof over a full period for 65,536 combinations.
 
 ### Masked fields
 
