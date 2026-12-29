@@ -188,22 +188,16 @@ let {pub} notes_end : ref (slice u8) -> u32 -> u32 :=
 let {pub} previous_note : ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
   | input first end when first < end ∧ end - 1 < slice.len input -> (
     let stop := match byte_at input (end - 1) with
-      | 10 -> (
-        match byte_at input (end - 2) with
-          | 13 when first < end - 1 -> end - 2
-          | _                       -> end - 1
-      )
+      | 10 when first < end - 1 ∧ (byte_at input (end - 2) = 13) -> end - 2
+      | 10 -> end - 1
       | _  -> end;
     (note_start input first stop, stop)
   )
   | _ first _ -> (first, first)
 
 let note_start : ref (slice u8) -> u32 -> u32 -> u32 :=
-  | input first at when first < at ∧ at - 1 < slice.len input -> (
-    match input[at - 1] with
-      | 10 -> at
-      | _  -> note_start input first (at - 1)
-  )
+  | input first at when first < at ∧ at - 1 < slice.len input ∧ ¬(input[at - 1] = 10) ->
+    note_start input first (at - 1)
   | _ _ at -> at
 
 // Read only complete rows in the filled prefix of the input region.
@@ -257,17 +251,12 @@ let {pub} graph_row : ref (slice u8) -> u32 -> (u32, u32, u32, u32, u32) :=
 
 // Graph and note rows end at LF or CR LF. A final CR alone is field data.
 let {pub} row_span : ref (slice u8) -> u32 -> (u32, u32) :=
-  | text start -> (
-    let (end, next) := raw_span text start;
-    match end with
-      | _ when end = slice.len text -> (end, end)
-      | _ when (start < end) ∧ (end - 1 < slice.len text) -> (
-        match text[end - 1] with
-          | 13 -> (end - 1, next)
-          | _  -> (end, next)
-      )
-      | _                                                 -> (end, next)
-  )
+  | text start -> match raw_span text start with
+    | (end, next) when end < next ∧ start < end ∧ (byte_at text (end - 1) = 13) -> (
+      end - 1,
+      next
+    )
+    | row -> row
 
 // File paths from wc keep every byte before LF, including a final CR.
 let {pub} raw_span : ref (slice u8) -> u32 -> (u32, u32) :=
@@ -516,6 +505,16 @@ let {pub} entry_word : ref (slice u8) -> u32 -> u32 -> u32 :=
       word_at cells ((row * columns + column) * 4)
   | _ _ _ -> 0
 
+// A trailing run of obsolete notes cannot affect candidate ages.
+let {pub} latest_use : u32 -> ref (slice u8) -> u32 -> u32 :=
+  | 0 _ best -> best
+  | left cells best -> (
+    let row := entry_word cells (left - 1) has_key;
+    match entry_word cells row last_note with
+      | n when best < n -> latest_use (left - 1) cells n
+      | _               -> latest_use (left - 1) cells best
+  )
+
 // Only the key waits until all ordinary paths have been printed.
 let {pub} action := (
   | keep_file
@@ -631,9 +630,10 @@ let {pub} precedes :
     let a        := word_at cells (x + last_note * 4);
     let b        := word_at cells (y + last_note * 4);
     let k        := kib_sum * 4;
-    let priority := match a with
+    let priority := match order with
       | _ when a = b -> by_use order a b (word_at cells (x + k)) (word_at cells (y + k))
-      | _            -> by_use order a b 0 0;
+      | newest_first -> compare_use b a 0 0
+      | oldest_first -> compare_use a b 0 0;
     match priority with
       | left_first  -> true
       | right_first -> false

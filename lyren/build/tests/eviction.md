@@ -80,12 +80,16 @@ line counts are `13000`. Keep the notes from `linked/13000` through
 `/w/linked/00000`. Expect 377,019 bytes.
 
 Run both requests again with one more note, `stale`, immediately before
-the empty line. Expect the same replies. This gap forces a merge instead
-of placing each candidate at its age in the spare half of the table.
-The merges finish in opposite halves. If the filter stops before the
-first line, check for a list allocation in each merge pass.
+the empty line. Expect the same replies. The most recent candidate use
+sets the end of the range, even with a long tail of obsolete notes.
 
-### Latest uses in one pass
+To force a merge, insert one more obsolete note than there are files
+immediately after the first use instead. Use a single `x` and LF for each
+obsolete note. Expect the same replies. The two merges finish in opposite
+halves. If the filter stops before the first line, check for a list
+allocation in each merge pass.
+
+### Latest uses with gaps
 
 Use six digits throughout, from `linked/000000` through `linked/117999`,
 and budget 59,000. Keep the files in reverse order. Each candidate now
@@ -100,7 +104,23 @@ down to `/w/linked/000000`.
 With 64,600 notes and files and budget 32,300, add the `stale` note as
 above. Expect 1,001,319 bytes. All three numbers are `32300`. The first
 kept note is `linked/032300` and the first path is `/w/linked/032299`.
-The merge needs file sizes only on an age tie.
+Repeat with 64,601 copies of `x` and LF in place of the trailing
+`stale`. The reply must still match.
+
+Now use 100,000 notes and files and budget 50,000. Immediately after
+each note, insert `x` and LF. The 3,500,012-byte request used to exhaust
+the filter before its first line. Expect 1,550,019 bytes with all three
+numbers equal to `50000`. Keep `linked/050000` through `linked/099999`
+in order, then an empty line. Expect paths from `/w/linked/049999`
+down to `/w/linked/000000`, each followed by a zero byte.
+
+For N candidates, count back 2N positions from the most recent use of
+any candidate. Each candidate in that range has a distinct last use.
+The [ranking pass](../capacity/weights.lyr) can reuse the graph flags
+after classification. It writes the row plus two to distinguish
+a placement from either flag, then packs only those rows into the spare
+half of the key column. A missing use or a gap too wide for the table
+leaves the original candidates ready for the merge.
 
 ### A long workspace root
 

@@ -91,15 +91,12 @@ let {pub} ranking := (
 )
 
 let {pub} order_for : totals -> u32 -> ranking :=
-  | t budget -> match entries.needs_order budget t.used (may_fit t budget) with
-    | false -> no_order
-    | true  -> match t.wrapped with
-      | true -> full_order
-      // If the cheapest release covers the entire excess, even
-      // the first row in eviction order suffices.
-      | false when t.used - budget ≤ t.least            -> first_only
-      | false when budget - t.fixed - t.least < t.least -> last_only
-      | _                                               -> full_order
+  | t budget when ¬(entries.needs_order budget t.used (may_fit t budget)) -> no_order
+  | t _ when t.wrapped -> full_order
+  // Even the cheapest release can cover the entire excess.
+  | t budget when t.used - budget ≤ t.least            -> first_only
+  | t budget when budget - t.fixed - t.least < t.least -> last_only
+  | _ _ -> full_order
 
 // Weigh occupied rows in increasing order. Once row has been classified,
 // count cannot pass it, so no unread key flag can be overwritten.
@@ -122,14 +119,12 @@ let {pub} select_row : ref (slice u8) -> ref (slice u8) -> ranking -> u32 -> u32
 let extreme : u32 -> ref (slice u8) -> ref (slice u8) -> ranking -> u32 -> u32 :=
   | 0 _ _ _ best -> best
   | left cells input mode best -> (
-    let row     := candidate_at cells (left - 1);
-    let earlier := entries.precedes cells input entries.oldest_first row best;
-    let next    := match mode with
-      | first_only when earlier -> row
-      | first_only              -> best
-      | _ when earlier          -> best
-      | _                       -> row;
-    extreme (left - 1) cells input mode next
+    let row   := candidate_at cells (left - 1);
+    let first := entries.precedes cells input entries.oldest_first row best;
+    match mode with
+      | first_only when first -> extreme (left - 1) cells input mode row
+      | last_only when ¬first -> extreme (left - 1) cells input mode row
+      | _                     -> extreme (left - 1) cells input mode best
   )
 
 // A possible survivor goes last. Release it too if it cannot fit.
@@ -169,26 +164,37 @@ let {pub} runs := (
 let {pub} start_merge : u32 -> runs :=
   | count -> pair_of_runs count 1 0 0
 
-// A nonzero note can name at most one candidate. If the last count notes
-// cover them all, fill the spare half newest first. A gap leaves the
-// original half intact for comparison by age, size and spelling.
+// A use has at most one owner. After classification we can store row + 2
+// in the graph column, distinct from both flags. Keep the first half intact.
 let {pub} prepare_runs : mut (slice u8) -> u32 -> u32 -> runs / state :=
   | _ count limit when limit ≤ count -> start_merge count
-  | cells count limit -> match place_notes count cells count limit with
-    | true  -> pair_of_runs count count count 0
-    | false -> start_merge count
+  | cells n _ -> match place_notes n cells (n * 2) (entries.latest_use n cells 0) with
+    | true  -> pair_of_runs n n n 0
+    | false -> start_merge n
 
 let place_notes : u32 -> mut (slice u8) -> u32 -> u32 -> bool / state :=
-  | 0 _ _ _ -> true
-  | left cells count limit -> (
+  | 0 cells span _ -> gather span cells (div span 2) span
+  | left cells span newest -> (
     let row := candidate_at cells (left - 1);
-    let age := limit - 1 - entries.entry_word cells row entries.last_note;
+    let age := newest - entries.entry_word cells row entries.last_note;
     match age with
-      | _ when count ≤ age -> false
-      | _ -> match entries.save_index cells (count + age) row with
-        | 4294967295 -> false
-        | _          -> place_notes (left - 1) cells count limit
+      | _ when age < span ∧ age < newest -> (
+        let at := ((span - 1 - age) * entries.columns + entries.in_graph) * 4;
+        entries.put_word cells at (row + 2);
+        place_notes (left - 1) cells span newest
+      )
+      | _                                -> false
   )
+
+// Count down from the newest use and pack the spare half without gaps.
+let gather : u32 -> mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | left cells out end when 0 < left ∧ out < end -> (
+    let next := match entries.entry_word cells (left - 1) entries.in_graph with
+      | n when n < 2 -> out
+      | n            -> entries.save_index cells out (n - 2);
+    gather (left - 1) cells next end
+  )
+  | _ _ out end -> decide_bool (out = end)
 
 let pair_of_runs : u32 -> u32 -> u32 -> u32 -> runs :=
   | count width base at -> (
@@ -280,18 +286,12 @@ let repeated : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32,
 // Paths often differ only near the end. Compare the last byte first.
 let same_note : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
   | _ _ _ 0 -> true
-  | input at cursor width -> (
-    let last := width - 1;
-    let i    := at + last;
-    let j    := cursor + last;
-    match i with
-      | _ when i < slice.len input ∧ j < slice.len input -> (
-        match input[i] with
-          | c when c = input[j] -> entries.matches_name last input at input cursor
-          | _                   -> false
-      )
-      | _                                                -> false
-  )
+  | input at cursor width
+    when at + width - 1 < slice.len input
+      ∧ cursor + width - 1 < slice.len input
+      ∧ (input[at + width - 1] = input[cursor + width - 1]) ->
+        entries.matches_name (width - 1) input at input cursor
+  | _ _ _ _ -> false
 
 // Only these graph rows can protect cache entries. Binary and suite
 // targets use the same output names. A package row needs a tab to
