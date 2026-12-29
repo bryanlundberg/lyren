@@ -152,3 +152,34 @@ two KiB, budget two, an empty line and only the old product and key in
 that order, each followed by a zero byte. Expect 39 bytes in all.
 Change the second tag to `packageX`. The answer must now be two zeros
 separated by a tab, then `-` and an empty line, seven bytes in all.
+
+## Products across profiles
+
+Use budget two and root `/w/`. Begin the graph with `workspace`. Add
+six `profile` rows with these pairs of names and backends, in order.
+Separate all fields with tabs and end every row with LF.
+
+| Name | Backend |
+| --- | --- |
+| dev | b0 |
+| release | x64_linux |
+| wasm1 | wasm1 |
+| wasip1 | wasip1 |
+| wasip2 | wasip2 |
+| wasip3 | wasip3 |
+
+Add a `package` row for `app` and 60,000 `binary` rows with names
+`x00000` through `x59999`. The third field of each binary row is its
+name followed by `.lyr`. After two empty lines, list one byte each for
+`/w/dev/app/x59999.b0`, its key, `/w/dev/app/y.b0` and its key in order.
+
+Expect one release of two KiB, budget two and an empty line. Only
+`/w/dev/app/y.b0` and `/w/dev/app/y.b0.key` follow, each terminated by
+a zero byte. The 1,500,247-byte request must give exactly 43 bytes.
+Constructing a list for every profile and target used to exhaust the
+filter before it reached the last binary.
+
+Repeat with 40,000 `suite` rows ending at `x39999` and update the
+listed product and key accordingly. Expect the same answer. Change
+`suite` to `library` and all four `.b0` suffixes to `.b0lib`. Only the
+dev profile produces libraries. The reply now has 49 bytes.
