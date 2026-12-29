@@ -1,0 +1,80 @@
+// The runner passes two objects in one arena after the JSON reader has
+// checked their syntax and decoded strings in place. Ordinary comparisons
+// ignore additional diagnostics. A boundary pass needs the exact shape.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+// Only a matching observation (10) can turn into a mismatch (12) here.
+// Unsupported (11) and transport errors (13) have no shape to compare.
+let {pub} boundary : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b expected actual 10 -> (
+    let records := past b expected - expected;
+    match past b actual - actual with
+      | n when n = records -> 10
+      | _                  -> 12
+  )
+  | _ _ _ code -> code
+
+// A record in lyren/lsp/json.lyr has three little-endian words: the
+// source offset, decoded length and first record after the subtree.
+let past : bytes -> u32 -> u32 :=
+  | b record -> arena_word b (record + 8)
+
+let arena_word : bytes -> u32 -> u32 :=
+  | b p
+    when p < slice.len b
+      ∧ p + 1 < slice.len b
+      ∧ p + 2 < slice.len b
+      ∧ p + 3 < slice.len b -> (
+        let low  := u32 b[p] + 256 * u32 b[p + 1];
+        let high := u32 b[p + 2] + 256 * u32 b[p + 3];
+        low + high * 65536
+      )
+  | _ _ -> 0
+
+// An expected field is a string or a trace of strings. A missing record
+// cannot agree with an empty string or an empty trace.
+let {pub} agrees : bytes -> u32 -> u32 -> bool / diverge :=
+  | _ _ 0 -> false
+  | b want actual -> match (tag_at b want, tag_at b actual) with
+    | (34, 34) -> equal_string b want actual
+    | (91, 91) -> same_trace b (want + 12) (past b want) (actual + 12) (past b actual)
+    | _        -> false
+
+let tag_at : bytes -> u32 -> u32 :=
+  | b record -> (
+    let p := arena_word b record;
+    match p with
+      | _ when p < slice.len b -> u32 b[p]
+      | _                      -> 0
+  )
+
+let equal_string : bytes -> u32 -> u32 -> bool / diverge :=
+  | b left right -> (
+    let n := arena_word b (left + 4);
+    match arena_word b (right + 4) with
+      | m when m = n -> same_range b (arena_word b left + 1) (arena_word b right + 1) n
+      | _            -> false
+  )
+
+let same_range : bytes -> u32 -> u32 -> u32 -> bool / diverge :=
+  | _ _ _ 0 -> true
+  | b i j n when i < slice.len b ∧ j < slice.len b ∧ (b[i] = b[j]) ->
+    same_range b (i + 1) (j + 1) (n - 1)
+  | _ _ _ _ -> false
+
+// Each string occupies one record, regardless of its decoded length.
+// Compare in order and require both lists to finish together.
+let same_trace : bytes -> u32 -> u32 -> u32 -> u32 -> bool / diverge :=
+  | _ i stop j end when (i = stop) ∧ (j = end) -> true
+  | b i stop j end when i < stop ∧ j < end     -> (
+    match (tag_at b i, tag_at b j) with
+      | (34, 34) -> equal_string b i j ∧ same_trace b (i + 12) stop (j + 12) end
+      | _        -> false
+  )
+  | _ _ _ _ _ -> false

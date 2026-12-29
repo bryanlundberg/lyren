@@ -106,6 +106,14 @@ checks nesting, duplicate keys, UTF-8 and trailing input. Each reply is
 decoded in a separate process so a malformed reply counts as a single
 error. The [protocol](../README.md) describes filtering and exit codes.
 
+The [response comparison](response/response.lyr) reads the decoded strings
+and 12-byte records of that JSON reader. Traces must agree in length,
+element type and order. Ordinary runs ignore extra fields such as diagnostics.
+With `--boundaries`, a matching response with extra fields fails. An
+unsupported response remains a skip and a non-object remains an error,
+regardless of their sizes. Neither counts toward the 1,077 required passes.
+The [policy probes](compare.lyr) exercise both modes during `--verify`.
+
 ## Compiler adapter
 
 [compiler.lyr](compiler.lyr) answers check observations with one of two

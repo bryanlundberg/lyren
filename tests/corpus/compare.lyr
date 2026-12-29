@@ -3,24 +3,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
-
-let same_trace : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b i stop j end -> match i with
-    | _ when i = stop -> j = end
-    | _ when j = end  -> false
-    | _ -> match kind (b, i) with
-      | 34 when agrees b i j -> same_trace b (following b i) stop (following b j) end
-      | _                    -> false
-
-let agrees : bytes -> u32 -> u32 -> bool :=
-  | b want actual -> match kind (b, want) with
-    | 34 when kind (b, actual) = 34 -> same_key b want actual
-    | 91 when kind (b, actual) = 91 -> (
-      let stop := following b want;
-      let end  := following b actual;
-      same_trace b (want + 12) stop (actual + 12) end
-    )
-    | _                             -> false
+let env.package.corpus.response.(agrees, boundary)
 
 let probe_policy : u32 -> u32 :=
   | _ -> (
@@ -29,7 +12,41 @@ let probe_policy : u32 -> u32 :=
     let ok     := "{\"status\":\"accepted\"}";
     let bad    := "{\"status\":\"rejected\"}";
     let probes := (extra, crash, ok, bad);
-    probe_rows (alloc 305000) probes 0
+    let b      := alloc 305000;
+    let _      := trace_probes b;
+    probe_rows b probes 0
+  )
+
+// Compare independently parsed strings and arrays. Count records only
+// after agreement, so strict checking cannot mask an error or a skip.
+let trace_probes : bytes -> u32 :=
+  | b -> (
+    let row     := "{\"expect\":{\"status\":\"accepted\",\"trace\":[\"a\",\"b\"]}}";
+    let _       := copy_into b 1 row 0;
+    let obj     := json b (size row);
+    let _       := check_reply b obj "[]" 13 13;
+    let _       := check_reply b obj "{\"status\":\"unsupported\"}" 11 11;
+    let _       := check_reply b obj "{\"status\":\"accepted\"}"    12 12;
+    let wrong   := "{\"status\":\"accepted\",\"trace\":[\"b\",\"a\"]}";
+    let _       := check_reply b obj wrong 12 12;
+    let short   := "{\"status\":\"accepted\",\"trace\":[\"a\"]}";
+    let _       := check_reply b obj short 12 12;
+    let extra   := "{\"status\":\"accepted\",\"trace\":[\"a\",\"b\",\"\"]}";
+    let _       := check_reply b obj extra 12 12;
+    let number  := "{\"status\":\"accepted\",\"trace\":[\"a\",2]}";
+    let _       := check_reply b obj number 12 12;
+    let escaped := "{\"trace\":[\"\\u0061\",\"b\"],\"status\":\"accepted\"}";
+    let _       := check_reply b obj escaped 10 10;
+    let note := "{\"status\":\"accepted\",\"trace\":[\"a\",\"b\"],\"diagnostics\":[]}";
+    check_reply b obj note 10 12
+  )
+
+let check_reply : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | b obj text ordinary strict -> (
+    let _    := copy_into b 8192 text 0;
+    let code := response_code b obj (size text);
+    let _    := require (code = ordinary);
+    require (boundary b (field b obj "expect") 280000 code = strict)
   )
 
 let probe_rows : bytes -> (bytes, bytes, bytes, bytes) -> u32 -> u32 :=
