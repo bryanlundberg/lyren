@@ -1,6 +1,6 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, get, put)
 let env.std.reactive.signal
 let env.std.web.router
 let env.std.reactive.resource
@@ -97,6 +97,16 @@ let cancelled : () -> u32 :=
 let project : bytes -> u32 :=
   | text -> validate.all text [required, minimum 3, maximum 32, slug]
 
+// Two pairs occupy x NUL a NUL y NUL bc NUL. With one byte missing
+// the first pair stays and the second name must not overwrite the marker.
+let captures : u32 -> u32 :=
+  | room -> (
+    let out := alloc room;
+    let _   := put (out, 4, 42);
+    let n   := router.recognize "/:x/f/:y/" "/a/f/bc?x" out;
+    n * 1000 + get (out, 4)
+  )
+
 env.test (
   let env.test.(expect, to_be);
 
@@ -119,6 +129,18 @@ env.test (
     | expect (router.recognize "/:id" "/a"   (alloc 5)) to_be 6
     | expect (router.recognize "/:id" "/a"   (alloc 4)) to_be 0
     | expect (router.recognize "/:id" "/a/b" (alloc 9)) to_be 0
+
+  | it "resumes after a literal and reserves the whole capture pair"
+    | expect (captures 9) to_be 10121
+    | expect (captures 8) to_be 42
+
+  | it "ignores a query or fragment only after the complete path"
+    | expect (router.recognize "/a/"  "/a#b"  (alloc 0)) to_be 1
+    | expect (router.recognize "/a"   "/a/?b" (alloc 0)) to_be 1
+    | expect (router.recognize "/a/b" "/a?b"  (alloc 0)) to_be 0
+    | expect (router.recognize "/a?"  "/a"    (alloc 0)) to_be 0
+    | expect (router.recognize "/:"   "/a"    (alloc 4)) to_be 0
+    | expect (router.recognize "/a"   "/a//"  (alloc 0)) to_be 0
 
   | it "accepts only the current request"
     | expect (status 2) to_be 1

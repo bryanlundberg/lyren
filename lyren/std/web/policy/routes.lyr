@@ -1,0 +1,89 @@
+// Match complete segments of an absolute path. The two offsets point
+// just past the previous segments, before their optional slashes.
+// A parameter names byte ranges. Decoding belongs to the host.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+// Keep the offsets beside the tag. A multiword constructor would allocate
+// on every segment in the S0 client.
+let {pub} step := (
+  | miss
+  | matched
+  | literal
+  | parameter
+)
+
+let {pub} next : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> (step, u32, u32) :=
+  | pattern path i j when slash pattern i ∧ slash path j ->
+    segment pattern path (i + 1) (j + 1)
+  | _ _ 0 _          -> (miss, 0, 0)
+  | _ _ _ 0          -> (miss, 0, 0)
+  | pattern path i j -> finish pattern path (after pattern i) (after path j)
+
+let slash : ref (slice u8) -> u32 -> bool :=
+  | text i when i < slice.len text -> (
+    match text[i] with
+      | 47 -> true
+      | _  -> false
+  )
+  | _ _ -> false
+
+let after : ref (slice u8) -> u32 -> u32 :=
+  | text i when slash text i -> i + 1
+  | _ i -> i
+
+// A query or fragment can follow the path, never the pattern.
+let finish : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> (step, u32, u32) :=
+  | pattern path i j when (i = slice.len pattern) ∧ (j = slice.len path) -> (
+    matched,
+    0,
+    0
+  )
+  | pattern path i j when (i = slice.len pattern) ∧ j < slice.len path   -> (
+    match path[j] with
+      | 63 -> (matched, 0, 0)
+      | 35 -> (matched, 0, 0)
+      | _  -> (miss,    0, 0)
+  )
+  | _ _ _ _ -> (miss, 0, 0)
+
+let segment : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> (step, u32, u32) :=
+  | pattern path i j when i < slice.len pattern -> (
+    let a := boundary pattern i;
+    let b := boundary path    j;
+    match pattern[i] with
+      | _ when a = i      -> (miss, 0, 0)
+      | _ when b = j      -> (miss, 0, 0)
+      | 58 when i + 1 < a -> (parameter, a, b)
+      | 58                -> (miss, 0, 0)
+      | _ when decide_bool (a - i = b - j) ∧ same pattern path i j (a - i) -> (
+        literal,
+        a,
+        b
+      )
+      | _ -> (miss, 0, 0)
+  )
+  | pattern path i j -> finish pattern path i j
+
+let boundary : ref (slice u8) -> u32 -> u32 :=
+  | text i when i < slice.len text -> (
+    match text[i] with
+      | 47 -> i
+      | 63 -> i
+      | 35 -> i
+      | _  -> boundary text (i + 1)
+  )
+  | _ i -> i
+
+let same : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
+  | _ _ _ _ 0 -> true
+  | p s i j left when i < slice.len p ∧ j < slice.len s -> (
+    match p[i] with
+      | c when c = s[j] -> same p s (i + 1) (j + 1) (left - 1)
+      | _               -> false
+  )
+  | _ _ _ _ _ -> false

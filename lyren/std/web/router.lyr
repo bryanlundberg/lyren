@@ -2,60 +2,35 @@
 // one nonempty segment. The host decodes captured values after matching.
 // A miss returns 0. A match returns 1 plus the number of bytes placed in out,
 // as alternating name and value strings, each ending with a zero byte.
-let env.core.bool.(bool, false, true)
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, size)
+let env.std.web.policy.routes.(next, miss, matched, literal, parameter)
 
 let {pub} recognize : bytes -> bytes -> bytes -> u32 :=
-  | pattern path out -> match true with
-    | _ when size pattern = 0 -> 0
-    | _ when size path = 0    -> 0
-    | _ when get (pattern, 0) = 47 -> match get (path, 0) with
-      | 47 -> segments pattern path out 1 1 0
-      | _  -> 0
-    | _                            -> 0
+  | pattern path out -> segments pattern path out 0 0 0
 
 let segments : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | p s out i j at -> (
-    let a := boundary p i;
-    let b := boundary s j;
-    match true with
-      | _ when i = a           -> finish p s a j at
-      | _ when j = b           -> 0
-      | _ when get (p, i) = 58 -> capture p s out (i + 1) a j b at
-      | _ when a - i = b - j -> match equals p s i j (a - i) with
-        | true  -> advance p s out a b at
-        | false -> 0
-      | _                    -> 0
+    let (step, a, b) := next p s i j;
+    match step with
+      | miss    -> 0
+      | matched -> at + 1
+      | literal -> segments p s out a b at
+      | parameter -> (
+        // Skip /: in the pattern and / in the path. Each copied range
+        // ends in a zero byte, and both must fit before writing either.
+        let name  := i + 2;
+        let value := j + 1;
+        match size out < at + (a - name) + (b - value) + 2 with
+          | true  -> 0
+          | false -> (
+            let start := copy_part p name  a out at;
+            let end   := copy_part s value b out start;
+            segments p s out a b end
+          )
+      )
   )
-
-let boundary : bytes -> u32 -> u32 :=
-  | s i -> match i = size s with
-    | true  -> i
-    | false -> match get (s, i) with
-      | 47 -> i
-      | 63 -> i
-      | 35 -> i
-      | _  -> boundary s (i + 1)
-
-let finish : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | p s i j at -> match true with
-    | _ when i < size p -> 0
-    | _ when j = size s -> at + 1
-    | _ -> match get (s, j) with
-      | 63 -> at + 1
-      | 35 -> at + 1
-      | _  -> 0
-
-let capture : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | p s out i a j b at -> match true with
-    | _ when i = a -> 0
-    | _ when size out < at + (a - i) + (b - j) + 2 -> 0
-    | _ -> (
-      let value := copy_part p i a out at;
-      let next  := copy_part s j b out value;
-      advance p s out a b next
-    )
 
 let copy_part : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
   | src i end dst at -> match i = end with
@@ -67,26 +42,3 @@ let copy_part : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
         let _ := put (dst, at, get (src, i));
         copy_part src (i + 1) end dst (at + 1)
       )
-
-let advance : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | p s out a b at -> (
-    let i := after_slash p a;
-    let j := after_slash s b;
-    match true with
-      | _ when i = a -> finish p s i j at
-      | _ when j = b -> finish p s i j at
-      | _            -> segments p s out i j at
-  )
-
-let after_slash : bytes -> u32 -> u32 :=
-  | s at -> match at < size s with
-    | false -> at
-    | true  -> match get (s, at) with
-      | 47 -> at + 1
-      | _  -> at
-
-let equals : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | p s i j left -> match left with
-    | 0 -> true
-    | _ when get (p, i) = get (s, j) -> equals p s (i + 1) (j + 1) (left - 1)
-    | _                              -> false

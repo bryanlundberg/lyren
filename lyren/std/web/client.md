@@ -1,9 +1,11 @@
 # Reactive web clients
 
-The client combines four Lyren modules.
+The client combines these Lyren modules.
 
 - `signal` builds a dependency graph and coalesces notifications.
-- `router` matches complete segments and writes bounded parameter pairs.
+- [Route rules](policy/routes.lyr) in full Lyren match complete segments.
+  [The S0 adapter](router.lyr) keeps the writable output separate from both
+  inputs and reserves each parameter pair before copying its name and value.
 - `resource` gives a request one chance to settle, only during its generation.
 - `validate` checks field data and combines rules.
 
