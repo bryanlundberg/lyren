@@ -49,6 +49,17 @@ stops at the end of the input. Run the [boundary cases](core/check_fragments.lyr
 with `"$lyr" exec --dialect full .x/bench/specialization/core/check_fragments.lyr`
 using the packed `lyr` below.
 
+The [printer checks](core/prints.lyr) choose the call fragment for the
+requested form and require the emitted root before counting bindings.
+Run the [combined check](core/check_prints.lyr) with the same module names
+as the verifier. Its short markers separate root position from counts.
+
+```bash
+dir=$(mktemp -d .work/prints.XXXXXXXX)
+bash .x/join.sh --raw -- .x/bench/specialization/core/check_prints.lyr > "$dir/check.lyr"
+"$lyr" exec --dialect full --interpret "$dir/check.lyr"
+```
+
 The [statistics writer](core/statistics.lyr) formats six unsigned decimal
 fields with five commas and a final LF. Its [check](core/check_statistics.lyr)
 covers the exact O8 row and the 66-byte limit with six maximum-width values.
