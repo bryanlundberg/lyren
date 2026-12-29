@@ -2,13 +2,15 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, size)
 let env.std.text.copy.(filled, take)
+let env.std.text.rules.byte_runs.(fill_bytes)
 let env.std.text.rules.substrings.(is_at)
 let env.deps.compiler.backends.native.host_process.(host_close)
 let env.deps.driver.native.host.(append_bytes, open_file)
 let env.package.compiler.book.comparison.frames.(text_length)
 let env.package.compiler.book.comparison.visibility.(
-  label_span, next_rule, reveal, reveal_rules, rule_index, title_start
+  label_span, next_rule, reveal, reveal_rules, rule_index, title_start, visible_count
 )
+let env.package.compiler.book.content.(whole_file)
 let env.package.compiler.book.hooks.(coda_wasm, link_handler)
 let env.package.compiler.book.link
 let env.package.compiler.native.checks.(checked, fail, identical, require)
@@ -143,6 +145,7 @@ let check_titles : bytes -> bytes -> bytes -> u32 :=
   | dir program pages -> (
     let _ := check_width (alloc 2);
     let _ := check_anchor ();
+    let _ := check_count ();
     let _ := check_visibility "0010010030";
     let _ := check_visibility "00100100300";
     let _ := check_visibility "001001003000";
@@ -160,14 +163,23 @@ let check_titles : bytes -> bytes -> bytes -> u32 :=
     let _    := match reveal (alloc 268) last with
       | true  -> fail "accepted a rule past the end of the mask"
       | false -> 0;
-    let all     := append_bytes (alloc 269) "269";
-    let _       := search_chapter dir program pages "\x01\x00r" all;
-    let hygiene := "\x06\x00\xe8\xa1\x9b\xe7\x94\x9f";
-    let titles  := only_rules "039245263" "3";
-    let _       := search_chapter dir program pages hygiene titles;
-    let owner   := "\x06\x00\xe6\x89\x80\xe6\x9c\x89";
-    let ids     := "004008011016021025045175184197206213";
-    search_chapter dir program pages owner (only_rules ids "12")
+    let frames := chapter_frames dir pages;
+    let all    := expected_rows (alloc 269) "269";
+    let _      := search_chapter dir program frames "\x01\x00r" all;
+    // R001 to R099 yield two digits, R100 to R199 yield three.
+    let low      := consecutive 0 99 "99";
+    let _        := search_chapter dir program frames "\x02\x00r0" low;
+    let mid      := consecutive 99 100 "100";
+    let _        := search_chapter dir program frames "\x02\x00R1" mid;
+    let last_row := only_rules "269" "1";
+    let _        := search_chapter dir program frames "\x04\x00r269" last_row;
+    let _        := search_chapter dir program frames "\x03\x00r27" (only_rules "" "0");
+    let hygiene  := "\x06\x00\xe8\xa1\x9b\xe7\x94\x9f";
+    let titles   := only_rules "039245263" "3";
+    let _        := search_chapter dir program frames hygiene titles;
+    let owner    := "\x06\x00\xe6\x89\x80\xe6\x9c\x89";
+    let ids      := "004008011016021025045175184197206213";
+    search_chapter dir program frames owner (only_rules ids "12")
   )
 
 // The expected ID in the heading cannot correct a different link target.
@@ -183,13 +195,38 @@ let check_anchor : () -> u32 :=
       | false -> 0
   )
 
+let check_count : () -> u32 :=
+  | () -> (
+    let mask  := append_bytes (filled 1 3) "001001003";
+    let _     := require (reveal_rules mask 3) "Repeated rule list";
+    let first := take 3 mask;
+    let _     := require (visible_count first "2") "Unique visible rules";
+    let _     := match visible_count first "3" with
+      | true  -> fail "Counted a repeated rule twice"
+      | false -> 0;
+    match visible_count first "02" with
+      | true  -> fail "Accepted a padded count"
+      | false -> 0
+  )
+
+// All queries share the same 269 pairs of length-prefixed fields.
+// Read them back once instead of finding and writing each card again.
+let chapter_frames : bytes -> bytes -> bytes :=
+  | dir pages -> (
+    let file := append_bytes dir "chapter-frames";
+    let fd   := checked (open_file file 577 384) file;
+    let _    := write_part fd "\x0d\x01" 0 2;
+    let _    := write_labels fd pages (alloc 2) 0 269;
+    let _    := checked (host_close fd) file;
+    whole_file file
+  )
+
 let search_chapter : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir program pages query expected -> (
+  | dir program frames query expected -> (
     let input := append_bytes dir "query";
     let fd    := checked (open_file input 577 384) input;
-    let _     := write_part fd query 0 (size query);
-    let _     := write_part fd "\x0d\x01" 0 2;
-    let _     := write_labels fd pages (alloc 2) 0 269;
+    let _     := write_part fd query  0 (size query);
+    let _     := write_part fd frames 0 (size frames);
     let _     := checked (host_close fd) input;
     observe_file dir program input 0 expected
   )
@@ -241,7 +278,21 @@ let only_rules : bytes -> bytes -> bytes :=
   | ids count -> (
     let buf := append_bytes (filled 1 269) ids;
     let _   := require (reveal_rules buf 269) "invalid search rule ID";
-    append_bytes (take 269 buf) count
+    expected_rows (take 269 buf) count
+  )
+
+let consecutive : u32 -> u32 -> bytes -> bytes :=
+  | start length count -> (
+    let mask := filled 1 269;
+    let (valid, _) := fill_bytes mask 0 length start;
+    let _ := require valid "Invalid rule range";
+    expected_rows mask count
+  )
+
+let expected_rows : bytes -> bytes -> bytes :=
+  | mask count -> (
+    let _ := require (visible_count mask count) "Incorrect visible rule count";
+    append_bytes mask count
   )
 
 // On failure retain preceding reveals and leave the encoded IDs alone.
