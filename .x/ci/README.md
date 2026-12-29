@@ -87,6 +87,21 @@ finished `documents` at 38 seconds and `reuse` at 28. Check the log for
 both `Build handoff passed` and `Shared cache passed` exactly once. Running
 all groups in one checkout still waits for both document children.
 
+In ten successful bootstrap jobs on main from
+[52576089002](https://github.com/ubugeeei-prod/lyren/actions/runs/52576089002)
+through [52577551524](https://github.com/ubugeeei-prod/lyren/actions/runs/52577551524),
+`programs` finished last every time. Its median was 46.5 seconds, followed by
+`coda` at 45. The medians for `reuse` and `commands` were 29 and 35 seconds.
+The [large workspace](../../tests/compiler/workspace/large.lyr) now runs
+after the shared cache suite in `reuse`. The [worker comparisons](../../tests/compiler/workers/lifted.lyr)
+run first in `commands`, before any test changes the tools. A run without
+a group keeps the original order.
+
+Check for `1000-member workspace passed.` and
+`the workers of programs kept their rules with Coda` once each in those
+groups on Linux. Compare the largest of the six group times in each log.
+The times include the common preparation step, so do not add them.
+
 In `check`, the [Coda suite](../../lyren/build/tests/README.md) hands off
 two modules per filter to the Linux target workers. Each of the twelve
 checks writes a separate result. A missing or empty result fails the run.
