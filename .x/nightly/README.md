@@ -114,8 +114,11 @@ serial seen or the serial to retry. A retry is provisional until every row
 has passed. `open_listing` validates the date and commit before
 returning serial 1 for an empty listing. On nonempty input `daily_row` compares
 the fixed prefix, date and dot in place before reading the decimal serial.
-The reader scans at most 64 hexadecimal digits for the object ID. Only
-40 or 64 digits immediately followed by LF complete a row, including
+The reader scans at most 64 hexadecimal digits for the object ID.
+It checks the ASCII ranges directly because no caller needs the value
+of a digit. [The planner test](core/check_refs.lyr) compares every
+possible final byte with the [numeric decoder](../../lyren/std/num/words/hex.lyr).
+Only 40 or 64 digits immediately followed by LF complete a row, including
 after a match. An overlong field fails without scanning its remainder.
 `first_result` finishes a single row or rejects a malformed first row.
 Only a valid first row with more input needs a zeroed table. The

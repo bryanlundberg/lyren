@@ -1,11 +1,12 @@
 // Exercise the serial table and tag layout without a GitHub response.
 let env.core.(
-  array.(vec),
+  array.(slice, vec),
   bool.(false, true),
   effect.(fail, state),
   mem.(alloc, arena, mut),
   num.(u8, u32),
   option.(none, some),
+  result.(ok),
   text.(str),
 )
 
@@ -14,7 +15,13 @@ let env.refs.(
   daily_row, first_result, invalid, looking, record_serial, retry, row, tag_layout,
   write_suffix
 )
-let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
+let env.std.(
+  num.words.hex.(hex_digit),
+  encoding.binary.(little, problem, put_u32),
+  host.(exit, failure, success),
+)
+
+let id_storage     := arena 256
 
 let storage        := arena 128
 
@@ -22,9 +29,35 @@ let tail_storage   := arena 128
 
 let suffix_storage := arena 128
 
+// Compare every possible last byte with the standard numeric decoder.
+let main : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let id : vec u8 := mut (vec.empty_in id_storage ());
+    let text := str.bytes "0123456789abcdef0123456789abcdef01234567";
+    match vec.append text id with
+      | ok _ when vec.len id = 40 -> (
+        match last_byte (mut id[0..40]) 256 with
+          | 0 -> serials ()
+          | _ -> failure 17
+      )
+      | _                         -> failure 16
+  )
+
+let last_byte : mut (slice u8) -> u32 -> u32 / state :=
+  | _ 0 -> 0
+  | id left when 0 < left ∧ left ≤ 256 ∧ 39 < slice.len id -> (
+    let n := left - 1;
+    id[39] := u8 n;
+    match (valid_sha id, hex_digit n) with
+      | (true, some _) -> last_byte id (left - 1)
+      | (false, none)  -> last_byte id (left - 1)
+      | _              -> left
+  )
+  | _ left -> left
+
 // The bad cursor must not claim a slot. Both odd serials start in the
 // second slot, so accepting the last one requires a probe across the end.
-let main : () -> exit / alloc, fail problem, state :=
+let serials : () -> exit / alloc, fail problem, state :=
   | () -> (
     let b : vec u8 := mut (vec.empty_in storage ());
     put_u32 little 0 b;
