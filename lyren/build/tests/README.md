@@ -22,18 +22,14 @@ source sees its own version.
   frozen builds and reuse.
 * [cache.lyr](cache.lyr) checks ordered tool calls, damaged artifacts,
   changed sources and names, lint cache and library inspection.
-* [handoff.lyr](handoff.lyr) interrupts checkpoint and lease publication,
-  races clients and checks [lease proofs and timer boundaries](../leases.md)
-  against native decisions and recovered attempt numbers. It joins
-  [lease_control.lyr](lease_control.lyr) to check controller keys and
-  stop a generation while a worker holds a completed reply. It checks
-  interruption across four WASI lanes, expiry, oversized output and
-  the exact stderr limit.
-  It rejects changes to the [wait and signal rules](../../../tests/dependent/lease_interrupt.lyr).
-  It also checks the [simulator](../lease_simulation.md) against the
-  dependent lease model, then replays a takeover and a range of schedules.
-  See the
-  [isolated worker checks](../wasi_worker.md#checks) in the WASI suite.
+* [handoff.lyr](handoff.lyr) interrupts publication, races clients and checks
+  [lease proofs and deadlines](../leases.md) against native decisions and
+  recovered attempts. It checks the [simulator](../lease_simulation.md)
+  against the model and replays a takeover and a range of schedules.
+  [lease_control.lyr](lease_control.lyr) checks controller keys, stops four
+  WASI lanes after replies arrive, tests expiry and output limits and
+  rejects changes to the [signal rules](../../../tests/dependent/lease_interrupt.lyr).
+  See also the [isolated worker checks](../wasi_worker.md#checks).
 * [contracts.lyr](contracts.lyr) checks entry ownership, private names,
   version pins and package graph isolation. It checks the closing header
   when another file imports the root and the suite suffix when it stays
