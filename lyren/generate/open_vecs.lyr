@@ -13,6 +13,20 @@ let meet_vec : bytes -> bytes -> u32 -> u32 -> u32 :=
     | true  -> meet_through g b (unwrapped b node) ty
     | false -> meet_local g b node ty
 
+// Only a checked loan of a name can pass a row type to another local.
+let row_loan : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b block value -> match lends_exclusively g b value with
+    | false -> 0
+    | true  -> (
+      let head := first_child b value;
+      let from := unwrapped b (next_sibling b head);
+      match true with
+        | _ when 0 < block_row_binding b block head 0    -> 0
+        | _ when opposite (node_kind b from = tree_name) -> 0
+        | _ when passes_loan g b from -> from
+        | _                           -> 0
+    )
+
 // Follow a block-local reborrow back to the name in its initializer.
 // Each step goes to an earlier use, even in let rows := mut rows.
 // A fresh local hides the outer name without lending it.
@@ -22,18 +36,11 @@ let row_source : bytes -> bytes -> u32 -> u32 -> u32 :=
     | binding -> (
       let patterns := first_child b binding;
       let value    := unwrapped b (final_child b patterns);
-      match true with
-        | _ when opposite (node_kind b (first_child b patterns) = tree_name) -> 0
-        | _ when opposite (lends_exclusively g b value) -> 0
-        | _ -> (
-          let head := first_child b value;
-          let from := unwrapped b (next_sibling b head);
-          match true with
-            | _ when 0 < block_row_binding b block head 0    -> 0
-            | _ when opposite (node_kind b from = tree_name) -> 0
-            | _ when passes_loan g b from -> row_source g b block from
-            | _                           -> 0
-        )
+      match node_kind b (first_child b patterns) = tree_name with
+        | false -> 0
+        | true  -> match row_loan g b block value with
+          | 0    -> 0
+          | from -> row_source g b block from
     )
 
 // Only the final expression of a block can lend the row. Check the mark
@@ -99,8 +106,12 @@ let meet_row : bytes -> bytes -> u32 -> u32 -> u32 :=
         | _ when row = ty -> 0
         | _ when opposite (takes_vec g row ty) -> 0
         | _ -> (
-          let _ := meet_local g b rows (vec_type g ty (node_start b rows));
-          named_element g b rows
+          let _    := meet_local g b rows (vec_type g ty (node_start b rows));
+          let made := named_element g b rows;
+          let _    := match made = ty with
+            | true  -> meet_lender g b (find_local g b rows) ty
+            | false -> 0;
+          made
         )
     )
 
@@ -152,13 +163,33 @@ let saved_row_value : bytes -> u32 -> u32 -> u32 :=
       final_child b (first_child b node)
     | _ -> saved_row_value b name (node_before b node)
 
+let row_initializer : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> (
+    let name := local_name g index;
+    saved_row_value b name (nodes_at b (node_start b name))
+  )
+
+// A live tmp in let tmp := mut rows needs the type itself and must
+// pass it to rows. Resolve the loan before tmp and any later names.
+let meet_lender : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b local ty -> match local with
+    | 0 -> 0
+    | _ -> match row_initializer g b (local - 1) with
+      | 0     -> 0
+      | value -> (
+        let top  := local_count g;
+        let _    := store_word g 20 (local - 1);
+        let from := row_loan g b 0 (unwrapped b value);
+        let _    := meet_row g b from ty;
+        store_word g 20 top
+      )
+
 // A saved application can already hold rows[i]. Look at the argument
 // syntax with just the locals visible before the let, so a later rows
 // cannot receive the element type. Each lookup sees fewer locals.
 let meet_saved_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b row first code index held -> (
-    let name  := local_name g index;
-    let value := saved_row_value b name (nodes_at b (node_start b name));
+    let value := row_initializer g b index;
     match value with
       | 0 -> 0
       | _ -> (

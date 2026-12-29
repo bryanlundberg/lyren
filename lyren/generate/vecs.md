@@ -106,7 +106,10 @@ value (2, 2, 7, 11)
   to its final expression. In `let tmp := mut rows; tmp[i]`, follow the
   checked loan to the binding of `rows` visible in the initializer of
   `tmp`. Each reborrow refers to an earlier binding, even when both
-  names are `rows`. A fresh local hides the outer vec. The index runs once.
+  names are `rows`. If `tmp` is still in scope when the row type becomes
+  known, the generator updates `tmp` first. It then passes that type back
+  through the loan so that a later read of `rows[i]` sees it too.
+  A fresh local hides the outer vec. The index runs once.
 - **Growing.** A push takes the element, then lends the vec. A full vec of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena
