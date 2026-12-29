@@ -78,21 +78,24 @@ let refused : u32 -> bytes :=
     answer
   )
 
-// Run each vector on zeros and on the same guards used for short writes.
+// Each vector starts at zero in two rows and after two guards in a third.
 let stores : bool -> u32 -> bytes -> u32 :=
   | signed_word word expected -> (
     let blank  := alloc 5;
     let marked := alloc 5;
+    let framed := alloc 8;
     let _      := guards.prepare marked;
-    let first  := store signed_word blank  word;
-    let second := store signed_word marked word;
-    guards.written blank first expected 0 * guards.written marked second expected 63
+    let _      := guards.prepare framed;
+    let first  := store signed_word blank  word 0;
+    let second := store signed_word marked word 0;
+    let third  := store signed_word framed word 2;
+    guards.stored expected (blank, first) (marked, second) (framed, third)
   )
 
-let store : bool -> bytes -> u32 -> u32 :=
-  | signed_word row word -> match signed_word with
-    | true  -> leb128.store_signed row word 0
-    | false -> leb128.store row word 0
+let store : bool -> bytes -> u32 -> u32 -> u32 :=
+  | signed_word row word at -> match signed_word with
+    | true  -> leb128.store_signed row word at
+    | false -> leb128.store row word at
 
 // Check each suffix before the next write can hide an extra byte.
 let adjacent : u32 -> u32 :=
@@ -231,6 +234,15 @@ env.test (
     | expect (leb128.store_signed (alloc 2) 4294967232 1) to_be 2
     | expect (stores true 4294967232 "\x40") to_be 1
     | expect (stores true 2147483647 "\xff\xff\xff\xff\x07") to_be 1
+
+  | it "requires the absolute stop after the two leading guards"
+    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[?A?", 3)) to_be 1
+    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[?A?", 1)) to_be 0
+    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[?A?", 4)) to_be 0
+    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[?B?", 3)) to_be 0
+    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("!?A?", 3)) to_be 0
+    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[!A?", 3)) to_be 0
+    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[?A!", 3)) to_be 0
 
   | it "requires both a refusal and intact destination bytes"
     | expect (guards.refused "[??" (false, 0)) to_be 1
