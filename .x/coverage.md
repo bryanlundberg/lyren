@@ -156,9 +156,9 @@ Every filter but `lower` and `link` goes through the
 [wide compiler](../lyren/bootstrap/c0/core/README.md#units-with-more-tokens),
 which C0 compiles first, and keeps the same margins from the limits of that
 one. So do the processes `lyr`, `lsp` and `editor`, since the builder makes a
-binder with those limits first. The checks workflow binds the harness units with
-the plain one, and the report compares them with the 51,136-instruction and
-33,097-token limits themselves.
+binder with those limits first. The [CLI harness](ci/cli.files)
+also needs the wide layout. The report checks the other harnesses against
+the smaller 51,136-instruction and 33,097-token limits themselves.
 The report also shows the full staging directory size, with a breakdown in
 `native-tools-kib.txt`. The checks workflow runs the offline CLI checks and
 the manifest, linker, native test and WASI suites with this same package.
