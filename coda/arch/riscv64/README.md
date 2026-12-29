@@ -32,6 +32,7 @@ with those of an assembler, which takes no part in a build.
 | With a condition | 4 KiB | 4 |
 | Jump or call | 1 MiB | 4 |
 | [Far](far.lyr) jump or call | 2 GiB | 8 |
+| With a condition, sharing a jump | 4 KiB back to the jump | 4 |
 | With a condition, beyond its reach | That of the jump behind it | 8 or 12 |
 
 A branch to code that already stands takes the shortest form that gets there. A call of a
@@ -40,6 +41,15 @@ calls get out of reach, the lowerer writes an [island](islands.lyr) between two 
 It has one far jump for each function that calls wait for, and they go there. There is no
 island as long as the code and the next function are surely shorter than 1 MiB together, so
 most programs have none.
+
+A conditional branch to distant code that already stands skips a jump on
+the opposite condition. When another conditional needs the same destination,
+it can branch straight to that jump. The second test uses its own registers
+and condition. It reaches the first instruction of the jump, including the
+`auipc` of a far pair. [The writer](far.lyr) remembers only the last such
+jump and forgets it at the end of the function. The [measuring pass](../../machine/nearby.lyr)
+always reserves the full sequence. Sharing can only shorten the final layout,
+so a forward branch chosen from the measured distances still reaches.
 
 One function can still be too large. If a jump inside of it goes forward by more than
 1 MiB, the answer is `unsupported size`. The same happens if a call waits in front of a

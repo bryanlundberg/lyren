@@ -122,7 +122,14 @@ REQUEST | ASSEMBLY | CODE
 
 [encode.lyr](encode.lyr) answers the request. It names a function of the encoder
 and its numbers, and a variant of `requests` for each processor calls the
-function. The assembly was written from the meaning of the request. The code comes from
+function. The assembly was written from the meaning of the request.
+On riscv64, `repeat_if` emits two conditionals and reports just the second.
+The inputs give the distance back to the first jump, the distance to the
+second destination, an offset for the first destination and a mode. Mode 0
+writes normally, 1 measures, 2 starts a fresh function and 3 leaves it.
+LLVM 22.1.8 assembled the expected words for these requests.
+
+The code for the other requests comes from
 an assembler: Apple clang 17.0.0, and GNU as 2.42 for the five others. GNU as 2.38 gave the
 codes for floats and for calls through an address on aarch64 and x86-64, and GNU as 2.42 those of the others. It also gave
 those of the accesses of two bytes, of the loads and stores with an address in a register
