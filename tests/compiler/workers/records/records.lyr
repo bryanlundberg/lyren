@@ -1,0 +1,50 @@
+// Each joined job reports its hash followed by the kernel thread ID.
+// Each word occupies four little-endian bytes.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+let {pub} assignment := (
+  | distinct
+  | caller_thread
+  | repeated_thread
+)
+
+// Check the caller first even when an earlier pair of jobs shares a thread.
+let {pub} check_threads : bytes -> u32 -> assignment / diverge :=
+  | records caller -> (
+    match contains records caller 4 with
+      | true  -> caller_thread
+      | false -> check_pairs records 4
+  )
+
+let check_pairs : bytes -> u32 -> assignment / diverge :=
+  | records i -> (
+    match record_word records i with
+      | none -> distinct
+      | some thread -> match contains records thread (i + 8) with
+        | true  -> repeated_thread
+        | false -> check_pairs records (i + 8)
+  )
+
+let contains : bytes -> u32 -> u32 -> bool / diverge :=
+  | records thread i -> (
+    match record_word records i with
+      | none    -> false
+      | some id -> match decide_bool (id = thread) with
+        | true  -> true
+        | false -> contains records thread (i + 8)
+  )
+
+let {pub} record_word : bytes -> u32 -> option u32 :=
+  | b i when i < slice.len b ∧ 4 ≤ slice.len b - i -> (
+    let low  := u32 b[i] + 256 * u32 b[i + 1];
+    let high := u32 b[i + 2] + 256 * u32 b[i + 3];
+    some (low + 65536 * high)
+  )
+  | _ _ -> none

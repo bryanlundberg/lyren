@@ -18,6 +18,9 @@ let env.deps.compiler.backends.native.thread_process.(host_spawn, host_join)
 let env.deps.compiler.backends.native.thread_process.(host_finish, host_thread)
 let env.deps.driver.native.host
 let env.deps.driver.native.host.(transfer)
+let env.package.compiler.workers.records.(
+  caller_thread, check_threads, distinct, record_word, repeated_thread
+)
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -87,7 +90,7 @@ let parallel : report -> u32 -> u32 -> u32 :=
     let _       := expect (transfer false away    (alloc count) 0 = count) "meeting\n";
     let _       := join_jobs records 0;
     let joined  := milliseconds 0;
-    let _       := different_threads records (host_thread 0) 0;
+    let _       := different_threads records (host_thread 0);
     let _       := check_jobs records rounds 0;
     match what with
       | hashes -> print_hashes records 0
@@ -176,30 +179,18 @@ let join_job : u32 -> bytes :=
   )
 
 // No two of the workers and the caller have the same thread.
-let different_threads : bytes -> u32 -> u32 -> u32 :=
-  | records caller job -> match size records / 8 - job with
-    | 0 -> 0
-    | _ -> (
-      let thread := word_at records (8 * job + 4);
-      let _      := expect (0 < absent records caller job) "thread of the caller\n";
-      let _      := expect (0 < absent records thread (job + 1)) "thread twice\n";
-      different_threads records caller (job + 1)
-    )
+let different_threads : bytes -> u32 -> u32 :=
+  | records caller -> match check_threads records caller with
+    | distinct        -> 0
+    | caller_thread   -> expect false "thread of the caller\n"
+    | repeated_thread -> expect false "thread twice\n"
 
 let word_at : bytes -> u32 -> u32 :=
   | b at -> (
-    let low  := get (b, at) + 256 * get (b, at + 1);
-    let high := get (b, at + 2) + 256 * get (b, at + 3);
-    low + 65536 * high
+    let (valid, value) := record_word b at;
+    let _ := expect valid "incomplete worker word\n";
+    value
   )
-
-// 0 if a job from here on ran on the thread.
-let absent : bytes -> u32 -> u32 -> u32 :=
-  | records thread job -> match size records / 8 - job with
-    | 0 -> 1
-    | _ -> match word_at records (8 * job + 4) - thread with
-      | 0 -> 0
-      | _ -> absent records thread (job + 1)
 
 // Compute each hash once more in the caller.
 let check_jobs : bytes -> u32 -> u32 -> u32 :=
