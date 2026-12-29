@@ -100,17 +100,17 @@ let raise_error : bytes -> u32 -> u32 -> u32 :=
     raise_kept e error (arena_of e error % arena_kept) (held_region e error) at
   )
 
-// What a failure may carry: nothing of an arena, storage, or a value of a type
-// that nothing names.
-let carried := (
-  | carries_none
-  | carries_storage
-  | carries_any
-)
+// What a failure may carry: nothing of an arena, a value of a type that nothing
+// names, or storage. Ordered by severity so newer keeps the worst across tasks.
+let carries_none    := 0
+
+let carries_any     := 1
+
+let carries_storage := 2
 
 // Digits and texts count if unplaced is true, and storage with a region otherwise. An
 // operation of the program hands its inputs to a handler, which may stand anywhere.
-let carried_by : bytes -> u32 -> bool -> carried :=
+let carried_by : bytes -> u32 -> bool -> u32 :=
   | e ran unplaced -> match true with
     | _ when payload_stores e (payloads_of e ran) unplaced -> carries_storage
     | _ when holds_letter e ran        -> carries_any
@@ -171,32 +171,30 @@ let refuse_served_parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when opposite (may_have e word effect_alloc) -> 0
     | _ when hides_unplaced e result                 -> note_risk e unplaced_risk at
     | _ -> match carried_by e word true with
-      | carries_none    -> 0
-      | carries_storage -> note_risk e unplaced_risk at
-      | carries_any     -> note_risk e unplaced_risk at
+      | 0 -> 0
+      | _ -> note_risk e unplaced_risk at
 
 // What a call with these effects may raise of an arena past the arena's end. The
 // types of its failures tell whether they can carry storage. One that names no
 // payload may carry some only if a function of the unit raises any, which is known
 // at the end, see check_raised.
 let check_failing : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e region ran word at -> (
+  | e region ran word at -> note_failing e region (carried_by e ran false) word at
+
+let note_failing : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e region raised word at -> (
     let end    := ending_now e word;
     let origin := match true with
       | _ when mask_has word arena_new   -> at
       | _ when serves_until e region end -> type_second e region
       | _                                -> at;
-    let raised := carried_by e ran false;
     match true with
-      | _ when end = 0 -> 0
-      | _ when leaves_arena e end origin -> match raised with
-        | carries_none    -> 0
-        | carries_storage -> unclear_region e reason_failure_arena at
-        | carries_any     -> note_risk e region_risk at
-      | _ -> match raised with
-        | carries_none    -> 0
-        | carries_storage -> join_into e region_raised (loosened word)
-        | carries_any     -> join_into e region_raised (loosened word)
+      | _ when end = 0    -> 0
+      | _ when raised = 0 -> 0
+      | _ when opposite (leaves_arena e end origin) ->
+        join_into e region_raised (loosened word)
+      | _ when raised = carries_storage -> unclear_region e reason_failure_arena at
+      | _                               -> note_risk e region_risk at
   )
 
 // Note the first call that may raise storage of an arena past the arena's end, or that
@@ -292,16 +290,11 @@ let awaited : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e base future requests at -> (
     let latent := type_effects e future;
     let ty     := type_first   e future;
-    let marks  := match type_kind e future = type_task with
-      | true  -> get (e, future + 3)
-      | false -> 0;
-    let own  := load_word e region_given;
-    let here := match may_have e latent effect_alloc with
+    let marks  := get (e, future + 3);
+    let own    := load_word e region_given;
+    let here   := match may_have e latent effect_alloc with
       | true  -> region_word e (current_region e)
       | false -> 0;
-    let stores := match mask_has own arena_loose with
-      | true  -> may_have e latent effect_state
-      | false -> false;
     // The body of the future told what it raises, and one that a call gave may raise
     // each loan that it retains.
     let _          := raise_retained e (raised_by e latent) base loan_doubtful at;
@@ -315,23 +308,7 @@ let awaited : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _          := refuse_served_parts e (current_region e) latent ty at;
     let from_scope := match mask_has marks 1 with
       | false -> 0
-      | true  -> (
-        let inner        := task_scope e future;
-        let outer        := outer_scope e future;
-        let inner_region := type_second e inner / scope_names * 16;
-        let outer_region := type_second e outer / scope_names * 16;
-        let inner_ran    := type_effects e inner;
-        let outer_ran    := type_effects e outer;
-        let _            := refuse_served_parts e inner_region inner_ran ty at;
-        let _            := refuse_served_parts e outer_region outer_ran ty at;
-        let from_inner   := match may_have e inner_ran effect_alloc with
-          | true  -> region_word e inner_region
-          | false -> 0;
-        let from_outer := match may_have e outer_ran effect_alloc with
-          | true  -> region_word e outer_region
-          | false -> 0;
-        join_arenas from_inner from_outer
-      );
+      | true  -> blurred_arena e future ty at;
     let served := join_arenas here from_scope;
     let all    := match mask_has own arena_loose with
       | true  -> join_arenas own served
@@ -342,12 +319,33 @@ let awaited : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _ := match mask_has marks 4 with
       | true  -> unclear_region e reason_hidden_arena at
       | false -> 0;
-    let _ := match stores with
-      | true  -> unclear_region e reason_call_store at
-      | false -> 0;
+    let _ := match true with
+      | _ when opposite (mask_has own arena_loose) -> 0
+      | _ when may_have e latent effect_state -> unclear_region e reason_call_store at
+      | _                                     -> 0;
     let _ := check_failing e (current_region e) latent (join_arenas own here) at;
     let _ := end_value_of e base held_by_value ty;
     placed b e 0 0 ty (gives_arena (loosened all)) at
+  )
+
+// Arena word from the inner and outer scopes of a blurred task, and unplaced-part
+// checks against both scope providers when ty is non-zero.
+let blurred_arena : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e task ty at ->
+    join_arenas
+      (scope_arena e (task_scope e task) ty at)
+      (scope_arena e (outer_scope e task) ty at)
+
+let scope_arena : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e scope ty at -> (
+    let region := type_second e scope / scope_names * 16;
+    let ran    := type_effects e scope;
+    let _      := match ty with
+      | 0 -> 0
+      | _ -> refuse_served_parts e region ran ty at;
+    match may_have e ran effect_alloc with
+      | true  -> region_word e region
+      | false -> 0
   )
 
 // The scope of a task raises what the task does, whatever attempt stands around the

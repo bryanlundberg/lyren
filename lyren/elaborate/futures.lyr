@@ -165,21 +165,22 @@ let scope_of : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let join_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e head first given at -> (
-    let made := join_results b e first given 0 0 0 0 0 at;
-    let duty := match has_duty e given with
+    let made  := join_results b e first given 0 0 0 0 0 at;
+    let owned := has_duty e given;
+    let duty  := match owned with
       | true  -> true
       | false -> has_duty e (type_first e made);
     match true with
       | _ when elaborate_failed e -> 0
-      | _ when duty -> match row_has (type_effects e made) effect_fail with
-        | true  -> unsupported e missing_effect_set (node_start b head)
-        | false -> (
-          let _ := match has_duty e given with
-            | true  -> add_note e made note_duty
-            | false -> 0;
-          bound_to e given made at
-        )
-      | _           -> bound_to e given made at
+      | _ when opposite duty      -> bound_to e given made at
+      | _ when row_has (type_effects e made) effect_fail ->
+        unsupported e missing_effect_set (node_start b head)
+      | _ -> (
+        let _ := match owned with
+          | true  -> add_note e made note_duty
+          | false -> 0;
+        bound_to e given made at
+      )
   )
 
 let race_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -207,23 +208,14 @@ let race_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let join_results :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e element product first last kept marks latent at -> match product with
-      | 0 -> (
-        let made := new_type e type_future first kept latent at;
-        let _    := match true with
-          | _ when made = 0  -> 0
-          | _ when marks = 0 -> 0
-          | _                -> put (e, made + 3, marks);
-        made
-      )
+      | 0 -> marked_type e type_future first kept latent marks at
       | _ when elaborate_failed e -> 0
       | _ -> (
         let (child, place) := child_of b e element product at;
         let label := component_label e product;
         let (start, on) := with_component e first last (type_first e child) label place;
         let all  := merge_words e latent (type_effects e child);
-        let flag := match type_kind e child = type_task with
-          | true  -> get (e, child + 3) / 2 * 2
-          | false -> 0;
+        let flag := get (e, child + 3) / 2 * 2;
         let more := worse_captures kept (child_captures e child);
         let rest := type_second e product;
         join_results b e (following b element) rest start on more
@@ -241,17 +233,7 @@ let child_of : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let found := match type_kind e child with
       | 14 -> child
       | 51 when mask_has (get (e, child + 3)) 1 -> (
-        let inner  := task_scope e child;
-        let outer  := outer_scope e child;
-        let i_reg  := type_second e inner / scope_names * 16;
-        let o_reg  := type_second e outer / scope_names * 16;
-        let i_word := match may_have e (type_effects e inner) effect_alloc with
-          | true  -> region_word e i_reg
-          | false -> 0;
-        let o_word := match may_have e (type_effects e outer) effect_alloc with
-          | true  -> region_word e o_reg
-          | false -> 0;
-        let served := join_arenas i_word o_word;
+        let served := blurred_arena e child 0 place;
         let made   := placed b e 0 0 (type_first e child)
           (joins_arena (loosened served)) place;
         rebuilt e child (noted_word e child) made (type_second e child) place
@@ -267,20 +249,11 @@ let child_of : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 let race_result :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e element product result kept marks latent at -> match product with
-      | 0 -> (
-        let made := new_type e type_future result kept latent at;
-        let _    := match true with
-          | _ when made = 0  -> 0
-          | _ when marks = 0 -> 0
-          | _                -> put (e, made + 3, marks);
-        made
-      )
+      | 0 -> marked_type e type_future result kept latent marks at
       | _ -> (
         let (child, place) := child_of b e element product at;
-        let all  := merge_words e latent (type_effects e child);
-        let flag := match type_kind e child = type_task with
-          | true  -> get (e, child + 3) / 2 * 2
-          | false -> 0;
+        let all    := merge_words e latent (type_effects e child);
+        let flag   := get (e, child + 3) / 2 * 2;
         let more   := worse_captures kept (child_captures e child);
         let rest   := type_second e product;
         let given  := type_first  e child;

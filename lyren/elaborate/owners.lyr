@@ -6,53 +6,62 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// What a type says of its arenas from here on: another may be among them, a name
-// owns those that none had, the name that owned them gives them up, a write may have
-// replaced what needed them, or they outlast the program.
-let arena_change := (
-  | joins_arena u32
-  | gives_arena u32
-  | doubts_arena
-  | names_arena u32
-  | frees_arena u32
-  | outlasts_all
-)
+// Arena change packed as word * 8 + tag (words < 16384): 0 joins, 1 gives,
+// 2 doubts, 3 names, 4 frees, 5 outlasts_all.
+let joins_arena : u32 -> u32 :=
+  | word -> word * 8
 
-let changed : arena_change -> u32 -> u32 :=
-  | change word -> match change with
-    | joins_arena other -> join_arenas word other
-    | gives_arena other -> join_arenas word other
-    | doubts_arena      -> loosened word
-    | names_arena end -> match mask_has word arena_new with
-      | true  -> end + arena_kept + flag_of word arena_loose
-      | false -> word
-    | frees_arena end -> match arena_ending word = end with
-      | true  -> arena_new + flag_of word arena_loose
-      | false -> word
-    | outlasts_all    -> 0
+let gives_arena : u32 -> u32 :=
+  | word -> word * 8 + 1
+
+let doubts_arena := 2
+
+let names_arena : u32 -> u32 :=
+  | end -> end * 8 + 3
+
+let frees_arena : u32 -> u32 :=
+  | end -> end * 8 + 4
+
+let outlasts_all := 5
+
+let changed : u32 -> u32 -> u32 :=
+  | change word -> (
+    let tag   := change % 8;
+    let other := change / 8;
+    match tag with
+      | _ when tag < 2 -> join_arenas word other
+      | 2              -> loosened word
+      | 3 -> match mask_has word arena_new with
+        | true  -> other + arena_kept + flag_of word arena_loose
+        | false -> word
+      | 4 -> match arena_ending word = other with
+        | true  -> arena_new + flag_of word arena_loose
+        | false -> word
+      | _ -> 0
+  )
 
 // The same for a function or a future. One of several that a value may be need not
 // be the one whose parts the type shows, so it is loose. The arenas that it gives
 // later are its own.
-let changed_apart : arena_change -> u32 -> u32 :=
-  | change word -> match change with
-    | joins_arena other -> match mask_has other arena_loose with
-      | true  -> loosened (join_arenas word other)
-      | false -> join_arenas word other
-    | gives_arena other -> changed_apart (joins_arena other) word
-    | _                 -> changed change word
+let changed_apart : u32 -> u32 -> u32 :=
+  | change word -> (
+    let other := change / 8;
+    match change % 8 < 2 with
+      | false -> changed change word
+      | true  -> match mask_has other arena_loose with
+        | true  -> loosened (join_arenas word other)
+        | false -> join_arenas word other
+  )
 
-let change_within : bytes -> u32 -> arena_change -> arena_change :=
-  | e t change -> match true with
-    | _ when notes_arena (type_kind e t) -> match change with
-      | joins_arena _ -> joins_arena 0
-      | gives_arena _ -> joins_arena 0
-      | _             -> change
-    | _ when holds_two e t -> match change with
-      | joins_arena other -> joins_arena (loosened other)
-      | gives_arena other -> gives_arena (loosened other)
-      | _                 -> change
-    | _                    -> change
+let change_within : bytes -> u32 -> u32 -> u32 :=
+  | e t change -> (
+    let tag := change % 8;
+    match true with
+      | _ when opposite (tag < 2)          -> change
+      | _ when notes_arena (type_kind e t) -> 0
+      | _ when holds_two e t               -> loosened (change / 8) * 8 + tag
+      | _                                  -> change
+  )
 
 // Whether two parts of a type may keep an arena, so that which one does is open.
 let holds_two : bytes -> u32 -> bool :=
@@ -67,7 +76,7 @@ let holds_two : bytes -> u32 -> bool :=
 // The type of what a callee gives, now that its arguments are known: a box or a
 // provider of an input is one of the argument there. Without a callee, zero, it is
 // the type of the same value.
-let placed : bytes -> bytes -> u32 -> u32 -> u32 -> arena_change -> u32 -> u32 :=
+let placed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e callee argument ty change at -> (
     let t     := resolve e ty;
     let kind  := type_kind e t;
@@ -94,26 +103,24 @@ let placed : bytes -> bytes -> u32 -> u32 -> u32 -> arena_change -> u32 -> u32 :
 // A type parameter or a type whose constructor no use has told yet has no place
 // that says what the value keeps. A type parameter refuses only when an opaque
 // call, unpacking, failure or await can give it a local arena.
-let unplaced : bytes -> u32 -> arena_change -> u32 -> u32 :=
+let unplaced : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e t change at -> (
-    let _ := match change with
-      | joins_arena other -> match true with
-        | _ when other = 0 -> 0
-        | _ when waits e t -> unclear_region e reason_hidden_arena at
-        | _                -> 0
-      | gives_arena other -> match true with
-        | _ when other = 0 -> 0
-        | _ when 0 < load_word e deferred_task -> (
-          let task := load_word e deferred_task;
-          put (e, task + 3, unite (get (e, task + 3)) 4 1)
-        )
-        | _ -> unclear_region e reason_hidden_arena at
-      | _                 -> 0;
+    let tag   := change % 8;
+    let other := change / 8;
+    let _     := match true with
+      | _ when other = 0 -> 0
+      | _ when tag = 0   -> match waits e t with
+        | true  -> unclear_region e reason_hidden_arena at
+        | false -> 0
+      | _ when tag = 1   -> match load_word e deferred_task with
+        | 0    -> unclear_region e reason_hidden_arena at
+        | task -> put (e, task + 3, unite (get (e, task + 3)) 4 1)
+      | _                -> 0;
     t
   )
 
 let placed_parts :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> arena_change -> u32 -> u32 :=
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e callee argument t noted change at -> (
     let kind   := type_kind   e t;
     let first  := type_first  e t;
@@ -123,9 +130,8 @@ let placed_parts :
       | 32 -> given_provider b e callee argument second at
       | _  -> 0;
     let before := match kind with
-      | _ when 0 < given -> type_first e given % arena_kept
-      | 31               -> changed change first
-      | 32               -> changed change first
+      | _ when 0 < given     -> type_first e given % arena_kept
+      | _ when kind - 31 < 2 -> changed change first
       | 10               -> first
       | _ when first = 0 -> 0
       | _ when holds_part kind -> placed b e callee argument first change at
@@ -164,7 +170,7 @@ let renoted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // The region of a box or a vec after a change. That of an input is known to be the
 // argument's, whatever else the call was given.
-let placed_region : bytes -> bytes -> u32 -> u32 -> u32 -> arena_change -> u32 -> u32 :=
+let placed_region : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e callee argument region change at -> (
     let input := region_provider e region;
     let given := given_provider b e callee argument input at;
@@ -175,23 +181,26 @@ let placed_region : bytes -> bytes -> u32 -> u32 -> u32 -> arena_change -> u32 -
       | _ -> changed_region e region change at
   )
 
-let changed_region : bytes -> u32 -> arena_change -> u32 -> u32 :=
-  | e region change at -> match change with
-      | joins_arena other -> joined_region e region other at
-      | gives_arena other -> joined_region e region other at
-      | doubts_arena    -> match region_end e region with
+let changed_region : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e region change at -> (
+    let tag   := change % 8;
+    let other := change / 8;
+    match tag with
+      | _ when tag < 2 -> joined_region e region other at
+      | 2 -> match region_end e region with
         | 0 -> region
         | _ -> (
           let from := type_second e region;
           region_of e (loosened (region_word e region)) 0 from
         )
-      | names_arena end -> match mask_has (region_word e region) arena_new with
-        | true  -> region_until e region end
+      | 3 -> match mask_has (region_word e region) arena_new with
+        | true  -> region_until e region other
         | false -> region
-      | frees_arena end -> match serves_until e region end with
+      | 4 -> match serves_until e region other with
         | true  -> region_until e region arena_new
         | false -> region
-      | outlasts_all    -> 0
+      | _ -> 0
+  )
 
 // The same region of an arena with another end.
 let region_until : bytes -> u32 -> u32 -> u32 :=
@@ -240,7 +249,7 @@ let marked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // The type of a value with what else is known of its arena, if the unit has one:
 // doubts_arena, or outlasts_all for a value of the top level, which outlives every
 // scope as what it holds does.
-let known_as : bytes -> bytes -> arena_change -> u32 -> u32 -> u32 :=
+let known_as : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e known ty at -> match load_word e region_seen with
     | 0 -> ty
     | _ -> placed b e 0 0 ty known at
@@ -312,13 +321,9 @@ let leaves_local_arena : bytes -> u32 -> u32 -> bool :=
       | _                                                  -> region_end e region = word
   )
 
-// A sum or a record notes beside its kind the first arena to end of those that its
-// value keeps. build_result notes the arena that serves a constructor and those of its
-// fields exactly, and one that comes from one of several places only may keep them. A
-// clause value notes the arena of what it captured, see captured_type, so one that
-// captured a box, a provider or a handler alloc a of a local arena keeps that arena
-// wherever it goes. An option keeps what its payload keeps, and a result what its
-// stored side keeps.
+// Sums, records and clause values note beside their kind the earliest arena their
+// value keeps (exact in build_result and captured_type, loose when merged). An
+// option keeps its payload's arena, and a result keeps its stored side's.
 let noted_needs : bytes -> u32 -> u32 -> bool :=
   | e t word -> match type_kind e t with
     | 43 -> noted_arena e t = word
@@ -643,11 +648,11 @@ let hides_arena : bytes -> u32 -> u32 -> bool :=
     let found  := resolve e (load_word e (right + place));
     let _      := match type_kind e left with
       | 51 -> (
-        let extra := match 0 < arena_of e found with
-          | true  -> 1
-          | false -> 0;
-        let marks := unite (get (e, right + 3)) extra 1;
-        put (e, left + 3, unite (get (e, left + 3)) marks 1)
+        let both := unite (get (e, left + 3)) (get (e, right + 3)) 1;
+        let more := match 0 < arena_of e found with
+          | true  -> both + (1 - both % 2)
+          | false -> both;
+        put (e, left + 3, more)
       )
       | _  -> 0;
     match true with

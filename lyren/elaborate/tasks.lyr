@@ -47,20 +47,9 @@ let tasks_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _  := check_awaited e (type_effects e scope) at;
     let _  := refuse_served_parts e (current_region e) (type_effects e scope)
       (prim type_unit) at;
-    let raised := get (e, scope + 3);
-    let served := match raised with
+    let _ := match get (e, scope + 3) with
       | 0 -> 0
-      | _ -> region_word e (current_region e);
-    let end    := ending_now e served;
-    let origin := match serves_until e (current_region e) end with
-      | true  -> type_second e (current_region e)
-      | false -> at;
-    let _ := match true with
-      | _ when end = 0 -> 0
-      | _ when leaves_arena e end origin -> match raised with
-        | 2 -> unclear_region e reason_failure_arena at
-        | _ -> note_risk e region_risk at
-      | _                                -> join_into e region_raised (loosened served);
+      | n -> note_failing e (current_region e) n (region_word e (current_region e)) at;
     let _ := end_tasks e 0 (scope_holder scope);
     match true with
       | _ when elaborate_failed e      -> 0
@@ -84,34 +73,41 @@ let attempt_hides_task : bytes -> u32 -> u32 -> bool :=
     | _ when keep_at = 0 -> true
     | _                  -> opposite (type_kind e (resolve e ty) = type_task)
 
-// The innermost scope of a task, alone, in a product or in the success
-// payload of an attempt. Failure payloads cannot contain tasks.
+// The innermost or outermost scope of a task, alone, in a product or in the
+// success payload of an attempt. Failure payloads cannot contain tasks. What join
+// and race make of tasks of several scopes has a record of those scopes in place
+// of one, with zero as its first word, the innermost as its second and the
+// outermost as its effects word.
 let task_scope : bytes -> u32 -> u32 :=
-  | e ty -> (
+  | e ty -> scope_bound e ty true
+
+let outer_scope : bytes -> u32 -> u32 :=
+  | e ty -> scope_bound e ty false
+
+let scope_bound : bytes -> u32 -> bool -> u32 :=
+  | e ty inner -> (
     let t := resolve e ty;
     match type_kind e t with
-      | 51 -> scope_in e (type_second e t)
-      | 33 -> task_scope e (type_first e t)
+      | 51 -> (
+        let s := type_second e t;
+        match type_first e s with
+          | 0 -> match inner with
+            | true  -> type_second  e s
+            | false -> type_effects e s
+          | _ -> s
+      )
+      | 33 -> scope_bound e (type_first e t) inner
       | 44 when branch e 0 -> (
-        let first := ascend e (task_scope e (type_first e t));
-        newer first (task_scope e (type_second e t))
+        let first := ascend e (scope_bound e (type_first e t) inner);
+        let rest  := scope_bound e (type_second e t) inner;
+        match inner with
+          | true  -> newer first rest
+          | false -> match first - 1 < rest - 1 with
+            | true  -> first
+            | false -> rest
       )
       | _                  -> 0
   )
-
-// What join and race make of tasks of several scopes ends in the innermost of them,
-// and dropping it leaves each task to its own. Its type has a record of these scopes
-// in place of one, without a body: the innermost and, where a scope has the effects
-// of its tasks, the outermost.
-let scope_in : bytes -> u32 -> u32 :=
-  | e scope -> match type_first e scope with
-    | 0 -> type_second e scope
-    | _ -> scope
-
-let scope_out : bytes -> u32 -> u32 :=
-  | e scope -> match type_first e scope with
-    | 0 -> type_effects e scope
-    | _ -> scope
 
 // The scope may run a task until it ends, so one that nobody awaits lasts longer
 // than the names of the scope's body. Where such a task is dropped, it may have no
@@ -130,23 +126,6 @@ let scope_holder : u32 -> u32 :=
 // The innermost scope around the computation being checked, or zero.
 let current_scope : bytes -> u32 :=
   | e -> load_word e 88 / open_scope * 16
-
-// The outermost scope that a task in a value of this type has, or zero.
-let outer_scope : bytes -> u32 -> u32 :=
-  | e ty -> (
-    let t := resolve e ty;
-    match type_kind e t with
-      | 51 -> scope_out e (type_second e t)
-      | 33 -> outer_scope e (type_first e t)
-      | 44 when branch e 0 -> (
-        let first := ascend e (outer_scope e (type_first e t));
-        let rest  := outer_scope e (type_second e t);
-        match first - 1 < rest - 1 with
-          | true  -> first
-          | false -> rest
-      )
-      | _                  -> 0
-  )
 
 // The holder's value of type ty, whose loans start at row i, is dropped inside the
 // scope around. Which of its tasks has a loan is not told, so the loans of tasks of
@@ -201,10 +180,8 @@ let lend_to_scope : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e i flags scope at -> (
     let place := loan_place e i;
     let owner := match sort_of place with
-      | name_place n     -> name_owner e i n
-      | read_place _     -> 0
-      | computed_place _ -> 0
-      | no_place         -> 0;
+      | name_place n -> name_owner e i n
+      | _            -> 0;
     let last  := type_second e scope % scope_names;
     let stays := lent_name place - 1 < binding_count e;
     match true with
@@ -298,8 +275,9 @@ let lend_pending : bytes -> u32 -> u32 -> u32 -> u32 :=
       lend_pending e (i + 1) stop scope
     )
 
-// Set a flag of the loans that scopes have from row i on, and aside for outer bindings.
-// One that a turn of a loop left behind is certain in the next turn.
+// Set a flag of the loans that scopes have from row i on, and aside for outer bindings,
+// or clear loan_aside when flag is zero. One that a turn of a loop left behind is
+// certain in the next turn.
 let flag_tasks : bytes -> u32 -> u32 -> u32 :=
   | e i flag -> match i < loan_count e with
     | false -> 0
@@ -309,14 +287,18 @@ let flag_tasks : bytes -> u32 -> u32 -> u32 :=
         | _ when held_by_scope - 1 < held -> match flag = loan_doubtful with
           | true  -> opposite (mask_has (loan_flags e i) loan_sent)
           | false -> true
-        | _ when flag = loan_aside -> match held with
+        | _ when opposite (flag = loan_doubtful) -> match held with
           | 0 -> false
           | _ -> held < held_by_arm
-        | _                        -> false;
+        | _                                      -> false;
       let _ := match mark with
         | false -> 0
-        | true  ->
-          store_word e (loan_row i + 4) (with_flag (loan_flags e i) flag);
+        | true  -> (
+          let next := match flag with
+            | 0 -> without_flag (loan_flags e i) loan_aside
+            | _ -> with_flag (loan_flags e i) flag;
+          store_word e (loan_row i + 4) next
+        );
       flag_tasks e (i + 1) flag
     )
 
@@ -331,20 +313,7 @@ let end_arm_tasks : bytes -> u32 -> u32 :=
   )
 
 let end_match_tasks : bytes -> u32 -> u32 :=
-  | e i -> match i < loan_count e with
-    | false -> 0
-    | true  -> (
-      let held  := loan_holder e i;
-      let clear := match true with
-        | _ when held_by_scope - 1 < held -> true
-        | _ when held = 0                 -> false
-        | _                               -> held < held_by_arm;
-      let _ := match clear with
-        | false -> 0
-        | true  ->
-          store_word e (loan_row i + 4) (without_flag (loan_flags e i) loan_aside);
-      end_match_tasks e (i + 1)
-    )
+  | e i -> flag_tasks e i 0
 
 // The scope of the given holder ends, and with it the loans of its tasks.
 let end_tasks : bytes -> u32 -> u32 -> u32 :=
@@ -374,48 +343,48 @@ let spawn_task : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let _ := match retains b e argument with
             | true  -> note_leaving b e head argument given
             | false -> 0;
-          let effects   := type_effects e given;
-          let around    := type_second e scope / scope_names * 16;
-          let all       := merge_words e (type_effects e scope) effects;
-          let _         := store_word e (scope + 12) all;
-          let _         := add_effect_word e effect_async;
-          let allocates := may_have e effects effect_alloc;
-          let served    := match allocates with
-            | true  -> region_word e around
-            | false -> 0;
-          let carries := match carried_by e effects false with
-            | carries_none    -> 0
-            | carries_any     -> 1
-            | carries_storage -> 2;
-          let noted := match allocates with
-            | true  -> carries
-            | false -> 0;
-          let _    := put (e, scope + 3, newer (get (e, scope + 3)) noted);
-          let made := new_type e type_task (type_first e given) scope 0 at;
-          let _    := match true with
-            | _ when made = 0   -> 0
-            | _ when served = 0 -> 0
-            | _ -> (
-              let saved_task := load_word e deferred_task;
-              let _          := store_word e deferred_task made;
-              let result     := placed b e 0 0 (type_first e given)
-                (gives_arena (loosened served)) at;
-              let _ := store_word e deferred_task saved_task;
-              store_word e (made + 4) result
-            );
-          let _ := match true with
-            | _ when made = 0           -> 0
-            | _ when around = 0         -> 0
-            | _ when opposite allocates -> 0
-            | _ when hides_unplaced e (type_first e given) ->
-              put (e, made + 3, unite (get (e, made + 3)) 2 1)
-            | _                                            -> 0;
+          let effects := type_effects e given;
+          let around  := type_second e scope / scope_names * 16;
+          let all     := merge_words e (type_effects e scope) effects;
+          let _       := store_word e (scope + 12) all;
+          let _       := add_effect_word e effect_async;
+          let made    := new_type e type_task (type_first e given) scope 0 at;
+          let _       := match true with
+            | _ when made = 0 -> 0
+            | _ when may_have e effects effect_alloc ->
+              note_spawned b e made given scope around effects at
+            | _                                      -> 0;
           made
         )
       | 14 -> unsupported e missing_expression (node_start b head)
       | 11 -> unsupported e missing_expression at
       | 51 -> unsupported e missing_expression at
       | _  -> reject_rule e rule_type at
+  )
+
+// Record scope-served failure severity, result arena placement and deferred
+// unplaced-part marks for a spawned task whose body may allocate.
+let note_spawned :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e made given scope around effects at -> (
+    let raised := carried_by e effects false;
+    let _      := put (e, scope + 3, newer (get (e, scope + 3)) raised);
+    let served := region_word e around;
+    let _      := match served with
+      | 0 -> 0
+      | _ -> (
+        let saved_task := load_word e deferred_task;
+        let _          := store_word e deferred_task made;
+        let result     := placed b e 0 0 (type_first e given)
+          (gives_arena (loosened served)) at;
+        let _ := store_word e deferred_task saved_task;
+        store_word e (made + 4) result
+      );
+    match true with
+      | _ when around = 0 -> 0
+      | _ when hides_unplaced e (type_first e given) ->
+        put (e, made + 3, get (e, made + 3) + 2)
+      | _                                            -> 0
   )
 
 // Tell the generator that a task may run on a copy of the memory, which another worker
@@ -467,7 +436,7 @@ let task_requests : bytes -> u32 -> u32 :=
   )
 
 // What join and race make of the tasks in given is a task of the innermost scope
-// among theirs, see scope_in, and a future for no scope.
+// among theirs, see scope_bound, and a future for no scope.
 let bound_to : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e given future at -> (
     let inner  := task_scope e given;
@@ -480,13 +449,18 @@ let bound_to : bytes -> u32 -> u32 -> u32 -> u32 :=
         let scope := match inner = outer with
           | true  -> inner
           | false -> new_type e type_task 0 inner outer at;
-        let made := new_type e type_task (type_first e future) scope latent at;
-        let _    := match true with
-          | _ when made = 0                -> 0
-          | _ when get (e, future + 3) = 0 -> 0
-          | _                              -> put (e, made + 3, get (e, future + 3));
-        made
+        marked_type e type_task (type_first e future) scope latent
+          (get (e, future + 3)) at
       )
+  )
+
+let marked_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e kind first second latent marks at -> (
+    let made := new_type e kind first second latent at;
+    let _    := match made with
+      | 0 -> 0
+      | _ -> put (e, made + 3, marks);
+    made
   )
 
 // Two types of different kinds do not agree. A task beside a future, as in two
