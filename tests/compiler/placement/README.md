@@ -152,7 +152,7 @@ parser gap passes as one of these rejections.
 | strict_order | reserve | `box` requests the box after its value: `r+1 r+N`. |
 | init_failure | reserve | The value fails after the reservation, and the reserved slot returns without a cleanup event. |
 | boxed_word | reserve | A box of a word is labeled by the word: `r+3`. |
-| init_word | reserve | `box.init` of a word is unsupported, since the reservation promises a handle. |
+| init_word | reserve | `box.init 3` reserves before it knows the word, so `r+N`. |
 | handler_once | handlers/call | A handler that a call returns is made once, under the surrounding provider, before the body: `probe!0 r+1 r+2 r+N`. |
 | block_value | handlers/block | `let _ := with local;` installs a bound handler for the rest. |
 | attempt_scope | handlers/block | `with attempt (e)` is the scope form of the failure handler. |
