@@ -1,9 +1,9 @@
 // Replay a fixture group in the order selected by the comparator.
 // Run one child at a time since the filters reuse the same image files.
 let env.core.(
-  effect.(diverge),
-  num.(u32),
-  option.(some),
+  effect.(attempt, diverge, fail),
+  num.(u8, u32),
+  option.(none, some),
   result.(err, ok),
   task.(async),
   text.(str, string),
@@ -19,37 +19,86 @@ let env.std.(
 
 let main : () -> exit / async, diverge, io, process :=
   | () -> match argument 0 with
-    | some dir -> pins (string.view dir)
+    | some dir -> (
+      match with attempt (replay (string.view dir)) with
+        | ok () -> success
+        | err (code, why) -> (
+          let _ := print_error "defaults fixture failed: ${why}\n";
+          failure code
+        )
+    )
     | _        -> failure 1
 
-let pins : str -> exit / async, diverge, io, process :=
-  | dir -> (
-    let command := program "${dir}defaults-compare" |> with_argument "pins";
+let replay : str -> () / async, diverge, fail (u8, string), io, process :=
+  | dir -> match argument 1 with
+    | none -> (
+      let names := group dir "pins";
+      fixtures dir "tests/compiler/defaults/pins/" "--scenario" (string.view names) 0
+    )
+    | some mode when string.view mode = "--input" -> input dir
+    | _                                           -> fail (1, "unknown group")
+
+let group : str -> str -> string / async, fail (u8, string), process :=
+  | dir name -> (
+    let command := program "${dir}defaults-compare" |> with_argument "${name}";
     match process.output command with
-      | err _ -> failure 1
+      | err _ -> fail (1, "${name}")
       | ok ended when ended.status = 0 -> (
-        let names := string.view ended.text;
-        match str.len names with
-          | 0                -> refused "empty fixture group"
-          | n when 65536 < n -> refused "fixture group exceeds 65536 bytes"
-          | _ -> fixtures dir "tests/compiler/defaults/pins/" "--scenario" names 0
+        match str.len (string.view ended.text) with
+          | 0                -> fail (1, "empty fixture group")
+          | n when 65536 < n -> fail (1, "fixture group exceeds 65536 bytes")
+          | _                -> ended.text
       )
-      | ok ended -> failure ended.status
+      | ok ended -> fail (ended.status, "${name}")
   )
 
-let fixtures : str -> str -> str -> str -> u32 -> exit / async, diverge, io, process :=
+// The verdicts precede both row files. Use each group's original list
+// again to append its unmodified sources in exactly the same order.
+let input : str -> () / async, diverge, fail (u8, string), process :=
+  | dir -> (
+    let rows  := group dir "rows";
+    let cases := group dir "cases";
+    assemble dir (string.view rows) (string.view cases)
+  )
+
+let assemble : str -> str -> str -> () / async, diverge, fail (u8, string), process :=
+  | dir rows cases -> (
+    let scenarios := "lyren/.x/tests/defaults/";
+    let adjacent  := "tests/compiler/defaults/cases/";
+    fixtures dir scenarios "--scenario" rows  0;
+    fixtures dir adjacent  "--adjacent" cases 0;
+    copy dir "rows"  "lyren/.x/tests/defaults.jsonl";
+    copy dir "cases" "tests/compiler/defaults/cases.jsonl";
+    fixtures dir scenarios "--copy" rows  0;
+    fixtures dir adjacent  "--copy" cases 0
+  )
+
+let copy : str -> str -> string -> () / async, fail (u8, string), process :=
+  | dir name path -> (
+    let command :=
+      program "${dir}defaults-prefix"
+        |> with_argument "--copy"
+        |> with_input_from path;
+    match process.run command with
+      | ok 0 -> ()
+      | _    -> fail (1, "${name}")
+  )
+
+let fixtures :
+  str -> str -> str -> str -> u32 -> () / async, diverge, fail (u8, string), process :=
   | dir base mode names at -> match str.get at names with
     | some 32 -> fixtures dir base mode names (at + 1)
     | some 10 -> fixtures dir base mode names (at + 1)
     | some _  -> (
       let end := name_end names at;
       match str.slice at end names with
-        | err _ -> failure 1
-        | ok id -> match fixture dir base mode id with
-          | success      -> fixtures dir base mode names end
-          | failure code -> failure code
+        | err _ -> fail (1, "fixture name")
+        | ok id -> (
+          fixture dir base mode id;
+          fixtures dir base mode names end
+        )
     )
-    | _       -> success
+    | none    -> ()
 
 let name_end : str -> u32 -> u32 / diverge :=
   | names at -> match str.get at names with
@@ -58,12 +107,11 @@ let name_end : str -> u32 -> u32 / diverge :=
     | some _  -> name_end names (at + 1)
     | _       -> at
 
-let fixture : str -> str -> str -> str -> exit / async, io, process :=
-  | dir base mode id -> (
-    match process.run (for_id dir base mode id) with
-      | ok 0 -> success
-      | _    -> refused id
-  )
+let fixture : str -> str -> str -> str -> () / async, fail (u8, string), process :=
+  | dir base "--copy" id -> copy dir id "${base}${id}.lyr"
+  | dir base mode     id -> match process.run (for_id dir base mode id) with
+    | ok 0 -> ()
+    | _    -> fail (1, "${id}")
 
 let for_id : str -> str -> str -> str -> command :=
   | dir base mode id ->
@@ -72,9 +120,3 @@ let for_id : str -> str -> str -> str -> command :=
       |> with_argument "${dir}"
       |> with_argument "${id}"
       |> with_input_from "${base}${id}.lyr"
-
-let refused : str -> exit / io :=
-  | why -> (
-    let _ := print_error "defaults fixture failed: ${why}\n";
-    failure 1
-  )

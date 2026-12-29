@@ -29,7 +29,7 @@ checker as the fixtures, [generator request P](../../../lyren/generate/program.m
 the host runtime, a wide binder and the process linker. The comparator no
 longer links the parser or the shared guard reader.
 
-The driver runs `observe --scenario DIR/ ID` for scenarios and pins and
+The [group program](groups.lyr) runs `observe --scenario DIR/ ID` for scenarios and pins and
 `observe --adjacent DIR/ ID` for adjacent cases, with the fixture on stdin.
 The program writes the tree to `defaults-image` and the checked
 image to `next-checked` under that directory. The first `C` request carries
@@ -53,16 +53,19 @@ line only after success. For separate checks, `observe --check DIR/`
 prints the verdict and `observe --run DIR/` runs the last checked image.
 
 With one argument, `rows`, `cases` or `pins`, the comparator writes that
-group's fixture ids in replay order. The driver reads `rows` and `cases`
-once and uses the same names to run the filters and append the
-corresponding sources. With no argument the comparator reads the
-resulting stream.
+group's fixture ids in replay order. With no argument the comparator
+reads the stream produced by `groups DIR/ --input`. The group program
+asks for `rows` and `cases` once each. It writes the verdicts and runs,
+then both JSONL files, then the sources in the original group order.
+The request filter's `--copy` mode copies each file without a prefix or
+an extra newline.
 
-The [group program](groups.lyr) reads `pins` and checks the pinned
-fixtures in order. Spaces and line breaks separate names. An empty
-list or one longer than 65536 bytes fails. The program waits for each
-child before starting the next one because the filters share image
-files. The driver checks the status, stderr and complete pin listing.
+`groups DIR/` reads `pins` and checks the pinned fixtures in order.
+Spaces and line breaks separate names. An empty list or one longer
+than 65536 bytes fails. The program waits for each child before starting
+the next one because the filters share image files. The driver checks
+the status, stderr and both listings. A pin list containing only
+separators produces no lines and fails the comparison with `pins.txt`.
 
 For each row the replay reads `expect`, finds the program whose first
 line names that id and lists the verdict. The fixture lists supply no
@@ -312,7 +315,7 @@ cmp "$w/run-input" "$w/evaluation"
 cmp "$w/reference" "$w/actual"
 ```
 
-Run the pin group with the same tools in a fresh directory. The
+Run both group commands with the same tools in a fresh directory. The
 trailing slash separates the directory from each tool name.
 
 ```bash
@@ -326,6 +329,8 @@ for pair in lsp_parse:parse lsp_check:check lsp_settle:settle \
             next_run:evaluate next_observe:observe; do
   ln -s "$(cd "$tools" && pwd)/${pair%:*}" "$dir/defaults-${pair#*:}"
 done
+"$w/groups" "$dir/" --input > "$dir/input"
+cmp "$w/input" "$dir/input"
 "$w/groups" "$dir/" > "$dir/pins"
 cmp tests/compiler/defaults/pins.txt "$dir/pins"
 ```

@@ -12,14 +12,13 @@ let env.s0.mem.(alloc, bytes, size)
 let env.deps.compiler.backends.native.host_process.(host_close, host_fork)
 let env.deps.compiler.backends.native.process.(argc, process_exit, select_output)
 let env.deps.driver.native.host.(append_bytes, arg, argv, exited, failed, no_args)
-let env.deps.driver.native.host.(open_file, read_file, signaled, spawn, wait_process)
+let env.deps.driver.native.host.(open_file, signaled, spawn, wait_process)
 let env.package.compiler.native.checker.(check_image, joined_checkers)
 let env.package.compiler.native.checker.(joined_tool, next_filter, next_filters)
 let env.package.compiler.native.checker.(settle_image)
 let env.package.compiler.native.checks.(checked, expect, expect_exit, identical)
 let env.package.compiler.native.checks.(path_arg, require, show, unexpected)
 let env.package.compiler.native.run.(compile_wide, make_program, run)
-let env.package.compiler.native.texts.(list_entry_at, no_entry, one_entry, slice)
 let env.package.compiler.native.units.(append_files, join_unit, source_part)
 let env.package.compiler.native.units.(source_parts, source_paths, write_part)
 
@@ -36,19 +35,6 @@ let capture : bytes -> argv -> bytes -> bytes -> bytes -> u32 :=
           let _ := source_part 2 (alloc 4096) error;
           unexpected step " exit " n
         )
-  )
-
-// Ask for each group once. The same bytes select the runs and the sources
-// that follow them in the comparator's input.
-let fixture_names : bytes -> bytes -> bytes -> bytes :=
-  | dir buffer group -> (
-    let exe  := append_bytes dir "defaults-compare";
-    let out  := append_bytes dir "defaults-names";
-    let args := arg (exe, arg (group, no_args));
-    let _    := capture dir args "/dev/null" out group;
-    let n    := checked (read_file out buffer) out;
-    let _    := require (0 < n) "empty fixture group";
-    slice buffer 0 n
   )
 
 // The full programs share the fixture filters, generator and wide binder.
@@ -180,46 +166,14 @@ let build_tools : bytes -> bytes -> (bytes, bytes) -> bytes -> bytes -> bytes ->
       | _ -> expect_exit pid 0 "defaults tools"
   )
 
-// Append only complete lines. The full program decides whether to run
-// the fixture and combines its verdict and observation.
-let run_fixture : bytes -> bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
-  | dir buffer mode listing id path -> (
-    let exe    := append_bytes dir "defaults-run";
-    let inputs := arg (dir, arg (id,   no_args));
-    let args   := arg (exe, arg (mode, inputs));
-    let line   := append_bytes dir "defaults-line";
-    let _      := capture dir args path line id;
-    source_part listing buffer line
-  )
-
-let run_fixtures :
-  bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | dir buffer base names mode listing i -> match list_entry_at names i with
-      | no_entry -> 0
-      | one_entry (id, next) -> (
-        let path := append_bytes base (append_bytes id ".lyr");
-        let _    := run_fixture dir buffer mode listing id path;
-        run_fixtures dir buffer base names mode listing next
-      )
-
-// The verdicts and runs come first, then the rows, then every fixture.
-// Each fixture names its row in its first line. Adjacent cases are only
-// checked.
-let comparator_input : bytes -> bytes -> bytes :=
-  | dir buffer -> (
-    let scenarios := fixture_names dir buffer "rows";
-    let neighbors := fixture_names dir buffer "cases";
-    let path      := append_bytes dir "defaults-input";
-    let fd        := checked (open_file path 577 384) path;
-    let rows      := "lyren/.x/tests/defaults/";
-    let cases     := "tests/compiler/defaults/cases/";
-    let _         := run_fixtures dir buffer rows  scenarios "--scenario" fd 0;
-    let _         := run_fixtures dir buffer cases neighbors "--adjacent" fd 0;
-    let _         := source_part fd buffer "lyren/.x/tests/defaults.jsonl";
-    let _         := source_part fd buffer "tests/compiler/defaults/cases.jsonl";
-    let _         := source_parts fd buffer rows  scenarios 0;
-    let _         := source_parts fd buffer cases neighbors 0;
-    let _         := checked (host_close fd) path;
+// The group program asks for the two lists once each and writes the
+// complete replay input, from the first verdict to the last source.
+let comparator_input : bytes -> bytes :=
+  | dir -> (
+    let exe  := append_bytes dir "defaults-groups";
+    let args := arg (exe, arg (dir, arg ("--input", no_args)));
+    let path := append_bytes dir "defaults-input";
+    let _    := capture dir args "/dev/null" path "defaults input";
     path
   )
 
@@ -236,9 +190,9 @@ let check_pins : bytes -> u32 :=
 
 // The full program checks the comparator, then sends the real listing
 // to stdout on success or the partial listing to stderr on failure.
-let check_rows : bytes -> bytes -> u32 :=
-  | dir buffer -> (
-    let input   := comparator_input dir buffer;
+let check_rows : bytes -> u32 :=
+  | dir -> (
+    let input   := comparator_input dir;
     let compare := append_bytes dir "defaults-compare";
     let exe     := append_bytes dir "defaults-controls";
     let prefix  := append_bytes dir "defaults-prefix";
@@ -257,7 +211,7 @@ let main : u32 -> u32 :=
     let buffer := alloc 65536;
     let (parse, checkers, evaluator, observer) := next_filters dir;
     let _ := build_tools dir parse checkers evaluator observer buffer;
-    let _ := check_rows dir buffer;
+    let _ := check_rows dir;
     let _ := check_pins dir;
     show "construction rows and pins passed against the checker and the evaluator\n"
   )
