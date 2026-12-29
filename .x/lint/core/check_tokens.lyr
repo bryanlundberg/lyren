@@ -6,14 +6,15 @@ let env.core.(
   effect.(state),
   mem.(mut),
   num.(u8, u32),
+  option.(some),
   text.(str),
 )
 let env.tokens.(
   declaration, local_helper, other_name, public_name, role, is_helper, name_hash,
-  has_stranger, mark_pass, next_mark, outside_cycle, same_name, name_slot, label_byte,
-  label_end, line_of
+  has_stranger, mark_pass, next_mark, outside_cycle, row_fields, same_name, name_slot,
+  label_byte, label_end, line_of
 )
-let env.std.host.(exit, failure, success)
+let env.std.(encoding.binary.(little, u32_at), host.(exit, failure, success))
 
 let main : () -> exit / state :=
   | () -> (
@@ -201,7 +202,26 @@ let redirect : mut (slice u8) -> exit / state :=
     data[12] := u8 2;
     data[36] := u8 1;
     match outside_cycle data 1 2 4 16 0 4 with
-      | true  -> success
+      | true  -> fields ()
       | false -> failure 11
   )
   | _                                                  -> failure 12
+
+// Surround a reused row with sentinels. A short slice must not start
+// clearing the row. The last word is reserved for the table link.
+let fields : () -> exit / state :=
+  | () -> (
+    let b := mut [u8 7, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 8];
+    let short  := row_fields (mut b[0..20]) 1 258 513 3;
+    let before := u32 b[1] + u32 b[13];
+    let full   := row_fields (mut b[0..22]) 1 258 513 3;
+    let start  := u32_at little 1  b[0..22];
+    let stop   := u32_at little 5  b[0..22];
+    let kind   := u32_at little 9  b[0..22];
+    let caller := u32_at little 13 b[0..22];
+    let mark   := u32_at little 17 b[0..22];
+    match (short, before, full, start, stop, kind, caller, mark) with
+      | (false, 18, true, some 258, some 513, some 3, some 0, some 0)
+        when (u32 b[0] = 7) ∧ (u32 b[21] = 8) -> success
+      | _ -> failure 13
+  )
