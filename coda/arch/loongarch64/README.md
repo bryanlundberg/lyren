@@ -37,6 +37,11 @@ with those of an assembler.
 A branch with a condition gets 128 KiB far, and a jump or a call 128 MiB. That is more
 than the code of any module.
 
+When two conditions lead to the same distant target, the second may
+reach the jump left by the first. [The writer](../../machine/links.lyr)
+remembers the latest such jump only within one function. It always
+reserves both instructions when measuring forward distances.
+
 ## Floats
 
 A [float](../../graph/floats.md) is its bits in a register or slot for words, and an `f32`

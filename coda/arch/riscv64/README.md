@@ -46,7 +46,7 @@ A conditional branch to distant code that already stands skips a jump on
 the opposite condition. When another conditional needs the same destination,
 it can branch straight to that jump. The second test uses its own registers
 and condition. It reaches the first instruction of the jump, including the
-`auipc` of a far pair. [The writer](far.lyr) remembers only the last such
+`auipc` of a far pair. [The writer](../../machine/links.lyr) remembers the last
 jump and forgets it at the end of the function. The [measuring pass](../../machine/nearby.lyr)
 always reserves the full sequence. Sharing can only shorten the final layout,
 so a forward branch chosen from the measured distances still reaches.

@@ -51,6 +51,11 @@ value, `isel` chooses between 1 and 0.
 A branch with a condition gets 32 KiB far. Beyond that the opposite one goes around a jump,
 which gets 32 MiB far.
 
+When two conditions lead to the same distant target, the second may
+reach the jump left by the first. [The writer](../../machine/links.lyr)
+remembers the latest such jump only within one function. It always
+reserves both instructions when measuring forward distances.
+
 ## Floats
 
 A [float](../../graph/floats.md) is its bits in a register or slot for words, with anything

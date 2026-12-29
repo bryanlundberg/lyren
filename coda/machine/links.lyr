@@ -3,6 +3,7 @@
 //
 // The last four bytes of a branch hold the distance, or until then a count. That is how
 // many steps back the branch stands that waits for the same target in front of it, or 0.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -16,6 +17,8 @@ let env.package.arch.encoder
 let env.package.arch.distances
 
 let env.package.machine.kinds
+
+let env.package.machine.tables
 
 // The code of a module is counted in steps of so many bytes.
 let {pub} step := 4
@@ -93,10 +96,61 @@ let {pub} link_of : u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> number at - count
 
+// A far conditional leaves a complete unconditional jump immediately
+// behind it. A later branch to the same destination can take that jump
+// directly. Its condition and operands need not be the same.
+// These three words of tables.debts are free on all targets using links.lyr.
+// A function owns them only while it is being written, so no new turn
+// can reuse a previous function's jump.
+let active      := tables.debts
+
+let last_jump   := active + 4
+
+let destination := active + 8
+
+let {pub} begin : bytes -> u32 :=
+  | b -> (
+    let _ := cells.store4 b last_jump 0;
+    cells.store4 b active 1
+  )
+
+let {pub} finish : bytes -> u32 :=
+  | b -> cells.store4 b active 0
+
+// Measuring always writes the full sequence. No forward branch chosen by
+// nearby.lyr relies on the same sharing decisions in the second pass.
+// A zero answer asks the caller to emit the full sequence. The jump
+// in it starts one instruction past the condition, also on riscv64
+// where the jump itself can take two instructions.
+let {pub} relay : bytes -> u32 -> u32 -> u32 :=
+  | b target to -> match cells.load4 b active with
+    | 1 when cells.load4 b tables.measuring = 0 -> (
+      let at := cells.load4 b last_jump;
+      // Reach includes the most negative displacement. The jump must
+      // be strictly behind this branch, never the branch itself.
+      match at with
+        | 0 -> remember b target to
+        | _ when to - at - 1 < distances.short_reach ->
+          match cells.load4 b destination = target with
+            | true  -> at
+            | false -> remember b target to
+        | _                                          -> remember b target to
+    )
+    | _                                         -> 0
+
+let remember : bytes -> u32 -> u32 -> u32 :=
+  | b target to -> (
+    let _ := cells.store4 b last_jump (to + step);
+    let _ := cells.store4 b destination target;
+    0
+  )
+
 // The target is code that is already there.
 let {pub} back : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b w target to -> match distances.kind_of w with
     | kinds.jumps -> encoder.word b (aimed w to target) to
     | kinds.conditional -> match way_of w (target - to) with
       | direct   -> encoder.word b (aimed (bare w) to target) to
-      | too_long -> over b w 8 to |> back b distances.jump target
+      | too_long -> match relay b target to with
+        | 0  -> over b w 8 to |> back b distances.jump target
+        | at -> encoder.word b (aimed (bare w) to at) to

@@ -5,7 +5,6 @@
 //
 // A branch to code that stands takes this form only if it has to. One that goes forward
 // cannot know, so it stays short, and islands.lyr helps it if its target is too far.
-let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
@@ -14,7 +13,7 @@ let env.package.machine.kinds
 
 let env.package.machine.links
 
-let env.package.machine.tables
+let {pub} env.package.machine.links.(begin, finish)
 
 let env.package.arch.bank
 
@@ -29,50 +28,10 @@ let {pub} back : bytes -> u32 -> u32 -> u32 -> u32 :=
       | kinds.jumps       -> in_two b w target to
       | kinds.conditional -> through_jump b w target to
 
-// A far conditional leaves a complete unconditional jump immediately
-// behind it. A later branch to the same destination can take that jump
-// directly. Its condition and operands need not be the same.
-// These words are free on riscv64. Only a function that is being
-// written owns them. In particular no turn has to save the last jump.
-let active      := tables.debts
-
-let last_jump   := active + 4
-
-let destination := active + 8
-
-let {pub} begin : bytes -> u32 :=
-  | b -> (
-    let _ := cells.store4 b last_jump 0;
-    cells.store4 b active 1
-  )
-
-let {pub} finish : bytes -> u32 :=
-  | b -> cells.store4 b active 0
-
-// Measuring always writes the full sequence. No forward branch chosen by
-// nearby.lyr relies on the same sharing decisions in the second pass.
 let through_jump : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b w target to -> match cells.load4 b active with
-    | 1 when cells.load4 b tables.measuring = 0 -> (
-      let at := cells.load4 b last_jump;
-      // The signed branch displacement includes -4096. The distance
-      // must be strictly positive, so a jump never points to itself.
-      match at with
-        | 0 -> remember b w target to
-        | _ when to - at - 1 < distances.short_reach ->
-          match cells.load4 b destination = target with
-            | true  -> links.back b w at to
-            | false -> remember b w target to
-        | _                                          -> remember b w target to
-    )
-    | _                                         -> around b w target to
-
-let remember : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b w target to -> (
-    let _ := cells.store4 b last_jump (to + 4);
-    let _ := cells.store4 b destination target;
-    around b w target to
-  )
+  | b w target to -> match links.relay b target to with
+    | 0  -> around b w target to
+    | at -> links.back b w at to
 
 // The opposite branch goes around a jump in either form.
 let around : bytes -> u32 -> u32 -> u32 -> u32 :=

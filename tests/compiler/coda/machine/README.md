@@ -123,7 +123,10 @@ REQUEST | ASSEMBLY | CODE
 [encode.lyr](encode.lyr) answers the request. It names a function of the encoder
 and its numbers, and a variant of `requests` for each processor calls the
 function. The assembly was written from the meaning of the request.
-On riscv64, `repeat_if` emits two conditionals and reports just the second.
+On riscv64, ppc64le and loongarch64, [repeat_if](repeat.lyr) emits two
+conditionals and reports just the second. Its branch can reach a jump up
+to 4, 32 or 128 KiB behind it respectively. One instruction further back
+requires a fresh jump.
 The inputs give the distance back to the first jump, the distance to the
 second destination, an offset for the first destination and a mode. Mode 0
 writes normally, 1 measures, 2 starts a fresh function and 3 leaves it.
