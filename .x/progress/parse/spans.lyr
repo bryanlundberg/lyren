@@ -18,17 +18,17 @@ let {pub} find_text : bytes -> bytes -> u32 -> u32 -> u32 / diverge :=
 
 let {pub} starts_at : bytes -> u32 -> u32 -> bytes -> bool / diverge :=
   | input i end word when i ≤ end ∧ slice.len word ≤ end - i ->
-    equal_span input i word 0
+    equal_span input i word 0 (slice.len word)
   | _ _ _ _ -> false
 
-let equal_span : bytes -> u32 -> bytes -> u32 -> bool / diverge :=
-  | _ _ word j when j = slice.len word -> true
-  | input i word j when i < slice.len input ∧ j < slice.len word -> (
+let equal_span : bytes -> u32 -> bytes -> u32 -> u32 -> bool / diverge :=
+  | _ _ _ j stop when j = stop -> true
+  | input i word j stop when i < slice.len input ∧ j < slice.len word -> (
     match decide_bool (input[i] = word[j]) with
-      | true  -> equal_span input (i + 1) word (j + 1)
+      | true  -> equal_span input (i + 1) word (j + 1) stop
       | false -> false
   )
-  | _ _ _ _ -> false
+  | _ _ _ _ _ -> false
 
 let {pub} seek_byte : bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
   | input i end byte when i < end ∧ i < slice.len input -> (
@@ -141,3 +141,38 @@ let {pub} handoff_cells :
       | false -> (end, end, end, end, end, end)
       | true  -> (area, first, current, second, second + slice.len separator, end - 2)
   )
+
+let {pub} link_target := (
+  | absent_link
+  | target_span (u32, u32)
+)
+
+// A missing marker and an empty target at the end of a row differ.
+// Leave a missing closing parenthesis at end for the caller to diagnose.
+let {pub} marked_target : bytes -> bytes -> u32 -> u32 -> link_target / diverge :=
+  | row mark i end -> (
+    let at := find_text row mark i end;
+    match at < end with
+      | false -> absent_link
+      | true  -> (
+        let start := at + slice.len mark;
+        target_span (start, seek_byte row start end 41)
+      )
+  )
+
+// Only an entire LF-terminated manifest entry can name a test source.
+let {pub} listed_source : bytes -> bytes -> u32 -> u32 -> bool / diverge :=
+  | paths row start stop -> source_at paths row start stop 0
+
+let source_at : bytes -> bytes -> u32 -> u32 -> u32 -> bool / diverge :=
+  | paths row start stop i when i < slice.len paths -> (
+    let lf := seek_byte paths i (slice.len paths) 10;
+    match lf < slice.len paths ∧ decide_bool (lf - i = stop - start) with
+      | true  -> (
+        match equal_span paths i row start stop with
+          | true  -> true
+          | false -> source_at paths row start stop (lf + 1)
+      )
+      | false -> source_at paths row start stop (lf + 1)
+  )
+  | _ _ _ _ _ -> false

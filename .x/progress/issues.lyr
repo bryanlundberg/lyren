@@ -142,33 +142,20 @@ let queue_links : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // A decision row can name several issues and several files. Only sources
 // that have cases in the shard manifest participate in this index.
 let source_links : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b paths prefix i col cursor end n -> (
-    let mark := "](../tests/";
-    let at   := find_text b mark cursor end;
-    match at = end with
-      | true  -> n
-      | false -> (
-        let start := at + size mark;
-        let stop  := delimiter b start end 41;
-        let _     := ensure (stop < end) "Unclosed test link\n";
-        let next  := match starts_at b (stop - 4) end ".lyr" with
+  | b paths prefix i col cursor end n ->
+    match marked_target b "](../tests/" cursor end with
+      | absent_link -> n
+      | target_span (start, stop) -> (
+        let _    := ensure (stop < end) "Unclosed test link\n";
+        let next := match starts_at b (stop - 4) end ".lyr" with
           | true  -> (
-            let _ := known_source paths b start (stop - start) 0;
+            let known := listed_source paths b start stop;
+            let _     := ensure known "Unknown source in issue links\n";
             row_links b prefix i col "source" start stop n
           )
           | false -> n;
         source_links b paths prefix i col (stop + 1) end next
       )
-  )
-
-let known_source : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | rows b start width i -> match true with
-    | _ when size rows < i + width + 1  -> fail "Unknown source in issue links\n"
-    | _ when get (rows, i + width) = 10 ->
-      match equal_chunk rows i b start width with
-        | true  -> 0
-        | false -> known_source rows b start width (line_end rows i + 1)
-    | _ -> known_source rows b start width (line_end rows i + 1)
 
 let area_links : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b prefix i n -> match get (b, i) with
@@ -182,26 +169,18 @@ let area_links : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _   -> n
 
 let row_links : bytes -> bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b prefix i end kind a z n -> (
-    let at := find_text b prefix i end;
-    match at = end with
-      | true  -> n
-      | false -> (
-        let start := at + size prefix;
-        let stop  := delimiter b start end 41;
-        let id    := issue_number b start stop;
-        let m     := issue_link n id kind b a z;
-        row_links b prefix stop end kind a z m
-      )
-  )
+  | b prefix i end kind a z n -> match marked_target b prefix i end with
+    | absent_link -> n
+    | target_span (start, stop) -> (
+      let id := issue_number b start stop;
+      let m  := issue_link n id kind b a z;
+      row_links b prefix stop end kind a z m
+    )
 
 let linked_number : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b prefix i end -> (
-    let at := find_text b prefix i end;
-    match at = end with
-      | true  -> 0
-      | false -> issue_number b (at + size prefix) (delimiter b at end 41)
-  )
+  | b prefix i end -> match marked_target b prefix i end with
+    | absent_link               -> 0
+    | target_span (start, stop) -> issue_number b start stop
 
 let issue_number : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match read_issue b i end with

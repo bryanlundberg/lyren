@@ -73,6 +73,9 @@ adds an unknown ID and checks that the previous snapshot survives.
 The [indexer](issues.lyr) also reads the test file links and inclusive rule
 ranges under `Scope` in the [decision queue](../../lyren/.x/spec/39-open.md),
 and the issue links in the [handoff](../../.github/START_HERE.md#current-handoff).
+The [target reader](parse/check_targets.lyr) checks each linked test path
+against a whole line in the shard manifest. A decision row with several
+files and issues lists the issues in order for each file.
 An issue about a file appears once for that file. Only direct associations
 count as linked cases. Closing an issue leaves all claims unchanged.
 
