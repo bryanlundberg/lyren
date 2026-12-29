@@ -26,7 +26,7 @@ let main :=
     match text.cut "\r\n\r\n" (string.view mail) with
       | none -> println "missing headers"
       | some (head, body) -> (
-        let unfolded := text.replace "\r\n " " " head;
+        let unfolded := unfold head;
         let kind     := field "Content-Type" (string.view unfolded);
         let boundary := parameter "boundary" (string.view kind);
         parts (string.view boundary) body
@@ -46,6 +46,14 @@ let letter : () -> string :=
     let file    := "Content-Disposition: attachment; filename=\"menu.csv\"\r\n\r\n";
     let start   := "${from}${kind}${first}${quoted}${message}";
     "${start}${second}${encoded}${file}dGVhLDMK\r\n--b 1--\r\n"
+  )
+
+// A folded field continues after a space or a tab. Only unfold the headers:
+// the same bytes in a part's body count towards its size.
+let unfold : str -> string :=
+  | head -> (
+    let spaces := text.replace "\r\n " " " head;
+    text.replace "\r\n\t" " " (string.view spaces)
   )
 
 let parts : str -> str -> () / alloc, fail oom, log :=
@@ -78,14 +86,17 @@ let row := (
 let read : list row -> str -> list row / alloc, fail oom :=
   | rows part -> match text.cut "\r\n\r\n" part with
     | none -> cons (row (name := "", kind := "?", size := "damaged"), rows)
-    | some (head, body) -> (
+    | some (fields, body) -> (
+      let unfolded    := unfold fields;
+      let head        := string.view unfolded;
       let disposition := field "Content-Disposition" head;
       let name        := parameter "filename" (string.view disposition);
       let media       := field "Content-Type" head;
-      let kind        := match text.cut ";" (string.view media) with
-        | some (first, _) -> "${text.trim first}"
+      let type_name   := match text.cut ";" (string.view media) with
+        | some (first, _) -> text.trim first
         | none when string.view media = "" -> "text/plain"
-        | none -> media;
+        | none -> string.view media;
+      let kind   := ascii.lower type_name;
       let coding := field "Content-Transfer-Encoding" head;
       let size   := length (string.view coding) body;
       cons (row (name := name, kind := kind, size := size), rows)
