@@ -1,9 +1,12 @@
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
+let env.std.encoding.base64.(encode, standard)
 let env.deps.compiler.backends.native.host_process.(host_close)
 let env.deps.driver.native.host.(append_bytes, open_file)
-let env.package.compiler.book.content.(find_text, reject_change, whole_file)
-let env.package.compiler.native.checks.(checked, identical)
+let env.package.compiler.book.content.(reject_change, whole_file)
+let env.package.compiler.doc.preview.(matches, mutation_sites)
+let env.package.compiler.native.checks.(checked, fail, identical, require)
 let env.package.compiler.native.run.(compile, observe, observe_file, run)
 let env.package.compiler.native.units.(join, write_part)
 
@@ -23,13 +26,30 @@ let {super} check : bytes -> bytes -> bytes -> u32 :=
     let _          := observe dir tool "\x00asm\x01\x00\x00\x00"  1 "";
     let _          := observe dir tool "\x00asm\x01\x00\x00\x00x" 1 "";
     let _          := observe dir tool "\x00asm\x02\x00\x00\x00x" 1 "";
-    let _          := reject_modules dir tool wasm;
+    let module     := whole_file wasm;
+    let _          := reject_modules dir tool module;
     let _          := reject_command dir tool;
     let first      := append_bytes dir "letters-offline.html";
     let second     := append_bytes dir "letters-again.html";
     let _          := run dir tool wasm first  0;
     let _          := run dir tool wasm second 0;
-    identical first second
+    let _          := identical first second;
+    check_preview (whole_file first) module
+  )
+
+let check_preview : bytes -> bytes -> u32 :=
+  | html module -> (
+    let guide   := whole_file "tests/compiler/doc/letters.html";
+    let panel   := whole_file "tests/compiler/doc/panel.html";
+    let tags    := ("<main>\n", "<section>\n", "</main>\n");
+    let start   := "<script type=\"module\">\nconst binary = atob('";
+    let script  := (start, "')\n");
+    let encoded := encode standard module;
+    let ok      := matches html guide panel encoded tags script;
+    let _       := require ok "Offline letters preview";
+    match matches html guide panel "" tags script with
+      | true  -> fail "Accepted a missing preview module"
+      | false -> 0
   )
 
 let check_encoding : bytes -> bytes -> u32 :=
@@ -44,11 +64,12 @@ let check_encoding : bytes -> bytes -> u32 :=
 // Change one field at a time on the real folded preview. Every rejection
 // must leave stdout empty, including a failure in the last function.
 let reject_modules : bytes -> bytes -> bytes -> u32 :=
-  | dir tool wasm -> (
-    let buf       := whole_file wasm;
-    let read_name := find_text buf "read" 0;
+  | dir tool buf -> (
+    let pages := "\x05\x04\x01\x01\x11\x11";
+    let (found, sites) := mutation_sites buf ("read", "write", pages, "run");
+    let _ := require found "Preview module fields";
+    let (read_name, output, memory, entry) := sites;
     let _         := reject_change dir tool buf read_name 82;
-    let output    := find_text buf "write" read_name;
     let _         := reject_change dir tool buf (output + 6) 0;
     let functions := output + 7;
     let _         := reject_change dir tool buf functions 8;
@@ -56,20 +77,18 @@ let reject_modules : bytes -> bytes -> bytes -> u32 :=
 
     // The preview has a two-byte section size. A zero high group
     // makes it nonminimal. Continuing into the count exceeds three bytes.
-    let _      := reject_change dir tool buf (functions + 2) 0;
-    let _      := reject_change dir tool buf (functions + 2) 128;
-    let memory := find_text buf "\x05\x04\x01\x01\x11\x11" functions;
-    let _      := reject_change dir tool buf (memory + 5) 32;
-    let entry  := find_text buf "run" memory;
-    let _      := reject_change dir tool buf entry 82;
-    let _      := reject_change dir tool buf (entry + 4) 9;
-    let _      := reject_change dir tool buf (entry + 5) 8;
-    let _      := reject_change dir tool buf (size buf - 1) 0;
-    let _      := observe dir tool (append_bytes buf "\x00") 1 "";
-    let short  := append_bytes dir "short.wasm";
-    let fd     := checked (open_file short 577 384) short;
-    let _      := write_part fd buf 0 (size buf - 1);
-    let _      := checked (host_close fd) short;
+    let _     := reject_change dir tool buf (functions + 2) 0;
+    let _     := reject_change dir tool buf (functions + 2) 128;
+    let _     := reject_change dir tool buf (memory    + 5) 32;
+    let _     := reject_change dir tool buf entry 82;
+    let _     := reject_change dir tool buf (entry + 4) 9;
+    let _     := reject_change dir tool buf (entry + 5) 8;
+    let _     := reject_change dir tool buf (size buf - 1) 0;
+    let _     := observe dir tool (append_bytes buf "\x00") 1 "";
+    let short := append_bytes dir "short.wasm";
+    let fd    := checked (open_file short 577 384) short;
+    let _     := write_part fd buf 0 (size buf - 1);
+    let _     := checked (host_close fd) short;
     observe_file dir tool short 1 ""
   )
 

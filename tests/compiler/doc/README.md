@@ -60,6 +60,15 @@ status 1 and exactly the indicated diagnostic with LF. Never lower these outputs
 | [raw_language.lyr](types/raw_language.lyr) | E11@763 |
 | [raw_link.lyr](types/raw_link.lyr) | E11@762 |
 
+## Offline letters
+
+Suite 13 compares two renders of the offline guide. It also checks the
+heading and sections against [the static guide](letters.html), with
+[the picker](panel.html) inserted before the first section. The choices
+follow the same order as the chapters. The script must start with the
+standard Base64 spelling of the exact preview module. The [reader](preview/preview.lyr)
+also locates the fields changed by the rejection cases before any edit.
+
 ## Source filter boundaries
 
 Check the build-time filter separately. Hex pairs below denote input bytes.

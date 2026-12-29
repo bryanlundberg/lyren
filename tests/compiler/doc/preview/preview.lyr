@@ -1,0 +1,93 @@
+// The offline guide inserts a picker before the first section and the
+// module script directly after main. Compare the unchanged parts with
+// the static guide, keeping its headings and sample code byte for byte.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+let env.std.text.rules.substrings.(is_at, next_span)
+
+let {pub} matches :
+  bytes -> bytes -> bytes -> bytes -> (bytes, bytes, bytes) -> (bytes, bytes) ->
+    bool / diverge :=
+  | html guide panel encoded (main, section, close) script -> (
+    match next_span main guide 0 with
+      | some (_, start) -> (
+        match next_span main html 0 with
+          | some (_, at) ->
+            compare_guide html guide panel encoded (section, close) script start at
+          | none -> false
+      )
+      | none -> false
+  )
+
+let compare_guide :
+  bytes -> bytes -> bytes -> bytes -> (bytes, bytes) -> (bytes, bytes) -> u32 -> u32 ->
+    bool / diverge :=
+  | html guide panel encoded (section, close) script start at -> (
+    match next_span section guide start with
+      | some (first, _) when equal_run html guide at start first -> (
+        let picker := at + (first - start);
+        match is_at panel html picker with
+          | true  -> (
+            let body := picker + slice.len panel;
+            match next_span close guide first with
+              | some (_, end) when equal_run html guide body first end ->
+                module_at html encoded script (body + (end - first))
+              | _                                                      -> false
+          )
+          | false -> false
+      )
+      | _                                                        -> false
+  )
+
+let equal_run : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | _ _ _ i end when i = end -> true
+  | html guide at i end when at < slice.len html ∧ i < slice.len guide -> (
+    match decide_bool (html[at] = guide[i]) with
+      | true  -> equal_run html guide (at + 1) (i + 1) end
+      | false -> false
+  )
+  | _ _ _ _ _ -> false
+
+let module_at : bytes -> bytes -> (bytes, bytes) -> u32 -> bool :=
+  | html encoded (opening, close) i when is_at opening html i -> (
+    let start := i + slice.len opening;
+    match is_at encoded html start with
+      | true  -> is_at close html (start + slice.len encoded)
+      | false -> false
+  )
+  | _ _ _ _ -> false
+
+// Locate the fields changed by the negative controls in the original
+// module. Check the last byte needed at each site before changing any.
+let {pub} mutation_sites :
+  bytes -> (bytes, bytes, bytes, bytes) -> option (u32, u32, u32, u32) / diverge :=
+  | wasm (input, output, memory, entry) -> (
+    match next_span input wasm 0 with
+      | some (read, next) -> (
+        match next_span output wasm next with
+          | some (write, end) when 5 ≤ slice.len wasm - end ->
+            last_sites wasm (memory, entry) end read write
+          | _                                               -> none
+      )
+      | none -> none
+  )
+
+let last_sites :
+  bytes -> (bytes, bytes) -> u32 -> u32 -> u32 ->
+    option (u32, u32, u32, u32) / diverge :=
+  | wasm (memory, entry) start read write -> (
+    match next_span memory wasm start with
+      | some (mem, next) -> (
+        match next_span entry wasm next with
+          | some (run, end) when 3 ≤ slice.len wasm - end ->
+            some (read, write, mem, run)
+          | _                                             -> none
+      )
+      | none -> none
+  )
