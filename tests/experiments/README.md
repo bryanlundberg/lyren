@@ -170,9 +170,11 @@ replay each change separately.
 
 ## [4074](https://github.com/ubugeeei-prod/lyren/issues/4074) · Timing of corrective feedback
 
-[phases.lyr](phases.lyr) tests involutions on all eight bit triples against
-an independent reversal table. Each of four proposals gets eight checks
-and eight replays. Store the output and both verdicts before responding.
+[phases.lyr](phases.lyr) runs in the full dialect. Give it `I` for immediate
+feedback or `D` for deferred feedback. Each of four proposals gets eight
+checks and eight replays. The first pass records the input, output and
+verdict against an independent reversal table for all eight bit triples.
+The second pass repeats both checks before reporting a witness.
 Each witness line gives candidate, input and observed output. A failure
 of involution or a replay mismatch stops the run.
 
