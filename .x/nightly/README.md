@@ -43,6 +43,12 @@ that limit by reusing the full [substring reader](../../lyren/std/text/rules/sub
 for byte comparisons and the [word routines](../../lyren/std/num/words/words.lyr)
 for both parsing and writing serial numbers.
 
+The [reply reader](core/replies.lyr) belongs to the GitHub adapter.
+Both publishers use it, but the offline test driver only needs the
+[planner](core/refs.lyr). On a successful lookup the reader checks the
+metadata suffix. Only a failed command needs an HTTP status. Check both
+paths with `lyr exec --dialect full .x/nightly/core/check_replies.lyr`.
+
 The [mock CLI](mock.lyr) handles `release` first. For API calls the
 [endpoint reader](core/records.lyr) matches the entire second argument.
 The selected handler still checks every argument before recording the

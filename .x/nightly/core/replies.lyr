@@ -1,0 +1,87 @@
+// Only the publisher interprets GitHub replies. Keep this reader
+// out of the offline test driver, which launches a fixture publisher.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+)
+let env.std.text.rules.substrings.(is_at)
+
+let {pub} run_status := (
+  | wrong_run
+  | not_utc
+  | matching_run
+)
+
+// The run template puts exactly 20 timestamp bytes before the expected
+// event, branch and commit. Check those fields first to preserve diagnostics.
+let {pub} read_run : ref (slice u8) -> ref (slice u8) -> run_status :=
+  | data suffix
+    when 20 ≤ slice.len data
+      ∧ decide_bool (slice.len data - 20 = slice.len suffix)
+      ∧ is_at suffix data 20 -> (
+        match data[19] with
+          | 90 -> matching_run // Z
+          | _  -> not_utc
+      )
+  | _ _ -> wrong_run
+
+// Only a failed creation can ask for another lookup.
+let {pub} retry_reservation : u32 -> bool :=
+  | 409 -> true
+  | 422 -> true
+  | _   -> false
+
+let {pub} inspection := (
+  | published
+  | different_metadata
+  | missing_release
+  | lookup_failed
+)
+
+// The command result decides which part of the response matters.
+// A successful lookup needs no HTTP status, even for truncated headers.
+let {pub} read_inspection :
+  u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    ref (slice u8) -> inspection :=
+  | 0 data expected _ _ _ -> inspect_reply 0 0 data expected
+  | result data expected v20 v11 v2 ->
+    inspect_reply result (http_status data v20 v11 v2) data expected
+
+// A successful command must supply matching metadata. Only a failed
+// command can report that the tag has no release yet.
+let {pub} inspect_reply :
+  u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> inspection :=
+  | 0 _ data expected when release_matches data expected -> published
+  | 0 _ _ _   -> different_metadata
+  | _ 404 _ _ -> missing_release
+  | _ _ _ _   -> lookup_failed
+
+// The release command includes headers of variable length. Only the exact
+// final bytes describe the draft flag, prerelease flag and tag.
+let {pub} release_matches : ref (slice u8) -> ref (slice u8) -> bool :=
+  | data suffix when slice.len suffix ≤ slice.len data ->
+    is_at suffix data (slice.len data - slice.len suffix)
+  | _ _ -> false
+
+// Read just the three status bytes after a supported HTTP prefix. As in
+// the CLI adapter, neither a reason phrase nor a line break is required.
+// Zero cannot trigger a retry or indicate a missing release.
+let {pub} http_status :
+  ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> u32 :=
+  | data v20 _   _  when is_at v20 data 0 -> status_at data (slice.len v20)
+  | data _   v11 _  when is_at v11 data 0 -> status_at data (slice.len v11)
+  | data _   _   v2 when is_at v2  data 0 -> status_at data (slice.len v2)
+  | _ _ _ _ -> 0
+
+let status_at : ref (slice u8) -> u32 -> u32 :=
+  | data at when 3 ≤ slice.len data ∧ at ≤ slice.len data - 3 -> (
+    let hundreds := u32 data[at] - 48;
+    let tens     := u32 data[at + 1] - 48;
+    let units    := u32 data[at + 2] - 48;
+    match hundreds < 10 ∧ tens < 10 ∧ units < 10 with
+      | true  -> hundreds * 100 + tens * 10 + units
+      | false -> 0
+  )
+  | _ _ -> 0
