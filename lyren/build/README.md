@@ -326,7 +326,7 @@ export.
 
 What lyr keeps below `.work` may take 512 MiB. The [`cache` of a
 workspace](../std/build/README.md#workspaces) states another budget, and
-`--cache SIZE` before the command one for a single `build`, `run` or `test`:
+`--cache SIZE` before the command one for a single `build`, `run`, `exec` or `test`:
 
 ```sh
 lyr --cache 64MiB build
@@ -340,7 +340,8 @@ can go:
 
 - a product with its key, once no target of the workspace has its name;
 - the rows of a package that the workspace no longer lists;
-- the stamp of a lint rule, and the programs of file suites and of `--linked`.
+- the stamp of a lint rule, and the programs of file suites and of `--linked`;
+- a [cached file program](next.md) with its key, except the one about to run.
 
 Products of present targets, rows of present modules and files that lyr did not
 make always stay, even over the budget. A budget of 0 lets the rows and the plans

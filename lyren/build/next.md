@@ -442,6 +442,13 @@ the same, since two sources can have
 [one digest](../../tests/next/twins/README.md). Builds at the same time do not
 disturb each other, also those of one unit: the first one makes the program, and
 the others wait for it.
+The [cache budget](README.md#budget-of-the-cache) applies here too.
+File commands use the workspace budget if dialect discovery found it for
+the current directory, otherwise 512 MiB. An explicit `--dialect` skips that
+discovery. Pass `--cache SIZE` before the command to override either budget.
+A successful build can evict the cached pair after publishing its output.
+Before `run` or `exec` replaces the driver, it keeps the program about to
+start and its key even at zero budget. A later command can evict them.
 You can delete the directory when no build runs.
 
 `optimize.log` in the same place has [what the passes of Coda made of each
