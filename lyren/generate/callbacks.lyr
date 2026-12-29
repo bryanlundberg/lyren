@@ -239,25 +239,39 @@ let shown_letter : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // A literal as the first argument tells its clause, chapter 04: a numeral the one whose
 // first input writes a number type, true and false the one for bool, and a text literal
 // the one for str, which lends the literal, and else the one for string, which the
-// literal builds, as in MEM.TEXT.021 and 022. A second such clause tells nothing. Only
-// the words of the prelude are read, so no type that this generator lacks is lowered
-// on the way.
+// literal builds, as in MEM.TEXT.021 and 022. A text with holes builds a string. Where
+// each clause writes a word of the prelude first, the clauses of that type are the
+// group that the literal chooses, see overload_group. Otherwise a second such clause
+// tells nothing, and so does a second number type. Only the words of the prelude are
+// read, so no type that this generator lacks is lowered on the way.
 let literal_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b code start at -> match start with
     | 0 -> 0
     | _ -> (
       let literal := unwrapped b start;
       let clauses := first_child b (code_value g code);
-      let picked  := match true with
-        | _ when numeral_node b literal -> unique_number b clauses 0
-        | _ when true_word b literal    -> unique_word b clauses type_bool 0
-        | _ when false_word b literal   -> unique_word b clauses type_bool 0
+      let ty      := match true with
+        | _ when numeral_node b literal -> 0
+        | _ when true_word b literal    -> type_bool
+        | _ when false_word b literal   -> type_bool
         | _ when opposite (node_kind b literal = tree_string) -> 0
-        | _ when any_word b clauses type_str -> unique_word b clauses type_str    0
-        | _                                  -> unique_word b clauses type_string 0;
+        | _ when 0 < first_child b literal   -> type_string
+        | _ when any_word b clauses type_str -> type_str
+        | _                                  -> type_string;
+      let grouped := match ty with
+        | 0 -> false
+        | _ -> all_words b clauses;
+      let picked := match true with
+        | _ when numeral_node b literal -> unique_number b clauses 0
+        | _ when ty = 0                 -> 0
+        | _ when grouped                -> first_word b clauses ty
+        | _                             -> unique_word b clauses ty 0;
+      let chosen := match grouped with
+        | true  -> ty
+        | false -> 0;
       match picked with
         | 0 -> 0
-        | _ -> declared_overload g b code picked at
+        | _ -> declared_overload g b code picked chosen at
     )
 
 let unique_number : bytes -> u32 -> u32 -> u32 :=
@@ -277,6 +291,30 @@ let unique_word : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when 0 < clause_guard b clause -> 0
       | _ -> unique_word b (next_sibling b clause) ty clause
     | _                             -> unique_word b (next_sibling b clause) ty found
+
+// Whether each clause from this one on writes a word of the prelude as the type of its
+// first input, which known_type reads without lowering what this generator lacks.
+let all_words : bytes -> u32 -> bool :=
+  | b clause -> match clause with
+    | 0 -> true
+    | _ -> match prelude_written b (written_first b clause) with
+      | true  -> all_words b (next_sibling b clause)
+      | false -> false
+
+let prelude_written : bytes -> u32 -> bool :=
+  | b written -> match true with
+    | _ when written = 0               -> false
+    | _ when bool_word b written       -> true
+    | _ when 0 < number_word b written -> true
+    | _                                -> 0 < text_type b written
+
+// The first clause from this one on whose first input takes the type ty that the
+// prelude's bool, str or string writes.
+let first_word : bytes -> u32 -> u32 -> u32 :=
+  | b clause ty -> match clause with
+    | 0 -> 0
+    | _ when takes_word b clause ty -> clause
+    | _                             -> first_word b (next_sibling b clause) ty
 
 // Whether a clause from this one on takes the type ty first.
 let any_word : bytes -> u32 -> u32 -> bool :=
@@ -309,10 +347,12 @@ let written_first : bytes -> u32 -> u32 :=
       | 0       -> 0
       | written -> unwrapped b written
 
-// The declaration that runs the clause picked of the set code, as its index plus one.
-let declared_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b code picked at -> (
-    let index := overload_declaration g b (code - 1) picked at;
+// The declaration that runs the clause picked of the set code, as its index plus one,
+// with the clauses after it whose first input has the type ty, which chose it, or alone
+// where ty is zero.
+let declared_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b code picked ty at -> (
+    let index := overload_declaration g b (code - 1) picked ty at;
     match generation_failed g with
       | true  -> 0
       | false -> index + 1
@@ -360,8 +400,8 @@ let is_overload_clause : bytes -> bytes -> u32 -> bool :=
       | _ -> node_with b value tree_clauses overload_clause
   )
 
-// Choose the single unguarded clause of an overload set whose first input has
-// the type that the expected arrow gives. While a call still fills the row, a later
+// Choose the clauses of an overload set whose first input has the type that the
+// expected arrow gives, see overload_group. While a call still fills the row, a later
 // argument may give it, as u32 7 does in apply pick (u32 7). So the set stays open and
 // meets its arrow again, see meet_again.
 let meet_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -388,21 +428,19 @@ let select_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let clauses := first_child b (code_value g code);
-      let picked  := unique_clause g b clauses wanted 0;
+      let picked  := first_clause g b clauses wanted;
       match picked with
         | 0 -> 0
-        | _ -> declared_overload g b code picked at
+        | _ -> declared_overload g b code picked wanted at
     )
 
-// Skipping a matching guarded clause would select its fallback unconditionally.
-let unique_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b clause wanted found -> match clause with
-    | 0 -> found
-    | _ when clause_matches g b clause wanted -> match true with
-      | _ when 0 < found                 -> 0
-      | _ when 0 < clause_guard b clause -> 0
-      | _ -> unique_clause g b (next_sibling b clause) wanted clause
-    | _ -> unique_clause g b (next_sibling b clause) wanted found
+// The first clause whose first input has the type wanted, with which the group that
+// the type chooses begins.
+let first_clause : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b clause wanted -> match clause with
+    | 0 -> 0
+    | _ when clause_matches g b clause wanted -> clause
+    | _ -> first_clause g b (next_sibling b clause) wanted
 
 let clause_matches : bytes -> bytes -> u32 -> u32 -> bool :=
   | g b clause wanted -> (
@@ -417,17 +455,18 @@ let clause_matches : bytes -> bytes -> u32 -> u32 -> bool :=
       | _                                  -> known_type g b 0 written = wanted
   )
 
-let overload_declaration : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b owner clause at ->
-    find_overload g b (declared_name g owner) (declared_value g owner) clause
+let overload_declaration : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b owner clause ty at ->
+    find_overload g b (declared_name g owner) (declared_value g owner) clause ty
       (unit_count g) at
 
-let find_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b name whole clause index at -> match index < declared_count g with
+let find_overload :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b name whole clause ty index at -> match index < declared_count g with
       | true  -> match same_overload g b name clause index with
         | true  -> index
-        | false -> find_overload g b name whole clause (index + 1) at
-      | false -> make_overload g b name whole clause index at
+        | false -> find_overload g b name whole clause ty (index + 1) at
+      | false -> make_overload g b name whole clause ty index at
 
 let same_overload : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | g b name clause index -> match is_overload_clause g b index with
@@ -437,12 +476,15 @@ let same_overload : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
         | true  ->
           node_start b (first_child b (declared_value g index)) = node_start b clause
 
-let make_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b name whole clause index at -> match index = generate_declaration_limit with
+let make_overload :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b name whole clause ty index at -> match index = generate_declaration_limit with
       | true  -> exceeded g exceeded_declarations at
       | false -> (
-        let single := node_like g b clause 0 (first_child b clause) 0;
-        let group  := node_like g b whole overload_clause single 0;
+        let chain := match ty with
+          | 0 -> node_like g b clause 0 (first_child b clause) 0
+          | _ -> overload_group g b clause ty;
+        let group  := chosen_group g b whole clause chain;
         let record := declaration_record index;
         let kind   := match names_letter g b 0 group with
           | true  -> kind_template
@@ -457,6 +499,31 @@ let make_overload : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := store_word g 16 (index + 1);
         index
       )
+
+// The clauses from this one on whose first input has the type ty, copied: the group
+// that the type chooses, chapter 04, among which their guards choose in source order.
+let overload_group : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b clause ty -> match clause with
+    | 0 -> 0
+    | _ -> (
+      let rest := overload_group g b (next_sibling b clause) ty;
+      match clause_matches g b clause ty with
+        | true  -> node_like g b clause 0 (first_child b clause) rest
+        | false -> rest
+    )
+
+// The set of the chosen clauses. It starts where the first of them does, so that
+// same_overload finds it again, and clauses of one input join into one, see
+// clause_groups.lyr.
+let chosen_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b whole clause chain -> match node_like g b whole overload_clause chain 0 with
+    | 0     -> 0
+    | group -> (
+      let _ := store_word b (group + 4) (node_start b clause);
+      match form_of b group with
+        | one_typed -> joined_group g b group
+        | _         -> group
+    )
 
 let has_arrow_input : bytes -> bytes -> u32 -> bool :=
   | g b pattern -> match pattern with
