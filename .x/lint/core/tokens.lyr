@@ -1,0 +1,85 @@
+// The order rule reads a source terminated by NUL at end. For a word
+// return 97, for a mark its byte and for the end zero.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+)
+
+let {pub} token : ref (slice u8) -> u32 -> u32 -> (u32, u32, u32) :=
+  | data at end -> scan (end - at) data at end
+
+// Skipping a comment, a quoted span or one blank consumes at least a byte.
+let scan : u32 -> ref (slice u8) -> u32 -> u32 -> (u32, u32, u32) :=
+  | left data at end when 0 < left ∧ at < end ∧ at < slice.len data -> (
+    let x := u32 data[at];
+    match x with
+      | 34 -> scan (left - 1) data (quote_end data x (at + 1) false) end
+      | 39 -> scan (left - 1) data (quote_end data x (at + 1) false) end
+      | 47 when slash data (at + 1) -> scan (left - 1) data (line_end data at) end
+      | _ when x < 33               -> scan (left - 1) data (at + 1) end
+      | _ when in_word x            -> (97, at, word_end data (at + 1))
+      | _                           -> (x, at, at + 1)
+  )
+  | _ _ _ end -> (0, end, end)
+
+// A line feed or end of input closes an open quote. An escaped line
+// feed counts as part of the quote, as in the order rule.
+let quote_end : ref (slice u8) -> u32 -> u32 -> bool -> u32 :=
+  | data quote at escaped when at < slice.len data -> (
+    match u32 data[at] with
+      | 0                -> at
+      | _ when escaped   -> quote_end data quote (at + 1) false
+      | 10               -> at
+      | 92               -> quote_end data quote (at + 1) true
+      | x when x = quote -> at + 1
+      | _                -> quote_end data quote (at + 1) false
+  )
+  | _ _ at _ -> at
+
+let slash : ref (slice u8) -> u32 -> bool :=
+  | data at when at < slice.len data -> decide_bool (data[at] = 47)
+  | _ _ -> false
+
+let line_end : ref (slice u8) -> u32 -> u32 :=
+  | data at when at < slice.len data -> (
+    match data[at] with
+      | 0  -> at
+      | 10 -> at
+      | _  -> line_end data (at + 1)
+  )
+  | _ at -> at
+
+let in_word : u32 -> bool :=
+  | 95 -> true
+  | x  -> 127 < x ∨ x - 48 < 10 ∨ x - 65 < 26 ∨ x - 97 < 26
+
+let word_end : ref (slice u8) -> u32 -> u32 :=
+  | data at when at < slice.len data ∧ in_word (u32 data[at]) -> word_end data (at + 1)
+  | _ at -> at
+
+let {pub} is_word : u32 -> bool :=
+  | 97 -> true
+  | _  -> false
+
+let {pub} opens : ref (slice u8) -> u32 -> u32 -> bool :=
+  | _ 97 0 -> true
+  | data 97 start when 0 < start ∧ start - 1 < slice.len data ->
+    decide_bool (data[start - 1] = 10)
+  | _ _ _ -> false
+
+// A name behind a dot belongs to a module or a value. A name between
+// a parenthesis or comma and a colon is a label, even across comments.
+let {pub} no_use : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
+  | data at end before -> match before with
+    | 46 -> true
+    | 40 -> before_colon data at end
+    | 44 -> before_colon data at end
+    | _  -> false
+
+let before_colon : ref (slice u8) -> u32 -> u32 -> bool :=
+  | data at end -> (
+    let (mark, _, _) := token data at end;
+    decide_bool (mark = 58)
+  )

@@ -9,6 +9,8 @@ let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
+let env.x.lint.core.tokens.(is_word, no_use, opens, token)
+
 // One arena keeps a file as its bytes and a NUL, a row for each declaration of
 // the top level, the rows by their names, and the calls as pairs of rows. Rows
 // count from one, and zero is none.
@@ -250,63 +252,6 @@ let declare : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                         -> declare b stop end rows
   )
 
-// The kind of a token that is a word. Any other mark is its own byte.
-let a_word := 97
-
-// Read the token from i on past comments and text: its kind, its first byte
-// and the byte behind it. The kind is zero at the end.
-let token : bytes -> u32 -> u32 -> (u32, u32, u32) :=
-  | b i end -> match end - i with
-    | 0 -> (0, end, end)
-    | _ -> (
-      let x := get (b, i);
-      match x with
-        | 34 -> token b (quote_end b x (i + 1)) end
-        | 39 -> token b (quote_end b x (i + 1)) end
-        | 47 when get (b, i + 1) = 47 -> token b (line_end b i) end
-        | _ when x < 33               -> token b (i + 1) end
-        | _ when in_word x            -> (a_word, i, word_end b (i + 1))
-        | _                           -> (x, i, i + 1)
-    )
-
-// A line feed or the end closes an open quote.
-let quote_end : bytes -> u32 -> u32 -> u32 :=
-  | b quote i -> (
-    let x := get (b, i);
-    match x with
-      | 0  -> i
-      | 10 -> i
-      | 92 when 0 < get (b, i + 1) -> quote_end b quote (i + 2)
-      | _ when x = quote           -> i + 1
-      | _                          -> quote_end b quote (i + 1)
-  )
-
-let line_end : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 0  -> i
-    | 10 -> i
-    | _  -> line_end b (i + 1)
-
-let in_word : u32 -> bool :=
-  | x -> match x with
-    | 95                 -> true
-    | _ when 127 < x     -> true
-    | _ when x - 48 < 10 -> true
-    | _ when x - 65 < 26 -> true
-    | _                  -> x - 97 < 26
-
-let word_end : bytes -> u32 -> u32 :=
-  | b i -> match i with
-    | _ when in_word (get (b, i)) -> word_end b (i + 1)
-    | _                           -> i
-
-let opens : bytes -> u32 -> u32 -> bool :=
-  | b kind start -> match kind with
-    | _ when kind = a_word -> match start with
-      | 0 -> true
-      | _ -> get (b, start - 1) = 10
-    | _                    -> false
-
 // The kinds of a row. A helper is a function that nobody offers.
 let other   := 0
 
@@ -484,7 +429,7 @@ let link : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match kind with
       | 0 -> calls
       | _ when opens b kind start -> link b stop end (row + 1) kind calls
-      | _ when kind = a_word -> (
+      | _ when is_word kind -> (
         let found := half b (slot b start stop);
         let more  := match found with
           | 0 -> calls
@@ -493,22 +438,7 @@ let link : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _                               -> call b row found calls;
         link b stop end row kind more
       )
-      | _                    -> link b stop end row kind calls
-  )
-
-// A name behind a dot belongs to a module or a value, and one between a
-// parenthesis or comma and a colon is a label.
-let no_use : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b i end before -> match before with
-    | 46 -> true
-    | 40 -> before_colon b i end
-    | 44 -> before_colon b i end
-    | _  -> false
-
-let before_colon : bytes -> u32 -> u32 -> bool :=
-  | b i end -> (
-    let (mark, _, _) := token b i end;
-    mark = 58
+      | _                   -> link b stop end row kind calls
   )
 
 let call : bytes -> u32 -> u32 -> u32 -> u32 :=
