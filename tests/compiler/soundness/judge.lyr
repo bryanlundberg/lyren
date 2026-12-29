@@ -13,7 +13,7 @@ let env.package.compiler.native.checks.(checked, digits, save)
 let env.package.compiler.native.texts.(list_entry_at, no_entry, one_entry, slice)
 let env.package.compiler.native.units.(source_part, write_part)
 let env.package.compiler.soundness.heads.(any_refusal, a_proof, expectation)
-let env.package.compiler.soundness.heads.(expected, head_value, modules)
+let env.package.compiler.soundness.heads.(expected, head_value, modules, use_header)
 let env.package.compiler.soundness.heads.(no_expectation, this_end, this_verdict)
 let env.package.compiler.soundness.texts.(concat, ends_with, line_at, place_of)
 let env.package.compiler.soundness.texts.(same_text, starts_with)
@@ -74,21 +74,30 @@ let {super} verdict_of : bytes -> verdict :=
     | _ when starts_with line "rejected " -> rejects
     | _                                   -> withholds
 
+// Unlike a twin, an ordinary use case must run natively too.
+let {super} use_case : bytes -> bytes -> u32 :=
+  | part text -> match use_header text with
+    | false -> stop part ["expected one use and one expect: value V"]
+    | true  -> checked_program part text true
+
 // Send a program through every stage of the next dialect.
 let {super} program : bytes -> bytes -> u32 :=
-  | part text -> (
+  | part text -> checked_program part text false
+
+let checked_program : bytes -> bytes -> bool -> u32 :=
+  | part text need_native -> (
     let _    := save (append_bytes part "program") (append_bytes (before text) text);
     let _    := must part "parse" "I" "program";
     let line := checked_line part;
     match verdict_of line with
-      | accepts   -> run_accepted part (expected text)
-      | rejects   -> run_refused part (expected text) line
-      | withholds -> run_refused part (expected text) line
+      | accepts   -> run_accepted part (expected text) need_native
+      | rejects   -> run_refused  part (expected text) line
+      | withholds -> run_refused  part (expected text) line
   )
 
-let run_accepted : bytes -> expectation -> u32 :=
-  | part wanted -> match wanted with
-    | this_end words -> ended part words
+let run_accepted : bytes -> expectation -> bool -> u32 :=
+  | part wanted need_native -> match wanted with
+    | this_end words -> ended part words need_native
     | any_refusal    -> accepted part
     | this_verdict _ -> accepted part
     | a_proof        -> stop part ["only a proof is accepted, say which value it has"]
@@ -188,8 +197,8 @@ let accepted : bytes -> u32 :=
   )
 
 // A twin has to end with these words, in the evaluator and natively.
-let ended : bytes -> bytes -> u32 :=
-  | part words -> (
+let ended : bytes -> bytes -> bool -> u32 :=
+  | part words need_native -> (
     let line := evaluate part;
     let told := match starts_with words "value " with
       | true  -> line
@@ -198,7 +207,9 @@ let ended : bytes -> bytes -> u32 :=
       | true  -> 0
       | false -> stop part ["the evaluator says ", line];
     match natively part with
-      | not_native _ -> evaluated
+      | not_native why -> match need_native with
+        | true  -> stop part ["no native run: ", why]
+        | false -> evaluated
       | ran_native (code, out) -> match code with
         | 0 when ends_with out (native_end words) -> native
         | _ -> stop part ["the native program says ", last_line out,

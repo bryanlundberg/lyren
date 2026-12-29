@@ -1,7 +1,7 @@
 // Suite 70 runs the attacks of tests/soundness. The README there says what the head of
 // an attack holds. The suite looks for the files itself, so a new one needs no list.
 // It goes through all of them and then names each one that is wrong. Then it does the
-// same for the programs of other corpora, see corpora.lyr.
+// same for the use cases of tests/programs and the programs of other corpora.
 let env.memory := 4
 
 let env.core.bool.(bool, false, true)
@@ -37,9 +37,11 @@ let main : u32 -> u32 :=
     let _      := tools.built dir;
     let held   := attacks_hold dir;
     let sealed := contents_hold dir;
+    let used   := use_cases dir;
     let differ := corpus dir;
     let _      := require held   "an attack or a twin is wrong";
     let _      := require sealed "a container hides what it holds";
+    let _      := require used   "a use case did not give its value in both runs";
     require (differ = 0) "the evaluator and the native program differ"
   )
 
@@ -87,18 +89,38 @@ let attacks : bytes -> u32 :=
       | _ -> 1
   )
 
+// A use case promises a value from both runs. No entry of evaluated.txt
+// excuses a missing native result.
+let use_cases : bytes -> bool :=
+  | dir -> (
+    let _     := require (heads.checks_uses ()) "use case headers";
+    let files := ["tests/programs", "!", "-name", ".config.lyr"];
+    let codes := program_codes dir files;
+    let ran   := how_many codes judge.native 0 0;
+    let _     := show (concat ["use cases: ", digits ran, " of ", digits (size codes)]);
+    let _     := show " gave the expected value in both runs\n";
+    let _     := require (0 < size codes) "no use case found";
+    ran = size codes
+  )
+
+let program_codes : bytes -> [bytes] -> bytes :=
+  | dir search -> (
+    let programs := ["-type", "f", "-name", "*.lyr", "-print"];
+    let args     := words_of search (words_of programs no_args);
+    let words    := from_system "find" args;
+    let paths    := sorted_paths dir words;
+    let count    := lines_of paths 0 0;
+    let _        := work_from dir paths 0;
+    let codes    := gathered dir (alloc count) 0;
+    let _        := show_failures dir 0;
+    codes
+  )
+
 // Compare both runs of the programs of other corpora and give how many differ.
 let corpus : bytes -> u32 :=
   | dir -> (
     let _ := require (corpora.compares_pieces ()) "other stands for more than a piece";
-    let programs := ["-type", "f", "-name", "*.lyr", "-print"];
-    let words    := from_system "find" (words_of corpora.roots
-      (words_of programs no_args));
-    let paths := sorted_paths dir words;
-    let count := lines_of paths 0 0;
-    let _     := work_from dir paths 0;
-    let codes := gathered dir (alloc count) 0;
-    let _     := show_failures dir 0;
+    let codes := program_codes dir corpora.roots;
     let same  := how_many codes judge.native    0 0;
     let alone := how_many codes judge.evaluated 0 0;
     let bad   := how_many codes judge.wrong     0 0;
@@ -285,7 +307,9 @@ let judged : bytes -> bytes -> u32 :=
 let judge_path : bytes -> bytes -> u32 :=
   | part path -> match starts_with path root with
     | true  -> judge_file part path
-    | false -> corpora.compared part path
+    | false -> match starts_with path "tests/programs/" with
+      | true  -> judge.use_case part (judge.read_text path)
+      | false -> corpora.compared part path
 
 let judge_file : bytes -> bytes -> u32 :=
   | part path -> (

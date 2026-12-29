@@ -69,6 +69,10 @@ a file starts with `// R101: ` and says what the rule makes of it. List a new
 directory in [groups.txt](next/rules/groups.txt), and the CLI harness replays it and
 the [report](../.x/coverage.md#rules-and-their-evidence) counts it.
 
+Keep ordinary full-dialect programs with a known result in
+[programs](programs/README.md). Suite 70 requires both the interpreter and the
+native program to give that result.
+
 See [soundness](soundness/README.md) for programs that try to get something wrong past a
 checker. Add one there for each hole that is found.
 
