@@ -295,6 +295,12 @@ rule 2 premise by adding their weights. Stop a group before unsigned
 overflow. The original adapter checks the boundary cases again without
 the counter. No change to the kernel or either replay is required.
 
+The short 4076 run checks [the grouping cases](weight_cases.lyr) in both
+full Lyren engines. Its [reader](solver.lyr) uses one byte per word for
+small examples. For `sharing`, the runner lowers only the grouping code
+and inserts it into the temporary printer. The printer's own
+`solver.word` reads the actual 32-bit words from the solver arena.
+
 Start with x ≤ 1. At depth d, prove 2ᵈx ≤ 2ᵈ by citing the previous step
 twice. Each row below uses the same certificate in both builds.
 Only 00 from the two replays together with K from the kernel counts.
