@@ -106,13 +106,13 @@ let supply_operands : bytes -> u32 -> u32 -> u32 :=
   | b call head -> (
     let first  := next_sibling b head;
     let second := next_sibling b first;
-    let inner  := operator_head b head;
+    let inner  := plain_head b head;
     match second with
       | 0 when node_kind b inner = tree_apply -> (
         let name := first_child b inner;
         let left := next_sibling b name;
         let _    := match next_sibling b left with
-          | 0 -> supply_operator b call (operator_head b name) left first
+          | 0 -> supply_operator b call (plain_head b name) left first
           | _ -> 0;
         match node_kind b call with
           | 6 -> close_prefix b inner
@@ -127,11 +127,6 @@ let close_prefix : bytes -> u32 -> u32 :=
     let _ := store_word b (first_child b inner + 16) 0;
     put (b, inner, tree_group)
   )
-
-let operator_head : bytes -> u32 -> u32 :=
-  | b head -> match node_kind b head with
-    | 8 when opposite (in_braces b head) -> operator_head b (first_child b head)
-    | _                                  -> head
 
 // Parentheses around a prefix in ((_ - _) x) y do not save a function.
 // Join the operands only after checking the name and the full arity.
@@ -279,8 +274,27 @@ let call_stages : bytes -> u32 -> u32 -> u32 :=
       let _ := match node_kind b node with
         | 6 when node_detail b node = token_pipe -> pipe_stage b node
         | _                                      -> 0;
+      let _ := match node_kind b node with
+        | 7 -> name_callee b node (first_child b node)
+        | _ -> 0;
       call_stages b (node + 20) last
     )
+
+// A bare name under parentheses is still the callee. After pipe_stage
+// the outer group carries the argument list in both (t) x and x |> (t).
+// Only the name moves into place. In x |> (f y) the call stays grouped.
+let name_callee : bytes -> u32 -> u32 -> u32 :=
+  | b call head -> match node_kind b head with
+    | 8 -> (
+      let name := plain_head b head;
+      match node_kind b name with
+        | 1 -> (
+          let _ := store_word b (name + 16) (next_sibling b head);
+          store_word b (call + 12) name
+        )
+        | _ -> 0
+    )
+    | _ -> 0
 
 // A signature gives the clauses of its value the types that they leave out.
 // In let same : a -> a := | x -> x the name x, a leaf before, takes its type

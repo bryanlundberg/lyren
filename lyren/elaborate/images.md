@@ -40,7 +40,11 @@ arena.lyr and the slot after the inputs answer as if the clause had written
 them, and only the checker asks `writes_result` of tree.lyr. A pipeline
 `x |> f a` becomes the call `f a x` there, so no reader needs a rule for it
 but the order: its detail says that `x` runs first, and `piped_input` of
-arena.lyr gives that input. An operator in parentheses, as `(_ + _)`,
+arena.lyr gives that input. When the callee is a name in ordinary parentheses,
+the call points directly at the name. This keeps [conversions and constructors](
+../../tests/next/rules/numbers/grouped_conversions.lyr) the same in `(u32) x`,
+`x |> (u32)` and `u32 x`. In `x |> (f a)` the callee is a call, so the group stays.
+An operator in parentheses, as `(_ + _)`,
 becomes the clause that it stands for, and a call of it with both inputs the
 infix expression, see [operators.md](operators.md). `comptime e` becomes a
 group that `stage_mark` of arena.lyr tells apart, see
