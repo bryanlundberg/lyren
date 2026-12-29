@@ -27,6 +27,13 @@ from the root. The [check](core/check.lyr) exits silently with status zero.
 It covers decimal prefixes, the second colon in an upstream timing line,
 a tick across a second boundary and the one-hour limit.
 
+The [sample table](core/samples.lyr) reserves each row's first word for
+the executable and keeps measured times in ascending order after it.
+Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_samples.lyr`
+to check the warmup, ascending and descending values, ties and a short row.
+The [test](core/check_samples.lyr) reads the words with the binary library
+and checks the bytes beside the row as well.
+
 ## Native process probe
 
 The [native report](native.lyr) uses the [comparison driver](../compare.lyr)
