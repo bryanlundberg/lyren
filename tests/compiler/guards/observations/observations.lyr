@@ -1,0 +1,132 @@
+// The comparator owns a single buffer with many lines. All spans are
+// bounded by the current line, including the end of a decimal field.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+let {pub} observation := (
+  | observed_run (u32, u32, u32)
+  | incomplete_run
+)
+
+let {pub} location := (
+  | guard_offset u32
+  | missing_offset
+)
+
+// Every fixture needs a verdict. Counting all lines also exposes a second
+// verdict hidden behind the first matching id, or a line with no fixture.
+let {pub} verdict_rows : bytes -> u32 -> (u32, u32) / diverge :=
+  | input n -> partition_rows input 0 n 0 0
+
+let partition_rows : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) / diverge :=
+  | input i n start count when i < n ∧ n ≤ slice.len input -> (
+    match input[i] with
+      | 123 when start = i -> (i, count)
+      | 10                 -> partition_rows input (i + 1) n (i + 1) (count + 1)
+      | _                  -> partition_rows input (i + 1) n start count
+  )
+  | _ _ n _ count -> (n, count)
+
+// Request R prints the entry count, selected arms, drops and result in
+// that order. The listing checks the exact drops and value separately.
+let {pub} read_run :
+  bytes -> u32 -> u32 -> (bytes, bytes, bytes, bytes) -> observation / diverge :=
+  | line start stop (entries, arms, drops, value)
+    when label line start stop entries -> (
+      match decimal line (start + slice.len entries) stop with
+        | some (count, end) when label line end stop arms -> (
+          let body := end + slice.len arms;
+          let next := word_stop line body stop;
+          match next with
+            | _ when body < next ∧ label line next stop drops -> (
+              match has_value line (next + slice.len drops) stop value with
+                | true  -> observed_run (count, body, next)
+                | false -> incomplete_run
+            )
+            | _                                               -> incomplete_run
+        )
+        | _                                               -> incomplete_run
+    )
+  | _ _ _ _ -> incomplete_run
+
+let has_value : bytes -> u32 -> u32 -> bytes -> bool / diverge :=
+  | line drops stop value -> (
+    let end := word_stop line drops stop;
+    match end with
+      | _ when drops < end ∧ label line end stop value ∧ end + slice.len value < stop ->
+        true
+      | _ -> false
+  )
+
+let label : bytes -> u32 -> u32 -> bytes -> bool :=
+  | line i stop name
+    when i ≤ stop ∧ stop ≤ slice.len line ∧ slice.len name ≤ stop - i ->
+      spells_label name line 0 i
+  | _ _ _ _ -> false
+
+let spells_label : bytes -> bytes -> u32 -> u32 -> bool :=
+  | name _ j _ when j = slice.len name -> true
+  | name line j i when j < slice.len name ∧ i < slice.len line -> (
+    match name[j] with
+      | c when c = line[i] -> spells_label name line (j + 1) (i + 1)
+      | _                  -> false
+  )
+  | _ _ _ _ -> false
+
+let word_stop : bytes -> u32 -> u32 -> u32 / diverge :=
+  | line i stop when i < stop ∧ stop ≤ slice.len line -> (
+    match line[i] with
+      | 32 -> i
+      | _  -> word_stop line (i + 1) stop
+  )
+  | _ _ stop -> stop
+
+let {pub} read_location : bytes -> u32 -> u32 -> location / diverge :=
+  | line at stop when at < stop ∧ stop ≤ slice.len line ∧ (line[at] = 64) -> (
+    match decimal line (at + 1) stop with
+      | some (offset, end) when end = stop -> guard_offset offset
+      | _                                  -> missing_offset
+  )
+  | _ _ _ -> missing_offset
+
+// A count in a row ends at a JSON member separator or closing brace.
+let {pub} count_matches : bytes -> u32 -> u32 -> u32 -> bool / diverge :=
+  | row start stop count -> match decimal row start stop with
+    | some (n, end) when n = count -> member_end row end stop
+    | _                            -> false
+
+let member_end : bytes -> u32 -> u32 -> bool / diverge :=
+  | row i stop when i < stop ∧ stop ≤ slice.len row -> (
+    match row[i] with
+      | 32  -> member_end row (i + 1) stop
+      | 44  -> true
+      | 125 -> true
+      | _   -> false
+  )
+  | _ _ _ -> false
+
+// Consume one canonical decimal u32. A leading zero stands alone.
+let decimal : bytes -> u32 -> u32 -> option (u32, u32) / diverge :=
+  | line i stop when i < stop ∧ stop ≤ slice.len line -> (
+    match u32 line[i] with
+      | 48 -> some (0, i + 1)
+      | c when 49 ≤ c ∧ c ≤ 57 -> digits line (i + 1) stop (c - 48)
+      | _                      -> none
+  )
+  | _ _ _ -> none
+
+let digits : bytes -> u32 -> u32 -> u32 -> option (u32, u32) / diverge :=
+  | line i stop n when i < stop ∧ stop ≤ slice.len line -> (
+    match u32 line[i] with
+      | c when c < 48 ∨ 57 < c -> some (n, i)
+      | c when n < 429496729 ∨ ((n = 429496729) ∧ c ≤ 53) ->
+        digits line (i + 1) stop (n * 10 + (c - 48))
+      | _                                                 -> none
+  )
+  | _ i _ n -> some (n, i)

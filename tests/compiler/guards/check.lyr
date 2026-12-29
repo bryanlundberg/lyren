@@ -9,14 +9,6 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, size)
 
-// The first line that starts with a brace, or n.
-let first_row :=
-  | (input : bytes) (i n : u32) : u32 -> match i with
-    | _ when i < n -> match get (input, i) with
-      | 123 -> i
-      | _   -> first_row input (line_end input i n + 1) n
-    | _            -> n
-
 // The verdict that follows the id in its line, or an empty span at stop.
 let verdict_of :=
   | (input : bytes) (i stop id id_stop : u32) : (u32, u32) -> match i with
@@ -24,7 +16,12 @@ let verdict_of :=
       let finish  := line_end input i stop;
       let spelled := name_end input i finish;
       match spelled with
-        | _ when same_spans input i spelled id id_stop -> (spelled + 1, finish)
+        | _ when same_spans input i spelled id id_stop -> (
+          match spelled with
+            | _ when spelled = finish          -> (stop, stop)
+            | _ when get (input, spelled) = 32 -> (spelled + 1, finish)
+            | _                                -> (stop, stop)
+        )
         | _ -> verdict_of input (finish + 1) stop id id_stop
     )
     | _               -> (stop, stop)
@@ -37,14 +34,6 @@ let word_end :=
       | 64 -> i
       | _  -> word_end input (i + 1) stop
     | _               -> stop
-
-let offset_of :=
-  | (input : bytes) (i stop n : u32) : u32 -> match i with
-    | _ when i < stop -> (
-      let digit := get (input, i) - 48;
-      offset_of input (i + 1) stop (n * 10 + digit)
-    )
-    | _               -> n
 
 // The detail a row expects next to its status: a rule, a feature or a
 // limit. An accepted row has none.
@@ -85,7 +74,6 @@ let compare_verdict :=
       | 0 -> verb
       | _ -> word_end input (verb + 1) said_end;
     let (probe, probe_end) := text_field input "\"probe\"" start stop;
-    let at          := offset_of input (noun + 1) said_end 0;
     let accepted    := same_text input said verb "accepted";
     let same_detail := match true with
       | _ when accepted            -> detail = detail_end
@@ -98,71 +86,44 @@ let compare_verdict :=
       | _ when accepted             -> compare_run input start stop verb said_end
       | _ when probe = probe_end    -> noun
       | _ when opposite (same_text input said verb "rejected") -> noun
-      | _ when in_guard b input fixture last at                -> noun
-      | _ -> fail_replay "verdict" "lies outside the guard"
+      | _ -> match read_location input noun said_end with
+        | missing_offset  -> fail_replay "verdict" "needs a guard offset"
+        | guard_offset at -> match in_guard b input fixture last at with
+          | true  -> noun
+          | false -> fail_replay "verdict" "lies outside the guard"
   )
 
-let find_text :=
-  | (input text : bytes) (i stop : u32) : u32 -> match i with
-    | _ when stop < i + size text  -> stop
-    | _ when spells input text i 0 -> i
-    | _                            -> find_text input text (i + 1) stop
-
-// The word after a label in the evaluator's observation.
-let observed_field :=
-  | (input label : bytes) (i stop : u32) : (u32, u32) -> (
-    let found := find_text input label i stop;
-    match found with
-      | _ when found = stop -> (stop, stop)
-      | _ -> (
-        let value := found + size label;
-        (value, word_end input value stop)
-      )
-  )
-
-let digit_end :=
-  | (input : bytes) (i stop : u32) : u32 -> match i with
-    | _ when i = stop                 -> stop
-    | _ when get (input, i) - 48 < 10 -> digit_end input (i + 1) stop
-    | _                               -> i
-
-// The number after a key of a row, which may leave the key out.
-let row_number := (
-  | unstated
-  | stated u32
-)
-
-let number_field :=
-  | (input key : bytes) (start stop : u32) : row_number -> (
+// A missing entries key leaves the count open. A present one must
+// contain a complete decimal field even when the run entered no guard.
+let entries_match : bytes -> u32 -> u32 -> u32 -> bool :=
+  | input start stop count -> (
+    let key   := "\"entries\"";
     let found := find_key input key start stop;
     match found with
-      | _ when found = stop -> unstated
+      | _ when found = stop -> true
       | _ -> (
         let colon  := skip_spaces input (found + size key) stop;
         let digits := skip_spaces input (colon + 1) stop;
-        stated (offset_of input digits (digit_end input digits stop) 0)
+        count_matches input digits stop count
       )
   )
 
-// An accepted row ran in the evaluator. Its guard entries and the body
-// of its selected arm must match the row, where the row names them.
-// Return the end of the line, which the listing shows whole.
-let compare_run :=
-  | (input : bytes) (start stop i said_end : u32) : u32 -> (
-    let (entries_at, entries_end) := observed_field input "entries " i said_end;
-    let (body_at, body_end) := observed_field input "body " i said_end;
-    let (body, body_stop) := text_field input "\"body\"" start stop;
-    let observed := offset_of input entries_at entries_end 0;
-    let counted  := match number_field input "\"entries\"" start stop with
-      | unstated       -> true
-      | stated entries -> entries = observed;
-    match true with
-      | _ when entries_at = entries_end -> fail_replay "run" "did not complete"
-      | _ when opposite counted ->
-        fail_replay "run" "entered another number of guards"
-      | _ when body = body_stop -> said_end
-      | _ when same_spans input body_at body_end body body_stop -> said_end
-      | _ -> fail_replay "run" "selected another body"
+// An accepted row ran in the evaluator. Check the complete observation
+// before comparing any fields named by the row.
+let compare_run : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | input start stop i end -> (
+    let labels := (" entries ", " body ", " drops ", " value ");
+    match read_run input i end labels with
+      | incomplete_run -> fail_replay "run" "did not complete"
+      | observed_run (count, first, last) -> (
+        let (body, finish) := text_field input "\"body\"" start stop;
+        match count with
+          | _ when opposite (entries_match input start stop count) ->
+            fail_replay "run" "entered another number of guards"
+          | _ when body = finish -> end
+          | _ when same_spans input first last body finish -> end
+          | _ -> fail_replay "run" "selected another body"
+      )
   )
 
 let check_row :=
@@ -200,13 +161,16 @@ let check_rows :=
 
 let main :=
   | (_ : u32) -> (
-    let input    := alloc replay_input_limit;
-    let n        := read_input input 0;
-    let b        := alloc syntax_parse_size;
-    let rows     := first_row     input 0    n;
+    let input := alloc replay_input_limit;
+    let n     := read_input input 0;
+    let b     := alloc syntax_parse_size;
+    let (rows, verdicts) := verdict_rows input n;
     let fixtures := first_fixture input rows n;
     let matched  := check_rows input b rows rows fixtures n 0;
-    match count_fixtures input fixtures n 0 - matched with
-      | 0 -> print_text "guards: every fixture checked against its row\n" 0
-      | _ -> fail_replay "fixtures" "a fixture has no row or two rows"
+    match matched with
+      | _ when opposite (count_fixtures input fixtures n 0 = matched) ->
+        fail_replay "fixtures" "a fixture has no row or two rows"
+      | _ when opposite (verdicts = matched) ->
+        fail_replay "verdict" "expected one line per fixture"
+      | _ -> print_text "guards: every fixture checked against its row\n" 0
   )

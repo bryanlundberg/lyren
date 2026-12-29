@@ -27,17 +27,67 @@ let main : u32 -> u32 :=
     let _          := replay_or_report dir compare input rows;
     let _          := identical "tests/compiler/guards/rows.txt" rows;
     let _          := bare_id_refused dir compare;
+    let _          := check_observations dir compare;
     show "guard rows passed against the next-dialect checker and evaluator\n"
   )
 
-// The parser, the shared part and the comparison.
+// Feed the comparator directly. The outer listing comparison would hide
+// an invalid run that the comparator itself accepted.
+let check_observations : bytes -> bytes -> u32 :=
+  | dir compare -> (
+    let source  := "// row x: a case\nlet main := 1\n";
+    let row     := "{\"id\":\"x\",\"status\":\"accepted\",\"entries\":";
+    let run     := "x accepted entries 1 body use drops - value 2\n";
+    let max     := "x accepted entries 4294967295 body use drops - value 2\n";
+    let wrap    := "x accepted entries 4294967297 body use drops - value 2\n";
+    let bad     := "x accepted entries 1 somebody use drops - value 2\n";
+    let once    := append_bytes row (append_bytes "1}\n" source);
+    let limit   := append_bytes row (append_bytes "4294967295}\n" source);
+    let large   := append_bytes row (append_bytes "4294967297}\n" source);
+    let short   := append_bytes row (append_bytes "1\n" source);
+    let twice   := append_bytes run (append_bytes "x rejected effect@1\n" once);
+    let ok      := "guards: every fixture checked against its row\n";
+    let extra   := "replay FAIL verdict: expected one line per fixture\n";
+    let refusal := "xreplay FAIL run: did not complete\n";
+    let count   := "xreplay FAIL run: entered another number of guards\n";
+    let _       := observe dir compare (append_bytes max limit) 0 (append_bytes max ok);
+    let _       := observe dir compare (append_bytes wrap once)  1 refusal;
+    let _       := observe dir compare (append_bytes bad  once)  1 refusal;
+    let _       := observe dir compare (append_bytes run  large) 1 count;
+    let _       := observe dir compare (append_bytes run  short) 1 count;
+    let _       := observe dir compare twice 1 (append_bytes run extra);
+    check_offsets dir compare
+  )
+
+// Byte 37 starts probe. Adding 2^32 must not put the rejection back there.
+let check_offsets : bytes -> bytes -> u32 :=
+  | dir compare -> (
+    let probe   := "{\"id\":\"x\",\"probe\":\"p\",";
+    let result  := "\"status\":\"rejected\",\"rule\":\"effect\"}\n";
+    let row     := append_bytes probe result;
+    let header  := "// row x: a case\nlet f :=\n";
+    let arms    := "  | x when probe x -> 1\n  | _ -> 0\n";
+    let input   := append_bytes row (append_bytes header arms);
+    let here    := append_bytes "x rejected effect@37\n"         input;
+    let wrap    := append_bytes "x rejected effect@4294967333\n" input;
+    let twice   := append_bytes "x rejected effect@@37\n"        input;
+    let ok      := "x rejected effect\nguards: every fixture checked against its row\n";
+    let refusal := "xreplay FAIL verdict: needs a guard offset\n";
+    let _       := observe dir compare here 0 ok;
+    let _       := observe dir compare wrap 1 refusal;
+    observe dir compare twice 1 refusal
+  )
+
+// List the full model explicitly so that the parser and comparator
+// keep their shared scope in this older unit.
 let comparator_unit : bytes -> bytes -> bytes -> bytes -> bytes :=
   | dir buffer parser shared -> (
     let tests := append_bytes dir "guards-compare-tests.lyr";
     let check := "tests/compiler/guards/check.lyr";
     let _     := join buffer tests shared "tests/compiler/guards/rows.lyr" check;
     let full  := append_bytes dir "guards-compare-full.lyr";
-    let _     := join buffer full parser "" tests;
+    let model := "tests/compiler/guards/observations/observations.lyr";
+    let _     := join buffer full parser model tests;
     full
   )
 

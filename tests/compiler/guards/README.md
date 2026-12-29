@@ -6,6 +6,7 @@ with the [next-dialect checker](../../../lyren/elaborate/) and the
 [reference evaluator](../../../lyren/interpret/). [replay.lyr](replay.lyr)
 builds six programs: the parse filter, the checker's two filters, the
 evaluator's two filters and a comparator made of the parser,
+the [full Lyren observation reader](observations/observations.lyr),
 [rows.lyr](rows.lyr) and [check.lyr](check.lyr). Only the parse filter and
 the comparator carry the parser. Each unit goes through `trim_main.lyr`,
 which drops comments and needless blanks.
@@ -43,6 +44,13 @@ without a row fails the replay.
 - An accepted program must run to completion, with every resource
   dropped exactly once. Where a row names `entries` or `body`, the guard
   entries and the body of the one selected arm must match.
+
+Each fixture contributes one verdict line. An extra line fails even when
+the first verdict already matched. The reader checks the order of the
+fields printed by request `R`. Entry counts and offsets inside a guard
+must be complete decimal u32 values without leading zeros. The replay
+also feeds synthetic lines directly to the comparator to test these
+boundaries independently of the final listing comparison.
 
 ## Adjacent cases
 
