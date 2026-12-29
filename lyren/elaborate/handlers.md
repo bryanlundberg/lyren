@@ -59,11 +59,17 @@ unit gets wrong.
   can outlast the scope. So may a local whose binding names such a local, and a `match`
   whose arms each give such a value. A name there means what it meant where it was
   checked, so a later local of the same name changes nothing, and a name that a pattern
-  of the arm binds is no function. The answer then holds the loan in any part, as
+  of the arm binds is no function. A local may also hold clauses, as `let caught := |
+  (stop cause _) -> ... | x -> x;`, if nothing that they capture has room for a loan
+  and the local keeps none: a copy of a number may stay in them, but no text, no place
+  and no function, where a request could leave what it lends or the computation. Then
+  the type of the use stands for the declared one, see `lasting_clauses` and
+  `clauses_run_within` in [handler_heads.lyr](handler_heads.lyr). The answer then holds
+  the loan in any part, as
   [EFF.HANDLE.192–194, 198–200 and 272–277](../.x/tests/effects/handlers/lent.lyr) and
-  [282–284](../.x/tests/effects/handlers/locals.lyr) show. Any other loan there, as
-  under a handler that is an input or a local function, or such an operation as a
-  value, is unsupported.
+  [282–287](../.x/tests/effects/handlers/locals.lyr) show. Any other loan there, as
+  under a handler that is an input or clauses that capture a view (288), or such an
+  operation as a value, is unsupported.
 - In the body of a function of the unit, outside of a clause value and a future, such a
   request may also lend what came in with an input, as `missing key` does in
   `lookup : str -> u32 / missing`: the caller holds that place. A call of a function

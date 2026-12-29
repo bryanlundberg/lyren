@@ -30,6 +30,7 @@ let bound_handler : bytes -> bytes -> u32 -> u32 :=
       | _ when opposite (elaborate_step e 0) -> call
       | _ when node_is b value tree_match    -> value
       | _ when lasting_handler b e value     -> value
+      | _ when lasting_clauses b e value     -> value
       | _ when node_is b value tree_name     -> match bound_handler b e value with
         | held when held = value -> call
         | held -> held
@@ -126,6 +127,83 @@ let leaves_inputs : bytes -> u32 -> u32 -> u32 -> bool :=
       | _ when opposite (inputs_remain b (first_child b patterns) argument) -> false
       | _ -> leaves_inputs b (next_sibling b clause) argument (left - 1)
   )
+
+// A local may hold clauses too, as caught in let caught := | (stop cause _) -> ... | x
+// -> x;. Like a function of the unit they may stand for the handler if nothing that
+// they capture has room for a loan: a copy of a number may stay in them, but no text,
+// no place and no function, which could keep what a request lends or the computation.
+// clauses_run_within looks at the loans of the local as well.
+let lasting_clauses : bytes -> bytes -> u32 -> bool :=
+  | b e value -> match node_is b value tree_clauses with
+    | false -> false
+    | true  -> 0 < captures_free b e value (first_child b value) captured_nodes
+
+// So many nodes of the clauses at most are looked at.
+let captured_nodes := 512
+
+// What is left of the budget after node, its children and the siblings behind it, or
+// zero where one of them names a local from outside root that may hold a loan.
+let captures_free : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e root node left -> match true with
+    | _ when node = 0 -> left
+    | _ when left < 2 -> 0
+    | _ when opposite (elaborate_step e 0)       -> 0
+    | _ when opposite (stays_free b e root node) -> 0
+    | _ -> match captures_free b e root (first_child b node) (left - 1) with
+      | 0     -> 0
+      | below -> captures_free b e root (next_sibling b node) below
+
+// Whether a node is no name of a local from outside root, or one whose binder has a
+// type without room for a loan, see loan_free. The check marked each name that it
+// read with its binder, see marks.lyr. A binder has no mark, and neither have words
+// and the names that the parse filter makes of a handler, see handlers.lyr.
+let stays_free : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e root node -> (
+    let mark := match node_is b node tree_name with
+      | true  -> meaning_mark e node
+      | false -> declared_mark;
+    match true with
+      | _ when declared_mark - 1 < mark -> true
+      | _ when mark = 0                 -> true
+      | _ -> (
+        let binder := syntax_node_base + (mark - 1) * 20;
+        let ty     := noted_type e binder;
+        match true with
+          | _ when encloses b root binder -> true
+          | _ when ty = 0                 -> false
+          | _                             -> loan_free e ty
+      )
+  )
+
+// Whether the source of node lies within that of root.
+let encloses : bytes -> u32 -> u32 -> bool :=
+  | b root node -> match node_start b node < node_start b root with
+    | true  -> false
+    | false -> opposite (node_end b root < node_end b node)
+
+// Whether the clauses that the local at head stands for take the computation within
+// the call. Each capture but a copy of a value without room for a loan leaves a loan
+// with the clauses, see capture_place in uses.lyr, which a local of them keeps. So the
+// local has to keep none, and what the type of this use gives shows no function and
+// no future, see only_answer_keeps.
+let clauses_run_within : bytes -> bytes -> u32 -> bool :=
+  | b e head -> (
+    let held := find_local b e head;
+    let used := noted_type e head;
+    match true with
+      | _ when held = 0            -> false
+      | _ when used = 0            -> false
+      | _ when holds_rows e held 0 -> false
+      | _                          -> only_answer_keeps e used 0
+  )
+
+// Whether the holder, counted from one, has a loan from row i on.
+let holds_rows : bytes -> u32 -> u32 -> bool :=
+  | e holder i -> match i < loan_count e with
+    | false -> false
+    | true  -> match loan_holder e i = holder with
+      | true  -> true
+      | false -> holds_rows e holder (i + 1)
 
 // Whether each arm from this one on, so many at most, gives a handler that a local may
 // hold, see lasting_handler, and whose computation runs within the call. A name that a
