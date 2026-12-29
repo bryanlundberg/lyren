@@ -317,8 +317,7 @@ let free_kept_function := (
 
 // once gives held away, so call runs once, and here it does. The calls of f in later
 // count from the first one, so the checker takes once there as with the letters
-// written. The evaluator does not run a clause value that keeps such a function yet,
-// while compiled code does.
+// written. The delayed call takes once with its token and hands the token to end.
 let free_kept_once := (
   id := "INF.NAME.085",
   source := raw """
@@ -344,7 +343,13 @@ let free_kept_once := (
     checker := next,
     verdict := accept,
   ),
-  execute := (status := pending, value := "6", native := pass),
+  execute := (
+    status := pass,
+    value := "6",
+    drops := ("end",),
+    destroys := ("token",),
+    native := pass,
+  ),
 )
 
 // apply calls f once, so it takes a function that gives a token away, as
@@ -377,6 +382,108 @@ let free_applied_once := (
     status := pass,
     value := "6",
     drops := ("end",),
+    destroys := ("token",),
+    native := pass,
+  ),
+)
+
+// A second delayed call cannot take the same token again.
+let free_kept_twice := (
+  id := "INF.NAME.206",
+  source := raw """
+    let token := new u32
+
+    let end : token -> u32 :=
+      | (token n) -> n
+
+    let later :=
+      | f -> (| (n : u32) -> f n)
+
+    let main :=
+      | () -> (
+        let held := token 5;
+        let once :=
+          | (n : u32) -> n + end held;
+        let call := later once;
+        call 1 + call 2
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 15, text := "+ call 2"),
+    message := "The first call already consumed the token.",
+  ),
+)
+
+// Dropping the delayed call drops its callback and the token with it.
+let free_kept_dropped := (
+  id := "INF.NAME.207",
+  source := raw """
+    let token := new u32
+
+    let end : token -> u32 :=
+      | (token n) -> n
+
+    let later :=
+      | f -> (| (n : u32) -> f n)
+
+    let main :=
+      | () -> (
+        let held := token 5;
+        let once :=
+          | (n : u32) -> n + end held;
+        let call := later once;
+        drop call;
+        u32 7
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    drops := ("main",),
+    destroys := ("token",),
+    native := pass,
+  ),
+)
+
+// A callback that only lends the token leaves it in main and can run twice.
+let free_kept_lent := (
+  id := "INF.NAME.208",
+  source := raw """
+    let token := new u32
+
+    let read_token : ref token -> u32 :=
+      | (token n) -> n
+
+    let later :=
+      | f -> (| (n : u32) -> f n)
+
+    let main :=
+      | () -> (
+        let held := token 5;
+        let read :=
+          | (n : u32) -> n + read_token held;
+        let call := later read;
+        call 1 + call 2
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "13",
+    drops := ("main",),
     destroys := ("token",),
     native := pass,
   ),

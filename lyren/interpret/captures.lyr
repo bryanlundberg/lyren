@@ -120,9 +120,10 @@ let returned_component : bytes -> u32 -> u32 -> u32 :=
     | _ -> returned_component b (next_sibling b part) name
 
 // Calling a partial application takes the owners it holds, see take_supplied.
-// A clause value may own captures that it only reads, so its call alone
-// cannot tell us whether to move it.
-let calls_partial : bytes -> bytes -> u32 -> u32 -> bool :=
+// For a clause value, own_in_order made an owned slot only for an owner
+// that the body consumes. A shared capture or one inherited from the maker
+// gives no such evidence. Count only the clause's own live slots.
+let calls_owner : bytes -> bytes -> u32 -> u32 -> bool :=
   | b v head name -> (
     let callee := inside_parentheses b head;
     match true with
@@ -130,7 +131,13 @@ let calls_partial : bytes -> bytes -> u32 -> u32 -> bool :=
       | _ when opposite (same_name b callee name)        -> false
       | _ when marks_loan v callee       -> false
       | _ when first_argument b head = 0 -> false
-      | _ -> value_kind v (held_value b v name) = value_partial
+      | _ -> (
+        let held := held_value b v name;
+        match value_kind v held with
+          | 17 -> true
+          | 11 -> owns_capture v (value_second v held) (value_third v held)
+          | _  -> false
+      )
   )
 
 // A nested future has its own result expression. Keep the enclosing node
@@ -149,7 +156,7 @@ let call_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let body := next_sibling b head;
         use_walk b v body name node body 0 0 depth 1
       )
-      | _ when calls_partial b v head name ->
+      | _ when calls_owner b v head name ->
         use_walk b v (next_sibling b head) name node node head 1 depth 2
       | _ -> use_walk b v head name node node head 0 depth 1
   )

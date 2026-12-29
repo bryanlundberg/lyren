@@ -38,6 +38,14 @@ when it is made. In [INF.USE.032 and 035](../.x/tests/inference/usage/calls.lyr)
 the ticket leaves `later` with the clause. Calling the clause gives the ticket
 to `consume`. Dropping the clause uncalled drops the ticket with it.
 
+For a clause value called as `f n`, look only at the live owners that the
+clause took when it was made. A consuming use in its body put them there.
+A delayed call takes that clause with its owners. A shared capture or a
+capture inherited from the maker says nothing about consumption.
+In [INF.NAME.085 and 206–208](../.x/tests/inference/names/functions.lyr),
+the token goes to `end` when the delayed call runs and drops in `main` if
+the call is abandoned. A callback that only lends its token can run twice.
+
 Each [match arm and nested clause](../.x/tests/ownership/owners/repeats.lyr)
 has its own result. In `match take with | b when b -> h | _ -> handle 2`
 the first arm moves `h` to the caller. If the guard fails, the clause
