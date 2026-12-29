@@ -56,12 +56,13 @@ let pair : string -> string -> exit / alloc, async, diverge, fail oom, io, proce
     | none   -> (
       let dir := string.view second;
       match string.view first with
-        | "--bind"    -> bind dir
-        | "--trace"   -> trace dir
-        | "--check"   -> checked (check dir)
-        | "--run"     -> run dir "L"
-        | "--destroy" -> run dir "D"
-        | _           -> pipe (program first) (program second)
+        | "--verify-seed" -> verify_seed dir
+        | "--bind"        -> bind dir
+        | "--trace"       -> trace dir
+        | "--check"       -> checked (check dir)
+        | "--run"         -> run dir "L"
+        | "--destroy"     -> run dir "D"
+        | _               -> pipe (program first) (program second)
     )
 
 // Keep the tree and the checker's image for solving an accepted fixture.
@@ -195,8 +196,9 @@ let collect : str -> exit / alloc, async, diverge, fail oom, process :=
 
 let emit_program : str -> exit / alloc, async, diverge, fail oom, process :=
   | dir -> (
-    let path := "${dir}defaults-generate.in";
-    match launch (generation_request dir |> with_output_to "${path}") with
+    let path  := "${dir}defaults-generate.in";
+    let input := generation_request dir "${dir}defaults-image";
+    match launch (input |> with_output_to "${path}") with
       | failure code -> failure code
       | success -> launch (program "${dir}defaults-generate" |> with_input_from path)
   )
@@ -207,23 +209,46 @@ let launch : command -> exit / async, process :=
     | ok 0    -> success
     | ok code -> failure code
 
-let generation_request : str -> command :=
-  | dir ->
+let generation_request : str -> string -> command :=
+  | dir image ->
     program "${dir}defaults-prefix"
       |> with_argument "P"
       |> with_argument "${dir}defaults-table"
       |> with_argument "${dir}defaults-solved"
-      |> with_input_from "${dir}defaults-image"
+      |> with_input_from image
 
 // The driver supplies a complete generated program on stdin and links
 // the table only if both the runtime copy and the binder succeed.
 let bind : str -> exit / alloc, async, diverge, fail oom, process :=
+  | dir -> pipe (runtime_source dir) (program "${dir}defaults-bind")
+
+let runtime_source : str -> command :=
+  | dir ->
+    program "${dir}defaults-prefix"
+      |> with_argument "--runtime"
+      |> with_argument "${dir}defaults-runtime.lyr"
+
+// The first build has no request filter. Use the same two producers
+// as later builds and check the entire streams against the seed files.
+let verify_seed : str -> exit / alloc, async, diverge, fail oom, io, process :=
   | dir -> (
-    let source :=
+    let input := generation_request dir "${dir}defaults-tree";
+    match verify_input dir input "defaults-generate.in" with
+      | failure code -> failure code
+      | success -> (
+        let full := runtime_source dir |> with_input_from "${dir}defaults-program.lyr";
+        verify_input dir full "defaults-full.lyr"
+      )
+  )
+
+let verify_input :
+  str -> command -> str -> exit / alloc, async, diverge, fail oom, io, process :=
+  | dir input file -> (
+    let verify :=
       program "${dir}defaults-prefix"
-        |> with_argument "--runtime"
-        |> with_argument "${dir}defaults-runtime.lyr";
-    pipe source (program "${dir}defaults-bind")
+        |> with_argument "--verify"
+        |> with_argument "${dir}${file}";
+    observed file (pipe input verify)
   )
 
 let pipe : command -> command -> exit / alloc, async, diverge, fail oom, process :=

@@ -12,6 +12,31 @@ pipe. It fills each buffer until full or EOF, then compares lengths and
 bytes. After two equal full chunks it reads again. Two equal short chunks
 finish the comparison, including two empty chunks at an exact boundary.
 
+## Seed inputs
+
+The [driver](replay.lyr) builds the request filter before it can use
+the full writer. Keep the six `defaults-` files from that first build.
+Use the `observer-` prefix for the corresponding files while building
+the [observer](observe.lyr). Once linked, `observe --verify-seed DIR/`
+replays both inputs before the next build can reuse their files.
+
+1. Run `P` with `defaults-tree` on stdin, then `defaults-table` and
+   `defaults-solved` as file arguments. Pipe the result to `--verify`
+   against `defaults-generate.in`. Compare the header byte `P`, the
+   memory exponent 24, every NUL in the tree, table and solutions,
+   and the exact end of input.
+2. Run `--runtime defaults-runtime.lyr` on `defaults-program.lyr`.
+   Pipe the result to `--verify` against `defaults-full.lyr`, the
+   original input to the wide binder. The [seed join](../native/units.lyr)
+   inserts one LF even if the runtime already ends in LF.
+
+Both processes in each pipeline must exit zero with empty stderr.
+The [controls](probes/probes.lyr) change the exponent and exchange
+two equal-length parts after a tree containing NUL. Each mismatch
+must name the reference on stderr and leave stdout empty. The runtime
+control ends a 65538-byte sample in NUL and LF, then checks the
+separator and all following bytes.
+
 ## Boundary checks
 
 The [request checks](probes/probes.lyr) run through `controls --suite`.
@@ -255,8 +280,8 @@ request must contain exactly 131081 bytes in order.
 
 The [observer](observe.lyr) accepts a directory and one name after
 `--scenario`, `--adjacent` or `--generate`. Each of `--bind`, `--check`,
-`--trace`, `--run` and `--destroy` takes just the directory. The direct
-pipeline form takes exactly two program paths. An extra argument must
+`--trace`, `--run`, `--destroy` and `--verify-seed` takes just the directory.
+The direct pipeline takes exactly two program paths. An extra argument must
 return 1 with empty stdout before any filter starts.
 
 The [group controls](groups.lyr) try to check other sources between a

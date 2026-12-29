@@ -47,13 +47,17 @@ let build_programs : bytes -> bytes -> u32 :=
     let runtime  := next_filter dir "defaults-runtime.lyr" "generate/program";
     let tools    := (collect, generate, binder, runtime);
     let input    := request_source dir buffer;
-    let seed     := (input, "");
+    let seed     := (input, "", append_bytes dir "defaults");
     let _        := compile_program dir buffer tools "request" "defaults-prefix" seed;
     let prefix   := append_bytes dir "defaults-prefix";
     let args     := arg (prefix, arg ("--unit", arg ("observe", no_args)));
     let _        := capture dir args "/dev/null" input "observe";
-    let observer := (input, prefix);
+    // Keep the seed files until the observer has checked both joins.
+    let observer := (input, prefix, append_bytes dir "observer");
     let _        := compile_program dir buffer tools "observe" "defaults-run" observer;
+    let exe      := append_bytes dir "defaults-run";
+    let verify   := arg (exe, arg ("--verify-seed", arg (dir, no_args)));
+    let _        := capture dir verify "/dev/null" "/dev/null" "seed comparison";
     let _        := build_program dir "check"    "defaults-compare";
     let _        := build_program dir "controls" "defaults-controls";
     build_program dir "groups" "defaults-groups"
@@ -87,9 +91,9 @@ let build_program : bytes -> bytes -> bytes -> u32 :=
 
 let compile_program :
   bytes -> bytes -> (bytes, bytes, bytes, bytes) ->
-    bytes -> bytes -> (bytes, bytes) -> u32 :=
-  | dir buffer (collect, generate, binder, runtime) name exe (input, prefix) -> (
-    let image   := append_bytes dir "defaults-tree";
+    bytes -> bytes -> (bytes, bytes, bytes) -> u32 :=
+  | dir buffer (collect, generate, binder, runtime) name exe (input, prefix, stem) -> (
+    let image   := append_bytes stem "-tree";
     let _       := run dir (append_bytes dir "defaults-parse") input image 0;
     let reply   := append_bytes dir "defaults-checked";
     let known   := append_bytes dir "next-checked";
@@ -100,11 +104,12 @@ let compile_program :
     let query   := stage dir buffer prefix "C" known image;
     let _       := run dir settle query reply 0;
     let _       := expect name reply "accepted\n";
-    let solved  := append_bytes dir "defaults-solved";
+    let solved  := append_bytes stem "-solved";
     let request := stage dir buffer prefix "E" known image;
     let _       := run dir settle request solved 0;
-    let program := generate_program dir buffer collect generate image solved prefix;
-    let full    := append_bytes dir "defaults-full.lyr";
+    let target  := (prefix, stem);
+    let program := generate_program dir buffer collect generate image solved target;
+    let full    := append_bytes stem "-full.lyr";
     let _       := match size prefix with
       | 0 -> append_files buffer full runtime program
       | _ -> (
@@ -146,18 +151,18 @@ let file_sources : u32 -> bytes -> u32 :=
 
 // Only the request filter itself needs the seed writer.
 let generate_program :
-  bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
-  | dir buffer collect generate image solved prefix -> (
-    let table   := append_bytes dir "defaults-table";
+  bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> (bytes, bytes) -> bytes :=
+  | dir buffer collect generate image solved (prefix, stem) -> (
+    let table   := append_bytes stem "-table";
     let _       := run dir collect image table 0;
-    let request := append_bytes dir "defaults-generate.in";
+    let request := append_bytes stem "-generate.in";
     let _       := match size prefix with
       | 0 -> seed_request buffer request image table solved
       | _ -> (
         let args := arg (prefix, arg ("P", arg (table, arg (solved, no_args))));
         capture dir args image request "generator request"
       );
-    let program := append_bytes dir "defaults-program.lyr";
+    let program := append_bytes stem "-program.lyr";
     let _       := run dir generate request program 0;
     program
   )
