@@ -209,16 +209,11 @@ A constant of another type, as a record with an array, is made again at each loa
 | Generic declarations & reachable-only lowering | Worklist-driven monomorphization from `main` (Program mode) or `{pub}`/`main` roots (Library mode); unreachable declarations are never instantiated or refused. Specializes type parameters, effect row parameters (`e`), compile-time `{n : nat}` index parameters, higher-order/known-callee fallible arguments (also a [partial application](partials.lyr)), and non-growing direct or mutual generic recursion (`gi_<k>`). Each instance gets its own call-graph node (`"room"`) and failure row. A module with such a declaration has the dispatchers `cl_apply` only and no references of P2. Exported `{pub}` generic functions, a type parameter that stands for a `mut` loan, a type of 1024 nodes or more, as repeated calls of a generic function make it, a type function that is not the outermost constructor of its result, and growing polymorphic recursion (`nest a -> nest (a, a)`) refuse with `unsupported generic@<offset>` |
 | Effects | Pure, `log`, `state` (including `state r`), `diverge`, `alloc`, `sync`, and any combination of catchable `fail E` (including prelude failures `zero_divisor`, `invalid_shift`, `bounds`, `out_of_range`, `oom`, up to 16 distinct domains per function row). In Program mode also [`io`](host.md) |
 
-Library mode exports the last file’s `{pub}` declarations and any `main`. [Core requests](../build/web/core.md#compiler-path) take public roots and add `host_buffer() -> (u32, u32)` for the byte offset and length.
-Exported names must satisfy the name rule `^[a-z][a-z_0-9]{0,95}$`. Private
-names outside that rule and declarations from imported modules are mangled to
-`fn_<index>`. On the first request for a generated name, [the compiler](output.lyr)
-reserves reachable numbers from declarations spelled `fn_` followed by
-one to nine decimal digits, including leading zeros. Each declaration
-can reserve one number and request one name. Constructors use the same
-cursor. The first 2,305 bytes of the name order table hold these marks
-until [Wire](wire2_tables.lyr) sorts the names. A core library can still
-request private names for wrapped functions after emitting their bodies.
+Library mode exports the last file’s `{pub}` declarations and any `main`.
+[Core requests](../build/web/core.md#compiler-path) take public roots and
+add `host_buffer() -> (u32, u32)` for the byte offset and length.
+Exports must match `^[a-z][a-z_0-9]{0,95}$`. [The compiler](output.lyr) gives
+imported declarations and private names outside that rule a fresh `fn_<index>`.
 
 ## Forms for memory
 
