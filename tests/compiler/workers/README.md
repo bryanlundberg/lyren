@@ -69,7 +69,7 @@ has to write.
 | `mixed WORKERS COUNT` | Jobs that end with a result of up to seven letters, with a trap, with a status or with a Write. The lines of 24 jobs are the same for 1, 2, 5 and 16 workers, and for 0 and 4,294,967,295, which count as 1 and 16. Without jobs the team is over at once. |
 | `backward COUNT` | All jobs run at the same time and end one after the other, the last one first. The program still hears of job 0 first. Sixteen of them need every handle. |
 | `marked WORKERS COUNT` | [Check both marks](marks/marks.lyr) of each job in order. With three workers, for example, job 3 must wait for job 0 to end |
-| `closed` | A team of four closes after its third result. Six jobs have started, and all of them have ended. The third result is still in the region, the team is over, and every handle is free. |
+| `closed` | A team of four closes after its third result. Only jobs 0 through 5 have started. Check each start and end mark and the four-worker limit. The third result is still in the region, the team is over, and every handle is free. |
 | `crowded` | Other workers hold 14 handles, and a team of four goes on with two. Then they hold all of them, and each job gets no thread. |
 | `nested` | A team that a worker makes gets no threads. A worker that asks the team of the program for a step stops, and so does one that closes it. One that lets the program run on to its end is done with an empty result. |
 | `spent` | A job runs out of fuel between two others |
