@@ -18,6 +18,7 @@ let ci_checks : u32 -> u32 -> u32 :=
     let _    := many_steps tool work;
     let _    := refuses_rows driver work;
     let _    := starts_empty driver work;
+    let _    := shared_groups driver work;
     mixed_after_plan driver dir
   )
 
@@ -244,6 +245,47 @@ let needs_the_task : u32 -> u32 -> u32 :=
     let _    := ensure (code = 1) (bytes "lyr ci ran without a task.\n");
     ensure said (bytes "lyr ci did not name the missing task.\n")
   )
+
+// Each group names the two before it. There are only 32 groups but
+// millions of paths to the first task. A second lane must wait for that
+// task and skip the final action if it fails.
+let shared_groups : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let path := join work (literal ".config.lyr");
+    let args := "\tci\tdone\t--all\t--jobs\t2";
+    let _    := save path (shared_plan "0");
+    let _    := ci_report driver work args 0 "lyren/build/tests/ci/shared.txt";
+    let _    := save path (shared_plan "3");
+    ci_report driver work args 1 "lyren/build/tests/ci/blocked.txt"
+  )
+
+let shared_plan : bytes -> u32 :=
+  | status -> (
+    let head := literal "let env.std.build.(run, task, workspace)\n\n";
+    let name := literal "let step_0 := task (name := \"step_0\", ";
+    let call := literal "action := run [\"/bin/sh\", \"-c\", \"exit ";
+    let seed := cat (append name call) (literal status) (literal "\"])\n\n");
+    let last := literal "let done := task (name := \"done\", ";
+    let run  := "action := run [\"/bin/echo\", \"done\"], after := [step_32])\n\n";
+    let root := literal "let {pub} project := workspace (tasks := [";
+    let list := cat root (step_names 0 33) (literal ", done])\n");
+    cat (cat head seed (shared_steps 1)) (append last (literal run)) list
+  )
+
+let shared_steps : u32 -> u32 :=
+  | i -> match i with
+    | 33 -> 0
+    | _  -> (
+      let id   := append (literal "step_") (digits i);
+      let head := cat (literal "let ") id (literal " := task (name := \"");
+      let next := cat id (literal "\", after := [") (step_names (first_step i) i);
+      let tail := append (literal "])\n\n") (shared_steps (i + 1));
+      cat head next tail
+    )
+
+let first_step : u32 -> u32 :=
+  | 1 -> 0
+  | i -> i - 2
 
 // A mixed-dialect suite built by a worker after planning and running a large
 // task graph stays within the driver's memory budget, matches a standalone
