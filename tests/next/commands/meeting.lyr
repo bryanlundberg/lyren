@@ -1,0 +1,55 @@
+// A timeout leaves the listener available for a subsequent join.
+let env.core.(
+  effect.(state),
+  mem.(ref),
+  num.(i64, u32),
+  result.(err, ok, result),
+  task.(async, future, join, race),
+)
+let env.std.(
+  host.(io_error),
+  net.tcp,
+  process.(sleep),
+  time.(duration),
+)
+
+let main :=
+  | () -> tcp.listen "127.0.0.1" 0 pair
+
+let pair : ref tcp.listener -> u32 / async, net, state :=
+  | at -> match tcp.port_of at with
+    | err _   -> 0
+    | ok port -> (
+      let waited := (race (future (tcp.accept at server), future (after 1),)).await;
+      let both   := (
+        join (
+          future (tcp.accept at server),
+          future (tcp.connect "localhost" port client),
+        )
+      ).await;
+      let called := (
+        race (future (tcp.connect "localhost" port client), future (after 1000))
+      ).await;
+      let early := (race (future (tcp.accept at server), future (after 1000))).await;
+      let again := (
+        join (
+          future (tcp.connect "127.0.0.1" port client),
+          future (tcp.accept at server),
+        )
+      ).await;
+      match (waited, both, called, early, again) with
+        | (ok 9, (ok 7, ok 8), ok 8, ok 7, (ok 8, ok 7)) -> 1
+        | _                                              -> 0
+    )
+
+let server : ref tcp.stream -> u32 :=
+  | _ -> 7
+
+let client : ref tcp.stream -> u32 :=
+  | _ -> 8
+
+let after : i64 -> result u32 io_error / async :=
+  | ms -> (
+    sleep (duration (nanoseconds := ms * 1000000,));
+    ok (u32 9)
+  )

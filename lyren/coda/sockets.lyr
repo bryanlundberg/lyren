@@ -1,6 +1,6 @@
 // Calls of wasi_sockets, see ../../coda/component/sockets.lyr. A negative
 // answer is the negated error number expected by env.std.host.named.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
@@ -26,6 +26,10 @@ let socket_receive   := 127
 
 let socket_send      := 128
 
+let socket_forget    := 129
+
+let socket_pending   := 4294967285
+
 let socket_types : u32 -> (bytes, bytes) :=
   | id -> match id with
     | 118 -> ("ii", "i")
@@ -38,7 +42,8 @@ let socket_types : u32 -> (bytes, bytes) :=
     | 125 -> ("ii",     "i")
     | 126 -> ("l",      "i")
     | 127 -> ("ipi",    "i")
-    | _   -> ("i2i",    "i")
+    | 128 -> ("i2i",    "i")
+    | _   -> ("ii", "")
 
 let socket_name : u32 -> bytes :=
   | id -> match id with
@@ -52,21 +57,23 @@ let socket_name : u32 -> bytes :=
     | 125 -> "rt_wait_peer"
     | 126 -> "rt_next_peer"
     | 127 -> "rt_receive"
-    | _   -> "rt_send_peer"
+    | 128 -> "rt_send_peer"
+    | _   -> "rt_forget_peer"
 
 let socket_origin : u32 -> host_origin :=
   | id -> match id with
-    | 118 -> host_figure ("wasi_sockets", "tcp_listen")
-    | 119 -> host_figure ("wasi_sockets", "tcp_port")
-    | 120 -> host_figure ("wasi_sockets", "tcp_close")
-    | 121 -> host_figure ("wasi_sockets", "tcp_ipv6")
-    | 122 -> host_figure ("wasi_sockets", "tcp_connect")
-    | 123 -> host_figure ("wasi_sockets", "tcp_connected")
-    | 124 -> host_figure ("wasi_sockets", "tcp_accept")
-    | 125 -> host_figure ("wasi_sockets", "tcp_wait")
-    | 126 -> host_figure ("wasi_sockets", "tcp_next")
-    | 127 -> host_figure ("wasi_sockets", "tcp_receive")
-    | 128 -> host_figure ("wasi_sockets", "tcp_send")
+    | 118 -> host_component ("wasi_sockets", "tcp_listen")
+    | 119 -> host_component ("wasi_sockets", "tcp_port")
+    | 120 -> host_component ("wasi_sockets", "tcp_close")
+    | 121 -> host_component ("wasi_sockets", "tcp_ipv6")
+    | 122 -> host_component ("wasi_sockets", "tcp_connect")
+    | 123 -> host_component ("wasi_sockets", "tcp_connected")
+    | 124 -> host_component ("wasi_sockets", "tcp_accept")
+    | 125 -> host_component ("wasi_sockets", "tcp_wait")
+    | 126 -> host_component ("wasi_sockets", "tcp_next")
+    | 127 -> host_component ("wasi_sockets", "tcp_receive")
+    | 128 -> host_component ("wasi_sockets", "tcp_send")
+    | 129 -> host_component ("wasi_sockets", "tcp_forget")
     | _   -> host_own
 
 // The first socket import writes the module name. The rest reuse that
@@ -109,7 +116,7 @@ let lower_socket_start :
           let peer := socket_start e f part host port at;
           match part = socket_connect with
             | false -> file_signed e f peer at
-            | true  -> file_signed e f (socket_called e f peer at) at
+            | true  -> file_signed e f (socket_called e f peer true at) at
         )
     )
 
@@ -139,16 +146,18 @@ let socket_drop : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // A failed start has no handle to poll. Once started, tcp_connected
 // returns that handle on success and closes it on failure.
-let socket_called : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f peer at -> (
+let socket_called : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | e f peer waits at -> (
     let wait   := ir_new_block e f 0 0 at;
     let done   := ir_new_i32_block e f 1;
     let bad    := emit_binary e f op_lt_s peer (emit_const32 e f 0 at) at;
     let _      := ir_end_test e f bad done (ir_vlist_push e f peer at) 1 wait 0 0;
     let _      := ir_enter_block f wait;
-    let answer := socket_ready e f socket_connected peer 0 0 at;
-    let _      := ir_end_jump f done (ir_vlist_push e f answer at) 1;
-    let _      := ir_enter_block f done;
+    let answer := match waits with
+      | true  -> socket_ready e f socket_connected peer 0 0 at
+      | false -> emit_rt_call_n e f socket_connected (ir_vlist_push e f peer at) 1 1 at;
+    let _ := ir_end_jump f done (ir_vlist_push e f answer at) 1;
+    let _ := ir_enter_block f done;
     ir_blk_args_vstart f done
   )
 
@@ -171,20 +180,15 @@ let socket_ready : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
       | false -> 1;
     let answer := emit_rt_call_n e f part args arity 1 at;
-    let _      := host_when e f (socket_is e f answer 4294967285) wait done;
+    let _      := host_when e f (socket_is e f answer socket_pending) wait done;
     let _      := ir_enter_block f wait;
-    let which  := match true with
-      | _ when part = socket_connected -> 2
-      | _ when part = socket_send      -> 1
-      | _                              -> 0;
-    let pair  := command_pair e f peer (emit_const32 e f which at);
-    let event := emit_rt_call_n e f socket_wait pair 2 1 at;
-    let _     := host_when e f event sleep poll;
-    let _     := ir_enter_block f sleep;
-    let stop  := emit_const64 e f 4294967295 2147483647 at;
-    let _     := emit_rt_call_n e f socket_next (ir_vlist_push e f stop at) 1 1 at;
-    let _     := ir_end_jump f poll 0 0;
-    let _     := ir_enter_block f done;
+    let event  := socket_interest e f part peer socket_wait at;
+    let _      := host_when e f event sleep poll;
+    let _      := ir_enter_block f sleep;
+    let stop   := emit_const64 e f 4294967295 2147483647 at;
+    let _      := socket_sleep e f stop at;
+    let _      := ir_end_jump f poll 0 0;
+    let _      := ir_enter_block f done;
     answer
   )
 
@@ -216,3 +220,20 @@ let socket_receive_bytes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _      := ir_enter_block f done;
     ir_blk_args_vstart f done
   )
+
+let socket_interest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f part peer action at -> (
+    let which := match true with
+      | _ when part = socket_connected -> 2
+      | _ when part = socket_send      -> 1
+      | _                              -> 0;
+    let pair  := command_pair e f peer (emit_const32 e f which at);
+    let count := match action = socket_wait with
+      | true  -> 1
+      | false -> 0;
+    emit_rt_call_n e f action pair 2 count at
+  )
+
+let socket_sleep : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f stop at ->
+    emit_rt_call_n e f socket_next (ir_vlist_push e f stop at) 1 1 at

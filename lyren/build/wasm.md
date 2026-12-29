@@ -215,6 +215,10 @@ $ wasmtime run -S inherit-network --dir . .work/wasip3/app/sends.wasm app/pi.lyr
 777 bytes
 ```
 
+- [`next_coda`](../coda/command.md#connections) lowers a single task that
+  listens, connects, reads and writes. [meeting.lyr](../../tests/next/commands/meeting.lyr)
+  joins a listener and a caller and races an accept against a timer.
+  The generator takes the nested tasks in `talks` and `sends`.
 - **The host gives the network.** Wasmtime does it with `-S inherit-network`. Without that
   `listen` and `connect` fail with `denied`.
 - **Preview 1 cannot have them.** It has no function that opens a port or calls one, so

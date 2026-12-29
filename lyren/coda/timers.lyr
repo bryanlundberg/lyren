@@ -1,11 +1,11 @@
-// Two timers in a WASI command. Each child starts with a delay and can
-// then finish without suspending. No task escapes and neither child has
-// an owner to release if it loses a race.
+// Two immediate tasks in a WASI command. A timer starts with a delay
+// and can then finish without suspending. For connections and their
+// timeouts see socket_tasks.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let timer_or_select : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+let command_await : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f node at -> (
     let receiver := first_child b node;
     match true with
@@ -15,8 +15,8 @@ let timer_or_select : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ -> match task_argument b e receiver word_join with
         | 0    -> match task_argument b e receiver word_race with
           | 0    -> lower_select b e f node at
-          | pair -> timer_pair b e f (unwrapped b pair) false node at
-        | pair -> timer_pair b e f (unwrapped b pair) true node at
+          | pair -> task_pair b e f (unwrapped b pair) false node at
+        | pair -> task_pair b e f (unwrapped b pair) true node at
   )
 
 // A direct sequence resumes at its next step. A named sequence also
@@ -26,7 +26,7 @@ let timer_rest := (
   | timer_saved (u32, u32, u32)
 )
 
-let timer_pair : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
+let task_pair : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
   | b e f pair joins node at -> match true with
     | _ when opposite (node_kind b pair = tree_tuple) -> (
       unsupported e missing_expression at,
@@ -38,29 +38,50 @@ let timer_pair : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 -> (u32, u
     )
     | _ -> (
       let left := first_child b pair;
-      let (a, first) := timer_start b e f left at;
-      let (z, second) := timer_start b e f (next_sibling b left) at;
-      match ir_goes_on e f with
-        | false -> (0, 0)
-        | true  -> (
-          let begin := load_word f ir_atype_count_off;
-          let count := coda_flatten_type e f (coda_node_type b e node) at;
-          let done  := ir_new_block e f begin count at;
-          let l     := ir_new_block e f 0     0     at;
-          let r     := ir_new_block e f 0     0     at;
-          let stop  := timer_earliest e f a z at;
-          let now   := timer_until e f stop at;
-          let _     := host_when e f (emit_binary e f op_lt_u now a at) r l;
-          let _     := ir_enter_block f l;
-          let _     := timer_path b e f first z second joins false done at;
-          let _     := ir_enter_block f r;
-          let _     := timer_path b e f second a first joins true done at;
-          let _     := ir_enter_block f done;
-          let vs    := ir_vlist_start f;
-          let _     := ir_vlist_push_seq e f (ir_blk_args_vstart f done) count at;
-          (vs, count)
-        )
+      let part := match in_component f with
+        | true  -> socket_part b e left
+        | false -> 0;
+      match part with
+        | 0 -> timer_pair b e f left joins node at
+        | _ -> socket_pair b e f left part joins node at
     )
+
+let timer_pair : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
+  | b e f left joins node at -> (
+    let (a, first) := timer_start b e f left at;
+    let (z, second) := timer_start b e f (next_sibling b left) at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let done := task_block b e f node at;
+        let l    := ir_new_block e f 0 0 at;
+        let r    := ir_new_block e f 0 0 at;
+        let stop := timer_earliest e f a z at;
+        let now  := timer_until e f stop at;
+        let _    := host_when e f (emit_binary e f op_lt_u now a at) r l;
+        let _    := ir_enter_block f l;
+        let _    := timer_path b e f first z second joins false done at;
+        let _    := ir_enter_block f r;
+        let _    := timer_path b e f second a first joins true done at;
+        task_values e f done at
+      )
+  )
+
+let task_block : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node at -> (
+    let begin := load_word f ir_atype_count_off;
+    let count := coda_flatten_type e f (coda_node_type b e node) at;
+    ir_new_block e f begin count at
+  )
+
+let task_values : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f done at -> (
+    let _     := ir_enter_block f done;
+    let vs    := ir_vlist_start f;
+    let count := ir_blk_args_count f done;
+    let _     := ir_vlist_push_seq e f (ir_blk_args_vstart f done) count at;
+    (vs, count)
+  )
 
 // Wait for the earlier deadline, then sample the ready set. If the host
 // wakes late enough for both, the left child has priority in that batch.
@@ -200,8 +221,8 @@ let timer_bind : bytes -> bytes -> u32 -> u32 -> u32 :=
       timer_bind b f (next_sibling b pat) (vs + 1)
     )
 
-// The suffix can print and return an integer or unit. It must be safe
-// to omit entirely when the sibling wins.
+// The suffix can print and return an integer, unit or an ok containing
+// one. It must be safe to omit entirely when the sibling wins.
 let timer_finishes : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e pats node -> match node with
     | 0 -> true
@@ -221,7 +242,8 @@ let timer_finishes : bytes -> bytes -> u32 -> u32 -> bool :=
         | _ when writes_text word -> match timer_text b e pats arg with
           | true  -> timer_finishes b e pats (next_sibling b node)
           | false -> false
-        | _ when 0 < next_sibling b node             -> false
+        | _ when 0 < next_sibling b node -> false
+        | _ when word = word_ok          -> timer_finishes b e pats arg
         | _ when opposite (coda_is_scalar_word word) -> false
         | _                                          -> node_kind b arg = tree_number
     )
@@ -252,18 +274,18 @@ let timer_path :
     let (xs, xc) := timer_finish b e f first;
     match true with
       | _ when opposite (ir_goes_on e f) -> 0
-      | _ when opposite joins            -> timer_result e f done xs xc at
+      | _ when opposite joins            -> task_result e f done xs xc at
       | _ -> (
         let _ := timer_until e f late at;
         let (ys, yc) := timer_finish b e f second;
         let vs := match reverse with
           | true  -> ir_join_values e f ys yc xs xc at
           | false -> ir_join_values e f xs xc ys yc at;
-        timer_result e f done vs (xc + yc) at
+        task_result e f done vs (xc + yc) at
       )
   )
 
-let timer_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let task_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f done vs count at -> match count = ir_blk_args_count f done with
     | true  -> ir_end_jump f done vs count
     | false -> unsupported e missing_expression at

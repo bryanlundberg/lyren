@@ -99,7 +99,8 @@ with more work in the scope uses [the generator](../generate/program.md).
 
 For an immediate `join` or `race` of [two timers](../../tests/next/commands/paired.lyr),
 [timers.lyr](timers.lyr) computes both deadlines before waiting. Each child starts
-with a single delay. It can then print literal text and return an integer or unit.
+with a single delay. It can then print literal text and return an integer,
+unit or an `ok` containing one.
 The delay can come from a helper. Lowering follows the checked calls to `pass_time`,
 so the library still decides how to handle negative and very large durations.
 
@@ -148,6 +149,18 @@ The same loop waits for bytes or room to send. [A read](files.lyr) reserves
 space for up to 65,536 bytes before calling the host. A failed reservation
 leaves the input alone. The [library](../std/next/net/tcp.lyr) retries short
 writes. See [octets.lyr](../../tests/next/commands/octets.lyr).
+
+[Two immediate children](socket_tasks.lyr) can join calls of `accept` and
+`connect`. Each starts with the checked request of the library, then
+resumes its match with the host answer. Both requests are polled before
+waiting. The order of the results stays that of the children.
+
+A socket call can also race a timer on its right. If the timer wins, the
+command calls `tcp_forget` before the timer continues. This leaves a listener
+available for the [next call](../../tests/next/commands/meeting.lyr).
+These forms take a local listener or a literal address and a port, and a
+pure named callback returning `u32`. The generator handles callbacks that
+suspend again, including [talks.lyr](../../tests/next/commands/talks.lyr).
 
 ## Functions that can fail
 
