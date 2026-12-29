@@ -24,6 +24,7 @@ let main : u32 -> u32 :=
     let _       := select_output 2;
     let _       := require (argc 0 = 3) "usage: ownership LOWER0 DIR";
     let dir     := append_bytes (path_arg 2) "/";
+    let _       := report_controls 0;
     let _       := ownership_tools dir;
     let _       := work_from dir (read_text "tests/compiler/ownership/functions.lyr") 0;
     let done    := count_results dir result_run     0;
@@ -37,6 +38,41 @@ let main : u32 -> u32 :=
     let _       := require (0 < refused) "no drawn program was refused";
     require (wrong = 0) "the checker and the model disagree"
   )
+
+// Exercise the same readers as the workers before building the filters.
+let report_controls : u32 -> u32 :=
+  | _ -> (
+    let prefix := "rejected ownership@";
+    let last   := ownership_error "rejected ownership@9\n" prefix 10;
+    let _      := require last "ownership offset at last byte";
+    let _      := refuse_offset "rejected ownership@10\n";
+    let _      := refuse_offset "rejected ownership@4294967300\n";
+    let _      := refuse_offset "rejected ownership@09\n";
+    let _      := refuse_offset "rejected ownership@\n";
+    let _      := match accepted_program "accepted\nextra" "accepted\n" with
+      | true  -> fail "accepted a second checker reply"
+      | false -> 0;
+    let made  := owners_made no_steps;
+    let head  := "entries 0 body - drops work,main,main destroys ";
+    let good  := append_bytes head "one,three,two value 3\n";
+    let _     := require (destroys_once good made) "permuted owners";
+    let _     := refuse_run (append_bytes head "one,two,three,other value 3\n") made;
+    let _     := refuse_run (append_bytes head "one,,two,three value 3\n")      made;
+    let _     := refuse_run (append_bytes head "one,one,three value 3\n")       made;
+    let _     := refuse_run (append_bytes good "more") made;
+    let short := "entries 0 body - drops work,main destroys ";
+    refuse_run (append_bytes short "one,two,three value 3\n") made
+  )
+
+let refuse_offset : bytes -> u32 :=
+  | answer -> match ownership_error answer "rejected ownership@" 10 with
+    | true  -> fail "accepted a malformed ownership offset"
+    | false -> 0
+
+let refuse_run : bytes -> bytes -> u32 :=
+  | line made -> match destroys_once line made with
+    | true  -> fail "accepted a malformed destruction trace"
+    | false -> 0
 
 let show_count : u32 -> bytes -> u32 :=
   | n text -> show (append_bytes (digits n) text)
@@ -146,18 +182,16 @@ let ask_program : bytes -> bytes -> u32 -> u32 :=
     let _      := check_image part buffer "../ownership" image said;
     let answer := read_text said;
     match verdict with
-      | broken -> match starts_with answer "rejected ownership@" with
-        | true  -> result_refused
-        | false -> disagreement seed text "refuses" answer
-      | sound  -> match starts_with answer "accepted" with
+      | broken -> (
+        let refused := ownership_error answer "rejected ownership@" (size text);
+        match refused with
+          | true  -> result_refused
+          | false -> disagreement seed text "refuses" answer
+      )
+      | sound  -> match accepted_program answer "accepted\n" with
         | true  -> run_program part buffer seed (owners_made all) text
         | false -> disagreement seed text "accepts" answer
   )
-
-let starts_with : bytes -> bytes -> bool :=
-  | text start -> match size text < size start with
-    | true  -> false
-    | false -> equal_prefix text start (size start)
 
 // Request D also lists what the run destroys. Every accepted program must run.
 let run_program : bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
@@ -189,45 +223,20 @@ let disagreement : u32 -> bytes -> bytes -> bytes -> u32 :=
 // owner as often as the program made one.
 let destroys_once : bytes -> bytes -> bool :=
   | line made -> (
-    let start := after_word line " destroys " 0;
-    let seen  := alloc types_most;
-    let stop  := count_names line seen start start;
-    match starts_with line "entries 0 body - drops " with
+    let fields := ("entries 0 body - drops ", " destroys ", " value 3\n");
+    let (ok, names) := destroyed_types line made fields;
+    match ok with
       | false -> false
-      | true  -> match starts_with (slice line stop (size line)) "value 3\n" with
-        | false -> false
-        | true  -> equal_prefix seen made types_most
+      | true  -> (
+        let (start, stop) := names;
+        same_counts line start stop made 0
+      )
   )
 
-// Where the first word like this ends, or the end of the line.
-let after_word : bytes -> bytes -> u32 -> u32 :=
-  | line mark i -> match true with
-    | _ when size line < i + size mark -> size line
-    | _ when starts_with (slice line i (size line)) mark -> i + size mark
-    | _                                                  -> after_word line mark (i + 1)
-
-// Count the names from start on, which commas part. Give the place behind the space
-// that ends them.
-let count_names : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | line seen start i -> match true with
-    | _ when i = size line -> i
-    | _ when get (line, i) = 44 -> (
-      let _ := count_name seen (slice line start i) 0;
-      count_names line seen (i + 1) (i + 1)
-    )
-    | _ when get (line, i) = 32 -> (
-      let _ := count_name seen (slice line start i) 0;
-      i + 1
-    )
-    | _                         -> count_names line seen start (i + 1)
-
-let count_name : bytes -> bytes -> u32 -> u32 :=
-  | seen name t -> match t with
-    | _ when t = types_most                -> 0
-    | _ when equal_text (type_name t) name -> put (seen, t, get (seen, t) + 1)
-    | _                                    -> count_name seen name (t + 1)
-
-let equal_text : bytes -> bytes -> bool :=
-  | left right -> match size left = size right with
-    | true  -> equal_prefix left right (size left)
-    | false -> false
+let same_counts : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
+  | line start stop made t -> match t with
+    | _ when t = types_most    -> true
+    | _ when get (made, t) = 0 -> same_counts line start stop made (t + 1)
+    | _ -> match destroyed_count line start stop (type_name t) = get (made, t) with
+      | true  -> same_counts line start stop made (t + 1)
+      | false -> false

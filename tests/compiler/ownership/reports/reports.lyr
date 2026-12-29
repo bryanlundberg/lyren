@@ -1,0 +1,127 @@
+// A drawn program gets one complete checker reply and, if it runs,
+// one line from request D. Keep the byte ranges in that line.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+
+let {pub} accepted_program : bytes -> bytes -> bool :=
+  | answer expected when slice.len answer = slice.len expected ->
+    is_at expected answer 0 0
+  | _ _ -> false
+
+let is_at : bytes -> bytes -> u32 -> u32 -> bool :=
+  | part _ _ j when j = slice.len part -> true
+  | part line i j when i < slice.len line ∧ j < slice.len part -> (
+    match line[i] with
+      | c when c = part[j] -> is_at part line (i + 1) (j + 1)
+      | _                  -> false
+  )
+  | _ _ _ _ -> false
+
+// The model does not predict the exact diagnostic site. The checker
+// must still name a byte in this program, in canonical decimal.
+let {pub} ownership_error : bytes -> bytes -> u32 -> bool :=
+  | answer prefix limit when is_at prefix answer 0 0 -> (
+    let i   := slice.len prefix;
+    let end := slice.len answer - 1;
+    match end with
+      | _ when i < end ∧ end < slice.len answer ∧ i < slice.len answer -> (
+        match answer[end] with
+          | 10 -> (
+            match answer[i] with
+              | 48 when i + 1 < end -> false
+              | _                   -> error_offset answer i end limit 0
+          )
+          | _  -> false
+      )
+      | _                                                              -> false
+  )
+  | _ _ _ -> false
+
+let error_offset : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | _ i end limit n when decide_bool (i = end) ∧ n < limit -> true
+  | _ i end _ _ when i = end -> false
+  | answer i end limit n when i < slice.len answer ∧ n ≤ 429496729 -> (
+    let c := u32 answer[i];
+    match c with
+      | _ when decide_bool (n = 429496729) ∧ 53 < c -> false
+      | _ when 48 ≤ c ∧ c ≤ 57 ->
+        error_offset answer (i + 1) end limit (10 * n + (c - 48))
+      | _                      -> false
+  )
+  | _ _ _ _ _ -> false
+
+// The observer prints the same drop events twice, first by function
+// and then by type. Their common length must equal the total made.
+// This leaves no room for an unrecognized type between known names.
+let {pub} destroyed_types :
+  bytes -> bytes -> (bytes, bytes, bytes) -> option (u32, u32) / diverge :=
+  | line made (opening, middle, ending)
+    when is_at opening line 0 0 ∧ slice.len ending < slice.len line -> (
+      let first := slice.len opening;
+      let stop  := slice.len line - slice.len ending;
+      let count := owner_total made 0 0;
+      let last  := list_end line first count;
+      let start := last + slice.len middle;
+      match last with
+        | _
+          when first < last
+            ∧ start < stop
+            ∧ is_at middle line last 0
+            ∧ is_at ending line stop 0 -> (
+              match list_end line start count with
+                | end when end = stop -> some (start, stop)
+                | _                   -> none
+            )
+        | _ -> none
+    )
+  | _ _ _ -> none
+
+let owner_total : bytes -> u32 -> u32 -> u32 :=
+  | made t n when t < slice.len made -> owner_total made (t + 1) (n + u32 made[t])
+  | _ _ n -> n
+
+// A drawn program has at least its three inputs. Zero cannot be
+// the end of a complete list of function or type names.
+let list_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | line start left when 0 < left -> (
+    let end := name_end line start;
+    match end with
+      | _ when start < end ∧ end < slice.len line -> (
+        match line[end] with
+          | 32 when left = 1 -> end
+          | 44               -> list_end line (end + 1) (left - 1)
+          | _                -> 0
+      )
+      | _                                         -> 0
+  )
+  | _ _ _ -> 0
+
+let name_end : bytes -> u32 -> u32 :=
+  | line i when i < slice.len line -> (
+    match line[i] with
+      | c when 97 ≤ c ∧ c ≤ 122 -> name_end line (i + 1)
+      | _                       -> i
+  )
+  | _ i -> i
+
+// Compare whole names. The model fixes multiplicity, not drop order.
+let {pub} destroyed_count : bytes -> u32 -> u32 -> bytes -> u32 / diverge :=
+  | line start stop name when start < stop ∧ stop ≤ slice.len line -> (
+    let end := name_end line start;
+    match end with
+      | _ when start < end -> (
+        let rest := destroyed_count line (end + 1) stop name;
+        match end - start with
+          | n when decide_bool (n = slice.len name) ∧ is_at name line start 0 ->
+            rest + 1
+          | _                                                                 -> rest
+      )
+      | _                  -> 0
+  )
+  | _ _ _ _ -> 0

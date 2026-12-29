@@ -53,12 +53,20 @@ with it. So accepted programs get long, and a refused one breaks its rule at the
 | [captures.lyr](captures.lyr) | What a function, a future and a task hold at once |
 | [draw.lyr](draw.lyr) | The dice |
 | [text.lyr](text.lyr) | The source of a program |
+| [reports](reports/reports.lyr) | Complete checker replies and destruction lists |
 | [replay.lyr](replay.lyr) | The filters, four workers and the count |
 
 The model shares no code with the checker. It walks each path of a program from its first
 step to its last. A use of a place ends the loans that do not allow it, and the next use
 of a name that lost a loan breaks a rule. So does the end of a future that nobody ran,
 since its drop uses what it borrows.
+
+An ownership refusal must give a decimal byte offset inside the program.
+For a run, request D lists the same drops by function and by type. Both lists
+must have as many entries as the program made owners, and the count for each
+type must agree with the model. The model allows any order. The line must end
+with the value 3. The replay checks these rules on small examples before it
+starts the workers.
 
 ## What it finds
 
