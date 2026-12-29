@@ -71,7 +71,7 @@ let fr_finalize_func : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let fr_prepend_prologue : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f need used align tused at -> (
-    let blk0      := load_word f ir_emit_base;
+    let blk0      := load_word f fr_body_off;
     let fvid      := load_word f fr_fvid_off;
     let tvid      := load_word f fr_tvid_off;
     let base      := load_word f fr_base_addr_off;
@@ -111,7 +111,7 @@ let fr_prepend_prologue : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u
 
 let fr_prepend_frameless_top : bytes -> bytes -> u32 -> u32 :=
   | e f at -> (
-    let blk0 := load_word f ir_emit_base;
+    let blk0 := load_word f fr_body_off;
     let tvid := load_word f fr_tvid_off;
     let base := load_word f fr_base_addr_off;
     let rvid := ir_alloc_vids e f 1 at;
@@ -149,7 +149,7 @@ let fr_record_func : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _   := store_word f (row + 8)  stage;
         let _   := store_word f (row + 12) at;
         let _   := store_word f (row + 16) 0;
-        let _   := store_word f (row + 20) 0;
+        let _   := store_word f (row + 20) (load_word f fr_asks_off);
         let _   := store_word f fr_fn_count_off (idx + 1);
         fr_scan_ir_blocks e f idx 0 (load_word f ir_emit_count_off)
       )
@@ -229,7 +229,9 @@ let fr_compute_frame_room : bytes -> bytes -> bytes -> bool -> u32 :=
         let raw_r    := fr_max_req_room f 0 n 0;
         let with_rec := match is_command f with
           | true  -> fr_command_room f raw_r has_nt
-          | false -> fr_with_rec_room raw_r has_nt;
+          | false -> match prog with
+            | true  -> fr_deep_room f raw_r
+            | false -> fr_with_rec_room raw_r has_nt;
         let room := larger 64 (round_up with_rec 8);
         store_word o out_room_off room
       )
@@ -374,9 +376,9 @@ let fr_close_scc : bytes -> bytes -> u32 -> u32 -> bool -> fr_graph -> (bool, u3
         let _ := match nt_in with
           | false -> 0
           | true  -> match prog with
-            | true  -> unsupported e missing_memory (load_word f (fr_fn_row root + 12))
+            | true  -> fr_refuse_cycle e f (load_word f (fr_fn_row root + 12))
             | false -> 0;
-        fr_finish_scc f base sp (fr_scc_room f base sp 0)
+        fr_finish_scc e f base sp (fr_scc_room f base sp 0)
       );
     let nt_ok := match has_nt with
       | true  -> true
@@ -488,14 +490,17 @@ let fr_edge_room_need : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-let fr_finish_scc : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | f i sp room -> match i < sp with
+let fr_finish_scc : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f i sp room -> match i < sp with
     | false -> 0
     | true  -> (
       let w := fr_dfs_get f i 12;
       let _ := fr_dfs_set f w 8 0;
+      let _ := match load_word f (fr_fn_row w + 20) with
+        | 0 -> 0
+        | _ -> fr_note_asked e f room (load_word f (fr_fn_row w + 12));
       let _ := store_word f (fr_fn_row w + 20) room;
-      fr_finish_scc f (i + 1) sp room
+      fr_finish_scc e f (i + 1) sp room
     )
 
 let fr_max_req_room : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -505,7 +510,8 @@ let fr_max_req_room : bytes -> u32 -> u32 -> u32 -> u32 :=
       (larger best (load_word f (fr_fn_row i + 20)))
 
 // Replace each target id once, after the last function and before Tarjan.
-// A target without a row gets fr_fn_limit and contributes no frame.
+// A target without a row gets fr_fn_limit and contributes no frame. So does one that asks
+// for room itself, whose row has 1 in place of its room until then.
 // Borrow 2*n + 1 bucket heads and n links from the DFS table. The
 // reference row makes n positive, so 3*n + 1 fits in its 4*n words.
 // Count from one so that row zero can be a target too.
@@ -550,9 +556,12 @@ let fr_lookup_row : bytes -> u32 -> u32 -> u32 -> u32 :=
   | f links id head -> match head with
     | 0 -> fr_fn_limit
     | _ -> (
-      let i := head - 1;
-      match load_word f (fr_fn_row i) = id with
-        | true  -> i
+      let i   := head - 1;
+      let row := fr_fn_row i;
+      match load_word f row = id with
+        | true  -> match load_word f (row + 20) with
+          | 0 -> i
+          | _ -> fr_fn_limit
         | false -> fr_lookup_row f links id (load_word f (links + i * 4))
     )
 

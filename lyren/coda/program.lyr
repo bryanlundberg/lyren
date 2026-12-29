@@ -27,9 +27,14 @@ let large_buffer    := 18
 
 let missing_js_type := 19
 
+// The answer 'unsupported recursion@' asks for the same request with an R.
+let missing_depth := 20
+
 // The first byte tells the mode: 'P' (80) enters Program mode. An 'M' (77) behind it
-// says that the program is for macOS, an 'E' (69) that it is for Linux on x86-64, an 'I' (73) that it is a command of WASI Preview 1 and
-// a 'J' (74) that it is one in a component, see host.lyr and command.lyr. Then a page-count
+// says that the program is for macOS, an 'E' (69) that it is for Linux on x86-64, an 'I' (73)
+// that it is a command of WASI Preview 1 and a 'J' (74) that it is one in a component, see
+// host.lyr and command.lyr. An 'R' (82) lets it have a recursion beside frames, see
+// frame_asks.lyr. Then a page-count
 // byte 1..64 can stand before the LCM4 header.
 // 'W' enters World mode. 'B' requests a core library, optionally followed by
 // '+' and the byte length of the host buffer as one little-endian word.
@@ -70,9 +75,13 @@ let coda_load_for : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
 let coda_load_paged : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o next -> match next with
     | 76 -> coda_load_marked_from b e 76
+    | 82 -> (
+      let _ := store_word o out_deep_off 1;
+      coda_load_paged b e o (read 0)
+    )
     | _  -> (
       let _ := store_word o out_req_pages_off next;
-      coda_load_marked_from b e (read 0)
+      coda_load_paged b e o (read 0)
     )
 
 // An owner without a name may live to the end of the expression around its call, see
@@ -136,6 +145,7 @@ let coda_print_verdict : bytes -> u32 :=
       | 17 -> coda_print_refusal "unsupported memory export@" (verdict_offset e)
       | 18 -> coda_print_refusal "unsupported host buffer@"   (verdict_offset e)
       | 19 -> coda_print_refusal "unsupported JS binding@"    (verdict_offset e)
+      | 20 -> coda_print_refusal "unsupported recursion@"     (verdict_offset e)
       | _  -> print_verdict e
 
 let coda_print_refusal : bytes -> u32 -> u32 :=
@@ -311,6 +321,7 @@ let coda_emit_program_tail :
       | false -> (
         let _ := ir_add_main_func b e o f;
         let _ := fr_compute_room e o f true;
+        let _ := fr_emit_full b e o f;
         match elaborate_failed e with
           | true  -> 0
           | false -> coda_emit_all_helpers b e o f

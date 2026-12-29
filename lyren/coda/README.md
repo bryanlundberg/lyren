@@ -61,9 +61,10 @@ program with such a heap has 4096, and one for WASI 1,023. With an `E` or an `M`
 [read files and its input](files.md#a-program-for-a-processor).
 Recursive drop can use unbounded stack. Programs refuse recursive boxes and vecs.
 Libraries never free them. See [owner cycles](owner_cycles.lyr). Programs refuse
-both the bump heap (recursive sums, atomics, escaping closures) and non-tail
-recursion needing a frame with `unsupported memory@<offset>`. Commands have
-neither limit. See [stack capacity](../.x/spec/31-cost.md#depth-and-effects).
+the bump heap (recursive sums, atomics, escaping closures) with
+`unsupported memory@<offset>`. For a recursion beside frames that is no tail call they
+answer `unsupported recursion@<offset>`, and an `R` behind the `P` and its `M` lets it
+through, see [recursion.md](recursion.md). Commands have neither limit.
 
 The flat 1 MiB bump heap traps silently after 262,143 one-word cells even if only
 one stays live. Program mode needs reclamation on return as in the S0 generator

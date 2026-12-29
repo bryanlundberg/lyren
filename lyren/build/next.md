@@ -526,8 +526,8 @@ instructions of B0, which can be a few seconds.
 
 A program of the direct Coda way ends as any
 [program of Coda](../../coda/system/README.md#how-a-program-ends) when its stack is
-full: with 2 and `total: Out of stack`, after far more waiting calls. A unit whose
-`main` may fail takes the way of the generator, so its program says which failure it was.
+full: with 2 and `total: Out of stack`, after far more waiting calls. Beside a `vec` or an
+array 130,000 small calls can wait, and one more is [3 as above](../coda/recursion.md).
 
 The generator reports N38 for an [unsupported form](../generate/README.md#not-yet)
 and N39 when it reaches a [limit](../generate/limits.md). For example, from the

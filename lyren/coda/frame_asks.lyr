@@ -1,0 +1,177 @@
+// The calls of a recursion that nothing bounds, in a program with frames. The room of a
+// module is a number, so a function that can wait for itself asks for the rest of it before
+// its frame grows. Without enough it says so and ends the program with status 3, as one of
+// the S0 generator does. See recursion.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+// 1 if the request has the letter R, so that the program may have such functions.
+let fr_deep_off := fr_meta_base + 124
+
+// 1 if the current function asks.
+let fr_asks_off := fr_meta_base + 128
+
+// The block behind the question, where the frame starts.
+let fr_body_off := fr_meta_base + 132
+
+// The most room that a function that asks takes until the next one does, or 0 if none asks.
+let fr_asked_most_off := fr_meta_base + 136
+
+// A function that asks needs so much. It serves all calls below that do not ask.
+let fr_ask_bytes := 65536
+
+// The room for the frames that wait. A frame has 64 bytes or more, so 130,000 small ones
+// find a place. A lowerer has at most 248 MiB of stack for them.
+let fr_deep_bytes := 8388608
+
+// The function that ends the program. core_library.lyr has the id in front of it.
+let fr_full_id := 3900003
+
+let fr_begin_deep : bytes -> bytes -> u32 :=
+  | o f -> (
+    let deep := match is_command f with
+      | true  -> 0
+      | false -> load_word o out_deep_off;
+    let _ := store_word f fr_deep_off deep;
+    store_word f fr_asked_most_off 0
+  )
+
+// Initialize per-function frame state after block 0 has been created.
+let fr_begin_func : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f fn_id in_bytes res_ty esc_cl at -> (
+    let fvid    := ir_alloc_vids e f 1 at;
+    let tvid    := ir_alloc_vids e f 1 at;
+    let prog    := fr_is_prog f;
+    let _       := store_word f fr_in_off     in_bytes;
+    let _       := store_word f fr_fvid_off   fvid;
+    let _       := store_word f fr_tvid_off   tvid;
+    let _       := store_word f fr_res_ty_off res_ty;
+    let esc_bit := match esc_cl with
+      | true  -> 1
+      | false -> 0;
+    let _     := store_word f fr_esc_cl_off esc_bit;
+    let ast_d := inst_decl_of_fn f fn_id;
+    let deep  := 0 < load_word f fr_deep_off;
+    let force := match true with
+      | _ when deep -> fr_asks f fn_id ast_d
+      | _ when prog -> 0
+      | _ when ast_d < elaborate_declaration_limit ->
+        match load_word f fr_mod_frame_off with
+          | 0 -> 0
+          | _ -> get (f, fr_ast_cycle_base + ast_d)
+      | _ when cl_fn_base - 1 < fn_id -> match fn_id < cl_disp_fn_base with
+        | true  -> load_word f fr_any_frame_off
+        | false -> 0
+      | _                             -> 0;
+    let _ := store_word f fr_force_off force;
+    let _ := store_word f fr_asks_off  0;
+    let _ := match deep with
+      | false -> 0
+      | true  -> match force with
+        | 0 -> 0
+        | _ -> fr_ask_room e f at;
+    store_word f fr_body_off (ir_cur_blk f)
+  )
+
+// A declaration asks if it waits for itself. A lambda does so always, since whoever calls it
+// can be anywhere below it.
+let fr_asks : bytes -> u32 -> u32 -> u32 :=
+  | f fn_id ast_d -> match true with
+    | _ when ast_d < elaborate_declaration_limit -> get (f, fr_ast_cycle_base + ast_d)
+    | _ when fn_id < cl_fn_base      -> 0
+    | _ when fn_id < cl_disp_fn_base -> 1
+    | _                              -> 0
+
+// End the current block with the question, and go on in the one behind it.
+let fr_ask_room : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
+    let _      := store_word f fr_asks_off 1;
+    let full_b := ir_new_block e f 0 0 at;
+    let body_b := ir_new_block e f 0 0 at;
+    let left   := emit_room e f at;
+    let few    := emit_binary e f op_lt_u left (emit_const32 e f fr_ask_bytes at) at;
+    let _      := ir_end_test e f few full_b 0 0 body_b 0 0;
+    let _      := ir_enter_block f full_b;
+    let _      := emit_call e f fr_full_id 0 0 0 at;
+    let _      := ir_end_trap f;
+    ir_enter_block f body_b
+  )
+
+// A name that is no head of a call. Whoever gets that function can call it at once.
+let fr_note_reference : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f caller node -> match load_word f fr_deep_off with
+    | 0 -> 0
+    | _ -> match marked_meaning e node with
+      | means_declared index -> (
+        let _ := fr_note_named e f index;
+        fr_add_ast_edge e f caller index false
+      )
+      | means_local _ -> 0
+      | means_prelude -> 0
+      | means_nothing -> 0
+
+let fr_note_named : bytes -> bytes -> u32 -> u32 :=
+  | e f index -> match load_word f fr_deep_off with
+    | 0 -> 0
+    | _ -> fr_add_ast_edge e f (fr_outside_row e) index true
+
+// A call whose head is no declaration and no name of the prelude.
+let fr_note_outside : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | b e f caller head tail -> match load_word f fr_deep_off with
+    | 0 -> 0
+    | _ -> match fr_is_outside b e head with
+      | true  -> fr_add_ast_edge e f caller (fr_outside_row e) tail
+      | false -> 0
+
+// The graph of the declarations has one more row in a program that may ask. It stands for
+// every function that somebody has as a value. A call of a value leads there, and from there
+// a call goes on to each declaration that names a function without calling it, or that has a
+// lambda. Then also a function that only waits for its input is in the cycle. A unit with
+// all declarations that there can be has no such row, and the last one takes the edges.
+let fr_outside_row : bytes -> u32 :=
+  | e -> fewer (declaration_count e) (elaborate_declaration_limit - 1)
+
+let fr_is_outside : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match node_kind b head with
+    | 1  -> match marked_meaning e head with
+      | means_local _    -> true
+      | means_declared _ -> false
+      | means_prelude    -> false
+      | means_nothing    -> false
+    | 26 -> coda_prelude_code b e (first_child b head) = 0
+    | _  -> true
+
+let fr_mark_components : bytes -> bytes -> u32 -> u32 :=
+  | e f n -> (
+    let _ := fr_components e f n fr_decl_graph;
+    0
+  )
+
+// A cycle of calls that wait and do not ask. The first answer goes away with an R.
+let fr_refuse_cycle : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match load_word f fr_deep_off with
+    | 0 -> unsupported e missing_depth  at
+    | _ -> unsupported e missing_memory at
+
+let fr_note_asked : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f room at -> match fr_ask_bytes < room with
+    | true  -> unsupported e missing_memory at
+    | false -> store_word f fr_asked_most_off
+      (larger (load_word f fr_asked_most_off) room)
+
+// The room for the frames of a program that wait, behind that of all calls that do not ask.
+let fr_deep_room : bytes -> u32 -> u32 :=
+  | f plain -> match load_word f fr_asked_most_off with
+    | 0 -> plain
+    | _ -> plain + fr_deep_bytes
+
+// rt_calls_full() -> (): say behind all output that the calls took their room, and end.
+let fr_emit_full : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match load_word f fr_asked_most_off with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_begin_words e f 0 0;
+      let _ := host_stop e f "Not completed: the call stack is full" 3;
+      ir_add_func b e o f fr_full_id
+    )

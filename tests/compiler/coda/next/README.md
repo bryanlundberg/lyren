@@ -603,3 +603,14 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    then fail with `oom` and status 1. The same copy of the filter also runs
    `joined_replaced` in one page for 100,000 turns. It must report a full
    text space with status 3 instead of returning 100000.
+8. [deep_programs.txt](deep_programs.txt) has recursions
+   [beside frames](../../../../lyren/coda/recursion.md), lowered with the request `PR`. Native
+   programs and the evaluator have to agree, and the evaluator nests about 20 of these calls.
+   [deep.txt](stress/deep.txt) goes further. Each call reads its frame again behind the call
+   below, so 130,000 calls that wait give 130,000 only if each has kept its own numbers.
+   With 131,073 calls the program ends with status 3 and says that the call stack is full.
+   [deep_refusals.txt](deep_refusals.txt) has a frame that is too large for that.
+   Two controls in [deep.lyr](deep.lyr) change `next_coda`. The one that gives all frames
+   the same address logs 4294967269 in place of 9. Without the question in front of a
+   frame, 131,073 calls end in a trap. `deep_owner` runs in no command, since two
+   pages leave it no heap.

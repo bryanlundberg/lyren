@@ -1,0 +1,230 @@
+=== deep_cell
+// The refusal kept_rec_frame of program_refusals.txt, whose request has no R.
+let rec_cell : u32 -> u32 / state, diverge :=
+  | n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let c := cell n;
+      cell.get c + rec_cell (n - 1)
+    )
+
+let main : () -> u32 / state, diverge :=
+  | () -> rec_cell 20
+
+=== deep_beside
+// down has no frame. The vec of main makes the module count its room.
+let down : u32 -> u32 / diverge :=
+  | 0 -> 0
+  | n -> down (n - 1) + 1
+
+let main : () -> (u32, u32) / alloc, diverge, fail bounds, fail oom, state :=
+  | () -> (
+    let v := mut (vec.empty ());
+    let _ := vec.push (u32 20) v;
+    (down v[0], v[0])
+  )
+
+=== deep_held
+// Each call writes its array in front of the call and once more behind it.
+let walk : u32 -> u32 / diverge, state :=
+  | 0 -> 0
+  | n -> (
+    let a := mut [n, n * 2, 7];
+    let below := walk (n - 1);
+    a[0] := a[0] + rem below 1000;
+    let again := match rem n 10 with
+      | 0 -> walk (div n 10)
+      | _ -> 1;
+    rem (a[0] + a[1] * 3 + a[2] + again) 1000003
+  )
+
+let main : () -> (u32, u32) / diverge, state :=
+  | () -> (walk 9, walk 20)
+
+=== deep_mutual
+// even keeps an array while it waits, odd keeps nothing, and neither calls itself.
+let even : u32 -> u32 / diverge :=
+  | 0 -> 1
+  | n -> (
+    let kept := [n, n + 1, n + 2];
+    let r := odd (n - 1);
+    r * 2 + kept[0] - n + kept[2] - kept[1]
+  )
+
+let odd : u32 -> u32 / diverge :=
+  | 0 -> 0
+  | n -> rem (even (n - 1)) 65537 + 3
+
+let main : () -> (u32, u32, u32) / diverge :=
+  | () -> (even 14, odd 15, even 7)
+
+=== deep_callee
+// The recursion stands below fill, whose loan of the vec is in the frame of main.
+let fib : u32 -> u32 / diverge :=
+  | 0 -> 0
+  | 1 -> 1
+  | n -> fib (n - 1) + fib (n - 2)
+
+let fill : mut (vec u32) -> u32 -> () / alloc, diverge, fail oom, state :=
+  | _ 0 -> ()
+  | v n -> (
+    let pair := [fib n, n];
+    let _ := vec.push (pair[0] + pair[1]) v;
+    fill v (n - 1)
+  )
+
+let main : () -> (u32, u32, u32) / alloc, diverge, fail bounds, fail oom, state :=
+  | () -> (
+    let v := mut (vec.empty ());
+    let _ := fill v 9;
+    (v[0], v[8], vec.len v)
+  )
+
+=== deep_mixed
+// step goes on with a tail call to itself or to other, or it waits. other always waits.
+let step : u32 -> u32 -> u32 / diverge :=
+  | 0 acc -> acc
+  | n acc -> match rem n 3 with
+    | 0 -> step  (n - 1) (acc + 1)
+    | 1 -> other (n - 1) acc
+    | _ -> step  (n - 1) acc + 2
+
+let other : u32 -> u32 -> u32 / diverge :=
+  | 0 acc -> acc
+  | n acc -> (
+    let k := [acc, n];
+    let r := step (n - 1) (acc + 5);
+    r + rem k[1] 2 + k[0] - acc
+  )
+
+let main : () -> (u32, u32) / diverge :=
+  | () -> (step 24 0, other 10 3)
+
+=== deep_result
+// The caller gives the place of the result, and the call below writes its own first.
+let turn : u32 -> array u32 3 / diverge :=
+  | 0 -> [1, 2, 3]
+  | n -> (
+    let below := turn (n - 1);
+    let twice := turn (div n 4);
+    [below[2], below[0] + twice[1], below[1]]
+  )
+
+let main : () -> array u32 3 / diverge :=
+  | () -> turn 16
+
+=== deep_owner
+// Each call owns a vec. The calls that wait give theirs back in the opposite order.
+let own : u32 -> u32 / alloc, diverge, fail bounds, fail oom, state :=
+  | 0 -> 0
+  | n -> (
+    let v := mut (vec.empty ());
+    let _ := vec.push n v;
+    let _ := vec.push (n * 2) v;
+    let r := own (n - 1);
+    r + rem v[1] 7
+  )
+
+let main : () -> (u32, u32) / alloc, diverge, fail bounds, fail oom, state :=
+  | () -> (own 15, own 15)
+
+=== deep_tree
+// The nodes stand in a vec, and each names its children by their places.
+let node := (
+  left  : u32,
+  right : u32,
+  value : u32,
+)
+
+let build :
+  mut (vec node) -> u32 -> u32 / alloc, diverge, fail oom, state :=
+  | _ 0 -> 0
+  | nodes n -> (
+    let l := build nodes (n - 1);
+    let r := build nodes (div n 2);
+    let _ := vec.push (node (left := l, right := r, value := n)) nodes;
+    vec.len nodes
+  )
+
+let sum : ref (vec node) -> u32 -> u32 / diverge, fail bounds, state :=
+  | _ 0 -> 0
+  | nodes at -> (
+    let n := nodes[at - 1];
+    n.value + sum nodes n.left + sum nodes n.right
+  )
+
+let main : () -> (u32, u32) / alloc, diverge, fail bounds, fail oom, state :=
+  | () -> (
+    let nodes := mut (vec.empty ());
+    let root := build nodes 9;
+    (root, sum nodes root)
+  )
+
+=== deep_failure
+// The failure passes 15 calls that wait, and the next recursion has all of the room.
+let low := (
+  | reached u32
+)
+
+let dive : u32 -> u32 -> u32 / fail low, diverge :=
+  | 0 _ -> 1
+  | n stop when n = stop -> fail (reached n)
+  | n stop -> (
+    let k := [n, n];
+    let r := dive (n - 1) stop;
+    r + k[1] - n
+  )
+
+let show : u32 -> u32 / diverge :=
+  | stop -> match with attempt (dive 20 stop) with
+    | ok v            -> v
+    | err (reached n) -> n + 100000
+
+let main : () -> (u32, u32, u32) / diverge :=
+  | () -> (show 5, show 40, show 5)
+
+=== deep_lambda
+// twice waits, and only the lambda that go gives it leads back to go.
+let twice : (u32 -> u32 / diverge) -> u32 -> u32 / diverge :=
+  | f x -> f x + f (x + 1)
+
+let go : u32 -> u32 / diverge :=
+  | 0 -> 1
+  | n -> twice (| x -> x + go (n - 1)) n
+
+let main : () -> (u32, u32) / diverge, state :=
+  | () -> (
+    let c := cell (u32 4);
+    (go (cell.get c), go 3)
+  )
+
+=== deep_named
+// go only leaves with a tail call, so twice has to count its calls.
+let twice : (u32 -> u32 / diverge) -> u32 -> u32 / diverge :=
+  | f x -> f x + f x
+
+let go : u32 -> u32 / diverge :=
+  | 0 -> 1
+  | n -> twice go (n - 1)
+
+let main : () -> (u32, u32) / diverge, state :=
+  | () -> (
+    let c := cell (u32 4);
+    (go (cell.get c), go 3)
+  )
+
+=== deep_generic
+// Two instances of one declaration.
+let pick : {a : type} -> u32 -> a -> a -> a / diverge :=
+  | n x y -> match n with
+    | 0 -> x
+    | _ -> (
+      let kept := cell x;
+      let r := pick (n - 1) y x;
+      match rem n 5 with
+        | 0 -> x
+        | _ -> r
+    )
+
+let main : () -> (u32, u64) / diverge, state :=
+  | () -> (pick 9 1 2, pick 8 (u64 4294967301) 4)
