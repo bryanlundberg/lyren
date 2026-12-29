@@ -123,6 +123,7 @@ scalars, IEEE bits, fixed integer widths and the kept tree of a snapshot
 across compaction and closing.
 
 For `lsp_names_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr`,
+[type_definition.lyr](../../../tests/compiler/lsp/type_definition.lyr),
 [renames.lyr](../../../tests/compiler/lsp/renames.lyr),
 [signature_help.lyr](../../../tests/compiler/lsp/signature_help.lyr),
 [semantic.lyr](../../../tests/compiler/lsp/semantic.lyr) and
@@ -284,6 +285,22 @@ in parentheses. Braced inputs do not advance the active parameter.
 An incomplete tree, a shadowing local, an imported function, a position
 inside a braced argument or a call with no parameter left gives `null`.
 So do S0 and configuration files.
+
+## Go to type definition
+
+In a full-dialect document, `textDocument/typeDefinition` follows a name to
+the declaration of its type. For example, given `let color := (| red | blue)`
+and `let value : color := red`, definition on a use of `value` selects
+`value`. Type definition selects `color`. A request on `red` also selects
+`color`, the sum that declares it.
+
+The [name filter](../type_definition.lyr) takes the same packet as definition
+with Z in place of D. It follows the resolved binder to a written annotation
+or the domain of a clause input. In `box color` the target is `box`. A type
+name selects its own declaration, so an alias keeps its name. The server
+does not infer a missing annotation or open an imported file. A prelude
+type, a function type, a shadowing local without a type, an incomplete tree
+or a document in S0 gives `null`.
 
 ## Semantic tokens
 

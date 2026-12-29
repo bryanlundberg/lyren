@@ -1,0 +1,80 @@
+// Z locates a type declared in the current document. The binder, its
+// annotation and the head of that annotation each have their own scope.
+// Follow the same origins as definition, never a spelling alone.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+
+let type_location : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g uri origin -> (
+    let name := type_of_origin b e g origin;
+    match name with
+      | 0 -> say_text "null" 0
+      | _ -> say_location b g uri (node_start b name) (alloc 12)
+  )
+
+let type_of_origin : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g origin -> (
+    let index := declaration_at b e origin 0;
+    match true with
+      | _ when index = declaration_count e ->
+        annotated_type b e g (local_type b origin syntax_node_base)
+      | _ when type_form (form_of g index) -> declaration_name e index
+      | _ when form_of g index = form_constructor ->
+        declaration_name e (declaring_sum g index)
+      | _ -> (
+        let name := declaration_name e index;
+        let sig  := declaration_signature b name;
+        annotated_type b e g (first_child b sig)
+      )
+  )
+
+let declaration_at : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e origin index -> match true with
+    | _ when index = declaration_count e -> index
+    | _ when node_start b (declaration_name e index) = origin -> index
+    | _ -> declaration_at b e origin (index + 1)
+
+// In box color the type is box. A prelude word, a type variable, a
+// selection or a function type has no local type declaration to show.
+let annotated_type : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e g ty -> (
+    let head := type_head b ty;
+    let at   := node_start b head;
+    match true with
+      | _ when opposite (node_kind b head = tree_name) -> 0
+      | _ when opposite (stands_at g at)               -> 0
+      | _ -> (
+        let i := declaration_at b e (origin_of g at) 0;
+        match true with
+          | _ when i = declaration_count e -> 0
+          | _ when type_form (form_of g i) -> declaration_name e i
+          | _                              -> 0
+      )
+  )
+
+// An input with a written domain receives that type as its first child
+// in parse.lyr. A local let keeps its signature after its pattern list.
+// Only a single name can take that whole signature.
+let local_type : bytes -> u32 -> u32 -> u32 :=
+  | b origin node -> match node = load_word b 20 with
+    | true  -> 0
+    | false -> (
+      let first := first_child b node;
+      let ty    := match node_kind b node with
+        | 1 when node_start b node = origin   -> first
+        | 11 when node_start b first = origin -> next_sibling b first
+        | 22 -> (
+          let name := first_child b first;
+          match true with
+            | _ when opposite (node_kind b name = tree_name) -> 0
+            | _ when opposite (node_start b name = origin)   -> 0
+            | _ when next_sibling b name = 0 ->
+              first_child b (declaration_signature b first)
+            | _                              -> 0
+        )
+        | _  -> 0;
+      match ty with
+        | 0 -> local_type b origin (node + 20)
+        | _ -> ty
+    )
