@@ -196,7 +196,7 @@ let skips_parent : bytes -> u32 -> u32 -> bool :=
 
 // Symbols for request S and folding ranges for request R, at most 4,096
 // of either. A failed parse or a malformed image gives null. The folds read
-// the strings inside the declarations too, so every link below them holds first.
+// the groups and strings in declarations, so every link below them holds first.
 let outline_items : bytes -> u32 -> u32 -> u32 :=
   | b root request -> match root with
     | 0 -> say_text "null" 0
@@ -384,12 +384,12 @@ let say_folds : bytes -> bytes -> u32 -> u32 -> u32 :=
     )
 
 // A declaration over several lines folds after its first line, and so does a
-// multiline string in it, such as a template of a page. A fold reads its first line
+// multiline string or bracketed group in it. A fold reads its first line
 // before the folds within it and its last line after them, so the cursor moves on.
 let say_fold : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b cursor node count -> (
     let (first, _) := position_of b cursor (node_start b node);
-    let inner := string_folds b cursor (first_child b node) count;
+    let inner := inner_folds b cursor (first_child b node) count;
     let (last, _) := position_of b cursor (node_end b node);
     match first with
       | _ when inner = outline_limit -> inner
@@ -397,27 +397,42 @@ let say_fold : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                            -> inner
   )
 
-// The folds of the strings among node, its siblings and all that they hold, in source
-// order, so the cursor only moves on. Only a multiline string spans lines.
-let string_folds : bytes -> bytes -> u32 -> u32 -> u32 :=
+// Visit nested groups and strings in source order so the cursor only moves on.
+let inner_folds : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b cursor node count -> match node with
     | 0 -> count
     | _ when count = outline_limit -> count
-    | _ -> string_folds b cursor (next_sibling b node) (node_folds b cursor node count)
+    | _ -> inner_folds b cursor (next_sibling b node) (node_folds b cursor node count)
 
 // The folds of node and all that it holds. A pipeline x |> f a is the call f a x, see
 // piped_input in lyren/syntax/arena.lyr, so its input comes first in the source and
-// last in the tree. A string that still stands before the cursor gets no fold, and the
+// last in the tree. A range that still stands before the cursor gets no fold, and the
 // cursor never counts a line twice.
 let node_folds : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b cursor node count -> match node_kind b node with
     | 3 when node_start b node < load_word cursor 0 -> count
     | 3 -> say_fold b cursor node count
+    | 8 when written_group b cursor node  -> say_fold b cursor node count
+    | 29 when written_group b cursor node -> say_fold b cursor node count
     | 7 when 0 < piped_input b node -> (
       let input := piped_input b node;
       parts_before b cursor (first_child b node) input (node_folds b cursor input count)
     )
-    | _                             -> string_folds b cursor (first_child b node) count
+    | _                             -> inner_folds b cursor (first_child b node) count
+
+// A synthetic group or one missing its closer has no pair of delimiters
+// to fold. Its children may still have their own folds.
+let written_group : bytes -> bytes -> u32 -> bool :=
+  | b cursor node -> (
+    let start := node_start b node;
+    let end   := node_end   b node;
+    match true with
+      | _ when start < load_word cursor 0 -> false
+      | _ when end < start + 2            -> false
+      | _ when source_byte b start = node_detail b node ->
+        source_byte b (end - 1) = closing_byte b node
+      | _                                               -> false
+  )
 
 // The folds of the parts from node on up to stop.
 let parts_before : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
