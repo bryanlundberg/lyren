@@ -414,7 +414,7 @@ let lost_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         unsupported e missing_expression (node_start b head)
       | _ -> (
         let floor := newer (scope_floor e) (capture_floor e);
-        let (sure, perhaps) := newest_owners e base 0 0 all_loans;
+        let (sure, perhaps) := newest_owners e base 0 0 1;
         let at      := node_start b payload;
         let certain := match callee with
           | 0 -> true
@@ -426,10 +426,24 @@ let lost_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         // around the request it checks, see crossing.lyr.
         let decl   := load_word e elaborate_decl_now % raised_loan;
         let bodies := load_word e crossing_open % 256;
-        let _      := match true with
-          | _ when floor < sure    -> match certain with
-            | true  -> refuse_lost b e head (sure - 1) at
-            | false -> unclear_region e reason_failure_loan at
+        let lose   := match floor < sure with
+          | false -> 0
+          | true  -> match true with
+            | _ when opposite certain -> 1
+            | _ when opposite (sure - 1 < binding_count e) -> 2
+            | _                                            -> 3;
+        let _ := match lose with
+          | 1 -> unclear_region e reason_failure_loan at
+          | 2 -> reject_rule e rule_region at
+          | 3 -> (
+            // The operation at head would take a loan of the binding at sure - 1.
+            let index  := sure - 1;
+            let reason := match resolve e (binding_type e index) = prim type_string with
+              | true  -> reason_lost_text
+              | false -> reason_lost_loan;
+            let _ := note_reason e reason (noted_binding e index) head;
+            reject_rule e rule_region at
+          )
           | _ when opposite held   -> 0
           | _ when floor < perhaps -> unclear_region e reason_failure_loan at
           | _ when answered_here b e head callee -> note_answered e base at
@@ -439,19 +453,6 @@ let lost_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         made
       )
   )
-
-// The operation at head would take a loan of the binding at index.
-let refuse_lost : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e head index at -> match index < binding_count e with
-    | false -> reject_rule e rule_region at
-    | true  -> (
-      let text   := resolve e (binding_type e index) = prim type_string;
-      let reason := match text with
-        | true  -> reason_lost_text
-        | false -> reason_lost_loan;
-      let _ := note_reason e reason (noted_binding e index) head;
-      reject_rule e rule_region at
-    )
 
 // Whether the innermost handler call answers the operation of a request that stands
 // right in the body of its computation, or each operation that never comes back of the

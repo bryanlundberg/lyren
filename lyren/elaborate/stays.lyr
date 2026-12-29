@@ -7,25 +7,25 @@ let env.s0.mem.(bytes)
 
 // A walk has met a part that stays. It is kept while a reason is being asked for, as
 // noted_reason tells.
-let held_back : bytes -> u32 -> passage :=
+let held_back : bytes -> u32 -> u32 :=
   | e t -> (
     let _ := match load_word e noted_reason = reason_kept with
       | true  -> store_word e noted_second t
       | false -> 0;
-    never_crosses
+    2
   )
 
 // Whether what a use gives for a type parameter may cross. The value that may not is
 // kept like the part of it.
-let given_crosses : bytes -> u32 -> arrival -> passage :=
+let given_crosses : bytes -> u32 -> bool -> u32 :=
   | e t how -> (
     let found := passage_of e t how 0 passage_levels;
     let asked := load_word e noted_reason = reason_kept;
     let _     := match found with
-      | never_crosses -> match asked with
+      | 2 -> match asked with
         | true  -> store_word e noted_first t
         | false -> 0
-      | _             -> 0;
+      | _ -> 0;
     found
   )
 
@@ -99,10 +99,22 @@ let tell_kept : bytes -> u32 -> u32 -> u32 -> u32 :=
     let found := match part with
       | 0 -> kept_part e ty
       | _ -> part;
-    let reason := kept_reason e found;
-    let _      := close_notes   e notes;
-    let _      := close_verdict e saved;
-    let told   := match node with
+    // An arc may take the content of an rc to another worker if it may be shared.
+    let reason := match found with
+      | 0 -> reason_kept
+      | _ -> (
+        let t    := resolve e found;
+        let kind := type_kind e t;
+        match true with
+          | _ when opposite (transfer_kind kind = type_rc) -> reason_kept
+          | _ when opposite (shared_passage e (type_first e t) 0 passage_levels = 0) ->
+            reason_kept
+          | _ when kind = type_rc -> reason_kept_arc
+          | _                     -> reason_kept_weak
+      );
+    let _    := close_notes   e notes;
+    let _    := close_verdict e saved;
+    let told := match node with
       | 0 -> 0
       | _ -> (node - syntax_node_base) / 20 + 1;
     let _ := store_word e told_call   told;
@@ -176,27 +188,8 @@ let kept_part : bytes -> u32 -> u32 :=
   | e ty -> match ty with
     | 0 -> 0
     | _ -> (
-      let _ := match passage_of e ty for_itself 0 passage_levels with
-        | never_crosses -> never_crosses
-        | _             -> passage_of e ty with_others 0 passage_levels;
+      let _ := match passage_of e ty false 0 passage_levels with
+        | 2 -> 2
+        | _ -> passage_of e ty true 0 passage_levels;
       load_word e noted_second
     )
-
-// An arc may take the content of an rc to another worker if it may be shared.
-let kept_reason : bytes -> u32 -> u32 :=
-  | e part -> match part with
-    | 0 -> reason_kept
-    | _ -> (
-      let t    := resolve e part;
-      let kind := type_kind e t;
-      match true with
-        | _ when opposite (transfer_kind kind = type_rc) -> reason_kept
-        | _ when opposite (content_shared e t)           -> reason_kept
-        | _ when kind = type_rc -> reason_kept_arc
-        | _                     -> reason_kept_weak
-    )
-
-let content_shared : bytes -> u32 -> bool :=
-  | e t -> match shared_passage e (type_first e t) 0 passage_levels with
-    | may_cross -> true
-    | _         -> false

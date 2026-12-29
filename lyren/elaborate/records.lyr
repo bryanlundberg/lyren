@@ -24,17 +24,6 @@ let initializer_effects : bytes -> u32 -> u32 :=
       | _ -> type_effects e (elaborate_type_base + (count - 1) * 16)
   )
 
-let keep_effects : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e field word at -> match word with
-    | 0 -> 0
-    | _ -> (
-      let unit  := prim type_unit;
-      let arrow := new_type e type_arrow unit unit word at;
-      match arrow with
-        | 0 -> 0
-        | _ -> store_half e (field + 1) ((arrow - elaborate_type_base) / 16 + 1)
-    )
-
 // The type a field states, or an unknown that its initializer fixes.
 let stated_type : bytes -> bytes -> u32 -> u32 :=
   | b e element -> (
@@ -45,25 +34,6 @@ let stated_type : bytes -> bytes -> u32 -> u32 :=
       | true  -> type_of_tree b e (next_sibling b (first_child b place))
       | false -> fresh_meta e (node_start b element)
   )
-
-// Check an initializer on its own, so its effects are its own. The earlier
-// fields are bound, so it can read them, and a later one is unknown.
-let check_initializer : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e value ty -> match value with
-    | 0 -> 0
-    | _ -> (
-      let saved_effects := own_effects e;
-      let around        := open_given e;
-      let _             := match check_against b e value ty use_consume with
-        | true  -> check_hidden e ty (node_start b value)
-        | false -> reject_rule e rule_type (node_start b value);
-      let _    := close_given e around;
-      let word := body_effects e;
-      let _    := end_effects e saved_effects;
-      match names_open e word with
-        | false -> word
-        | true  -> unsupported e missing_effect_set (node_start b value)
-    )
 
 // Bind each field after checking its initializer, in declaration order. first
 // and last are the ends of the chain so far, zero for none.
@@ -87,9 +57,26 @@ let record_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // A second field of the same name is a scope error.
 let record_field : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e element mark -> (
-    let name    := field_name b element;
-    let ty      := stated_type b e element;
-    let word    := check_initializer b e (field_initializer b element) ty;
+    let name := field_name b element;
+    let ty   := stated_type b e element;
+    let init := field_initializer b element;
+    // Check an initializer on its own, so its effects are its own. The earlier
+    // fields are bound, so it can read them, and a later one is unknown.
+    let word := match init with
+      | 0 -> 0
+      | _ -> (
+        let saved_effects := own_effects e;
+        let around        := open_given e;
+        let _             := match check_against b e init ty use_consume with
+          | true  -> check_hidden e ty (node_start b init)
+          | false -> reject_rule e rule_type (node_start b init);
+        let _   := close_given e around;
+        let own := body_effects e;
+        let _   := end_effects e saved_effects;
+        match names_open e own with
+          | false -> own
+          | true  -> unsupported e missing_effect_set (node_start b init)
+      );
     let earlier := find_local b e name;
     let _       := match mark < earlier with
       | true  -> reject_because e reason_taken 0 rule_scope (node_start b name)
@@ -98,14 +85,23 @@ let record_field : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _ := match holds_guard e ty with
       | true  -> unsupported e missing_type_form (node_start b element)
       | false -> 0;
-    let field := new_type e type_field element ty 0 (node_start b element);
+    let at    := node_start b element;
+    let field := new_type e type_field element ty 0 at;
     let _     := match field with
       | 0 -> 0
-      | _ -> keep_effects e field word (node_start b element);
+      | _ -> match word with
+        | 0 -> 0
+        | _ -> (
+          let unit  := prim type_unit;
+          let arrow := new_type e type_arrow unit unit word at;
+          match arrow with
+            | 0 -> 0
+            | _ -> store_half e (field + 1) ((arrow - elaborate_type_base) / 16 + 1)
+        );
     field
   )
 
-// A default's failure type survives in the field after check_initializer
+// A default's failure type survives in the field after record_field
 // restores the surrounding effects.
 let defaults_hold : bytes -> u32 -> u32 -> u32 -> bool :=
   | e field aim walk -> match field with
@@ -176,28 +172,25 @@ let note_packed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match within with
       | false -> 0
       | true  -> (
-        let element := match node_kind b node = tree_index with
-          | true  -> field
-          | false -> packed_element b e held field;
+        // A component keeps a shared label, which may have been written first on a
+        // different type. Find its own ascription in the product that contains it.
+        let element := match true with
+          | _ when node_kind b node = tree_index -> field
+          | _ when type_kind e field = 17        -> field_element e field
+          | _ -> (
+            let name := match type_kind e held with
+              | 6 -> first_child b (declaration_value e (type_first e held))
+              | _ -> field_name b (load_word e elaborate_packed_field);
+            let product := unwrapped b (next_sibling b name);
+            match node_kind b product = tree_tuple with
+              | true  -> explicit_field b (first_child b product)
+                (component_label e field)
+              | false -> 0
+          );
         let _ := store_word e elaborate_packed_place node;
         store_word e elaborate_packed_field element
       )
   )
-
-// A component keeps a shared label, which may have been written first on a
-// different type. Find its own ascription in the product that contains it.
-let packed_element : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e held part -> match type_kind e part with
-    | 17 -> field_element e part
-    | _  -> (
-      let name := match type_kind e held with
-        | 6 -> first_child b (declaration_value e (type_first e held))
-        | _ -> field_name b (load_word e elaborate_packed_field);
-      let product := unwrapped b (next_sibling b name);
-      match node_kind b product = tree_tuple with
-        | true  -> explicit_field b (first_child b product) (component_label e part)
-        | false -> 0
-    )
 
 // Lend the place that an argument names to a call or a text hole. Chapter 23
 // forms no misaligned reference, so one in a packed record is lent only if its
@@ -253,7 +246,7 @@ let project_field : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _ := lend_temporary b e receiver found;
         let _ := lend_environment e base (place_owner b e receiver) part;
         let _ := match type_kind e (resolve e part) with
-          | 8 -> turn_owners e base (drops_to place_unused)
+          | 8 -> turn_owners e base place_unused
           | _ -> 0;
         read_part b e node base rows part how
       );
@@ -278,7 +271,7 @@ let project_field : bytes -> bytes -> u32 -> u32 -> u32 :=
         opened_field b e held field at
       )
       | _ when read_whole e (part_type e field) how -> (
-        let _ := turn_owners e base (drops_to place_unused);
+        let _ := turn_owners e base place_unused;
         let _ := end_value e base held_by_value true;
         opened_field b e held field at
       )
@@ -476,7 +469,7 @@ let check_explicit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
             refuse_label b e label reason_misplaced reason_spread_field rule_type start
           | _ -> unsupported e missing_pattern at
         | _ when fits_field b e value (field_type e field) -> (
-          let _ := hold_part e base (into_part (field_digit e first field 1));
+          let _ := hold_part e base (field_digit e first field 1);
           wait_owned e (field_type e field)
         )
         | _ -> reject_rule e rule_type (node_start b value);
@@ -626,21 +619,6 @@ let unit_operation : bytes -> bytes -> u32 -> u32 -> (bool, u32) :=
 // zero. An unknown type is ambiguous in a value. Elsewhere generalizing the declaration
 // could fix it, which this checker lacks. An operation with effects would need them at
 // the call.
-let resolve_default : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e kind row -> (
-    let at     := node_start b (load_word e row);
-    let target := resolve e (load_word e (row + 4));
-    let (found, word) := unit_operation b e target at;
-    match type_kind e target with
-      | _ when elaborate_failed e        -> 0
-      | _ when 0 < load_word e (row + 8) -> 0
-      | 11 when kind = kind_value        -> reject_rule e rule_type at
-      | 11 -> unsupported e missing_generic at
-      | _ when opposite found -> reject_because e reason_undefaulted target rule_type at
-      | _ when 0 < word       -> unsupported e missing_effect_set at
-      | _                     -> store_word e (row + 8) (type_first e target + 1)
-  )
-
 let resolve_defaults : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e kind i -> match i < resolution_count e with
     | false -> 0
@@ -649,7 +627,20 @@ let resolve_defaults : bytes -> bytes -> u32 -> u32 -> u32 :=
       let _   := match true with
         | _ when ending_row e i -> 0
         | _ when node_kind b (load_word e row) = tree_dictionary -> choose_local b e row
-        | _ -> resolve_default b e kind row;
+        | _ -> (
+          let at     := node_start b (load_word e row);
+          let target := resolve e (load_word e (row + 4));
+          let (found, word) := unit_operation b e target at;
+          match type_kind e target with
+            | _ when elaborate_failed e        -> 0
+            | _ when 0 < load_word e (row + 8) -> 0
+            | 11 when kind = kind_value        -> reject_rule e rule_type at
+            | 11 -> unsupported e missing_generic at
+            | _ when opposite found ->
+              reject_because e reason_undefaulted target rule_type at
+            | _ when 0 < word -> unsupported e missing_effect_set at
+            | _               -> store_word e (row + 8) (type_first e target + 1)
+        );
       resolve_defaults b e kind (i + 1)
     )
 

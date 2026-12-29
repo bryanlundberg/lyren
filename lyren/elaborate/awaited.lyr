@@ -97,7 +97,23 @@ let bind_awaiting :
   | b e pattern result goal after -> (
     let outer := load_word e typed_inputs;
     let _     := store_word e typed_inputs 0;
-    let (ty, inner, stated) := match holds_payload b e pattern goal with
+    let (accepted, _) := goal_parts e goal;
+    let next := next_sibling b pattern;
+    let code := match true with
+      | _ when pattern = 0             -> 2
+      | _ when next = 0                -> 2
+      | _ when 0 < accepted            -> 2
+      | _ when 0 < next_sibling b next -> 2
+      | _                              -> pattern_word b pattern next;
+    let payload := match code with
+      | 0 -> match constructor_named b e pattern with
+        | 0 -> false
+        | c -> type_kind e (check_declaration b e (c - 1)) = type_arrow
+      | 2 -> false
+      | 3 -> false
+      | 4 -> false
+      | _ -> opposite (decision_word code);
+    let (ty, inner, stated) := match payload with
       | false -> bind_parameters b e pattern result goal
       | true  -> (
         let at     := node_start b pattern;
@@ -130,26 +146,6 @@ let bind_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     ty
   )
 
-let holds_payload : bytes -> bytes -> u32 -> clause_goal -> bool :=
-  | b e pattern goal -> (
-    let (accepted, _) := goal_parts e goal;
-    let next := next_sibling b pattern;
-    let code := match true with
-      | _ when pattern = 0             -> 2
-      | _ when next = 0                -> 2
-      | _ when 0 < accepted            -> 2
-      | _ when 0 < next_sibling b next -> 2
-      | _                              -> pattern_word b pattern next;
-    match code with
-      | 0 -> match constructor_named b e pattern with
-        | 0 -> false
-        | c -> type_kind e (check_declaration b e (c - 1)) = type_arrow
-      | 2 -> false
-      | 3 -> false
-      | 4 -> false
-      | _ -> opposite (decision_word code)
-  )
-
 // The value of a declaration, and perhaps the verdict on an input in it that still waits
 // for a type. If the function itself takes the input and a part of the type is open now,
 // every type fits there. A type that its clause proves is its type, once a call of the
@@ -175,8 +171,8 @@ let elaborate_awaiting : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when elaborate_failed e -> true
       | _                         -> unify e (declaration_type e index) found;
     let widths := match declaration_state e index with
-      | 3 -> whole_types
-      | _ -> open_widths;
+      | 3 -> false
+      | _ -> true;
     let checked := match waits_in b e value at name found widths with
       | false -> (
         let told := told_inputs b e (unwrapped b value) found widths;
@@ -200,7 +196,7 @@ let elaborate_awaiting : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // Whether the input that waits at the offset, counted from one, belongs to the first
 // clause of the value, and a letter may stand for its type or that of another input, as
 // that of m in | n -> (| m -> n + 1). A number beside it needs a proof, as one alone does.
-let waits_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> told_widths -> bool :=
+let waits_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
   | b e value at name found widths -> (
     let clause := first_child b (unwrapped b value);
     match true with
@@ -212,8 +208,8 @@ let waits_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> told_widths -> bool
       | _ -> (
         let free := free_input b e (first_child b (first_child b clause)) found;
         let sure := match widths with
-          | whole_types -> false
-          | open_widths -> match load_word e untold_borrow with
+          | false -> false
+          | true  -> match load_word e untold_borrow with
             | 0 -> others_told e (load_word e untold_unsure) widths found
             | _ -> false;
         match true with
@@ -372,7 +368,7 @@ let applied_local : bytes -> bytes -> u32 -> u32 -> u32 :=
       | found -> applied_input b e (found - 1) (node_start b head)
 
 // Where the call is the first use of the input that waits, its calls count from it on,
-// see count_applied. No earlier use escapes the count then, since use_local counts
+// see applied_input. No earlier use escapes the count then, since use_local counts
 // each one in untold_uses.
 let applied_input : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e index at -> (
@@ -388,24 +384,21 @@ let applied_input : bytes -> bytes -> u32 -> u32 -> u32 :=
           | false -> 0;
         let _ := suggest_function e ty at row;
         match first with
-          | true  -> count_applied e index
           | false -> 0
-      )
-  )
-
-// The input is a function from here, so its calls count, as count_input in calls.lyr
-// counts those of an input whose type is a function from the start, and close_value
-// ends the count, see give_letters in letters.lyr.
-let count_applied : bytes -> u32 -> u32 :=
-  | e index -> (
-    let own  := resolve e (binding_type e index);
-    let word := input_word e index;
-    match true with
-      | _ when opposite (is_arrow e own)          -> 0
-      | _ when opposite (word % clause_input = 1) -> 0
-      | _ -> (
-        let _ := set_runs e own runs_counted;
-        set_input_word e index (word - 1 + own / 16)
+          | true  -> (
+            // The input is a function from here, so its calls count, as count_input
+            // in calls.lyr counts those of an input whose type is a function from the
+            // start, and close_value ends the count, see give_letters in letters.lyr.
+            let own  := resolve e (binding_type e index);
+            let word := input_word e index;
+            match true with
+              | _ when opposite (is_arrow e own)          -> 0
+              | _ when opposite (word % clause_input = 1) -> 0
+              | _ -> (
+                let _ := set_runs e own runs_counted;
+                set_input_word e index (word - 1 + own / 16)
+              )
+          )
       )
   )
 
@@ -546,7 +539,7 @@ let passes_itself : bytes -> u32 -> u32 -> bool :=
     | _ -> passes_itself b name (next_sibling b argument)
 
 // Whether a call from the record at on passes the input whole to a function that may
-// state a polymorphic type there, which stated_domain does not read: a local, an input
+// state a polymorphic type there, which demanded_by does not read: a local, an input
 // or a call as the head, and an input whose type names a parameter of its function.
 let unread_demand : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e name clause on -> match true with
@@ -627,28 +620,26 @@ let fixed_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 1 when names_input b name node -> 0
     | 1 when prelude_head b e node 3 -> type_bool
     | 1 when prelude_head b e node 4 -> type_bool
-    | 7 -> fixed_constructor b e name (first_child b node)
+    | 7 -> (
+      let head := first_child b node;
+      let arg  := next_sibling b head;
+      let code := word_code b head;
+      match true with
+        | _ when names_input b name head -> 0
+        | _ when arg = 0                 -> 0
+        | _ when 0 < next_sibling b arg  -> 0
+        | _ when opposite (node_kind b arg = tree_number) -> 0
+        | _ when opposite (plain_word b arg)              -> 0
+        | _ when code = 0 -> 0
+        | _ when prelude_head b e head code -> (
+          let ty := coded_scalar e code (node_start b head);
+          match true with
+            | _ when ty = 0 -> 0
+            | _ when opposite (integer_type e ty) -> 0
+            | _ when exact_type e ty              -> 0
+            | _ when numeral_fits b e arg ty      -> type_kind e ty
+            | _                                   -> 0
+        )
+        | _                                 -> 0
+    )
     | _ -> 0
-
-let fixed_constructor : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e name head -> (
-    let arg  := next_sibling b head;
-    let code := word_code b head;
-    match true with
-      | _ when names_input b name head -> 0
-      | _ when arg = 0                 -> 0
-      | _ when 0 < next_sibling b arg  -> 0
-      | _ when opposite (node_kind b arg = tree_number) -> 0
-      | _ when opposite (plain_word b arg)              -> 0
-      | _ when code = 0 -> 0
-      | _ when prelude_head b e head code -> (
-        let ty := coded_scalar e code (node_start b head);
-        match true with
-          | _ when ty = 0 -> 0
-          | _ when opposite (integer_type e ty) -> 0
-          | _ when exact_type e ty              -> 0
-          | _ when numeral_fits b e arg ty      -> type_kind e ty
-          | _                                   -> 0
-      )
-      | _                                 -> 0
-  )

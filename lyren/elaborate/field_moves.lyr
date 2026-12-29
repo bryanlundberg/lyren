@@ -91,25 +91,19 @@ let row_part : bytes -> u32 -> u32 -> elements :=
     elements (load_word e row, load_word e (row + 4), whole_fields)
   )
 
-// What a use of a part of a name that moved finds.
-let part_state := (
-  | part_there
-  | part_gone
-  | part_unknown
-)
-
+// What a use of a part of a name that moved finds: 0 there, 1 gone, 2 unknown.
 // What a body captured may have moved before the body runs, so nothing is told there.
-let find_part : bytes -> u32 -> elements -> part_state :=
+let find_part : bytes -> u32 -> elements -> u32 :=
   | e index part -> find_mask e index part (parted_fields e index)
 
-let find_mask : bytes -> u32 -> elements -> u32 -> part_state :=
+let find_mask : bytes -> u32 -> elements -> u32 -> u32 :=
   | e index part mask ->
     match true with
-      | _ when parted_whole < mask + 1       -> part_gone
-      | _ when meets_row e index part mask 0 -> part_gone
-      | _ when index < capture_floor e       -> part_unknown
-      | _ when mask_has mask parted_other    -> part_unknown
-      | _                                    -> part_there
+      | _ when parted_whole < mask + 1       -> 1
+      | _ when meets_row e index part mask 0 -> 1
+      | _ when index < capture_floor e       -> 2
+      | _ when mask_has mask parted_other    -> 2
+      | _                                    -> 0
 
 let meets_row : bytes -> u32 -> elements -> u32 -> u32 -> bool :=
   | e index part mask slot -> match true with
@@ -121,10 +115,7 @@ let meets_row : bytes -> u32 -> elements -> u32 -> u32 -> bool :=
 let lost_part : bytes -> u32 -> elements -> bool :=
   | e index part -> match binding_moved e index with
       | false -> false
-      | true  -> match find_part e index part with
-        | part_there   -> false
-        | part_gone    -> true
-        | part_unknown -> true
+      | true  -> 0 < find_part e index part
 
 // A write to a field gives that back, and what was left of it before is dropped. If all
 // of a name is there again, it did not move. A part of a field that went, and a field of
@@ -258,7 +249,7 @@ let move_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let index := local_behind b e node - 1;
     let path  := load_word e (required_fields index);
     let label := required_label b (unwrapped b node) path;
-    let _     := turn_owners e base (drops_to place_unused);
+    let _     := turn_owners e base place_unused;
     let _     := end_value e base held_by_value false;
     match true with
       | _ when elaborate_failed e -> 0
@@ -305,6 +296,6 @@ let lends_beside : bytes -> u32 -> elements -> u32 -> bool :=
 // A use of a name or a part of it that is gone, or perhaps is.
 let used_after_move : bytes -> u32 -> elements -> u32 -> u32 :=
   | e index part at -> match find_part e index part with
-      | part_there   -> 0
-      | part_gone    -> moved_again e index at
-      | part_unknown -> unsupported e missing_expression at
+      | 0 -> 0
+      | 1 -> moved_again e index at
+      | _ -> unsupported e missing_expression at

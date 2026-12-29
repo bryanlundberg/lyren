@@ -46,30 +46,29 @@ let forwarded_row : bytes -> bytes -> u32 -> u32 -> u32 :=
         match true with
           | _ when opposite (f = load_word e untold_name) -> 0
           | _ when opposite (node_kind b f = tree_name)   -> 0
-          | _ when invokes_input b f body at              -> introduce_effect e f at
-          | _                                             -> 0
+          | _ -> (
+            // Match the very call that applied_input found, including a bare
+            // pipeline stage. The first step of a sequence runs now too, even
+            // if a let keeps its result. Do not descend into another function
+            // or a delayed computation.
+            let first := match node_kind b body = tree_sequence with
+              | true  -> first_child b body
+              | false -> body;
+            let call := match node_kind b first = tree_binding with
+              | true  -> unwrapped b (declaration_body b (first_child b first))
+              | false -> unwrapped b first;
+            let head := first_child b call;
+            let arg  := next_sibling b head;
+            match true with
+              | _ when opposite (node_kind b call = tree_apply) -> 0
+              | _ when opposite (node_start b head = at)        -> 0
+              | _ when arg = 0                -> 0
+              | _ when 0 < next_sibling b arg -> 0
+              | _ when names_input b f (forwarded_name b head) ->
+                introduce_effect e f at
+              | _                                              -> 0
+          )
       )
-  )
-
-// Match the very call that applied_input found, including a bare pipeline
-// stage. The first step of a sequence runs now too, even if a let keeps
-// its result. Do not descend into another function or a delayed computation.
-let invokes_input : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b f body at -> (
-    let first := match node_kind b body = tree_sequence with
-      | true  -> first_child b body
-      | false -> body;
-    let call := match node_kind b first = tree_binding with
-      | true  -> unwrapped b (declaration_body b (first_child b first))
-      | false -> unwrapped b first;
-    let head := first_child b call;
-    let arg  := next_sibling b head;
-    match true with
-      | _ when opposite (node_kind b call = tree_apply) -> false
-      | _ when opposite (node_start b head = at)        -> false
-      | _ when arg = 0                -> false
-      | _ when 0 < next_sibling b arg -> false
-      | _                             -> names_input b f (forwarded_name b head)
   )
 
 // A use of a declaration has given its parameters, from this one on, their unknowns.
@@ -81,8 +80,13 @@ let hand_forwarded : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let own := type_effects e parameter;
       let _   := match true with
         | _ when opposite (type_kind e parameter = type_parameter) -> 0
-        | _ when parameter_sort e parameter = sort_constructor     ->
-          hand_applied b e index parameter ty at
+        // The parameter f of f u8 stands for a type function. With (| _ -> linear t)
+        // each value of a type f u8 has a duty, so the same rule holds for the inputs
+        // of such a type.
+        | _ when parameter_sort e parameter = sort_constructor     -> match true with
+          | _ when opposite (asks_handing e own)   -> 0
+          | _ when forwards b e index parameter ty -> 0
+          | _                                      -> unsupported e missing_generic at
         | _ when sort_small < parameter_sort e parameter -> 0
         | _ when forwards b e index parameter ty         -> hand_on e own
         | _ when asks_handing e own -> unsupported e missing_generic at
@@ -102,15 +106,6 @@ let asks_handing : bytes -> u32 -> bool :=
       | _                                    -> holds_stepped e t
   )
 
-// The parameter f of f u8 stands for a type function. With (| _ -> linear t) each value of
-// a type f u8 has a duty, so the same rule holds for the inputs of such a type.
-let hand_applied : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e index parameter ty at -> match asks_handing e (type_effects e parameter) with
-    | false -> 0
-    | true  -> match forwards b e index parameter ty with
-      | true  -> 0
-      | false -> unsupported e missing_generic at
-
 // Whether a declaration of this type hands on each value of the parameter.
 let forwards : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e index parameter ty -> (
@@ -125,9 +120,19 @@ let forwards : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
         let body   := unwrapped b (clause_body b clause);
         match node_kind b body with
           | 1 -> hands_inputs b e inputs ty parameter body
-          | 7 -> match calls_input b e inputs ty parameter body with
-            | true  -> hands_inputs b e inputs ty parameter (second_child b body)
-            | false -> false
+          | 7 -> (
+            // Whether the body is a call of an input with names alone, which takes
+            // each value of the parameter as such and is complete. A function that
+            // waits for more would keep it.
+            let head := type_of_input b e (forwarded_name b (first_child b body))
+              inputs ty;
+            let args := second_child b body;
+            match true with
+              | _ when head = 0 -> false
+              | _ when takes_names b e inputs ty parameter head args ->
+                hands_inputs b e inputs ty parameter args
+              | _                                                    -> false
+          )
           | _ -> false
       )
   )
@@ -161,17 +166,6 @@ let forwarded_name : bytes -> u32 -> u32 :=
     | inner when inner = node         -> node
     | inner when node_fact b node = 0 -> forwarded_name b inner
     | _                               -> node
-
-// Whether the body is a call of an input with names alone, which takes each value of the
-// parameter as such and is complete. A function that waits for more would keep it.
-let calls_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b e inputs ty parameter call -> (
-    let name := forwarded_name b (first_child b call);
-    let head := type_of_input b e name inputs ty;
-    match head with
-      | 0 -> false
-      | _ -> takes_names b e inputs ty parameter head (second_child b call)
-  )
 
 let takes_names : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b e inputs ty parameter callee argument -> (
@@ -214,16 +208,14 @@ let type_of_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when input = 0 -> 0
       | _ when opposite (node_kind b name = tree_name) -> 0
       | _ when opposite (type_kind e t = type_arrow)   -> 0
-      | _ when is_input_name b name input              -> type_first e t
-      | _ -> type_of_input b e name (next_sibling b input) (type_second e t)
-  )
-
-let is_input_name : bytes -> u32 -> u32 -> bool :=
-  | b name input -> (
-    let bound := input_name b input;
-    match bound with
-      | 0 -> false
-      | _ -> same_name b bound name
+      | _ -> (
+        let bound := input_name b input;
+        match true with
+          | _ when bound = 0 ->
+            type_of_input b e name (next_sibling b input) (type_second e t)
+          | _ when same_name b bound name -> type_first e t
+          | _ -> type_of_input b e name (next_sibling b input) (type_second e t)
+      )
   )
 
 let count_name : bytes -> u32 -> u32 -> u32 -> u32 :=

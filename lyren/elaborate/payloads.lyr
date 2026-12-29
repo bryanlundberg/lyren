@@ -91,44 +91,14 @@ let raise_arrow :
     let asked := match named with
       | 0 -> callee
       | _ -> after_inputs e named given;
-    let told   := raised_of_declaration b e head arrow (given + n);
-    let raised := match told = raises_literals with
-      | true  -> raises_none
-      | false -> raised_by e (call_effects e word);
-    match raised with
-      | 0 -> 0
-      | 1 -> raise_unnamed b e call (callee, n, told) raised
-      | _ -> match written with
-        | 0 ->
-          raise_given b e call (n, asked) (callee, 0, callee, raised - 2) raised solved
-        | _ ->
-          raise_given b e call (n, asked) (named, given, callee, written) raised 0
-  )
-
-// If the callee is a checked top-level declaration with a bare fail, use what
-// its body actually raised; otherwise keep the call conservative.
-let raise_unnamed :
-  bytes -> bytes -> (u32, u32) -> (u32, u32, u32) -> u32 -> u32 :=
-  | b e call arrow raised -> (
-    let (callee, n, recorded) := arrow;
-    match recorded with
-      | 0 -> raise_given b e call (n, callee) (0, 0, 0, 0) raised 0
-      | _ -> match raised_by e (recorded - 1) with
-        | 0     -> 0
-        | 1     -> raise_given b e call (n, callee) (0, 0, 0, 0) raised 0
-        | found ->
-          raise_given b e call (n, callee) (callee, 0, callee, found - 2) found 0
-  )
-
-// What the body of a declared function told, if argument n is the last one that its clause
-// takes. A row with a variable raises what the function does that a call gives for it.
-let raised_of_declaration : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e head arrow n -> (
+    // What the body of a declared function told, if argument given + n is the last
+    // one that its clause takes. A row with a variable raises what the function does
+    // that a call gives for it.
     let node  := unwrapped b head;
     let found := match find_local b e node with
       | 0 -> find_declaration b e node
       | _ -> 0;
-    match true with
+    let told := match true with
       | _ when found = 0 -> 0
       | _ when opposite (declaration_state e (found - 1) = 2) -> 0
       | _ when opposite (type_kind e arrow = type_arrow)      -> 0
@@ -136,10 +106,29 @@ let raised_of_declaration : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let clauses := declaration_value e (found - 1);
         let pattern := first_child b (first_child b (first_child b clauses));
         match true with
-          | _ when opposite (takes_inputs_to b pattern n pattern_nodes) -> 0
-          | _ when holds_letter e (type_effects e arrow)                -> 0
+          | _ when opposite (takes_inputs_to b pattern (given + n) pattern_nodes) -> 0
+          | _ when holds_letter e (type_effects e arrow) -> 0
           | _ -> load_word e (elaborate_decl_raised + (found - 1) * 4)
-      )
+      );
+    let raised := match told = raises_literals with
+      | true  -> raises_none
+      | false -> raised_by e (call_effects e word);
+    match raised with
+      | 0 -> 0
+      // If the callee is a checked top-level declaration with a bare fail, use what
+      // its body actually raised; otherwise keep the call conservative.
+      | 1 -> match told with
+        | 0 -> raise_given b e call (n, callee) (0, 0, 0, 0) raised 0
+        | _ -> match raised_by e (told - 1) with
+          | 0    -> 0
+          | 1    -> raise_given b e call (n, callee) (0, 0, 0, 0) raised 0
+          | body ->
+            raise_given b e call (n, callee) (callee, 0, callee, body - 2) body 0
+      | _ -> match written with
+        | 0 ->
+          raise_given b e call (n, asked) (callee, 0, callee, raised - 2) raised solved
+        | _ ->
+          raise_given b e call (n, asked) (named, given, callee, written) raised 0
   )
 
 // Whether n arguments stand for all of the patterns, walking at most left siblings.
@@ -308,7 +297,16 @@ let raise_given :
         let _        := pass_loans e start stop last declared 0 0 false;
         last
       );
-    let _ := match keeps_raised b e head with
+    // Whether the head is a clause value, or a name of one, whose body told what it
+    // raises.
+    let head_node := unwrapped b head;
+    let kept_head := match find_local b e head_node with
+      | 0 -> node_kind b head_node = tree_clauses
+      | f -> (
+        let (fn_named, fn_given) := declared_function b e head_node f;
+        (fn_named * 64 + fn_given) - 1 < 2
+      );
+    let _ := match kept_head with
       | true  -> 0
       | false -> copy_retained e base start 0;
     let _ := mark_loans e from perhaps;
@@ -338,30 +336,25 @@ let raise_inputs :
         | _ when number = 0          -> 0
         | _ when n < number          -> 0
         | _ when opposite (mask_has flags loan_retained) -> 0
-        | _ -> raise_input e i rooms types n number;
+        | _ -> (
+          let (room, last) := rooms;
+          let (whole, before, callee, asked) := types;
+          let path  := loan_path flags;
+          let used  := raising_input e callee number path;
+          let marks := raising_input e (after_inputs e whole before) number path;
+          let row   := type_effects e (after_inputs e asked (n - 1));
+          let (t, _) := type_at e (numbered_input e asked number) path true;
+          let known := flags % loan_owing;
+          let kept  := match true with
+            | _ when opposite (get (e, elaborate_raised_loan + i) = 1) -> loan_doubtful
+            | _ when passes_failure e row (latent_effects e t)         -> known
+            | _ -> with_flag known loan_doubtful;
+          match used with
+            | 0 -> 0
+            | _ -> fill_rooms e i room last marks 0 0 kept
+        );
       raise_inputs e (i + 1) stop rooms types n
     )
-
-let raise_input :
-  bytes -> u32 -> (u32, u32) -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
-  | e i rooms types n number -> (
-    let (room, last) := rooms;
-    let (whole, before, callee, asked) := types;
-    let flags := loan_flags e i;
-    let path  := loan_path flags;
-    let used  := raising_input e callee number path;
-    let marks := raising_input e (after_inputs e whole before) number path;
-    let row   := type_effects e (after_inputs e asked (n - 1));
-    let (t, _) := type_at e (numbered_input e asked number) path true;
-    let known := flags % loan_owing;
-    let kept  := match true with
-      | _ when opposite (get (e, elaborate_raised_loan + i) = 1) -> loan_doubtful
-      | _ when passes_failure e row (latent_effects e t)         -> known
-      | _ -> with_flag known loan_doubtful;
-    match used with
-      | 0 -> 0
-      | _ -> fill_rooms e i room last marks 0 0 kept
-  )
 
 let raising_input : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e callee number path -> (
@@ -436,13 +429,22 @@ let payload_marks : bytes -> u32 -> u32 -> u32 :=
       (unite marks (marks_of e (payload_at e payloads) mark_loan) 1)
 
 // The rows from i on are what goes into the payload, or into one of several. The table
-// ends at row start again.
+// ends at row start again. Note the first call that may raise a loan of a place that
+// the failure drops, in a payload that no type names.
 let raise_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e raised i start at -> (
     let _ := match raised with
       | 0 -> 0
-      | 1 -> note_raised_loan e + note_caught e i all_loans + note_loans e i at
-      | _ -> note_raised_loan e + raise_value e i at all_loans;
+      | 1 -> (
+        let _ := note_raised_loan e + note_caught e i 1;
+        let (sure, perhaps) := newest_owners e i 0 0 1;
+        match true with
+          | _ when newer sure perhaps < attempt_floor e + 1 -> 0
+          | _ when 0 < load_word e elaborate_unnamed        -> 0
+          | _ when flow_ended e -> 0
+          | _                   -> store_word e elaborate_unnamed (at + 1)
+      )
+      | _ -> note_raised_loan e + raise_value e i at 1;
     store_word e 52 start
   )
 
@@ -487,20 +489,6 @@ let mark_loans : bytes -> u32 -> u32 -> u32 :=
       mark_loans e (i + 1) flag
     )
 
-// Whether the head is a clause value, or a name of one, whose body told what it
-// raises.
-let keeps_raised : bytes -> bytes -> u32 -> bool :=
-  | b e head -> (
-    let node  := unwrapped b head;
-    let found := find_local b e node;
-    match found with
-      | 0 -> node_kind b node = tree_clauses
-      | _ -> (
-        let (named, given) := declared_function b e node found;
-        (named * 64 + given) - 1 < 2
-      )
-  )
-
 // A failure that leaves a task ends its scope, and no attempt inside the scope
 // handles it. So what the body of future e raises is asked again there.
 let raise_spawned : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -525,18 +513,6 @@ let raise_retained : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     raise_rows e raised start start at
   )
 
-// Note the first call that may raise a loan of a place that the failure drops, in
-// a payload that no type names.
-let note_loans : bytes -> u32 -> u32 -> u32 :=
-  | e i at -> (
-    let (sure, perhaps) := newest_owners e i 0 0 all_loans;
-    match true with
-      | _ when newer sure perhaps < attempt_floor e + 1 -> 0
-      | _ when 0 < load_word e elaborate_unnamed        -> 0
-      | _ when flow_ended e -> 0
-      | _                   -> store_word e elaborate_unnamed (at + 1)
-  )
-
 // fail x or x? raises a payload of this type, which a caller may get. The loan of
 // a loan input has no row, so the type tells whether there may be one.
 let count_loans : bytes -> u32 -> u32 :=
@@ -551,7 +527,7 @@ let count_loans : bytes -> u32 -> u32 :=
       | _ -> note_raised_loan e
 
 // The same for a bare fail that a letter takes, where the function that has the letter
-// lends what the failure may carry, see raises_own. A comparison of types does not know
+// lends what the failure may carry, see unify_arrows. A comparison of types does not know
 // where it stands, so the argument that made it gives the place.
 let await_unnamed : bytes -> u32 :=
   | e -> match load_word e elaborate_unnamed with

@@ -47,10 +47,15 @@ let remember_effect : bytes -> bytes -> u32 -> u32 -> u32 :=
           let first := match noted with
             | true  -> 0
             | false -> asked;
-          match true with
-            | _ when 0 < first -> keep_unlisted e head first
-            | _ when 0 < load_word e unlisted_head -> 0
-            | _ -> keep_unlisted e head (missing_effect e row word)
+          let missing := match true with
+            | _ when 0 < first -> first
+            | _ when 0 < load_word e unlisted_head      -> 0
+            | _ when lacks_bit word row effect_diverge  -> effect_diverge
+            | _ when lacks_bit word row effect_log      -> effect_log
+            | _ when lacks_bit word row effect_sync     -> effect_sync
+            | _ when lacks_bit word row effect_observes -> effect_observes
+            | _ -> missing_request e row (names_of word) 0;
+          keep_unlisted e head missing
         )
     )
 
@@ -61,14 +66,6 @@ let keep_unlisted : bytes -> u32 -> u32 -> u32 :=
       let _ := store_word e unlisted_head head;
       store_word e unlisted_name name
     )
-
-let missing_effect : bytes -> u32 -> u32 -> u32 :=
-  | e row word -> match true with
-    | _ when lacks_bit word row effect_diverge  -> effect_diverge
-    | _ when lacks_bit word row effect_log      -> effect_log
-    | _ when lacks_bit word row effect_sync     -> effect_sync
-    | _ when lacks_bit word row effect_observes -> effect_observes
-    | _ -> missing_request e row (names_of word) 0
 
 let lacks_bit : u32 -> u32 -> u32 -> bool :=
   | word row bit -> match row_has word bit with
@@ -150,25 +147,28 @@ let goal_row : bytes -> bytes -> u32 -> clause_goal -> u32 :=
     | goal_inputs _ -> no_row
     | goal_open     -> no_row
 
-// Whether a proof may still follow for a place. None can where the operand is a name
-// that may hold any value of its type, as far as the scope says, see zero_state.
-let prospect := (
-  | proof_open
-  | proof_barred
-)
-
 // Whether a place that may fail this way can have a check. Without a row that tells,
 // as with a letter that a use of the function solves, a place gets one if no proof can
-// follow, and the row that the body gets names its failure.
-let standing_of : bytes -> u32 -> prospect -> standing :=
-  | e failure ahead -> (
-    let row := load_word e allowed_row;
+// follow (barred = true, as for a name that may hold any value of its type, see
+// zero_state), and the row that the body gets names its failure.
+let standing_of : bytes -> u32 -> bool -> standing :=
+  | e failure barred -> (
+    let row    := load_word e allowed_row;
+    let raised := names_of (raised_failure failure);
     match true with
-      | _ when tells_all e row       -> ruled_by e row failure
-      | _ when catches e row failure -> permitted
-      | _ -> match ahead with
-        | proof_open   -> unruled
-        | proof_barred -> permitted
+      | _ when tells_all e row   -> match true with
+        | _ when opposite (covers e row raised) -> forbidden
+        | _ when leaves_behind e                -> unruled
+        | _                                     -> permitted
+      | _ when row = attempt_row -> match true with
+        | _ when leaves_behind e -> match barred with
+          | true  -> permitted
+          | false -> unruled
+        | _ when covers e (load_word e caught_row) raised -> permitted
+        | _ when barred -> permitted
+        | _             -> unruled
+      | _ when barred -> permitted
+      | _             -> unruled
   )
 
 // Whether the row of a computation says all that it may ask for.
@@ -186,22 +186,6 @@ let leaves_out : bytes -> u32 -> bool :=
       | true  -> opposite (covers e row (names_of (raised_failure failure)))
   )
 
-// Whether an attempt e around the place takes this failure, or lets it go to a clause
-// whose row names it, and no value waits there that something has to use.
-let catches : bytes -> u32 -> u32 -> bool :=
-  | e row failure -> match true with
-    | _ when opposite (row = attempt_row) -> false
-    | _ when leaves_behind e              -> false
-    | _ -> covers e (load_word e caught_row) (names_of (raised_failure failure))
-
-// A failure that would lose a value which something has to use has to be ruled out by a
-// proof as well.
-let ruled_by : bytes -> u32 -> u32 -> standing :=
-  | e row failure -> match true with
-    | _ when opposite (covers e row (names_of (raised_failure failure))) -> forbidden
-    | _ when leaves_behind e -> unruled
-    | _                      -> permitted
-
 let leaves_behind : bytes -> bool :=
   | e -> (
     let from  := scope_floor e;
@@ -215,9 +199,9 @@ let leaves_behind : bytes -> bool :=
 
 // Note what stands for a place that the last row of the checks names. A check may leave
 // the computation there.
-let note_standing : bytes -> bytes -> u32 -> prospect -> u32 :=
-  | b e failure ahead -> (
-    let how := standing_of e failure ahead;
+let note_standing : bytes -> bytes -> u32 -> bool -> u32 :=
+  | b e failure barred -> (
+    let how := standing_of e failure barred;
     let row := load_word e elaborate_checks - 1;
     let _   := set_standing b row how;
     let _   := set_failure  b row failure;
@@ -230,9 +214,9 @@ let note_standing : bytes -> bytes -> u32 -> prospect -> u32 :=
 
 // The checker leaves a place that it cannot decide itself to the prover, with the
 // operand at which a verdict stands and what a check there would fail with.
-let want_proof : bytes -> bytes -> u32 -> u32 -> u32 -> prospect -> u32 :=
-  | b e place operand failure ahead -> (
+let want_proof : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b e place operand failure barred -> (
     let _ := store_word e elaborate_unproved 1;
     let _ := defer b e (needs_proof place) operand;
-    note_standing b e failure ahead
+    note_standing b e failure barred
   )

@@ -335,19 +335,28 @@ let loan_free : bytes -> u32 -> bool :=
 // caught_loans.lyr. A bound value is one that a duty or an address keeps at its place:
 // a linear value, a future, a task, a provider and an atomic. No vec takes an
 // outsider: a loan, also one in a vec, unless a type parameter stands for it.
-let sought := (
-  | any_loan
-  | a_function
-  | a_future
-  | a_later_future
-  | a_vec
-  | box_or_vec
-  | a_bound_value
-  | a_store
-  | a_link
-  | an_outsider
-  | a_place
-)
+// Packed as byte * 4 + slot so free_slot in arenas.lyr computes (what / 4, digit).
+let any_loan       := 0
+
+let a_function     := 1
+
+let a_future       := 2
+
+let a_store        := 3
+
+let a_link         := 4
+
+let a_vec          := 5
+
+let a_later_future := 6
+
+let an_outsider    := 7
+
+let a_bound_value  := 8
+
+let a_place        := 9
+
+let box_or_vec     := 11
 
 // A walk over a type looks at so many types at most, so deep in fields, components
 // and payloads. It takes any other for one that may hold what it seeks.
@@ -356,11 +365,11 @@ let free_levels := 32
 let free_types  := 1024
 
 // Whether no value of this type holds what is sought.
-let free_of : bytes -> u32 -> sought -> bool :=
+let free_of : bytes -> u32 -> u32 -> bool :=
   | e ty what -> 0 < free_within e ty what 0 free_levels free_types
 
 // Budget left for a loan-free type, else zero. inside counts sums from one.
-let free_within : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
+let free_within : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e ty what inside depth budget -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
@@ -375,9 +384,20 @@ let free_within : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // The kinds that walks meet most often come first.
-let free_part : bytes -> u32 -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
+let free_part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e t kind what inside depth left -> match kind with
-    | 43 -> free_sum e t what inside depth left
+    | 43 -> (
+      let index    := type_second e t;
+      let argument := type_first  e t;
+      let rest     := match argument with
+        | 0 -> left
+        | _ when has_room e 0 -> free_within e argument what inside (depth - 1) left
+        | _                   -> 0;
+      match true with
+        | _ when rest = 0           -> 0
+        | _ when index + 1 = inside -> rest
+        | _                         -> free_declared e index what depth rest
+    )
     | 42 when 0 < inside -> match inside = most_word with
       | true  -> unsure_free e left
       | false -> left
@@ -396,13 +416,63 @@ let free_part : bytes -> u32 -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
     | 18 when owes_free e t          -> left
     | _ when holds_instant kind what -> 0
     | _ when opposite (has_room e 0) -> 0
-    | 44 -> free_both   e t what inside depth left
-    | 33 -> free_both   e t what inside depth left
-    | 48 -> free_both   e t what inside depth left
-    | _ when is_holder_kind kind -> free_holder e t what inside depth left
+    | 44 -> free_both e t what inside depth left
+    | 33 -> free_both e t what inside depth left
+    | 48 -> free_both e t what inside depth left
+    | _ when is_holder_kind kind -> match what with
+      | 0  -> 0
+      | 7  -> 0
+      | 9  -> match kind with
+        | 18 -> left
+        | _  -> 0
+      | 3  -> free_loan e t depth left
+      | 4  -> free_loan e t depth left
+      | 2  -> match kind with
+        | 10 when limited e t -> 0
+        | 14 -> 0
+        | 51 -> 0
+        | _  -> left
+      | 6  -> match kind with
+        | 10 when limited e t -> 0
+        | 10 -> free_within e (type_second e t) what inside depth left
+        | 14 -> 0
+        | 18 -> left
+        | 51 -> 0
+        | _  -> free_within e (type_first e t) what inside depth left
+      | 1  -> match kind with
+        | 10 -> 0
+        | 18 -> left
+        | _  -> free_within e (type_first e t) what inside depth left
+      | 8  -> match kind with
+        | 14 -> 0
+        | 51 -> 0
+        | _  -> left
+      | 11 -> left
+      | 5  -> match kind with
+        | 10 -> 0
+        | 14 -> 0
+        | 51 -> 0
+        | _  -> left
+      | _  -> left
     | 6  -> free_within e (type_second e t) what inside depth left
-    | 15 -> free_cell    e t what inside depth left
-    | _ when kind - 29 < 2 -> free_storage e t what inside depth left
+    // A cell takes a loan if its contents have room for one, and so does what an
+    // exclusive loan lends. A parameter of the sum being read may have it.
+    | 15 -> (
+      let held := type_first e t;
+      match what with
+        | 3 -> free_within e held any_loan 0 depth left
+        | _ -> free_within e held what inside depth left
+    )
+    // linear excludes both owners. A write asks only for a vec, even in a box.
+    | _ when kind - 29 < 2 -> (
+      let element := type_first e t;
+      match what with
+        | 11 -> 0
+        | 5  -> match kind with
+          | 30 -> 0
+          | _  -> free_within e element what inside depth left
+        | _  -> free_within e element what inside depth left
+    )
     | 7  -> free_within e (type_first e t) what inside depth left
     | 27 -> free_within e (type_first e t) what inside depth left
     | 46 -> free_within e (type_first e t) what inside depth left
@@ -413,41 +483,17 @@ let free_part : bytes -> u32 -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
     | _                    -> free_letter e t what left
 
 // Both words of these kinds hold parts, see holds_second.
-let free_both : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
+let free_both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e t what inside depth left -> (
     let rest := free_within e (type_first e t) what inside (depth - 1) left;
     free_within e (type_second e t) what inside depth rest
-  )
-
-let free_sum : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
-  | e t what inside depth left -> (
-    let index    := type_second e t;
-    let argument := type_first  e t;
-    let rest     := match argument with
-      | 0 -> left
-      | _ when has_room e 0 -> free_within e argument what inside (depth - 1) left
-      | _                   -> 0;
-    match true with
-      | _ when rest = 0           -> 0
-      | _ when index + 1 = inside -> rest
-      | _                         -> free_declared e index what depth rest
-  )
-
-// A cell takes a loan if its contents have room for one, and so does what an
-// exclusive loan lends. A parameter of the sum being read may have it.
-let free_cell : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
-  | e t what inside depth left -> (
-    let held := type_first e t;
-    match what with
-      | a_store -> free_within e held any_loan 0 depth left
-      | _       -> free_within e held what inside depth left
   )
 
 // Whether a type leads to no such place: a function cannot look into a value of
 // a type parameter, nor anyone into one of an unknown type, and what a provider
 // or its handler serves is a new place. A type still unknown where a name ends
 // holds no pending future either, since nothing made a value of it.
-let stores_nothing : bytes -> u32 -> sought -> bool :=
+let stores_nothing : bytes -> u32 -> u32 -> bool :=
   | e t what -> (
     let closed := match type_kind e t with
       | 11 -> true
@@ -456,14 +502,14 @@ let stores_nothing : bytes -> u32 -> sought -> bool :=
       | 42 -> true
       | _  -> false;
     match what with
-      | a_store     -> closed
-      | a_link      -> closed
-      | a_future    -> type_kind e t = type_meta
-      | an_outsider -> type_kind e t = type_parameter
-      | _           -> false
+      | 3 -> closed
+      | 4 -> closed
+      | 2 -> type_kind e t = type_meta
+      | 7 -> type_kind e t = type_parameter
+      | _ -> false
   )
 
-let free_fields : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
+let free_fields : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e field what inside depth budget -> match field with
       | 0 -> budget
       | _ -> (
@@ -475,59 +521,6 @@ let free_fields : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
           | 0 -> 0
           | _ -> free_fields e (next_field e field) what inside depth rest
       )
-
-// The same for a type that may hold a loan itself: a function, a text, bytes, a
-// loan, a slice, a future or a task of a part.
-let free_holder : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
-  | e t what inside depth left -> (
-    let kind := type_kind e t;
-    match what with
-      | any_loan    -> 0
-      | an_outsider -> 0
-      | a_place     -> match kind with
-        | 18 -> left
-        | _  -> 0
-      | a_store     -> free_loan e t depth left
-      | a_link   -> free_loan e t depth left
-      | a_future -> match kind with
-        | 10 when limited e t -> 0
-        | 14 -> 0
-        | 51 -> 0
-        | _  -> left
-      | a_later_future -> match kind with
-        | 10 when limited e t -> 0
-        | 10 -> free_within e (type_second e t) what inside depth left
-        | 14 -> 0
-        | 18 -> left
-        | 51 -> 0
-        | _  -> free_within e (type_first e t) what inside depth left
-      | a_function     -> match kind with
-        | 10 -> 0
-        | 18 -> left
-        | _  -> free_within e (type_first e t) what inside depth left
-      | a_bound_value  -> match kind with
-        | 14 -> 0
-        | 51 -> 0
-        | _  -> left
-      | box_or_vec     -> left
-      | a_vec -> match kind with
-        | 10 -> 0
-        | 14 -> 0
-        | 51 -> 0
-        | _  -> left
-  )
-
-// linear excludes both owners. A write asks only for a vec, even in a box.
-let free_storage : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
-  | e t what inside depth left -> (
-    let element := type_first e t;
-    match what with
-      | box_or_vec -> 0
-      | a_vec -> match type_kind e t with
-        | 30 -> 0
-        | _  -> free_within e element what inside depth left
-      | _     -> free_within e element what inside depth left
-  )
 
 // What a loan leads to: an exclusive one lets its holder replace all of it, and
 // a shared one the contents of a cell. A slice lends its elements. A function
@@ -542,7 +535,7 @@ let free_loan : bytes -> u32 -> u32 -> u32 -> u32 :=
 // A declared sum has its answers in a table, and a record in the last word of its
 // type, see free_answers. kept = 0 means a declared sum (info = index); otherwise
 // kept is a record type address (info = inside).
-let free_declared : bytes -> u32 -> sought -> u32 -> u32 -> u32 :=
+let free_declared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e index what depth budget -> (
     let (offset, digit) := free_slot what;
     let byte := match offset with
@@ -551,7 +544,7 @@ let free_declared : bytes -> u32 -> sought -> u32 -> u32 -> u32 :=
     free_kept e 0 index byte digit what depth budget
   )
 
-let free_record : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
+let free_record : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e t what inside depth budget -> (
     let (offset, digit) := free_slot what;
     match seeks_bound what with
@@ -561,7 +554,7 @@ let free_record : bytes -> u32 -> sought -> u32 -> u32 -> u32 -> u32 :=
         | false -> 0
   )
 
-let free_kept : bytes -> u32 -> u32 -> u32 -> u32 -> sought -> u32 -> u32 -> u32 :=
+let free_kept : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e kept info byte digit what depth budget -> (
     match get (e, byte) / digit % 4 with
       | 1 -> 0
@@ -592,7 +585,7 @@ let free_kept : bytes -> u32 -> u32 -> u32 -> u32 -> sought -> u32 -> u32 -> u32
       )
   )
 
-let free_parts : bytes -> u32 -> u32 -> sought -> u32 -> u32 -> u32 :=
+let free_parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e kept info what depth budget -> match kept with
       | 0 -> match family_record e info with
         | true  -> free_fields e (declared_first e info) what (info + 1) depth budget
@@ -601,7 +594,7 @@ let free_parts : bytes -> u32 -> u32 -> sought -> u32 -> u32 -> u32 :=
 
 // The payloads as declared, as the fields of a record are: a parameter stands for the
 // argument, which is read apart.
-let free_payloads : bytes -> u32 -> u32 -> sought -> u32 -> u32 -> u32 :=
+let free_payloads : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e index constructor what depth budget -> (
     let ty   := declaration_type e constructor;
     let rest := match type_kind e ty with

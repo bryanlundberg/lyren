@@ -12,12 +12,7 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let capture_order := (
-  | sorts_first
-  | sorts_later
-  | sorts_alike
-  | sorts_undecided
-)
+// Order of two error types: 0 = undecided, 1 = alike, 2 = first, 3 = later.
 
 // What the head of a type compares by: whether the prelude, a declaration or neither
 // gives it, its place there or its declaration, and the width of a number. A numeral that
@@ -90,26 +85,16 @@ let type_inside : bytes -> u32 -> u32 :=
     | 33 -> type_first e t
     | _  -> 0
 
-let order_captures : bytes -> bytes -> u32 -> u32 -> capture_order :=
-  | b e left right -> (
-    let own   := resolve e left;
-    let other := resolve e right;
-    match true with
-      | _ when opposite (capturable e own)   -> sorts_undecided
-      | _ when opposite (capturable e other) -> sorts_undecided
-      | _                                    -> order_types b e own other
-  )
-
-let order_types : bytes -> bytes -> u32 -> u32 -> capture_order :=
+let order_types : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e left right -> (
     let own   := resolve e left;
     let other := resolve e right;
     let (place, name, width)     := capture_key e own;
     let (beside, second, wider)  := capture_key e other;
     match true with
-      | _ when same_type e own other     -> sorts_alike
-      | _ when place = 0                 -> sorts_undecided
-      | _ when beside = 0                -> sorts_undecided
+      | _ when same_type e own other     -> 1
+      | _ when place = 0                 -> 0
+      | _ when beside = 0                -> 0
       | _ when opposite (place = beside) -> order_numbers place beside
       | _ when opposite (width = wider) -> match name = second with
         | true  -> order_numbers width wider
@@ -117,36 +102,31 @@ let order_types : bytes -> bytes -> u32 -> u32 -> capture_order :=
       | _ when name = second -> (
         let order := order_held b e own other;
         match order with
-          | sorts_alike -> sorts_undecided
-          | _           -> order
+          | 1 -> 0
+          | _ -> order
       )
       | _ when place = capture_declared -> order_declared b e name second
       | _                               -> order_numbers name second
   )
 
 // Two types with one head by what they hold.
-let order_held : bytes -> bytes -> u32 -> u32 -> capture_order :=
+let order_held : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e left right -> match branch e nowhere with
-    | false -> sorts_undecided
+    | false -> 0
     | true  -> (
       let order := match type_kind e left with
         | 36 -> order_lengths (index_of e left) (index_of e right)
         | 46 -> (
           let own := order_parts b e left right;
           match own with
-            | sorts_alike     -> order_lengths (index_of e left) (index_of e right)
-            | sorts_first     -> own
-            | sorts_later     -> own
-            | sorts_undecided -> own
+            | 1 -> order_lengths (index_of e left) (index_of e right)
+            | _ -> own
         )
         | 33 -> (
           let own := order_parts b e left right;
           match own with
-            | sorts_alike     ->
-              order_types b e (type_second e left) (type_second e right)
-            | sorts_first     -> own
-            | sorts_later     -> own
-            | sorts_undecided -> own
+            | 1 -> order_types b e (type_second e left) (type_second e right)
+            | _ -> own
         )
         | 44 -> order_components b e left right
         | _  -> order_parts b e left right;
@@ -154,73 +134,69 @@ let order_held : bytes -> bytes -> u32 -> u32 -> capture_order :=
       order
     )
 
-let order_parts : bytes -> bytes -> u32 -> u32 -> capture_order :=
+let order_parts : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e left right -> (
     let own   := type_inside e left;
     let other := type_inside e right;
     match true with
-      | _ when own = 0   -> sorts_undecided
-      | _ when other = 0 -> sorts_undecided
+      | _ when own = 0   -> 0
+      | _ when other = 0 -> 0
       | _                -> order_types b e own other
   )
 
 // A length that is no number yet may become any.
-let order_lengths : u32 -> u32 -> capture_order :=
+let order_lengths : u32 -> u32 -> u32 :=
   | left right -> match true with
-    | _ when opposite (closed_index left)  -> sorts_undecided
-    | _ when opposite (closed_index right) -> sorts_undecided
+    | _ when opposite (closed_index left)  -> 0
+    | _ when opposite (closed_index right) -> 0
     | _                                    -> order_numbers left right
 
 // Tuples or arguments, where the shorter one is first if it begins the other one. No
 // chapter orders two labels.
-let order_components : bytes -> bytes -> u32 -> u32 -> capture_order :=
+let order_components : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e left right -> match true with
     | _ when left = 0  -> match right with
-      | 0 -> sorts_alike
-      | _ -> sorts_first
-    | _ when right = 0 -> sorts_later
-    | _ when opposite (component_label e left = component_label e right) ->
-      sorts_undecided
+      | 0 -> 1
+      | _ -> 2
+    | _ when right = 0 -> 3
+    | _ when opposite (component_label e left = component_label e right) -> 0
     | _ -> (
       let own := order_types b e (type_first e left) (type_first e right);
       match own with
-        | sorts_alike     ->
-          order_components b e (type_second e left) (type_second e right)
-        | sorts_first     -> own
-        | sorts_later     -> own
-        | sorts_undecided -> own
+        | 1 -> order_components b e (type_second e left) (type_second e right)
+        | _ -> own
     )
 
-let order_numbers : u32 -> u32 -> capture_order :=
+let order_numbers : u32 -> u32 -> u32 :=
   | left right -> match true with
-    | _ when left < right -> sorts_first
-    | _ when right < left -> sorts_later
-    | _                   -> sorts_alike
+    | _ when left < right -> 2
+    | _ when right < left -> 3
+    | _                   -> 1
 
-let order_declared : bytes -> bytes -> u32 -> u32 -> capture_order :=
+let order_declared : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e left right -> (
     let own   := declaration_name e left;
     let other := declaration_name e right;
     match true with
-      | _ when left = right -> sorts_alike
+      | _ when left = right -> 1
       | _ when name_module b own = name_module b other -> (
         let first := node_start b own;
         let next  := node_start b other;
         match true with
-          | _ when opposite (ascii_name b first (node_end b own))  -> sorts_undecided
-          | _ when opposite (ascii_name b next (node_end b other)) -> sorts_undecided
+          | _ when opposite (ascii_name b first (node_end b own))  -> 0
+          | _ when opposite (ascii_name b next (node_end b other)) -> 0
           | _ -> order_bytes b first (node_end b own) next (node_end b other)
       )
-      | _ when name_module b own = 0   -> sorts_first
-      | _ when name_module b other = 0 -> sorts_later
+      | _ when name_module b own = 0   -> 2
+      | _ when name_module b other = 0 -> 3
       | _ -> (
         let first := declared_path b e left  0;
         let next  := declared_path b e right 0;
         let stop  := capture_path_end b first;
         let end   := capture_path_end b next;
         match true with
-          | _ when stop = 0 -> sorts_undecided
-          | _ when end = 0  -> sorts_undecided
+          | _ when stop = 0 -> 0
+          | _ when end = 0  -> 0
           | _               -> order_bytes b first stop next end
       )
   )
@@ -273,12 +249,12 @@ let value_end : bytes -> bytes -> u32 -> u32 :=
 
 // A dot sorts before every byte of a path component. Only the names count after
 // matching dots. Equal spellings do not distinguish two different declarations.
-let order_bytes : bytes -> u32 -> u32 -> u32 -> u32 -> capture_order :=
+let order_bytes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b left stop right end -> match true with
     | _ when left = stop -> match right = end with
-      | true  -> sorts_undecided
-      | false -> sorts_first
-    | _ when right = end -> sorts_later
+      | true  -> 0
+      | false -> 2
+    | _ when right = end -> 3
     | _ -> (
       let own   := source_byte b left;
       let other := source_byte b right;
@@ -307,11 +283,17 @@ let with_capture : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let first := match split with
       | true  -> type_first e made
       | false -> made;
-    match order_captures b e payload first with
-      | sorts_undecided -> 0
-      | sorts_alike     -> made
-      | sorts_first     -> new_type e type_result payload made either_mark at
-      | sorts_later     -> match split with
+    let own   := resolve e payload;
+    let other := resolve e first;
+    let order := match true with
+      | _ when opposite (capturable e own)   -> 0
+      | _ when opposite (capturable e other) -> 0
+      | _                                    -> order_types b e own other;
+    match order with
+      | 0 -> 0
+      | 1 -> made
+      | 2 -> new_type e type_result payload made either_mark at
+      | _ -> match split with
         | false -> new_type e type_result made payload either_mark at
         | true  -> (
           let rest := with_capture b e payload (type_second e made) at;
@@ -357,8 +339,8 @@ let meets_later : bytes -> u32 -> u32 -> bool :=
     | _ -> (
       let other := payload_at e others;
       match true with
-        | _ when same_type e payload other ->
+        | _ when same_type e payload other  ->
           meets_later e payload (more_payloads e others)
-        | _ when may_meet e open_when_used payload other -> true
+        | _ when may_meet e 2 payload other -> true
         | _ -> meets_later e payload (more_payloads e others)
     )

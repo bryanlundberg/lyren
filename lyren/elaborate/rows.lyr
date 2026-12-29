@@ -269,10 +269,10 @@ let admits : bytes -> u32 -> bool :=
       let found := call_effects e (letter_effects (load_word e i - allowance));
       let open  := next_open e (names_of bound);
       match admitted e found bound open with
-        | admits_all  -> admits e (i + 8)
-        | admits_none -> false
-        | admits_more -> admits e (load_word e 64)
-        | admits_some -> 0 < unsupported e missing_effect_set nowhere
+        | 0 -> admits e (i + 8)
+        | 2 -> false
+        | 1 -> admits e (load_word e 64)
+        | _ -> 0 < unsupported e missing_effect_set nowhere
     )
 
 // Whether a row admits these effects together with what its variables stand for.
@@ -284,37 +284,29 @@ let covers_solved : bytes -> u32 -> u32 -> bool :=
       | false -> false
   )
 
-// What a bound says of effects within it: it admits them all, its variable now
-// stands for more, it leaves some out, or nothing tells which of several variables
-// or types would take them.
-let admission := (
-  | admits_all
-  | admits_more
-  | admits_none
-  | admits_some
-)
-
-let admitted : bytes -> u32 -> u32 -> u32 -> admission :=
+// What a bound says of effects within it: 0 = admits_all, 1 = admits_more,
+// 2 = admits_none, 3 = admits_some.
+let admitted : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e found bound open -> match open with
-    | _ when opposite (meet_entries e (names_of bound) (names_of found)) -> admits_some
+    | _ when opposite (meet_entries e (names_of bound) (names_of found)) -> 3
     | 0 -> match word_fits e found bound with
-      | false -> admits_none
+      | false -> 2
       | true  -> match instances_fit e found bound effect_fail with
-        | true  -> admits_all
-        | false -> admits_some
+        | true  -> 0
+        | false -> 3
     | _ when 0 < next_open e (later_names e open) ->
       match covers_solved e found bound with
-        | true  -> admits_all
-        | false -> admits_some
+        | true  -> 0
+        | false -> 3
     | _ -> (
       let wanted := first_name e open;
       let known  := call_effects e (letter_effects wanted);
       let grown  := merge_words e known (left_out e found bound);
       match grown = known with
-        | true  -> admits_all
+        | true  -> 0
         | false -> (
           let _ := solve e wanted grown;
-          admits_more
+          1
         )
     )
 
@@ -398,11 +390,10 @@ let payload_misses : bytes -> u32 -> u32 -> u32 -> bool :=
 // a numeral, a text and a loan take one from where they stand.
 let may_become : bytes -> u32 -> u32 -> bool :=
   | e payload wanted -> match true with
-    | _ when only_literals e payload ->
-      may_meet e open_so_far payload wanted
+    | _ when only_literals e payload        -> may_meet e 1 payload wanted
     | _ when opposite (loan_free e payload) -> true
     | _ when opposite (loan_free e wanted)  -> true
-    | _                                     -> may_meet e open_so_far payload wanted
+    | _                                     -> may_meet e 1 payload wanted
 
 // Whether each loan that a payload may hold is a text that is still open.
 let only_literals : bytes -> u32 -> bool :=
@@ -410,16 +401,11 @@ let only_literals : bytes -> u32 -> bool :=
     | true  -> free_of e payload a_place
     | false -> false
 
-// What may still take another type: a text literal alone, what this declaration has not
-// solved yet, or also a parameter of the declaration, which each use of it replaces.
-let unsolved := (
-  | open_literals
-  | open_so_far
-  | open_when_used
-)
-
+// What may still take another type: 0 = open_literals (a text literal alone),
+// 1 = open_so_far (what this declaration has not solved yet),
+// 2 = open_when_used (also a parameter of the declaration, replaced by each use).
 // Whether two types may still become one.
-let may_meet : bytes -> unsolved -> u32 -> u32 -> bool :=
+let may_meet : bytes -> u32 -> u32 -> u32 -> bool :=
   | e which first second -> (
     let left  := resolve e first;
     let right := resolve e second;
@@ -430,8 +416,12 @@ let may_meet : bytes -> unsolved -> u32 -> u32 -> bool :=
       | _ when takes_any e which right -> true
       | _ when is_open_text e left     -> is_text e right
       | _ when is_open_text e right    -> is_text e left
-      | _ when is_open e left          -> counts_open which (may_count e right)
-      | _ when is_open e right         -> counts_open which (may_count e left)
+      | _ when is_open e left  -> match which with
+        | 0 -> false
+        | _ -> may_count e right
+      | _ when is_open e right -> match which with
+        | 0 -> false
+        | _ -> may_count e left
       | _ when opposite (kind = type_kind e right) -> false
       | 33 when opposite (type_effects e left = type_effects e right)       -> false
       | 43 when opposite (type_second e left = type_second e right)         -> false
@@ -448,24 +438,12 @@ let may_meet : bytes -> unsolved -> u32 -> u32 -> bool :=
       | _                 -> true
   )
 
-let takes_any : bytes -> unsolved -> u32 -> bool :=
+let takes_any : bytes -> u32 -> u32 -> bool :=
   | e which ty -> match type_kind e ty with
-    | 11 -> counts_open which true
-    | 42 -> counts_uses which
-    | 48 -> counts_uses which
+    | 11 -> 0 < which
+    | 42 -> which = 2
+    | 48 -> which = 2
     | _  -> false
-
-let counts_uses : unsolved -> bool :=
-  | which -> match which with
-    | open_literals  -> false
-    | open_so_far    -> false
-    | open_when_used -> true
-
-let counts_open : unsolved -> bool -> bool :=
-  | which fits -> match which with
-    | open_literals  -> false
-    | open_so_far    -> fits
-    | open_when_used -> fits
 
 // What a numeral may become.
 let may_count : bytes -> u32 -> bool :=
@@ -646,4 +624,4 @@ let left_payloads : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let apart : bytes -> u32 -> u32 -> bool :=
   | e payload selected -> match may_become e payload selected with
       | true  -> false
-      | false -> opposite (may_meet e open_when_used payload selected)
+      | false -> opposite (may_meet e 2 payload selected)

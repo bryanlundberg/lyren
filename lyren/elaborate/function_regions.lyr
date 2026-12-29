@@ -47,8 +47,10 @@ let unify_arrows : bytes -> u32 -> u32 -> bool :=
       let met    := load_word e elaborate_functions;
       let _      := store_word e elaborate_functions 0;
       let raised := match agree with
-        | true  -> raises_own e left given
-        | false -> 0;
+        | false -> 0
+        | true  -> match load_word e 72 % any_region with
+          | 1 -> 0
+          | _ -> raises_lent e left given 0;
       match true with
         | _ when opposite agree -> false
         | _ when raised = 2     ->
@@ -103,27 +105,25 @@ let runs_nothing : bytes -> u32 -> bool :=
 
 // Each row from here on says that a region of the function stands for one of the input.
 // What it tells of that one goes into the list of this call: the input, then the region
-// with what region_meant says.
+// with the caller region that the function has fixed (a function that takes a loan of
+// any region tells nothing).
 let tell_regions : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e input row last -> match row = last with
     | true  -> 0
     | false -> (
       let region := load_word e (row + 4);
-      let told   := new_type e 0 region (region_meant e (load_word e row)) 0 nowhere;
-      let made   := new_type e 0 input told (load_word e elaborate_told) nowhere;
-      let _      := store_word e elaborate_told made;
+      let given  := load_word e row;
+      let meant  := match true with
+        | _ when region_bound e given               -> given
+        | _ when region_bound e (kept_region given) -> kept_region given
+        | _ when given = region_untold              -> untold_argument
+        | _ when is_kept given -> 0
+        | _                    -> no_argument;
+      let told := new_type e 0 region meant 0 nowhere;
+      let made := new_type e 0 input told (load_word e elaborate_told) nowhere;
+      let _    := store_word e elaborate_told made;
       tell_regions e input (row + 8) last
     )
-
-// The region of the caller that a function has fixed, as argument_region gives it. A
-// function that takes a loan of any region tells nothing.
-let region_meant : bytes -> u32 -> u32 :=
-  | e given -> match true with
-    | _ when region_bound e given               -> given
-    | _ when region_bound e (kept_region given) -> kept_region given
-    | _ when given = region_untold              -> untold_argument
-    | _ when is_kept given -> 0
-    | _                    -> no_argument
 
 // What the functions that went into this input tell of the region. Without a note the
 // call does not know.
@@ -171,9 +171,33 @@ let same_regions : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     let two := match place with
       | 3 -> place_given
       | _ -> one;
+    // An input whose loan has no region takes any, and a result without one may borrow
+    // from every argument. So there the two types may differ.
+    let stated_r := named_region (loan_region e left);
+    let given_r  := named_region (loan_region e right);
+    let met      := match place with
+      | 3 -> match stated_r with
+        | 0 -> true
+        | _ -> means e given_r stated_r first
+      | 0 -> match given_r with
+        | 0 -> true
+        | _ -> takes_region e given_r stated_r first
+      | 1 -> match given_r with
+        | 0 -> stated_r = 0
+        | _ when keeps_kept e given_r stated_r -> takes_region e given_r stated_r first
+        | _                                    -> false
+      | _ -> match given_r with
+        | 0 -> stated_r = 0
+        | _ when keeps_kept e given_r stated_r -> (
+          let target := match stated_r with
+            | 0 -> left
+            | _ -> stated_r;
+          takes_region e given_r target first
+        )
+        | _                                    -> false;
     match true with
-      | _ when opposite (meets_region e left right place first) -> false
-      | _ when opposite (holds_part kind)          -> true
+      | _ when opposite met               -> false
+      | _ when opposite (holds_part kind) -> true
       | _ when opposite (kind = type_kind e right) -> false
       | _ when opposite (branch e 0)               -> false
       | _ when opposite (ascended e (
@@ -182,34 +206,6 @@ let same_regions : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | _ when holds_second kind ->
         same_regions e (type_second e left) (type_second e right) two first
       | _                        -> true
-  )
-
-// An input whose loan has no region takes any, and a result without one may borrow
-// from every argument. So there the two types may differ.
-let meets_region : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | e left right place first -> (
-    let stated := named_region (loan_region e left);
-    let given  := named_region (loan_region e right);
-    match place with
-      | 3 -> match stated with
-        | 0 -> true
-        | _ -> means e given stated first
-      | 0 -> match given with
-        | 0 -> true
-        | _ -> takes_region e given stated first
-      | 1 -> match given with
-        | 0 -> stated = 0
-        | _ when keeps_kept e given stated -> takes_region e given stated first
-        | _                                -> false
-      | _ -> match given with
-        | 0 -> stated = 0
-        | _ when keeps_kept e given stated -> (
-          let target := match stated with
-            | 0 -> left
-            | _ -> stated;
-          takes_region e given target first
-        )
-        | _                                -> false
   )
 
 // Whether a region of the second function stands for this one of the first. One that
@@ -313,14 +309,8 @@ let region_left : bytes -> u32 -> bool :=
 // comparison of effects there is no letter to fill.
 // Return 2 when a concrete unregioned loan input would escape into a concrete
 // unbound loan in a failure or request, 1 for an opaque function/future case,
-// and 0 otherwise.
-let raises_own : bytes -> u32 -> u32 -> u32 :=
-  | e wanted given -> match load_word e 72 % any_region with
-      | 1 -> 0
-      | _ -> raises_lent e wanted given 0
-
-// lent is 2 when an arrow around this part takes a concrete unregioned loan,
-// 1 when an input may hold a loan opaquely, and 0 otherwise.
+// and 0 otherwise. lent is 2 when an arrow around this part takes a concrete
+// unregioned loan, 1 when an input may hold a loan opaquely, and 0 otherwise.
 let raises_lent : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e wanted given lent -> (
     let left  := resolve e wanted;
@@ -345,7 +335,25 @@ let raises_lent : bytes -> u32 -> u32 -> u32 -> u32 :=
         let first := match kind = type_arrow with
           | true  -> raises_lent e (type_first e right) (type_first e left)  0
           | false -> raises_lent e (type_first e left)  (type_first e right) lent;
-        let here := row_raises e left right own;
+        let row_wanted := latent_effects e left;
+        let row_given  := call_effects e (latent_effects e right);
+        let row_open   := 0 < next_open e (names_of row_wanted);
+        let _          := match true with
+          | _ when opposite row_open -> 0
+          | _ when own = 0           -> 0
+          | _ when unnamed e row_wanted effect_fail           -> 0
+          | _ when opposite (unnamed e row_given effect_fail) -> 0
+          | _                                                 -> await_unnamed e;
+        let found := match true with
+          | _ when own = 0                -> 0
+          | _ when names_of row_given = 0 -> 0
+          | _ -> newer (parts_filled e (names_of row_wanted)) (match row_open with
+            | true  -> names_raise e (names_of row_wanted) (names_of row_given)
+            | false -> 0);
+        let here := match found with
+          | 2 when own = 2 -> 2
+          | 0              -> 0
+          | _              -> 1;
         let rest := match holds_second kind with
           | true  -> raises_lent e (type_second e left) (type_second e right) own
           | false -> 0;
@@ -377,29 +385,6 @@ let concrete_loan_end : bytes -> u32 -> u32 -> bool -> bool :=
     | _ when region = 0 -> true
     | _ when bound      -> opposite (region_bound e region)
     | _                 -> concrete_local_loan e (type_first e t) bound
-
-let row_raises : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e left right own -> (
-    let wanted := latent_effects e left;
-    let given  := call_effects e (latent_effects e right);
-    let open   := 0 < next_open e (names_of wanted);
-    let _      := match true with
-      | _ when opposite open -> 0
-      | _ when own = 0       -> 0
-      | _ when unnamed e wanted effect_fail           -> 0
-      | _ when opposite (unnamed e given effect_fail) -> 0
-      | _                                             -> await_unnamed e;
-    let found := match true with
-      | _ when own = 0            -> 0
-      | _ when names_of given = 0 -> 0
-      | _ -> newer (parts_filled e (names_of wanted)) (match open with
-        | true  -> names_raise e (names_of wanted) (names_of given)
-        | false -> 0);
-    match found with
-      | 2 when own = 2 -> 2
-      | 0              -> 0
-      | _              -> 1
-  )
 
 // The same for the types of the payloads and the parameters that the row names itself:
 // whether a type letter in one of them has taken such a loan, as x would in

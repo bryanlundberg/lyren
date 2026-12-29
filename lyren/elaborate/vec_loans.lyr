@@ -17,21 +17,29 @@ let finish_member : bytes -> bytes -> vec_member -> u32 -> (u32, u32) -> u32 :=
     let at := node_start b argument;
     let (element, base) := pushed;
     match member with
-      | pushes      -> pushed_element b e argument pushed at
-      | appends     -> keeps_copies e element at
-      | moves_parts -> poured_element b e argument element at
+      | pushes  -> (
+        let holder := own_vec b e (next_sibling b argument) element;
+        match true with
+          | _ when holder = 0 -> vec_keeps b e argument element at
+          | _ when takes_element b e (unwrapped b argument) (resolve e element) ->
+            take_rows e base (loan_count e) (holder, 1) at
+          | _ -> keeps_element e element at
+      )
+      | appends -> keeps_copies e element at
+      | moves_parts -> (
+        // vec.pour n ys xs moves the elements of ys from the n-th on into xs, so xs
+        // takes on what ys keeps. Where a vec on either side is not a local of this
+        // computation, each element has to hold no loan.
+        let source := next_sibling b argument;
+        let from   := own_vec b e source element;
+        let holder := own_vec b e (next_sibling b source) element;
+        match true with
+          | _ when from = 0   -> keeps_element e element at
+          | _ when holder = 0 -> keeps_element e element at
+          | _ when opposite (free_of e element a_place) -> keeps_element e element at
+          | _ -> take_held e 0 (loan_count e) (from, holder) at
+      )
       | _           -> 0
-  )
-
-let pushed_element : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
-  | b e value pushed at -> (
-    let (element, base) := pushed;
-    let holder := own_vec b e (next_sibling b value) element;
-    match true with
-      | _ when holder = 0 -> vec_keeps b e value element at
-      | _ when takes_element b e (unwrapped b value) (resolve e element) ->
-        take_rows e base (loan_count e) (holder, 1) at
-      | _ -> keeps_element e element at
   )
 
 // A local vec can hold the loans of texts and shared references to plain
@@ -59,9 +67,8 @@ let shared_plain : bytes -> u32 -> bool :=
 // The binding, counted from one, of a vec that this computation owns, or zero.
 let own_vec : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e operand element -> match storage_of b e operand element with
-    | own_storage   -> target_local b e operand
-    | given_storage -> 0
-    | other_storage -> 0
+    | 0 -> target_local b e operand
+    | _ -> 0
 
 // No argument number reaches loan_part / loan_argument, see loans.lyr.
 let every_argument := 32
@@ -81,21 +88,6 @@ let take_rows : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
         | _                                -> 0;
       take_rows e (i + 1) stop taker at
     )
-
-// vec.pour n ys xs moves the elements of ys from the n-th on into xs, so xs takes on
-// what ys keeps. Where a vec on either side is one that no local of the computation
-// names, each element has to hold no loan.
-let poured_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e argument element at -> (
-    let source := next_sibling b argument;
-    let from   := own_vec b e source element;
-    let holder := own_vec b e (next_sibling b source) element;
-    match true with
-      | _ when from = 0   -> keeps_element e element at
-      | _ when holder = 0 -> keeps_element e element at
-      | _ when opposite (free_of e element a_place) -> keeps_element e element at
-      | _ -> take_held e 0 (loan_count e) (from, holder) at
-  )
 
 // The rows that the binding from holds go to holder as well.
 let take_held : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=

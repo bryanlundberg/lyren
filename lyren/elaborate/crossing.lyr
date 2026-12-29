@@ -27,18 +27,9 @@ let captures_untold := 2
 // place itself, and no copy of the memory will do, see note_leaving.
 let captures_change := 7
 
-let passage := (
-  | may_cross
-  | never_crosses
-  | not_told
-)
-
-// Whether a task gets a value for itself, by a move, a copy or an exclusive loan,
-// or shares its place.
-let arrival := (
-  | for_itself
-  | with_others
-)
+// Passage result: 0 = may_cross, 1 = not_told, 2 = never_crosses.
+// Combining two passages is `newer` (max).
+// Arrival mode: false = for_itself (move, copy or exclusive loan), true = with_others (shared).
 
 // The table of the captures: how many futures are being checked around the
 // computation, how many rows there are, and for each the name, counted from one,
@@ -193,7 +184,7 @@ let note_crossing : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let _       := capture_lock e (binding_type e index) at;
         let _       := note_change e index how;
-        let arrives := arrival_of how;
+        let arrives := how = use_shared;
         let spawned := open / 65536;
         let _       := match 0 < spawned with
           | false -> 0
@@ -206,14 +197,14 @@ let note_crossing : bytes -> u32 -> u32 -> u32 -> u32 :=
           | true  -> store_word e crossing_changed before
           | false -> 0;
         match passed with
-          | may_cross     -> 0
-          | never_crosses -> record_stay e index at
-          | not_told      -> add_crossing e index captures_untold at
+          | 0 -> 0
+          | 2 -> record_stay e index at
+          | _ -> add_crossing e index captures_untold at
       )
   )
 
 // Mark parameters and arrow inputs whose values actually cross a spawn boundary.
-let mark_crossed : bytes -> u32 -> arrival -> u32 -> u32 :=
+let mark_crossed : bytes -> u32 -> bool -> u32 -> u32 :=
   | e ty how depth -> (
     let t     := resolve e ty;
     let first := type_first e t;
@@ -223,38 +214,38 @@ let mark_crossed : bytes -> u32 -> arrival -> u32 -> u32 :=
       | 42   -> (
         let _ := add_note e t note_sends;
         match how with
-          | with_others -> add_note e t note_stays
-          | for_itself  -> 0
+          | true  -> add_note e t note_stays
+          | false -> 0
       )
       | 48   -> (
         let _ := add_note e t note_sends;
         match how with
-          | with_others -> add_note e t note_stays
-          | for_itself  -> 0
+          | true  -> add_note e t note_stays
+          | false -> 0
       )
       | 10   -> add_note e t note_sends
-      | 68   -> mark_crossed e first for_itself (depth - 1)
+      | 68   -> mark_crossed e first false (depth - 1)
       | 75   -> 0
-      | 76   -> mark_crossed e first with_others (depth - 1)
-      | 8    -> mark_crossed e first with_others (depth - 1)
-      | 28   -> mark_crossed e first with_others (depth - 1)
+      | 76   -> mark_crossed e first true (depth - 1)
+      | 8    -> mark_crossed e first true (depth - 1)
+      | 28   -> mark_crossed e first true (depth - 1)
       | 9    -> mark_crossed e (lent_alone e first) how (depth - 1)
       | 15   -> match how with
-        | with_others -> 0
-        | for_itself  -> mark_crossed e first for_itself (depth - 1)
+        | true  -> 0
+        | false -> mark_crossed e first false (depth - 1)
       | 6    -> mark_crossed e (type_second e t) how (depth - 1)
       | 43   -> match first with
         | 0 -> 0
         | _ -> mark_crossed e first how (depth - 1)
       | 57   -> mark_crossed e first how (depth - 1)
       | kind -> match sent_parts_of kind with
-        | holds_none  -> 0
-        | holds_first -> mark_crossed e first how (depth - 1)
-        | holds_both  -> (
+        | 0 -> 0
+        | 1 -> mark_crossed e first how (depth - 1)
+        | 2 -> (
           let _ := mark_crossed e first how (depth - 1);
           mark_crossed e (type_second e t) how (depth - 1)
         )
-        | unlisted    -> 0
+        | _ -> 0
   )
 
 // A body changes a place that it lends exclusively. So it may through a loan or a
@@ -295,36 +286,31 @@ let cross_part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let _ := store_word e crossing_count since;
-      match passage_of e ty (arrival_of how) 0 passage_levels with
-        | may_cross     -> 0
-        | never_crosses -> add_crossing e index captures_stay   at
-        | not_told      -> add_crossing e index captures_untold at
+      match passage_of e ty (how = use_shared) 0 passage_levels with
+        | 0 -> 0
+        | 2 -> add_crossing e index captures_stay   at
+        | _ -> add_crossing e index captures_untold at
     )
-
-let arrival_of : u32 -> arrival :=
-  | how -> match how = use_shared with
-    | true  -> with_others
-    | false -> for_itself
 
 // How deep the walk looks into parts, fields and payloads.
 let passage_levels := 12
 
 // Whether a value of this type crosses in this way. inside is the sum whose
 // payloads are being read, counted from one, or zero.
-let passage_of : bytes -> u32 -> arrival -> u32 -> u32 -> passage :=
+let passage_of : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
   | e ty how inside depth -> (
     let t     := resolve e ty;
     let first := type_first e t;
     match transfer_kind (type_kind e t) with
-      | _ when depth = 0 -> not_told
-      | _ when opposite (elaborate_step e 0) -> not_told
+      | _ when depth = 0 -> 1
+      | _ when opposite (elaborate_step e 0) -> 1
       | 15   -> match how with
-        | with_others -> held_back e t
-        | for_itself  -> passage_of e first for_itself inside (depth - 1)
-      | 8    -> passage_of e first with_others inside (depth - 1)
-      | 28   -> passage_of e first with_others inside (depth - 1)
+        | true  -> held_back e t
+        | false -> passage_of e first false inside (depth - 1)
+      | 8    -> passage_of e first true inside (depth - 1)
+      | 28   -> passage_of e first true inside (depth - 1)
       | 6    -> passage_of e (type_second e t) how inside (depth - 1)
-      | 16   -> fields_passage e first how inside depth may_cross
+      | 16   -> fields_passage e first how inside depth 0
       | 9    -> passage_of e (lent_alone e first) how inside (depth - 1)
       | 10   -> function_passage e t (type_second e t) depth
       | 14   -> future_passage e t first depth
@@ -332,7 +318,7 @@ let passage_of : bytes -> u32 -> arrival -> u32 -> u32 -> passage :=
       | 35   -> held_back e t
       | 43   -> (
         let part := match first with
-          | 0 -> may_cross
+          | 0 -> 0
           | _ -> passage_of e first how inside (depth - 1);
         let index := type_second e t;
         match index + 1 = inside with
@@ -340,87 +326,75 @@ let passage_of : bytes -> u32 -> arrival -> u32 -> u32 -> passage :=
           | false -> (
             let decl := match family_record e index with
               | true  ->
-                fields_passage e (declared_first e index) how (index + 1) depth
-                  may_cross
+                fields_passage e (declared_first e index) how (index + 1) depth 0
               | false ->
-                payloads_passage e index (first_constructor e index) how depth
-                  may_cross;
-            worse part decl
+                payloads_passage e index (first_constructor e index) how depth 0;
+            newer part decl
           )
       )
-      | 48   -> may_cross
-      | 51   -> not_told
+      | 48   -> 0
+      | 51   -> 1
       | 57   -> passage_of e first how inside (depth - 1)
       | 68   -> (
         let _ := note_shared_lock e how;
-        passage_of e first for_itself inside (depth - 1)
+        passage_of e first false inside (depth - 1)
       )
       | 69   -> held_back e t
       | 74   -> held_back e t
       | 75   -> held_back e t
       | 76   -> shared_passage e first inside (depth - 1)
       | 77   -> match how with
-        | for_itself  -> passage_of e first for_itself inside (depth - 1)
-        | with_others -> (
+        | false -> passage_of e first false inside (depth - 1)
+        | true  -> (
           let _ := note_shared_lock e how;
           shared_passage e first inside (depth - 1)
         )
       | kind -> match sent_parts_of kind with
-        | holds_none  -> may_cross
-        | holds_first -> passage_of e first how inside (depth - 1)
-        | holds_both  -> worse
+        | 0 -> 0
+        | 1 -> passage_of e first how inside (depth - 1)
+        | 2 -> newer
           (passage_of e first how inside (depth - 1))
           (passage_of e (type_second e t) how inside (depth - 1))
-        | unlisted    -> not_told
+        | _ -> 1
   )
 
 // A shared loan of a mutex can also write through a guard. The generator pins one that a
 // task captures itself or through an arc. For one inside of another value it copies the
 // memory, and the write would be lost. So that counts as a change of the first name,
 // which is outside of any body.
-let note_shared_lock : bytes -> arrival -> u32 :=
+let note_shared_lock : bytes -> bool -> u32 :=
   | e how -> match how with
-    | for_itself  -> 0
-    | with_others -> match load_word e crossing_open % 256 with
+    | false -> 0
+    | true  -> match load_word e crossing_open % 256 with
       | 0 -> 0
       | _ -> store_word e crossing_changed 1
 
-let worse : passage -> passage -> passage :=
-  | left right -> match left with
-    | may_cross     -> right
-    | never_crosses -> never_crosses
-    | not_told -> match right with
-      | never_crosses -> never_crosses
-      | may_cross     -> not_told
-      | not_told      -> not_told
-
 // What a function or a future retains shows in its effects. What it gives may be a
 // loan of a cell that it retains.
-let function_passage : bytes -> u32 -> u32 -> u32 -> passage :=
+let function_passage : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e t result depth -> match true with
     | _ when has_note e t note_stays                 -> held_back e t
-    | _ when row_has (type_effects e t) effect_state -> not_told
-    | _ -> match passage_of e result for_itself 0 (depth - 1) with
-      | may_cross     -> may_cross
-      | never_crosses -> not_told
-      | not_told      -> not_told
+    | _ when row_has (type_effects e t) effect_state -> 1
+    | _ -> match passage_of e result false 0 (depth - 1) with
+      | 0 -> 0
+      | _ -> 1
 
-let fields_passage : bytes -> u32 -> arrival -> u32 -> u32 -> passage -> passage :=
+let fields_passage : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
   | e field how inside depth found -> match field with
       | 0 -> found
       | _ -> (
         let part := passage_of e (field_type e field) how inside (depth - 1);
-        fields_passage e (next_field e field) how inside depth (worse found part)
+        fields_passage e (next_field e field) how inside depth (newer found part)
       )
 
-let payloads_passage : bytes -> u32 -> u32 -> arrival -> u32 -> passage -> passage :=
+let payloads_passage : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
   | e index constructor how depth found -> (
     let ty   := declaration_type e constructor;
     let part := match type_kind e ty with
-      | _ when opposite (declaration_state e constructor = 2) -> not_told
+      | _ when opposite (declaration_state e constructor = 2) -> 1
       | 10 -> passage_of e (type_first e ty) how (index + 1) (depth - 1)
-      | _  -> may_cross;
-    let all  := worse found part;
+      | _  -> 0;
+    let all  := newer found part;
     let next := later_constructor e index constructor;
     match next with
       | 0 -> all
@@ -453,10 +427,10 @@ let check_crossing : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
       | _ when row_has (type_effects e future) effect_state ->
         unsupported e missing_sync at
       | _                                                   -> 0;
-    match passage_of e (type_first e future) for_itself 0 passage_levels with
-      | may_cross     -> 0
-      | never_crosses -> refuse_value e (type_first e future) at
-      | not_told      -> unsupported e missing_sync at
+    match passage_of e (type_first e future) false 0 passage_levels with
+      | 0 -> 0
+      | 2 -> refuse_value e (type_first e future) at
+      | _ -> unsupported e missing_sync at
   )
 
 // A function that waits may give a task what a letter or a type parameter of its
@@ -561,21 +535,19 @@ let answer_types : bytes -> u32 -> u32 :=
       let used     := load_word e (row + 4);
       let at       := load_word e (row + 8);
       let proven   := match declared with
-        | 0 -> may_cross
-        | _ when declared = asks_elements -> may_cross
+        | 0 -> 0
+        | _ when declared = asks_elements -> 0
         | _ -> proven_passage e declared used passage_levels;
       let _ := match proven with
-        | may_cross     -> 0
-        | never_crosses -> refuse_given e declared used at
-        | not_told      -> 0;
+        | 2 -> refuse_given e declared used at
+        | _ -> 0;
       let given := match declared with
-        | 0 -> may_cross
+        | 0 -> 0
         | _ when declared = asks_elements -> answer_elements e used at
         | _ -> given_passage e declared used passage_levels;
       let _ := match given with
-        | may_cross     -> 0
-        | never_crosses -> unsupported e missing_sync at
-        | not_told      -> unsupported e missing_sync at;
+        | 0 -> 0
+        | _ -> unsupported e missing_sync at;
       answer_types e (i + 1)
     )
 
@@ -588,73 +560,64 @@ let answer_proven : bytes -> u32 -> u32 :=
       let declared := load_word e row;
       let used     := load_word e (row + 4);
       let proven   := match declared with
-        | 0 -> may_cross
-        | _ when declared = asks_elements -> may_cross
+        | 0 -> 0
+        | _ when declared = asks_elements -> 0
         | _ -> proven_passage e declared used passage_levels;
       let _ := match proven with
-        | may_cross     -> 0
-        | never_crosses -> refuse_given e declared used (load_word e (row + 8))
-        | not_told      -> 0;
+        | 2 -> refuse_given e declared used (load_word e (row + 8))
+        | _ -> 0;
       answer_proven e (i + 1)
     )
 
 // Check parameters and callback inputs proven to cross a spawn boundary.
-let proven_passage : bytes -> u32 -> u32 -> u32 -> passage :=
+let proven_passage : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e declared used depth -> (
     let ty   := resolve e declared;
     let t    := resolve e used;
     let kind := type_kind e ty;
     match kind with
-      | _ when ty = t    -> may_cross
-      | _ when depth = 0 -> may_cross
-      | _ when opposite (elaborate_step e 0) -> may_cross
-      | 42 when has_note e ty note_sends     -> (
-        let how := match has_note e ty note_stays with
-          | true  -> with_others
-          | false -> for_itself;
-        given_crosses e t how
-      )
-      | 48 when has_note e ty note_sends     -> (
-        let how := match has_note e ty note_stays with
-          | true  -> with_others
-          | false -> for_itself;
-        given_crosses e t how
-      )
+      | _ when ty = t    -> 0
+      | _ when depth = 0 -> 0
+      | _ when opposite (elaborate_step e 0) -> 0
+      | 42 when has_note e ty note_sends     ->
+        given_crosses e t (has_note e ty note_stays)
+      | 48 when has_note e ty note_sends     ->
+        given_crosses e t (has_note e ty note_stays)
       | 10 when has_note e ty note_sends     -> match has_note e t note_stays with
         | true  -> held_back e t
-        | false -> may_cross
-      | _ when opposite (kind = type_kind e t) -> may_cross
-      | _ when opposite (holds_part kind)      -> may_cross
+        | false -> 0
+      | _ when opposite (kind = type_kind e t) -> 0
+      | _ when opposite (holds_part kind)      -> 0
       | _ -> (
         let first := proven_passage e (type_first e ty) (type_first e t) (depth - 1);
         match holds_second kind with
           | false -> first
-          | true  -> worse first
+          | true  -> newer first
             (proven_passage e (type_second e ty) (type_second e t) (depth - 1))
       )
   )
 
 // What a use gives for the type parameters of a type, and for what it applies an
 // unknown constructor to, as f may stand for cell in f u32.
-let given_passage : bytes -> u32 -> u32 -> u32 -> passage :=
+let given_passage : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e declared used depth -> (
     let ty   := resolve e declared;
     let t    := resolve e used;
     let kind := type_kind e ty;
     match kind with
-      | _ when ty = t    -> may_cross
-      | _ when depth = 0 -> not_told
-      | _ when opposite (elaborate_step e 0) -> not_told
-      | 42 -> passage_of e t with_others 0 passage_levels
-      | 48 -> passage_of e t with_others 0 passage_levels
-      | _ when opposite (kind = type_kind e t) -> may_cross
-      | 68 -> passage_of e t with_others 0 passage_levels
-      | _ when opposite (holds_part kind) -> may_cross
+      | _ when ty = t    -> 0
+      | _ when depth = 0 -> 1
+      | _ when opposite (elaborate_step e 0) -> 1
+      | 42 -> passage_of e t true 0 passage_levels
+      | 48 -> passage_of e t true 0 passage_levels
+      | _ when opposite (kind = type_kind e t) -> 0
+      | 68 -> passage_of e t true 0 passage_levels
+      | _ when opposite (holds_part kind) -> 0
       | _ -> (
         let first := given_passage e (type_first e ty) (type_first e t) (depth - 1);
         match holds_second kind with
           | false -> first
-          | true  -> worse first
+          | true  -> newer first
             (given_passage e (type_second e ty) (type_second e t) (depth - 1))
       )
   )

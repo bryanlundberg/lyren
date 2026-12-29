@@ -199,14 +199,11 @@ let carries_nothing : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ when opposite (holds_kind e element type_arrow) -> false
     | _ when 0 < find_local b e node -> false
     | _ when opposite (node_kind b node = tree_clauses) ->
-      declares_clauses b e (find_declaration b e node)
+      match find_declaration b e node with
+        | 0     -> false
+        | found -> node_kind b (declaration_value e (found - 1)) = tree_clauses
     | _ when pure_arrow e element -> copies_names b e (first_child b node) false
     | _                           -> false
-
-let declares_clauses : bytes -> bytes -> u32 -> bool :=
-  | b e found -> match found with
-    | 0 -> false
-    | _ -> node_kind b (declaration_value e (found - 1)) = tree_clauses
 
 let pure_arrow : bytes -> u32 -> bool :=
   | e ty -> (
@@ -292,26 +289,25 @@ let names_elements : bytes -> u32 -> u32 -> bool :=
       | _ when kind = type_vec     -> true
       | _ when kind = type_applied -> true
       | _ when waits e t           -> true
-      | _ when met_plain e t walk  -> false
-      | _ when elements_held e t walk -> true
-      | _ when part = 0               -> false
-      | _ when elements_beside e part walk  -> true
-      | _ when opposite (holds_second kind) -> false
-      | _ when elaborate_step e 0           -> names_elements e (type_second e t) walk
-      | _                                   -> true
-  )
-
-let met_plain : bytes -> u32 -> u32 -> bool :=
-  | e t walk -> (
-    let place := elaborate_plain_base + (t - elaborate_type_base) / 16;
-    match get (e, place) with
-      | 0 -> match walk with
-        | 0 -> (
-          let _ := put (e, place, 1);
-          false
-        )
-        | _ -> seen e t walk
-      | _ -> true
+      | _ -> (
+        let place := elaborate_plain_base + (t - elaborate_type_base) / 16;
+        let met   := match get (e, place) with
+          | 0 -> match walk with
+            | 0 -> (
+              let _ := put (e, place, 1);
+              false
+            )
+            | _ -> seen e t walk
+          | _ -> true;
+        match true with
+          | _ when met -> false
+          | _ when elements_held e t walk -> true
+          | _ when part = 0               -> false
+          | _ when elements_beside e part walk  -> true
+          | _ when opposite (holds_second kind) -> false
+          | _ when elaborate_step e 0 -> names_elements e (type_second e t) walk
+          | _                         -> true
+      )
   )
 
 let elements_beside : bytes -> u32 -> u32 -> bool :=
@@ -361,13 +357,13 @@ let elements_in_payloads : bytes -> u32 -> u32 -> u32 -> bool :=
       | _               -> elements_in_payloads e index next walk
   )
 
-let answer_elements : bytes -> u32 -> u32 -> passage :=
+let answer_elements : bytes -> u32 -> u32 -> u32 :=
   | e used at -> match elements_known e used free_levels free_types with
       | 0 -> (
         let _ := unclear_region e reason_vec_loan at;
-        may_cross
+        0
       )
-      | _ -> may_cross
+      | _ -> 0
 
 // What is left of the budget after a type whose vecs all keep their elements, or
 // zero. Elements that nothing told are none. A sum with a vec in it takes no loan as
@@ -423,7 +419,22 @@ let place_member : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e head ty at -> (
     let argument := next_sibling b head;
     match member_of b (next_sibling b (first_child b head)) with
-      | makes_empty -> mark_vec b e ty (node_start b argument)
+      | makes_empty -> (
+        // The vec must not outlive the arena that the provider brought, which ends
+        // with the call for one that no name holds, as arena n.
+        let arg_at := node_start b argument;
+        let t      := resolve e ty;
+        let word   := load_word e region_given;
+        let given  := load_word e region_from;
+        let region := match type_kind e given with
+          | 31 when 0 < given -> region_of e (type_first e given) given arg_at
+          | _ when word = 0   -> 0
+          | _                 -> region_of e (loosened word) 0 arg_at;
+        let _ := match mask_has word arena_new with
+          | true  -> escape_at e region arg_at
+          | false -> 0;
+        rebuilt e t (noted_word e t) (type_first e t) region arg_at
+      )
       | makes_here  -> rebuilt e ty (noted_word e ty) (type_first e ty)
         (current_region e) at
       | pushes -> (
@@ -442,28 +453,11 @@ let place_member : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// The vec must not outlive the arena that the provider brought, which ends with
-// the call for one that no name holds, as arena n.
-let mark_vec : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e ty at -> (
-    let t      := resolve e ty;
-    let word   := load_word e region_given;
-    let given  := load_word e region_from;
-    let region := match type_kind e given with
-      | 31 when 0 < given -> region_of e (type_first e given) given at
-      | _ when word = 0   -> 0
-      | _                 -> region_of e (loosened word) 0 at;
-    let _ := match mask_has word arena_new with
-      | true  -> escape_at e region at
-      | false -> 0;
-    rebuilt e t (noted_word e t) (type_first e t) region at
-  )
-
 // The index of a vec is checked as the program runs. Chapter 30 asks for a
 // nonnegative index below the current length and lets a check that nothing
 // decides request fail bounds, as division does for zero_divisor. An index that
-// no index type holds is refuted, and so is the length of the same vec, see
-// ends_vec. One past u32 is not read yet.
+// no index type holds is refuted, and so is the length of the same vec. One past
+// u32 is not read yet.
 let check_bounds : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b e node index held empty -> (
     let operand := first_child b node;
@@ -482,38 +476,36 @@ let check_bounds : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
         | false -> match numeral_holds b e whole (later_scalar type_target_index) with
           | true  -> unsupported e missing_expression start
           | false -> reject_because e reason_index held rule_type start
-      | _ when ends_vec b e operand whole -> reject_rule e rule_type at
-      | _ when type_kind e ty = type_meta -> unsupported e missing_expression start
-      | _ when is_open e ty -> (
-        let _ := ask_open e ty asks_integer;
-        request_bounds b e node held ty
+      | _ -> (
+        // Whether an index is a call of len, also the general one, or of capacity on
+        // the vec that the operand names. The check follows that call at once, so the
+        // length is the current one, and no capacity is below it by chapter 43. Another
+        // spelling of either number is not compared, so its check runs with the
+        // program. Neither are two vecs that no local holds, as p.first and p.second.
+        let head     := first_child b whole;
+        let measures := match true with
+          | _ when opposite (node_kind b whole = tree_apply) -> false
+          | _ when opposite (vec_head b e head)              -> names_len b e head
+          | _ -> match member_of b (next_sibling b (first_child b head)) with
+            | gives_length   -> true
+            | gives_capacity -> true
+            | _              -> false;
+        let held_loc := named_local b e operand;
+        let ends     := match held_loc with
+          | _ when opposite measures -> false
+          | 0 -> false
+          | _ -> named_local b e (next_sibling b head) = held_loc;
+        match true with
+          | _ when ends -> reject_rule e rule_type at
+          | _ when type_kind e ty = type_meta -> unsupported e missing_expression start
+          | _ when is_open e ty -> (
+            let _ := ask_open e ty asks_integer;
+            request_bounds b e node held ty
+          )
+          | _ when type_kind e ty = type_fin -> request_bounds b e node held ty
+          | _ when integer_type e ty         -> request_bounds b e node held ty
+          | _                                -> reject_rule e rule_type start
       )
-      | _ when type_kind e ty = type_fin -> request_bounds b e node held ty
-      | _ when integer_type e ty         -> request_bounds b e node held ty
-      | _                                -> reject_rule e rule_type start
-  )
-
-// Whether an index is a call of len, also the general one, or of capacity on the vec
-// that the operand names. The check follows that call at once, so the length is the
-// current one, and no capacity is below it by chapter 43. Another spelling of either number is not
-// compared, so its check runs with the program. Neither are two vecs that no local
-// holds, as p.first and p.second.
-let ends_vec : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e operand index -> (
-    let head     := first_child b index;
-    let measures := match node_kind b index = tree_apply with
-      | false -> false
-      | true  -> match vec_head b e head with
-        | false -> names_len b e head
-        | true  -> match member_of b (next_sibling b (first_child b head)) with
-          | gives_length   -> true
-          | gives_capacity -> true
-          | _              -> false;
-    let held := named_local b e operand;
-    match held with
-      | _ when opposite measures -> false
-      | 0 -> false
-      | _ -> named_local b e (next_sibling b head) = held
   )
 
 // Where the scope may decide the index, as after a guard, it waits for a proof, see
@@ -526,28 +518,26 @@ let request_bounds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     match length_open e found with
       | true  -> match noted_zero e found = possible_length with
         | false -> add_effect_word e (raised_failure failure_bounds)
-        | true  -> ask_vec_bound b e node held ty proof_barred
-      | false -> ask_vec_bound b e node held ty (length_ahead b e operand)
+        | true  -> ask_vec_bound b e node held ty true
+      | false -> (
+        // A call returning a shared loan has no stable place whose length a guard can
+        // establish. Keep the check in the inferred row, as for a field.
+        let ahead := match true with
+          | _ when selects_part b operand -> true
+          | _ when node_kind b (unwrapped b operand) = tree_apply ->
+            type_kind e (noted_type e (unwrapped b operand)) = type_ref
+          | _                                                     -> false;
+        ask_vec_bound b e node held ty ahead
+      )
   )
 
-let ask_vec_bound : bytes -> bytes -> u32 -> u32 -> u32 -> prospect -> u32 :=
+let ask_vec_bound : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b e node held ty ahead -> (
     let _ := store_word e elaborate_unproved 1;
     let _ := defer b e (reads_array node)
       (new_type e type_arrow held ty 0 (node_start b node));
     note_standing b e failure_bounds ahead
   )
-
-// A call returning a shared loan has no stable place whose length a guard can
-// establish. Keep the check in the inferred row, as for a field.
-let length_ahead : bytes -> bytes -> u32 -> prospect :=
-  | b e operand -> match true with
-    | _ when selects_part b operand -> proof_barred
-    | _ when node_kind b (unwrapped b operand) = tree_apply ->
-      match type_kind e (noted_type e (unwrapped b operand)) = type_ref with
-        | true  -> proof_barred
-        | false -> proof_open
-    | _                                                     -> proof_open
 
 // Keep the failure in an inferred row for an open input or an exclusive loan.
 // A known resize still lets the settling filter prove the access.
@@ -603,22 +593,18 @@ let store_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> 0
       | false -> vec_keeps b e value element at;
     let _ := ask_step b e node element at;
-    let _ := match selects_part b operand with
-      | true  -> write_field b e operand root at
-      | false -> 0;
+    // The write ends each loan that shares a place with the field.
+    let _ := match true with
+      | _ when opposite (selects_part b operand) -> 0
+      | _ when elaborate_failed e                -> 0
+      | _ -> (
+        let field_index := named_local b e root - 1;
+        let field_base  := loan_count e;
+        let (part, use) := written_part b e operand root;
+        let _ := use_local b e field_index part use_exclusive at;
+        let _ := use_elements e field_index part use at;
+        end_value e field_base held_by_value false
+      );
     let _ := add_effect_word e (lent_state b e operand (resolve e owner));
     prim type_unit
   )
-
-// The write ends each loan that shares a place with the field.
-let write_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e operand root at -> match elaborate_failed e with
-    | true  -> 0
-    | false -> (
-      let index := named_local b e root - 1;
-      let base  := loan_count e;
-      let (part, use) := written_part b e operand root;
-      let _ := use_local b e index part use_exclusive at;
-      let _ := use_elements e index part use at;
-      end_value e base held_by_value false
-    )

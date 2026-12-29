@@ -102,42 +102,34 @@ let demanded_by : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u3
   | b e name clause head argument place found -> match argument with
       | 0 -> found
       | _ -> (
-        let domain := match names_input b name (unwrapped b argument) with
-          | true  -> stated_domain b e name clause head place
+        // The polymorphic type of an input of a declared function, or zero. No name in
+        // the clause hides the function, and its type is known without this use.
+        let declared := match names_input b name (unwrapped b argument) with
+          | true  -> declared_callee b e name clause head
           | false -> 0;
-        let kept := join_demands e found domain (node_start b name);
+        let domain := match declared with
+          | 0 -> 0
+          | _ -> (
+            let ty   := check_declaration b e (declared - 1);
+            let want := input_at e ty place;
+            match true with
+              | _ when opposite (polymorphic e want) -> 0
+              | _ when stands_alone e (parameters_of e (declared - 1)) want ->
+                resolve e want
+              | _                                                           -> 0
+          );
+        // Two functions that get the input have to take one type, whatever its binders
+        // are called, and none of them comes first.
+        let kept := match true with
+          | _ when domain = 0 -> found
+          | _ when found = 0  -> domain
+          | _ -> match compare_both e found domain with
+            | agrees_both  -> found
+            | agrees_once  -> reject_rule e rule_type (node_start b name)
+            | agrees_never -> reject_rule e rule_type (node_start b name);
         let next := next_sibling b argument;
         demanded_by b e name clause head next (place + 1) kept
       )
-
-// Two functions that get the input have to take one type, whatever its binders are
-// called, and none of them comes first.
-let join_demands : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e found domain at -> match true with
-    | _ when domain = 0 -> found
-    | _ when found = 0  -> domain
-    | _ -> match compare_both e found domain with
-      | agrees_both  -> found
-      | agrees_once  -> reject_rule e rule_type at
-      | agrees_never -> reject_rule e rule_type at
-
-// The polymorphic type of an input of a declared function, or zero. No name in the
-// clause hides the function, and its type is known without this use.
-let stated_domain : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e name clause head place -> (
-    let declared := declared_callee b e name clause head;
-    match declared with
-      | 0 -> 0
-      | _ -> (
-        let ty     := check_declaration b e (declared - 1);
-        let domain := input_at e ty place;
-        match polymorphic e domain with
-          | false -> 0
-          | true  -> match stands_alone e (parameters_of e (declared - 1)) domain with
-            | true  -> resolve e domain
-            | false -> 0
-      )
-  )
 
 let input_at : bytes -> u32 -> u32 -> u32 :=
   | e ty place -> (

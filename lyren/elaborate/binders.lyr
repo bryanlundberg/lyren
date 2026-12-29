@@ -4,55 +4,48 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// {e : effect} binds a new rigid effect variable and takes no argument. A
-// variable is the number of the type record that stands for it. See hidden_parameter
-// for a letter that an earlier input of the clause introduced.
-let bind_effect : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e binder sort -> (
-    let variable := load_word e 12 / 16;
-    let _        := store_word e 56 (load_word e 56 + 1);
-    let ty       := new_type e type_effect_variable variable 0 0 (node_start b binder);
-    let earlier  := match load_word e 124 with
-      | 0 -> 0
-      | _ -> find_parameter b e binder (load_word e 120);
-    match true with
-      | _ when 0 < earlier -> hidden_parameter b e binder earlier
-      | _ when word_code b sort = word_effect -> push_binding b e binder ty
-      | _ -> unsupported e missing_binder_type (node_start b sort)
-  )
-
-// {e : effect} and {h @ 0 : p}, which no argument supplies.
+// {e : effect} and {h @ 0 : p}, which no argument supplies. {e : effect} binds a
+// new rigid effect variable; its number is that of its type record. See
+// hidden_parameter for a letter that an earlier input of the clause introduced.
 let bind_implicit : bytes -> bytes -> u32 -> u32 :=
   | b e pattern -> match proof_claim b pattern with
-    | 0 -> bind_effect_group b e pattern
-    | _ -> bind_proof b e pattern (proof_claim b pattern)
+    | 0     -> (
+      let inner  := first_child b pattern;
+      let binder := first_child b inner;
+      let named  := match node_kind b inner = tree_ascription with
+        | true  -> node_kind b binder = tree_name
+        | false -> false;
+      match named with
+        | false -> unsupported e missing_binder_type (node_start b pattern)
+        | true  -> (
+          let sort     := next_sibling b binder;
+          let variable := load_word e 12 / 16;
+          let _        := store_word e 56 (load_word e 56 + 1);
+          let ty       :=
+            new_type e type_effect_variable variable 0 0 (node_start b binder);
+          let earlier := match load_word e 124 with
+            | 0 -> 0
+            | _ -> find_parameter b e binder (load_word e 120);
+          match true with
+            | _ when 0 < earlier -> hidden_parameter b e binder earlier
+            | _ when word_code b sort = word_effect -> push_binding b e binder ty
+            | _ -> unsupported e missing_binder_type (node_start b sort)
+        )
+    )
+    | claim -> bind_proof b e pattern claim
 
-let bind_effect_group : bytes -> bytes -> u32 -> u32 :=
-  | b e pattern -> (
-    let inner  := first_child b pattern;
-    let binder := first_child b inner;
-    let named  := match node_kind b inner = tree_ascription with
-      | true  -> node_kind b binder = tree_name
-      | false -> false;
-    match named with
-      | true  -> bind_effect b e binder (next_sibling b binder)
-      | false -> unsupported e missing_binder_type (node_start b pattern)
-  )
-
+// An input that a signature types as (n : nat) stands for that number, so an
+// argument n gives a later input the type that the signature names.
 let bind_input : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e name ty -> (
     let _ := match wildcard b name with
       | true  -> leave_duty e ty (node_start b name)
-      | false -> open_typed_input e (push_binding b e name ty) ty;
+      | false -> (
+        let index := push_binding b e name ty;
+        let _     := open_binding e index;
+        set_local_index e index (dependent_nat_param e ty)
+      );
     mark_type e name ty
-  )
-
-// An input that a signature types as (n : nat) stands for that number, so an
-// argument n gives a later input the type that the signature names.
-let open_typed_input : bytes -> u32 -> u32 -> u32 :=
-  | e index ty -> (
-    let _ := open_binding e index;
-    set_local_index e index (dependent_nat_param e ty)
   )
 
 // (x : t) binds x.

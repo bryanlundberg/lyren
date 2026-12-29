@@ -74,20 +74,19 @@ let quantity_param : bytes -> bytes -> u32 -> u32 :=
         let at := node_start b q;
         match node_kind b q = tree_name with
           | false -> (let _ := unsupported e missing_binder_type at; 0)
-          | true  -> resolve_quantity_param b e q at
+          | true  -> (
+            let found := bound_parameter b e q;
+            let other := find_local b e q + find_declaration b e q + word_code b q;
+            let ok    := match found with
+              | 0 -> false
+              | _ -> parameter_sort e found = sort_usage;
+            match true with
+              | _ when ok        -> found
+              | _ when 0 < found -> (let _ := reject_rule e rule_type at; 0)
+              | _ when 0 < other -> (let _ := reject_rule e rule_type at; 0)
+              | _ -> (let _ := reject_because e reason_unknown 0 rule_scope at; 0)
+          )
       )
-  )
-
-let resolve_quantity_param : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e q at -> (
-    let found := bound_parameter b e q;
-    let other := find_local b e q + find_declaration b e q + word_code b q;
-    match true with
-      | _ when 0 < found -> match parameter_sort e found = sort_usage with
-        | true  -> found
-        | false -> (let _ := reject_rule e rule_type at; 0)
-      | _ when 0 < other -> (let _ := reject_rule e rule_type at; 0)
-      | _ -> (let _ := reject_because e reason_unknown 0 rule_scope at; 0)
   )
 
 let set_arrow_usage : bytes -> u32 -> u32 -> u32 :=
@@ -240,11 +239,66 @@ let take_used : bytes -> bytes -> u32 -> u32 -> bool :=
       | 0 -> false
       | _ -> erased_input e (found - 1);
     match true with
-      | _ when usage = used_by ->
-        take_polymorphic_used b e callee domain inner found arg_param absent at
+      | _ when usage = used_by -> (
+        let q := arrow_usage_param e callee;
+        match true with
+          | _ when found = 0     -> 0 < unsupported e missing_expression at
+          | _ when arg_param = q -> (
+            let index := found - 1;
+            match true with
+              | _ when binding_moved e index   -> 0 < reject_rule e rule_usage at
+              | _ when index < capture_floor e ->
+                0 < unsupported e missing_expression at
+              | _ when index < guard_floor e   ->
+                0 < unsupported e missing_expression at
+              | _ -> (
+                let duty := lay_aside e;
+                let _    := mark_moved e index;
+                let _    := mark_local e inner index;
+                let _    := mark_type e inner (binding_type e index);
+                let fits := unify e domain (binding_type e index);
+                let _    := give_duty e callee duty;
+                fits
+              )
+          )
+          | _ when absent        -> 0 < reject_rule e rule_usage at
+          | _ when 0 < arg_param -> 0 < reject_rule e rule_usage at
+          | _ when mask_has (name_state e (found - 1)) state_counted ->
+            0 < reject_rule e rule_usage at
+          | _ -> 0 < unsupported e missing_expression at
+      )
       | _ when 0 < arg_param   -> 0 < reject_rule e rule_usage at
-      | _ when usage = used_never ->
-        take_erased_used b e callee domain argument inner found absent at
+      | _ when usage = used_never -> match true with
+        | _ when absent -> unify e domain (binding_type e (found - 1))
+        | _ when names_erased b e argument at -> 0 < unsupported e missing_expression at
+        | _ when is_linear e domain -> match true with
+          | _ when found = 0 -> (
+            let fits := check_against b e argument domain use_consume;
+            let _    := leave_duty e domain at;
+            fits
+          )
+          | _ when binding_moved e (found - 1) -> 0 < moved_again e (found - 1) at
+          | _ -> (
+            let index := found - 1;
+            let _     := mark_local e inner index;
+            let _     := mark_type e inner (binding_type e index);
+            unify e domain (binding_type e index)
+          )
+        | _ -> (
+          let prev := match found with
+            | 0 -> 0
+            | _ -> get (e, binding_used + (found - 1));
+          let duty  := lay_aside e;
+          let fits  := take_argument b e domain argument;
+          let _     := give_duty e callee duty;
+          let reset := match found with
+            | 0 -> false
+            | _ -> counts_type e used_never (resolve e domain);
+          let _ := match reset with
+            | true  -> put (e, binding_used + (found - 1), prev)
+            | false -> 0;
+          fits
+        )
       // A loan always reads its argument. An unannotated input may ignore it.
       | _ when absent -> match type_kind e (resolve e domain) - type_ref < 2 with
         | true  -> 0 < reject_rule e rule_usage at
@@ -256,71 +310,6 @@ let take_used : bytes -> bytes -> u32 -> u32 -> bool :=
         fits
       )
   )
-
-let take_polymorphic_used :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
-  | b e callee domain inner found arg_param absent at -> (
-    let q := arrow_usage_param e callee;
-    match true with
-      | _ when found = 0     -> 0 < unsupported e missing_expression at
-      | _ when arg_param = q -> (
-        let index := found - 1;
-        match true with
-          | _ when binding_moved e index   -> 0 < reject_rule e rule_usage         at
-          | _ when index < capture_floor e -> 0 < unsupported e missing_expression at
-          | _ when index < guard_floor e   -> 0 < unsupported e missing_expression at
-          | _ -> (
-            let duty := lay_aside e;
-            let _    := mark_moved e index;
-            let _    := mark_local e inner index;
-            let _    := mark_type e inner (binding_type e index);
-            let fits := unify e domain (binding_type e index);
-            let _    := give_duty e callee duty;
-            fits
-          )
-      )
-      | _ when absent        -> 0 < reject_rule e rule_usage at
-      | _ when 0 < arg_param -> 0 < reject_rule e rule_usage at
-      | _ when mask_has (name_state e (found - 1)) state_counted ->
-        0 < reject_rule e rule_usage at
-      | _ -> 0 < unsupported e missing_expression at
-  )
-
-let take_erased_used :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
-  | b e callee domain argument inner found absent at -> match true with
-      | _ when absent -> unify e domain (binding_type e (found - 1))
-      | _ when names_erased b e argument at -> 0 < unsupported e missing_expression at
-      | _ when is_linear e domain -> match found with
-        | 0 -> (
-          let fits := check_against b e argument domain use_consume;
-          let _    := leave_duty e domain at;
-          fits
-        )
-        | _ -> (
-          let index := found - 1;
-          match binding_moved e index with
-            | true  -> 0 < moved_again e index at
-            | false -> (
-              let _ := mark_local e inner index;
-              let _ := mark_type e inner (binding_type e index);
-              unify e domain (binding_type e index)
-            )
-        )
-      | _ -> (
-        let prev := match found with
-          | 0 -> 0
-          | _ -> get (e, binding_used + (found - 1));
-        let duty := lay_aside e;
-        let fits := take_argument b e domain argument;
-        let _    := give_duty e callee duty;
-        let _    := match found with
-          | 0 -> 0
-          | _ -> match counts_type e used_never (resolve e domain) with
-            | true  -> put (e, binding_used + (found - 1), prev)
-            | false -> 0;
-        fits
-      )
 
 // Record the erased inputs (explicit @ 0 or inferred zero) of a top-level
 // single-clause declaration for lsp_settle request Z.

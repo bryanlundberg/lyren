@@ -180,32 +180,16 @@ let candidates : bytes -> bytes -> u32 -> clause_goal -> u32 -> u32 -> u32 :=
         | _ when group_guard e earlier = 0 ->
           reject_because e reason_unreached 0 rule_coverage at
         | _                                -> join_group b e earlier arrow guard at;
+      // A candidate and, in a record of its own that names it, its first clause.
       let next := match earlier with
-        | 0 -> new_candidate e arrow list guard clause at
+        | 0 -> (
+          let made := new_type e type_candidate arrow list guard at;
+          let _    := new_type e 0 clause made 0 at;
+          made
+        )
         | _ -> list;
       candidates b e (next_sibling b clause) goal next (count + 1)
     )
-
-// A candidate and, in a record of its own that names the candidate, the clause that its
-// group begins with.
-let new_candidate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e arrow list guard clause at -> (
-    let made := new_type e type_candidate arrow list guard at;
-    let _    := new_type e 0 clause made 0 at;
-    made
-  )
-
-// The first clause of a candidate's group, or zero where the unit has none for it, as
-// for ptr.read.
-let candidate_clause : bytes -> u32 -> u32 :=
-  | e candidate -> (
-    let row := candidate + 16;
-    match true with
-      | _ when opposite (row < load_word e 12) -> 0
-      | _ when 0 < load_word e row             -> 0
-      | _ when type_second e row = candidate   -> type_first e row
-      | _                                      -> 0
-  )
 
 // The later stages keep fewer types than this filter: the evaluator holds a str and a
 // string in the same way. So a use of a declared set, or of a type with clauses, tells
@@ -213,7 +197,12 @@ let candidate_clause : bytes -> u32 -> u32 :=
 let tell_clause : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e head chosen -> (
     let name   := unwrapped b head;
-    let clause := candidate_clause e chosen;
+    let row    := chosen + 16;
+    let clause := match true with
+      | _ when opposite (row < load_word e 12) -> 0
+      | _ when 0 < load_word e row             -> 0
+      | _ when type_second e row = chosen      -> type_first e row
+      | _                                      -> 0;
     match true with
       | _ when clause = 0 -> 0
       | _ when opposite (node_kind b name = tree_name) -> 0
@@ -261,20 +250,12 @@ let numeric_candidates : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 // 12, leave every candidate.
 let candidates_for : bytes -> u32 -> u32 -> (u32, u32) :=
   | e list found -> match true with
-    | _ when is_open e found      -> numeric_candidates e list 0 0
-    | _ when is_open_text e found -> text_candidate e list found
+    | _ when is_open e found -> numeric_candidates e list 0 0
+    | _ when is_open_text e found -> match constructor_for e list found with
+      | 0    -> (constructor_for e list (prim type_string), 1)
+      | lent -> (lent, 1)
     | _ when type_kind e found - type_meta < 2 -> (0, 2)
     | _                                        -> (constructor_for e list found, 1)
-
-// The candidate for a text literal: the one for a str or, without one, that for a
-// string.
-let text_candidate : bytes -> u32 -> u32 -> (u32, u32) :=
-  | e list found -> (
-    let lent := constructor_for e list found;
-    match lent with
-      | 0 -> (constructor_for e list (prim type_string), 1)
-      | _ -> (lent, 1)
-  )
 
 // The type that a head names, see named_type, if a call of it constructs through
 // its clauses, or zero. A type whose clauses are being checked does not, see

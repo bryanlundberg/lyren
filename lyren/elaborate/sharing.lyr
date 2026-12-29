@@ -17,51 +17,43 @@ let written_kind : bytes -> u32 -> u32 :=
 // Both ownership and shared access to the payload must be safe for
 // an arc or a shared reader-writer lock. A mutex needs only ownership
 // transfer, because all access to its payload is exclusive.
-let shared_passage : bytes -> u32 -> u32 -> u32 -> passage :=
+let shared_passage : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e first inside depth ->
-    worse (passage_of e first for_itself inside depth)
-      (passage_of e first with_others inside depth)
+    newer (passage_of e first false inside depth)
+      (passage_of e first true inside depth)
 
-// What the walks of crossing.lyr find in a type for which they have no rule of their own.
-// Each kind has a row here. A new one is unlisted and crosses nowhere until somebody says
-// what its value holds.
-let sent_parts := (
-  | holds_none
-  | holds_first
-  | holds_both
-  | unlisted
-)
-
+// What the walks of crossing.lyr find in a type for which they have no rule of their own:
+// 0 = holds_none, 1 = holds_first, 2 = holds_both, 3 = unlisted.
 // Numbers, truth values, texts and what else holds no part. A provider and a handler lead
 // to an arena of the scope around, see EFF.TASK.022. A letter crosses here, since each use
 // of the function answers for it, see ask_crossing. No value that exists has a type that is
 // still open, so what shows it holds nothing yet, as none does, and storage that others may
 // fill later has no open content, see vecs.md.
-let sent_parts_of : u32 -> sent_parts :=
+let sent_parts_of : u32 -> u32 :=
   | kind -> match kind with
-    | _ when kind < 6 -> holds_none
-    | 7               -> holds_first
-    | 11              -> holds_none
-    | 18              -> holds_none
-    | _ when kind - 19 < 8 -> holds_none
-    | 27 -> holds_first
-    | _ when kind - 29 < 2 -> holds_first
-    | _ when kind - 31 < 2 -> holds_none
-    | 33 -> holds_both
-    | _ when kind - 36 < 6 -> holds_none
-    | 42 -> holds_none
-    | 44 -> holds_both
-    | 45 -> holds_none
-    | 46 -> holds_first
-    | 50 -> holds_none
-    | 52 -> holds_first
-    | _ when kind - 53 < 2 -> holds_none
-    | 56 -> holds_none
-    | 58 -> holds_first
-    | 65 -> holds_none
-    | 66 -> holds_first
-    | 70 -> holds_none
-    | _  -> unlisted
+    | _ when kind < 6 -> 0
+    | 7               -> 1
+    | 11              -> 0
+    | 18              -> 0
+    | _ when kind - 19 < 8 -> 0
+    | 27 -> 1
+    | _ when kind - 29 < 2 -> 1
+    | _ when kind - 31 < 2 -> 0
+    | 33 -> 2
+    | _ when kind - 36 < 6 -> 0
+    | 42 -> 0
+    | 44 -> 2
+    | 45 -> 0
+    | 46 -> 1
+    | 50 -> 0
+    | 52 -> 1
+    | _ when kind - 53 < 2 -> 0
+    | 56 -> 0
+    | 58 -> 1
+    | 65 -> 0
+    | 66 -> 1
+    | 70 -> 0
+    | _  -> 3
 
 // A slice is itself a shared loan of its elements, so a task shares them even where it
 // has the slice for itself. An exclusive loan of a slice lends the elements exclusively,
@@ -83,10 +75,10 @@ let pins_lock : bytes -> u32 -> bool :=
 
 // A future carried by another future takes its captures with it. The low
 // two bits give the answer even when the word also holds a capture site.
-let future_passage : bytes -> u32 -> u32 -> u32 -> passage :=
+let future_passage : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e t result depth -> match type_second e t % 4 with
     | 1 -> held_back e t
-    | 2 -> not_told
+    | 2 -> 1
     | _ -> function_passage e t result depth
 
 // What join and race keep of a child. The second word of a task is its scope.
@@ -298,27 +290,6 @@ let views_owner : bytes -> bytes -> u32 -> bool :=
       | _ -> view_label b (first_child b head)
   )
 
-// new consumes the payload. Clone returns the same kind as its input.
-// Solve that type once, then check which family it belongs to.
-let handle_operation : bytes -> u32 -> u32 -> counted_member -> u32 :=
-  | e family at member -> match member with
-      | makes_strong  -> wrapping e family (storage_row e) at
-      | clones_handle -> (
-        let handle := fresh_meta e at;
-        counted_loan e handle handle at
-      )
-      | makes_weak    -> changes_count e family at false
-      | tries_strong  -> changes_count e family at true
-      | views_payload -> (
-        let part   := fresh_meta e at;
-        let strong := new_type e family part 0 0 at;
-        let region := fresh_region e;
-        let input  := new_type e type_ref strong region 0 at;
-        let result := new_type e type_ref part   region 0 at;
-        new_type e type_arrow input result 0 at
-      )
-      | no_count -> unsupported e missing_expression at
-
 let changes_count : bytes -> u32 -> u32 -> bool -> u32 :=
   | e family at upgrade -> (
     let part   := fresh_meta e at;
@@ -344,8 +315,26 @@ let counted_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let at     := node_start b head;
     let family := counted_family    b atom;
     let member := counted_member_of b atom;
-    let callee := handle_operation e family at member;
-    let _      := match count_arguments b argument 0 with
+    // new consumes the payload. Clone returns the same kind as its input.
+    // Solve that type once, then check which family it belongs to.
+    let callee := match member with
+      | makes_strong  -> wrapping e family (storage_row e) at
+      | clones_handle -> (
+        let handle := fresh_meta e at;
+        counted_loan e handle handle at
+      )
+      | makes_weak    -> changes_count e family at false
+      | tries_strong  -> changes_count e family at true
+      | views_payload -> (
+        let part   := fresh_meta e at;
+        let strong := new_type e family part 0 0 at;
+        let region := fresh_region e;
+        let input  := new_type e type_ref strong region 0 at;
+        let result := new_type e type_ref part   region 0 at;
+        new_type e type_arrow input result 0 at
+      )
+      | no_count -> unsupported e missing_expression at;
+    let _ := match count_arguments b argument 0 with
       | 1 -> 0
       | _ -> unsupported e missing_expression at;
     let _ := match expected with
@@ -430,28 +419,23 @@ let shares_within : bytes -> u32 -> u32 -> bool :=
           | false -> shares_declared e t (type_second e t) depth
       | 44 -> shares_either e t (depth - 1)
       | 48 -> false
-      | _ when owns_part kind   -> shares_within e first (depth - 1)
+      // Types whose value owns all that its one part leads to: option, cell, box,
+      // vec, array, linear, refined and either lock.
+      | 7  -> shares_within e first (depth - 1)
+      | 15 -> shares_within e first (depth - 1)
+      | 29 -> shares_within e first (depth - 1)
+      | 30 -> shares_within e first (depth - 1)
+      | 46 -> shares_within e first (depth - 1)
+      | 58 -> shares_within e first (depth - 1)
+      | 66 -> shares_within e first (depth - 1)
+      | 68 -> shares_within e first (depth - 1)
+      | 77 -> shares_within e first (depth - 1)
       | _ when runs_apart kind  -> reaches_cell e t
       | _ when reaches_cell e t -> true
       | _ when holds_kind e first type_parameter -> true
       | _ when holds_kind e first type_applied   -> true
       | _                                        -> holds_kind e first type_meta
   )
-
-// The types whose value owns all that its one part leads to: an option, a cell, a box,
-// a vec, an array, a linear, a refined value and either lock.
-let owns_part : u32 -> bool :=
-  | kind -> match kind with
-    | 7  -> true
-    | 15 -> true
-    | 29 -> true
-    | 30 -> true
-    | 46 -> true
-    | 58 -> true
-    | 66 -> true
-    | 68 -> true
-    | 77 -> true
-    | _  -> false
 
 // The components of a product, whose second word is zero behind the last one, and the
 // two types of a result.

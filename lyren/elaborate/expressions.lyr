@@ -39,7 +39,19 @@ let synth_node : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 3  -> computed_anew b e node
     | 6  -> computed_anew b e node
     | 7  -> synth_apply b e node 0 how
-    | 8  -> synth_group b e node how
+    | 8  -> (
+      // Parentheses keep the place. Braces and ascriptions are not yet values here.
+      let inner := first_child b node;
+      let at    := node_start b node;
+      match true with
+        | _ when node_detail b node = 123 -> unsupported e missing_expression at
+        | _ when inner = 0                -> unit_type b e node
+        | _ when node_fact b node = stage_code     -> code_to_splice b e node how
+        | _ when 0 < node_fact b node              -> value_at_build b e node 0
+        | _ when node_kind b inner = tree_sequence -> local_scope b e inner 0
+        | _ when next_sibling b inner = 0          -> synth b e inner how
+        | _ -> unsupported e missing_expression at
+    )
     | 9  -> product_value b e node
     | 12 -> synth_closure b e node (applied_goal e node)
     // Only this fresh result can infer a task. Restore the outer match
@@ -63,7 +75,40 @@ let synth_node : bytes -> bytes -> u32 -> u32 -> u32 :=
       reject_because e reason_projection 0 rule_ambiguous (node_start b node)
     | 26 when leading_path b node false ->
       unsupported e missing_expression (node_start b node)
-    | 26 -> synth_select b e node how
+    | 26 -> (
+      // A selection after a dot. The postfix await of a future, member word 21, the
+      // prelude's cell.set, word 23, box.init and the operations on slices and texts
+      // are part of this fragment, and any other member projects a field of a record,
+      // see records.lyr.
+      let atom := first_child b node;
+      let at   := node_start b node;
+      let _    := mark_head b e atom;
+      let nan  := nan_word b e node;
+      match word_code b (next_sibling b atom) with
+        | _ when 0 < nan -> coded_scalar e nan at
+        | _ when reserves_storage b e node -> unsupported e missing_expression at
+        | _ when reserves_empty b e node   -> refuse_empty e at
+        | 21 -> await_future b e atom at
+        | 23 when prelude_head b e atom word_cell -> cell_write e at
+        | _ when takes_contents b e node          -> unsupported e missing_expression at
+        | _ when prelude_head b e atom word_slice -> match slice_member_of b atom with
+          | counts_elements    -> slice_length e at
+          | finds_element      -> slice_get    e at
+          | lends_element      -> unsupported e missing_expression at
+          | no_slice_operation -> read_field b e node how
+        | _ when prelude_head b e atom word_box   -> (
+          let init_word := packed 105 110 105 116;
+          match member_spells b (next_sibling b atom) 4 init_word with
+            | true  -> wrapping e type_box (storage_row e) at
+            | false -> read_field b e node how
+        )
+        | _ when names_pointer b e node            -> pointer_value b e node
+        | _ when prelude_head b e atom word_str    -> text_operation b e node at
+        | _ when prelude_head b e atom word_string -> text_operation b e node at
+        | _ when names_atomic b e node -> unsupported e missing_expression at
+        | _ when 0 < query_of b e node -> unsupported e missing_expression at
+        | _                            -> read_field b e node how
+    )
     | 27 when node_detail b node = 33           -> computed_anew b e node
     | 27 when node_detail b node = 126          -> computed_anew b e node
     | 27 when node_detail b node = cleanup_slot -> synth_slot b e node
@@ -139,21 +184,6 @@ let synth_closure : bytes -> bytes -> u32 -> clause_goal -> u32 :=
     let _ := judge_captures e (scope_floor e) (binding_count e);
     let _ := end_effects e saved_effects;
     mark_closure_crossing e answer (captured_type b e ty word (node_start b node))
-  )
-
-// Parentheses keep the place. Braces and ascriptions are not yet values here.
-let synth_group : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node how -> (
-    let inner := first_child b node;
-    let at    := node_start b node;
-    match true with
-      | _ when node_detail b node = 123 -> unsupported e missing_expression at
-      | _ when inner = 0                -> unit_type b e node
-      | _ when node_fact b node = stage_code     -> code_to_splice b e node how
-      | _ when 0 < node_fact b node              -> value_at_build b e node 0
-      | _ when node_kind b inner = tree_sequence -> local_scope b e inner 0
-      | _ when next_sibling b inner = 0          -> synth b e inner how
-      | _                                        -> unsupported e missing_expression at
   )
 
 // As in check_arms, tasks_within checks for escaping tasks on leaving the scope.
@@ -445,27 +475,6 @@ let check_against : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | _                      -> check_other b e node expected target how
   )
 
-// A declaration gives the type of its value, which the use treats in the given mode,
-// and a constructor makes a new value. A name that no declaration has is the prelude's.
-let synth_global : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node how -> (
-    let declared := find_declaration b e node;
-    let at       := node_start b node;
-    let _        := mark_name e node 0 declared;
-    match declared with
-      | 0 -> prelude_value b e node
-      | _ when declaration_kind e (declared - 1) = kind_constructor ->
-        constructor_value b e (declared - 1) at |> used_as_value e node declared at
-      | _ -> (
-        let ty :=
-          proven_use b e node (declared - 1) 0 at |> used_as_value e node declared at;
-        let _ := share_declared b e node declared ty how at;
-        match varies b e (declared - 1) with
-          | true  -> open_fraction b e node
-          | false -> type_of_use e (declaration_type e (declared - 1)) ty how at
-      )
-  )
-
 // Every use of a declared value shares it, with types in braces or without.
 let share_declared : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e node declared ty how at -> (
@@ -480,7 +489,25 @@ let synth_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e node how found -> (
     let at := node_start b node;
     match found with
-      | 0 -> synth_global b e node how
+      | 0 -> (
+        // A declaration gives the type of its value, which the use treats in the
+        // given mode, and a constructor makes a new value. A name that no declaration
+        // has is the prelude's.
+        let declared := find_declaration b e node;
+        let _        := mark_name e node 0 declared;
+        match declared with
+          | 0 -> prelude_value b e node
+          | _ when declaration_kind e (declared - 1) = kind_constructor ->
+            constructor_value b e (declared - 1) at |> used_as_value e node declared at
+          | _ -> (
+            let ty := proven_use b e node (declared - 1) 0 at
+              |> used_as_value e node declared at;
+            let _ := share_declared b e node declared ty how at;
+            match varies b e (declared - 1) with
+              | true  -> open_fraction b e node
+              | false -> type_of_use e (declaration_type e (declared - 1)) ty how at
+          )
+      )
       | _ when erased e (found - 1) -> match erased_input e (found - 1) with
         | true  -> reject_rule e rule_usage at
         | false -> unsupported e missing_expression at
@@ -500,41 +527,6 @@ let nan_word : bytes -> bytes -> u32 -> u32 :=
       | _ when opposite (prelude_head b e atom word) -> 0
       | _ when member_spells b (next_sibling b atom) 3 (packed 110 97 110 0) -> word
       | _                                                                    -> 0
-  )
-
-// A selection after a dot. The postfix await of a future, member word 21, the prelude's
-// cell.set, word 23, box.init and the operations on slices and texts are part of this
-// fragment, and any other member projects a field of a record, see records.lyr.
-let synth_select : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node how -> (
-    let atom := first_child b node;
-    let at   := node_start b node;
-    let _    := mark_head b e atom;
-    let nan  := nan_word b e node;
-    match word_code b (next_sibling b atom) with
-      | _ when 0 < nan -> coded_scalar e nan at
-      | _ when reserves_storage b e node -> unsupported e missing_expression at
-      | _ when reserves_empty b e node   -> refuse_empty e at
-      | 21 -> await_future b e atom at
-      | 23 when prelude_head b e atom word_cell -> cell_write e at
-      | _ when takes_contents b e node          -> unsupported e missing_expression at
-      | _ when prelude_head b e atom word_slice -> match slice_member_of b atom with
-        | counts_elements    -> slice_length e at
-        | finds_element      -> slice_get    e at
-        | lends_element      -> unsupported e missing_expression at
-        | no_slice_operation -> read_field b e node how
-      | _ when prelude_head b e atom word_box   -> (
-        let init_word := packed 105 110 105 116;
-        match member_spells b (next_sibling b atom) 4 init_word with
-          | true  -> wrapping e type_box (storage_row e) at
-          | false -> read_field b e node how
-      )
-      | _ when names_pointer b e node            -> pointer_value b e node
-      | _ when prelude_head b e atom word_str    -> text_operation b e node at
-      | _ when prelude_head b e atom word_string -> text_operation b e node at
-      | _ when names_atomic b e node             -> unsupported e missing_expression at
-      | _ when 0 < query_of b e node             -> unsupported e missing_expression at
-      | _                                        -> read_field b e node how
   )
 
 // Meet the expected result before checking arguments. For example,

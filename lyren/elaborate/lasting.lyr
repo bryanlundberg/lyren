@@ -82,34 +82,27 @@ let plain_owner : bytes -> u32 -> bool :=
     | _ when opposite (free_of e ty a_later_future) -> false
     | _                                             -> free_of e ty a_bound_value
 
-// What becomes of the temporaries lent to a call. It has run and dropped them, and the
-// place says what became of each. Where its value may keep the loans, an owner may live
-// on. A call that waits for more arguments keeps its temporaries, but not one that an
-// earlier call left. For a call that borrows such an owner again it is a temporary as
-// any other.
-let owner_step := (
-  | drops_to u32
-  | leaves_owner
-  | waits_with
-  | lends_again
-)
-
-let turn_owners : bytes -> u32 -> owner_step -> u32 :=
+// What becomes of the temporaries lent to a call: 0 leaves_owner (where its
+// value may keep the loans, an owner may live on), 1 waits_with (a call that
+// waits for more arguments keeps its temporaries, but not one that an earlier
+// call left), 2 lends_again (a call borrows a lasting owner again as a
+// temporary), or a target place such as place_unused / place_dropped.
+let turn_owners : bytes -> u32 -> u32 -> u32 :=
   | e i step -> match i < loan_count e with
     | false -> 0
     | true  -> (
       let from := match step with
-        | lends_again -> place_lasting
-        | _           -> place_temporary;
+        | 2 -> place_lasting
+        | _ -> place_temporary;
       let next := match step with
-        | drops_to place -> place
-        | lends_again    -> place_temporary
-        | leaves_owner   -> match loan_owner e i with
+        | 0 -> match loan_owner e i with
           | 0 -> place_dropped
           | _ -> place_lasting
-        | waits_with     -> match lent_again e i with
+        | 1 -> match lent_again e i with
           | true  -> place_lasting
-          | false -> place_temporary;
+          | false -> place_temporary
+        | 2 -> place_temporary
+        | _ -> step;
       let _ := match loan_holder e i with
         | 0 when loan_place e i = from -> store_half e (loan_row i) next
         | _                            -> 0;
@@ -287,7 +280,7 @@ let pass_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite (free_of e ty a_later_future) -> loan_conflict e true at
       | _ -> (
         let _ := use_inside b e base ty argument at;
-        turn_owners e base lends_again
+        turn_owners e base 2
       )
   )
 

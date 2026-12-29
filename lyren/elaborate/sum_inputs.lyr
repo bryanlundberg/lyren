@@ -57,33 +57,27 @@ let sum_taken_fields : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       newer (sum_taken_in e (field_type e field) index param taken)
         (sum_taken_fields e (next_field e field) index param taken)
 
-// The same for a declared sum with its arguments.
+// The same for a declared sum with its arguments. The payloads of another sum count
+// only while a group is walked, as in member_asks, whose marks take the first two bits.
+// Each is read once in an input and once outside.
 let sum_taken_named : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
   | e t index param taken -> (
-    let sum    := type_second e t;
-    let own    := type_first e (declaration_type e sum);
+    let sum := type_second e t;
+    let own := type_first e (declaration_type e sum);
+    let bit := match taken with
+      | true  -> 8
+      | false -> 4;
     let itself := match true with
       | _ when 0 < param   -> sum_inline
       | _ when sum = index -> match taken with
         | true  -> sum_open
         | false -> sum_inline
-      | _                  -> sum_taken_member e sum index taken;
+      | _ when load_word e sums_together < group_walked -> sum_inline
+      | _ when opposite (walked_first e sum bit)        -> sum_inline
+      | _ -> sum_taken_parts e sum index 0 taken;
     match type_first e t with
       | 0     -> itself
       | given -> newer itself (sum_taken_arguments e t given own 0 index param taken)
-  )
-
-// The payloads of another sum count only while a group is walked, as in member_asks,
-// whose marks take the first two bits. Each is read once in an input and once outside.
-let sum_taken_member : bytes -> u32 -> u32 -> bool -> u32 :=
-  | e sum index taken -> (
-    let bit := match taken with
-      | true  -> 8
-      | false -> 4;
-    match true with
-      | _ when load_word e sums_together < group_walked -> sum_inline
-      | _ when opposite (walked_first e sum bit)        -> sum_inline
-      | _ -> sum_taken_parts e sum index 0 taken
   )
 
 // Mark that a walk has met the sum in this way, unless one has already.
@@ -104,27 +98,22 @@ let sum_taken_parts : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
     | true  -> sum_taken_fields e (declared_first e sum) index param taken
     | false -> sum_taken_payloads e sum (first_constructor e sum) index param taken
 
+// While its sum is being read, a constructor has the payload alone as its type, and
+// before that none.
 let sum_taken_payloads : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | e sum constructor index param taken -> (
-    let payload := constructor_payload e constructor;
-    let asked   := sum_taken_in e payload index param taken;
-    let next    := later_constructor e sum constructor;
-    match next with
-      | 0 -> asked
-      | _ -> newer asked (sum_taken_payloads e sum next index param taken)
-  )
-
-// The payload of a constructor, or zero without one. While its sum is being read, the
-// constructor has the payload alone as its type, and before that none.
-let constructor_payload : bytes -> u32 -> u32 :=
-  | e constructor -> (
-    let ty := declaration_type e constructor;
-    match declaration_state e constructor with
+    let ty      := declaration_type e constructor;
+    let payload := match declaration_state e constructor with
       | 1 -> ty
       | 2 -> match type_kind e ty = type_arrow with
         | true  -> type_first e ty
         | false -> 0
-      | _ -> 0
+      | _ -> 0;
+    let asked := sum_taken_in e payload index param taken;
+    let next  := later_constructor e sum constructor;
+    match next with
+      | 0 -> asked
+      | _ -> newer asked (sum_taken_payloads e sum next index param taken)
   )
 
 // The arguments of the sum t from the number on, with its own parameters.

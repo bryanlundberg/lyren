@@ -17,11 +17,8 @@ let universe_type : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 1 -> new_type e type_universe (universe b e head) 0 0 at
     | _ -> unsupported e missing_type_form at
 
-let home_level := (
-  | lives_low
-  | lives_above
-  | lives_unknown
-)
+// Universe level of a type: 0 = lives_low, 1 = lives_unknown, 2 = lives_above.
+// Combining two levels is simply `newer` (max).
 
 // Compare the levels that a unit states once all of its types are known, since types may
 // lead to each other. sorts.lyr has compared the sorts.
@@ -42,9 +39,9 @@ let check_levels : bytes -> bytes -> u32 -> u32 :=
         | true  -> (
           let at := node_start b (first_child b (declaration_signature b name));
           match universe_from e (declaration_type e index) (number_walk e) with
-            | lives_low     -> 0
-            | lives_above   -> reject_rule e rule_type at
-            | lives_unknown -> unsupported e missing_type_form at
+            | 0 -> 0
+            | 2 -> reject_rule e rule_type at
+            | _ -> unsupported e missing_type_form at
         );
       match elaborate_failed e with
         | true  -> 0
@@ -58,7 +55,7 @@ let writes_zero : bytes -> u32 -> bool :=
     | signature -> zero_universe b (unwrapped b (first_child b signature))
 
 // Types may lead back to each other, so each record counts once in a walk.
-let universe_from : bytes -> u32 -> u32 -> home_level :=
+let universe_from : bytes -> u32 -> u32 -> u32 :=
   | e ty walk -> (
     let t      := resolve e ty;
     let kind   := type_kind   e t;
@@ -78,55 +75,47 @@ let universe_from : bytes -> u32 -> u32 -> home_level :=
       | 56 -> true
       | _  -> false;
     match kind with
-      | _ when low -> lives_low
+      | _ when low -> 0
       | _ when is_letter e t -> match true with
         | _ when asks_letters < walk -> brought_low e t
-        | _ when kind = 42           -> lives_low
-        | _                          -> lives_unknown
-      | _ when seen e t (walk % asks_letters) -> lives_low
-      | _ when opposite (elaborate_step e 0)  -> lives_unknown
+        | _ when kind = 42           -> 0
+        | _                          -> 1
+      | _ when seen e t (walk % asks_letters) -> 0
+      | _ when opposite (elaborate_step e 0)  -> 1
       | 6  -> last_universe e second walk
       | 16 -> fields_universe e first walk
       | 27 -> last_universe e first walk
       | 43 -> match first with
         | 0 -> declared_universe e second walk
-        | argument -> higher (earlier_universe e argument walk)
+        | argument -> newer (earlier_universe e argument walk)
           (declared_universe e second walk)
       // What a use gives to a parameter such as {f : type -> type}.
       | 49 -> last_universe e second walk
       | 44 -> match second with
         | 0    -> last_universe e first walk
-        | rest -> higher (earlier_universe e first walk)
+        | rest -> newer (earlier_universe e first walk)
           (last_universe e rest walk)
-      | 57 -> higher (binders_universe e second)
+      | 57 -> newer (binders_universe e second)
         (last_universe e first walk)
       | 66 -> last_universe e first walk
-      | 84 -> lives_above
+      | 84 -> 2
       | _ when holds_second kind ->
-        higher (row_universe e t walk) (earlier_universe e first walk)
-        |> higher (last_universe e second walk)
+        newer (row_universe e t walk) (earlier_universe e first walk)
+        |> newer (last_universe e second walk)
       | _ when holds_part kind   ->
-        higher (row_universe e t walk) (last_universe e first walk)
-      | _                        -> lives_unknown
+        newer (row_universe e t walk) (last_universe e first walk)
+      | _                        -> 1
   )
 
-let higher : home_level -> home_level -> home_level :=
-  | left right -> match left with
-    | lives_above -> lives_above
-    | lives_low   -> right
-    | _ -> match right with
-      | lives_above -> lives_above
-      | _           -> left
-
 // The last part of a type takes no level of depth, so a long tuple needs none.
-let last_universe : bytes -> u32 -> u32 -> home_level :=
+let last_universe : bytes -> u32 -> u32 -> u32 :=
   | e ty walk -> match ty with
-    | 0 -> lives_unknown
+    | 0 -> 1
     | _ -> universe_from e ty walk
 
-let earlier_universe : bytes -> u32 -> u32 -> home_level :=
+let earlier_universe : bytes -> u32 -> u32 -> u32 :=
   | e ty walk -> match branch e 0 with
-    | false -> lives_unknown
+    | false -> 1
     | true  -> (
       let found := last_universe e ty walk;
       let _     := ascend e 0;
@@ -135,60 +124,60 @@ let earlier_universe : bytes -> u32 -> u32 -> home_level :=
 
 // A binder in braces for a type or for what makes one from others. A number and a usage
 // live in type 0 themselves.
-let binders_universe : bytes -> u32 -> home_level :=
+let binders_universe : bytes -> u32 -> u32 :=
   | e parameter -> match parameter with
-    | 0 -> lives_low
+    | 0 -> 0
     | _ -> (
       let own := match parameter_sort e parameter with
-        | _ when opposite (type_kind e parameter = type_parameter) -> lives_unknown
-        | 0 -> lives_above
-        | 1 -> lives_above
-        | 3 -> lives_above
-        | 4 -> lives_low
-        | 5 -> lives_low
-        | _ -> lives_unknown;
-      higher own (binders_universe e (type_second e parameter))
+        | _ when opposite (type_kind e parameter = type_parameter) -> 1
+        | 0 -> 2
+        | 1 -> 2
+        | 3 -> 2
+        | 4 -> 0
+        | 5 -> 0
+        | _ -> 1;
+      newer own (binders_universe e (type_second e parameter))
     )
 
 // Chapter 11 gives no level to a row of effects. So nothing is known of a function type
 // whose row names a type above type 0.
-let row_universe : bytes -> u32 -> u32 -> home_level :=
+let row_universe : bytes -> u32 -> u32 -> u32 :=
   | e t walk -> (
     let names := names_of (latent_effects e t);
     names_universe_from e (next_typed e names) walk
   )
 
-let names_universe_from : bytes -> u32 -> u32 -> home_level :=
+let names_universe_from : bytes -> u32 -> u32 -> u32 :=
   | e names walk -> match names with
-    | 0 -> lives_low
+    | 0 -> 0
     | _ -> match earlier_universe e (type_of_name e (first_name e names)) walk with
-      | lives_low -> names_universe_from e (next_typed e (later_names e names)) walk
-      | _         -> lives_unknown
+      | 0 -> names_universe_from e (next_typed e (later_names e names)) walk
+      | _ -> 1
 
-let fields_universe : bytes -> u32 -> u32 -> home_level :=
+let fields_universe : bytes -> u32 -> u32 -> u32 :=
   | e field walk -> match field with
-    | 0 -> lives_low
-    | _ -> higher (earlier_universe e (field_type e field) walk)
+    | 0 -> 0
+    | _ -> newer (earlier_universe e (field_type e field) walk)
       (fields_universe e (next_field e field) walk)
 
 // The parts of a declared sum, or of a record with parameters.
-let declared_universe : bytes -> u32 -> u32 -> home_level :=
+let declared_universe : bytes -> u32 -> u32 -> u32 :=
   | e index walk -> match sum_record e index / 4 with
-    | 0     -> lives_unknown
+    | 0     -> 1
     | first -> match family_record e index with
       | true  -> fields_universe e first walk
       | false -> payloads_universe e index (first - 1) walk
 
-let payloads_universe : bytes -> u32 -> u32 -> u32 -> home_level :=
+let payloads_universe : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e index constructor walk -> (
     let ty  := declaration_type e constructor;
     let own := match true with
-      | _ when opposite (declaration_state e constructor = 2) -> lives_unknown
+      | _ when opposite (declaration_state e constructor = 2) -> 1
       | _ when type_kind e ty = type_arrow -> earlier_universe e (type_first e ty) walk
-      | _                                  -> lives_low;
+      | _                                  -> 0;
     match later_constructor e index constructor with
       | 0    -> own
-      | next -> higher own (payloads_universe e index next walk)
+      | next -> newer own (payloads_universe e index next walk)
   )
 
 // A parameter {b : type 0} stands for types of level zero alone, so what a use puts
@@ -220,14 +209,14 @@ let owes_low : bytes -> u32 -> bool :=
 
 // Where a type lives that stands for this parameter or unknown, as far as that has to
 // be low.
-let keeps_low : bytes -> u32 -> u32 -> home_level :=
+let keeps_low : bytes -> u32 -> u32 -> u32 :=
   | e noted ty -> match owes_low e noted with
-    | false -> lives_low
+    | false -> 0
     | true  -> universe_from e ty (number_walk e + asks_letters)
 
 // Ask a parameter or an unknown to live in level zero from now on. Nobody would see the
 // mark of a parameter that no declaration keeps.
-let brought_low : bytes -> u32 -> home_level :=
+let brought_low : bytes -> u32 -> u32 :=
   | e t -> (
     let no_type := match parameter_sort e t with
       | 2 -> true
@@ -235,20 +224,20 @@ let brought_low : bytes -> u32 -> home_level :=
       | 5 -> true
       | _ -> false;
     match true with
-      | _ when owes_low e t -> lives_low
+      | _ when owes_low e t -> 0
       | _ when type_kind e t = type_meta -> (
         let _ := add_note e t note_low;
-        lives_low
+        0
       )
-      | _ when no_type -> lives_low
-      | _ when mask_has (get (e, t + 1)) mark_named -> lives_above
-      | _ when opened_for_all e t            -> lives_unknown
-      | _ when has_note e t note_hidden      -> lives_unknown
-      | _ when opposite (elaborate_step e 0) -> lives_unknown
+      | _ when no_type -> 0
+      | _ when mask_has (get (e, t + 1)) mark_named -> 2
+      | _ when opened_for_all e t            -> 1
+      | _ when has_note e t note_hidden      -> 1
+      | _ when opposite (elaborate_step e 0) -> 1
       | _ -> (
         let _ := put (e, t + 1, get (e, t + 1) + mark_low);
         match follow_links e (load_word e copy_links) t with
-          | true  -> lives_low
-          | false -> lives_unknown
+          | true  -> 0
+          | false -> 1
       )
   )

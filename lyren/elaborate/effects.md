@@ -226,7 +226,7 @@ What the [checker](README.md) asks of effect rows, handlers and failures.
   ref handle -> u32 / e` the loan of the inner input ends with the call that `apply`
   makes, and `e` belongs to the caller of `apply`. So `apply stop` is an ownership
   error when a concrete loan escapes through `e`, and `unsupported region` for
-  opaque function or future loans, see `raises_own` in
+  opaque function or future loans, see `unify_arrows` in
   [function_regions.lyr](function_regions.lyr). The same holds for the parameter of an
   [entry](handlers.md#entries-with-parameters) and for a payload that is or holds a
   function. A bare `fail` there is unsupported if some `fail x` or `x?` of the unit may

@@ -67,7 +67,7 @@ let main :=
 `let r := ok ();` does not say what `r` may fail with, and a later use may. The arms of
 a match may each tell a part, as `| 0 -> none` and `| _ -> some (u64 5)` do. The
 generator lowers a value before it reads its uses, so the checker hands over the whole
-type of such a `let`, see `ask_value` in
+type of such a `let`, see `bind_unwritten` in
 [local_types.lyr](../elaborate/local_types.lyr). It stands in [told.lyr](told.lyr) under
 the name that the `let` binds, and `bind_value` expects it as it would a written one.
 A declaration of the unit without a written type hands over its type the same way, see

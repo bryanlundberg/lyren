@@ -24,7 +24,10 @@ let span_of : bytes -> bytes -> u32 -> elements :=
         let around := span_of b e receiver;
         nth_part around (indices_before b e whole) (part_place b e whole)
       )
-      | _ when indexed -> indexed_span b whole
+      | _ when indexed -> match selects_range b whole with
+        | true  -> whole_place
+        | false ->
+          named_element b (first_child b (next_sibling b (first_child b whole)))
       | _              -> part_numbers whole_place (part_place b e whole)
   )
 
@@ -78,16 +81,15 @@ let part_place : bytes -> bytes -> u32 -> (u32, u32, u32) :=
 // numbers of their own, and a loan of a later one is unsupported.
 let told_elements := 4096
 
-let indexed_span : bytes -> u32 -> elements :=
-  | b node -> match selects_range b node with
-    | true  -> whole_place
-    | false -> named_element b (first_child b (next_sibling b (first_child b node)))
-
 // The part of a span behind so many indices that has the given numbers.
 let nth_part : elements -> u32 -> (u32, u32, u32) -> elements :=
   | around before place -> match before with
     | 0 -> part_numbers around place
-    | 1 -> part_fields  around place
+    | 1 -> (
+      let elements (first, last, fields) := around;
+      let (low, high) := share (fields % 65536) (fields / 65536) place;
+      elements (first, last, low + high * 65536)
+    )
     | _ -> around
 
 let part_numbers : elements -> (u32, u32, u32) -> elements :=
@@ -95,13 +97,6 @@ let part_numbers : elements -> (u32, u32, u32) -> elements :=
     let elements (first, last, fields) := around;
     let (low, high) := share first last place;
     elements (low, high, fields)
-  )
-
-let part_fields : elements -> (u32, u32, u32) -> elements :=
-  | around place -> (
-    let elements (first, last, fields) := around;
-    let (low, high) := share (fields % 65536) (fields / 65536) place;
-    elements (first, last, low + high * 65536)
   )
 
 // What has the numbers from first up to last shares them evenly among count ones. Give
@@ -119,15 +114,8 @@ let share : u32 -> u32 -> (u32, u32, u32) -> (u32, u32) :=
       | _                     -> (first, last)
   )
 
-// Whether no other field on the path to a span has the same one. That happens where a
-// record has more fields than its span has numbers, and none has so many as these.
-let tells_fields : elements -> bool :=
-  | part -> (
-    let elements (first, last, _) := part;
-    16383 < last - first
-  )
-
 // Whether the span of a path is also that of another part next to one on the path.
+// No record has 16384 fields, so a span that wide is not shared; a narrower one may be.
 let crowded : bytes -> bytes -> u32 -> bool :=
   | b e node -> (
     let whole    := lent_node b e node;
@@ -137,7 +125,10 @@ let crowded : bytes -> bytes -> u32 -> bool :=
       | _ when opposite (projects b whole)   -> false
       | _ when opposite (elaborate_step e 0) -> true
       | _ when indices_before b e whole = 0  -> match indexed with
-        | false -> opposite (tells_fields (span_of b e whole))
+        | false -> (
+          let elements (first, last, _) := span_of b e whole;
+          last - first < 16384
+        )
         | true  -> match crowded b e receiver with
           | true  -> true
           | false -> blurred b e whole 0
@@ -190,8 +181,19 @@ let stays_in : bytes -> bytes -> u32 -> u32 -> bool :=
     match true with
       | _ when selects_range b whole -> false
       | _ when receiver = root -> match indexed with
-        | true  -> lends_elements e held
         | false -> true
+        | true  -> (
+          let kind  := type_kind e held;
+          let inner := match kind with
+            | 9 -> type_kind e (lent_type e held)
+            | _ -> 0;
+          match true with
+            | _ when kind = 30  -> true
+            | _ when kind = 46  -> true
+            | _ when inner = 28 -> true
+            | _ when inner = 30 -> true
+            | _                 -> inner = 46
+        )
       | _ when opposite (projects b receiver) -> false
       | _ when opposite (elaborate_step e 0)  -> false
       | _ when lends_anything e held          -> false
@@ -201,17 +203,6 @@ let stays_in : bytes -> bytes -> u32 -> u32 -> bool :=
         | _  -> false
       | _              -> stays_in b e receiver root
   )
-
-let lends_elements : bytes -> u32 -> bool :=
-  | e given -> match type_kind e given with
-    | 30 -> true
-    | 46 -> true
-    | 9  -> match type_kind e (lent_type e given) with
-      | 28 -> true
-      | 30 -> true
-      | 46 -> true
-      | _  -> false
-    | _  -> false
 
 // Whether a part is a loan or of a type that is not known yet.
 let lends_anything : bytes -> u32 -> bool :=

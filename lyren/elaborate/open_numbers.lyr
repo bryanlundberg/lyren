@@ -2,7 +2,7 @@
 // each pair that is opened gets a parameter of its own. It stands for one number in one
 // run of the function around it, so no use of a declaration solves it, and no type may
 // carry it out of that function. A type that binds a number never shares it with a run:
-// each clause opens its goal with new ones, see opened_goal. See indices.md.
+// each clause opens its goal with new ones, see check_clause. See indices.md.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -83,12 +83,15 @@ let arrow_inputs_agree : bytes -> u32 -> u32 -> bool :=
 
 // Two products agree when they have as many components and each agrees with
 // the one in its position, also in its label. A label has one number, see known_label.
+// Two pairs have the same number if they were written once; no rule compares the rest
+// of two that were not.
 let unify_products : bytes -> u32 -> u32 -> bool :=
   | e left right -> (
     let alike  := component_label e left = component_label e right;
     let agrees := match true with
       | _ when opposite alike -> false
-      | _ when opposite (pairs_agree e left right) -> false
+      | _ when opposite (dependent_input e left = dependent_input e right) ->
+        0 < unsupported e missing_binder_type nowhere
       | _ when elaborate_steps e 3 0 ->
         unify e (type_first e left) (type_first e right)
       | _                            -> false;
@@ -100,13 +103,6 @@ let unify_products : bytes -> u32 -> u32 -> bool :=
       | _ when other = 0 -> false
       | _                -> unify_products e more other
   )
-
-// The two pairs have the same number if they were written once. No rule compares the rest
-// of two that were not.
-let pairs_agree : bytes -> u32 -> u32 -> bool :=
-  | e left right -> match dependent_input e left = dependent_input e right with
-    | true  -> true
-    | false -> 0 < unsupported e missing_binder_type nowhere
 
 // The type of a pair that a pattern takes apart. Two pairs of one type may start with
 // different numbers, so every dependent component introduces a fresh number for the
@@ -184,18 +180,6 @@ let hides_number : bytes -> u32 -> bool :=
       | 0     -> false
       | param -> index_behind < type_effects e param
 
-// What a goal asks of one clause. The numbers that the goal binds are not those of the
-// run: the clause may use its own function, or another value of the same type, with
-// other numbers, while the types in scope still name its own. So the clause gets a goal
-// with new ones, as an argument for a polymorphic input gets new parameters.
-let opened_goal : bytes -> clause_goal -> u32 -> clause_goal :=
-  | e goal at -> match goal with
-    | goal_open        -> goal_open
-    | goal_result made -> goal_result made
-    | goal_function ty -> goal_function (opened_numbers e ty at)
-    | goal_choice   ty -> goal_choice   (opened_numbers e ty at)
-    | goal_inputs   ty -> goal_inputs   (opened_numbers e ty at)
-
 let opened_numbers : bytes -> u32 -> u32 -> u32 :=
   | e ty at -> (
     let t := resolve e ty;
@@ -206,15 +190,15 @@ let opened_numbers : bytes -> u32 -> u32 -> u32 :=
         let param := bound_number e t;
         let made  := match param with
           | 0 -> t
-          | _ -> rebound e t param (renewed_number e param at) at;
+          | _ -> (
+            let renewed := match is_function_number e param with
+              | true  -> new_function_number e (type_first e param) at
+              | false -> new_rigid_index     e (type_first e param) at;
+            rebound e t param renewed at
+          );
         with_rest e t made (opened_numbers e (type_second e made) at) at
       )
   )
-
-let renewed_number : bytes -> u32 -> u32 -> u32 :=
-  | e param at -> match is_function_number e param with
-    | true  -> new_function_number e (type_first e param) at
-    | false -> new_rigid_index     e (type_first e param) at
 
 // The type of a clause with the numbers of its goal again, which the caller compares it
 // with. No type in scope names those, so the clause cannot have used one of them. Where
@@ -268,28 +252,33 @@ let with_rest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       made
     )
 
-// Check one clause. See check_one_clause for what the clause has to be.
+// Check one clause. The numbers that a goal binds are opened with fresh ones for the
+// clause, as an argument for a polymorphic input gets new parameters. See
+// check_one_clause for what the clause has to be.
 let check_clause : bytes -> bytes -> u32 -> clause_goal -> (u32, u32) :=
   | b e clause goal -> (
-    let at := node_start b clause;
-    let (ty, guard) := check_one_clause b e clause (opened_goal e goal at);
-    match asks_of e goal ty with
+    let at     := node_start b clause;
+    let opened := match goal with
+      | goal_open        -> goal_open
+      | goal_result made -> goal_result made
+      | goal_function ty -> goal_function (opened_numbers e ty at)
+      | goal_choice   ty -> goal_choice   (opened_numbers e ty at)
+      | goal_inputs   ty -> goal_inputs   (opened_numbers e ty at);
+    let (ty, guard) := check_one_clause b e clause opened;
+    let asks := match goal with
+      | goal_open       -> false
+      | goal_result _   -> false
+      | goal_function _ -> true
+      | goal_inputs _   -> true
+      | goal_choice _ -> (
+        let (accepted, _) := goal_parts  e goal;
+        let (domain, _)   := arrow_parts e (resolve e ty);
+        same_head e domain accepted
+      );
+    match asks with
       | true  -> (closed_goal e ty (goal_body goal) at, guard)
       | false -> (ty, guard)
   )
-
-// Whether a goal says anything about the inputs of a clause of this type, see goal_after.
-let asks_of : bytes -> clause_goal -> u32 -> bool :=
-  | e goal ty -> match goal with
-    | goal_open       -> false
-    | goal_result _   -> false
-    | goal_function _ -> true
-    | goal_inputs _   -> true
-    | goal_choice _ -> (
-      let (accepted, _) := goal_parts  e goal;
-      let (domain, _)   := arrow_parts e (resolve e ty);
-      same_head e domain accepted
-    )
 
 // The function whose check began at the address since has this type now. Its next run has
 // other numbers, so neither the type nor one from before may name any of this run, except

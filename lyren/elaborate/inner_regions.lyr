@@ -26,27 +26,21 @@ let region_inside : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite (elaborate_step e 0)         -> untold_argument
       | _ when 0 < local -> region_between e t (binding_type e (local - 1)) region
       | _ -> match type_kind e t with
-        | 7  -> region_of_option b e t node region
-        | 33 -> region_of_result b e t node region
+        | 7  -> match built_from b e node 1 with
+          | 0 when prelude_head b e node 2 -> no_argument
+          | 0 -> untold_argument
+          | _ -> region_inside b e (type_first e t) (built_from b e node 1) region
+        | 33 -> (
+          let value := built_from b e node word_ok;
+          let error := built_from b e node word_err;
+          match true with
+            | _ when 0 < value -> region_inside b e (type_first  e t) value region
+            | _ when 0 < error -> region_inside b e (type_second e t) error region
+            | _                -> untold_argument
+        )
         | 44 when node_kind b node = tree_tuple ->
           region_of_parts b e t (first_child b node) region
         | _                                     -> untold_argument
-  )
-
-let region_of_option : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e t node region -> match built_from b e node 1 with
-    | 0 when prelude_head b e node 2 -> no_argument
-    | 0 -> untold_argument
-    | _ -> region_inside b e (type_first e t) (built_from b e node 1) region
-
-let region_of_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e t node region -> (
-    let value := built_from b e node word_ok;
-    let error := built_from b e node word_err;
-    match true with
-      | _ when 0 < value -> region_inside b e (type_first  e t) value region
-      | _ when 0 < error -> region_inside b e (type_second e t) error region
-      | _                -> untold_argument
   )
 
 // The one argument of a call of this constructor of the prelude, or zero.
@@ -85,9 +79,16 @@ let region_between : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite (mentions_region e t region) -> no_argument
       | _ when opposite (kind = type_kind e o)       -> untold_argument
       | _ when opposite (branch e 0)                 -> untold_argument
-      | _ when 0 < loan_region e t -> match true with
-        | _ when mentions_region e (type_first e t) region -> untold_argument
-        | _ -> caller_region e (loan_region e o)
+      | _ when 0 < loan_region e t ->
+        match mentions_region e (type_first e t) region with
+          | true  -> untold_argument
+          | false -> (
+            let found := loan_region e o;
+            match true with
+              | _ when region_bound e found  -> found
+              | _ when found = region_untold -> untold_argument
+              | _                            -> 0
+          )
       | _ when opposite (holds_plainly kind) -> untold_argument
       | _ -> (
         let first :=
@@ -99,12 +100,6 @@ let region_between : bytes -> u32 -> u32 -> u32 -> u32 :=
           | false -> first
       )
   )
-
-let caller_region : bytes -> u32 -> u32 :=
-  | e region -> match true with
-    | _ when region_bound e region  -> region
-    | _ when region = region_untold -> untold_argument
-    | _                             -> 0
 
 // Whether a type only holds its parts, so that no function takes them and nothing but a
 // move changes them.

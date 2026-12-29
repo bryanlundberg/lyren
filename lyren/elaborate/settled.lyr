@@ -23,7 +23,20 @@ let synth_settling : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node expected -> match word_code b (first_child b node) with
       | 242 -> synth_answers b e node
       | 248 -> synth_later   b e node
-      | _   -> synth_settled b e node expected
+      | _   -> (
+        let body   := next_sibling b (first_child b node);
+        let around := load_word e settled_type;
+        let given  := match expected with
+          | 0 -> fresh_meta e (node_start b node)
+          | _ -> expected;
+        let _      := store_word e settled_type given;
+        let agreed := check_against b e body given use_consume;
+        let _      := store_word e settled_type around;
+        match true with
+          | _ when elaborate_failed e -> 0
+          | _ when agreed             -> given
+          | _                         -> reject_rule e rule_type (node_start b node)
+      )
 
 // Whether a call is of one of these three words.
 let settles : bytes -> u32 -> bool :=
@@ -32,22 +45,6 @@ let settles : bytes -> u32 -> bool :=
     | 248 -> true
     | 249 -> true
     | _   -> false
-
-let synth_settled : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node expected -> (
-    let body   := next_sibling b (first_child b node);
-    let around := load_word e settled_type;
-    let given  := match expected with
-      | 0 -> fresh_meta e (node_start b node)
-      | _ -> expected;
-    let _      := store_word e settled_type given;
-    let agreed := check_against b e body given use_consume;
-    let _      := store_word e settled_type around;
-    match true with
-      | _ when elaborate_failed e -> 0
-      | _ when agreed             -> given
-      | _                         -> reject_rule e rule_type (node_start b node)
-  )
 
 let synth_later : bytes -> bytes -> u32 -> u32 :=
   | b e node -> (
@@ -62,7 +59,14 @@ let synth_later : bytes -> bytes -> u32 -> u32 :=
     let found := match given with
       | _ when 0 < lent -> read_late b e lent
       | 0               -> unsupported e missing_expression at
-      | _               -> waiting_type b e set given;
+      | _ -> (
+        let wanted := new_type e type_arrow given given 0 at;
+        let made   := closure_against b e set wanted |> mark_type e set |> resolve e;
+        match true with
+          | _ when elaborate_failed e       -> 0
+          | _ when same_shape e wanted made -> made
+          | _                               -> reject_rule e rule_type at
+      );
     let runs    := runs_of e found;
     let effects := type_effects e found;
     match true with
@@ -90,11 +94,12 @@ let read_late : bytes -> bytes -> u32 -> u32 :=
     let input := match set with
       | 0 -> false
       | _ -> binds_input b (first_child b set) bound at;
+    let ty := binding_type e index;
     match true with
-      | _ when opposite input -> unclear_region e reason_late_loan at
-      | _ when surely_lends e (binding_type e index) ->
-        reject_because e reason_late_input 0 rule_region at
-      | _ -> unclear_region e reason_late_loan at
+      | _ when opposite input                 -> unclear_region e reason_late_loan at
+      | _ when holds_kind e ty type_parameter -> unclear_region e reason_late_loan at
+      | _ when loan_free e ty                 -> unclear_region e reason_late_loan at
+      | _ -> reject_because e reason_late_input 0 rule_region at
   )
 
 // Whether the clause around the place at, from this one on, has an input there.
@@ -110,23 +115,6 @@ let binds_input : bytes -> u32 -> u32 -> u32 -> bool :=
           | _ when at < node_start b next -> bound < node_start b (clause_body b clause)
           | _                             -> binds_input b next bound at
     )
-
-// Whether a value of this type holds a loan, whatever stands for its parameters.
-let surely_lends : bytes -> u32 -> bool :=
-  | e ty -> match holds_kind e ty type_parameter with
-    | true  -> false
-    | false -> opposite (loan_free e ty)
-
-let waiting_type : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e set given -> (
-    let at     := node_start b set;
-    let wanted := new_type e type_arrow given given 0 at;
-    let found  := closure_against b e set wanted |> mark_type e set |> resolve e;
-    match true with
-      | _ when elaborate_failed e        -> 0
-      | _ when same_shape e wanted found -> found
-      | _                                -> reject_rule e rule_type at
-  )
 
 // How many names from i on have a duty still.
 let duties_kept : bytes -> u32 -> u32 -> u32 :=

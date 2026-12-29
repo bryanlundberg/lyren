@@ -23,7 +23,16 @@ let written_entry : bytes -> bytes -> u32 -> u32 :=
     let first := match head = node with
       | true  -> 0
       | false -> next_sibling b head;
-    let count := entry_parameters b e (find_declaration b e head - 1);
+    let index := find_declaration b e head - 1;
+    let sig   := declaration_signature b (declaration_name e index);
+    let row   := match sig with
+      | 0 -> 0
+      | _ -> last_row b (first_child b sig);
+    let count := match row with
+      | 0 -> 0
+      | _ when node_kind b row = tree_apply ->
+        count_arguments b (first_child b row) 0 - 1
+      | _                                   -> 0;
     match count_arguments b first 0 = count with
       | false -> reject_rule e rule_type at
       | true  -> match first with
@@ -71,20 +80,6 @@ let entry_types : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           | 0 -> start
           | _ -> entry_types b e next start on
       )
-  )
-
-// How many parameters the row of an operation gives its entry.
-let entry_parameters : bytes -> bytes -> u32 -> u32 :=
-  | b e index -> (
-    let signature := declaration_signature b (declaration_name e index);
-    let row       := match signature with
-      | 0 -> 0
-      | _ -> last_row b (first_child b signature);
-    match row with
-      | 0 -> 0
-      | _ when node_kind b row = tree_apply ->
-        count_arguments b (first_child b row) 0 - 1
-      | _                                   -> 0
   )
 
 // The first entry of the row behind the last result of a function type, or zero.
@@ -210,23 +205,20 @@ let meet_around : bytes -> u32 -> u32 :=
   | e names -> match names with
     | 0 -> 0
     | _ -> (
-      let _ := take_parameters e (first_name e names) (load_word e asked_row);
+      let name  := first_name e names;
+      let row   := load_word e asked_row;
+      let plain := plain_entry e name;
+      let other := match is_applied name with
+        | true  -> entry_of e row plain
+        | false -> 0;
+      let _ := match true with
+        | _ when other = 0 -> false
+        | _ when entries_differ e row plain -> false
+        | _ when may_meet e 1 (type_of_name e other) (type_of_name e name) ->
+          unify e (type_of_name e other) (type_of_name e name)
+        | _                                                                -> false;
       meet_around e (later_names e names)
     )
-
-let take_parameters : bytes -> u32 -> u32 -> bool :=
-  | e name row -> (
-    let plain := plain_entry e name;
-    let other := match is_applied name with
-      | true  -> entry_of e row plain
-      | false -> 0;
-    match true with
-      | _ when other = 0 -> false
-      | _ when entries_differ e row plain -> false
-      | _ when may_meet e open_so_far (type_of_name e other) (type_of_name e name) ->
-        unify e (type_of_name e other) (type_of_name e name)
-      | _ -> false
-  )
 
 // Where a row meets the one that is expected of it, a parameter that is open yet
 // becomes that of the only entry of its operation there. Without such an entry it stays
@@ -235,24 +227,20 @@ let meet_entries : bytes -> u32 -> u32 -> bool :=
   | e expected names -> match names with
     | 0 -> true
     | _ -> (
-      let name := first_name e names;
-      match meets_entry e expected name with
+      let name  := first_name e names;
+      let plain := plain_entry e name;
+      let other := match is_applied name with
+        | true  -> entry_of e expected plain
+        | false -> 0;
+      let ok := match true with
+        | _ when other = 0                -> true
+        | _ when has_name e expected name -> true
+        | _ when entries_differ e expected plain -> false
+        | _ -> unify e (type_of_name e other) (type_of_name e name);
+      match ok with
         | true  -> meet_entries e expected (later_names e names)
         | false -> false
     )
-
-let meets_entry : bytes -> u32 -> u32 -> bool :=
-  | e expected name -> (
-    let plain := plain_entry e name;
-    let other := match is_applied name with
-      | true  -> entry_of e expected plain
-      | false -> 0;
-    match true with
-      | _ when other = 0                -> true
-      | _ when has_name e expected name -> true
-      | _ when entries_differ e expected plain -> false
-      | _ -> unify e (type_of_name e other) (type_of_name e name)
-  )
 
 // The type of a declared operation for the entry that a row has of it.
 let asked_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=

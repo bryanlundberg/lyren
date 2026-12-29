@@ -101,27 +101,23 @@ let inherit_duty : bytes -> u32 -> u32 -> u32 :=
     )
 
 // The argument went into an input of the callee. One without a usage may use a value
-// that copies twice. An owner moves to it, which by chapter 10 is one use.
+// that copies twice. An owner (box, vec, or what new makes) moves to it, which by
+// chapter 10 is one use.
 let give_duty : bytes -> u32 -> u32 -> u32 :=
   | e callee held -> (
     let owing := take_up e held;
     let given := match owing with
       | 0 -> 0
-      | _ when usage_of e callee = used_once      -> duty_done
-      | _ when usage_of e callee = used_by        -> duty_done
-      | _ when owns_alone e (type_first e callee) -> duty_moved
-      | _                                         -> duty_open;
+      | _ when usage_of e callee = used_once -> duty_done
+      | _ when usage_of e callee = used_by   -> duty_done
+      | _ -> match type_kind e (resolve e (type_first e callee)) with
+        | 6  -> duty_moved
+        | 29 -> duty_moved
+        | 30 -> duty_moved
+        | _  -> duty_open;
     let flag := owing / duty_linear * duty_linear;
     put (e, carried_duty, both_duties held (given + flag))
   )
-
-// A box, a vec and what new makes never copy, whatever they hold.
-let owns_alone : bytes -> u32 -> bool :=
-  | e ty -> match type_kind e (resolve e ty) with
-    | 6  -> true
-    | 29 -> true
-    | 30 -> true
-    | _  -> false
 
 // What a place keeps past the expression, as xs[i] := x does, is not counted here.
 let refuse_duty : bytes -> u32 -> u32 -> u32 :=
@@ -343,44 +339,32 @@ let note_uses : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let own := type_effects e parameter;
       let _   := match type_kind e parameter = type_parameter with
-        | true  -> use_parameter e parameter own at
-        | false -> 0;
+        | false -> 0
+        | true  -> (
+          let _ := hand_notes e parameter own at;
+          match load_word e 76 with
+            | 0 -> 0
+            | _ -> store_word e copy_links
+              (new_type e 0 parameter (load_word e copy_links) own at)
+        );
       note_uses e (type_second e parameter) at
     )
-
-let use_parameter : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e parameter own at -> (
-    let _ := hand_notes e parameter own at;
-    match load_word e 76 with
-      | 0 -> 0
-      | _ -> link_notes e parameter own at
-  )
-
-let link_notes : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e parameter follower at ->
-    store_word e copy_links
-      (new_type e 0 parameter (load_word e copy_links) follower at)
 
 // A use inside of a function without a signature had other parameters, those of the
 // types that the clause writes, see interfaces.lyr. So it saw no note of these, which
 // begin with the given one.
 let owe_nothing : bytes -> u32 -> u32 -> u32 :=
-  | e parameter at -> match parameter with
-    | 0 -> 0
-    | _ when has_notes e parameter -> unsupported e missing_recursion at
+  | e parameter at -> match true with
+    | _ when parameter = 0 -> 0
+    | _ when has_note e parameter note_copies  -> unsupported e missing_recursion at
+    | _ when has_note e parameter note_free    -> unsupported e missing_recursion at
+    | _ when has_note e parameter note_unbound -> unsupported e missing_recursion at
+    | _ when owes_low e parameter              -> unsupported e missing_recursion at
+    | _ when has_note e parameter note_sent    -> unsupported e missing_recursion at
     | _ -> (
       let _ := add_note e parameter note_hidden;
       owe_nothing e (type_second e parameter) at
     )
-
-// Whether a use has to keep to a note of this parameter.
-let has_notes : bytes -> u32 -> bool :=
-  | e parameter -> match true with
-      | _ when has_note e parameter note_copies  -> true
-      | _ when has_note e parameter note_free    -> true
-      | _ when has_note e parameter note_unbound -> true
-      | _ when owes_low e parameter              -> true
-      | _                                        -> has_note e parameter note_sent
 
 // No use sees a note of the parameters from the newest one to the end.
 let hide_notes : bytes -> u32 -> u32 -> u32 :=

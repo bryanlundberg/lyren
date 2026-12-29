@@ -15,14 +15,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
 
-// Where the storage lies that a call may change: in a place that this
-// computation owns, behind a loan that a caller gave it, or elsewhere, as in a
-// place that a clause value captured or one that a value lends.
-let storage := (
-  | own_storage
-  | given_storage
-  | other_storage
-)
+// Where the storage lies that a call may change: 0 in a place that this
+// computation owns, 1 behind a loan that a caller gave it, or 2 elsewhere, as
+// in a place that a clause value captured or one that a value lends.
 
 // Whether what goes into a storage lends a place of this computation (0 none,
 // 1 perhaps, 2 loan). A loan from a caller has no row, so the type tells whether
@@ -285,10 +280,10 @@ let store_callee_into :
   | b e into ty base room head doubtful -> (
     let at := node_start b head;
     match storage_of b e into ty with
-      | own_storage   ->
+      | 0 ->
         store_rows e base (loan_count e) (0, 0, room) (target_local b e into, at)
-      | given_storage -> loan_conflict e doubtful at
-      | other_storage -> unsupported e missing_region at
+      | 1 -> loan_conflict e doubtful at
+      | _ -> unsupported e missing_region at
   )
 
 // Whether a type shows a function or a pending future in some part. Its marks tell what
@@ -309,7 +304,7 @@ let keeps_functions : bytes -> u32 -> bool :=
         | false -> true
   )
 
-let shows_none : bytes -> u32 -> sought -> bool :=
+let shows_none : bytes -> u32 -> u32 -> bool :=
   | e ty what -> 0 < free_within e ty what most_word free_levels free_types
 
 // The loans that come in with each input from m on and that the storage of
@@ -351,24 +346,23 @@ let store_between :
       | _ when into + from = 0 -> 0
       | _ when into = 0        -> meet_stores e 1
       | _ when from = 0 -> match storage_of b e into ty with
-        | own_storage   -> (
+        | 0 -> (
           let _ := meet_stores e 1;
           mark_argument_target e base (loan_count e) (argument_number n)
         )
-        | given_storage -> unsupported e missing_region (node_start b head)
-        | other_storage -> unsupported e missing_region (node_start b head)
+        | _ -> unsupported e missing_region (node_start b head)
       | _ -> (
         let at := node_start b from;
         match storage_of b e into ty with
-          | own_storage   -> match lent with
+          | 0 -> match lent with
             | 0 -> 0
             | _ -> store_rows e base (loan_count e)
               (argument_number m, input, room) (target_local b e into, at)
-          | given_storage -> match lent with
+          | 1 -> match lent with
             | 0 -> store_hidden b e into from named true at
             | 1 -> unclear_region e reason_stored_loan at
             | _ -> loan_conflict e false at
-          | other_storage -> match lent with
+          | _ -> match lent with
             | 0 -> store_hidden b e into from named false at
             | _ -> unclear_region e reason_stored_loan at
       )
@@ -567,9 +561,9 @@ let captured_cell : bytes -> bytes -> u32 -> u32 :=
       | _                                                                       -> 0
   )
 
-// The storage of type ty that an argument leads to. A name of this computation
-// owns it unless a loan in it leads on to the storage of another one.
-let storage_of : bytes -> bytes -> u32 -> u32 -> storage :=
+// The storage of type ty that an argument leads to (0 own, 1 given, 2 other). A
+// name of this computation owns it unless a loan in it leads on to another one.
+let storage_of : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e argument ty -> (
     let whole := lent_node b e argument;
     let found := find_local b e (projected_place b e whole);
@@ -577,21 +571,21 @@ let storage_of : bytes -> bytes -> u32 -> u32 -> storage :=
       | true  -> type_first e ty
       | false -> ty;
     match true with
-      | _ when found = 0              -> other_storage
-      | _ when selects_loan b e whole -> other_storage
+      | _ when found = 0              -> 2
+      | _ when selects_loan b e whole -> 2
       | _ -> match type_kind e (resolve e (binding_type e (found - 1))) with
         | 8 -> lent_storage e (found - 1)
         | 9 -> lent_storage e (found - 1)
-        | _ when found - 1 < capture_floor e -> other_storage
-        | _ when free_of e held a_store      -> own_storage
-        | _                                  -> other_storage
+        | _ when found - 1 < capture_floor e -> 2
+        | _ when free_of e held a_store      -> 0
+        | _                                  -> 2
   )
 
 // What a name of a loan type lends. Only one that came from a caller has no row.
-let lent_storage : bytes -> u32 -> storage :=
+let lent_storage : bytes -> u32 -> u32 :=
   | e index -> match load_half e (binding_row index + 10) with
-      | 0 -> given_storage
-      | _ -> other_storage
+      | 0 -> 1
+      | _ -> 2
 
 // The type that decides whether the loans of a call outlast it: its result, or
 // a function, which may keep any, for a callee that may store or raise them. Any that

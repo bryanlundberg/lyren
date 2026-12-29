@@ -211,7 +211,7 @@ let values_find : bytes -> u32 -> u32 -> bool :=
     | _ -> values_find e (type_second e values) unknown
 
 // What a use of a declaration makes of a call. No source is at hand here, so a declared
-// function computes with its new arguments only in computed_call.
+// function computes with its new arguments only in computed_ends.
 let used_call : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e call base at -> match branch e at with
     | false -> 0
@@ -278,7 +278,14 @@ let computed_ends : bytes -> bytes -> u32 -> u32 -> u32 :=
       let (record, count, rest) := index_term e index;
       let value := match type_kind e record with
         | 72 -> computed_ends b e (record_index record) at
-        | 87 -> computed_call b e record at
+        | 87 -> (
+          let function := type_first e record;
+          let values   := computed_values b e (type_second e record) at;
+          match type_kind e function with
+            | _ when elaborate_failed e -> 0
+            | 88 -> declared_call b e function values at
+            | _  -> term_index (call_of e function values)
+        )
         | _  -> record_index record;
       let more := computed_ends b e rest at;
       let made := match elaborate_failed e with
@@ -286,16 +293,6 @@ let computed_ends : bytes -> bytes -> u32 -> u32 -> u32 :=
         | false -> added_index e (scaled_index e value count) more;
       ascend e made
     )
-
-let computed_call : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e call at -> (
-    let function := type_first e call;
-    let values   := computed_values b e (type_second e call) at;
-    match type_kind e function with
-      | _ when elaborate_failed e -> 0
-      | 88 -> declared_call b e function values at
-      | _  -> term_index (call_of e function values)
-  )
 
 let computed_values : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e values at -> match values with
@@ -427,20 +424,11 @@ let chosen_arm : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let answer_of : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e arm row at -> (
     let patterns := first_child b arm;
-    let answer   := patterns_answer b e (first_child b patterns) row at;
-    match node_kind b (next_sibling b patterns) = tree_guard with
-      | false -> answer
-      | true  -> match answer with
-        | 0 -> misses_values
-        | _ -> hides_answer
-  )
-
-let patterns_answer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e pattern row at -> (
-    let passed := type_first  e row;
-    let tested := type_second e row;
+    let pattern  := first_child b patterns;
+    let passed   := type_first  e row;
+    let tested   := type_second e row;
     let (head, argument) := pattern_parts b pattern;
-    match type_effects e row with
+    let answer := match type_effects e row with
       | _ when 0 < argument -> hides_answer
       | 0 when next_sibling b pattern = 0 ->
         tests_all b e pattern tested passed false at
@@ -448,7 +436,12 @@ let patterns_answer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when wildcard b head -> passed + 3
       | _ when node_kind b head = tree_tuple ->
         tests_all b e (first_child b head) tested passed false at
-      | _                                    -> hides_answer
+      | _                                    -> hides_answer;
+    match node_kind b (next_sibling b patterns) = tree_guard with
+      | false -> answer
+      | true  -> match answer with
+        | 0 -> misses_values
+        | _ -> hides_answer
   )
 
 // Test the patterns one by one. One that misses its value decides, whatever the others
@@ -516,33 +509,31 @@ let never_equal : bytes -> u32 -> u32 -> bool :=
       | _ when is_factor e left  -> false
       | _ when is_factor e right -> false
       | _ -> (
+        // Of two calls: those of one input differ where an argument does. A declared
+        // function may ignore an argument, unless it has only one, which its clauses
+        // wait for.
         let (over, under) := cancelled_index e left right;
-        lone_calls_apart e (lone_call e over) (lone_call e under)
+        let a        := lone_call e over;
+        let b        := lone_call e under;
+        let first    := type_first e a;
+        let second   := type_first e b;
+        let declared := type_kind e first = type_callee;
+        match true with
+          | _ when a = 0 -> false
+          | _ when b = 0 -> false
+          | _ when opposite (branch e nowhere) -> false
+          | _ when first = second -> (
+            let values := type_second e a;
+            let alone  := match declared with
+              | true  -> type_second e values = 0
+              | false -> true;
+            ascended e (match alone with
+              | true  -> values_apart e values (type_second e b)
+              | false -> false)
+          )
+          | _ when declared -> ascended e (opposite (type_kind e second = type_callee))
+          | _               -> ascended e true
       )
-  )
-
-// Of two calls: those of one input differ where an argument does. A declared function
-// may ignore an argument, unless it has only one, which its clauses wait for.
-let lone_calls_apart : bytes -> u32 -> u32 -> bool :=
-  | e one two -> (
-    let first    := type_first e one;
-    let second   := type_first e two;
-    let declared := type_kind e first = type_callee;
-    match true with
-      | _ when one = 0 -> false
-      | _ when two = 0 -> false
-      | _ when opposite (branch e nowhere) -> false
-      | _ when first = second -> (
-        let values := type_second e one;
-        let alone  := match declared with
-          | true  -> type_second e values = 0
-          | false -> true;
-        ascended e (match alone with
-          | true  -> values_apart e values (type_second e two)
-          | false -> false)
-      )
-      | _ when declared -> ascended e (opposite (type_kind e second = type_callee))
-      | _               -> ascended e true
   )
 
 let values_apart : bytes -> u32 -> u32 -> bool :=

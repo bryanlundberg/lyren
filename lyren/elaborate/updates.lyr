@@ -95,9 +95,27 @@ let write_place : bytes -> bytes -> u32 -> u32 -> u32 :=
         let hidden := hide_parted e (owner - 1);
         let saved  := load_word e cancel_reading;
         let _      := store_word e cancel_reading 0;
-        let own    := contents_of_field b e place;
-        let _      := store_word e cancel_reading saved;
-        let _      := show_parted e (owner - 1) hidden;
+        // What a field holds. A read of a refinement gives a value of its carrier,
+        // but a write has to prove the predicate, so here the type is the refinement.
+        // Writing a component that later components of a dependent product rely on
+        // is unsupported.
+        let field_ty := synth b e place use_shared;
+        let receiver := first_child b place;
+        let held     := lent_type e (carrier_of e (noted_type e receiver));
+        let fields   := labeled_parts e (carrier_of e held);
+        let field    := part_named b e fields (next_sibling b receiver);
+        let _        := match field with
+          | 0 -> 0
+          | _ when dependent_part e fields field use_exclusive ->
+            unsupported e missing_expression start
+          | _                                                  -> 0;
+        let refined := marked_refinement e place;
+        let own     := match refined with
+          | _ when elaborate_failed e -> 0
+          | 0 -> resolve e field_ty
+          | _ -> refined;
+        let _ := store_word e cancel_reading saved;
+        let _ := show_parted e (owner - 1) hidden;
         own
       );
     let _ := end_value e base held_by_value false;
@@ -185,7 +203,19 @@ let write_in_element : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _      := match node_detail b node = role_update with
       | true  -> 0
       | false -> unsupported e missing_expression at;
-    let (lent, ty) := lend_in_element b e place base at;
+    // The loan of the place, and what a write may put there. For a refinement that is
+    // the refinement.
+    let inside := fresh_meta e at;
+    let domain := new_type e type_mut inside 0 0 at;
+    let callee := new_type e type_arrow domain (prim type_unit) 0 at;
+    let _      := match lend_input b e domain place use_exclusive with
+      | true  -> 0
+      | false -> reject_rule e rule_type at;
+    let lent := end_argument b e callee place 0 1 base;
+    let ty   := match true with
+      | _ when elaborate_failed e            -> 0
+      | _ when marked_refinement e place = 0 -> resolve e inside
+      | _                                    -> marked_refinement e place;
     let written := enter_write b e place root;
     let _       := match elaborate_failed e with
       | true  -> 0
@@ -209,45 +239,6 @@ let write_in_element : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _ := add_effect_word e (lent_state b e root found);
         prim type_unit
       )
-  )
-
-// The loan of the place, and what a write may put there. For a refinement that is the
-// refinement, see contents_of_field.
-let lend_in_element : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e place base at -> (
-    let inside := fresh_meta e at;
-    let domain := new_type e type_mut inside 0 0 at;
-    let callee := new_type e type_arrow domain (prim type_unit) 0 at;
-    let _      := match lend_input b e domain place use_exclusive with
-      | true  -> 0
-      | false -> reject_rule e rule_type at;
-    let lent := end_argument b e callee place 0 1 base;
-    match true with
-      | _ when elaborate_failed e            -> (lent, 0)
-      | _ when marked_refinement e place = 0 -> (lent, resolve e inside)
-      | _                                    -> (lent, marked_refinement e place)
-  )
-
-// What a field holds. A read of a refinement gives a value of its carrier, but a write
-// has to prove the predicate, so here the type is the refinement. Writing a component
-// that later components of a dependent product rely on is unsupported.
-let contents_of_field : bytes -> bytes -> u32 -> u32 :=
-  | b e place -> (
-    let ty       := synth b e place use_shared;
-    let receiver := first_child b place;
-    let held     := lent_type e (carrier_of e (noted_type e receiver));
-    let fields   := labeled_parts e (carrier_of e held);
-    let field    := part_named b e fields (next_sibling b receiver);
-    let _        := match field with
-      | 0 -> 0
-      | _ when dependent_part e fields field use_exclusive ->
-        unsupported e missing_expression (node_start b place)
-      | _                                                  -> 0;
-    let refined := marked_refinement e place;
-    match refined with
-      | _ when elaborate_failed e -> 0
-      | 0 -> resolve e ty
-      | _ -> refined
   )
 
 // A write ends each loan that shares a place with it. In a path that is too deep to
@@ -372,21 +363,18 @@ let only_functions : bytes -> u32 -> bool :=
       | 7  -> only_functions e (type_first  e t)
       | 10 -> opposite (limited e t)
       | 16 -> only_in_fields e (type_first e t)
-      | 44 -> only_in_both e t
+      | 44 -> (
+        // The second word of a product has the rest of the components, or zero.
+        let first := match branch e 0 with
+          | true  -> ascended e (only_functions e (type_first e t))
+          | false -> false;
+        let rest := type_second e t;
+        match rest with
+          | _ when opposite first -> false
+          | 0 -> true
+          | _ -> only_functions e rest
+      )
       | _  -> false
-  )
-
-// The second word of a product has the rest of the components, or zero.
-let only_in_both : bytes -> u32 -> bool :=
-  | e t -> (
-    let first := match branch e 0 with
-      | true  -> ascended e (only_functions e (type_first e t))
-      | false -> false;
-    let rest := type_second e t;
-    match rest with
-      | _ when opposite first -> false
-      | 0 -> true
-      | _ -> only_functions e rest
   )
 
 let only_in_fields : bytes -> u32 -> bool :=
@@ -454,7 +442,24 @@ let sequence_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, bool) :=
 // the stored input. The effect row needs to know this before settling.
 let bind_after : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e binding previous -> (
-    let open  := copies_open b e binding previous;
+    let open := match previous with
+      | 0 -> false
+      | _ when opposite (node_kind b previous = tree_assignment) -> false
+      | _ -> (
+        let place := first_child b previous;
+        let value := next_sibling b place;
+        let from  := declaration_body b (first_child b binding);
+        let dest  := named_local b e place;
+        let input := named_local b e value;
+        let ty    := noted_type e (unwrapped b place);
+        match true with
+          | _ when dest = 0  -> false
+          | _ when input = 0 -> false
+          | _ when opposite (named_local b e from = dest) -> false
+          | _ when is_mutable e input -> false
+          | _ when opposite (integer_form e ty = integer_exact) -> false
+          | _ -> zero_state e input = 1
+      );
     let index := bind_element b e binding;
     let _     := match true with
       | _ when opposite open      -> 0
@@ -467,23 +472,3 @@ let bind_after : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                                                                        -> 0;
     index
   )
-
-let copies_open : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e binding previous -> match previous with
-    | 0 -> false
-    | _ when opposite (node_kind b previous = tree_assignment) -> false
-    | _ -> (
-      let place := first_child b previous;
-      let value := next_sibling b place;
-      let from  := declaration_body b (first_child b binding);
-      let dest  := named_local b e place;
-      let input := named_local b e value;
-      let ty    := noted_type e (unwrapped b place);
-      match true with
-        | _ when dest = 0  -> false
-        | _ when input = 0 -> false
-        | _ when opposite (named_local b e from = dest) -> false
-        | _ when is_mutable e input -> false
-        | _ when opposite (integer_form e ty = integer_exact) -> false
-        | _                                                   -> zero_state e input = 1
-    )

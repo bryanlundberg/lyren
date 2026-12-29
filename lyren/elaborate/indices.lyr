@@ -135,7 +135,10 @@ let settles_as : bytes -> u32 -> u32 -> bool :=
       | true  -> 0 < unsupported e missing_generic nowhere
       | false -> (
         let _ := store_word e (index_record unknown + 4) (index_type e index);
-        ask_waiting e
+        // An unknown became known, so each equation that waited may solve another one.
+        let first := load_half e index_waiting;
+        let _     := store_half e index_waiting 0;
+        ask_each e first
       )
   )
 
@@ -278,14 +281,6 @@ let without_unknown : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     match terms_of e over type_meta + terms_of e under type_meta < 2 with
       | true  -> solve_index e over under
       | false -> true
-  )
-
-// An unknown became known, so each equation that waited may solve another one.
-let ask_waiting : bytes -> bool :=
-  | e -> (
-    let first := load_half e index_waiting;
-    let _     := store_half e index_waiting 0;
-    ask_each e first
   )
 
 let ask_each : bytes -> u32 -> bool :=
@@ -450,16 +445,17 @@ let term_finds : bytes -> u32 -> u32 -> bool :=
       let (record, _, rest) := index_term e index;
       match record with
         | 0 -> false
-        | _ when record_finds e record unknown -> true
-        | _                                    -> term_finds e rest unknown
+        | _ -> (
+          // A product in a sum and a call stand for one number each and hold others.
+          let hit := match type_kind e record with
+            | 72 -> term_finds e (record_index record) unknown
+            | 87 -> call_finds e record unknown
+            | _  -> finds e record unknown;
+          match hit with
+            | true  -> true
+            | false -> term_finds e rest unknown
+        )
     )
-
-// A product in a sum and a call stand for one number each and hold others.
-let record_finds : bytes -> u32 -> u32 -> bool :=
-  | e record unknown -> match type_kind e record with
-    | 72 -> term_finds e (record_index record) unknown
-    | 87 -> call_finds e record unknown
-    | _  -> finds e record unknown
 
 // {n @ 0 : nat} gives n to types alone, and each use at run time is an error.
 let bind_counted : bytes -> bytes -> u32 -> u32 :=
@@ -501,7 +497,21 @@ let closed_value : bytes -> bytes -> u32 -> u32 -> u32 :=
         let value := match node_kind b node with
           | 1 -> named_index b e node
           | 2 when word_numeral b node -> word_value b node
-          | 6 -> computed_index b e node most
+          | 6 -> (
+            let first := first_child b node;
+            let left  := closed_value b e first most;
+            let right := closed_value b e (next_sibling b first) most;
+            match node_detail b node with
+              | _ when elaborate_failed e        -> 0
+              | 43 when most_word - right < left -> unsupported e missing_type_form at
+              | 43 -> left + right
+              | 45 when left < right -> unsupported e missing_type_form at
+              | 45                -> left - right
+              | 42 when right = 0 -> 0
+              | 42 when most_word / right < left -> unsupported e missing_type_form at
+              | 42 -> left * right
+              | _  -> unsupported e missing_type_form at
+          )
           | 7 -> converted_index b e node
           | _ -> unsupported e missing_type_form at;
         let kept := match most < value with
@@ -519,25 +529,6 @@ let unstaged : bytes -> u32 -> u32 :=
     match stage_mark b node with
       | 0 -> node
       | _ -> unstaged b (first_child b node)
-  )
-
-let computed_index : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node most -> (
-    let first := first_child b node;
-    let left  := closed_value b e first most;
-    let right := closed_value b e (next_sibling b first) most;
-    let past  := missing_type_form;
-    let at    := node_start b node;
-    match node_detail b node with
-      | _ when elaborate_failed e        -> 0
-      | 43 when most_word - right < left -> unsupported e past at
-      | 43 -> left + right
-      | 45 when left < right -> unsupported e past at
-      | 45                -> left - right
-      | 42 when right = 0 -> 0
-      | 42 when most_word / right < left -> unsupported e past at
-      | 42 -> left * right
-      | _  -> unsupported e past at
   )
 
 // The value of a conversion of a closed number, as u32 4 in let size := u32 4. A

@@ -25,9 +25,10 @@ let env.s0.mem.(bytes)
 let told_clause_value : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e clauses ty -> match first_child b clauses = load_word e top_clause with
     | true  -> ty
-    | false -> told_inputs b e clauses ty whole_types
+    | false -> told_inputs b e clauses ty false
 
-// What an input of the clause may take: a whole type, or one whose number is open too.
+// What an input of the clause may take: false = whole types only, or true = one whose
+// number is open too.
 //
 //   let twice := | n -> 2 * n;
 //   twice (u32 4)
@@ -36,14 +37,10 @@ let told_clause_value : bytes -> bytes -> u32 -> u32 -> u32 :=
 // asks which one n is. A later use fixes it, as it fixes a numeral of a local. The
 // declaration around a local checks the numerals where it ends, and those that the calls
 // of a declaration fix are checked where the unit ends, see hold_numbers.
-let told_widths := (
-  | whole_types
-  | open_widths
-)
 
 // The type ty of a value. Where the value is the clause around the input that waits and
 // it proves the type of each input, the input takes that type.
-let told_inputs : bytes -> bytes -> u32 -> u32 -> told_widths -> u32 :=
+let told_inputs : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
   | b e value ty widths -> (
     let clause := first_child b value;
     let name   := load_word e untold_name;
@@ -76,7 +73,7 @@ let told_inputs : bytes -> bytes -> u32 -> u32 -> told_widths -> u32 :=
 // The value is no clause value itself, so the local is not general and its uses share
 // one type, as chapter 10 asks. The clause proves that n is a number, and where the
 // type of the local holds that number, the uses fix which one, as they do for the local
-// inc := | n -> n + 1, see told_widths. So the clause tells its inputs then, as the
+// inc := | n -> n + 1, see told_inputs. So the clause tells its inputs then, as the
 // clause of that local does, also where a call takes it and gives what holds n, as map
 // (| n -> n * 10) does. One whose number the type of the local does not hold, as in
 // keep (| n -> n + 1) for keep : (a -> a) -> u32, waits on. The same holds of the value
@@ -104,7 +101,7 @@ let told_within : bytes -> bytes -> u32 -> u32 -> u32 :=
           | _ when node_is_not b clauses tree_clauses        -> false
           | _ -> holds e ty (resolve e (load_word e untold_type));
         let _ := match held with
-          | true  -> told_inputs b e clauses (load_word e untold_whole) open_widths
+          | true  -> told_inputs b e clauses (load_word e untold_whole) true
           | false -> ty;
         ty
       )
@@ -153,7 +150,7 @@ let told_after_uses : bytes -> bytes -> u32 -> u32 :=
               | _ when 0 < load_word e untold_at     -> ty
               | _ when opposite (opens_value b item) -> ty
               | _ -> (
-                // No whole name for ask_value. Send the type of the subject
+                // No whole name for bind_unwritten. Send the type of the subject
                 // under the binding node, so bind_opening can lower it.
                 let about := new_type e 0 ty item sort_type (node_start b item);
                 let _     := defer b e (settles_use told_alone) about;
@@ -201,7 +198,7 @@ let await_elsewhere : bytes -> bytes -> u32 -> u32 :=
 // Require the same evidence as each_told for every one of them. An unknown that is a
 // part of found is enough too, unless found is zero, since each such part takes a
 // letter, see waits_in.
-let others_told : bytes -> u32 -> told_widths -> u32 -> bool :=
+let others_told : bytes -> u32 -> bool -> u32 -> bool :=
   | e end widths found -> match end with
     | 0 -> true
     | 1 -> false
@@ -215,20 +212,17 @@ let others_told : bytes -> u32 -> told_widths -> u32 -> bool :=
           | 0 -> false
           | _ -> holds e found ty
         | _ -> match widths with
-          | whole_types -> false
-          | open_widths -> is_open e ty;
+          | false -> false
+          | true  -> is_open e ty;
       match sure with
         | false -> false
         | true  -> others_told e (end - 4) widths found
     )
 
 // Whether each input from this pattern on has a type that the clause tells in full.
-let each_told : bytes -> bytes -> u32 -> u32 -> told_widths -> bool :=
+let each_told : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
   | b e pattern ty widths -> (
-    let t    := resolve e ty;
-    let open := match widths with
-      | whole_types -> false
-      | open_widths -> true;
+    let t := resolve e ty;
     match true with
       | _ when pattern = 0      -> true
       | _ when braced b pattern -> false
@@ -236,7 +230,7 @@ let each_told : bytes -> bytes -> u32 -> u32 -> told_widths -> bool :=
       | _ when opposite (type_kind e t = type_arrow)              -> false
       | _ when told_whole e (type_first e t) ->
         each_told b e (next_sibling b pattern) (type_second e t) widths
-      | _ when opposite open -> false
+      | _ when opposite widths -> false
       | _ when is_open e (resolve e (type_first e t)) ->
         each_told b e (next_sibling b pattern) (type_second e t) widths
       | _                                             -> false
@@ -305,7 +299,7 @@ let close_held : bytes -> bytes -> u32 :=
       | _ when checks = 0 -> 0
       | _ when verdict e = verdict_rejected -> 0
       | _ when verdict e = verdict_limit    -> 0
-      | _ when awaits_input b e syntax_node_base end 0 false an_open_number -> (
+      | _ when awaits_input b e syntax_node_base end 0 false 0 -> (
         let _ := forget_verdict e;
         let _ := store_word e untold_checks (checks - 1);
         refuse_untold e reason_untold
@@ -317,21 +311,9 @@ let close_held : bytes -> bytes -> u32 :=
       )
   )
 
-// What an input without a written type must not have in the end: a number that no call
-// fixed, or, in a value whose inputs take letters, a use that nothing told, see
-// hides_use. The clause is that of the value.
-let input_fault := (
-  | an_open_number
-  | an_untold_use u32
-)
-
-// Where a type stands in that of an input: it is the whole type, what a call of the
-// input gives, or a part of either.
-let input_part := (
-  | a_whole_input
-  | a_result
-  | a_part
-)
+// Input fault: 0 = an open number that no call fixed, clause + 1 = an untold use
+// inside clause (see hides_use).
+// Input part: 0 = whole input, 1 = result of a call of the input, 2 = part of either.
 
 // Whether a type that nothing wrote holds a loan, or a function whose calls nothing
 // counted, as those of g in | g -> (| m -> once g + once g). The calls of an input are
@@ -339,18 +321,18 @@ let input_part := (
 // once g). An open part takes a letter, which hides neither, so (a, ref b) is refused
 // for its loan alone, and a raw pointer lends nothing, see free_within. An open type of
 // a kind that lends, or that is not below, needs a written type.
-let hides_use : bytes -> u32 -> input_part -> bool :=
+let hides_use : bytes -> u32 -> u32 -> bool :=
   | e ty place -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     let own  := runs_of e t;
     let told := opposite (counting own);
     let runs := match place with
-      | a_part -> runs_shape
-      | a_whole_input -> match told with
+      | 2 -> runs_shape
+      | 0 -> match told with
         | true  -> own
         | false -> runs_again
-      | a_result -> match told with
+      | _ -> match told with
         | true  -> own
         | false -> runs_shape;
     match kind with
@@ -360,15 +342,15 @@ let hides_use : bytes -> u32 -> input_part -> bool :=
       | _ when kind - type_ptr < 2    -> false
       | 10 when untold runs           -> true
       | 10 when opposite (branch e 0) -> true
-      | 10 when ascended e (hides_use e (type_first e t) a_part) -> true
-      | 10 -> hides_use e (type_second e t) a_result
+      | 10 when ascended e (hides_use e (type_first e t) 2) -> true
+      | 10 -> hides_use e (type_second e t) 1
       | _ when opposite (has_gap e t) -> opposite (told_whole e t)
       | _ when opposite (branch e 0)  -> true
       | 43 when free_declared e (type_second e t) a_place free_levels free_types = 0 ->
         ascended e true
-      | _ when ascended e (hides_use e (type_first e t) a_part) -> true
-      | 33 -> hides_use e (type_second e t) a_part
-      | 44 -> hides_use e (type_second e t) a_part
+      | _ when ascended e (hides_use e (type_first e t) 2) -> true
+      | 33 -> hides_use e (type_second e t) 2
+      | 44 -> hides_use e (type_second e t) 2
       | 7  -> false
       | 15 -> false
       | 27 -> false
@@ -384,7 +366,7 @@ let hides_use : bytes -> u32 -> input_part -> bool :=
 // source waits from here, and found says whether there is one so far. A clause may give
 // another one behind a let, in an arm or in a tuple, so this reads every clause, and an
 // inner one stands before the one around it.
-let awaits_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> input_fault -> bool :=
+let awaits_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> bool :=
   | b e on last pattern found fault -> match true with
     | _ when pattern = 0 -> match on < last with
       | false -> found
@@ -409,13 +391,16 @@ let awaits_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> input_fault ->
         | true  -> resolve e first
         | false -> 0;
       let wrong := match fault with
-        | an_open_number -> leaves_part e ty type_numeral
-        | an_untold_use clause -> match true with
-          | _ when ty = 0 -> false
-          | _ when node_start b pattern < node_start b clause -> false
-          | _ when node_start b pattern < node_end b clause   ->
-            hides_use e ty a_whole_input
-          | _                                                 -> false;
+        | 0 -> leaves_part e ty type_numeral
+        | _ -> (
+          let clause := fault - 1;
+          match true with
+            | _ when ty = 0 -> false
+            | _ when node_start b pattern < node_start b clause -> false
+            | _ when node_start b pattern < node_end b clause   ->
+              hides_use e ty 0
+            | _                                                 -> false
+        );
       let next   := next_sibling b pattern;
       let place  := node_start b pattern + 1;
       let sooner := match true with

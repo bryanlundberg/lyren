@@ -38,61 +38,6 @@ let use_exclusive := 2
 
 let use_discard   := 3
 
-// A shared loan and a copy leave the place as it is. Inside a guard a
-// place bound before the guard began is external: the candidate payload,
-// the enclosing inputs and every capture. A place lent to a call stays
-// lent until the call returns. An external or lent place is read only,
-// so an exclusive loan or a move of it is rejected. Only a move changes a
-// place: a consuming use or a discard of a value that does not copy. Each use
-// meets the loans that values keep of the place, see loans.lyr, where an
-// exclusive loan only reserves it until its call starts. A use of some elements
-// of an array or a slice is one of the place, but meets the loans of those only,
-// and one of an empty range none.
-let use_binding : bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
-  | e index part how at -> (
-    let lent      := 0 < get (e, binding_row index + 9);
-    let read_only := match index < guard_floor e with
-      | true  -> true
-      | false -> match lent with
-        | true  -> overlap part whole_place
-        | false -> false;
-    let moved := match binding_moved e index with
-      | true  -> match asks_again e index how with
-        | true  -> false
-        | false -> lost_part e index part
-      | false -> false;
-    let copies := leaves_value e index how read_only;
-    let _      := check_cancel e index part at;
-    let _      := match moved with
-      | true  -> 0
-      | false -> use_held e index;
-    match true with
-      | _ when moved -> used_after_move e index part at
-      | _ when 0 < binding_usage_param e index -> reject_rule e rule_usage at
-      | _ when uncounted e index part how      -> unsupported e missing_expression at
-      | _ when copies                -> use_elements e index part reading at
-      | _ when keeps_outside e index -> unclear_region e reason_captured_duty at
-      | _ when read_only -> match how = use_exclusive with
-        | true  -> reject_because e (kept_by lent) 0 rule_ownership at
-        | false -> (
-          let _ := note_reason e (kept_by lent) (binding_type e index) 0;
-          uncopied e (binding_type e index) at
-        )
-      | _ when how = use_exclusive -> (
-        let _ := use_elements e index part reading at;
-        let _ := note_lent_number e index at;
-        mark_lent e index at
-      )
-      | _ -> (
-        let use := match holds_kind e (binding_type e index) type_meta with
-          | true  -> perhaps_taking
-          | false -> taking;
-        let _ := use_place e index use at;
-        let _ := note_move e index;
-        mark_moved e index
-      )
-  )
-
 // A clause value or a future with a task among its captures might leave the scope
 // of the task, and its type does not tell.
 let captures_task : bytes -> u32 -> bool :=
@@ -110,31 +55,6 @@ let type_of_use : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when how = use_exclusive          -> unsupported e missing_effect_set at
     | _ when contains e own content_cell  -> unsupported e missing_effect_set at
     | _                                   -> own
-
-// An argument for a ref or mut input, types of kind 8 and 9, lends it to the call. A
-// place, a local perhaps in parentheses or the receiver of a projection, a name of tree
-// kind 1 either way, stays lent until the call returns. The byte after its moved state
-// keeps its first loan: 1 for a shared one, or for an exclusive one 2 plus the depth at
-// which its call is checked. An exclusive loan takes effect as the call starts: a
-// reader inside an argument's own call, which is checked deeper, has ended by then, but
-// another argument of the same call lives as long and conflicts. lent lists the call's
-// first loans so far, each binding plus one, linked through the half 3 bytes after the
-// loan byte. The second word of its stale row holds the argument's offset times 1,024
-// and the flags of the loan, or 1 when the argument is a loan in a field, which this
-// place does not lend. Return the list with this place in front when this is its first
-// loan. A later one is shared, and the call's result may keep it past the call that
-// took the first. A name that a projection reads through passes on its loans, which the
-// type of a field does not show.
-let lend_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e callee argument lent number -> (
-    let input  := resolve e (type_first e (resolve e callee));
-    let domain := match input with
-      | 0 -> 0
-      | _ -> type_kind e input;
-    match domain - 8 < 2 with
-      | false -> lent
-      | true  -> lend_argument_loan b e input domain argument lent number
-  )
 
 // A call starts after its last argument. An exclusive loan takes effect
 // then, so it meets the loans that values still keep of its place. The loans
@@ -177,7 +97,7 @@ let newer : u32 -> u32 -> u32 :=
 // newest, counted from one, stands for all: first of those that a portion of
 // the value surely holds, then of the doubtful ones. An owner without a name that
 // lives on may stand around the handler of a failure, so it is doubtful.
-let newest_owners : bytes -> u32 -> u32 -> u32 -> portion -> (u32, u32) :=
+let newest_owners : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e i sure perhaps out -> match i < loan_count e with
       | false -> (sure, perhaps)
       | true  -> (
@@ -248,7 +168,7 @@ let raise_loans : bytes -> u32 -> u32 -> u32 :=
 
 // A failure carries a portion of the value whose rows start at base. The loans
 // beyond doubt come first, since a rejection says more than an unsupported use.
-let raise_value : bytes -> u32 -> u32 -> portion -> u32 :=
+let raise_value : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e base at out -> (
     let (sure, perhaps) := newest_owners e base 0 0 out;
     let _ := note_caught e base out;
@@ -256,34 +176,70 @@ let raise_value : bytes -> u32 -> u32 -> portion -> u32 :=
     raise_loans e (perhaps * 2) at
   )
 
-// A use of a local gives a value with the loans that the local's value may
-// keep, and the use may run it, which raises what the value raises. Inside
-// a clause value or a future the use also captures the local.
-let use_loans : bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
-  | e index part how at -> (
-    let ty   := binding_type e index;
+// The type of a local, or that of what some of its elements are selected from.
+// A shared loan and a copy leave the place as it is. Inside a guard a place bound
+// before the guard began is external; a place lent to a call stays lent until the call
+// returns. A use also gives a value with the loans that the local's value may keep,
+// and inside a clause value or a future captures the local. Strip any dependent binder
+// parameter on nat so expressions cannot propagate a rigid identity to unrelated bindings.
+let use_local : bytes -> bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
+  | b e index part how at -> (
+    let _         := put (e, binding_used + index, 1) + note_use e index how at;
+    let _         := count_awaited e index + counted_capture b e index how at;
+    let lent      := 0 < get (e, binding_row index + 9);
+    let read_only := match index < guard_floor e with
+      | true  -> true
+      | false -> match lent with
+        | true  -> overlap part whole_place
+        | false -> false;
+    let moved := match binding_moved e index with
+      | true  -> match asks_again e index how with
+        | true  -> false
+        | false -> lost_part e index part
+      | false -> false;
+    let copies := leaves_value e index how read_only;
+    let _      := check_cancel e index part at;
+    let _      := match moved with
+      | true  -> 0
+      | false -> use_held e index;
+    let _ := match true with
+      | _ when moved -> used_after_move e index part at
+      | _ when 0 < binding_usage_param e index -> reject_rule e rule_usage at
+      | _ when uncounted e index part how      -> unsupported e missing_expression at
+      | _ when copies                -> use_elements e index part reading at
+      | _ when keeps_outside e index -> unclear_region e reason_captured_duty at
+      | _ when read_only -> match how = use_exclusive with
+        | true  -> reject_because e (kept_by lent) 0 rule_ownership at
+        | false -> (
+          let _ := note_reason e (kept_by lent) (binding_type e index) 0;
+          uncopied e (binding_type e index) at
+        )
+      | _ when how = use_exclusive -> (
+        let _ := use_elements e index part reading at;
+        let _ := note_lent_number e index at;
+        mark_lent e index at
+      )
+      | _ -> (
+        let use := match holds_kind e (binding_type e index) type_meta with
+          | true  -> perhaps_taking
+          | false -> taking;
+        let _ := use_place e index use at;
+        let _ := note_move e index;
+        mark_moved e index
+      );
+    let bty  := binding_type e index;
     let base := loan_count e;
-    let _    := match loan_free e ty with
+    let _    := match loan_free e bty with
       | true  -> 0
       | false -> (
         let _ := copy_loans e index held_by_value;
-        lend_environment e base (index + 1) ty
+        lend_environment e base (index + 1) bty
       );
     let _ := match index < capture_floor e with
       | true  -> capture_place e index part how at
       | false -> 0;
-    let _ := note_run e index ty;
-    raise_loans e (load_half e (binding_row index + 14)) at
-  )
-
-// The type of a local, or that of what some of its elements are selected from.
-// Strip any dependent binder parameter on nat so expressions cannot propagate a
-// rigid identity to unrelated bindings.
-let use_local : bytes -> bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
-  | b e index part how at -> (
-    let _     := put (e, binding_used + index, 1) + note_use e index how at;
-    let _     := count_awaited e index + counted_capture b e index how at;
-    let _     := use_binding e index part how at + use_loans e index part how at;
+    let _     := note_run e index bty;
+    let _     := raise_loans e (load_half e (binding_row index + 14)) at;
     let moved := moved_type b e (index + 1) how at;
     let ty    := renewable_type b e (index + 1) moved how at;
     let out   := bring_type e (type_of_use e ty (used_place_type e ty how at) how at);
@@ -318,7 +274,31 @@ let apply_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _      := lend_message b e head callee payload;
     let (given, lent) := match input with
       | 0 -> apply_supplied b e head callee payload 0 0
-      | _ -> apply_input b e head callee payload input;
+      | _ -> (
+        // Check the input against the last input that the callee takes, then the
+        // uses of the callee and of its written arguments, which come before the
+        // input in the call.
+        let in_base := loan_count e;
+        let (last, number) := type_after b e callee payload input 1;
+        let arrow := resolve e last;
+        let at    := node_start b head;
+        let _     := match true with
+          | _ when elaborate_failed e -> 0
+          | _ when opposite (type_kind e arrow = type_arrow) ->
+            unsupported e missing_expression at
+          | _ when pass_piped b e arrow input -> 0
+          | _                                 -> reject_rule e rule_type at;
+        let kept    := load_word e calls_kept;
+        let in_lent := end_argument b e arrow input 0 number in_base;
+        let _       := match find_local b e (unwrapped b head) with
+          | 0 -> 0
+          | _ -> hold_head b e head 0;
+        let (stage, all) := apply_supplied b e head callee payload input in_lent;
+        let _ := store_word e calls_kept (both_kept kept (load_word e calls_kept));
+        match elaborate_failed e with
+          | true  -> (0, all)
+          | false -> (applied_arrow b e (resolve e stage) input head, all)
+      );
     let made := end_calls e given;
     let _    := counted_effect b e made (node_start b head);
     let _    := note_vec_argument b e head payload;
@@ -332,7 +312,7 @@ let apply_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let _ := match loan_free e (type_first e callee) with
           | true  -> 0
-          | false -> raise_value e base (node_start b payload) all_loans;
+          | false -> raise_value e base (node_start b payload) 1;
         let _ := count_loans e (type_first e callee);
         let _ := end_value e base held_by_value false;
         let _ := end_flow e;
@@ -374,16 +354,26 @@ let apply_arguments :
         apply_arguments b e head result next stop more (number + 1)
       )
 
-// An argument whose rows start at base has been checked. The type of the input
-// tells whether it takes a loan into the call. Return the call's first loans
-// with its own in front. After a finding the callee may be no function, and
-// nothing is lent.
+// An argument whose rows start at base has been checked. A ref or mut input (kinds 8
+// and 9) lends its place until the call returns: the byte after its moved state keeps
+// its first loan (1 shared, or 2 plus the call's check depth for an exclusive one).
+// lent lists the call's first loans so far, each binding plus one, linked through the
+// half 3 bytes after the loan byte. The second word of its stale row holds the
+// argument's offset times 1,024 and the loan flags, or 1 for a loan in a field, which
+// this place does not lend. Return the call's first loans with its own in front. After
+// a finding the callee may be no function, and nothing is lent.
 let end_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e callee argument lent number base -> match elaborate_failed e with
       | true  -> lent
       | false -> (
-        let more := lend_argument b e callee argument lent number;
-        let _    := match base < loan_count e with
+        let input  := resolve e (type_first e (resolve e callee));
+        let domain := match input with
+          | 0 -> 0
+          | _ -> type_kind e input;
+        let more := match domain - 8 < 2 with
+          | false -> lent
+          | true  -> lend_argument_loan b e input domain argument lent number;
+        let _ := match base < loan_count e with
           | false -> 0
           | true  -> end_argument_loans b e callee argument number base;
         more
@@ -540,21 +530,8 @@ let nameless : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ when 0 < find_local b e node -> false
     | _                              -> nameless b e (node - 20) first
 
-// These prelude members have a known function type without reading a
-// receiver. An ordinary field selection may use a local after the input.
-let piped_member : bytes -> bytes -> u32 -> bool :=
-  | b e head -> match true with
-    | _ when cell_setter b e (unwrapped b head) -> true
-    | _ when opposite (selects b head)          -> false
-    | _ -> (
-      let atom := first_child b head;
-      match slice_member_of b atom with
-        | finds_element -> prelude_head b e atom word_slice
-        | _             -> false
-    )
-
 // A pipeline whose input is checked first needs a stage whose type is known
-// before any use, a name or one of the prelude members above.
+// before any use, a name or one of the prelude members (cell setter or slice.get).
 // Return the type of the callee and that of the result.
 let synth_piped : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e call input expected later -> (
@@ -564,8 +541,17 @@ let synth_piped : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     // Look through parentheses only to find the binding. The group itself
     // carries the argument list and is checked after the input.
     let local  := find_local b e (unwrapped b head);
+    let member := match true with
+      | _ when cell_setter b e (unwrapped b head) -> true
+      | _ when opposite (selects b head)          -> false
+      | _ -> (
+        let atom := first_child b head;
+        match slice_member_of b atom with
+          | finds_element -> prelude_head b e atom word_slice
+          | _             -> false
+      );
     let callee := chosen_regions b e head argument (match true with
-      | _ when piped_member b e head -> hold_head b e head braces
+      | _ when member    -> hold_head b e head braces
       | _ when local = 0 -> match true with
         | _ when opposite (node_kind b head = tree_name) -> 0
         | _ when names_default b e head            -> 0
@@ -575,7 +561,7 @@ let synth_piped : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ when opposite (argument = braces) -> 0
       | _ -> (
         // Start counting calls here. The use of the stage still follows
-        // the input in apply_input.
+        // the input in apply_call.
         let at := node_start b head;
         let ty := binding_type e (local - 1);
         let _  := match awaits e ty with
@@ -609,30 +595,3 @@ let suggest_stage : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _      := suggest_function e result at 0;
       suggest_stage b e (resolve e result) (next_sibling b argument) input at
     )
-
-// Check the input against the last input that the callee takes, then the
-// uses of the callee and of its written arguments, which come before the
-// input in the call.
-let apply_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e head callee argument input -> (
-    let base := loan_count e;
-    let (last, number) := type_after b e callee argument input 1;
-    let arrow := resolve e last;
-    let at    := node_start b head;
-    let _     := match true with
-      | _ when elaborate_failed e -> 0
-      | _ when opposite (type_kind e arrow = type_arrow) ->
-        unsupported e missing_expression at
-      | _ when pass_piped b e arrow input -> 0
-      | _                                 -> reject_rule e rule_type at;
-    let kept := load_word e calls_kept;
-    let lent := end_argument b e arrow input 0 number base;
-    let _    := match find_local b e (unwrapped b head) with
-      | 0 -> 0
-      | _ -> hold_head b e head 0;
-    let (stage, all) := apply_supplied b e head callee argument input lent;
-    let _ := store_word e calls_kept (both_kept kept (load_word e calls_kept));
-    match elaborate_failed e with
-      | true  -> (0, all)
-      | false -> (applied_arrow b e (resolve e stage) input head, all)
-  )

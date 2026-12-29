@@ -46,7 +46,7 @@ let loan_unknown : bytes -> u32 -> bool :=
 
 // Whether a duty or an address keeps a value of this type at its place, where the walk
 // asks for that. The walk itself finds a future and a task.
-let stays_bound : bytes -> u32 -> sought -> bool :=
+let stays_bound : bytes -> u32 -> u32 -> bool :=
   | e t what -> match seeks_bound what with
     | true  -> match type_kind e t with
       | 31 -> true
@@ -58,11 +58,8 @@ let stays_bound : bytes -> u32 -> sought -> bool :=
       | _  -> false
     | false -> false
 
-let seeks_bound : sought -> bool :=
-  | what -> match what with
-    | a_bound_value -> true
-    | a_place       -> true
-    | _             -> false
+let seeks_bound : u32 -> bool :=
+  | what -> what - 8 < 2
 
 // A numeral, an atomic cell, the causes of a refusal, a refinement, a char, a rational
 // and the handler attempt hold no loan.
@@ -77,12 +74,12 @@ let leaf_kind : u32 -> bool :=
     | 86 -> true
     | _  -> false
 
-// Whether free_holder immediately returns 0 for this kind without recursing.
-let holds_instant : u32 -> sought -> bool :=
+// Whether free_part immediately returns 0 for this kind without recursing.
+let holds_instant : u32 -> u32 -> bool :=
   | kind what -> match what with
-    | any_loan    -> is_holder_kind kind
-    | an_outsider -> is_holder_kind kind
-    | _           -> false
+    | 0 -> is_holder_kind kind
+    | 7 -> is_holder_kind kind
+    | _ -> false
 
 let is_holder_kind : u32 -> bool :=
   | kind -> match kind with
@@ -126,13 +123,13 @@ let letter_free : bytes -> u32 -> u32 -> bool :=
 
 // What free_within has left after a letter. A vec is no loan, so the note says
 // nothing about one.
-let free_letter : bytes -> u32 -> sought -> u32 -> u32 :=
+let free_letter : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e t what left -> (
     let kept := match what with
-      | a_bound_value -> letter_free e t note_unbound
-      | a_vec         -> false
-      | box_or_vec    -> false
-      | _             -> letter_free e t note_free;
+      | 8  -> letter_free e t note_unbound
+      | 5  -> false
+      | 11 -> false
+      | _  -> letter_free e t note_free;
     match kept with
       | true  -> left
       | false -> 0
@@ -168,9 +165,9 @@ let refuses_notes : bytes -> u32 -> u32 -> bool :=
 // this type does not keep to is an error at the place.
 let hand_notes : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e noted ty at -> match keeps_low e noted ty with
-    | lives_above   -> reject_because e reason_high ty rule_type at
-    | lives_unknown -> unsupported e missing_generic at
-    | lives_low     -> match true with
+    | 2 -> reject_because e reason_high ty rule_type at
+    | 1 -> unsupported e missing_generic at
+    | _ -> match true with
       | _ when opposite (keeps_copied e noted ty) -> refuse_copy e ty at
       | _ when has_note e noted note_free -> match asks_free e ty with
         | false -> unclear_region e reason_free_type at
@@ -198,10 +195,7 @@ let hand_tail_notes : bytes -> u32 -> u32 -> u32 -> u32 :=
 // from an input of that function then, and whoever uses it is asked in turn. A function
 // without a name has no such uses, so its own callbacks ask where its inputs are bound,
 // see lent_callbacks.
-let callback := (
-  | at_call
-  | as_value
-)
+// Callback context: false = at_call, true = as_value.
 
 // The head of a call asks for its callbacks once the arguments are known, see end_call.
 // Nobody sees which callback a use as a value gets, so all of them ask.
@@ -230,8 +224,8 @@ let ask_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite (elaborate_step e at)        -> 0
       | _ -> (
         let (how, left) := match passes with
-          | 0 -> (as_value, 0)
-          | _ -> (at_call, passes - 1);
+          | 0 -> (true, 0)
+          | _ -> (false, passes - 1);
         let _ := ask_functions e (type_first e t) (type_first e u) how at;
         ask_inputs e (type_second e t) (type_second e u) 0 left at
       )
@@ -246,14 +240,14 @@ let lent_callbacks : bytes -> u32 -> u32 -> u32 :=
       | _ when opposite (type_kind e t = type_arrow) -> 0
       | _ -> (
         let input := type_first e t;
-        let _     := ask_functions e input input as_value at;
+        let _     := ask_functions e input input true at;
         lent_callbacks e (type_second e t) at
       )
   )
 
 // The functions in a value of this type, also those in its parts. used is zero where the
 // use does not tell the part yet, as behind a constructor that is still unknown.
-let ask_functions : bytes -> u32 -> u32 -> callback -> u32 -> u32 :=
+let ask_functions : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
   | e declared used how at -> (
     let t    := resolve e declared;
     let kind := type_kind e t;
@@ -297,7 +291,7 @@ let part_like : bytes -> u32 -> u32 -> u32 :=
 
 // A record with type parameters. The constructors of other sums are functions, whose
 // uses ask, but nothing does where the fields of a record get their values.
-let ask_fields : bytes -> u32 -> u32 -> callback -> u32 -> u32 :=
+let ask_fields : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
   | e declared used how at -> match declared with
     | 0 -> 0
     | _ -> (
@@ -311,7 +305,7 @@ let ask_fields : bytes -> u32 -> u32 -> callback -> u32 -> u32 :=
 // declared is a function, and before tells what its earlier inputs bring: whether one is
 // a loan without a region, and whether one is a function or a future. Such a value may
 // hold a loan that its type does not show, so what the callback gives may not be one.
-let ask_callback : bytes -> u32 -> u32 -> (bool, bool) -> callback -> u32 -> u32 :=
+let ask_callback : bytes -> u32 -> u32 -> (bool, bool) -> bool -> u32 -> u32 :=
   | e declared used before how at -> (
     let (lent, handed) := before;
     let gives := type_second e declared |> resolve e;
@@ -339,26 +333,26 @@ let ask_callback : bytes -> u32 -> u32 -> (bool, bool) -> callback -> u32 -> u32
           | _ when asks_around e given how -> 0
           | _ when marks_of e gives mark_loan % mark_region = 0 -> 0
           | _ when given = 0 -> unclear_region e reason_free_type at
-          | _ when keeps_neither e given lends how -> 0
-          | _ when elaborate_failed e              -> 0
-          | _ -> unclear_region e reason_free_type at
+          | _ -> (
+            // Whether what a callback gives holds no loan, or no function and no
+            // future where the callback only got one of these. A value has no answer
+            // for its unknowns yet, and its note is for both.
+            let ok := match true with
+              | _ when lends -> asks_free e given
+              | _ when how   -> asks_free e given
+              | _            -> opposite (keeps_functions e given);
+            match true with
+              | _ when ok                 -> 0
+              | _ when elaborate_failed e -> 0
+              | _                         -> unclear_region e reason_free_type at
+          )
       )
   )
 
-// Whether what a callback gives holds no loan, or no function and no future where the
-// callback only got one of these. A value has no answer for its unknowns yet, and its
-// note is for both.
-let keeps_neither : bytes -> u32 -> bool -> callback -> bool :=
-  | e given lends how -> match lends with
-    | true  -> asks_free e given
-    | false -> match how with
-      | as_value -> asks_free e given
-      | at_call  -> opposite (keeps_functions e given)
-
 // Whether whoever uses the function around is asked.
-let asks_around : bytes -> u32 -> callback -> bool :=
+let asks_around : bytes -> u32 -> bool -> bool :=
   | e given how -> match how with
-    | as_value -> false
-    | at_call  -> match given with
+    | true  -> false
+    | false -> match given with
       | 0 -> false
       | _ -> type_kind e given = type_parameter

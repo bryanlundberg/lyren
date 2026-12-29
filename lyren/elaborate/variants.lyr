@@ -44,6 +44,16 @@ let shown_subject : bytes -> u32 -> u32 -> u32 :=
       | true  -> resolve e (type_first e s)
       | false -> 0;
     let inner := type_kind e held;
+    // Whether a pattern takes a value of this kind apart, or may do so once known.
+    let parts := match inner with
+      | 6  -> true
+      | 7  -> true
+      | 11 -> true
+      | 29 -> true
+      | 33 -> true
+      | 43 -> true
+      | 44 -> true
+      | _  -> false;
     match type_kind e s with
       | 8 when copies_shared e held -> shown_subject e held at
       | 9 when inner = type_ref     -> shown_subject e held at
@@ -51,23 +61,11 @@ let shown_subject : bytes -> u32 -> u32 -> u32 :=
         shown_subject e (relent e type_mut (type_first e held) s at) at
       | 9 when inner = type_refined ->
         shown_subject e (relent e type_ref held s at) at
-      | 9 when holds_parts inner    -> subject
+      | 9 when parts                -> subject
       | 9 when copies_shared e held -> held
       | 66 -> carrier_of e s
       | _  -> subject
   )
-
-// Whether a pattern takes a value of this kind apart, or may do so once it is known.
-let holds_parts : u32 -> bool :=
-  | kind -> match kind with
-    | 6  -> true
-    | 7  -> true
-    | 11 -> true
-    | 29 -> true
-    | 33 -> true
-    | 43 -> true
-    | 44 -> true
-    | _  -> false
 
 // A loan of a part, in the region of the loan that shows the whole.
 let relent : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -86,33 +84,32 @@ let shown_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite lent            -> part
       | _ when inner = type_meta        -> unsupported e missing_pattern at
       | _ when type_kind e s = type_ref -> seen_part e s part at
-      | _ when asks_mut b e pattern -> match inner - type_ref < 2 with
-        | true  -> unsupported e missing_pattern at
-        | false -> relent e type_mut part s at
-      | _ when opposite (goes_on b e pattern) -> seen_part e s part at
-      | _ when inner = type_ref               -> part
-      | _                                     -> relent e type_mut part s at
+      | _ -> (
+        // Whether a pattern has a type mut t behind it, as (xs : mut list) does.
+        let stated := match pattern with
+          | 0 -> 0
+          | _ -> pattern_ascription b pattern;
+        let ty := match stated with
+          | 0 -> 0
+          | _ -> unwrapped b (next_sibling b (first_child b stated));
+        let wants_mut := match true with
+          | _ when ty = 0 -> false
+          | _ when opposite (node_kind b ty = tree_apply) -> false
+          | _ -> prelude_head b e (first_child b ty) word_mut;
+        match true with
+          | _ when wants_mut -> match inner - type_ref < 2 with
+            | true  -> unsupported e missing_pattern at
+            | false -> relent e type_mut part s at
+          | _ when opposite (goes_on b e pattern) -> seen_part e s part at
+          | _ when inner = type_ref               -> part
+          | _                                     -> relent e type_mut part s at
+      )
   )
 
 let seen_part : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e loan part at -> match copies_shared e part with
     | true  -> part
     | false -> relent e type_ref part loan at
-
-// Whether a pattern has a type mut t behind it, as (xs : mut list) does.
-let asks_mut : bytes -> bytes -> u32 -> bool :=
-  | b e pattern -> (
-    let stated := match pattern with
-      | 0 -> 0
-      | _ -> pattern_ascription b pattern;
-    let ty := match stated with
-      | 0 -> 0
-      | _ -> unwrapped b (next_sibling b (first_child b stated));
-    match true with
-      | _ when ty = 0 -> false
-      | _ when opposite (node_kind b ty = tree_apply) -> false
-      | _ -> prelude_head b e (first_child b ty) word_mut
-  )
 
 // Whether a pattern without a type looks into the part: anything but a name and _.
 let goes_on : bytes -> bytes -> u32 -> bool :=
@@ -172,18 +169,15 @@ let opened_type : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let ty := nominal_named b e head;
       match ty with
-        | 0 -> record_family b e (find_declaration b e head - 1)
+        | 0 -> (
+          let index := find_declaration b e head - 1;
+          let found := check_declaration b e index;
+          match declaration_kind e index with
+            | 6 when family_record e index -> found
+            | _                            -> 0
+        )
         | _ -> ty
     )
-
-// The type of a declared record with type parameters, or zero.
-let record_family : bytes -> bytes -> u32 -> u32 :=
-  | b e index -> (
-    let ty := check_declaration b e index;
-    match declaration_kind e index with
-      | 6 when family_record e index -> ty
-      | _                            -> 0
-  )
 
 // A pattern t p opens a value of let t := new r;, whose constructor holds an r, and
 // matches it with p. For a record p takes the fields by their labels. Only a type
@@ -199,7 +193,9 @@ let open_pattern_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> shown_type e (subject_sum e (named - 1) subject at);
     let own := match type_kind e whole = type_nominal with
       | true  -> true
-      | false -> of_family e ty (named - 1);
+      | false -> match type_kind e ty = type_sum with
+        | true  -> type_second e ty = named - 1
+        | false -> false;
     let _    := mark_name e head 0 named;
     let _    := defer b e (names_constructor head) named;
     let s    := resolve e subject;
@@ -262,12 +258,6 @@ let box_pattern : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | false -> check_pattern b e payload part
       )
   )
-
-// Whether a type is one of the types that a declaration with type parameters gives.
-let of_family : bytes -> u32 -> u32 -> bool :=
-  | e ty index -> match type_kind e ty = type_sum with
-    | true  -> type_second e ty = index
-    | false -> false
 
 // The names of the bindings in [mark, i), which one pattern binds, have to
 // differ. Chapter 17 rejects a repeated selection name. Other patterns

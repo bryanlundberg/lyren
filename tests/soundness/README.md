@@ -216,21 +216,21 @@ attack now, and without them the checker accepts it:
 | `synth_linear` in [duties.lyr](../../lyren/elaborate/duties.lyr), for a box | `ticket_of_box` |
 | `check_raised` in [raises.lyr](../../lyren/elaborate/raises.lyr) | `unnamed_failure_leaves_arena` |
 | `scope_within` in [effects.lyr](../../lyren/elaborate/effects.lyr), for a task | `task_left_by_attempt` |
-| `raises_own` in [function_regions.lyr](../../lyren/elaborate/function_regions.lyr) | `letter_lends_dropped` and the others with `letter_lends` |
+| `unify_arrows` in [function_regions.lyr](../../lyren/elaborate/function_regions.lyr) | `letter_lends_dropped` and the others with `letter_lends` |
 | `raise_inputs` in [payloads.lyr](../../lyren/elaborate/payloads.lyr) | `letter_holds_dropped` and the others with `letter_holds` |
 | `runs_caught` in [caught_loans.lyr](../../lyren/elaborate/caught_loans.lyr) | `error_text_of_function`, `error_text_of_future`, `error_text_of_made_function` |
 | `raise_rows` in [payloads.lyr](../../lyren/elaborate/payloads.lyr), for one of several failures | `text_beside_number_escapes`, `text_beside_number_moved` |
-| `raised_of_declaration` in [payloads.lyr](../../lyren/elaborate/payloads.lyr) | `returned_function_raises_local`, `given_function_raises_local`, `given_reader_raises_local` |
+| `raise_arrow` in [payloads.lyr](../../lyren/elaborate/payloads.lyr) | `returned_function_raises_local`, `given_function_raises_local`, `given_reader_raises_local` |
 | `copyable` in [copying.lyr](../../lyren/elaborate/copying.lyr), for a text literal | `literal_copied_then_owned`, `literal_matched_then_owned` |
 | `end_calls` in [calls.lyr](../../lyren/elaborate/calls.lyr), for a function that holds a literal | `literal_held_then_owned` |
 | `lent_literal_type` in [places.lyr](../../lyren/elaborate/places.lyr) | `view_of_literal` |
 | `refuse_brief` in [lasting.lyr](../../lyren/elaborate/lasting.lyr), for an owner without a name | `loan_past_expression`, `loan_past_arm`, `loan_past_turn` and `loan_past_body` |
 | `keeps_kept` in [function_regions.lyr](../../lyren/elaborate/function_regions.lyr) | `partial_arms`, `partial_two`, `partial_field` |
 | `hand_notes` in [loanless.lyr](../../lyren/elaborate/loanless.lyr), for a type that is copied, kept or sent | `copied_box`, `state_any_loan`, `own_entry_owner` and the others with these names |
-| `keeps_neither` in [loanless.lyr](../../lyren/elaborate/loanless.lyr) | `callback_kept_function`, `callback_kept_function_value` |
+| `ask_callback` in [loanless.lyr](../../lyren/elaborate/loanless.lyr) | `callback_kept_function`, `callback_kept_function_value` |
 | `letter_sent` in [sent.lyr](../../lyren/elaborate/sent.lyr), for a parameter whose note nobody sees | `own_entry_local`, `own_entry_polymorphic` |
 | `keep_numbers` in [open_numbers.lyr](../../lyren/elaborate/open_numbers.lyr) | `number_leaves_function` and the others with `number_leaves` |
-| `pairs_agree` in [open_numbers.lyr](../../lyren/elaborate/open_numbers.lyr) | `pair_opened_by_generic` |
+| `unify_products` in [open_numbers.lyr](../../lyren/elaborate/open_numbers.lyr) | `pair_opened_by_generic` |
 
 A new refusal needs a program that meets it. Take the refusal out once. If no test
 fails, the attack is missing.
