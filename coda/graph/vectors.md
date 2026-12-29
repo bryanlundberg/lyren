@@ -161,6 +161,20 @@ the loop.
   in order before the next load or the end of the round, so the same
   lane still sees the last write. A gap of 16 also needs no test.
 
+  Use [entry intervals](checks.md#short-loops) to rule out each order
+  separately. Let x range over a..b and y over c..d. For y to follow x
+  by 1 through 15 bytes, the reverse distance x - y must reach one of
+  the greatest 15 words. Start at b - c modulo 2^32. If this already
+  hits, keep the order. Otherwise the difference can decrease by up to
+  b - a and then by d - c. It can hit only by going below zero.
+  [Subtract each width separately](bounds.lyr) because their sum may
+  need 33 bits. Overlap between the intervals can still give equal
+  starts without a hazard in one direction.
+
+  Save two words per stream in the 128 bytes that the writer later
+  uses for 32 pending stores. All pairs are settled before the first
+  store waits. See [bounded addresses](../../tests/compiler/coda/graph/loops.md#bounded-addresses).
+
   Even a variable gap can miss the whole interval. Shift the distances
   at risk to start at zero with the same bias as the generated test.
   For one order subtract 1 and compare with 14. For both orders add 15

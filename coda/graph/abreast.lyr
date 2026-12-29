@@ -38,6 +38,8 @@ let env.package.graph.rings
 
 let env.package.graph.affine
 
+let env.package.graph.bounds
+
 let env.package.graph.even
 
 let env.package.graph.even.(by, unknown, by_value, is_steady)
@@ -92,6 +94,10 @@ let most_tests        := 40
 
 // The first place behind the tables.
 let {pub} table_end := tests + test_size * most_tests
+
+// Two words per stream during pairing. The writer later uses the
+// same 128 bytes for 32 pending stores, starting with an empty list.
+let {pub} starts := table_end + 2
 
 // So many instructions of the loop are looked at, and it can bring so many values.
 let most_steps  := 512
@@ -399,7 +405,11 @@ let note_stream : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> bool :=
       | count -> (
         // Equal strides make the first difference valid on every turn.
         let outer := affine.form b address;
-        let (base, scale, offset) := affine.incoming b (cells.load4 b entry) outer;
+        let form  := affine.incoming b (cells.load4 b entry) outer;
+        let (base, scale, offset) := form;
+        let (low, high) := affine.interval b form;
+        let _ := cells.store4 b (starts + 8 * count) low;
+        let _ := cells.store4 b (starts + 8 * count + 4) high;
         let _ := cells.clear b row (row + stream_size);
         let _ := cells.store b row address;
         let _ := cells.store  b (row + 2)  k;
@@ -441,8 +451,8 @@ let each_pair : bytes -> u32 -> u32 -> bool :=
     | count when k < count     -> (
       let x     := stream i;
       let y     := stream k;
-      let there := is_before b x y;
-      let back  := is_before b y x;
+      let there := at_risk b i k;
+      let back  := at_risk b k i;
       let fine  := match true with
         | _ when both there back -> asks b x y i k both_orders
         | _ when there           -> asks b x y i k 0
@@ -454,6 +464,18 @@ let each_pair : bytes -> u32 -> u32 -> bool :=
     )
     | count when i + 2 < count -> each_pair b (i + 1) (i + 2)
     | _                        -> true
+
+// Equal strides preserve each possible difference beyond the first
+// turn. Rule out each order separately before combining tests.
+let at_risk : bytes -> u32 -> u32 -> bool :=
+  | b i k -> match is_before b (stream i) (stream k) with
+    | false -> false
+    | true  -> (
+      let x := starts + 8 * i;
+      let y := starts + 8 * k;
+      bounds.can_follow (cells.load4 b x) (cells.load4 b (x + 4))
+        (cells.load4 b y) (cells.load4 b (y + 4)) 15
+    )
 
 // Whether an access of one stream comes before one of another, and one of the two writes.
 let is_before : bytes -> u32 -> u32 -> bool :=

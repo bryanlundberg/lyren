@@ -161,6 +161,29 @@ Check the last stored word or the result of the early exit in
 [remaining_actions.txt](remaining_actions.txt) and [vectors.txt](vectors.txt).
 The last check in `test` fails for a limit of 18 and passes for 19.
 
+## Bounded addresses
+
+Compare [bounded_lanes](modules/bounded_lanes.coda) before and
+[after](modules/bounded_lanes_less.coda) `abreast`. See the
+[pass requests](remaining.txt), [actions](remaining_actions.txt)
+and [vector runs](vectors.txt). For every pair of sampled intervals
+[distances.lyr](distances.lyr) shifts one interval by each distance
+from 1 to 17 and checks intersection on the circle.
+
+- In `apart` the least gap is 16. Moving the second stream back one
+  byte needs a test. In `touch` the greatest gap is zero.
+- In `forward` the gap can be 0..14. Even with both orders only
+  the forward test remains. In `reverse` keep the other direction.
+  In `wrap` the first address can approach 2^32 from below and the
+  second from above zero. Keep a test across this boundary.
+- For `unknown` with inputs 19 and 0, the addresses are 18 and 23.
+  The byte 9 moves five bytes per overlapping copy and reaches byte
+  58. The load at 55 reads 9 in its high byte.
+- In `bands` the eleven streams start in separate 128-byte intervals
+  spaced 4,096 bytes apart. None of the 55 pairs needs a test. Run
+  1,024 turns with inputs i for i from 0 through 10. The word 160
+  bytes after the first start must be 1. With four turns it stays zero.
+
 ## Masked addresses
 
 Compare [masked_lanes](modules/masked_lanes.coda) and the
