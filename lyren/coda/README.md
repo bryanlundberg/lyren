@@ -172,7 +172,7 @@ A constant of another type, as a record with an array, is made again at each loa
 | `i33`..`i64` | `i64`, sign-extended in high bits |
 | `u128`, `i128` | Two `i64`, the low half first. The division of an `i128` and the checked operations of both refuse |
 | `f32`, `f64` (strict `float 32`, `float 64`; literals, `+`, `-`, `*`, `/`, `<`, `>`, `<=`, `>=`, `f32.round` and `f64.round` on supported integers, `ieee.equal`, `bits.equal`, `bits.{u32,u64,f32,f64}`) | Coda [F1](../../coda/graph/floats.md) `f32` and `f64` (`const`, `fadd`/`fsub`/`fmul`/`fdiv`, `feq`/`flt`/`fle`, `from_u`/`from_s`, `bits`/`from_bits`); flat-memory loads/stores round-trip through `bits`/`from_bits`; Program mode formats finite, subnormal, `-0`, `inf`, `-inf`, and `nan` values matching `lyr exec`. `float 16`, `float 128`, `fast f32`/`fast f64`, and `fma` refuse cleanly |
-| `simd t n` for the integers of 8 to 64 bits, `f32` and `f64`, masks, all operations but `simd.count_true` | As many `v128` as the lanes fill, with the [vector forms](../../coda/graph/vectors.md) of Coda, see [below](#vectors-of-lanes) |
+| `simd t n` for the integers of 8 to 64 bits, `f32` and `f64`, masks and direct comparisons of `simd.count_true` | As many `v128` as the lanes fill, with the [vector forms](../../coda/graph/vectors.md) of Coda, see [below](#vectors-of-lanes) |
 | Flat tuples and labeled products `(a, b)`, `(x := a, y := b)` | Concatenated words (multiple inputs/results) |
 | Records & `new t` (including constructor clauses `new t with \| ...`) | Flattened field words in declaration order; `new t` without clauses is zero-cost, while `new t with \| ...` lowers each input-head candidate group to an internal Coda function; supports default initializers, field projection `r.x`, also of `new (x : t)`, and record/`new` patterns |
 | `option t` | `(i32 tag, <t words>)` (`0` = `none` with zeroed payload, `1` = `some`) |
@@ -253,7 +253,13 @@ the same result. A root bound earlier can have other readers and stays
 a vector. See [lane_orders](../../tests/compiler/coda/next/lane_programs.txt)
 for a change of shape and the one-lane root in `env.std.math.sqrt`.
 
-These are refused: `simd.count_true`, whose `nat` has no form here, lanes of `u128`, `f16` and
+A comparison can use `simd.count_true` directly against another count or a
+natural literal that fits in 32 bits, in either order. The count is at most
+the number of lanes. [lanes.lyr](lanes.lyr) masks unused bits just as for
+`simd.any` and adds pairs of counts until each word has one total.
+Returning the `nat` or storing it still needs a representation for exact numbers.
+
+The filter also refuses lanes of `u128`, `f16` and
 `fast f32` as `unsupported type`, and an exported function that takes or gives a vec. A
 program with vecs goes to WebAssembly, x86-64 and aarch64, since the lowerers for other
 processors [do not have them](../../coda/graph/vectors.md#the-other-tools) yet.

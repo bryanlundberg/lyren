@@ -219,6 +219,9 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    [lane_tests.lyr](../../../../.x/lane_tests.lyr) runs each program as a component in Wasmtime
    and compares its `main`. `lane_wide` has vecs of 256 and 512 bits. `lane_features` asks for
    [AVX2](../../../../lyren/coda/README.md#features-of-the-processor) and gives the same on both ways.
+   `lane_counts` compares the frequencies of two bytes in 17 lanes. Nine ones,
+   seven twos and one three leave no zero, even when the final register has
+   empty lanes. The 17 equal lanes in a self-comparison must all count.
    `lane_scan` finds where the plain part of a JSON string ends, 16 bytes at a time from a
    running place of a slice. Its rows put an end into the first and the last lane, the second
    block and the tail, and quotes right outside of the slice. A block that is taken for a hit

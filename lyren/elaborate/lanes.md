@@ -86,8 +86,10 @@ be that of a register.
 | Coda for riscv64, loongarch64, ppc64le, s390x or a board | [`unsupported vector`](../../coda/graph/vectors.md#the-other-tools) |
 
 Compiled code has no scalar form to fall back on. `next_coda` refuses
-[some forms](../coda/README.md#vectors-of-lanes), among them `simd.count_true` and lanes
-of 128 bits. `lyr build` then tries the [generator](../generate/README.md), which has no
+[some forms](../coda/README.md#vectors-of-lanes), including a stored count and lanes
+of 128 bits. Direct comparisons of `simd.count_true` can run in Coda when the
+other side is another count or a natural literal that fits in 32 bits.
+On refusal `lyr build` tries the [generator](../generate/README.md), which has no
 vectors, and answers `N38`. With `--memory` it asks the generator alone. A suite with
 [env.std.testing](../std/next/testing.md) needs the generator too, so `lyr test` gives
 `N38` for one with a vector.

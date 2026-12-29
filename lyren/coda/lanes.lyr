@@ -301,7 +301,63 @@ let lower_masks_join : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32
       )
   )
 
-// simd.any and simd.all, with one bit for each lane.
+// A count fits in the number of lanes. Keep it local to a comparison,
+// where neither operand needs a representation for an arbitrary nat.
+let compare_lane_counts :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right mode at -> (
+    let lm := counted_mask b e (unwrapped b left);
+    let rm := counted_mask b e (unwrapped b right);
+    match lm + rm with
+      | 0 -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let x := count_operand b e f left  lm at;
+        let y := count_operand b e f right rm at;
+        match true with
+          | _ when opposite (ir_goes_on e f) -> (0, 0)
+          | _ when mode = 4 -> ir_vlist_one e f (emit_binary e f op_eq x y at) at
+          | _               -> lower_int_order e f x y (prim type_u32) mode at
+      )
+  )
+
+// Recognize the prelude operation by its checked meaning, also when a
+// local function or a field would have the same spelling.
+let counted_mask : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node_kind b node = tree_apply with
+    | false -> 0
+    | true  -> (
+      let head := first_child b node;
+      match true with
+        | _ when opposite (cl_is_prelude_select b e head) -> 0
+        | _ when opposite (coda_prelude_code b e (first_child b head) = 82) -> 0
+        | _ -> match lanes_call_of b head with
+          | counts_lanes -> next_sibling b head
+          | _            -> 0
+    )
+
+let count_operand : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node mask at -> match true with
+    | _ when opposite (ir_goes_on e f) -> 0
+    | _ when 0 < mask -> (
+      let (vs, _) := lower_lanes_question b e f mask 2 at;
+      match ir_goes_on e f with
+        | true  -> ir_vlist_at f vs
+        | false -> 0
+    )
+    | _ -> (
+      let n := unwrapped b node;
+      match node_kind b n = tree_number with
+        | false -> unsupported e missing_expression at
+        | true  -> (
+          let (ok, low, high) := coda_parse_unsigned b n;
+          match true with
+            | _ when opposite ok -> unsupported e missing_expression at
+            | _ when high = 0    -> emit_const32 e f low at
+            | _                  -> unsupported e missing_expression at
+        )
+    )
+
+// Mode 0 asks for any lane, 1 for all, and 2 for the count.
 let lower_lanes_question : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f mask how at -> (
     let (ty, vs) := laned_operand b e f mask at;
@@ -320,7 +376,8 @@ let ask_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let own  := ask_word e f how (ir_vlist_at f vs) per left at;
     let join := match how with
       | 0 -> op_or
-      | _ -> op_and;
+      | 1 -> op_and
+      | _ -> op_add;
     match per < left with
       | true  -> (
         let rest := ask_words e f how (vs + 1) per (left - per) at;
@@ -342,8 +399,24 @@ let ask_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> bits;
     match how with
       | 0 -> emit_binary e f op_ne held (emit_const32 e f 0 at) at
-      | _ -> emit_binary e f op_eq held full at
+      | 1 -> emit_binary e f op_eq held full at
+      | _ -> sum_lane_bits e f held per 1 at
   )
+
+// The low 2, 4, 8 or 16 bits hold the active lanes. Add adjacent groups
+// in parallel. Each group has room for its own count, so no carry crosses.
+let sum_lane_bits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f bits per width at -> match width < per with
+    | false -> bits
+    | true  -> (
+      let mask  := emit_const32 e f (65535 / (1 + coda_pow2 width)) at;
+      let shift := emit_const32 e f width at;
+      let high  := emit_binary e f op_shr_u bits shift at;
+      let lo    := emit_binary e f op_and   bits mask  at;
+      let hi    := emit_binary e f op_and   high mask  at;
+      let sum   := emit_binary e f op_add   lo   hi    at;
+      sum_lane_bits e f sum per (width * 2) at
+    )
 
 let lower_lanes_root : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f node at -> (
