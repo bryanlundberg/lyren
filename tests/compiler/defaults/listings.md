@@ -155,10 +155,14 @@ unchanged. Now the comparator reports `rows: duplicate field` and exits 1.
 
 The [group controls](probes/probes.lyr) repeat each of `id`, `scenario`,
 `neighbor`, `status`, `rule` and `feature` with a conflicting value, the
-same value and an empty string. A space before the colon is allowed.
+same value and an empty string. On either side of a field colon, skip
+spaces, horizontal tabs and carriage returns. LF ends the row. This
+does not change which bytes can separate words in a verdict.
 The positive case uses `"id"` as a scenario description as well as a key.
-Only a key introduces a field. The reader still checks string syntax,
-so a missing closing quote has its own diagnostic.
+Only a key introduces a field. The [controls](controls.lyr) repeat
+`status` with a tab before the second colon or a carriage return before
+the first. Previously both inputs could produce the original listing.
+A missing closing quote still has its own diagnostic.
 
 Run `groups DIR/ --controls` after building the comparator and the
 request filter. This includes `groups DIR/ --copies`, which can also run

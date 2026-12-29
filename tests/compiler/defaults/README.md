@@ -369,7 +369,8 @@ fixtures with a marker in the middle of a line. In the input of exactly
 leave the row pending. Adding a newline must fail before any row prints.
 
 A quoted word such as `"status"` used as a value before the key does not
-select the field. A key needs a following colon, with optional spaces.
+select the field. A key needs a following colon. Spaces, tabs and CR
+can surround that colon. LF still ends the row.
 A missing key gives the empty span. An empty verdict word cannot match
 a missing or empty status, even if the rule agrees. An empty header id
 also cannot claim a row with a missing or empty id.
