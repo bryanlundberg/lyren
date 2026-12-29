@@ -1,6 +1,10 @@
 // The tree names &, | and ^ by their character codes. Most upper words
 // are zero. Skip the digit operations when either word has no bits set.
-let env.core.num.(u32)
+let env.core.(
+  arith.(div, mod),
+  bool.(bool, false, true),
+  num.(u32),
+)
 
 let {pub} joined_word : u32 -> u32 -> u32 -> u32 :=
   | op x y -> match op with
@@ -11,3 +15,39 @@ let {pub} joined_word : u32 -> u32 -> u32 -> u32 :=
     | 38            -> x & y
     | 124           -> (x | y)
     | _             -> x ^ y
+
+// After moving whole words, the remaining shift is 0 to 31 bits. Compute
+// both powers once per number. Leave the last factor of two separate so
+// that a shift by zero never needs a word holding 2 to the 32.
+let {pub} shift_scales : u32 -> (u32, u32) :=
+  | count -> (
+    let bits := mod count 32;
+    ((u32 1) << bits, (u32 1) << (31 - bits))
+  )
+
+// Each word receives the bits that leave its neighbor. Both divisors
+// from shift_scales are nonzero, including on a whole-word shift.
+let {pub} raised_word : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | own below scale rest -> match rest with
+    | 0 -> own
+    | _ -> own * scale + div (div below rest) 2
+
+let {pub} lowered_word : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | own above scale rest -> match scale with
+    | 0 -> own
+    | _ -> div own scale + above * rest * 2
+
+// The caller checks the count against the width and supplies the sign
+// extension in fill. A whole word crosses the boundary at count 32.
+let {pub} shifted_pair : u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
+  | low high fill count left -> (
+    let (scale, rest) := shift_scales count;
+    match left with
+      | true when count < 32 -> (low * scale, raised_word high low scale rest)
+      | true                 -> (0, low * scale)
+      | false when count < 32 -> (
+        lowered_word low  high scale rest,
+        lowered_word high fill scale rest
+      )
+      | false -> (lowered_word high fill scale rest, fill)
+  )
