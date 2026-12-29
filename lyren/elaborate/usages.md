@@ -86,6 +86,19 @@ An inferred `f` never brings a duty. The arguments tell it, and a clause may
 `f a` before that. So `lose (good ())` with a `result (linear token) u8` is `unsupported
 generic` as well, and braces say it where the function hands the value on.
 
+## Passing a callback to a traversal
+
+The body of each [visit](../.x/tests/inference/usage/calls.lyr) calls its callback
+once per element of a fixed array. An empty visit drops a captured ticket. A visit
+with one element lets the callback consume the ticket, and a visit with two elements
+requires a callback that can run twice (INF.USE.036–039).
+
+A linear capture also requires a call on every path. The [call count](calls.md#inputs)
+bounds how often a callback may run, so it cannot by itself rule out a skipped call.
+[close_duties](duties.lyr) stops at the partial application that would capture a
+linear value, before the visit can take it (INF.USE.017–019). Passing the linear
+state explicitly lets the checker follow each use in the body (INF.USE.029–031).
+
 ## In a type
 
 The usage is a part of the function type. `(v @ 0 : u32) -> u32` takes no function
