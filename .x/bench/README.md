@@ -52,9 +52,10 @@ buffer. It truncates both times to tenths of a millisecond and uses the
 upper middle sample for an even run count. A missing program gives ` |`.
 The reader requires a stride of whole words. Only the requested row
 has to fit, so a partial following row does not hide a complete one.
-The library report passes the four readings by value to one 96-byte
-buffer. Each cell starts at the previous end. An invalid cell makes the
-whole write return zero before any part of the row is published.
+The reports pass readings by value to a single output buffer. The
+library needs 96 bytes for four cells and AWFY needs 168 for seven.
+Each cell starts at the previous end. An invalid cell makes the whole
+write return zero before any timing cells are published.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_cells.lyr`
 to check the exact text, sample selection and short buffers.
 

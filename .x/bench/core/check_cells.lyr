@@ -7,8 +7,8 @@ let env.core.(
   result.(err, ok),
   text.(str),
 )
-let env.cells.(cell_into, library_cells_into)
-let env.samples.(library_readings, readings)
+let env.cells.(awfy_cells_into, cell_into, library_cells_into)
+let env.samples.(awfy_readings, library_readings, readings)
 let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
 
 let storage := arena 2048
@@ -121,7 +121,7 @@ let library : () -> exit / alloc, fail problem, state, diverge :=
           )
           | _  -> false;
         match a ∧ b ∧ c ∧ d ∧ row ∧ limits out with
-          | true  -> success
+          | true  -> harnesses ()
           | false -> failure 1
       )
       | _         -> failure 1
@@ -145,5 +145,56 @@ let limits : mut (vec u8) -> bool / state :=
     match (missing, short, exact, out[95], out[96]) with
       | (0, 0, 96, 124, 91) -> true
       | _                   -> false
+  )
+  | _                          -> false
+
+// The original and ported tools can leave holes in either group.
+let harnesses : () -> exit / alloc, fail problem, state, diverge :=
+  | () -> (
+    let data : vec u8 := mut (vec.empty_in storage ());
+    let out  : vec u8 := mut (vec.empty_in storage ());
+    column 1 1000 data;
+    column 0 2000 data;
+    column 3 3000 data;
+    column 4 4000 data;
+    column 0 5000 data;
+    column 6 6000 data;
+    column 7 7000 data;
+    pad out 43;
+    match (vec.len data, vec.len out) with
+      | (56, 172) -> (
+        let short   := awfy_readings data[0..55] 8;
+        let missing := awfy_cells_into short (mut out[0..168]);
+        let cells   := awfy_readings data[0..56] 8;
+        let row     := awfy_cells_into cells (mut out[0..168]);
+        let text    := match str.from_utf8 out[0..64] with
+          | ok " 1.0 (1.0) | | 3.0 (3.0) | 4.0 (4.0) | | 6.0 (6.0) | 7.0 (7.0) |" ->
+            true
+          | _ -> false;
+        match (missing, row, text, harness_limits out) with
+          | (0, 64, true, true) -> success
+          | _                   -> failure 1
+      )
+      | _         -> failure 1
+  )
+
+let column : u32 -> u32 -> mut (vec u8) -> () / alloc, fail problem, state :=
+  | handle us data -> (
+    put_u32 little handle data;
+    put_u32 little us     data
+  )
+
+let harness_limits : mut (vec u8) -> bool / state :=
+  | out when 172 ≤ vec.len out -> (
+    let max     := (true, 1, 4294967295, 4294967295);
+    let first   := (max,   max, max, max);
+    let all     := (first, max, max, max);
+    let invalid := (first, (false, 0, 0, 0), max, max);
+    let missing := awfy_cells_into invalid (mut out[0..168]);
+    let short   := awfy_cells_into all     (mut out[0..167]);
+    let exact   := awfy_cells_into all     (mut out[0..168]);
+    match (missing, short, exact, out[167], out[168]) with
+      | (0, 0, 168, 124, 91) -> true
+      | _                    -> false
   )
   | _                          -> false
