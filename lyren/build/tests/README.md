@@ -119,7 +119,10 @@ the library and the suite must work. A program is built with each variant of a
 module, and one that has both must stop with `E59`. A program is also built with
 each variant of the directory [system](modules/app/system/), and one that mixes
 them must stop with `E66`. The same holds for [host](modules/app/host/), whose variants
-are packages. The image of the program must
+are packages. The interface filter joins 1,024 files from one variant and
+checks two directories that share an index slot. If both mix variants,
+the diagnostic names the pair whose first file occurs earliest.
+The image of the program must
 stay the same if its `deps` have another order. Then each edit that leaves an
 import or a scope without its module or name must stop the build with `E26` at
 that place. Two functions written in blocks can each have a step of one name,

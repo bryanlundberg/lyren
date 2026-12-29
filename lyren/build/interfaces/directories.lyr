@@ -5,20 +5,31 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
-let env.package.interfaces.input.(load, stop, store, unit_rows)
+let env.package.interfaces.input.(at_names, load, stop, store, unit_rows)
 let env.package.interfaces.scan.(common_prefix, last_name, refuse_beside)
 
-// A unit takes all files of such a directory from one variant. So refuse the first
-// one that is not of the same variant as a file before it.
+// Keep the first file of each directory. If two directories mix, report
+// the one whose first file came earliest, even if it mixed later.
 let {super} check : bytes -> u32 -> u32 :=
-  | b p -> match p with
-    | 0 -> 0
+  | b p -> (
+    let _ := collect b p 0 0;
+    release b p
+  )
+
+let collect : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p first other -> match p with
+    | 0 when first = 0 -> 0
+    | 0                -> refuse_beside b "E66" other (load b (first + 12))
     | _ -> (
-      let _ := match variant_of b p with
+      let _     := store b (path_slot b (load b (p + 15)) 0) p;
+      let prior := match variant_of b p with
         | 0 -> 0
-        | _ -> check_others b p (load b p);
-      let _ := store b (path_slot b (load b (p + 15)) 0) p;
-      check b (load b p)
+        | v -> mixed_with b p v;
+      match prior with
+        | 0                -> collect b (load b p) first other
+        | _ when first = 0 -> collect b (load b p) prior p
+        | _ when prior < first -> collect b (load b p) prior p
+        | _                    -> collect b (load b p) first other
     )
 
 // After ingest the unit numbers have served their purpose. Remember the
@@ -31,37 +42,59 @@ let {super} path_slot : bytes -> u32 -> u32 -> u32 :=
     | x when x < 32 -> unit_rows + h % 65536 * 3
     | x             -> path_slot b (i + 1) (h * 31 + x)
 
-let check_others : bytes -> u32 -> u32 -> u32 :=
-  | b p q -> match q with
-    | 0 -> 0
-    | _ -> (
-      let _ := match q with
-        | _ when is_mix b p q -> refuse_beside b "E66" q (load b (p + 12))
-        | _                   -> 0;
-      check_others b p (load b q)
-    )
-
-// Whether two files are of two variants in one directory. The name of the package
-// stands in front of a path, with a colon between them.
-let is_mix : bytes -> u32 -> u32 -> bool :=
-  | b p q -> (
-    let one    := variant_of b p;
-    let two    := variant_of b q;
-    let start  := last_name b (load b (p + 12) - 1);
-    let other  := last_name b (load b (q + 12) - 1);
-    let length := one - start;
-    match two with
-      | 0 -> false
-      | _ when two - other = length -> match common_prefix b start other length with
-        | true  -> are_two b one two
-        | false -> false
-      | _                           -> false
+// Before enter_files the name table and the two links for public
+// functions are empty. Use them for bucket heads, collision links and
+// variant offsets. A bucket match alone never identifies a directory.
+let mixed_with : bytes -> u32 -> u32 -> u32 :=
+  | b p v -> (
+    let start := last_name b (load b (p + 12) - 1);
+    let slot  := directory_slot b start v 0;
+    let head  := load b slot;
+    match find_directory b start (v - start) head with
+      | 0 -> (
+        let _ := store b (p + 18) head;
+        let _ := store b (p + 21) v;
+        let _ := store b slot p;
+        0
+      )
+      | q -> match common_prefix b v (load b (q + 21)) (past b v - v) with
+        | true  -> 0
+        | false -> q
   )
 
-let are_two : bytes -> u32 -> u32 -> bool :=
-  | b one two -> match common_prefix b one two (past b one - one) with
-      | true  -> false
-      | false -> true
+let directory_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end h -> match i with
+    | _ when i = end -> at_names + h % 8192 * 3
+    | _              -> directory_slot b (i + 1) end (h * 31 + get (b, i))
+
+// Include the package name and the slash just before the variant.
+let find_directory : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start n q -> match q with
+    | 0 -> 0
+    | _ -> (
+      let other := last_name b (load b (q + 12) - 1);
+      let next  := load b (q + 18);
+      match load b (q + 21) - other with
+        | m when m = n -> match common_prefix b start other n with
+          | true  -> q
+          | false -> find_directory b start n next
+        | _            -> find_directory b start n next
+    )
+
+let release : bytes -> u32 -> u32 :=
+  | b p -> match p with
+    | 0 -> 0
+    | _ -> (
+      let _ := match load b (p + 21) with
+        | 0 -> 0
+        | v -> (
+          let start := last_name b (load b (p + 12) - 1);
+          let _     := store b (directory_slot b start v 0) 0;
+          let _     := store b (p + 18) 0;
+          store b (p + 21) 0
+        );
+      release b (load b p)
+    )
 
 // Where the name of the variant starts in the path of the file p, or 0.
 let {super} variant_of : bytes -> u32 -> u32 :=

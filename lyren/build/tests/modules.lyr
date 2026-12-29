@@ -12,6 +12,7 @@ let main : u32 -> u32 :=
     let _      := build_cases driver work;
     let _      := variant_cases driver work;
     let _      := directory_cases driver work;
+    let _      := many_variants (under (arg 1) "interfaces");
     let _      := package_cases driver work;
     let _      := axiom_cases driver work;
     let _      := ledger_bytes driver work;
@@ -77,6 +78,60 @@ let directory_cases : u32 -> u32 -> u32 :=
     let _     := edit dir "app/.config.lyr" "[\"system\", " "[";
     let print := "app/system/linux/print.lyr:3:24  error[E26]";
     refuses driver dir "\tbuild\t//app:greet_linux" print
+  )
+
+// One variant with 1,024 files used up the filter's budget comparing
+// every pair. Check the entire joined unit, including the last import.
+let many_variants : u32 -> u32 :=
+  | tool -> (
+    let body  := literal "let main := | (_ : u32) -> 0\n";
+    let uses  := literal "let env.core.num.(u32)\nlet env.package.arch.p1\n";
+    let code  := append uses body;
+    let head  := literal "65535\t1\t%kit:main.lyr\n";
+    let count := append (digits (length code)) (literal "\n");
+    let root  := cat head count code;
+    let (rows, output) := variant_rows 1 1025;
+    let input := cat (literal "B") rows root;
+    let main  := literal "                      \nlet env.deps.kit.arch.p1\n";
+    let want  := cat (literal "\n") output (append main body);
+    let got   := run_filter tool input;
+    let _     := ensure (same got want) "Changed the joined variant files.\n";
+    mixed_directories tool root
+  )
+
+let variant_rows : u32 -> u32 -> (u32, u32) :=
+  | i end -> match end - i with
+    | 1 -> (
+      let id   := digits i;
+      let file := cat id (literal "\t1\t^arch\t%kit:arch/linux/p") id;
+      let name := literal "\nlet env.module := env.deps.kit.arch.p";
+      (append file (literal ".lyr\n0\n"), cat name id (literal "\n"))
+    )
+    | _ -> (
+      let mid := (i + end) / 2;
+      let (left, a) := variant_rows i mid;
+      let (right, b) := variant_rows mid end;
+      (append left right, append a b)
+    )
+
+// v59 and v1500 share a bucket. The first file still decides which
+// conflict to report, even though another pair conflicts sooner.
+let mixed_directories : u32 -> u32 -> u32 :=
+  | tool root -> (
+    let a    := literal "B1\t1\t^v59\t%kit:v59/linux/p1.lyr\n0\n";
+    let b    := literal "2\t1\t^v1500\t%kit:v1500/arm/p2.lyr\n0\n";
+    let c    := literal "3\t1\t^v1500\t%kit:v1500/arm64/p3.lyr\n0\n";
+    let d    := literal "4\t1\t^v59\t%kit:v59/darwin/p4.lyr\n0\n";
+    let rows := cat a b c;
+    let _    := mixed_result tool (append rows root) "3\tE66@0 v1500/arm/p2.lyr\n";
+    mixed_result tool (cat rows d root) "4\tE66@0 v59/linux/p1.lyr\n"
+  )
+
+let mixed_result : u32 -> u32 -> bytes -> u32 :=
+  | tool input want -> (
+    let _ := ensure (filter_status tool input = 1) "Expected mixed variants.\n";
+    let _ := ensure (length (stream 2) = 0) "Unexpected variant stderr.\n";
+    ensure (is (stream 1) want) "Wrong pair of mixed variants.\n"
   )
 
 // The variants can be packages of their own. Their files lie in the directory that the
