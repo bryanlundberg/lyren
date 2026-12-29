@@ -8,10 +8,10 @@
 // value, as 1.5 and 1.50, and order calls them equal. The names of currencies are
 // not here.
 let env.core.(
-  arith.(checked, div),
+  arith.(bits, checked, div),
   bool.(bool, false, true),
   mem.(ref),
-  num.(i64, u32, u64, u128),
+  num.(f64, i64, u32, u64, u128),
   option.(none, option, some),
   result.(err, ok, result),
   text.(str, string),
@@ -19,6 +19,7 @@ let env.core.(
 let env.std.(
   cmp,
   num.(too_large),
+  num.rational,
   num.u128.(
     added, divided, joined, low, negative, positive, side, sign, signed, size, turned
   ),
@@ -54,6 +55,57 @@ let {pub} of : u32 -> i64 -> result decimal cause :=
   | p n -> match p < 19 with
     | true  -> ok (decimal (units := n, places := p))
     | false -> err out_of_range
+
+// Round the value stored in x once, at p decimal places. Either zero
+// gives zero units. A NaN or infinity cannot be a decimal.
+let {pub} of_f64 : rounding -> u32 -> f64 -> result decimal cause :=
+  | _ p _ when 18 < p -> err out_of_range
+  | how p x -> (
+    let word := bits.u64 x;
+    let s    := match word >> 63 with
+      | 0 -> positive
+      | _ -> negative;
+    binary (of_size how s) s p (word & 0x7fffffffffffffff)
+  )
+
+// For a normal input with exponent field e and significand m, the
+// unrounded units are m * 10^p * 2^(e - 1075). The product has at
+// most 113 bits. Shifting it right by 114 or more leaves less than
+// half a unit, as does any subnormal. Above e = 1086 even p = 0
+// overflows. That leaves at most eleven places to shift left.
+let binary : rounding -> sign -> u32 -> u64 -> result decimal cause :=
+  | _ _ p 0 -> of p 0
+  | how s p word -> match u32 (word >> 52 & 2047) with
+    | e when 1086 < e -> err out_of_range
+    | e when e ≤ 961  -> finished how s p 0 first_half
+    | e -> (
+      let m := (word & 0xfffffffffffff) + 0x10000000000000;
+      let a := u128 m * u128 (ten_to p);
+      match e with
+        | _ when 1075 ≤ e -> fitted p (s, a << ((e - 1075) & 15))
+        | _ -> (
+          let k    := (1075 - e) & 127;
+          let q    := a >> k;
+          let r    := a - (q << k);
+          let half := u128 1 << ((k - 1) & 127);
+          finished how s p q (relative r half)
+        )
+    )
+
+let relative : u128 -> u128 -> position :=
+  | 0 _ -> exact
+  | r half when r    < half -> first_half
+  | r half when half < r    -> second_half
+  | _ _ -> middle
+
+// The nearest f64, choosing the even neighbor at a tie. Keep the
+// integer numerator and denominator until the ratio itself rounds.
+let {pub} near : ref decimal -> result f64 cause :=
+  | x when x.places < 19 -> (
+    let r := rational.ratio (top := x.units, low := ten_to x.places);
+    ok (rational.near r)
+  )
+  | _                    -> err out_of_range
 
 // x + y with the places of the longer one, as in x |> plus y, and likewise x - y.
 // Units of the same places add as they are, without a step over 64 bits.

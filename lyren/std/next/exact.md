@@ -174,6 +174,8 @@ value ("41.83", "3 pay 10.46, others 10.45")
 | --- | --- |
 | `read text` | The decimal in a text such as `"-12.90"`, with the places that it writes |
 | `of p n` | The decimal of `n` units with `p` places |
+| `of_f64 rounding p x` | The binary value of `x` rounded once to `p` decimal places |
+| `near x` | The nearest `f64`, choosing the even neighbor at a tie |
 | `plus y x`, `less y x` | `x + y` and `x - y`, exactly, with the places of the longer one |
 | `times y x` | `x * y`, exactly, with the places of both together |
 | `times_rounded rounding p y x` | `x * y` rounded once to `p` places |
@@ -213,6 +215,25 @@ When `times` fits, rounding its result gives the same answer.
 - `read` gives a [problem](parse.md) for a text that is no decimal. A digit stands on both
   sides of the point, no comma is one, and more than 18 places are too large.
 - A decimal knows no currency.
+
+### Binary readings
+
+Use `x |> decimal.of_f64 half_to_even 2` when the input is an `f64`.
+The binary value of `2.675` lies just below the decimal midpoint, so the
+[amount to split](../../../tests/next/decimal/binary.lyr) is 2.67.
+Multiplying by 100 first would lose that distinction. If the input is
+the text `"2.675"`, use `decimal.read` to keep the exact decimal midpoint.
+
+The conversion multiplies the significand by 10^p as an integer and uses
+the exponent to place the binary point. Only the final units round. Both
+zeros give zero units. A NaN, infinity, more than 18 places or units outside
+the signed 64-bit range after rounding give `out_of_range`.
+
+`decimal.near` rounds the ratio of units to 10^p directly, including for
+units too large for an exact `f64`. It returns `ok` with the nearest number
+or `err out_of_range` for more than 18 places. Neither direction allocates.
+
+### Decimal checks
 
 [many.lyr](../../../tests/next/decimal/many.lyr) compares 4,900 answers with those of
 Python's `decimal`, and [edges.lyr](../../../tests/next/decimal/edges.lyr) each rounding

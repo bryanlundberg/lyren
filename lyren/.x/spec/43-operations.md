@@ -370,10 +370,9 @@ Operations give exact numbers or causes. None wraps, fails or allocates.
 | num.T.digits | T | u32 | without a sign |
 | num.T.size | T | U | with a sign |
 
-Clamp gives the number between its first two inputs that is nearest to the third,
-and those two come in either order. Power takes the exponent first. An overflow is
-too_small only where the exact result is below the least number of T. The laws are
-equations between exact numbers, and one with a result holds where that is ok:
+Clamp returns the point nearest its third input between two bounds in either
+order. Power takes the exponent first. Only values below T's minimum give
+too_small. The laws use exact numbers and apply to results when ok.
 
 ```text
 least highest = same
@@ -429,6 +428,7 @@ See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/n
 | simd.load | ref slice[A,N] | lanes[A,N] at [element alignment](35-abi.md#portable-lane-access) |
 | simd.store | lanes[A,N], mut slice[A,N] | unit at [element alignment](35-abi.md#portable-lane-access), beside [others on lanes](35-abi.md#lane-operations) |
 | math.sum | additive identity and operation, iter[A,E] | A / E and operation effects, folding left from the given identity. Reordering needs a checked law and effect independence |
+| [num.decimal.of_f64, near](../../std/next/exact.md#binary-readings) | rounding, u32 p, f64 x or ref decimal | result decimal cause for x rounded once at p places, or result f64 cause for the nearest binary value with ties to even. Reject nonfinite inputs, scales above 18 and rounded units outside i64 with out_of_range |
 | [num.decimal.times_rounded](../../std/next/exact.md#decimals) | rounding, u32 p, ref decimal y, ref decimal x | result decimal cause, round the exact product once to p places. Return out_of_range for input or output scales above 18 or rounded units outside i64 |
 | [num.interval.over](../../std/next/exact.md#intervals) | ref interval y, ref interval x | result interval cause, the tight bounds of x / y, by_zero for an invalid ratio or zero in y, out_of_range for an unrepresentable bound |
 | [num.dual.wide_times, wide_over](../../std/next/math.md#slopes) | ref dual y, ref dual x | dual with the f64 product or quotient and a slope from scaled products with their low parts |

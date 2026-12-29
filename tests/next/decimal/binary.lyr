@@ -1,0 +1,85 @@
+// The value of 2.675 as an f64 is a little below the decimal tie.
+// Rounding to cents gives 267 units. Multiplying by 100 in f64 first
+// would give exactly 267.5 and the wrong total of 268 units.
+let env.core.(
+  arith.(bits),
+  effect.(attempt, fail),
+  num.(f64, i64, u32, u64),
+  result.(err, ok),
+)
+let env.std.(num.decimal, num.decimal.(cause, decimal, half_to_even, rounding))
+
+let main :=
+  | () -> (
+    let shares := with attempt
+      split_charge 2.675;
+    (shares, ties (), tiny (), limits (), nearest ())
+  )
+
+let split_charge : f64 -> (i64, i64, i64, u64) / fail cause :=
+  | x -> (
+    let total  := (x |> decimal.of_f64 half_to_even 2)?;
+    let shares := (total |> decimal.share 2)?;
+    (total.units, shares.smaller.units, shares.larger.units, shares.extra)
+  )
+
+let ties :=
+  | () -> (
+    check half_to_even 2 0.125 12
+      + check half_to_even 2 0.375 38
+      + check decimal.half_to_zero 2 (-0.375) (-37)
+      + check decimal.half_from_zero 2 (-0.125) (-13)
+      + check half_to_even 2 (bits.f64 0x3fbfffffffffffff) 12
+      + check half_to_even 2 (bits.f64 0x3fc0000000000001) 13
+      + check half_to_even 18 0.1 100000000000000006
+  )
+
+let check : rounding -> u32 -> f64 -> i64 -> u32 :=
+  | how p x n -> match x |> decimal.of_f64 how p with
+    | ok d when (d.units = n) ∧ (d.places = p) -> 0
+    | _                                        -> 1
+
+let tiny :=
+  | () -> (
+    check decimal.from_zero 18 (-0.0) 0
+      + check decimal.from_zero 18 0x1p-1074 1
+      + check decimal.to_zero 2 (-0x1p-1074) 0
+      + check decimal.up 0 (-0x1p-1074) 0
+      + check decimal.down 0 (-0x1p-1074) (-1)
+      + check half_to_even 18 0x1p-61 0
+      + check half_to_even 18 0x1p-60 1
+  )
+
+let limits :=
+  | () -> (
+    check half_to_even 0 (-0x1p63) (-9223372036854775808)
+      + check half_to_even 0 0x1.fffffffffffffp62 9223372036854774784
+      + refused 0 0x1p63
+      + refused 18 10
+      + refused 19 0
+      + refused 0 1e999
+      + refused 0 (bits.f64 0x7ff8000000000001)
+  )
+
+let refused : u32 -> f64 -> u32 :=
+  | p x -> match decimal.of_f64 half_to_even p x with
+    | err decimal.out_of_range -> 0
+    | _                        -> 1
+
+// Rounding the units of either large amount before division moves
+// the answer one step. The two whole amounts test both midpoint choices.
+let nearest :=
+  | () -> (
+    back 1 9223372036854775679 0x43a9999999999999
+      + back 18 (-9223372036854775579) 0xc022725dd1d243ab
+      + back 0 9007199254740993 0x4340000000000000
+      + back 0 9007199254740995 0x4340000000000002
+      + back 18 0 0
+      + back 19 0 0
+  )
+
+let back : u32 -> i64 -> u64 -> u32 :=
+  | p n w -> match decimal.near (decimal (units := n, places := p)) with
+    | ok x when (p ≤ 18) ∧ (bits.u64 x = w) -> 0
+    | err decimal.out_of_range when 18 < p  -> 0
+    | _                                     -> 1
