@@ -1,6 +1,6 @@
 # B0 worker leases
 
-The [one-shot worker](distributed.md#delegate-a-b0-compilation) can return
+The [native worker](distributed.md#delegate-a-b0-compilation) can return
 a valid image too late. Place `--lease-ms N` immediately after its absolute
 path. Use a positive decimal of at most nine digits. Each unresolved B0
 compilation gets its own interval. Omit the option to leave the wait and
@@ -23,6 +23,8 @@ Expect the program's `A` and, if the checked reply arrived within a minute,
 failed child or invalid reply goes directly to fallback. Only the client
 publishes. Lease metadata travels with the request and reply. It stays
 out of cache keys, stored decisions, checkpoints and build products.
+The [WASI worker](wasi_worker.md) uses the same lease and store but
+refuses failed or expired dispatches without a local retry.
 
 The [client](worker.lyr) samples [its own clock](native/README.md) before
 dispatch and again after verifying the reply and staging any stored result.
@@ -130,10 +132,12 @@ to trusted coordinators. Anyone able to write it can replace these bytes.
 Only the controller needs the key file. A build validates the public
 record at startup and compares all 128 bytes under the store lock before
 claim, replay, commit or local fallback. The worker protocol carries
-neither the file path nor key bytes. The local child still runs with the
+neither the file path nor key bytes. A native child still runs with the
 client's filesystem permissions. A worker that can read the file can
 exercise control. Isolate untrusted workers from both paths using a
 separate account or sandbox before connecting them to a trusted relay.
+For a trusted compiler that needs only streams, the [WASI worker](wasi_worker.md)
+withholds all host directories from the guest.
 
 Missing or corrupt authority fails closed. An older store or a directory
 created with `mkdir` cannot be adopted. Initialization may leave a key or
@@ -255,8 +259,10 @@ done
   cat tests/dependent/commit_machine.lyr
   sed '/^let initial :/,$d' tests/dependent/cache_lease.lyr
   sed '/^let deliver :=/,$d' tests/dependent/lease_reply.lyr
-  cat tests/dependent/lease_policy.lyr
-} > "$trial/policy.lyr"
+} > "$trial/base.lyr"
+cat "$trial/base.lyr" tests/dependent/lease_guest.lyr > "$trial/guest.lyr"
+"$lyr" check --dependent "$trial/guest.lyr" || exit 1
+cat "$trial/base.lyr" tests/dependent/lease_policy.lyr > "$trial/policy.lyr"
 "$lyr" check --dependent "$trial/policy.lyr" || exit 1
 sed '/^let chain :=/,$d' "$trial/policy.lyr" > "$trial/authority.lyr"
 cat tests/dependent/lease_authority.lyr >> "$trial/authority.lyr"
@@ -266,7 +272,7 @@ cat lyren/std/proof/{numbers,words}.lyr tests/dependent/lease_clock.lyr \
 "$lyr" check --dependent "$trial/clock.lyr"
 ```
 
-Expect six successful checks. [Commit examples](../../tests/dependent/lease_commit.lyr)
+Expect seven successful checks. [Commit examples](../../tests/dependent/lease_commit.lyr)
 expire attempt 1 at tick 2. Its delayed answer cannot displace attempt 2.
 [Control examples](../../tests/dependent/lease_renew.lyr) cover renewal,
 cancellation, rollback, restart and stale requests. The `takeover` proof
@@ -281,6 +287,13 @@ the local dispatch. Even when both match, the original machine must permit
 the finish. This rules out a matching pair for a revoked assignment.
 The proof assumes a checked binding to this request and image. It treats
 nonces as abstract values and assumes no uniqueness theorem about the host.
+
+[lease_guest.lyr](../../tests/dependent/lease_guest.lyr) adds evidence
+that the echoed request key matches. A native retry requires evidence
+that the backend is trusted. `recover isolated` reduces to refusal.
+The positive control admits the current ticket with time remaining.
+The model assumes a checked child exit, framing, a fresh stream and an
+open store. The [WASI tests](wasi_worker.md#checks) cover host behavior.
 
 [lease_policy.lyr](../../tests/dependent/lease_policy.lyr) wraps that
 reply machine. Publication requires evidence for a running generation

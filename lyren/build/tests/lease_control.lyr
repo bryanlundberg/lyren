@@ -122,6 +122,88 @@ let wait_for : bytes -> u32 :=
     cat head (literal leaf) (append wait (literal "/bin/sleep 0.02; done\n"))
   )
 
+// Capture the runtime boundary, including the module descriptor. The
+// WASI suite runs the real guest. Here a stand-in can delay or alter a
+// response while keeping the same valid B0 bytes.
+let guest_cases : u32 -> u32 -> u32 -> u32 :=
+  | driver work clean -> (
+    let exe   := under work "guest runtime";
+    let wasm  := under work "guest module";
+    let first := literal "\x00asm\x01\x00\x00\x00";
+    let _     := save wasm first;
+    let dir   := under work "guest store";
+    let _     := test_store driver dir;
+    let run   := cat driver (literal "\t--b0-wasi\t") exe;
+    let cmd   := cat run (literal "\t") wasm;
+    let use   := cat cmd (literal "\t--lease-ms\t60000\t--lease-store\t") dir;
+    let args  := "\tbuild\t//app:run";
+    let peer  := copy_fixture work "packages" "guest writer";
+    let image := file (under clean ".work/dev/app/run.b0");
+    let _     := save (under peer "image") image;
+    let _     := save_mode exe (runtime_script 0) 448;
+    let _     := prints (trace_to use work "guest.jsonl") peer args "";
+    let _     := reports (file (under work "guest.jsonl")) "lease.committed";
+    let _     := ensure (same first (file (under peer "module"))) "Wrong module.\n";
+    let _     := compare_output clean peer;
+    let next  := copy_fixture work "packages" "guest reader";
+    let _     := save_mode exe (literal "#!/bin/sh\nexit 1\n") 448;
+    let _     := prints (trace_to use work "guest-hit.jsonl") next args "";
+    let _     := reports (file (under work "guest-hit.jsonl")) "lease.replayed";
+    let _     := compare_output clean next;
+    let _     := save wasm (append first (literal "\x00\x02\x01x"));
+    let _     := guest_refusals exe work peer cmd use;
+    let _     := save wasm (literal "not a module");
+    let _     := refuses cmd peer args "Expected a core WebAssembly module.";
+    refuses run peer "\trelative\tbuild" "Expected an absolute WASI module"
+  )
+
+let runtime_script : u32 -> u32 :=
+  | _ -> (
+    let head := literal "#!/bin/sh\nset -e\ntest \"$#\" = 6\n";
+    let opts := literal "[ \"$*\" = 'run -C cache=n -W fuel=60000000000 /dev/fd/3' ]\n";
+    let check := literal "/bin/cat <&3 >module\n/bin/cat >request\n";
+    let echo  := literal "/bin/dd if=request bs=104 count=1\n/bin/cat image\n";
+    cat head opts (append check echo)
+  )
+
+let guest_refusals : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | exe work peer cmd use -> (
+    let args := "\tbuild\t//app:run";
+    let bad  := copy_fixture work "packages" "guest mismatch";
+    let _    := refuses use bad args "No native retry.";
+    let _    := save (under bad "image") (file (under peer "image"));
+    let _    := save (under bad "old")   (file (under peer "request"));
+    let old  := literal "#!/bin/sh\n/bin/dd if=old bs=104 count=1\n/bin/cat image\n";
+    let _    := save_mode exe old 448;
+    let _ := refuses (trace_to use work "guest-old.jsonl") bad args "No native retry.";
+    let log := file (under work "guest-old.jsonl");
+    let _   := reports log "worker.wasi";
+    let _   := reports log "worker.mismatch";
+    let _   := reports log "worker.refused";
+    let _   := ensure (length log < text_at (buffer log) "worker.fallback" 0)
+      "WASI refusal started local C0.\n";
+    let _ := save_mode exe (append (runtime_script 0) (literal "exit 1\n")) 448;
+    let _ := refuses cmd bad args "No native retry.";
+    match file_exists (under bad ".work/dev/app/run.b0") with
+      | true  -> fail "Installed an invalid WASI reply.\n"
+      | false -> 0
+  )
+
+let check_guest : u32 -> u32 -> u32 -> u32 :=
+  | driver work core -> (
+    let proof := file (literal "tests/dependent/lease_guest.lyr");
+    let model := append core proof;
+    let _     := check_model driver work model;
+    let _     := reject_model driver work model
+      "refl) refuse mode" "refl) (retry_natively refl) mode" "error[E37]";
+    let _ := reject_model driver work model
+      "if_current seen wanted" "if_current seen seen" "error[E37]";
+    let _ := reject_model driver work model
+      "answer 1 0) 1 2" "answer 1 0) 1 1" "error[E38]";
+    reject_model driver work model
+      "committed (key, p)" "pending (recover isolated)" "error[E38]"
+  )
+
 let check_control : u32 -> u32 -> u32 -> u32 :=
   | driver work base -> (
     let proof := file (literal "tests/dependent/lease_authority.lyr");

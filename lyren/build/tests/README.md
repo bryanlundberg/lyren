@@ -26,7 +26,8 @@ source sees its own version.
   races clients and checks [lease proofs and timer boundaries](../leases.md)
   against native decisions and recovered attempt numbers. It joins
   [lease_control.lyr](lease_control.lyr) to check controller keys and
-  stop a generation while a worker holds a completed reply.
+  stop a generation while a worker holds a completed reply. See also the
+  [isolated worker checks](../wasi_worker.md#checks) in the WASI suite.
 * [contracts.lyr](contracts.lyr) checks entry ownership, private names,
   version pins and package graph isolation. It checks the closing header
   when another file imports the root and the suite suffix when it stays

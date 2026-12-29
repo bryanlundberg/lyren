@@ -1,0 +1,64 @@
+// After the reply definitions in lyren/build/leases.md. An open store
+// and a successful child with a framed result are external premises.
+// Request keys stand for the compiler, guest module and prepared unit.
+let backend : type 0 := (
+  | trusted
+  | isolated
+)
+
+let failure :=
+  | (mode : backend) : type 0 -> (
+    | refuse
+    | retry_natively (mode = trusted)
+  )
+
+let recover :=
+  | (mode : backend) : failure mode -> elim failure (retry_natively refl) refuse mode
+
+let no_native_retry : recover isolated = refuse := refl
+
+let publication :=
+  | (x : state) (m : delivery) (wanted seen : nat) : type 0 -> (
+    seen = wanted,
+    (y : receipt, admitted x m y)
+  )
+
+let guest_result :=
+  | (x : state) (m : delivery) (wanted seen : nat) : type 0 ->
+    change (failure isolated) (publication x m wanted seen)
+
+let admit_key :=
+  | (x : state) (m : delivery) (wanted seen : nat) (key : seen = wanted)
+    : guest_result x m wanted seen ->
+      elim (
+        | (v : reply_edge x m) -> guest_result x m wanted seen
+      ) (| (y : state) -> pending (recover isolated)) (
+        | (p : (y : receipt, admitted x m y)) -> committed (key, p)
+      ) (receive x m)
+
+let admit_guest :=
+  | (x : state) (m : delivery) (wanted seen : nat) : guest_result x m wanted seen ->
+    if_current seen wanted (guest_result x m wanted seen) (pending (recover isolated)) (
+      | (key : seen = wanted) -> admit_key x m wanted seen key
+    )
+
+let leased : state := (1, held (1, 2))
+
+let answer :=
+  | (time nonce : nat) : delivery -> ((1, 0), ((1, nonce), (local time, 8)))
+
+let wrong_module : admit_guest leased (answer 1 0) 1 2 = pending refuse := refl
+
+let stale_guest : admit_guest leased (answer 1 1) 1 1 = pending refuse := refl
+
+let late_guest : admit_guest leased (answer 2 0) 1 1 = pending refuse := refl
+
+let published :=
+  | (a b : type 0) (r : change a b) : nat ->
+    elim (| (v : change a b) -> nat) (| (f : a) -> 0) (| (p : b) -> 1) r
+
+let good_guest :
+  published (failure isolated) (publication leased (answer 1 0) 1 1) (
+    admit_guest leased (answer 1 0) 1 1
+  ) = 1 :=
+  refl

@@ -7,6 +7,7 @@ let env.s0.mem.(alloc, bytes, get, put)
 // bytes to what the former Wire v1 inputs were as Wire v2 (see wasi/README.md).
 let assemble_fixtures : u32 -> u32 :=
   | dir -> (
+    let _     := isolated_worker dir;
     let _     := command dir (lyr "build\t//coda/graph:coda_asm\t--profile\trelease");
     let _     := command dir (lyr "build\t//coda/graph:coda_dis\t--profile\trelease");
     let poly  := join dir (literal "coda/examples/poly.coda");
@@ -21,6 +22,78 @@ let assemble_fixtures : u32 -> u32 :=
     let _     := assemble dir full  "full.cw";
     let _ := assemble dir (join dir (literal ".x/wasi/isolated.coda")) "isolated.cw";
     command dir (literal "sha256sum\t-c\t.x/wasi/inputs.sha256")
+  )
+
+// Use the very same Wasmtime that runs the component tests. No guest
+// directories are needed to compile the prepared unit.
+let isolated_worker : u32 -> u32 :=
+  | dir -> (
+    let joiner := literal "bash\t.x/join.sh\t";
+    let core   := core_laid "layout_wide.lyr\t";
+    let entry  := literal "\tlyren/build/wasi_entry.lyr";
+    let src    := command 0 (cat joiner core entry);
+    let image  := passed_through dir "c0_wide" src;
+    let code   := append (literal "F") image |> passed_through dir "lift";
+    let module := join dir (literal "worker.wasm");
+    let _      := save module (passed_through dir "compile_wasi" code);
+    let client := join dir (literal "guest");
+    let clean  := join dir (literal "local");
+    let copy   := literal "cp\t-R\tlyren/build/tests/packages\t";
+    let _      := command 0 (append copy client);
+    let _      := command 0 (append copy clean);
+    let _      := command clean (lyr "build\t//app:run");
+    let rt     := join dir (literal "wasmtime");
+    let start  := cat (lyr "--b0-wasi") (literal "\t") rt;
+    let _      := worker_access dir rt start;
+    let _      := wide_guest dir rt module;
+    let run    := cat start (literal "\t") module;
+    let trace  := join dir (literal "worker.jsonl");
+    let cmd    := cat run (literal "\t--lease-ms\t60000\t--build-trace\t") trace;
+    let _      := command client (append cmd (literal "\tbuild\t//app:run"));
+    let log    := file trace;
+    let _      := ensure (contains (buffer log) 0 "worker.accepted") "No WASI reply.";
+    let path   := literal ".work/dev/app/run.b0";
+    let result := file (join client path);
+    ensure (same result (file (join clean path))) "WASI worker changed B0.\n"
+  )
+
+// The runtime can read its module on descriptor 3. The guest must not
+// receive a directory on that descriptor. A failed launch or trap cannot
+// satisfy this test because neither reaches the ticket comparison.
+let worker_access : u32 -> u32 -> u32 -> u32 :=
+  | dir rt start -> (
+    let path  := join dir (literal "access.wasm");
+    let parse := literal "wasm-tools\tparse\t.x/wasi/worker_access.wat\t-o\t";
+    let _     := command 0 (append parse path);
+    let peer  := join dir (literal "probe");
+    let copy  := literal "cp\t-R\tlyren/build/tests/packages\t";
+    let _     := command 0 (append copy peer);
+    let _     := save (join peer (literal "canary")) (literal "fixture");
+    let open  := command peer (cat rt (literal "\trun\t--dir\t.\t") path);
+    let _     := ensure (is open "open") "The control could not open the canary.";
+    let trace := join dir (literal "access.jsonl");
+    let run   := cat start (literal "\t") path;
+    let cmd   := cat run (literal "\t--build-trace\t") trace;
+    let code  := capture_in (append cmd (literal "\tbuild\t//app:run")) 0 peer;
+    let _     := ensure (code = 1) "Installed a probe reply.";
+    let log   := file trace;
+    ensure (contains (buffer log) 0 "worker.mismatch") "Guest access check failed."
+  )
+
+// This unit exhausts the ordinary Coda spend counter. Exercise the
+// guest's actual compilation with the budget enforced by Wasmtime.
+let wide_guest : u32 -> u32 -> u32 -> u32 :=
+  | dir rt module -> (
+    let file  := literal "lyren/compiler/dependent/specialize_main.lyr";
+    let src   := command 0 (append (literal "bash\t.x/join.sh\t") file);
+    let b0    := passed_through dir "c0_wide" src;
+    let input := join dir (literal "wide.in");
+    let tag   := literal (alloc 104);
+    let _     := save input (append tag src);
+    let opts  := literal "\trun\t-C\tcache=n\t-W\tfuel=60000000000\t";
+    let code  := capture_in (cat rt opts module) input dir;
+    let _     := ensure (code = 0) "Wide WASI compilation failed.";
+    ensure (same (stream 1) (append tag b0)) "Wide WASI compilation changed B0."
   )
 
 let graph_text : u32 -> bytes -> u32 :=

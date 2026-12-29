@@ -125,7 +125,11 @@ Only a binary or suite that still needs C0 after the enabled
 reuse checks can start a worker. Linking, specialization, suite expansion,
 diagnostics, publication and execution of tests stay with the client.
 
-The client invokes `FILE --b0-stdio` once per dispatched attempt. Both sides use the
+For filesystem isolation, replace `--b0-worker FILE` with
+[`--b0-wasi WASMTIME MODULE`](wasi_worker.md). The WASI guest has no
+preopened directory and a failed dispatch stops the build.
+
+With `--b0-worker`, the client invokes `FILE --b0-stdio` once per attempt. Both sides use the
 same packed C0 compiler. The worker needs no checkout. It inherits the
 current directory and process permissions, with an empty environment.
 The protocol discloses the complete prepared S0 unit. There is no sandbox,
@@ -450,8 +454,10 @@ when none is reported. Avoid summing nested events as network transfers.
 | `action.exact`, `action.consumer` | The S0 product matched locally by full inputs or after comparing the reachable program. |
 | `action.built`, `action.restored` | The driver used the local or worker build path (including replay), or installed a checkpoint or shared image. |
 | `worker.accepted`, `worker.fallback` | The driver accepted a B0 reply or chose local C0. The duration ends before any retry or installation. |
-| `worker.expired` | A verified reply missed its lease or the coordinator clock regressed. Local fallback follows. |
-| `worker.mismatch` | The reply did not echo the current dispatch tag. The driver discards the bytes and falls back locally. |
+| `worker.wasi` | Started a WASI dispatch. The byte count is the prepared unit size. |
+| `worker.expired` | A verified reply missed its lease or the coordinator clock regressed. |
+| `worker.mismatch` | The reply failed the dispatch tag or WASI request key check. |
+| `worker.refused` | An isolated dispatch failed. The driver stops without a native retry. |
 | `lease.revoked`, `lease.claimed` | A new owner revoked an unfinished attempt or recorded a new claim before dispatch. |
 | `lease.committed`, `lease.replayed` | The coordinator published an image or reused a verified winner without dispatch. Durations include lock wait. |
 | `lease.cancelled`, `lease.policy_changed` | The driver observed a closed lease store and stopped the request. |

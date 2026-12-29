@@ -9,6 +9,25 @@ let worker_version  := "lyren-b0-worker-v1\n"
 
 let attempt_version := "lyren-b0-attempt-v1\n"
 
+// Capture once, before forking build lanes. The same immutable bytes
+// identify the request and supply the executable to the trusted runtime.
+let wasi_worker : u32 -> u32 -> u32 :=
+  | runtime path -> (
+    let _     := ensure (starts runtime "/") "Expected an absolute Wasmtime path.";
+    let _     := ensure (starts path    "/") "Expected an absolute WASI module path.";
+    let guest := read_slot (buffer path) image_limit;
+    let _     := ensure (starts guest "\x00asm\x01\x00\x00\x00")
+      "Expected a core WebAssembly module.";
+    let id     := shared_digest guest;
+    let _      := ensure (length id = 64) "Could not identify the WASI worker.";
+    let prefix := cat (literal "lyren-b0-wasi-v1\n") (tool "c0_wide") id;
+    let b      := scratch 0;
+    let _      := store_word b guest_cell   guest;
+    let _      := store_word b guest_prefix prefix;
+    let _      := store_word b command_cell (load_word b command_cell + 1);
+    worker_command runtime (option 3)
+  )
+
 let worker_command : u32 -> u32 -> u32 :=
   | path next -> (
     let _   := ensure (starts path "/") "Expected an absolute worker path.";
@@ -25,7 +44,7 @@ let worker_command : u32 -> u32 -> u32 :=
       | _ when matches cmd "--build-trace"       -> 0
       | _ when matches cmd "--save-checkpoint"   -> 0
       | _ when matches cmd "--resume-checkpoint" -> 0
-      | _ -> fail "Expected a build command after --b0-worker FILE.";
+      | _ -> fail "Expected build, test, task or ci after the worker options.";
     let _ := worker_setting worker_cell path;
     cli_main 0
   )
@@ -48,8 +67,8 @@ let worker_setting : u32 -> u32 -> u32 :=
     store_word b command_cell (load_word b command_cell + 2)
   )
 
-// Dispatch only an unresolved B0 compilation. A failed worker never
-// decides whether a program is valid. Run C0 again on the same record.
+// Dispatch only an unresolved B0 compilation. A trusted native worker
+// can retry locally. An explicit WASI request must keep its isolation.
 let worker_unit : u32 -> u32 -> u32 :=
   | target unit -> match load_word (scratch 0) worker_cell with
     | 0    -> c0_unit target unit
@@ -60,6 +79,12 @@ let worker_unit : u32 -> u32 -> u32 :=
           let _ := match load_word (scratch 0) store_cell with
             | 0    -> 0
             | root -> io_result (host_close (active_store root start 0));
+          let _ := match load_word (scratch 0) guest_cell with
+            | 0 -> 0
+            | _ -> (
+              let _ := trace_event "worker.refused" start 0;
+              fail "WASI worker failed. No native retry."
+            );
           let _ := trace_event "worker.fallback" start 0;
           c0_unit target unit
         )
@@ -70,8 +95,13 @@ let dispatch_unit : u32 -> u32 -> u32 -> u32 :=
   | path unit start -> match length unit - 1 < image_limit with
     | false -> 0
     | true  -> (
-      let request := cat (literal worker_version) (tool "c0_wide") unit;
-      match shared_digest request with
+      let (request, identity) := match load_word (scratch 0) guest_prefix with
+        | 0 -> (
+          let wire := cat (literal worker_version) (tool "c0_wide") unit;
+          (wire, wire)
+        )
+        | prefix -> (unit, append prefix unit);
+      match shared_digest identity with
         | 0   -> 0
         | key -> match load_word (scratch 0) store_cell with
           | 0   -> leased_unit path request key start (0, 1)
@@ -86,9 +116,11 @@ let leased_unit : u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
     let issued := match ms with
       | 0 -> (0, 0)
       | _ -> host_monotonic 0;
-    let image := match ms with
-      | 0 -> verified_image key (worker_reply path request 0)
-      | _ -> assigned_reply path request key start (attempt_tag n);
+    let image := match load_word (scratch 0) guest_cell with
+      | 0     -> match ms with
+        | 0 -> verified_image key (worker_reply path request 0)
+        | _ -> assigned_reply path request key start (attempt_tag n)
+      | guest -> guest_reply path guest request key start (attempt_tag n);
     match framed_b0 image with
       | false -> 0
       | true  -> (
@@ -166,20 +198,65 @@ let accepted_worker : u32 -> u32 -> u32 :=
     image
   )
 
-// Private descriptors tie the reply to one child. Require success before
-// reading even a complete response. No shell or inherited environment.
+// The guest reads a 40-byte tag, the stable 64-byte key and the unit.
+// A fresh instance and private streams bind the image to this dispatch.
+// Unlike the native relay this is a local, unshared channel only.
+let guest_reply : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | runtime guest unit key start tag -> match tag with
+    | 0 -> 0
+    | _ -> (
+      let ticket := append tag key;
+      let flags  := literal "run\x00-C\x00cache=n\x00-W\x00fuel=60000000000";
+      let args   := separate (separate runtime flags) (literal "/dev/fd/3");
+      let src    := input_fd (append ticket unit);
+      let err    := scratch_file 0;
+      let _      := trace_event "worker.wasi" start (length unit);
+      let run    := start_guest (buffer args) src err guest;
+      let n      := length ticket;
+      let reply  := finish_worker run src err (image_limit + n);
+      match length reply with
+        | k when k < n + 1 -> 0
+        | k when same ticket (slice reply 0 n) -> slice reply n k
+        | _ -> (
+          let _ := trace_event "worker.mismatch" start 0;
+          0
+        )
+    )
+
+// Descriptor 3 supplies the runtime's module. No host path, environment
+// or preopened directory is granted to the WASI guest.
+let start_guest : bytes -> u32 -> u32 -> u32 -> tool_run :=
+  | args src err guest -> (
+    let code := input_fd guest;
+    let dst  := scratch_file 0;
+    let pid  := io_result (host_fork 0);
+    let _    := match pid with
+      | 0 -> (
+        let _ := io_result (host_dup (code, 3));
+        exec_filter args src dst err
+      )
+      | _ -> io_result (host_close code);
+    tool_run (pid, dst)
+  )
+
 let worker_reply : u32 -> u32 -> u32 -> u32 :=
   | path request extra -> (
     let args := separate path (literal "--b0-stdio");
     let src  := input_fd request;
     let err  := scratch_file 0;
-    let tool_run (pid, dst) := start_streams (buffer args) src err;
+    let run  := start_streams (buffer args) src err;
+    finish_worker run src err (image_limit + 64 + extra)
+  )
+
+// Require success before reading even a complete response.
+let finish_worker : tool_run -> u32 -> u32 -> u32 -> u32 :=
+  | (tool_run (pid, dst)) src err limit -> (
     let _     := host_close src;
     let _     := host_close err;
     let reply := match host_wait pid with
       | 0 -> (
         let _ := position_fd dst 0;
-        read_entry dst (image_limit + 64 + extra) (reserve_in_file (scratch 0) 0) 0
+        read_entry dst limit (reserve_in_file (scratch 0) 0) 0
       )
       | _ -> 0;
     let _ := host_close dst;
