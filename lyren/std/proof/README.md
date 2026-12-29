@@ -176,6 +176,22 @@ by returning its input proof. The
 [same argument for any map](../../../tests/dependent/library/not_fixed.lyr)
 fails with E37.
 
+## Power sets
+
+[power.lyr](power.lyr) proves `propositions u`, that the propositions
+`hprop u` form a set. Each path between propositions gives two implications.
+Their values are unique, so turning the implications back into a path
+gives the constant operation on paths required by `by_constant`.
+
+For any type `a`, `subsets a` proves that `subset a` is a set one level
+higher. The law `inclusion s t` says that `within s t` is a proposition.
+Given `h : is_set a`, the singleton `singleton h x` contains `x`, and
+`injective h` recovers equality of elements from equality of singletons.
+The [example](../../../tests/dependent/library/power.lyr) applies this twice,
+first to sets of numbers and then to numbers. A [different
+singleton](../../../tests/dependent/library/unequal_subsets.lyr) fails the
+membership check.
+
 ## Set quotients
 
 [quotient.lyr](quotient.lyr) groups elements of `a : type u` by a relation
