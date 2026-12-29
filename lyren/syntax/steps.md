@@ -50,6 +50,12 @@ the editor can replace it with a semicolon. A product already started
 with a comma, as in `(x, let y := 2, y)`, keeps its ordinary reading.
 The commas in a pattern or value belong to their own group.
 
+Once a comma has established a product, a semicolon after an assignment
+and before a name and `:=` is an error on that sign. In
+`(a := 1, b := 2; c := 3)` both `b` and `c` stay fields. A missing value still
+gets its own diagnostic. The editor replaces just the semicolon, keeping
+comments in place. A real comma before the next field rules out that edit.
+
 Steps with errors that stand in each other are read again more often with each level.
 So a unit may read about twice its own size again, and a small one some more. Behind
 that each step keeps its first reading, so the work stays linear. The size counts bytes

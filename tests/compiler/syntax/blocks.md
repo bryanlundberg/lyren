@@ -22,10 +22,10 @@ Their trees were written by hand from the
 [rules for such groups](../../../lyren/syntax/unclosed.md). Each keeps the steps, clauses and
 elements behind the group, and has no other missing node or error.
 
-A third run reads [steps.txt](steps.txt), whose steps lack the
-[semicolon between them](../../../lyren/syntax/steps.md). Each tree is the one of the
-same source with a `;` at the places of the missing nodes. The last two cases are
-controls: another error and two fields without a comma keep the first reading.
+A third run reads [steps.txt](steps.txt), whose steps and fields have
+[missing or misplaced separators](../../../lyren/syntax/steps.md).
+A missing separator leaves a missing node. A misplaced sign stays an
+error between the elements. Ambiguous pairs keep their first reading.
 
 A fourth run reads [ungrouped.txt](ungrouped.txt), whose steps and constructors lack the
 [parentheses around them](../../../lyren/syntax/ungrouped.md), and arms of several steps

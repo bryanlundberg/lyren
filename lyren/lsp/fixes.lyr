@@ -72,15 +72,18 @@ let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 
       | 4 when source_byte b at = 34          -> hole_fix b uri state cursor at node
       | _ when fix_limit = load_word state 12 -> 0
       | 5 -> missing_fix b uri state cursor node parent at next
-      | _ when outside_fix state at     -> 0
-      | 4 when node_detail b node = 2   ->
+      | _ when outside_fix state at   -> 0
+      | 4 when node_detail b node = 2 ->
         quantity_fix b uri state cursor node parent depth
-      | 4 when step_comma b node parent -> (
+      | 4 when misplaced_sign b node parent -> (
+        let (title, sign) := match node_detail b node with
+          | 44 -> ("Replace , with ;", ";")
+          | _  -> ("Replace ; with ,", ",");
         let _ := fix_opening state;
-        let _ := say_text "Replace , with ;" 0;
-        fix_edit b uri state cursor at (node_end b node) ";"
+        let _ := say_text title 0;
+        fix_edit b uri state cursor at (node_end b node) sign
       )
-      | 4 when clause_arrow b node parent -> (
+      | 4 when clause_arrow b node parent   -> (
         let _ := fix_opening state;
         let _ := say_text "Replace => with ->" 0;
         fix_edit b uri state cursor at (node_end b node) "->"
@@ -436,7 +439,7 @@ let replace_closer : bytes -> bytes -> bytes -> bytes -> u32 -> bytes -> u32 :=
 // belongs to the outer group and has no error node, so it must stay.
 let paired_closer : bytes -> u32 -> u32 -> u32 -> bool :=
   | b node next at -> match node_detail b node with
-    | 5 when stray_closer b next -> closer_gap b at (node_start b next) false
+    | 5 when stray_closer b next -> sign_gap b at (node_start b next) false
     | _                          -> false
 
 // Delete a trailing closer only if it is the sole repair. In particular,
@@ -445,7 +448,7 @@ let extra_closer : bytes -> u32 -> u32 -> bool :=
   | b node next -> match repairs b with
     | 1 -> match next with
       | 0 when stray_closer b node ->
-        closer_gap b (node_end b node) (source_length b) false
+        sign_gap b (node_end b node) (source_length b) false
       | _                          -> false
     | _ -> false
 
@@ -460,19 +463,19 @@ let stray_closer : bytes -> u32 -> bool :=
       | 125 -> true
       | _   -> false
 
-// Only trivia may stand between the missing close and its replacement.
+// Only trivia may stand between a misplaced sign and what follows it.
 // Leave it all in place, including a comment before the sign on the next line.
-let closer_gap : bytes -> u32 -> u32 -> bool -> bool :=
+let sign_gap : bytes -> u32 -> u32 -> bool -> bool :=
   | b i stop comment -> match i with
     | _ when i = stop          -> true
     | _ when stop < i          -> false
-    | _ when line_break_at b i -> closer_gap b (i + 1) stop false
+    | _ when line_break_at b i -> sign_gap b (i + 1) stop false
     | _ -> match comment with
-      | true  -> closer_gap b (i + 1) stop true
+      | true  -> sign_gap b (i + 1) stop true
       | false -> match source_byte b i with
-        | 9  -> closer_gap b (i + 1) stop false
-        | 32 -> closer_gap b (i + 1) stop false
-        | 47 when source_byte b (i + 1) = 47 -> closer_gap b (i + 2) stop true
+        | 9  -> sign_gap b (i + 1) stop false
+        | 32 -> sign_gap b (i + 1) stop false
+        | 47 when source_byte b (i + 1) = 47 -> sign_gap b (i + 2) stop true
         | _                                  -> false
 
 // The token each missing node takes when only one spelling fits: the arrow after a
@@ -659,8 +662,3 @@ let fix_reply : bytes -> u32 -> u32 :=
           write 93
         )
   )
-
-let step_comma : bytes -> u32 -> u32 -> bool :=
-  | b node parent -> match node_detail b node with
-    | 44 when node_kind b parent = 10 -> first_child b node = 0
-    | _                               -> false
