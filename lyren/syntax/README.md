@@ -122,12 +122,12 @@ at the next unescaped quote on its line outside its holes. A byte
 outside valid UTF-8 in a string, raw or multiline, or in a hole ends an
 error token right after it, since a `str` holds only valid UTF-8, and
 the [source profile](../.x/spec/03-syntax.md) consumes one such byte per
-error token. The literal still reads on as if the byte were valid, and
-the rest of it, up to its quote or closing line, is one more error token,
-so `"a<ff>b" c` is `"a<ff>`, `b"` and the name `c`, and the closing line
-of a multiline string never opens another. A backslash never takes a
-byte above 127, so the scalar after it is checked whole: `"\é"` stays a
-string, whose escape text.lyr rejects, and `"\<ff>"` ends an error token.
+error token. The literal still reads on as if the byte were valid, and the rest of it,
+up to its quote or closing line, is one more error token, so `"a<ff>b" c` is `"a<ff>`,
+`b"` and the name `c`. A closing line with such a byte or a character that reorders text
+in front of or behind its quotes still closes the string and never opens another. A
+backslash never takes a byte above 127, so the scalar after it is checked whole: `"\é"`
+stays a string, whose escape text.lyr rejects, and `"\<ff>"` ends an error token.
 Whitespace and `//` line comments separate tokens. A byte outside valid
 UTF-8 in a comment is one error token, so malformed input in a comment
 never parses as a complete tree, and the comment reads on to its line
