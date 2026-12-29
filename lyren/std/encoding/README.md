@@ -98,9 +98,10 @@ each spelling at its offset in that row and must reach the closing quote
 before any suffix or adjacent text.
 
 The [reader](quoted/quoted.lyr) counts decoded bytes and checks the closing
-quote before allocation. It advances by the spelling it read, so a bad digit
-after `\x41` still has its offset in the input. For example, the `g` in
-`"\x41\x0g"` is at byte 8. The adapter uses the same reader to fill the result.
+quote before allocation. It checks both digits of a `\x` escape with the
+[numeral reader](../num/words/hex.lyr), which accepts either case. A bad
+digit keeps its offset in the input. For example, the `g` in `"\x41\x0g"`
+is at byte 8. The adapter uses the same reader to fill the result.
 
 [quote.lyr](quote.lyr) re-exports the reader’s `decoded` type. Match its
 constructors to tell a successful `means "no3"` from `wrong 3`. The former is
