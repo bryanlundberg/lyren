@@ -114,8 +114,7 @@ test('the two wrappers keep equal numbers distinct', async () => {
 })
 
 test('counting lessons distinguish line feeds from changes of byte', async () => {
-  const { lessonDialect } = await import('../public/playground/lessons.js')
-  for (const [name, sample, expected, edits] of [
+  await checkLessons([
     ['ex-count', 'red\n\nblue\n', '3\n', [
       ['red\n\nblue', '2\n'], ['', '0\n'], ['\n'.repeat(12), '12\n'], ['a\r\nb\r', '1\n']
     ]],
@@ -123,22 +122,50 @@ test('counting lessons distinguish line feeds from changes of byte', async () =>
       ['', '0\n'], ['\nignore', '0\n'], ['aaabbbaaa', '3\n'], ['aaaaaaaaa', '1\n'],
       ['aa\nbb', '1\n'], ['éé', '4\n']
     ]]
-  ]) {
+  ])
+})
+
+test('ASCII lessons keep byte boundaries and non-ASCII text', async () => {
+  await checkLessons([
+    ['ex-letter', 'Az9_B\n', 'UL..U\n', [
+      ['@AZ[az{', '.UU.LL.\n'], ['', '\n'], ['\nfoo', '\n'], ['éA\nZ', '..U\n'],
+      ['@AZ[az{', '.U..LL.\n', ['b < 91', 'b < 90']]
+    ]],
+    ['ex-hex', 'Ok\n', '4F6B0A\n', [
+      ['', '\n'], ['Ok', '4F6B\n'], ['é', 'C3A9\n'], ['\n\t', '0A09\n'],
+      ['Ok\n', '4f6b0a\n', ['hex.upper', 'hex.lower']],
+      ['Ok', '4f6b\n', ['hex.upper', 'hex.lower']]
+    ]],
+    ['ex-rotate', 'xyz! Zoo\n', 'abc! Zrr\n', [
+      ['', ''], ['azAZ-9', 'dcAZ-9'], ['éø\nabc', 'éø\ndef'], ['wxyz', 'zabc'],
+      ['abc! Zrr\n', 'xyz! Zoo\n', ['rotate 3', 'rotate 23']]
+    ]]
+  ])
+})
+
+// The sample lives in the source. Some exercises also change a guard or argument.
+async function checkLessons(lessons) {
+  const { lessonDialect } = await import('../public/playground/lessons.js')
+  for (const [name, sample, expected, edits] of lessons) {
     const dialect = lessonDialect(name)
     assert.equal(dialect, 'full')
     assert.equal(load('examples/' + name + '.in').length, 0)
     const source = example(name)
     const literal = JSON.stringify(sample)
     assert.ok(source.includes(literal), name)
-    for (const [input, output] of [[sample, expected], ...edits]) {
-      const code = source.replace(literal, JSON.stringify(input))
+    for (const [input, output, edit] of [[sample, expected], ...edits]) {
+      let code = source.replace(literal, () => JSON.stringify(input))
+      if (edit) {
+        assert.ok(code.includes(edit[0]), name)
+        code = code.replace(...edit)
+      }
       const reply = await ask('run', code, '', dialect)
       assert.ok(reply.ok, name + ': ' + reply.error)
       assert.equal(reply.output, output, name + ' ' + JSON.stringify(input))
       assert.equal(reply.written, Buffer.byteLength(output), name)
     }
   }
-})
+}
 
 test('the tree lesson visits every branch in the chosen order', async () => {
   const { lessonDialect } = await import('../public/playground/lessons.js')

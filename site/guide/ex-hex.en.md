@@ -7,29 +7,22 @@ A line feed has value 10. Divide by 16 and keep both the quotient and the remain
 :::
 
 ```lyren
-let env.core.bool.(false, true)
-let env.core.num.(u32)
-let env.s0.io.(read, write)
+let env.core.(arith.(div, mod), effect.(log), mem.(ref), num.(u8), text.(str))
+
+let env.std.(encoding.hex, io.(print, println), slice)
 
 let main :=
   | () -> (
-    let _ := emit (read 0);
-    write 10
+    let input := str.bytes "Ok\n";
+    slice.each (emit hex.upper) input;
+    println ""
   )
 
-let emit : u32 -> u32 :=
-  | b -> match b with
-    | 4294967295 -> 0
-    | _ -> (
-      let _ := write (digit (b / 16));
-      let _ := write (digit (b % 16));
-      emit (read 0)
-    )
-
-let digit : u32 -> u32 :=
-  | n -> match n < 10 with
-    | true  -> 48 + n
-    | false -> 65 + (n - 10)
+let emit : hex.letters -> ref u8 -> () / log :=
+  | style b -> (
+    print "${hex.digit style (div b 16)}";
+    print "${hex.digit style (mod b 16)}"
+  )
 
 ```
 
@@ -39,22 +32,22 @@ Open in Playground
 
 ## Run it {#section-1}
 
-Keep the newline after `Ok` in standard input. The output is `4F6B0A` followed by one newline. The final `0A` represents the input newline. The call to `write 10` in `main` ends the output line.
+Keep the `\n` in `"Ok\n"`. The output is `4F6B0A` followed by one newline. The final `0A` represents the input newline. The call to `println ""` in `main` ends the output line.
 
 ## Split a byte into two digits {#section-2}
 
-The byte for `O` is 79. Dividing by 16 gives 4 with 15 left over. The first call to `digit` adds 4 to the code for `0`. The second starts at `A` and moves forward by `15 - 10`, landing on `F`.
+The byte for `O` is 79. Dividing by 16 gives 4 with 15 left over. `div` gives the quotient and `mod` gives the remainder. With `hex.upper`, the two calls to `hex.digit` turn 4 and 15 into `4` and `F`.
 
 ## Switch to lowercase {#section-3}
 
-Change `65` to `97`, the code for `a`. Run again with the same input, then remove just the input newline.
+Change `hex.upper` to `hex.lower`. Run again with the same input, then remove just the input newline.
 
 :::answer Check your answer
-You get `4f6b0a` with the input newline and `4f6b` without it. Both outputs end with a newline. Only digits with values 10 through 15 use the new starting point.
+You get `4f6b0a` with the input newline and `4f6b` without it. Both outputs end with a newline. Only digits with values 10 through 15 change case.
 :::
 
 ## Sources {#section-4}
 
 :::sources
-[S0 · Evaluation](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[env.std.encoding.hex](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md#hexadecimal-digits)
 :::

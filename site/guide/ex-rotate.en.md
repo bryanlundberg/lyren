@@ -3,32 +3,39 @@
 Move each lowercase ASCII letter forward three places. After `z`, start again at `a`.
 
 :::hint Will both letters in Zz move?
-Only bytes from 97 through 122 reach the expression with `% 26`.
+Only character codes from 97 through 122 reach the expression with `mod`.
 :::
 
 ```lyren
-let env.core.num.(u32)
-let env.s0.io.(read, write)
+let env.core.(
+  arith.(mod),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+)
+
+let env.std.(io.(print), text.builder, text.builder.(builder), text.utf8)
 
 let main :=
-  | () -> rotate 3
+  | () -> (
+    let room   := arena 4294967295;
+    let start  := builder.empty_in room;
+    let result := utf8.fold (rotate 3) start "xyz! Zoo\n";
+    print (builder.text (ref result))
+  )
 
-let rotate : u32 -> u32 :=
-  | shift -> (
-    let b := read 0;
-    match b with
-      | 4294967295 -> 0
-      | _ -> (
-        let _ := write (turn b shift);
-        rotate shift
-      )
+let rotate : u32 -> builder -> u32 -> builder / alloc, fail oom :=
+  | shift before code -> (
+    let out := mut before;
+    builder.add_char (turn code shift) out;
+    out
   )
 
 let turn : u32 -> u32 -> u32 :=
-  | b shift -> match b with
-    | _ when b < 97  -> b
-    | _ when b < 123 -> 97 + ((b - 97 + shift) % 26)
-    | _              -> b
+  | code _     when code < 97  -> code
+  | code shift when code < 123 -> 97 + mod (code - 97 + shift) 26
+  | code _ -> code
 
 ```
 
@@ -38,15 +45,17 @@ Open in Playground
 
 ## Run it {#section-1}
 
-Run with `xyz! Zoo` and a newline. You get `abc! Zrr` and a newline. The punctuation, space and capital letter stay in place.
+Run with `"xyz! Zoo\n"` in `main`. You get `abc! Zrr` and a newline. The punctuation, space and capital letter stay in place.
 
 ## Wrap at the end {#section-2}
+
+`utf8.fold` passes one Unicode scalar at a time to `rotate`. The builder collects the results. Try adding `é` to the string. Its code is 233, so it passes through unchanged.
 
 Subtracting 97 puts `x` at position 23. Adding 3 gives 26. The remainder after division by 26 is zero, so adding 97 takes you back to `a`.
 
 ## Undo the rotation {#section-3}
 
-Feed the output back as input and change `rotate 3` to `rotate 23`. Predict the first three letters.
+Replace the string with `"abc! Zrr\n"` and change `rotate 3` to `rotate 23`. Predict the first three letters.
 
 :::answer Check your answer
 The result is `xyz! Zoo` and a newline. The two shifts add up to 26, one complete trip through the alphabet.
@@ -55,5 +64,5 @@ The result is `xyz! Zoo` and a newline. The two shifts add up to 26, one complet
 ## Sources {#section-4}
 
 :::sources
-[S0 · Evaluation](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[env.std.text.utf8](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.md#characters)
 :::

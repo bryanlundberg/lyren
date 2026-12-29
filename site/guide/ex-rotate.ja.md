@@ -3,32 +3,39 @@
 ASCII の小文字をアルファベット順に 3 文字ずつ進めます．`z` の次は `a` に戻ります．
 
 :::hint Zz は両方とも変わる？
-`% 26` を含む式にたどり着くのは，バイト値が 97 から 122 までの文字だけです．
+`mod` を含む式にたどり着くのは，文字コードが 97 から 122 までの文字だけです．
 :::
 
 ```lyren
-let env.core.num.(u32)
-let env.s0.io.(read, write)
+let env.core.(
+  arith.(mod),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+)
+
+let env.std.(io.(print), text.builder, text.builder.(builder), text.utf8)
 
 let main :=
-  | () -> rotate 3
+  | () -> (
+    let room   := arena 4294967295;
+    let start  := builder.empty_in room;
+    let result := utf8.fold (rotate 3) start "xyz! Zoo\n";
+    print (builder.text (ref result))
+  )
 
-let rotate : u32 -> u32 :=
-  | shift -> (
-    let b := read 0;
-    match b with
-      | 4294967295 -> 0
-      | _ -> (
-        let _ := write (turn b shift);
-        rotate shift
-      )
+let rotate : u32 -> builder -> u32 -> builder / alloc, fail oom :=
+  | shift before code -> (
+    let out := mut before;
+    builder.add_char (turn code shift) out;
+    out
   )
 
 let turn : u32 -> u32 -> u32 :=
-  | b shift -> match b with
-    | _ when b < 97  -> b
-    | _ when b < 123 -> 97 + ((b - 97 + shift) % 26)
-    | _              -> b
+  | code _     when code < 97  -> code
+  | code shift when code < 123 -> 97 + mod (code - 97 + shift) 26
+  | code _ -> code
 
 ```
 
@@ -38,15 +45,17 @@ Playground で開く
 
 ## 実行する {#section-1}
 
-標準入力に `xyz! Zoo` と改行を入れると，`abc! Zrr` と改行が出力されます．記号，空白，大文字はそのままです．
+`main` の文字列を `"xyz! Zoo\n"` にすると，`abc! Zrr` と改行が出力されます．記号，空白，大文字はそのままです．
 
 ## 末尾で先頭に戻る {#section-2}
 
-`x` のバイト値から 97 を引くと，先頭を 0 とした位置は 23 です．3 を足すと 26 になり，26 で割った余りは 0 です．ここに 97 を足すと `a` に戻ります．
+`utf8.fold` は Unicode のスカラー値を 1 つずつ `rotate` に渡します．変換した文字をビルダーに順に追加します．文字列に `é` を加えてみましょう．値が 233 なので，そのまま残ります．
+
+`x` の文字コードから 97 を引くと，先頭を 0 とした位置は 23 です．3 を足すと 26 になり，26 で割った余りは 0 です．ここに 97 を足すと `a` に戻ります．
 
 ## 元の文字に戻す {#section-3}
 
-出力をそのまま標準入力に入れ，`rotate 3` を `rotate 23` に変えます．先頭の 3 文字を予想してみましょう．
+文字列を `"abc! Zrr\n"` に置き換え，`rotate 3` を `rotate 23` に変えます．先頭の 3 文字を予想してみましょう．
 
 :::answer 答えを確認する
 出力は `xyz! Zoo` と改行です．2 回で合計 26 文字進むので，アルファベットをちょうど一周します．
@@ -55,5 +64,5 @@ Playground で開く
 ## 参照資料 {#section-4}
 
 :::sources
-[S0 · Evaluation](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[env.std.text.utf8](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/text.md#characters)
 :::

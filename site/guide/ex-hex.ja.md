@@ -7,29 +7,22 @@
 :::
 
 ```lyren
-let env.core.bool.(false, true)
-let env.core.num.(u32)
-let env.s0.io.(read, write)
+let env.core.(arith.(div, mod), effect.(log), mem.(ref), num.(u8), text.(str))
+
+let env.std.(encoding.hex, io.(print, println), slice)
 
 let main :=
   | () -> (
-    let _ := emit (read 0);
-    write 10
+    let input := str.bytes "Ok\n";
+    slice.each (emit hex.upper) input;
+    println ""
   )
 
-let emit : u32 -> u32 :=
-  | b -> match b with
-    | 4294967295 -> 0
-    | _ -> (
-      let _ := write (digit (b / 16));
-      let _ := write (digit (b % 16));
-      emit (read 0)
-    )
-
-let digit : u32 -> u32 :=
-  | n -> match n < 10 with
-    | true  -> 48 + n
-    | false -> 65 + (n - 10)
+let emit : hex.letters -> ref u8 -> () / log :=
+  | style b -> (
+    print "${hex.digit style (div b 16)}";
+    print "${hex.digit style (mod b 16)}"
+  )
 
 ```
 
@@ -39,22 +32,22 @@ Playground で開く
 
 ## 実行する {#section-1}
 
-標準入力の `Ok` の後ろに改行を残して実行します．`4F6B0A` が表示され，続いて 1 回改行されます．末尾の `0A` は入力の改行を表します．出力の行を終えるのは `main` の `write 10` です．
+`"Ok\n"` の末尾の `\n` を残して実行します．`4F6B0A` が表示され，続いて 1 回改行されます．末尾の `0A` は入力の改行を表します．出力の行を終えるのは `main` の `println ""` です．
 
 ## 1 バイトを 2 桁に分ける {#section-2}
 
-`O` のバイト値 79 を 16 で割ると，商は 4，余りは 15 です．最初の `digit` は `0` の文字コードに 4 を足します．次の `digit` は `A` から `15 - 10` だけ進んで `F` に着きます．
+`O` のバイト値 79 を 16 で割ると，商は 4，余りは 15 です．`div` で商を，`mod` で余りを求めます．`hex.upper` を指定すると，`hex.digit` は 4 を `4` に，15 を `F` に変換します．
 
 ## 小文字に変えてみる {#section-3}
 
-`65` を `a` の文字コード `97` に変えて，同じ入力で実行しましょう．次に入力の最後の改行だけを消してみてください．
+`hex.upper` を `hex.lower` に変えて，同じ入力で実行しましょう．次に入力の最後の改行だけを消してみてください．
 
 :::answer 答えを確認する
-入力に改行があると `4f6b0a`，消すと `4f6b` が表示されます．どちらも最後に改行されます．起点を変えた効果が出るのは，桁の値が 10 から 15 のときだけです．
+入力に改行があると `4f6b0a`，消すと `4f6b` が表示されます．どちらも最後に改行されます．小文字になるのは，桁の値が 10 から 15 のときだけです．
 :::
 
 ## 参照資料 {#section-4}
 
 :::sources
-[S0 · Evaluation](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/spec/s0/README.md)
+[env.std.encoding.hex](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md#hexadecimal-digits)
 :::
