@@ -27,6 +27,8 @@ more of both kinds.
 - Where a provider in scope serves the digits, as in `with (alloc r) (n + n)`, the sum is
   unsupported `region`, and so is a call there that may request storage and gives an
   exact number. The type of a number has no region that could tell where its digits end.
+  The same holds for a [`string.copy`](../.x/spec/14-data.md#literal-ownership) there and
+  for a call that gives a `string`.
 - `comptime twice 4` is unsupported `effects`, as for any request at build time, although
   nothing is requested when the program runs.
 - Text with a `nat` in a hole asks for no storage of its own, as no such text does.

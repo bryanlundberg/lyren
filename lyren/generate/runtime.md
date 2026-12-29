@@ -139,6 +139,9 @@ and one left reserved at the end is a fault too.
 - **Copies.** A literal that is only a text in a hole, as `"${part}"`, takes its room first
   and gets the bytes once, by `text_of`. Any other literal with holes is written behind all
   rooms, since nobody knows its length before, and moves to a free room of its size.
+- **Requests.** `string.copy` calls `text_copy`, which asks the selected provider for one
+  slot. If that refuses, or no record or room is left, it fails with `oom`, which a program
+  can catch. Any other text ends the program there, as `Not completed`.
 - **Records.** A free record has 4,294,967,295 as its length. The table takes no more
   records than the most texts that lived at once.
 - **Rare cases.** A new text nearly always finds a free record and a free room.

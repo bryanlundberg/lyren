@@ -5,7 +5,8 @@ let env.s0.mem.(bytes)
 
 // The operations on texts of chapters 14 and 43, whose index is u32 as that of
 // slice.get is. The text comes last. A text that one of them gives keeps the loan
-// of the one it reads, as the result of any function does.
+// of the one it reads, as the result of any function does. A string owns its bytes, so
+// string.copy keeps none, and it requests storage as box does.
 //
 //   str.len       : str -> u32
 //   str.get       : u32 -> str -> option u8
@@ -13,6 +14,7 @@ let env.s0.mem.(bytes)
 //   str.bytes     : str -> bytes
 //   str.from_utf8 : bytes -> result str u32
 //   string.view   : ref string -> str
+//   string.copy   : str -> string / alloc, fail oom
 let text_operation : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node at -> (
     let index := prim type_u32;
@@ -36,19 +38,22 @@ let text_operation : bytes -> bytes -> u32 -> u32 -> u32 :=
         let owner := new_type e type_ref (prim type_string) 0 0 at;
         new_type e type_arrow owner text 0 at
       )
+      // A copy that a provider in scope serves ends with it, and the type string has no
+      // region that could say so.
+      | gives_owner   -> match current_region e with
+        | 0 -> new_type e type_arrow text (prim type_string) (storage_row e) at
+        | _ -> unsupported e missing_region at
       | no_operation  -> missing_text_member b e (first_child b node) at
   )
 
 // A word after string. or str. that no operation has is an unknown name. A function of
-// env.std.text, which the hint for str. points to, and string.copy, which chapter 14
-// names, are features that are not checked yet.
+// env.std.text, which the hint for str. points to, is a feature that is not checked yet.
 let missing_text_member : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e atom at -> (
     let label := next_sibling b atom;
     match true with
       | _ when opposite (node_kind b label = tree_name) ->
         unsupported e missing_expression at
-      | _ when copies_string b atom -> unsupported e missing_expression at
       | _ when opposite (reserve_reading e 192 at) -> 0
       | _ when spells_one b label std_text_words 0 ->
         unsupported e missing_expression at

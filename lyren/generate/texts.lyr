@@ -7,37 +7,44 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// A unit binding of str.len resolves str outside the caller's local scope.
-// Only the count leaves the call, so no view needs to outlive its argument.
-let length_member : bytes -> bytes -> u32 -> u32 :=
+// A unit binding of str.len or string.copy resolves the word before the dot outside the
+// caller's local scope. Only a count or an owner leaves the call, so no view needs to
+// outlive its argument.
+let bound_member : bytes -> bytes -> u32 -> u32 :=
   | g b index -> (
     let value  := unwrapped b (declared_value g index);
     let after  := next_sibling b (declared_name g index);
     let owner  := first_child b value;
-    let counts := match text_member_of b owner with
-      | counts_bytes -> true
-      | _            -> false;
+    let result := match text_member_of b owner with
+      | counts_bytes -> type_word
+      | gives_owner  -> type_string
+      | _            -> 0;
     match true with
       | _ when opposite (node_kind b value = tree_select) -> 0
       | _ when 0 < find_declared g b owner                -> 0
-      | _ when opposite counts -> 0
+      | _ when result = 0 -> 0
       | _ when opposite (node_kind b after = tree_signature) -> value
-      | _ when measures_text b (first_child b after)         -> value
+      | _ when reads_text b (first_child b after) result     -> value
       | _                                                    -> 0
   )
 
-// Whether a type is str -> u32 as written, without an alias.
-let measures_text : bytes -> u32 -> bool :=
-  | b written -> (
+// Whether a type is str -> u32 or str -> string as written, without an alias. Effects
+// may follow the result.
+let reads_text : bytes -> u32 -> u32 -> bool :=
+  | b written result -> (
     let arrow := arrow_of b written;
     match arrow with
       | 0 -> false
-      | _ when text_type b (unwrapped b (first_child b arrow)) = type_str ->
-        number_word b (unwrapped b (arrow_target b arrow)) = type_word
+      | _ when text_type b (unwrapped b (first_child b arrow)) = type_str -> (
+        let target := unwrapped b (arrow_target b arrow);
+        match result = type_string with
+          | true  -> text_type b target = result
+          | false -> number_word b target = result
+      )
       | _                                                                 -> false
   )
 
-// str.len s, str.get i s, str.slice i j s and string.view s take all of their
+// str.len s, str.get i s, str.slice i j s, string.view s and string.copy s take all of their
 // arguments at once, as the evaluator does.
 let lower_text : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b node head -> (
@@ -52,6 +59,9 @@ let lower_text : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         | _ -> failed_pair (lacking g lacking_input at)
       | lends_text    -> match arguments_left b argument with
         | 1 -> text_place g b type_str (text_operand g b argument type_string) at
+        | _ -> failed_pair (lacking g lacking_input at)
+      | gives_owner   -> match arguments_left b argument with
+        | 1 -> copied_text g b (text_operand g b argument type_str) at
         | _ -> failed_pair (lacking g lacking_input at)
       | reads_byte    -> match arguments_left b argument with
         | 2 -> (
@@ -77,6 +87,20 @@ let lower_text : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         | _ -> failed_pair (lacking g lacking_input at)
       | no_operation  -> not_lowered g at
   )
+
+// A copy asks the provider for a slot, as box does, and fails with oom without one.
+let copied_text : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b text at -> match generation_failed g with
+    | true  -> (0, 0)
+    | false -> (
+      let _ := note_request g at;
+      let _ := note_reason  g reason_oom;
+      let (status, copy) := begin_operation g at;
+      let _ := emit_text g "text_copy m";
+      let _ := emit_values g b text 2;
+      let _ := end_step g status at;
+      (type_string, copy)
+    )
 
 let generated : bytes -> u32 -> u32 -> (u32, u32) :=
   | g ty operand -> match generation_failed g with

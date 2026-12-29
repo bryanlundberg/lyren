@@ -57,6 +57,8 @@ supplies `true`, `false`, `some`, `none`, `ok : t -> result t e`,
 `cell.replace : ref (cell a) -> a -> a / state`,
 `mem.replace : mut a -> a -> a / state`, `mem.swap : mut a -> mut a -> () / state`, `str.len`, `str.get`, `str.slice`,
 `str.bytes`, `str.from_utf8` and `string.view` on [texts](../.x/spec/14-data.md#operations-of-the-prelude),
+`string.copy : str -> string / alloc, fail oom`, whose result
+[keeps no loan](../.x/spec/14-data.md#literal-ownership),
 `atomic.new`, `atomic.load` and
 the other operations on [atomic cells](atomics.md),
 `log : string -> () / log`, whose call reads a `str` too, and with an import of
