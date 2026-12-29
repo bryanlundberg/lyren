@@ -369,45 +369,91 @@ let coda_write_esc : bytes -> bytes -> u32 -> u32 -> u32 :=
 let coda_write_byte : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f c at -> emit_write e f (emit_const32 e f c at) at
 
-// A string holds valid UTF-8, so D8 has one more byte and E2 has two.
-// Dispatch on those bytes before writing any part of the character.
-let coda_emit_reordering :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f addr i loop raw arabic marks -> (
+// Show a character as its number, such as `\u{202e}`: one below 32, 127, or one that turns
+// the direction of a text around. A string holds valid UTF-8, so D8 has one more byte and
+// E2 has two.
+let coda_emit_marks :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr ch i loop raw ctrl arabic marks -> (
+    let mark := ir_new_i32_block e f 2;
+    let _    := ir_enter_block f ctrl;
+    let _    := ir_end_jump f mark (coda_mark_args e f ch i 1) 2;
     let _    := ir_enter_block f arabic;
-    let tail := emit_load8 e f (emit_binary e f op_add addr (emit_const32 e f 1 0) 0) 0;
-    let mark := ir_new_block e f 0 0 0;
-    let cs   := ir_case_start f;
-    let _    := ir_push_case  e f    156 mark 0   0 0;
-    let _    := ir_end_switch f tail cs  1    raw 0 0;
-    let _    := coda_emit_mark e f mark i loop 1564;
+    let is   := emit_binary e f op_eq (coda_next_byte e f addr 1)
+      (emit_const32 e f 156 0) 0;
+    let sign := coda_mark_args e f (emit_const32 e f 1564 0) i 2;
+    let _    := ir_end_test e f is mark sign 2 raw 0 0;
     let _    := ir_enter_block f marks;
-    let a    := emit_load8 e f (emit_binary e f op_add addr (emit_const32 e f 1 0) 0) 0;
-    let b    := emit_load8 e f (emit_binary e f op_add addr (emit_const32 e f 2 0) 0) 0;
-    let high := emit_binary e f op_mul a (emit_const32 e f 256 0) 0;
-    let key  := emit_binary e f op_add high b 0;
-    coda_mark_cases e f key i loop raw (ir_case_start f) 8206
+    let high := emit_binary e f op_shl (coda_low_six e f addr 1)
+      (emit_const32 e f 6 0) 0;
+    let low  := emit_binary e f op_add high (coda_low_six e f addr 2) 0;
+    let x    := emit_binary e f op_add low  (emit_const32 e f 8192 0) 0;
+    let some := emit_binary e f op_or (coda_in_range e f x 8206 2)
+      (coda_in_range e f x 8234 5) 0;
+    let any := emit_binary e f op_or some (coda_in_range e f x 8294 4) 0;
+    let _   := ir_end_test e f any mark (coda_mark_args e f x i 3) 2 raw 0 0;
+    coda_emit_number e f mark loop
   )
 
-let coda_mark_cases :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f key i loop raw cs x -> match true with
-    | _ when 8297 < x -> ir_end_switch f key cs (ir_case_start f - cs) raw 0 0
-    | _ when reordering_mark x = 0 -> coda_mark_cases e f key i loop raw cs (x + 1)
-    | _ -> (
-      let block := ir_new_block e f 0 0 0;
-      let tail  := (128 + (x - 8192) / 64) * 256 + 128 + x % 64;
-      let _     := ir_push_case e f tail block 0 0 0;
-      let _     := coda_mark_cases e f key i loop raw cs (x + 1);
-      coda_emit_mark e f block i loop x
-    )
+// The number of a character, and where the one behind it starts.
+let coda_mark_args : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x i width -> (
+    let next := emit_binary e f op_add i (emit_const32 e f width 0) 0;
+    let args := ir_vlist_push e f x    0;
+    let _    := ir_vlist_push e f next 0;
+    args
+  )
 
-let coda_emit_mark :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f block i loop x -> (
-    let _     := ir_enter_block f block;
-    let _     := coda_write_ctrl e f x 0;
-    let width := emit_const32 e f (after_spelled 0 x) 0;
-    let next  := emit_binary e f op_add i width 0;
-    ir_end_jump f loop (ir_vlist_push e f next 0) 1
+let coda_next_byte : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr n ->
+    emit_load8 e f (emit_binary e f op_add addr (emit_const32 e f n 0) 0) 0
+
+let coda_low_six : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr n ->
+    emit_binary e f op_and (coda_next_byte e f addr n) (emit_const32 e f 63 0) 0
+
+let coda_in_range : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x first count -> (
+    let away := emit_binary e f op_sub x (emit_const32 e f first 0) 0;
+    emit_binary e f op_lt_u away (emit_const32 e f count 0) 0
+  )
+
+// Write the number in as many digits as it has, and go on behind the character.
+let coda_emit_number : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f mark loop -> (
+    let _     := ir_enter_block     f mark;
+    let x     := ir_blk_args_vstart f mark;
+    let _     := coda_write_esc  e f 117 0;
+    let _     := coda_write_byte e f 123 0;
+    let each  := ir_new_i32_block e f 1;
+    let digit := ir_new_block e f 0 0 0;
+    let step  := ir_new_block e f 0 0 0;
+    let back  := ir_new_block e f 0 0 0;
+    let done  := ir_new_block e f 0 0 0;
+    let _     := ir_end_jump f each (ir_vlist_push e f (emit_const32 e f 12 0) 0) 1;
+    let _     := ir_enter_block     f each;
+    let k     := ir_blk_args_vstart f each;
+    let rest  := emit_binary e f op_shr_u x k 0;
+    let _     := ir_end_test e f rest digit 0 0 step 0 0;
+    let _     := ir_enter_block f digit;
+    let low   := emit_binary e f op_and rest (emit_const32 e f 15 0) 0;
+    let _     := emit_write e f (hex_digit e f low) 0;
+    let _     := ir_end_jump f step 0 0;
+    let _     := ir_enter_block f step;
+    let _     := ir_end_test e f k back 0 0 done 0 0;
+    let _     := ir_enter_block f back;
+    let less  := emit_binary e f op_sub k (emit_const32 e f 4 0) 0;
+    let _     := ir_end_jump f each (ir_vlist_push e f less 0) 1;
+    let _     := ir_enter_block f done;
+    let _     := coda_write_byte e f 125 0;
+    ir_end_jump f loop (ir_vlist_push e f (x + 1) 0) 1
+  )
+
+// 0 to 9 and then a to f, which stand 39 further behind.
+let hex_digit : bytes -> bytes -> u32 -> u32 :=
+  | e f low -> (
+    let far  := emit_binary e f op_lt_u (emit_const32 e f 9 0) low 0;
+    let more := emit_binary e f op_mul far (emit_const32 e f 39 0) 0;
+    let sum  := emit_binary e f op_add low more 0;
+    emit_binary e f op_add sum (emit_const32 e f 48 0) 0
   )
