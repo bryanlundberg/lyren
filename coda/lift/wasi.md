@@ -28,8 +28,9 @@ either. All this is the work of the program: the generator puts
 files, and that calls the functions of Preview 1 as they are. The table of such a program is
 LRPF. It has the length of LRPC and other names in the places 6 to 9, 20 to 32 and 34.
 LRPI adds two places for the environment. The second call writes both the table of
-pointers and the strings. It gives the program the address of the table to turn
-the pointers into offsets in its own bytes.
+pointers and the strings. The table starts at the first four-byte boundary in
+the slice. The call gives the program the address of the slice to turn the pointers
+into offsets in its own bytes.
 
 | Import | Function of `wasi_snapshot_preview1` |
 | --- | --- |
