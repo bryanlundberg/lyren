@@ -38,9 +38,10 @@ let env.s0.mem.(alloc, bytes, size)
 let env.package.capacity.entries.(
   b0_files, below, by_name, compare_use, count_start, deep, delimiter, file_lines,
   flatten_package, foreign, graph_end, graph_row, kept, left_first, mark_note, may_go,
-  named, names_in_order, native_files, note_marked, note_parts, notes_end, owner_span,
-  path_note, place_of, previous_note, product_note, products, products_of, raw_span,
-  right_first, root_rows, settled, standing, stays, top, view, wasm_files, whole_graph,
+  may_stop_early, named, names_in_order, native_files, needs_order, note_marked,
+  note_parts, notes_end, owner_span, path_note, place_of, previous_note, product_note,
+  products, products_of, raw_span, right_first, root_rows, settled, standing, stays,
+  top, view, wasm_files, whole_graph,
 )
 let env.std.checksum.fnv
 let env.std.cmp.(same, same_run)
@@ -75,8 +76,11 @@ let answer : bytes -> u32 :=
     let _       := add_files entries root files;
     let limit   := add_notes entries used 1;
     let seen    := add_graph entries rows end [] "" root_rows;
-    let (open, sum)  := weighed entries budget seen 0 [] 0;
-    let (count, kib) := sorted entries open |> released entries budget sum 0 0;
+    let (open, sum, rank) := weighed entries budget seen 0 [] 0 false;
+    let candidates := match needs_order budget sum rank with
+      | true  -> sorted entries open
+      | false -> open;
+    let (count, kib) := released entries budget sum 0 0 candidates;
     let _ := print.decimal count;
     let _ := write 9;
     let _ := print.decimal kib;
@@ -310,20 +314,23 @@ let add_programs : table -> [output] -> bytes -> bytes -> u32 :=
     )
 
 // The entries that may go, and what all of them take.
-let weighed : table -> u32 -> view -> u32 -> [u32] -> u32 -> ([u32], u32) :=
-  | entries budget seen row open sum -> (
+let weighed :
+  table -> u32 -> view -> u32 -> [u32] -> u32 -> bool -> ([u32], u32, bool) :=
+  | entries budget seen row open sum rank -> (
     let table (rows := rows, ..) := entries;
     let next := row + 1;
     match row with
-      | _ when row = rows -> (open, sum)
+      | _ when row = rows -> (open, sum, rank)
       | _ when cell entries row name_size = 0 ->
-        weighed entries budget seen next open sum
+        weighed entries budget seen next open sum rank
       | _ -> (
-        let kib := cell entries row kib_sum;
+        let kib   := cell entries row kib_sum;
+        let total := sum + kib;
+        let order := may_stop_early budget total kib rank;
         match standing_of entries budget seen row with
-          | foreign -> weighed entries budget seen next open sum
-          | stays   -> weighed entries budget seen next open (sum + kib)
-          | may_go  -> weighed entries budget seen next [row, ..open] (sum + kib)
+          | foreign -> weighed entries budget seen next open sum   rank
+          | stays   -> weighed entries budget seen next open total order
+          | may_go  -> weighed entries budget seen next [row, ..open] total order
       )
   )
 
