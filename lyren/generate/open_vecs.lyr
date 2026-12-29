@@ -50,8 +50,8 @@ let meet_row : bytes -> bytes -> u32 -> u32 -> u32 :=
 // A later argument can tell the element type of an earlier rows[i].
 // Walk the arguments against the settled inputs without running them again.
 // Return the first input left for the next group.
-let meet_row_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b row pattern argument -> match true with
+let meet_row_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b row pattern argument block -> match true with
     | _ when pattern = 0         -> 0
     | _ when argument = 0        -> pattern
     | _ when generation_failed g -> 0
@@ -60,13 +60,14 @@ let meet_row_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> 0
         | _ when takes_erased b pattern     -> 0
         | _ when dictionary_input b pattern -> 0
+        | rows when 0 < block_row_binding b block rows 0 -> 0
         | rows -> (
           let expected := expected_input g b row pattern;
           match is_storage expected with
             | true  -> meet_row g b rows (owned_in expected)
             | false -> 0
         );
-      meet_row_inputs g b row (next_sibling b pattern) (next_sibling b argument)
+      meet_row_inputs g b row (next_sibling b pattern) (next_sibling b argument) block
     )
 
 // Only a held place whose vec is still open needs its argument again.
@@ -107,7 +108,7 @@ let meet_saved_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :
       | _ -> (
         let top := local_count g;
         let _   := store_word g 20 index;
-        let _   := meet_held_rows g b row first code value held;
+        let _   := meet_held_rows g b row first code value held 0;
         store_word g 20 top
       )
   )
@@ -135,14 +136,48 @@ let row_input_start : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :
       | _                                    -> 0
   )
 
+// A block that returned a function has already lost its locals. Walk only
+// the path to the use, keeping the last matching let before it. A binding
+// is invisible in its own initializer and in a sibling block.
+let block_row_binding : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node name found -> match true with
+    | _ when node = 0    -> found
+    | _ when node = name -> found
+    | _ when lies_inside b name node ->
+      block_row_binding b (first_child b node) name found
+    | _ when node_start b name < node_end b node -> found
+    | _ -> (
+      let bound := match node_kind b node = tree_binding with
+        | false -> found
+        | true  -> match patterns_bind b (first_child b node) name with
+          | true  -> node
+          | false -> found;
+      block_row_binding b (next_sibling b node) name bound
+    )
+
 // In ((put ()) rows[i]) empty, the function holds two arguments in two
 // groups. Match the prefix before pairing each group with its inputs.
-let meet_held_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b row first code node held -> (
+let meet_held_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b row first code node held block -> (
     let call := unwrapped b node;
     match true with
-      | _ when node_kind b call = tree_name ->
-        row_input_start g b row first code call held
+      | _ when node_with b call tree_sequence 0 -> (
+        let steps := first_child b call;
+        let scope := match block with
+          | 0 -> steps
+          | _ -> block;
+        meet_held_rows g b row first code (last_sibling b steps) held scope
+      )
+      | _ when node_kind b call = tree_name     ->
+        match block_row_binding b block call 0 with
+          | 0 -> row_input_start g b row first code call held
+          | binding -> (
+            let patterns := first_child b binding;
+            let value    := final_child b patterns;
+            match node_kind b (first_child b patterns) = tree_name with
+              | false -> 0
+              | true  -> meet_held_rows g b row first code value held block
+          )
       | _ when held = 0 -> 0
       | _ when opposite (node_kind b call = tree_apply) -> 0
       | _ -> (
@@ -153,8 +188,8 @@ let meet_held_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         match held < count with
           | true  -> 0
           | false -> (
-            let pattern := meet_held_rows g b row first code head (held - count);
-            meet_row_inputs g b row pattern args
+            let pattern := meet_held_rows g b row first code head (held - count) block;
+            meet_row_inputs g b row pattern args block
           )
       )
   )

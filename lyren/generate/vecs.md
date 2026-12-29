@@ -93,6 +93,11 @@ value (2, 2, 7, 11)
   of `rows` cannot change which vec receives the type. The index runs
   only when the function is saved. If `save empty` itself needs another
   input, the type reaches the row before that function value is made.
+  When a [block returns the function](../../tests/compiler/placement/values/vec_block_rows.lyr),
+  only its last expression supplies the function. For a local name there,
+  follow its initializer under the bindings visible at that point. In
+  `(let put := put rows[i]; put) empty` the first use of `put` still
+  names the outer function. No step in the block runs again.
 - **Growing.** A push takes the element, then lends the vec. A full vec of the
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena
