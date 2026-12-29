@@ -1,6 +1,7 @@
 // The LEB128 suite places a bracket before the destination and marks
 // every remaining byte. A rejected write must preserve the entire slice.
 let env.core.(
+  arith.(div, mod),
   array.(slice),
   bool.(bool, false, true),
   effect.(state),
@@ -151,11 +152,65 @@ let {package} incomplete : loaded -> u32 :=
 let {package} too_big : loaded -> u32 :=
   | got -> returns too_large got
 
-let {package} both_too_large : u32 -> ref (slice u8) -> u32 / state :=
-  | start row -> read_both row start too_large too_large
+// A five-byte word can fit in one interpretation or in both.
+let {package} ending := (
+  | both          u32
+  | unsigned_only u32
+  | signed_only   u32
+  | missing_fifth
+  | overflow
+)
+
+// Keep a byte after the fifth so a continuation cannot look like a cut.
+// The four low payloads 1, 2, 3 and 4 contribute 8438017.
+let {package} all_endings : mut (slice u8) -> u32 / state :=
+  | row when slice.len row = 7 -> (
+    row[0] := 17;
+    row[1] := 129;
+    row[2] := 130;
+    row[3] := 131;
+    row[4] := 132;
+    row[6] := 34;
+    try_end row 0
+  )
+  | _                          -> 0
+
+// Split the 256 endings into blocks of eight by the sign bit and higher
+// bits. Only 00000, 00001 and 01111 can end a word. Return the first
+// mismatch or 256 if all agree.
+let try_end : mut (slice u8) -> u32 -> u32 / state :=
+  | row code when code < 256 ∧ 5 < slice.len row -> (
+    row[5] := u8 code;
+    let word     := 8438017 + mod code 16 * 268435456;
+    let expected := match div code 8 with
+      | 0  -> both word
+      | 1  -> unsigned_only word
+      | 15 -> signed_only word
+      | _  -> overflow;
+    match fifth_byte row 1 expected with
+      | 1 -> try_end row (code + 1)
+      | _ -> code
+  )
+  | _ code -> code
+
+let {package} fifth_byte : ref (slice u8) -> u32 -> ending -> u32 / state :=
+  | row start expected -> (
+    let stop := start + 5;
+    match expected with
+      | both word -> (
+        let expected_word := number (word := word, stop := stop);
+        read_both row start expected_word expected_word
+      )
+      | unsigned_only word ->
+        read_both row start (number (word := word, stop := stop)) too_large
+      | signed_only word   ->
+        read_both row start too_large (number (word := word, stop := stop))
+      | missing_fifth -> read_both row start cut cut
+      | overflow      -> read_both row start too_large too_large
+  )
 
 // The same fifth byte can end a word in one form and overflow the other.
-let {package} read_both : ref (slice u8) -> u32 -> loaded -> loaded -> u32 / state :=
+let read_both : ref (slice u8) -> u32 -> loaded -> loaded -> u32 / state :=
   | row start unsigned signed ->
     returns unsigned (load row start) * returns signed (load_signed row start)
 

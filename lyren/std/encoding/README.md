@@ -36,8 +36,10 @@ word ends once the remaining value fits in seven signed bits (−64 to 63).
 For example, 64 needs a second byte of zero to keep its sign. The S0
 functions `store` and `store_signed` still trap if the number does not fit.
 Run `lyr test //std/encoding:spec --jobs 1` for adjacent writes at an offset,
-short slices and the high bits of the fifth byte. The [guarded buffers](leb/guards.lyr)
-check that neither writer changes a byte at any cut of a five-byte word.
+short slices and all 256 values of the fifth byte. The [suite](leb/guards.lyr)
+keeps a sixth byte available so a continuation on the fifth must report
+overflow. It also checks that neither writer changes a byte at any cut of
+a five-byte word.
 The [full module](leb/leb.lyr) compares the S0 readers’ results with
 `same_loaded`. In the signed stream `01 bf 7f 02`, starting at byte 1 gives
 −65 and stops at byte 3, where the next number is 2. The suite follows
