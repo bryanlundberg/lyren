@@ -235,6 +235,12 @@ The stages after this one read from it how often a function runs and whether an
 input lends. So no input around it takes a letter either, wherever the two stand, as in
 `| g -> (| m -> take g + take g)` and `| m g -> take g`, see awaits_input and
 [untold_function_outside](../../tests/soundness/ownership/untold_function_outside.lyr).
+The same holds of what an input gives, as `g` in
+[`let g := h m; take g + take g`](../../tests/soundness/ownership/untold_result_twice.lyr),
+since only the calls of `h` itself are counted, and of a loan or a function beside an open
+part, as in [`(a, ref (box u32))`](../../tests/soundness/ownership/untold_loan_open.lyr).
+See hides_use. Only the inputs in the span of the value count: a set that the parse filter
+[joined](declarations.md) stands behind all other clauses of the unit.
 
 Each later verdict still refuses an input that waits, so an error in the clause, as a
 second move of the input, is `unsupported binder`, see
