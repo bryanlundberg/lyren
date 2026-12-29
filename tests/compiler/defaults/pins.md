@@ -100,6 +100,11 @@ Only the log distinguishes the unit clause from the byte clause.
 The latter accepts 255. At 256 the checker must report a type error
 at the literal, with no fallback to the unit clause.
 
+The last pair removes the log from the byte clause and gives `main`
+a pure signature. The numeric call still returns `count 3`, now silently.
+Selecting unit instead would run the log, so the checker rejects that
+signature. The unselected clause contributes no effect to the call.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -182,3 +187,5 @@ at the literal, with no fallback to the unit clause.
 | [entry_same](pins/entry_same.lyr) | literal | Equal values have different logs. |
 | [entry_top](pins/entry_top.lyr) | literal | The largest byte fits. |
 | [entry_over](pins/entry_over.lyr) | range | The next numeral fails at the call. |
+| [entry_pure](pins/entry_pure.lyr) | effects | The unused unit log stays silent. |
+| [entry_noisy](pins/entry_noisy.lyr) | effects | Unit requires the log effect. |
