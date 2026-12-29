@@ -9,9 +9,33 @@ let env.s0.mem.(bytes, size)
 let core_library : bytes -> bool :=
   | o -> 0 < load_word o out_buffer_off
 
-// Ordinary libraries and request B share the library frame layout.
+// Ordinary libraries and requests B and V share the library frame layout.
 let fr_is_library : bytes -> bool :=
-  | f -> load_word f fr_mode_off = mode_library
+  | f -> match gpu_asked f with
+    | true  -> true
+    | false -> load_word f fr_mode_off = mode_library
+
+let gpu_asked : bytes -> bool :=
+  | f -> load_word f fr_mode_off = mode_gpu
+
+// Emit only names actually exported by this checked GPU library. There
+// is no change to the Wire module or to the ordinary library and program.
+let gpu_flush : bytes -> bytes -> u32 :=
+  | o f -> (
+    let _ := gpu_exports o 0 (load_word o w2_exp_count_off);
+    w2_write_module o f
+  )
+
+let gpu_exports : bytes -> u32 -> u32 -> u32 :=
+  | o i count -> match i with
+    | _ when i = count -> 0
+    | _ -> (
+      let row := load_word o (w2_exp_base + 4 * i) |> w2_row_of o;
+      let _   := coda_write_text "@gpu " 0;
+      let _   := write_arena_bytes o (w2_func o row 0) (w2_func o row 1);
+      let _   := write 10;
+      gpu_exports o (i + 1) count
+    )
 
 let core_load : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o first -> (

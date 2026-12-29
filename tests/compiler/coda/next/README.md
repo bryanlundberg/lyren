@@ -5,6 +5,11 @@ On Apple silicon [`aarch64_macos`](../../darwin/README.md#sources-through-coda) 
 place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
 [on_linux.lyr](on_linux.lyr).
 
+[GPU selection](pairs.lyr) compares complete program and library bytes
+with and without `@gpu`. It also checks that `V` refuses unmarked input
+and returns only explicitly marked exports with the expected permission
+lines and Wire payload when other public functions and `main` are present.
+
 1. Every program in [programs.txt](programs.txt) (and its sibling program
    tables, including [float_programs.txt](float_programs.txt),
    [atomic_programs.txt](atomic_programs.txt) and

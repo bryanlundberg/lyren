@@ -50,7 +50,8 @@ the export and proves the required loop properties.
 - `matrix_product (m, k, n)` requires multiplication. The example requests
   a 9 × 11 by 11 × 17 native float product.
 - `vectorize n` maps a straight-line expression four elements at a time.
-- `offload n` recognizes a word loop and selects a vector map or reduction.
+- `offload n` requires a [GPU library](#offload-an-ordinary-loop) and
+  selects a vector map or reduction for a recognized word loop.
 
 ## Run a Lyren program
 
@@ -85,15 +86,22 @@ compilation or the [CPU checks](../../../coda/spirv/README.md#tests).
 
 ## Offload an ordinary loop
 
-Compile a tail-recursive sum in library mode. Its first argument is
-specialized to 129. The only input word is the initial accumulator.
-The result should equal 1 + 129 × 130 / 2.
+Opt in at the public function declaration with
+[`@gpu`](../../.x/spec/18-interfaces.md#gpu-loop-opt-in). Ordinary builds
+and calls still run on the CPU. Use the separate `V` request to collect
+marked exports, then select one by name with `auto`. Analysis (`AP`) and
+generation (`KP`, `DP`) never launch the shader. Run it explicitly with
+the Vulkan host or [`run_gpu`](#run-a-lyren-program).
+
+Here `auto` specializes the first argument to 129 and recognizes a sum.
+The only input word is the initial accumulator. The result should equal
+1 + 129 × 130 / 2.
 
 ```bash
 cat > "$D/total.lyr" <<'LYREN'
 let env.core.num.(u32)
 
-let {pub} total : u32 -> u32 -> u32 :=
+let {pub} @gpu total : u32 -> u32 -> u32 :=
   | n acc -> match n with
     | 0 -> acc
     | _ -> total (n - 1) (acc + n)
@@ -101,10 +109,10 @@ LYREN
 printf I | cat - "$D/total.lyr" | "$tools/lsp_parse" > "$D/tree"
 printf M | cat - "$D/tree" | "$tools/lsp_check" > "$D/marks"
 printf C | cat - "$D/marks" "$D/tree" | "$tools/lsp_settle" | grep -x accepted
-cat "$D/marks" "$D/tree" | "$tools/next_coda" > "$D/total.cw"
-{ echo 'AP auto 129 1 1 total'; cat "$D/total.cw"; } |
+printf V | cat - "$D/marks" "$D/tree" | "$tools/next_coda" > "$D/total.gpu-input"
+{ echo 'AP auto 129 1 1 total'; cat "$D/total.gpu-input"; } |
   "$D/compile_spirv" | grep -x 'parallel auto-countdown i32'
-{ echo 'DP auto 129 1 1 total'; cat "$D/total.cw"; } |
+{ echo 'DP auto 129 1 1 total'; cat "$D/total.gpu-input"; } |
   "$D/compile_spirv" > "$D/total.gpu"
 tail -c +65 "$D/total.gpu" | spirv-val --target-env vulkan1.1 -
 echo 1 | "$D/vulkan" "$D/total.gpu" > "$D/out"

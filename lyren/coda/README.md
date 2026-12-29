@@ -71,6 +71,22 @@ one stays live. Program mode needs reclamation on return as in the S0 generator
 and [typed refusal](../.x/spec/25-placement.md#backing-storage). Only the
 [host entry](../.x/spec/30-execution.md#program-entry) maps failure to exit.
 
+## GPU library mode
+
+For [loop offload](../std/shader/teams.md#offload-an-ordinary-loop),
+use `printf V | cat - marked tree | next_coda > module.gpu-input`
+after the same checks. Only public function declarations marked
+[`@gpu`](../.x/spec/18-interfaces.md#gpu-loop-opt-in) in the root module
+are selected for export. With no such root the request fails with
+`unsupported gpu annotation@0`. A helper reached from a root does not
+acquire permission.
+
+The result is one ASCII line `@gpu name\n` per export followed by a
+regular Wire v2 library. Feed the whole result after an explicit
+[`auto` request](../../coda/spirv/teams.md#recognizing-a-loop).
+Program and ordinary library mode ignore the marker and emit only Wire.
+None of these modes starts a GPU.
+
 ## Wire v2
 
 The bytes are those that `//coda/graph:optimize` [writes](../../coda/graph/wire.md#the-way-back)

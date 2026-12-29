@@ -150,7 +150,9 @@ space stays bounded by one function.
 
 ## Requests
 
-A single optional ASCII line precedes the Wire bytes. Use this
+An optional ASCII request line precedes the Wire bytes.
+Only [loop offload](teams.md#recognizing-a-loop) also requires an
+`@gpu` line for the requested export. Use this
 [graph fixture](../../tests/compiler/coda/graph/modules/gpu_map.coda) to
 compare the report and the shader for the same pair of stages.
 

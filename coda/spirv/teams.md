@@ -8,7 +8,8 @@ any bytes. The export's name alone conveys no information about its behavior.
 
 ## Interface
 
-Prefix the module with one line, for example `DP scan 65 2 1 sum\n`.
+Start with a request line, for example `DP scan 65 2 1 sum\n`.
+Only [`auto`](#recognizing-a-loop) needs additional permission lines.
 Use single ASCII spaces, decimal dimensions and a final LF. The two initial
 letters are adjacent.
 
@@ -79,10 +80,21 @@ operation needs synchronization across workgroups.
 
 ## Recognizing a loop
 
-`AP auto n 1 1 name` checks a normal export and reports the schedule that
-`KP` or `DP` would emit. The first argument is specialized to n. The caller
-chooses the export and count, with no annotation on the loop or claimed
-independence. [Detection](offload.lyr) traces SSA definitions, checks the
+`AP auto n 1 1 name` checks a permitted export and reports the schedule
+that `KP` or `DP` would emit. For [Lyren source](../../lyren/std/shader/teams.md#offload-an-ordinary-loop)
+use `let {pub} @gpu name` and the `V` output of `next_coda`. An ordinary
+library or program never opts in.
+
+For hand-written Coda, insert one ASCII `@gpu name\n` per permitted
+export between the request and the unmodified Wire module. For example,
+send `DP auto 129 1 1 sum\n@gpu sum\n` then the assembled sum module.
+The reader accepts up to 4096 lines and requires an exact match for the
+selected name. Missing permission gives `unsupported missing @gpu` even
+for analysis. These lines express the caller's intent. They are neither
+an authentication mechanism nor a claim about dependence.
+
+The first argument is specialized to n.
+[Detection](offload.lyr) traces SSA definitions, checks the
 entry, test, exit and backedge, and limits the body to total i32 expressions
 from the point subset and the accesses below. Examples are in
 [gpu_auto.coda](../../tests/compiler/coda/graph/modules/gpu_auto.coda)

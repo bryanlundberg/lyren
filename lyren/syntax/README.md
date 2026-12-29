@@ -69,7 +69,7 @@ operand it touches (rule 14), and columns separate the steps of a
 
 ```text
 unit        = declaration+
-declaration = "let" [scope] (name (":" operation | [":" signature] ":=" expression)
+declaration = "let" [scope] (["@gpu"] name (":" operation | [":" signature] ":=" expression)
             | "{" name ":" signature "}" ":=" expression | selection)
 operation   = signature              -- rule 19, then the next let or the end
 scope       = "{" name {"." name} "}"
@@ -256,14 +256,13 @@ any other scalar outside these sets is one error token.
    sibling constructor.
 10. The tree keeps the roles of `:=` from
     [binding, update and equality](../.x/spec/10-elaboration.md#binding-update-and-equality).
-    After `let` it binds. In a group an element followed by `:=` assigns,
-    and the group decides the role: a field of a product, as in
-    `(x := 1,)`, an argument by name in braces, as in `id {a := nat} 42`,
-    and an update in a sequence, as in `(x := 2; x)`. The parser needs no
-    symbol table or mutability to choose. `(x := 1)` lacks the comma a
-    singleton product needs, an update that ends a sequence lacks its
-    semicolon, and a second `:=` is junk, since an update yields no
-    assignable expression.
+    After `let` it binds. The [GPU marker](../.x/spec/18-interfaces.md#gpu-loop-opt-in)
+    sets declaration detail 64 (`let@gpu`), keeping the same children.
+    A group determines assignment without consulting a symbol table or
+    mutability. Compare a product field `(x := 1,)`, a named argument
+    `id {a := nat} 42` and a sequence update `(x := 2; x)`. In `(x := 1)`
+    a singleton product lacks its comma and a final update lacks its
+    semicolon. A second `:=` is junk since an update is not assignable.
 11. A dot selects a field or a member and binds tighter than application,
     so `ieee.equal x y` applies `ieee.equal`. A group after the dot
     selects several names, and an assignment there renames, as in

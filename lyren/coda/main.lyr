@@ -3,6 +3,7 @@
 // image from lsp_parse (I) or next_run (K) for Library mode. Prefix the request
 // with 'B' for a host buffer and declarations ('A' adds the ABI map,
 // 'G' selects the map and JS adapter declarations),
+// 'V' for a GPU library with explicit offload annotations,
 // 'P' for Program mode (exporting
 // only `main : () -> ()` that prints `value <result>\n`) or 'W' for World mode.
 // A letter behind the 'P' names the system, see README.md.
@@ -62,6 +63,7 @@ let main : u32 -> u32 :=
       | 0 when world_asked  o   -> world_flush o f
       | 0 when core_library o   -> core_flush o f map types
       | 0 when mode = mode_jspi -> jspi_flush o f
+      | 0 when mode = mode_gpu  -> gpu_flush o f
       | 0 -> w2_write_module o f
       | _ -> (
         let _ := coda_print_verdict e;
@@ -72,9 +74,10 @@ let main : u32 -> u32 :=
 let coda_run_library : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f first -> match true with
     | _ when elaborate_failed e -> 0
-    | _ when load_word o out_export_off = 0 -> match core_library o with
-      | true  -> unsupported e missing_export     0
-      | false -> unsupported e missing_expression 0
+    | _ when load_word o out_export_off = 0 -> match true with
+      | _ when gpu_asked f    -> unsupported e missing_gpu        0
+      | _ when core_library o -> unsupported e missing_export     0
+      | _                     -> unsupported e missing_expression 0
     | _ -> (
       let _ := coda_emit_module b e o f first;
       match true with
@@ -138,8 +141,8 @@ let coda_last_module : bytes -> u32 -> u32 -> u32 :=
     )
 
 // Assign names for top-level declarations and enqueue reachable roots.
-// In Library mode, `{pub}` and (except for a core library) `main` are roots
-// (and `{pub}` polymorphic exports refuse with `unsupported generic`).
+// Ordinary libraries root `{pub}` and `main`, core libraries only `{pub}`,
+// GPU libraries only `{pub} @gpu` functions. Generic roots are unsupported.
 // Unreachable private or imported declarations are never refused.
 let coda_plan_decls : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
   | b e o f node own_mod prog -> match node with
@@ -168,9 +171,13 @@ let coda_plan_one :
       | true  -> world_way_of b e o node index
       | false -> world_hidden;
     let exp := match true with
-      | _ when prog           -> false
-      | _ when opposite own   -> false
-      | _ when world_asked o  -> way = world_plain
+      | _ when prog          -> false
+      | _ when opposite own  -> false
+      | _ when world_asked o -> way = world_plain
+      | _ when gpu_asked f    -> match kind with
+        | 2 when node_detail b node = gpu_declaration ->
+          names_public b (first_child b node)
+        | _                                           -> false
       | _ when core_library o -> coda_is_public b node
       | _ when jspi_asked f   -> coda_is_main   b name
       | _ -> match coda_is_public b node with
