@@ -216,6 +216,7 @@ start from such a sum if it cannot start from the word.
 | A switch or a `check` on a comparison | The comparison, or its opposite for a word |
 | An edge of a switch that sets nothing | `br_if` |
 | A jump to the block that comes next, a `return` at the end of a function | Nothing |
+| A function that ends inside of a loop | The loop has the type of the result, so it needs no `return` and no `unreachable` behind it |
 | A switch with two blocks that nobody else reaches | `if` with `else`, whose first arm is the one that needs no `i32.eqz` |
 | A block behind another one, each with a test of the same word against a literal | One `br_table`, if the literals lie close together |
 

@@ -8,9 +8,17 @@
 //   unreachable
 //
 // The block has three bytes, so a function with a single check has none.
+//
+// A function often ends inside of a loop. Its result can go through the end of that and
+// needs no `return` then:
+//
+//   loop (result i32)
+//     .. br 0 ..
+//     local.get 1
+//   end
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 let env.package.graph.cells
 
 let env.package.graph.binary
@@ -25,8 +33,19 @@ let lost     := depth + 4
 
 let returned := depth + 8
 
+// The place behind the last `end` of a loop. If nothing but others stands in front of it up to
+// an instruction that never goes on, then how many they are and where their types stand.
+let ended      := setting.last_ends
+
+let loops      := ended + 4
+
+let types      := ended + 8
+
+let most_loops := 9
+
 let {pub} begin : bytes -> u32 -> u32 :=
   | b checks -> (
+    let _ := cells.store4 b ended    0;
     let _ := cells.store4 b lost     0;
     let _ := cells.store4 b returned 0;
     match checks < 2 with
@@ -62,12 +81,73 @@ let {pub} never_on : bytes -> u32 -> u32 :=
     at
   )
 
+// Write the `end` of a loop whose type stands at a place. No path comes there.
+let {pub} end_loop : bytes -> u32 -> u32 -> u32 :=
+  | b type at -> (
+    let count := match at with
+      | _ when at = cells.load4 b lost  -> 0
+      | _ when at = cells.load4 b ended -> cells.load4 b loops
+      | _                               -> most_loops;
+    let _ := match count < most_loops with
+      | false -> 0
+      | true  -> (
+        let _ := cells.store4 b (types + 4 * count) type;
+        let _ := cells.store4 b loops (count + 1);
+        cells.store4 b ended (at + 1)
+      );
+    binary.byte b 11 at
+  )
+
+// The types of what a function gives, as `close` takes them.
+let {pub} nothing := 64
+
+let {pub} several := 0
+
 // Close the function. Its own end returns, too, and nobody reaches that otherwise. A
-// validator only sees so if the last instruction never goes on. Else it needs `unreachable`.
-let {pub} close : bytes -> u32 -> u32 :=
-  | b at -> match is_shared b with
+// validator only sees so if the last instruction never goes on, or if all loops that end
+// there say that they give the result. Else it needs `unreachable`.
+let {pub} close : bytes -> u32 -> u32 -> u32 :=
+  | b type at -> match is_shared b with
     | true  -> binary.byte b 11 at |> binary.byte b 0 |> binary.byte b 11
     | false -> match at with
       | _ when at = cells.load4 b returned -> binary.byte b 11 (at - 1)
       | _ when at = cells.load4 b lost     -> binary.byte b 11 at
-      | _                                  -> binary.byte b 0 at |> binary.byte b 11
+      | _ when type = nothing              -> through b at
+      | _ when type = several              -> trapped b at
+      | _ when at = cells.load4 b ended -> (
+        let _ := cells.load4 b loops |> give_all b type;
+        through b at
+      )
+      | _                               -> trapped b at
+
+let trapped : bytes -> u32 -> u32 :=
+  | b at -> binary.byte b 0 at |> binary.byte b 11
+
+let give_all : bytes -> u32 -> u32 -> u32 :=
+  | b type count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let place := cells.load4 b (types + 4 * (count - 1));
+      let _     := binary.byte b type place;
+      give_all b type (count - 1)
+    )
+
+// A `return` goes if only an `end` or more stand behind it.
+let through : bytes -> u32 -> u32 :=
+  | b at -> (
+    let from := cells.load4 b returned;
+    match from with
+      | 0 -> binary.byte b 11 at
+      | _ -> match only_ends b from at with
+        | false -> binary.byte b 11 at
+        | true  -> (
+          let _ := binary.byte b 11 (from - 1);
+          at
+        )
+  )
+
+let only_ends : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at = stop        -> true
+    | _ when get (b, at) = 11 -> only_ends b (at + 1) stop
+    | _                       -> false

@@ -145,8 +145,17 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 :=
     let first := match escape.is_shared b with
       | true  -> opening b 2 start
       | false -> start;
-    enter b tree 0 0 0 0 |> run b first 0
+    enter b tree 0 0 0 0
+      |> run b first 0
+      |> escape.close b (code.results b function |> given b)
   )
+
+// What comes out of a function with this list of results.
+let given : bytes -> u32 -> u32 :=
+  | b results -> match cells.load b results with
+    | 0 -> escape.nothing
+    | 1 -> cells.load b (results + 2) |> table.value_type
+    | _ -> escape.several
 
 // The locals of each type stand together.
 let groups : bytes -> u32 -> u32 -> u32 :=
@@ -169,7 +178,7 @@ let declared : bytes -> u32 -> u32 -> u32 :=
 // Write open parts until none is left. No path reaches the end of the code.
 let run : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at level count -> match count with
-    | 0 -> escape.close b at
+    | 0 -> at
     | _ -> (
       let last  := parts + 10 * (count - 1);
       let place := cells.load4 b (last + 4);
@@ -188,7 +197,12 @@ let run : bytes -> u32 -> u32 -> u32 -> u32 :=
           let (next, deep, open) := choose b from place left at level (count - 1);
           run b next deep open
         )
-        | close  -> run b (binary.byte b 11 at) (level - 1) (count - 1)
+        | close  -> (
+          let next := match place with
+            | 0 -> binary.byte b 11 at
+            | _ -> escape.end_loop b place at;
+          run b next (level - 1) (count - 1)
+        )
         | alternate -> run b (binary.byte b 5 at) level (count - 1)
         | target    -> (
           let from  := cells.load b (last + 8);
@@ -245,7 +259,7 @@ let type_to : bytes -> u32 -> u32 :=
 // No path reaches the end of a loop, but what is behind it can expect a value there.
 let open_loop : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b type at level count ->
-    (opening_for b type 3 at, level + 1, enter b close type 0 0 count)
+    (opening_for b type 3 at, level + 1, enter b close type (at + 1) 0 count)
 
 // The type of the value that has to be on the stack where the last open part goes on.
 let wanted : bytes -> u32 -> u32 :=
