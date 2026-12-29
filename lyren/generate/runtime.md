@@ -38,6 +38,11 @@ reachable named import. The CLI keeps these signatures with the cached
 Wasm for [declaration generation](../build/web/promises.md). The [poll driver](../cli/poll.lyr) selects
 [poll_promises.lyr](poll_promises.lyr) for these units and
 [poll_timer.lyr](poll_timer.lyr) for the other units using runtime_poll.lyr.
+
+The Promise driver knows the reply length and fills a free text room
+directly. It returns the room on malformed UTF-8. A [streaming read](../build/web/promises.md#read-a-stream)
+can therefore reuse storage as soon as a previous piece goes out of scope.
+
 This page describes the test machine, and
 [Programs of a user](program.md) what [program_machine.lyr](program_machine.lyr) does instead.
 Either file lays out the tables of the machine, grants and drops the slots and defines

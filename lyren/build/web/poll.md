@@ -11,6 +11,7 @@ resumes it. Both hosts use the same Wasm bytes.
 | `--types` | `app.wasm`, `app.d.ts` | Your host, with types for the Wasm boundary |
 
 Declare [named host operations](promises.md) to await JS Promises from Lyren.
+Use [textChunks](promises.md#read-a-stream) for a response larger than 16 KiB.
 The [file adapters](files.md) for `take_text` and `pour_file` use the same
 control import and support the `readFile` shorthand.
 Add [`--workers`](workers.md) for parallel tasks and shared mutexes. This
@@ -227,7 +228,9 @@ input=tests/compiler/wasm/poll/imports.lyr
 "$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/named.wasm"
 "$lyr" build --dialect full --wasm-poll --types "$input" --out "$out/bareImports.wasm"
 cmp "$out/named.wasm" "$out/bareImports.wasm"
-node --test tests/compiler/wasm/poll/poll.test.mjs
+input=tests/compiler/wasm/poll/stream.lyr
+"$lyr" build --dialect full --wasm-poll --js "$input" --out "$out/stream.wasm"
+node --test --test-concurrency=1 tests/compiler/wasm/poll/*.test.mjs
 cp tests/compiler/wasm/poll/types.mts "$out/"
 tsc --strict --noEmit --module nodenext --target es2022 "$out/types.mts"
 ```

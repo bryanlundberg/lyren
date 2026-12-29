@@ -51,7 +51,8 @@ number of outstanding children across scopes, from 0 to 16, default 16.
 A scope of size n can use at most n − 1 children. Use `maxWorkers: 0` to
 run locally, including on a page without `SharedArrayBuffer`. The generated
 host rejects a positive limit there. A failed Worker rejects the run and
-the host terminates the remaining children. A guest cancellation joins
+the host terminates the remaining children. [Aborting a run](promises.md#stop-a-run)
+also interrupts pending joins and stops the children. A guest cancellation joins
 already started tasks before releasing their shared records.
 
 ## Which tasks leave the parent

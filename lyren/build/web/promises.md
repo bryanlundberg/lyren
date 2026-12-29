@@ -54,7 +54,9 @@ JS
 Expect `value (ok "hello", 13)`. The emitted `HostImports` type lists
 the reachable callbacks. The same JS driver works with different modules.
 Each callback receives the following arguments in declaration order, then
-`{ signal: AbortSignal }`. It may return a value or a Promise of that value.
+`{ signal, lifetime }`. Both are abort signals. The first covers just the
+request, the second the whole run. A callback may return a value or a
+Promise of that value.
 
 | Lyren type | JS representation |
 | --- | --- |
@@ -75,6 +77,64 @@ A missing callback, an invalid reply or a thrown or rejected error rejects
 and aborts pending work through `signal`. Late replies are ignored. The
 [worker ABI](workers.md) runs the callbacks on the parent, also when
 `maxWorkers` is zero.
+
+## Read a stream
+
+The [stream example](../../../tests/compiler/wasm/poll/stream.lyr) counts UTF-8
+bytes without keeping the entire response in guest memory. Its declaration
+uses the same named import as a one-shot read.
+
+```lyren
+let read_chunk : () -> result string u32 / async, net
+```
+
+Each `(future (read_chunk ())).await` returns the next piece. Consume the
+string before requesting another one. An empty string marks the end.
+After [setup](poll.md#prepare-the-example), run this offline example.
+
+```bash
+stream=tests/compiler/wasm/poll/stream.lyr
+"$lyr" build --dialect full --wasm-poll --js "$stream" --out "$out/stream.wasm"
+(
+  cd "$out"
+  node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+import { run, textChunks } from './stream.js'
+
+const wasm = await readFile('./stream.wasm')
+const read_chunk = textChunks(async ({ signal }) => {
+  const url = 'data:text/plain,' + 'abc'.repeat(20000)
+  const response = await fetch(url, { signal })
+  return response.ok ? response.body : { errno: response.status }
+})
+process.stdout.write(await run({ wasm, imports: { read_chunk } }))
+JS
+)
+```
+
+Expect `value ok 60000`. In a browser, substitute a URL that the host
+allows and omit `wasm` to load the sibling module. The adapter opens a
+fresh source on the first request in each run. It accepts a byte stream,
+`null` for an empty body or an errno. A rejected open or read rejects
+the run. The [adapter](poll_stream.js) holds one incoming chunk at a time,
+preserves a leading BOM and returns at most 4096 UTF-8 bytes per reply.
+It skips empty network chunks and joins scalars split across reads.
+Malformed or incomplete UTF-8 gives `err 84`. Overlapping reads on the
+same adapter give `err 16`. Use separate adapters for independent streams.
+
+If a read loses a race, its pending bytes stay with the reader for the next
+call. The opener receives the run's lifetime signal so it can keep the
+connection open between calls. Ending the run cancels any unfinished
+reader and releases its lock, including when the guest returns early.
+
+## Stop a run
+
+Pass `signal: controller.signal` to `run` and call `controller.abort(reason)`
+to stop waiting. An already aborted signal prevents startup. During a
+suspension, `run` rejects with the same reason and terminates the group's
+workers. This cannot preempt synchronous Wasm or undo external writes.
+Forward each request's `signal` to a one-shot operation such as `fetch`.
+Use `lifetime` for a resource shared by several requests in one run.
 
 ## Supply a host
 
@@ -120,3 +180,20 @@ separate from the [single-use poll ticket](poll.md#host-contract). Resume
 once with the ticket after a reply or timer is ready. A reply leaves
 the guest clock unchanged. Keep other replies queued and release only the
 call named by operation 20. Never reenter `poll` from an import.
+
+## Test browser I/O
+
+The optional [Playwright test](../../../tests/compiler/wasm/poll/browser.mjs)
+serves the generated modules on loopback. It checks an 80,000-byte response,
+a worker alongside a read, a 404 and a cancelled response body in Chromium,
+Firefox and WebKit. After `./x boot`, run these commands from the repository
+root. Skip the browser installation if the engines are already present.
+
+```sh
+web=$(mktemp -d .work/poll-browser.XXXXXXXX)
+printf '{"private":true,"type":"module"}\n' > "$web/package.json"
+pnpm --dir "$web" add --ignore-scripts playwright
+pnpm --dir "$web" exec playwright install chromium firefox webkit
+cp tests/compiler/wasm/poll/browser.mjs "$web/"
+node --test "$web/browser.mjs"
+```

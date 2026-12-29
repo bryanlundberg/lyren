@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { getEventListeners } from 'node:events'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { after, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+const dir = mkdtempSync('.work/test-stream-')
+after(() => rmSync(dir, { recursive: true, force: true }))
+const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
+const source = readFileSync('tests/compiler/wasm/poll/stream.lyr', 'utf8')
+writeFileSync(dir + '/package.json', '{"type":"module"}\n')
+
+async function build(name, program = source, workers = false) {
+  const file = dir + '/' + name
+  writeFileSync(file + '.lyr', program)
+  execFileSync(lyr, [
+    'build', '--dialect', 'full', '--wasm-poll', '--js', ...(workers ? ['--workers'] : []),
+    file + '.lyr', '--out', file + '.wasm',
+  ])
+  const { run, textChunks } = await import(pathToFileURL(file + '.js'))
+  const wasm = readFileSync(file + '.wasm')
+  return {
+    textChunks,
+    files: readFile => run({ wasm, readFile }),
+    read: (read_chunk, signal, wait) => run({ wasm, signal, wait, imports: { read_chunk } }),
+  }
+}
+
+function bytes(...parts) {
+  return new ReadableStream({
+    start(controller) {
+      for (const part of parts) controller.enqueue(part)
+      controller.close()
+    },
+  })
+}
+
+const { textChunks, read } = await build('stream')
+
+test('a single reply stays bounded while the same bytes stream through futures', async () => {
+  const input = Buffer.from('\uFEFFxあ𠮷\0'.repeat(9200))
+  assert.equal(await read(() => input.toString()), 'value err 27\n')
+  let opened = 0
+  const next = textChunks(async () => {
+    opened++
+    return bytes(input.subarray(0, 2), Buffer.alloc(0), input.subarray(2, 6), input.subarray(6))
+  })
+  for (const host of [read, (await build('parallel', source, true)).read]) {
+    const parts = []
+    const result = await host(async options => {
+      const chunk = await next(options)
+      assert.ok(Buffer.byteLength(chunk) <= 4096)
+      parts.push(chunk)
+      return chunk
+    })
+    assert.equal(result, 'value ok ' + input.length + '\n')
+    assert.ok(input.equals(Buffer.from(parts.join(''))))
+  }
+  assert.equal(opened, 2)
+})
+
+test('empty, incomplete and invalid input are distinct from I/O failures', async () => {
+  assert.equal(await read(textChunks(() => null)), 'value ok 0\n')
+  assert.equal(await read(textChunks(() => bytes())), 'value ok 0\n')
+  for (const data of [[0xe3], [0xf0, 0x90], [0x61, 0xff]]) {
+    assert.equal(await read(textChunks(() => bytes(Uint8Array.from(data)))), 'value err 84\n')
+  }
+  assert.equal(await read(textChunks(() => ({ errno: 404 }))), 'value err 404\n')
+  const failure = new Error('offline')
+  await assert.rejects(read(textChunks(async () => { throw failure })), e => e === failure)
+  const broken = new ReadableStream({ pull(controller) { controller.error(failure) } })
+  await assert.rejects(read(textChunks(() => broken)), e => e === failure)
+  assert.equal(broken.locked, false)
+})
+
+test('run abort interrupts a pending import even when it ignores cancellation', async () => {
+  const controller = new AbortController()
+  const failure = new Error('stop')
+  const started = Promise.withResolvers()
+  const pending = Promise.withResolvers()
+  const task = read(({ signal }) => {
+    started.resolve(signal)
+    return pending.promise
+  }, controller.signal)
+  const signal = await started.promise
+  controller.abort(failure)
+  setImmediate(() => pending.resolve(''))
+  await assert.rejects(task, error => error === failure)
+  assert.equal(signal.reason, failure)
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0)
+  await assert.rejects(read(assert.fail, controller.signal), error => error === failure)
+})
+
+const header = source.slice(0, source.indexOf('let main :='))
+const signature = source.slice(source.indexOf('let read_chunk :'))
+const single = header + signature + '\nlet main :=\n  | () -> '
+
+test('a losing read keeps its outstanding bytes for the next future', async () => {
+  const program = single.replace('async, future', 'async, future, race') + `(
+    let a := (race (future (first ()), future (pass_time 1 0; u32 71))).await;
+    (a, read_chunk (), read_chunk ())
+  )
+
+let pass_time : u32 -> u32 -> () / async
+
+let first : () -> u32 / async, net :=
+  | () -> match read_chunk () with
+    | ok _  -> 1
+    | err e -> e
+`
+  const host = await build('race', program)
+  let source, count = 0
+  const next = host.textChunks(() => new ReadableStream({
+    start(controller) { source = controller },
+  }))
+  const answer = await host.read(options => {
+    if (++count === 2) {
+      source.enqueue(Buffer.from('after race'))
+      source.close()
+    }
+    return next(options)
+  }, undefined, async () => {})
+  assert.equal(answer, 'value (71, ok "after race", ok "")\n')
+})
+
+test('one adapter opens independent streams and early return releases both', async () => {
+  const host = await build('single', single + '(future (read_chunk ())).await\n')
+  const opened = []
+  let cancelled = 0
+  const next = textChunks(() => {
+    const value = String(opened.length + 1)
+    const stream = new ReadableStream({
+      start(controller) { controller.enqueue(Buffer.from(value)) },
+      cancel() { cancelled++ },
+    })
+    opened.push(stream)
+    return stream
+  })
+  const results = await Promise.all([host.read(next), host.read(next)])
+  assert.deepEqual(results.sort(), ['value ok "1"\n', 'value ok "2"\n'])
+  assert.equal(cancelled, 2)
+  assert.ok(opened.every(stream => !stream.locked))
+})
+
+test('overlapping calls cannot consume the same stream position', async () => {
+  const program = single.replace('async, future', 'async, future, join')
+    + '(join (future (read_chunk ()), future (read_chunk ()))).await\n'
+  const host = await build('overlap', program)
+  const result = await host.read(textChunks(() => bytes(Buffer.from('first'))))
+  assert.equal(result, 'value (ok "first", err 16)\n')
+})
+
+test('aborting during open discards and cancels a late stream', async () => {
+  const stop = new AbortController()
+  const opened = Promise.withResolvers()
+  const late = Promise.withResolvers()
+  const cancelled = Promise.withResolvers()
+  const pending = read(textChunks(({ signal }) => {
+    opened.resolve(signal)
+    return late.promise
+  }), stop.signal)
+  const lifetime = await opened.promise
+  stop.abort()
+  await assert.rejects(pending, error => error === stop.signal.reason)
+  assert.equal(lifetime.reason, stop.signal.reason)
+  late.resolve(new ReadableStream({ cancel: cancelled.resolve }))
+  assert.equal(await cancelled.promise, stop.signal.reason)
+})
+
+test('an in-flight stream is cancelled and unlocked when its run stops', async () => {
+  const host = await build('workerStop', source, true)
+  for (const run of [host.read, read]) {
+    const abort = new AbortController()
+    const reason = new Error('page closed')
+    const started = Promise.withResolvers()
+    const cancelled = []
+    const stream = new ReadableStream({
+      pull() { started.resolve() },
+      cancel(error) { cancelled.push(error) },
+    }, { highWaterMark: 0 })
+    const task = run(textChunks(() => stream), abort.signal)
+    await started.promise
+    abort.abort(reason)
+    await assert.rejects(task, error => error === reason)
+    assert.deepEqual(cancelled, [reason])
+    assert.equal(stream.locked, false)
+  }
+})
+
+test('releasing a reply leaves its room available behind a live result', async () => {
+  const host = await build('rooms', single + `(
+    let a := read_chunk ();
+    let b := read_chunk ();
+    let first := count a;
+    let c := count (read_chunk ());
+    (first, b, c)
+  )
+
+let count : result string u32 -> u32 :=
+  | ok text -> str.len (string.view text)
+  | err e   -> e
+`)
+  const replies = ['a'.repeat(8192), 'held', 'c'.repeat(8192)]
+  assert.equal(await host.read(() => replies.shift()), 'value (8192, ok "held", 8192)\n')
+})
+
+test('a malformed byte reply gives its room back before the next read', async () => {
+  const host = await build('fileRooms', `let env.core.(
+  mem.(ref), num.(u32), result.(err, ok, result),
+  task.(async), text.(str, string),
+)
+
+let main :=
+  | () -> (count "bad", count "good")
+
+let count : ref string -> u32 / async, fs.read :=
+  | path -> match take_text path with
+    | ok text -> str.len (string.view text)
+    | err e   -> e
+
+let take_text : ref string -> result string u32 / async, fs.read
+`)
+  const result = await host.files(path => {
+    const data = Buffer.alloc(16384, 97)
+    if (path === 'bad') data[data.length - 1] = 0xff
+    return data
+  })
+  assert.equal(result, 'value (84, 16384)\n')
+})

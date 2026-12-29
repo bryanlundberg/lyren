@@ -4,6 +4,7 @@ import type { PollImports, PollExports } from './raw.d.ts'
 
 const options: RunOptions = {
   wasm: new Uint8Array(8),
+  signal: new AbortController().signal,
   wait: async (seconds, nanos) => {
     const ms: number = seconds * 1000 + nanos / 1_000_000
     await new Promise<void>(resolve => setTimeout(resolve, ms))
@@ -101,3 +102,19 @@ named({ imports: { ...imports, fetch_text: async () => false } })
 named({ imports: { fetch_text: imports.fetch_text } })
 // @ts-expect-error Only the declared host operations are available.
 imports.undeclared()
+
+import { run as stream, textChunks } from './stream.js'
+import { textChunks as workerChunks } from './parallel.js'
+
+const read_chunk = textChunks(async ({ signal }) => {
+  const response = await fetch('./stream', { signal })
+  return response.ok ? response.body : { errno: response.status }
+})
+const reading: Promise<string> = stream({ imports: { read_chunk }, signal: options.signal })
+const fromWorker: typeof read_chunk = workerChunks(() => null)
+// @ts-expect-error A stream supplies byte chunks.
+textChunks(() => new ReadableStream<string>())
+// @ts-expect-error A complete string belongs in a regular named callback.
+textChunks(async () => 'text')
+// @ts-expect-error The caller passes the controller's signal.
+stream({ imports: { read_chunk }, signal: new AbortController() })

@@ -1,5 +1,8 @@
 # Link a Lyren browser client
 
+For a full-dialect client that awaits JavaScript I/O, see
+[named Promises and streaming reads](promises.md).
+
 `web-link` expands typed templates, discovers reachable Web IDL calls,
 links the selected host hooks and checks the assembled source again.
 By default it writes checked ASCII Lyren on stdout for C0. Pass

@@ -1,12 +1,13 @@
 // The imports are synchronous. Start the Promise only after poll has
 // unwound, then acknowledge exactly that suspension on fulfillment.
-export async function run({ wasm, wait = delay, readFile, imports = {} } = {}) {
+export async function run({ wasm, wait = delay, readFile, imports = {}, signal } = {}) {
+  signal?.throwIfAborted()
   const output = []
-  const requests = promiseHost(readFile ? { ...imports, readFile } : imports, wait)
+  const requests = promiseHost(readFile ? { ...imports, readFile } : imports, wait, signal)
   let pending
-  const { instance } = await WebAssembly.instantiate(wasm ?? await load(), {
+  const { instance } = await WebAssembly.instantiate(wasm ?? await load(signal), {
     env: {
-      wait(s, ns) { pending = () => wait(s >>> 0, ns) },
+      wait(s, ns) { pending = () => requests.suspend(s >>> 0, ns) },
       control(op, a, b) {
         if (op !== 1) return requests.control(op, a, b)
         pending = () => requests.suspend(a >>> 0, b)
@@ -17,9 +18,11 @@ export async function run({ wasm, wait = delay, readFile, imports = {} } = {}) {
   })
   const { poll } = instance.exports
   try {
+    signal?.throwIfAborted()
     let ticket = poll(0)
     while (ticket > 0) {
-      await pending()
+      await interruptible(pending(), signal)
+      signal?.throwIfAborted()
       ticket = poll(ticket)
     }
     const text = new TextDecoder().decode(Uint8Array.from(output))

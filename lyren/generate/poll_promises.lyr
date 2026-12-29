@@ -150,17 +150,43 @@ let receive_bytes : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     | _ -> (1, 12)
 
 let receive_text : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m id length -> (
-    let used := word_at m 28;
-    let (extent, _) := text_room length;
-    match built_capacity m - used < extent with
-      | true  -> (1, 27)
-      | false -> (
-        let start := machine_built_bytes + used;
-        let _     := copy_reply m id start length 0;
-        match utf8_end m start (start + length) = start + length with
-          | true  -> (0, text_over m start length)
-          | false -> (1, 84)
+  | m id length -> match reply_room m length with
+    | 0     -> (1, 27)
+    | start -> (
+      let _ := copy_reply m id start length 0;
+      match utf8_end m start (start + length) = start + length with
+        | true  -> (0, text_kept m start length)
+        | false -> (
+          let _ := room_back m start length text_rooms 16;
+          (1, 84)
+        )
+    )
+
+let reply_room : bytes -> u32 -> u32 :=
+  | m length -> match word_at m 24 = machine_built_limit with
+    | true  -> match word_at m machine_text_free with
+      | 0 -> 0
+      | _ -> reserve_reply m length
+    | false -> reserve_reply m length
+
+// The reply size is known. Fill a free room directly, even if there is
+// no space left to stage a second copy beyond the last live text.
+let reserve_reply : bytes -> u32 -> u32 :=
+  | m length -> (
+    let (extent, list) := text_room length;
+    let used  := word_at m 28;
+    let start := machine_built_bytes + used;
+    let free  := word_at m list;
+    match true with
+      | _ when extent = 0 -> start
+      | _ when 0 < free   -> (
+        let _ := set_word m list (word_at m free);
+        free
+      )
+      | _ when built_capacity m - used < extent -> 0
+      | _ -> (
+        let _ := text_end m start extent;
+        start
       )
   )
 

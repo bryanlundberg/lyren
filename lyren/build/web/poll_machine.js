@@ -59,9 +59,11 @@ async function drive(module, words, host, snapshot) {
     new Uint8Array(machine.memory.buffer).set(new Uint8Array(snapshot.memory))
     for (const key of ['pc', 'sp', 'rp']) machine[key].value = snapshot[key]
   }
+  host.signal?.throwIfAborted()
   let ticket = machine.poll(0)
   while (ticket > 0) {
     await host.suspend(pending())
+    host.signal?.throwIfAborted()
     ticket = machine.poll(ticket)
   }
   const text = new TextDecoder().decode(Uint8Array.from(output))

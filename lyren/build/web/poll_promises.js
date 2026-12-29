@@ -1,7 +1,8 @@
 
 // A ticket identifies a suspension, an ID identifies a request. Several
 // Promises may be in flight, but only the driver resumes the guest.
-function promiseHost(imports, wait) {
+function promiseHost(imports, wait, signal) {
+  const lifetime = new AbortController()
   const jobs = new Map()
   const ready = []
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -25,7 +26,7 @@ function promiseHost(imports, wait) {
     job.status = 0
     if ((kind === 2 && value instanceof Uint8Array) ||
         (kind === 3 && typeof value === 'string')) {
-      const data = kind === 2 ? value : new TextEncoder().encode(value)
+      const data = kind === 2 || value.length > 16384 ? value : new TextEncoder().encode(value)
       if (data.length > 16384) {
         if (job.kind >= 10) throw new RangeError(job.name + ' returned too much data')
         job.status = -27
@@ -49,18 +50,18 @@ function promiseHost(imports, wait) {
     jobs.set(id, job)
     // Copy the arguments in the import and invoke user code after it returns.
     Promise.resolve().then(async () => {
-      if (jobs.get(id) !== job) return
+      if (signal?.aborted || jobs.get(id) !== job) return
       try {
         const fn = Object.hasOwn(imports, name) && imports[name]
         if (typeof fn !== 'function') throw new Error('Missing Lyren import ' + name)
-        const value = await fn(...args, { signal: job.controller.signal })
+        const options = { signal: job.controller.signal, lifetime: lifetime.signal }
+        const value = await fn(...args, options)
         if (jobs.get(id) !== job) return
         complete(job, value)
       } catch (error) {
         job.error = error
       }
       if (jobs.get(id) !== job) return
-      job.done = true
       ready.push(job)
       notify?.()
     })
@@ -69,13 +70,14 @@ function promiseHost(imports, wait) {
   function release(id) {
     const job = jobs.get(id)
     jobs.delete(id)
-    if (!job.done) queueMicrotask(() => job.controller.abort())
+    // Even a ready reply may have lost a race before the guest took it.
+    if (!job.consumed) queueMicrotask(() => job.controller.abort(signal?.reason))
     const index = ready.indexOf(job)
     if (index >= 0) ready.splice(index, 1)
   }
 
   function stopTimer() {
-    timer?.controller.abort()
+    timer?.controller.abort(signal?.reason)
     timer = undefined
   }
 
@@ -88,9 +90,7 @@ function promiseHost(imports, wait) {
       stopTimer()
       const alarm = { seconds, nanos, controller: new AbortController() }
       timer = alarm
-      Promise.resolve(wait === delay
-        ? delay(seconds, nanos, alarm.controller.signal)
-        : wait(seconds, nanos)).then(
+      Promise.resolve(wait(seconds, nanos, alarm.controller.signal)).then(
         () => { alarm.done = true },
         error => { alarm.error = error; alarm.done = true },
       ).then(() => { if (timer === alarm) notify?.() })
@@ -124,6 +124,7 @@ function promiseHost(imports, wait) {
       case 17: return winner
       case 18: {
         const job = jobs.get(a)
+        job.consumed = true
         if ('error' in job) throw job.error
         return job.status
       }
@@ -140,6 +141,7 @@ function promiseHost(imports, wait) {
     close() {
       stopTimer()
       for (const id of jobs.keys()) release(id)
+      lifetime.abort(signal?.reason)
     },
   }
 }
