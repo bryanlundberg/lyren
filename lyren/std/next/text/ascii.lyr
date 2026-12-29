@@ -9,6 +9,8 @@
 let env.core.(
   array.(slice),
   bool.(bool, false, true),
+  effect.(state),
+  mem.(mut, ref, stack),
   num.(u8, u32),
   result.(err, ok),
   text.(bytes, str, string),
@@ -58,11 +60,11 @@ let {pub} same : str -> str -> bool :=
 
 // The text with a small letter for each one from A to Z.
 let {pub} lower : str -> string :=
-  | text -> lowered 0 0 (str.bytes text) text ""
+  | text -> turn_case 65 text
 
 // The text with a capital for each letter from a to z.
 let {pub} upper : str -> string :=
-  | text -> raised 0 0 (str.bytes text) text ""
+  | text -> turn_case 97 text
 
 // The offset of the first byte from at on that keep does not admit, or the end.
 let kept : u32 -> (class -> bool) -> bytes -> u32 :=
@@ -83,47 +85,89 @@ let alike : u32 -> bytes -> bytes -> bool :=
   )
   | _ _ _ -> true
 
-// lower and upper. made has the text before from, and at is the next byte to read. The
-// bytes from from to at do not change. They go over together with the next letter that
-// does, or at the end. A from of 0 at the end means that no letter changed. A letter
-// that changes is one byte, so a letter starts at from and at.
-let lowered : u32 -> u32 -> bytes -> str -> string -> string :=
-  | from at data text made when at < slice.len data -> (
-    let c := data[at];
-    match c - 65 < 26 with
-      | false -> lowered from (at + 1) data text made
-      | true  -> (
-        let changed := letter (c - 65) "abcdefghijklmnopqrstuvwxyz";
-        let more    := joined made from at text changed;
-        lowered (at + 1) (at + 1) data text more
+// Find the first ASCII letter in low..low+25. If none exist, copy text once; otherwise
+// keep the unchanged prefix and convert the rest in UTF-8-aligned stack chunks.
+let turn_case : u8 -> str -> string :=
+  | low text -> (
+    let data := str.bytes text;
+    let len  := slice.len data;
+    let at   := first_in 0 low data;
+    match at with
+      | n when n = len -> "${text}"
+      | 0              -> convert_from 0  len low data text ""
+      | _              -> convert_from at len low data text "${between 0 at text}"
+  )
+
+let first_in : u32 -> u8 -> bytes -> u32 :=
+  | at low data when at < slice.len data -> (
+    match data[at] - low < 26 with
+      | true  -> at
+      | false -> first_in (at + 1) low data
+  )
+  | at _ _ -> at
+
+// Keep the stack buffer in this wrapper so write_runs receives it as a parameter and
+// grows made in place via text_extend.
+let convert_from : u32 -> u32 -> u8 -> bytes -> str -> string -> string :=
+  | at len low data text made -> (
+    let buf := mut (stack.array u8 256);
+    write_runs (len - at) at low made (mut buf[0..256]) data text
+  )
+
+// Every chunk starts and ends at a UTF-8 character boundary. Since ASCII case flips
+// only replace 1-byte ASCII characters with 1-byte ASCII characters, the buffer slice
+// is valid UTF-8 and chunk_of always succeeds. Unchanged spans of 32+ bytes (or to
+// the end) are appended directly through text_extend on the parameter made without
+// re-validating UTF-8.
+let write_runs :
+  u32 -> u32 -> u8 -> string -> mut {s} (slice u8) -> bytes -> str ->
+    string / state s :=
+  | left at low made buf data text when 0 < left ∧ at < slice.len data -> (
+    let len  := slice.len data;
+    let next := first_in at low data;
+    match next with
+      | n when (n = len) ∨ (32 ≤ n - at) ->
+        write_runs (left - 1) n low "${made}${between at n text}" buf data text
+      | _ -> (
+        let stop := match 256 < len - at with
+          | true  -> utf8_cut 3 (at + 256) data
+          | false -> len;
+        let out := stop - at;
+        fill_case out at low data buf 0;
+        write_runs (left - 1) stop low "${made}${chunk_of out buf}" buf data text
       )
   )
-  | 0 _ _ text _ -> "${text}"
-  | from at _ _ made when from = at -> made
-  | from at _ text made             -> "${made}${between from at text}"
+  | _ _ _ made _ _ _ -> made
 
-let raised : u32 -> u32 -> bytes -> str -> string -> string :=
-  | from at data text made when at < slice.len data -> (
-    let c := data[at];
-    match c - 97 < 26 with
-      | false -> raised from (at + 1) data text made
-      | true  -> (
-        let changed := letter (c - 97) "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        let more    := joined made from at text changed;
-        raised (at + 1) (at + 1) data text more
-      )
+// Step back over at most 3 UTF-8 continuation bytes (10xxxxxx) so the cut lands on a
+// character start within at + 253 .. at + 256.
+let utf8_cut : u32 -> u32 -> bytes -> u32 :=
+  | left pos data when 0 < left ∧ pos < slice.len data -> (
+    match data[pos] & 192 with
+      | 128 -> utf8_cut (left - 1) (pos - 1) data
+      | _   -> pos
   )
-  | 0 _ _ text _ -> "${text}"
-  | from at _ _ made when from = at -> made
-  | from at _ text made             -> "${made}${between from at text}"
+  | _ pos _ -> pos
 
-// What is made, the text between two offsets and a letter, in one string.
-let joined : string -> u32 -> u32 -> str -> str -> string :=
-  | made from to _ letter when from = to -> "${made}${letter}"
-  | made from to text letter             -> "${made}${between from to text}${letter}"
+let fill_case :
+  u32 -> u32 -> u8 -> bytes -> mut {s} (slice u8) -> u32 -> () / state s :=
+  | rem at low data buf out
+    when 0 < rem ∧ at < slice.len data ∧ out < slice.len buf -> (
+      let c := data[at];
+      buf[out] := match c - low < 26 with
+        | true  -> c ^ 32
+        | false -> c;
+      fill_case (rem - 1) (at + 1) low data buf (out + 1)
+    )
+  | _ _ _ _ _ _ -> ()
 
-let letter : u8 -> str -> str :=
-  | n alphabet -> between (u32 n) (u32 n + 1) alphabet
+let chunk_of : u32 -> ref (slice u8) -> str :=
+  | out buf when out ≤ slice.len buf -> (
+    match str.from_utf8 buf[0..out] with
+      | ok part -> part
+      | err _   -> ""
+  )
+  | _ _ -> ""
 
 // The part between two offsets, at each of which a letter starts or the text ends. So
 // the last arm never runs.

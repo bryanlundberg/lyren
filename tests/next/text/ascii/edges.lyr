@@ -2,7 +2,7 @@
 // letters that change and letters beyond ASCII. Python's bytes gave the
 // transcript.
 let env.core.(
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(log),
   num.(u8, u32),
   text.(str, string),
@@ -22,6 +22,8 @@ let main :=
     wide 21 "aBc";
     wide 16 "aBcD";
     wide 13 "aBcDe";
+    log "chunks";
+    chunks ();
     log "cases";
     samples 0;
     log "beyond";
@@ -179,3 +181,65 @@ let pairs : u32 -> () / log :=
 
 let two : str -> str -> str -> str -> () / log :=
   | a b c d -> log "${flag (ascii.same a b)} ${flag (ascii.same c d)}"
+
+// Multi-byte UTF-8 sequences straddling the 256-byte chunk boundary, plus an
+// unchanged prefix longer than one chunk before the first changing letter.
+let chunks : () -> () / log :=
+  | () -> (
+    chunk_at 255 "A" "a" "A" ""        ""        "";
+    chunk_at 256 "A" "a" "A" ""        ""        "";
+    chunk_at 257 "A" "a" "A" ""        ""        "";
+    chunk_at 255 "A" "a" "A" "\u{e9}Z" "\u{e9}z" "\u{e9}Z";
+    chunk_at 255 "A" "a" "A" "\u{65e5}Z"  "\u{65e5}z"  "\u{65e5}Z";
+    chunk_at 254 "A" "a" "A" "\u{65e5}Z"  "\u{65e5}z"  "\u{65e5}Z";
+    chunk_at 255 "A" "a" "A" "\u{1f600}Z" "\u{1f600}z" "\u{1f600}Z";
+    chunk_at 254 "A" "a" "A" "\u{1f600}Z" "\u{1f600}z" "\u{1f600}Z";
+    chunk_at 253 "A" "a" "A" "\u{1f600}Z" "\u{1f600}z" "\u{1f600}Z";
+    chunk_at 256 "A" "a" "A" "\u{1f600}Z" "\u{1f600}z" "\u{1f600}Z";
+    chunk_at 253 "a" "a" "A" "\u{1f600}z" "\u{1f600}z" "\u{1f600}Z";
+    prefixed_chunk ();
+    sparse_chunks ()
+  )
+
+let chunk_at : u32 -> str -> str -> str -> str -> str -> str -> () / log :=
+  | n lead low_lead high_lead tail low_tail high_tail -> (
+    let head_in   := text.repeat n lead;
+    let head_low  := text.repeat n low_lead;
+    let head_high := text.repeat n high_lead;
+    let src       := "${string.view head_in}${tail}";
+    let want_low  := "${string.view head_low}${low_tail}";
+    let want_high := "${string.view head_high}${high_tail}";
+    let got_low   := ascii.lower (string.view src);
+    let got_high  := ascii.upper (string.view src);
+    let ok_low    := decide_bool (string.view got_low  = string.view want_low);
+    let ok_high   := decide_bool (string.view got_high = string.view want_high);
+    log "${str.len (string.view src)}: ${flag ok_low} ${flag ok_high}"
+  )
+
+let prefixed_chunk : () -> () / log :=
+  | () -> (
+    let pad      := text.repeat 300 "0";
+    let mid      := text.repeat 252 "0";
+    let src      := "${string.view pad}A${string.view mid}\u{1f600}z";
+    let want_low := "${string.view pad}a${string.view mid}\u{1f600}z";
+    let want_up  := "${string.view pad}A${string.view mid}\u{1f600}Z";
+    let got_low  := ascii.lower (string.view src);
+    let got_up   := ascii.upper (string.view src);
+    let ok_low   := decide_bool (string.view got_low = string.view want_low);
+    let ok_up    := decide_bool (string.view got_up  = string.view want_up);
+    log "prefixed ${str.len (string.view src)}: ${flag ok_low} ${flag ok_up}"
+  )
+
+// Sparse flips separated by > 256 unchanged bytes, plus a > 256 unchanged tail.
+let sparse_chunks : () -> () / log :=
+  | () -> (
+    let gap      := text.repeat 300 "0";
+    let src      := "A${string.view gap}b\u{1f600}C${string.view gap}";
+    let want_low := "a${string.view gap}b\u{1f600}c${string.view gap}";
+    let want_up  := "A${string.view gap}B\u{1f600}C${string.view gap}";
+    let got_low  := ascii.lower (string.view src);
+    let got_up   := ascii.upper (string.view src);
+    let ok_low   := decide_bool (string.view got_low = string.view want_low);
+    let ok_up    := decide_bool (string.view got_up  = string.view want_up);
+    log "sparse ${str.len (string.view src)}: ${flag ok_low} ${flag ok_up}"
+  )
