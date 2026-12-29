@@ -62,6 +62,52 @@ let {pub} read_release :
       | _                          -> (false, ordinary)
   )
 
+let {pub} reservation_reply := (
+  | created
+  | collision
+  | same_commit
+  | stale
+  | absent
+  | reserve_denied
+  | offline
+)
+
+// The trace reaches the second reservation only after a fresh lookup.
+// That attempt succeeds even for a case that failed on the first try.
+let {pub} read_reservation :
+  ref (slice u8) -> bool -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> reservation_reply :=
+  | test retry race own unchanged missing blocked unavailable -> match retry with
+    | true -> created
+    | _ when exact test race        -> collision
+    | _ when exact test own         -> same_commit
+    | _ when exact test unchanged   -> stale
+    | _ when exact test missing     -> absent
+    | _ when exact test blocked     -> reserve_denied
+    | _ when exact test unavailable -> offline
+    | _                             -> created
+
+let {pub} listing_reply := (
+  | lookup_denied
+  | malformed
+  | own_tag
+  | no_tags
+  | other_tag
+)
+
+// A release fixture has its tag from the start. Otherwise a conflict
+// can reveal this commit, a different commit or no new tag at all.
+let {pub} read_listing :
+  ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> bool -> bool ->
+    reservation_reply -> listing_reply :=
+  | test blocked _ _ _ _ when exact test blocked -> lookup_denied
+  | test _ broken _ _ _ when exact test broken   -> malformed
+  | _ _ _ true _ _        -> own_tag
+  | _ _ _ _ true _        -> no_tags
+  | _ _ _ _ _ stale       -> no_tags
+  | _ _ _ _ _ same_commit -> own_tag
+  | _ _ _ _ _ _           -> other_tag
+
 let exact : ref (slice u8) -> ref (slice u8) -> bool :=
   | data word -> decide_bool (slice.len data = slice.len word) ∧ matches data 0 word 0
 
