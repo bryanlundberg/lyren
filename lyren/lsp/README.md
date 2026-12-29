@@ -484,12 +484,12 @@ InvalidParams. A parse limit or a configuration gives `null`.
 
 `textDocument/codeAction` offers quick fixes and, at a name of a pattern, to
 [write its type](#types-that-a-pattern-leaves-out).
-Within the range a fix can insert `->` after a header, `)`, `]` or `}` for a group,
-`}` for a hole, `:=` after a name, a comma for a one-field product or `;` after a step.
-In `(1 ]` it replaces `]` with `)`, keeping spaces and comments. In `([1)` it inserts `]`
-before the outer `)`. It can delete a final closer if that is the only error, as in `1]`.
-A missing header, body, operand or value needs its author. So does `with`, since the
-match subject may have taken a bar. A `=` that stands for `:=` is replaced.
+A fix can insert `->`, `)`, `]`, `}` for a group or hole, `:=`, a comma for a one-field
+product or `;` after a step. It replaces `=` with `:=` at a binding. In `(1 ]` it replaces
+`]` with `)`, keeping spaces and comments. In `([1)` it inserts `]` before the outer `)`.
+It can delete a final closer if that is the only error, as in `1]`. It removes a
+trailing `;` on a clause or declaration, leaving a space in `1;let`. Missing headers,
+bodies, operands and values need an author, as does `with` if the subject took a bar.
 In the text of a string, outside its holes and unless it is raw, a backslash
 that starts no escape, as in `"C:\data"` or `"C:\users"`, gets `Double the
 backslash`, which keeps it in the text, and so does `\x` without two hex digits.
