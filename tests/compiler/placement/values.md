@@ -61,6 +61,7 @@ The [value programs](README.md#value-programs), output, checks and evaluation.
 | text_shared | Two texts that start with the same one, and one that starts with a part. | `value ("ab10", "ab10c", "ab10d", "b1!", "b1!-7-922337203685477580818446744073709551615")` |
 | signed_texts | Functions whose signatures type their clauses, as RUN.UNIT.024. | `value "(((((((((((((((x)))))))))))))))"` |
 | signed_word, signed_grouped, signed_grouped_set | A signature types a word, a unit or a function. Parentheses around an arrow preserve the input that selects a clause. | `value 4` |
+| signed_grouped_text | For the same literal, a signature chooses `string` and the unsigned set prefers `str`, even through parentheses around each name. | `value (2, 1)` |
 | signed_input, signed_grouped_input | A clause disagrees with the first input or with an input inside a parenthesised arrow. | unsupported declaration |
 | signed_effects | A signature with the effect `log`. | `log a`, then `value 3` |
 | signed_diverge | A recursion on a word, whose signature admits `diverge`. | `value 500500` |
@@ -535,14 +536,13 @@ wide_joined and wide_payload as the generator does and leaves wide_twice and
 wide_word unsupported. The `.out` files of the
 wide programs hold numbers worked out with integers of any size.
 It does not read the recursion of text_built.
-It accepts text_reuse, signed_texts, signed_word, signed_grouped, signed_grouped_set,
-signed_effects, signed_fail, signed_row_fail and signed_row with the same values and
-logs. It accepts signed_diverge, whose run reaches limit 7. It rejects signed_input
-and signed_grouped_input at the differing input, where the generator leaves
-the signature unsupported. Both reject signed_result for type at the same
-offset. It accepts bool_order, bool_less, bool_chain,
-bool_demand and bool_spare, whose runs give the same values and logs, and
-bool_option and bool_field, whose runs give `value some true` and `value 3`.
+It agrees on text_reuse, signed_texts, signed_word, signed_grouped, signed_grouped_set,
+signed_effects, signed_fail, signed_row_fail, signed_row and signed_diverge (`500500`).
+It accepts signed_grouped_text, but the evaluator leaves the call unsupported.
+The checker rejects signed_input and signed_grouped_input at the differing input.
+The generator leaves these unsupported. Both reject signed_result at the same offset.
+It agrees on bool_order, bool_less, bool_chain, bool_demand, bool_spare, bool_option
+and bool_field. The last two give `value some true` and `value 3`.
 It rejects bool_cover, bool_foreign, bool_pattern, bool_left, bool_right and
 bool_not at the same offsets, and bool_equal and bool_unequal for their
 operator. It leaves bool_order_bool unsupported at the same
