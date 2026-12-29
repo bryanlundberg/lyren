@@ -12,8 +12,8 @@
 // something is bound first. The names are parts of the source that no name spells.
 //
 // Every later stage reads the matches as if the unit had written them. An extractor in
-// the last arm has nothing after it for none, and one inside another pattern would
-// leave its arm in the middle, so both stay unsupported patterns.
+// the last arm has nothing after it for none, so it stays unsupported.
+// A constructor can carry an extractor, see payload_match.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
@@ -202,33 +202,51 @@ let extracting_arm : bytes -> u32 -> u32 -> u32 :=
     | _ when 0 < extractor b unit arm -> arm
     | _                               -> extracting_arm b unit (next_sibling b arm)
 
-// The node with the head and the inputs of the pattern of an arm if the head is a
-// function of the unit to an option, or zero. An arm has them side by side, or in one
-// group.
-let extractor : bytes -> u32 -> u32 -> u32 :=
-  | b unit arm -> (
+// An arm writes a head and its inputs side by side or in one group.
+let arm_application : bytes -> u32 -> u32 :=
+  | b arm -> (
     let patterns := first_child b arm;
     let first    := first_child b patterns;
-    let pattern  := match next_sibling b first with
+    match next_sibling b first with
       | 0 -> applied b (input_place b first)
-      | _ -> patterns;
-    let head := match pattern with
-      | 0 -> 0
-      | _ -> first_child b pattern;
-    match true with
-      | _ when pattern = 0             -> 0
-      | _ when next_sibling b head = 0 -> 0
-      | _ when opposite (node_kind b head = tree_name) -> 0
-      | _ when 0 < constructor_row b head              -> 0
-      | _ -> (
-        let declaration := declaration_of b head (first_child b unit);
-        match declaration with
-          | 0 -> 0
-          | _ -> match gives_option b (declared_value b declaration) with
-            | true  -> pattern
-            | false -> 0
-        )
+      | _ -> patterns
   )
+
+// A function to an option can read either the subject or the one payload
+// of a constructor. Leave other patterns for the ordinary pattern checker.
+let extractor : bytes -> u32 -> u32 -> u32 :=
+  | b unit arm -> (
+    let pattern := arm_application b arm;
+    match pattern with
+      | 0 -> 0
+      | _ -> (
+        let head  := first_child b pattern;
+        let input := next_sibling b head;
+        match true with
+          | _ when input = 0 -> 0
+          | _ when opposite (takes_payload b head) -> option_function b unit pattern
+          | _ when 0 < next_sibling b input        -> 0
+          | _ -> option_function b unit (applied b (input_place b input))
+      )
+  )
+
+let option_function : bytes -> u32 -> u32 -> u32 :=
+  | b unit pattern -> match pattern with
+    | 0 -> 0
+    | _ -> (
+      let head := first_child b pattern;
+      match true with
+        | _ when next_sibling b head = 0                 -> 0
+        | _ when opposite (node_kind b head = tree_name) -> 0
+        | _ when 0 < constructor_row b head              -> 0
+        | _ -> (
+          let declaration := declaration_of b head (first_child b unit);
+          match true with
+            | _ when declaration = 0 -> 0
+            | _ when gives_option b (declared_value b declaration) -> pattern
+            | _                                                    -> 0
+        )
+    )
 
 let applied : bytes -> u32 -> u32 :=
   | b pattern -> match node_kind b pattern = tree_apply with
@@ -288,7 +306,11 @@ let open_arms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let pattern := match arm with
       | 0 -> 0
       | _ -> extractor b unit arm;
-    let room := extractor_nodes + 2 * path_length b place 1;
+    let extra := match arm with
+      | 0 -> 0
+      | _ when pattern = arm_application b arm -> 0
+      | _                                      -> 10;
+    let room := extractor_nodes + extra + 2 * path_length b place 1;
     match true with
       | _ when arm = 0 -> 0
       | _ when tight b room (node_start b arm) -> 0
@@ -327,6 +349,35 @@ let other_arm : bytes -> u32 -> u32 -> u32 -> u32 :=
     hold b made patterns
   )
 
+// get (half n) asks for the result of
+//   match subject with | get x -> half x | _ -> none
+// where x spans the whole grouped pattern. Only a matching constructor
+// calls half. A refusal or a failed guard reuses the same continuation
+// as a top-level extractor. The ten new nodes are counted in open_arms.
+let payload_match : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b outer given call -> (
+    let head     := first_child b outer;
+    let payload  := next_sibling b head;
+    let start    := node_start b head;
+    let end      := node_end   b payload;
+    let name     := bare_name b payload;
+    let patterns := new_node b tree_patterns 0 start end;
+    let arm      := new_node b tree_clause   0 start end;
+    let none     := new_word b word_none start;
+    // The checker distinguishes arms by their starting offsets.
+    let other  := other_arm b (node_start b call) end none;
+    let arms   := new_node b tree_clauses 0 start end;
+    let chosen := new_node b tree_match   0 start end;
+    let _      := store_word b (head + 16) name;
+    let _      := hold b patterns head;
+    let _      := store_word b (patterns + 16) call;
+    let _      := hold b arm patterns;
+    let _      := store_word b (arm + 16) other;
+    let _      := hold b arms arm;
+    let _      := store_word b (given + 16) arms;
+    hold b chosen given
+  )
+
 // asked becomes the match of what the extractor of arm gives.
 let ask_extractor : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b unit asked place arm pattern -> (
@@ -337,21 +388,31 @@ let ask_extractor : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let after := next_sibling b arm;
     let word  := new_word b word_some (node_start b head);
     let taken := one_input b input;
-    let call  := new_node b tree_apply 0 (node_start b head) (node_end b head);
+    let outer := arm_application b arm;
+    let apply := new_node b tree_apply 0 (node_start b head) (node_end b head);
     let given := copy_place b place;
+    let arg   := match pattern = outer with
+      | true  -> given
+      | false -> bare_name b (next_sibling b (first_child b outer));
+    let _    := store_word b (head + 16) arg;
+    let _    := hold b apply head;
+    let call := match pattern = outer with
+      | true  -> apply
+      | false -> payload_match b outer given apply;
     let arms  := new_node b tree_clauses 0 start end;
     let next  := new_node b tree_match   0 (node_start b after) end;
     let held  := new_node b tree_clauses 0 (node_start b after) end;
     let again := copy_place b place;
     let _     := store_word b (word + 16) taken;
-    let _     := hold b pattern word;
-    let _     := store_word b (head + 16) given;
-    let _     := hold b call head;
+    let _     := hold b outer word;
+    // Allocate the fallback before a later extractor checks the remaining room.
+    let other := other_arm b (node_start b after) end next;
     let _     := hold b held after;
     let _     := store_word b (again + 16) held;
     let _     := hold b next again;
     let _     := open_arms b unit next place after;
-    let _     := store_word b (arm + 16) (other_arm b (node_start b after) end next);
+    let _     := measure_node b other;
+    let _     := store_word b (arm + 16) other;
     let _     := hold b arms arm;
     let _     := store_word b (call + 16) arms;
     let _     := put (b, asked, tree_match);

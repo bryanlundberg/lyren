@@ -127,8 +127,15 @@ What follows from that:
 - The source has to show the `option`, in the type of the function or where a clause ends
   with `some` or `none`. So the name of a type, as `pair` in `pair (left := m, right := _)`,
   still says which record the pattern reads.
-- A constructor or a word of the prelude with the same name goes first. An extractor
-  inside another pattern or from another module is unsupported.
+- A constructor or a word of the prelude with the same name goes first.
+
+A declared constructor with one payload, or `some`, can carry an extractor.
+In `get (half n) when n < 10`, only a `get` calls `half`. The call reads
+the payload. If it gives `none` or the guard fails, the next arm reads the
+original request. The filter writes the equivalent of
+`match request with | get x -> half x | _ -> none` and tests the result as
+above. See [payload_extractor.lyr](../../tests/next/rules/evaluation/payload_extractor.lyr).
+Deeper patterns and extractors from another module remain unsupported.
 
 A [function with a signature](declarations.md) can use a grouped extractor
 as its one tested input. In `| extra (half n) when n < 10 -> n + extra`,
