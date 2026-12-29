@@ -21,8 +21,13 @@ xs[i].y` is such a loan as well. The checker tells where, and without its answer
 result is unsupported, since a copy would lose the writes.
 
 On the first successful field write to a [record that began empty](../elaborate/updates.md#places-without-a-first-value),
-the evaluator makes its chain of fields with zero for each absent value. The
-record tracks the order of acquisition until the last hole is filled. Leaving
+the evaluator makes its chain of fields with zero for each absent value.
+For `pair u8` the declaration of `pair` gives the field order, even through
+an alias. Each use keeps its own field types. Adding one to a field holding
+255 gives 0 for `pair u8` and 256 for `pair u32`. See
+[MEM.PLACE.300, 312 and 313](../.x/tests/ownership/places/empty_fields.lyr).
+
+The record tracks the order of acquisition until the last hole is filled. Leaving
 early drops just the live fields, newest first. After that last write the
 record owns its fields in declaration order, even across a later field move.
 [MEM.PLACE.211 and 212](../.x/tests/ownership/places/empty_fields.lyr)
