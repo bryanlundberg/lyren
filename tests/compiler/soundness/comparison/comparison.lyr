@@ -1,0 +1,115 @@
+// Locate the end of the log list before looking for an omitted log.
+// The same placeholder in the result stands for just one value.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+let env.std.text.rules.substrings.(found, is_at, missing, next)
+
+let {pub} agree : bytes -> bytes -> bytes -> (bytes, bytes, bytes) -> bool / diverge :=
+  | told ends logs (value, label, other) -> (
+    let at := slice.len told - slice.len ends;
+    match is_at ends told at with
+      | true -> same_logs told logs label other at
+      | false when is_at value ends 0 -> (
+        match value_start told ends value other 0 with
+          | some start -> same_logs told logs label other start
+          | none       -> false
+      )
+      | false -> false
+  )
+
+let same_logs : bytes -> bytes -> bytes -> bytes -> u32 -> bool / diverge :=
+  | told logs label other stop -> match next label told 0 with
+    | found at when at < stop -> (
+      match is_at logs told at with
+        | true when at + slice.len logs = stop -> true
+        | _ -> omitted_log told other (at + slice.len label) stop
+    )
+    | _                       -> decide_bool (slice.len logs = 0)
+
+// The observer separates logs with commas. A substring of a longer
+// log, such as the last five letters of "mother", is ordinary text.
+let omitted_log : bytes -> bytes -> u32 -> u32 -> bool / diverge :=
+  | told other i stop when i < stop ∧ i < slice.len told -> (
+    match is_at other told i with
+      | true  -> (
+        let end := i + slice.len other;
+        match end with
+          | _ when end = stop -> true
+          | _ when end < stop ∧ end < slice.len told -> (
+            match told[end] with
+              | 44 -> true
+              | _  -> next_log told other i stop
+          )
+          | _                                        -> next_log told other i stop
+      )
+      | false -> next_log told other i stop
+  )
+  | _ _ _ _ -> false
+
+let next_log : bytes -> bytes -> u32 -> u32 -> bool / diverge :=
+  | told other i stop when i < stop ∧ i < slice.len told -> (
+    match told[i] with
+      | 44 -> omitted_log told other (i + 1) stop
+      | _  -> next_log told other (i + 1) stop
+  )
+  | _ _ _ _ -> false
+
+let value_start : bytes -> bytes -> bytes -> bytes -> u32 -> option u32 / diverge :=
+  | told ends value other from -> match next value told from with
+    | found at -> (
+      match same_pieces told ends other at 0 with
+        | true  -> some at
+        | false -> value_start told ends value other (at + 1)
+    )
+    | missing  -> none
+
+let same_pieces : bytes -> bytes -> bytes -> u32 -> u32 -> bool / diverge :=
+  | told ends _ i j when i = slice.len told -> decide_bool (j = slice.len ends)
+  | told ends other i j when i < slice.len told ∧ j < slice.len ends -> (
+    match decide_bool (told[i] = ends[j]) with
+      | true -> same_pieces told ends other (i + 1) (j + 1)
+      | false when is_at other told i -> (
+        match after_piece ends j 0 with
+          | some stop when j < stop ->
+            same_pieces told ends other (i + slice.len other) stop
+          | _                       -> false
+      )
+      | false -> false
+  )
+  | _ _ _ _ _ -> false
+
+// Stop at the first delimiter outside nested values and quoted text.
+let after_piece : bytes -> u32 -> u32 -> option u32 / diverge :=
+  | line i depth when i < slice.len line -> (
+    match line[i] with
+      | 34 -> (
+        match after_text line (i + 1) with
+          | some stop -> after_piece line stop depth
+          | none      -> none
+      )
+      | 44 when depth = 0 -> some i
+      | 41 when depth = 0 -> some i
+      | 93 when depth = 0 -> some i
+      | 40                -> after_piece line (i + 1) (depth + 1)
+      | 91                -> after_piece line (i + 1) (depth + 1)
+      | 41                -> after_piece line (i + 1) (depth - 1)
+      | 93                -> after_piece line (i + 1) (depth - 1)
+      | _                 -> after_piece line (i + 1) depth
+  )
+  | _ i 0 -> some i
+  | _ _ _ -> none
+
+let after_text : bytes -> u32 -> option u32 / diverge :=
+  | line i when i < slice.len line -> (
+    match line[i] with
+      | 34 -> some (i + 1)
+      | 92 -> after_text line (i + 2)
+      | _  -> after_text line (i + 1)
+  )
+  | _ _ -> none

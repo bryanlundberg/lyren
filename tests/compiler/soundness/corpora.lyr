@@ -2,13 +2,14 @@
 // them ask the evaluator alone. So compare it with the native program here.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(bytes, size)
 let env.deps.driver.native.host.(append_bytes)
 let env.package.compiler.native.checks.(save)
+let env.package.compiler.soundness.comparison.(agree)
 let env.package.compiler.soundness.judge
 let env.package.compiler.soundness.judge.(accepts, rejects, withholds)
 let env.package.compiler.soundness.judge.(finished, gave_up, not_native, ran_native)
-let env.package.compiler.soundness.texts.(concat, ends_with, line_at)
+let env.package.compiler.soundness.texts.(concat, line_at)
 let env.package.compiler.soundness.texts.(same_text, starts_with)
 let env.package.compiler.native.texts.(slice)
 
@@ -63,14 +64,17 @@ let compare_ends : bytes -> bytes -> bytes -> u32 :=
   | part line reason -> match starts_with line "entries " with
     | false -> judge.elsewhere
     | true  -> match judge.natively part with
-      | not_native why -> unless_stated reason part line why
-      | ran_native (_, out) -> match same_run line out with
-        | false -> match same_text reason (judge.last_line out) with
-          | true  -> judge.evaluated
-          | false -> differ part line (judge.last_line out)
-        | true  -> match size reason with
-          | 0 -> judge.native
-          | _ -> old_entry part "it runs natively"
+      | not_native why      -> unless_stated reason part line why
+      | ran_native (_, out) -> compare_run part line reason out
+
+let compare_run : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | part line reason out -> match same_run line out with
+    | false -> match same_text reason (judge.last_line out) with
+      | true  -> judge.evaluated
+      | false -> differ part line (judge.last_line out)
+    | true  -> match size reason with
+      | 0 -> judge.native
+      | _ -> old_entry part "it runs natively"
 
 let unless_stated : bytes -> bytes -> bytes -> bytes -> u32 :=
   | reason part line why -> match size reason with
@@ -104,99 +108,38 @@ let same_run : bytes -> bytes -> bool :=
       | false -> " ";
     let ends := append_bytes word ended;
     let logs := logs_of out 0 "";
-    match ends_alike told ends 0 with
-      | false -> false
-      | true  -> match true with
-        | _ when holds line "other" 0 -> true
-        | _ when size logs = 0 -> match holds line " logs " 0 with
-          | true  -> false
-          | false -> true
-        | _                    -> ends_with told (append_bytes logs ends)
+    agree told ends logs (" value ", " logs ", "other")
   )
 
-// Whether the evaluator's line ends as the native program did. Where its value has other,
-// the evaluator had no room for a piece, and any one piece of the native value may stand
-// there. All around it has to be the same.
-let ends_alike : bytes -> bytes -> u32 -> bool :=
-  | told ends at -> match ends_with told ends with
-    | true  -> true
-    | false -> match starts_with ends " value " with
-      | false -> false
-      | true  -> pieces_from told ends at
-
-// Small lines of both sorts, so that a comparison which lets everything pass is noticed.
+// Check both verdicts through the same entry point as the corpus.
 let {super} compares_pieces : () -> bool :=
   | () -> (
-    let told  := "logs other value ((\"a\", other), some other)";
-    let same  := " value ((\"a\", \"b),\"), some (1, [2, 3]))";
-    let early := " value ((\"c\", \"b),\"), some (1, [2, 3]))";
-    let more  := " value ((\"a\", \"b\", 4), some (1, [2, 3]))";
-    let fewer := " value ((\"a\", \"b\"))";
-    match ends_alike told same 0 with
+    let told  := "entries 0 logs other value ((\"a\", other), some other)";
+    let same  := "value ((\"a\", \"b),\"), some (1, [2, 3]))";
+    let early := "value ((\"c\", \"b),\"), some (1, [2, 3]))";
+    let more  := "value ((\"a\", \"b\", 4), some (1, [2, 3]))";
+    let fewer := "value ((\"a\", \"b\"))";
+    match same_run told same with
       | false -> false
-      | true  -> match ends_alike told early 0 with
-        | true  -> false
-        | false -> match ends_alike told more 0 with
-          | true  -> false
-          | false -> match ends_alike told fewer 0 with
-            | true  -> false
-            | false -> true
+      | true  -> rejects_runs [
+        (told, early), (told, more), (told, fewer),
+        ("entries 0 value other", "log extra\nvalue 7"),
+        ("entries 0 logs mother value 7", "log father\nvalue 7"),
+        ("entries 0 logs x value other", "log y\nvalue 7"),
+        ("entries 0 value (other, 2)", "value (, 2)"),
+        ("entries 0 value other", "value [1, 2"),
+      ]
   )
 
-let pieces_from : bytes -> bytes -> u32 -> bool :=
-  | told ends at -> match true with
-    | _ when at = size told             -> false
-    | _ when same_pieces told ends at 0 -> true
-    | _                                 -> pieces_from told ends (at + 1)
-
-let same_pieces : bytes -> bytes -> u32 -> u32 -> bool :=
-  | told ends i j -> match true with
-    | _ when i = size told                 -> j = size ends
-    | _ when j = size ends                 -> false
-    | _ when get (told, i) = get (ends, j) -> same_pieces told ends (i + 1) (j + 1)
-    | _ when at_other told i -> same_pieces told ends (i + 5) (after_piece ends j 0)
-    | _                      -> false
-
-let at_other : bytes -> u32 -> bool :=
-  | line at -> match size line - at < 5 with
-    | true  -> false
-    | false -> stands line "other" at 0
-
-// The place behind the piece of a value: the comma or the bracket after it, or the end.
-let after_piece : bytes -> u32 -> u32 -> u32 :=
-  | line at depth -> match size line with
-    | _ when at = size line -> at
-    | _ -> match get (line, at) with
-      | 34 -> after_piece line (after_text line (at + 1)) depth
-      | _  -> match ends_piece (get (line, at)) depth with
-        | true  -> at
-        | false -> after_piece line (at + 1) (depth_behind (get (line, at)) depth)
-
-let ends_piece : u32 -> u32 -> bool :=
-  | c depth -> match depth with
-    | 0 -> match c with
-      | 44 -> true
-      | 41 -> true
-      | 93 -> true
-      | _  -> false
-    | _ -> false
-
-let depth_behind : u32 -> u32 -> u32 :=
-  | c depth -> match c with
-    | 40 -> depth + 1
-    | 91 -> depth + 1
-    | 41 -> depth - 1
-    | 93 -> depth - 1
-    | _  -> depth
-
-// The place behind the quote that ends a text.
-let after_text : bytes -> u32 -> u32 :=
-  | line at -> match size line with
-    | _ when at = size line -> at
-    | _ -> match get (line, at) with
-      | 34 -> at + 1
-      | 92 -> after_text line (at + 2)
-      | _  -> after_text line (at + 1)
+// An omitted entry can hide a different log. An omitted value cannot.
+let rejects_runs : [(bytes, bytes)] -> bool :=
+  | rows -> match rows with
+    | [] -> match same_run "entries 0 logs x value other" "log x\nvalue 7" with
+      | false -> false
+      | true  -> same_run "entries 0 logs x,other value 7" "log x\nlog y\nvalue 7"
+    | [(line, out), ..rest] -> match same_run line out with
+      | true  -> false
+      | false -> rejects_runs rest
 
 // The lines that a program logged, as the evaluator writes them. It writes other for a
 // text that it has no room for.
@@ -215,15 +158,3 @@ let logs_of : bytes -> u32 -> bytes -> bytes :=
         | _ when at + size line = size out -> more
         | _                                -> logs_of out (at + size line + 1) more
     )
-
-let holds : bytes -> bytes -> u32 -> bool :=
-  | line word at -> match size line with
-    | _ when size line - at < size word -> false
-    | _ when stands line word at 0      -> true
-    | _                                 -> holds line word (at + 1)
-
-let stands : bytes -> bytes -> u32 -> u32 -> bool :=
-  | line word at i -> match size word with
-    | _ when i = size word -> true
-    | _ when get (line, at + i) = get (word, i) -> stands line word at (i + 1)
-    | _                                         -> false
