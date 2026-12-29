@@ -39,7 +39,7 @@ The earlier access could not have succeeded outside the memory. This works for
 The [discarded bits](../../tests/compiler/coda/graph/forward.md#stored-bits) must be zero.
 
 A plain store leaves [disjoint fields](../../tests/compiler/coda/graph/forward.md#disjoint-fields)
-as they were. Keep up to four recent facts when the address difference and
+as they were. Keep up to four recent facts when [residues](../../tests/compiler/coda/graph/forward.md#separate-slots) and
 [both widths](../../tests/compiler/coda/graph/forward.md#store-widths) prove separation.
 
 The ways into a block can know different values for one address. The first `load32` from a

@@ -108,8 +108,9 @@ and [edits](forwarding.txt).
 On a miss in the address list, try the latest fact on the dominator
 path. Its memory state and width must match. Ask [affine](../../../../coda/graph/affine.lyr)
 for a constant difference of zero modulo 2^32. An unknown difference
-cannot prove equality. The cache for disjoint stores uses zero for
-both answers, so it cannot decide this question.
+cannot prove equality. The [cache for disjoint stores](#separate-slots)
+rounds down both distances. A gap of zero and a gap that can be
+either zero or 2^31 both give (0, 65535), so ask for the exact gap.
 
 In [equal_fields](modules/equal_fields.coda), clearing the top two
 bits of x before multiplying by four gives the same address as 4x.
@@ -216,4 +217,33 @@ the end. The original store can still trap, so retain it.
 
 Compare the [checks](modules/residue_checks_less.coda) and
 [reads](modules/residue_reads_less.coda) with the [edits](forwarding.txt),
+[calls](field_actions.txt) and [counts](steps.txt).
+
+## Separate slots
+
+For a fact of width w at x and a store of size s at y, byte overlap
+requires `y - x` in `[1 - s, w - 1]` modulo 2^32. Bound that difference
+with [affine residues](../../../../coda/graph/affine.lyr). If its least
+word is at least w and its greatest at most `2^32 - s`, no such byte
+exists. This includes s = 1. The store can still trap.
+
+[Loads](../../../../coda/graph/loads.lyr) caches two lower bounds for
+each address pair. Keep the low endpoint and the complement of the high
+endpoint, each capped at 65535 to fit the existing space. The widths
+can change on the next use of the same pair. Test them on every hit.
+
+In [separate_slots](modules/separate_slots.coda), the difference between
+`8*x` and `8*y + 4` is always four modulo eight. In `several`, subtract
+the two scales first. The gap between `4*x` and `12*x + 4` has the same
+residue. Using different indices instead permits overlap. In `wider`,
+a gap of five modulo eight can mean three bytes back. Writing one byte
+is safe for the earlier word. Writing four can change its first byte.
+In `prior`, one store preserves a byte but can change the whole word.
+
+In [tagged_bytes](modules/tagged_bytes.coda), `apart` can use the low
+word directly. The second load, four bytes later, can read either the
+high word or the original data. Keeping the low word in a local costs
+extra Wasm instructions even on the first store's trapping path.
+
+Compare the [result](modules/separate_slots_less.coda), [edits](forwarding.txt),
 [calls](field_actions.txt) and [counts](steps.txt).

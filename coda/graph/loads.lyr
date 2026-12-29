@@ -42,6 +42,8 @@ let env.package.graph.joined
 
 let env.package.graph.affine
 
+let env.package.graph.bounds
+
 let env.package.graph.expression_bits
 
 // The facts of a block stand behind those of the block above it. Ten bytes for each: the
@@ -80,7 +82,7 @@ let unread_room := 4
 
 let unread_next := unread + 4 * unread_room
 
-// The last distance for each of 32 buckets, behind unread_next.
+// Two halfwords of clearance for each address pair, behind unread_next.
 // Use the high bits of the product for the bucket and compare both
 // value numbers. A collision only loses a hit.
 let gaps      := unread_next + 4
@@ -518,31 +520,35 @@ let carry : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       carry b target last state after count (k + 1)
     )
 
-// A fact about w bytes at x and a store from y through y + last
-// can overlap only if y - x is in [-last, w - 1]. Shift both ends
-// by last before comparing. The actual store can still trap.
+// A fact of width w at x and a store through y + last can overlap
+// only when y - x is in [-last, w - 1] modulo 2^32. Test both ends.
+// The store itself may still trap.
 let is_beside : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b x y last width -> match x = y with
     | true  -> false
-    | false -> last + width - 1 < gap_between b x y + last
+    | false -> (
+      let slot := gap_between b x y;
+      match cells.load b (slot + 4) < width with
+        | true  -> false
+        | false -> last < cells.load b (slot + 6) + 1
+    )
 
-// The definitions of both operands dominate the accesses. Later
-// substitutions cannot change them. Zero cannot prove separation.
+// Cache distances from zero and from the largest word. Rounding
+// either down is conservative for all widths. The definitions
+// dominate the accesses, so later substitutions cannot change them.
 let gap_between : bytes -> u32 -> u32 -> u32 :=
   | b x y -> (
     let key  := 1 + x + 65536 * y;
     let slot := gaps + 8 * ((key * 2654435769) / (4294967295 / gap_count + 1));
     match cells.load4 b slot = key with
-      | true  -> cells.load4 b (slot + 4)
+      | true  -> slot
       | false -> (
-        let a   := affine.address b y;
-        let c   := affine.address b x;
-        let gap := match affine.difference b a c with
-          | affine.fixed d -> d
-          | affine.unknown -> 0;
+        let (a, c) := affine.align b (affine.address b y) (affine.address b x);
+        let (lo, hi) := affine.residues b a c 0;
         let _ := cells.store4 b slot key;
-        let _ := cells.store4 b (slot + 4) gap;
-        gap
+        let _ := cells.store b (slot + 4) (bounds.lesser lo 65535);
+        let _ := cells.store b (slot + 6) (bounds.lesser (bounds.most - hi) 65535);
+        slot
       )
   )
 
