@@ -124,6 +124,10 @@ expected answers.
   `// row ` followed by at least one byte. It looks for the whole id up to
   a colon, space or line end, independently of fixture order. A marker in
   the middle of a line does not open a fixture.
+  Each matched id can claim a fixture only once. Comparing totals alone
+  let a second row for `x` mask an unclaimed fixture for `xy`, or even
+  a second header for `x`. Both inputs must fail after the second verdict,
+  including when a pending row separates the two claims.
 
 ## Adjacent cases
 
