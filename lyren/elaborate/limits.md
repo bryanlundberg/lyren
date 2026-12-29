@@ -194,3 +194,32 @@ image with the marks. It now [asks for the marks alone](../cli/next.lyr), which 
 behind the same image. With all of this a build of the map takes 61.5 ms of processor
 time in place of 70.2. The two runs were side by side before, so on the clock it only
 went from 56.0 to 54.6 ms, which is about what two runs of the same tools differ by.
+
+## Building the checker
+
+A refusal while building `lsp_check` can precede any check of a source.
+The [lifter](../../coda/lift/README.md#wire-v2) gives functions and imports
+4,096 names together. The entry and allocator take two. C0 emits a function
+even for an offset computed at the top level. Keep the equations for literal
+offsets in the [layout test](../../tests/compiler/judgments/README.md#walks)
+so a change to a capacity still has to agree with every following table.
+
+To isolate the plain module of [the filter test](../build/tests/coda_tools.lyr),
+use the packed tools for `t` and the directory of the
+[Coda tools](../../.x/coda_tools.lyr) built from the revision under test for
+`filters`. An older installed lift can have a different table limit.
+
+```bash
+set -eo pipefail
+work=$(mktemp -d .work/checker.XXXXXX)
+bash .x/join.sh --tools "$t" lyren/elaborate/check.files |
+  "$t/c0_wide" | "$filters/lift" > "$work/check.plain"
+wc -c "$work/check.plain"
+```
+
+If lift succeeded, give the plain bytes to `riscv64_linux` and
+`ppc64le_linux` separately. When the answer starts with `[`, append that
+answer to the original module for the [next run](../../coda/machine/README.md#several-runs).
+Even after the last function, choosing the stack can take another run.
+Check for an ELF from each target. The optimized module or a wide turn can
+succeed while the usual turns on the plain module run out of work.
