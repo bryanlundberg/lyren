@@ -435,7 +435,62 @@ let order_rule : bytes -> u32 :=
     let silent   := append_bytes nothing  nothing;
     let last     := append_bytes findings findings;
     let answer   := append_bytes findings (append_bytes silent last);
-    observe dir order files 0 answer
+    let _        := observe dir order files 0 answer;
+    let _        := order_many_rows dir order;
+    order_many_files dir order
+  )
+
+// The rule gives every word in column one a row, even a list item.
+// The name of f must survive the rows between it and its caller.
+let order_many_rows : bytes -> bytes -> u32 :=
+  | dir order -> (
+    let first  := "let f := | n -> n\n\nlet many := [\n";
+    let lines  := repeated "0,\n" 5500;
+    let last   := "]\n\nlet last := f 0\n";
+    let input  := rule_input "rows.lyr" (append_bytes first (append_bytes lines last));
+    let title  := "L9@1:1 Function above its first caller\t";
+    let move   := "Move it below last, which calls it first.\n";
+    let answer := rule_answer (append_bytes title move);
+    let _      := observe dir order input 0 answer;
+    order_last_row dir order input answer
+  )
+
+// Fill every row in 65,535 bytes. Skip both the extra row and a file
+// one byte over the limit that would otherwise report L9. Then look
+// up a caller in the same arena.
+let order_last_row : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir order rows answer -> (
+    let path  := "limit.lyr\x00";
+    let stop  := size path + 65536;
+    let next  := stop + stop + 2;
+    let extra := next + stop + 1;
+    let input := alloc (extra + size rows);
+    let _     := copy_into input 0 path 0;
+    let _     := fill_with input "x\n" (size path) stop;
+    let _     := put (input, stop - 1, 0);
+    let _     := copy_into input stop path 0;
+    let _     := fill_with input "x\n" (stop + size path) next;
+    let _     := put (input, next - 1, 0);
+    let _     := copy_into input next path 0;
+    let start := next + size path;
+    let _     := fill_with input " " start extra;
+    let _     := copy_into input start "let f := | x -> x\nlet g := f 0" 0;
+    let _     := put (input, extra - 1, 0);
+    let _     := copy_into input extra rows 0;
+    observe dir order input 0 (append_bytes "\x00\x00\x00" answer)
+  )
+
+// "flew" puts row three in slot 16,376. Without its own space the
+// caller above row one would read that three as the kind of a test.
+// Repeat enough findings to catch a fresh message allocation each time.
+let order_many_files : bytes -> bytes -> u32 :=
+  | dir order -> (
+    let text   := " f\nlet f := | x -> x\nlet g := f 0\nlet flew := 0\n";
+    let file   := rule_input "a.lyr" text;
+    let title  := "L9@2:1 Function above its first caller\t";
+    let move   := "Move it below g, which calls it first.\n";
+    let answer := rule_answer (append_bytes title move);
+    observe dir order (repeated file 1200) 0 (repeated answer 1200)
   )
 
 let lint_file : bytes -> bytes -> bytes -> u32 :=

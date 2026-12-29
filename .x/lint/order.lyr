@@ -19,16 +19,23 @@ let env.x.lint.core.tokens.(
   link_calls, outcome, linked, read_slot, write_word, read_rows
 )
 
-// One arena keeps a file as its bytes and a NUL, a row for each declaration of
-// the top level, the rows by their names, and the calls as pairs of rows. Rows
-// count from one, and zero is none.
-let at_rows    := 65536
+// At most 32,768 words fit in 65,535 bytes with a separator between
+// words. Each can open a row or add a call. A pair takes less space
+// than a row, so the pairs fit directly after the last row.
+// Reserve row zero for references before the first declaration.
+let row_size    := 24
 
-let at_names   := 196608
+let source_size := 65536
 
-let at_calls   := 212992
+let at_names    := source_size
 
-let arena_size := 475136
+// Each named row begins with let in column one. At 16,384 of them
+// only let and the separating line feeds fit, so the table cannot fill.
+let slots      := 16384
+
+let at_rows    := at_names + 2 * slots + row_size
+
+let arena_size := at_rows + row_size * 32768
 
 // What the rule makes of the files below a place. Some have an order of their
 // own, because a test pins the places of their functions, a suite compiles them
@@ -177,21 +184,32 @@ let places := [
   ("tono/", waiting),
 ]
 
+// S0 allocates each literal where it runs. Keep the words for the whole
+// batch so the number of rows and diagnostics cannot exhaust the arena.
+let message := new (bytes, bytes, bytes, bytes)
+
+let rule    := new ([(bytes, order)], bytes, (bytes, bytes, bytes, bytes), message)
+
 let main : u32 -> u32 :=
-  | _ -> files (alloc arena_size) (alloc 4096) places (next 0)
+  | _ -> (
+    let title := ":1 Function above its first caller\tMove it below ";
+    let text  := message ("L9@", title, "...", ", which calls it first.\n");
+    let fixed := rule (places, ".lyr", ("env", "let", "pub", "type"), text);
+    files (alloc arena_size) (alloc 4096) fixed (next 0)
+  )
 
 // Each file comes as its path, NUL, its bytes and NUL. Answer it with its
 // findings and NUL.
-let files : bytes -> bytes -> [(bytes, order)] -> u32 -> u32 :=
-  | b name rows x -> match x with
+let files : bytes -> bytes -> rule -> u32 -> u32 :=
+  | b name fixed x -> match x with
     | 0 -> 0
     | _ -> (
       let n := read_path name x 0;
       let _ := match n with
-        | _ when bound name n rows -> file b (read_text b (next 0) 0)
-        | _                        -> skip (next 0);
+        | _ when bound name n fixed -> file b (read_text b (next 0) 0) fixed
+        | _                         -> skip (next 0);
       let _ := write 0;
-      files b name rows (next 0)
+      files b name fixed (next 0)
     )
 
 let read_path : bytes -> u32 -> u32 -> u32 :=
@@ -212,13 +230,16 @@ let next : u32 -> u32 :=
   )
 
 // Whether the path leads to a source that has to follow the order.
-let bound : bytes -> u32 -> [(bytes, order)] -> bool :=
-  | name n rows -> match path_suffix name n ".lyr" with
-    | false -> false
-    | true  -> match order_of name n rows top_down with
-      | top_down -> true
-      | its_own  -> false
-      | waiting  -> false
+let bound : bytes -> u32 -> rule -> bool :=
+  | name n fixed -> (
+    let rule (rows, suffix, _, _) := fixed;
+    match path_suffix name n suffix with
+      | false -> false
+      | true  -> match order_of name n rows top_down with
+        | top_down -> true
+        | its_own  -> false
+        | waiting  -> false
+  )
 
 // Many places share their first bytes. Check the last byte of a candidate
 // before comparing its whole prefix. The last matching place still wins.
@@ -239,16 +260,15 @@ let order_of : bytes -> u32 -> [(bytes, order)] -> order -> order :=
           | _ -> order_of name n rest so_far
       )
 
-let file : bytes -> u32 -> u32 :=
-  | b end -> (
-    let rows  := declare b 0 end 0 "env" "let" "pub" "type";
-    let calls := link b end;
-    let _     := check b 1 rows calls 0 1;
+let file : bytes -> u32 -> rule -> u32 :=
+  | b end fixed -> (
+    let rule (_, _, (env_name, binding, public, result), text) := fixed;
+    let rows  := declare b 0 end 0 env_name binding public result;
+    let calls := link b end (row_at (rows + 1));
+    let _     := check b 1 rows calls 0 1 text;
     forget b rows
   )
 
-// Pass the four spellings once per file. A fresh literal for each
-// declaration exhausts the arena on batches of short rows.
 let declare :
   bytes -> u32 -> u32 -> u32 -> bytes -> bytes -> bytes -> bytes -> u32 :=
   | b i end rows env_name binding public result -> (
@@ -273,8 +293,6 @@ let tests   := 3
 // A row holds where its name starts and ends, its kind, the first row that
 // calls it, the last row from which reach came here, and its place in the
 // table of names.
-let row_size := 24
-
 let to_end   := 4
 
 let to_place := 20
@@ -289,7 +307,7 @@ let declare_row : bytes -> u32 -> u32 -> u32 -> row_kind -> u32 :=
     match named with
       | false -> 0
       | true  -> (
-        let (ok, result) := register_name b row from to at_rows row_size at_names 8192;
+        let (ok, result) := register_name b row from to at_rows row_size at_names slots;
         match ok with
           | true  -> result
           | false -> half b result
@@ -315,10 +333,10 @@ let half : bytes -> u32 -> u32 :=
   | b at -> get (b, at) + 256 * get (b, at + 1)
 
 // Retry incomplete operations with the original checked reads and writes.
-let link : bytes -> u32 -> u32 :=
-  | b end -> (
+let link : bytes -> u32 -> u32 -> u32 :=
+  | b end pairs -> (
     let (status, x, y) :=
-      link_calls b end at_rows row_size at_names 8192 at_calls tests offered;
+      link_calls b end at_rows row_size at_names slots pairs tests offered;
     match status with
       | linked     -> x
       | read_slot  -> half b x
@@ -330,31 +348,32 @@ let word : bytes -> u32 -> u32 :=
   | b at -> half b at + 65536 * half b (at + 2)
 
 // Lines count from one, and the one of last is line.
-let check : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b row rows calls last line -> (
+let check : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> message -> u32 :=
+  | b row rows calls last line text -> (
     let (found, start, first) :=
-      next_finding b row rows calls at_rows row_size at_calls helper;
+      next_finding b row rows calls at_rows row_size (row_at (rows + 1)) helper;
     match found with
       | 0 -> 0
       | _ -> (
         let here := line_of b start last line;
-        let _    := report b here (row_at first);
-        check b (found + 1) rows calls start here
+        let _    := report b here (row_at first) text;
+        check b (found + 1) rows calls start here text
       )
   )
 
-let report : bytes -> u32 -> u32 -> u32 :=
-  | b line caller -> (
-    let _     := emit "L9@";
+let report : bytes -> u32 -> u32 -> message -> u32 :=
+  | b line caller text -> (
+    let message (code, title, dots, tail) := text;
+    let _     := emit code;
     let _     := emit line;
-    let _     := emit ":1 Function above its first caller\tMove it below ";
+    let _     := emit title;
     let start := word b caller;
     let (end, cut) := label_end start (word b (caller + to_end)) 80;
     let _ := say b start end;
     let _ := match cut with
-      | true  -> emit "..."
+      | true  -> emit dots
       | false -> 0;
-    emit ", which calls it first.\n"
+    emit tail
   )
 
 let emit :=
@@ -397,7 +416,7 @@ let read_text : bytes -> u32 -> u32 -> u32 :=
       let _ := put (b, i, 0);
       i
     )
-    | _ when i = at_rows - 1 -> skip (next 0)
+    | _ when i = source_size - 1 -> skip (next 0)
     | _ -> (
       let _ := put (b, i, x);
       read_text b (next 0) (i + 1)
