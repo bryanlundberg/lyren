@@ -2,16 +2,51 @@ let env.core.bool.(false)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 
-// The lengths of more than 62 texts may add up to more than a word holds. The other
-// programs that Program mode refuses are the rows of program_refusals.txt.
+let copies_head := "let copies : ref string -> string :=\n  | s -> "
+
+// Exercise the instruction limit separately from the size of a joined text.
 let run_entry_refusals : bytes -> u32 :=
   | dir -> (
-    let _    := files_for_a_command dir;
+    let _  := files_for_a_command dir;
+    let _  := kept_holes dir;
+    let _  := repeated_text dir;
+    let at := append_bytes (digits (size copies_head)) "\n";
+    expect_entry_refusal dir "many_holes" (copies_program 11 "b")
+      (append_bytes "limit steps@" at)
+  )
+
+// The old 64-hole refusal now runs in one page, including all 64 digit strings.
+let kept_holes : bytes -> u32 :=
+  | dir -> (
     let head := "let main : () -> string :=\n  | () -> (\n    let n := u32 1;\n    ";
     let text := append_bytes "\"" (append_bytes (twice "${n}" 6) "\"\n  )\n");
-    let at   := append_bytes (digits (size head)) "\n";
-    expect_entry_refusal dir "kept_holes" (append_bytes head text)
-      (append_bytes "unsupported memory@" at)
+    let want := append_bytes "value \"" (append_bytes (twice "1" 6) "\"\n");
+    run_native_prog_pages dir "coda-emit" "kept_holes" (append_bytes head text)
+      1 "coda 2 {\n  memory 1\n" 0 want ""
+  )
+
+let copies_program : u32 -> bytes -> bytes :=
+  | power last -> (
+    let text := append_bytes "\"" (append_bytes (twice "${s}" power) "\"\n\n");
+    let head := append_bytes copies_head text;
+    let main := "let main : () -> u32 :=\n  | () -> (\n";
+    let seed := "    let seed : string := \"aaaa\";\n";
+    let body := "    let a := copies seed;\n    let b := copies a;\n";
+    let read := append_bytes "    str.len (string.view " last;
+    let code := append_bytes (append_bytes head main) seed;
+    append_bytes code (append_bytes body (append_bytes read ")\n  )\n"))
+  )
+
+// Two calls give 4 * 1024^2 bytes. A third would request exactly 2^32,
+// so an unchecked 32-bit length would tell the allocator to take zero bytes.
+let repeated_text : bytes -> u32 :=
+  | dir -> (
+    let hdr := "coda 2 {\n  memory 192\n";
+    let _   := run_native_prog_pages dir "coda-emit" "many_parts"
+      (copies_program 10 "b") 192 hdr 0 "value 4194304\n" "";
+    run_native_prog_pages dir "coda-emit" "full_text"
+      (copies_program 10 "(copies b)") 192 hdr 3 ""
+      "Not completed: the text space is full\n"
   )
 
 let twice : bytes -> u32 -> bytes :=

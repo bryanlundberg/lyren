@@ -49,10 +49,11 @@ let lower_interp_text : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let start := node_start b node;
     let stop  := node_end   b node;
     let first := first_child b node;
-    let (hs, hc) := lower_interp_holes b e f first 0 0 at;
+    let hc    := count_interp_holes b first 0;
+    let hs    := ir_reserve_values e f (2 * hc) at;
+    let _     := lower_interp_holes b e f first hs at;
     match true with
       | _ when opposite (ir_goes_on e f) -> (0, 0)
-      | _ when text_too_many f hc        -> (unsupported e missing_memory at, 0)
       | _ -> (
         let out  := alloc (stop - start + 16);
         let slen := coda_interp_static_len b e out start stop start first 0 at;
@@ -70,20 +71,22 @@ let lower_interp_text : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
-// Evaluate all interpolation holes left-to-right, converting each to a text, which are
-// two values. Return where they start and the number of holes.
-let lower_interp_holes :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f hole acc_s acc_c at -> match true with
-    | _ when hole = 0 -> (acc_s, acc_c)
-    | _ when opposite (ir_goes_on e f) -> (0, 0)
+// Reserve one list before lowering any hole. A nested interpolation appends
+// its own values without copying the pairs that the outer text already has.
+let count_interp_holes : bytes -> u32 -> u32 -> u32 :=
+  | b hole n -> match hole with
+    | 0 -> n
+    | _ -> count_interp_holes b (next_sibling b hole) (n + 1)
+
+let lower_interp_holes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f hole dest at -> match true with
+    | _ when hole = 0 -> 0
+    | _ when opposite (ir_goes_on e f) -> 0
     | _ -> (
       let (start, count) := lower_one_hole b e f hole at;
-      let ms := ir_vlist_start f;
-      let _  := ir_vlist_push_range e f acc_s (acc_c * 2) at;
-      let _  := ir_vlist_push e f start at;
-      let _  := ir_vlist_push e f count at;
-      lower_interp_holes b e f (next_sibling b hole) ms (acc_c + 1) at
+      let _ := ir_vlist_set f dest start;
+      let _ := ir_vlist_set f (dest + 1) count;
+      lower_interp_holes b e f (next_sibling b hole) (dest + 2) at
     )
 
 let lower_one_hole : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
@@ -179,14 +182,23 @@ let coda_interp_static_len :
         (next_sibling b hole) (acc + flen) at
   )
 
-// The sum needs no check of its own: the list of values ends at about 250 holes, and a
-// string holds less than heap_bytes. rt_str_alloc checks the room. The texts of a program
-// can be longer, see joined_texts.lyr.
+// Each part has at most 2^26 bytes. The static bytes or the last
+// checkpoint plus 62 more parts fit in a word. Keep an oversized partial
+// sum at 2^26, which both allocators reject even before the length word.
+// The last group needs only the existing check in rt_str_alloc.
 let coda_interp_total_len : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f hs i hc acc at -> match i < hc with
     | false -> acc
     | true  -> (
-      let sum := emit_binary e f op_add acc (ir_vlist_at f (hs + 2 * i + 1)) at;
+      let base := match i with
+        | 0 -> acc
+        | _ when i % 62 = 0 -> (
+          let cap  := emit_const32 e f req_max_bytes at;
+          let fits := emit_binary e f op_lt_u acc cap at;
+          host_either e f fits acc cap
+        )
+        | _                 -> acc;
+      let sum := emit_binary e f op_add base (ir_vlist_at f (hs + 2 * i + 1)) at;
       coda_interp_total_len e f hs (i + 1) hc sum at
     )
 

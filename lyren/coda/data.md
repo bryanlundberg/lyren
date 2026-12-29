@@ -64,7 +64,12 @@ joins no text keeps no such drops.
   that joins a longer one, or whose heap is full, ends with
   `Not completed: the text space is full` and status 3. `lyr build --memory MIB` takes the
   generator, whose texts can be longer.
-- A text with more than 62 holes refuses with `unsupported memory`. Up to there the sum of
-  the lengths needs no check, since a block has fewer than 2^26 bytes.
+- [Interpolation](strings.lyr) reserves one pair of words per hole before evaluating
+  the holes from left to right. Each pair gives the address and length of the bytes.
+  The length sum starts with the literal parts. Before another group of 62 holes
+  the filter caps the sum at 2^26, already too large for the allocator. Even 62
+  more parts of that size keep the sum below 2^32. The final allocation checks
+  the last group. [Suite 75](../../tests/compiler/coda/next/entry_refusals.lyr)
+  checks both a 4 MiB result and a request that would wrap to zero.
 
 A library and World mode keep joined texts in the bump heap.

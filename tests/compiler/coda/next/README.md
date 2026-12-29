@@ -431,8 +431,11 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    few if one of the 92 lists stays, or in `lent_blocks_go_back` if a block stays that `ref`
    lends. In `frames_in_a_cycle` 200 calls of a function wait with an array each, which
    Program mode refuses for a processor. [program_refusals.txt](program_refusals.txt) holds
-   what Program mode refuses, and [entry_refusals.lyr](entry_refusals.lyr) a string with
-   64 holes. Missing or non-unit `main` entries and non-printable
+   what Program mode refuses. [The entry tests](entry_refusals.lyr) check that
+   64 integer holes give 64 digits in one page. Repeating four bytes 1,024 times
+   twice gives 4 MiB. A third call would give 4 GiB and must report a full
+   text space with status 3. With 2,048 holes the function itself reaches
+   `limit steps` before it runs. Missing or non-unit `main` entries and non-printable
    results or failure payloads refuse with `unsupported entry@<offset>`, bare `fail`
    and an unsupported host effect refuse with `unsupported effects@<offset>`. An
    operation with `io` that has no form here refuses with `unsupported expression@<offset>`
