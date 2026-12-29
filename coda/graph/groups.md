@@ -8,6 +8,15 @@ one that a pass of the same group made pure stays until the next `dead`. If one 
 cannot keep the code that `frames` needs, all functions get back what they had before the
 group. A [report](README.md#optimize-a-module) has every pass alone.
 
+[Function analyses](analyses.lyr) keep a tag and up to 32 bytes of results
+for each of eight queries. A new block survey in [stand](stand.lyr)
+invalidates the tags, including after a rewrite at the same address.
+Restarting a pass with unchanged blocks keeps both matches and misses.
+Scratch rows belong to one query only. The
+[countdown query](recurrence.lyr) supplies coefficients to `jumps`,
+`hoist` and their writer. [Offload](../spirv/offload.lyr) starts a new
+survey on its own input. No facts travel in Wire or across processes.
+
 ## A pass in several requests
 
 In a large module a single pass can be too much for one

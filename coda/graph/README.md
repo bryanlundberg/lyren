@@ -608,7 +608,7 @@ These passes change how functions call each other.
 | `absorb` | Does what `embed` does, with [higher limits for a small module](embed.md#small-modules) | [I1](../optimizations/program.md) |
 | `move` | Writes a function in the place of the only call or [tail call](tails.md) to it, if nothing else needs it, or of each tail call if it only returns what it gets | [C9](../optimizations/values.md) |
 | `bring` | The same as `move`, but a function [with a loop](webassembly.md#a-loop-that-stays-a-function) can stay a function | [C9](../optimizations/values.md) |
-| `jumps`, `loop` | `jumps` replaces a [triangular sum](reduction.md#triangular-sum) with its closed form and other self tail calls with jumps. `loop` makes a jump where [that pays in WebAssembly](tails.md#loops) | [C9](../optimizations/values.md) |
+| `jumps`, `loop` | `jumps` replaces a [polynomial countdown](reduction.md#polynomial-sums) with its closed form and other self tail calls with jumps. `loop` makes a jump where [that pays in WebAssembly](tails.md#loops) | [C9](../optimizations/values.md) |
 | `wholes` | Passes and returns [a word of 64 bits in one piece](wholes.md) where a function gets or gives its halves, and as an f64 where everybody wants a float | [I5](../optimizations/program.md) |
 | `answers` | Puts a number behind each call of a function [that always returns it](answers.md), if the function itself has to keep the result | [I3](../optimizations/program.md) |
 | `halt` | Ends a block with a `⊥` behind a check of the literal 0 and behind a call to a function that never comes back | [C2](../optimizations/values.md), [I6](../optimizations/program.md) |

@@ -112,6 +112,7 @@ and [sum.coda](../examples/sum.coda).
 | --- | --- | --- | --- |
 | `auto-map4` | ascending prefix update | n → n | ⌈n/4⌉ |
 | `auto-fold` | ascending prefix sum of terms | n → 1 | 64 |
+| `auto-closed` | polynomial countdown with optional seed | 0 or 1 → 1 | 64 |
 | `auto-countdown` | descending sum of terms | none → 1 | 64 |
 | `auto-countdown` | self tail call with a seed | 1 → 1 | 64 |
 
@@ -124,12 +125,18 @@ same word. Supply the **live memory prefix** after initialization as input.
 For an update, replace just that prefix with the result. The shader does
 not instantiate the module's memory or replay its data segments.
 
-A four-block countdown starts at n with a zero sum. A three-block tail
-recursion takes n and a seed. Both exit on zero, otherwise decreasing by
-one and adding a term of the current count. The term cannot observe the
-accumulator. The compiler leaves it unbound when checking the expression,
-so a second use refuses offload. Addition modulo 2³² permits regrouping
-the contributions and adding the seed once.
+A countdown starts at n and exits on zero. A self tail call takes a
+seed. A loop has an initial sum of zero or a seed from its second input.
+For a [polynomial sum](../graph/reduction.md#polynomial-sums) through
+degree three, the compiler evaluates the contribution at n. Only lane
+zero reads the optional seed and writes the result. This schedule needs
+no workgroup storage, loop or barrier. It keeps the dispatch and bindings.
+
+Other countdowns can use a tree reduction for a unary loop with zero
+initial sum or a seeded tail call. Each step subtracts one and adds a
+term of the current count. When checking that term, the compiler leaves
+the accumulator unbound so a second use refuses offload. Addition modulo
+2³² permits regrouping the contributions and adding the seed once.
 
 Unknown control flow, potential traps, shifted stores, other effects and
 native float recurrences are refused. There is no implicit device choice,

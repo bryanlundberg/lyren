@@ -16,19 +16,63 @@ An unsigned remainder by a known power of two keeps its cheap mask.
 
 ## Triangular sum
 
-[Hoist](hoist.lyr) checks for two complete shapes in [reduction.lyr](reduction.lyr).
-The usual order runs [jumps](loop.lyr) first. It checks for the same triangular
-sum before replacing a self tail call with a jump, while the original three
-blocks are still visible. The function returns s at zero and otherwise
-tail calls itself with (n - 1, s + n) on 32-bit words. The unsigned counter
-strictly decreases to zero. There is no other action, charge or possible
-trap. The answer is s + n(n + 1)/2 modulo 2³². For n = 2k the factors after
-halving are 2k + 1 and k. For n = 2k + 1 they are 2k + 1 and k + 1. Thus
+[Hoist](hoist.lyr) and [jumps](loop.lyr) share a
+[countdown analysis](recurrence.lyr). It accepts a three-block self tail
+call or a four-block loop with a preheader. Both exit on zero with the
+current accumulator. Otherwise the next pair is `(i - 1, s + P(i))`.
+The initial pair is `(n, seed)` or, for a unary loop, `(n, 0)`. The unsigned
+counter decreases to zero. No charge, action or trap can be skipped.
 
-    s + (n | 1) * ((n >> 1) + (n & 1))
+For the triangular sum, `P(i) = i`. With even n = 2k, the factors of
+T = n(n + 1)/2 after halving are 2k + 1 and k. With odd n = 2k + 1,
+they are 2k + 1 and k + 1. The following expression gives T even for
+n = 2³² − 1, where forming n + 1 first would wrap.
 
-also works for n = 2³² - 1, where forming n + 1 first would wrap. Both this and the
-remainder above have a [proof](../rules/README.md#proved).
+    (n | 1) * ((n >> 1) + (n & 1))
+
+This identity and the remainder above have [proofs](../rules/README.md#proved).
+
+## Polynomial sums
+
+The analysis tracks `a + b*i + c*i² + d*i³ + e*s` for each local word in
+the body, including constants. Addition and subtraction combine coefficients.
+Products require a constant factor or two polynomials in i whose degrees
+sum to at most three. Refuse higher degrees even if a later term might
+cancel them. Check every instruction, including unused results. Limit the
+body to 62 instructions including literals. Require the exact step and
+coefficient one on s in the new accumulator.
+
+All coefficients are words modulo 2³². Three times the sum of squares from
+1 through n is T(2n + 1). Since 3 × 2863311531 = 1 modulo 2³², multiplying
+by that inverse gives the sum without a division of a wrapped value. The
+sum of cubes is T². Set k = c × 2863311531. The result is
+
+    seed + a*n + T*((b + k) + (2*k)*n + d*T)
+
+[Native and Wasm lowering](reduction.lyr) share T and skip zero terms.
+[Explicit GPU offload](../spirv/teams.md) knows n and folds the contribution
+before emitting SPIR-V. The proofs linked above cover the triangular identity.
+The [examples](../../tests/compiler/coda/graph/modules/polynomials.coda)
+and [runs](../../tests/compiler/coda/graph/runs.txt) also check squares,
+a mixed cubic and wrapping inputs. Fourth powers keep their loop.
+
+### Replaying the comparison
+
+Suite 52 checks [Wasm instruction counts](../../tests/compiler/coda/graph/remaining_steps.txt).
+At n = 129 and seed = 1, the square sum takes 1423 steps before the passes
+and 20 after. The cubic takes 2844 and 29. Fourth powers take 1810 both ways.
+For SPIR-V, assemble the example and ask for `KP auto 129 1 1 squares`
+followed by `kernel squares` and the Wire bytes. Against 4093ee48f9,
+the shader shrank from 2404 to 912 bytes and lost all 11 barriers.
+
+For a local AArch64 timing, isolate the square export, run `all` on each
+revision and link both [exports](../arch/aarch64/README.md) into one caller
+under distinct names. Check each result against a wide sum, warm each
+function and alternate call order. Use 512 pairs of unsigned inputs
+(n in 0..255 and a full word seed), 1024 passes per round and 24 rounds.
+On one Apple M4 Max the median fell from 41.75 to 1.53 ns per call. An
+addition through the same ABI took 1.54 ns. These are small function
+timings on one host. They exclude compilation and GPU dispatch.
 
 ## Four bytes per turn
 

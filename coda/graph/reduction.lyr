@@ -14,6 +14,8 @@ let env.package.graph.places
 
 let env.package.graph.number.(misses)
 
+let env.package.graph.recurrence
+
 let env.package.graph.stand
 
 let env.package.graph.graft
@@ -40,14 +42,15 @@ let {pub} remainder : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 
 let {pub} found : bytes -> u32 -> u32 -> u32 -> bool :=
   | b at count values -> match count with
-    | 3 -> triangular b at
+    | 3 -> recurrence.find b at
+    | 4 when recurrence.find b at            -> true
     | 4 when values + 24 < places.value_room -> octets b
     | _                                      -> false
 
 let {pub} emit : bytes -> u32 -> u32 -> u32 :=
-  | b list to -> match cells.load b list with
-    | 3 -> closed b to
-    | _ -> grouped b list to
+  | b at to -> match recurrence.find b at with
+    | true  -> closed b (code.blocks b at) to
+    | false -> grouped b (code.blocks b at) to
 
 // Match three consecutive 16-bit cells. For an arithmetic instruction
 // the first includes the type in its upper byte (zero for i32).
@@ -66,42 +69,76 @@ let branches : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     | _ when misses (cells.load4 b (at + 10) = zero) -> false
     | _                                              -> cells.load4 b (at + 14) = other
 
-// The caller has checked that the function has exactly three blocks.
-// f(0, s) = s, f(n, s) = f(n-1, s+n). The test dominates the subtraction,
-// so each turn strictly decreases the unsigned counter. No other step runs.
-let {pub} triangular : bytes -> u32 -> bool :=
-  | b at -> (
-    let args := flow.start  b 0;
-    let done := flow.ending b 1;
-    let body := flow.start b 2 + 2;
-    let tail := flow.ending b 2;
-    match true with
-      | _ when misses (cells.load b args = 2)       -> false
-      | _ when misses (flow.ending b 0 = args + 6)  -> false
-      | _ when misses (branches b (args + 6) 0 1 2) -> false
-      | _ when misses (done = flow.start b 1 + 2)   -> false
-      | _ when misses (three b done 22 1 1)         -> false
-      | _ when misses (tail = body + 18)            -> false
-      | _ when misses (three b body 0 1 0)          -> false
-      | _ when misses (three b (body + 6) 2 0 2)    -> false
-      | _ when misses (three b (body + 12) 1 1 0)   -> false
-      | _ when misses (three b tail 25 (cells.load b at) 2) -> false
-      | _ -> cells.load4 b (tail + 6) = 3 + 65536 * 4
+// A missing summand is zero. Every emitted instruction, including a
+// literal, takes three cells and defines one value. Count from the
+// notional place of input zero to number only what the formula needs.
+let absent := 65535
+
+let closed : bytes -> u32 -> u32 -> u32 :=
+  | b list to -> (
+    let args  := list + 2;
+    let n     := cells.load b args;
+    let start := cell b 1 to |> copy b args (code.after_list b args);
+    let base  := start - 6 * n;
+    let (a, l, q, c) := recurrence.coefficients b;
+    let (after, x) := scaled b base start 0 a;
+    let (last, y) := higher b base after l q c;
+    let (end, part) := plus b base last x y;
+    match n with
+      | 1 when part = absent -> constant b 0 end |> emit_three b 22 1 1
+      | 1 -> emit_three b 22 1 part end
+      | _ when part = absent -> emit_three b 22 1 1    end
+      | _ -> emit_three b 1 1 part end |> emit_three b 22 1 ((end - base) / 6)
   )
 
-// Halve the even factor before multiplying. (n | 1) is the odd factor,
-// and (n >> 1) + (n & 1) is half the other, including for n = 2^32-1.
-let closed : bytes -> u32 -> u32 :=
-  | b to ->
-    cell b 1 to |> cell b 2 |> cell b 0 |> cell b 0
-      |> constant b 1
-      |> emit_three b 9  0 2
-      |> emit_three b 12 0 2
-      |> emit_three b 8  0 2
-      |> emit_three b 1  4 5
-      |> emit_three b 3  3 6
-      |> emit_three b 1  1 7
-      |> emit_three b 22 1 8
+// T = (n | 1) * ((n >> 1) + (n & 1)). Halve the even factor before
+// multiplying, also for n = 2^32-1. Emit T once even for a sum of cubes.
+let higher : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b base at l q c -> match true with
+    | _ when q = 0 -> match c with
+      | 0 when l = 0 -> (at, absent)
+      | _            -> triangular_part b base at l q c
+    | _            -> triangular_part b base at l q c
+
+let triangular_part : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b base at l q c -> (
+    let v   := (at - base) / 6;
+    let end := constant b 1 at
+      |> emit_three b 9 0 v
+      |> emit_three b 12 0 v
+      |> emit_three b 8 0 v
+      |> emit_three b 1 (v + 2) (v + 3)
+      |> emit_three b 3 (v + 1) (v + 4);
+    let t := v + 5;
+    let (first, x) := scaled b base end 0 q;
+    let (second, y) := scaled b base first t c;
+    let (third, both) := plus b base second x y;
+    match both with
+      | _ when both = absent -> scaled b base third t l
+      | _ when l = 0         -> (emit_three b 3 t both third, (third - base) / 6)
+      | _ -> (
+        let next := (third - base) / 6;
+        let last := constant b l third
+          |> emit_three b 1 both next
+          |> emit_three b 3 t (next + 1);
+        (last, next + 2)
+      )
+  )
+
+let scaled : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b base at x factor -> match factor with
+    | 0 -> (at, absent)
+    | 1 -> (at, x)
+    | _ -> (
+      let v := (at - base) / 6;
+      (constant b factor at |> emit_three b 3 x v, v + 1)
+    )
+
+let plus : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b base at x y -> match true with
+    | _ when x = absent -> (at, y)
+    | _ when y = absent -> (at, x)
+    | _                 -> (emit_three b 1 x y at, (at - base) / 6)
 
 let constant : bytes -> u32 -> u32 -> u32 :=
   | b n to -> cell b 0 to |> word b n

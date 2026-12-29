@@ -1,6 +1,6 @@
 // IDs in this module are private to the cooperative wrapper. Storage
 // and shared memory always hold words, including native float payloads.
-let env.core.bool.(true, false)
+let env.core.bool.(bool, true, false)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.spirv.emit
@@ -8,7 +8,7 @@ let env.package.spirv.emit
 let env.package.spirv.kernel.(uint, zero, index, position)
 
 let env.package.spirv.integers.(
-  live, reserve, lit, binary, common, select, cast, add, less,
+  live, reserve, lit, binary, common, select, cast, add, less, equal,
 )
 
 let env.package.spirv.plan
@@ -109,6 +109,28 @@ let {pub} padded : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let {pub} write_if : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b k i valid value -> (
+    let label := guard b valid;
+    let _     := store b (pointer b k i) value;
+    merge b label
+  )
+
+// The extent fixes the whole contribution. Only lane zero touches
+// storage, including the optional runtime seed. No tile or barrier.
+let {pub} closed : bytes -> bool -> u32 -> u32 :=
+  | b seeded value -> (
+    let term  := lit b value;
+    let label := guard b (equal b index zero);
+    let _     := match seeded with
+      | true  -> (
+        let seed := load b (pointer b 0 zero);
+        store b (pointer b 1 zero) (add b seed term)
+      )
+      | false -> store b (pointer b 0 zero) term;
+    merge b label
+  )
+
+let guard : bytes -> u32 -> u32 :=
+  | b valid -> (
     let label := reserve b 2;
     let _     := match live b with
       | false -> 0
@@ -117,11 +139,13 @@ let {pub} write_if : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := emit.three 250 valid label (label + 1);
         emit.one 248 label
       );
-    let _ := store b (pointer b k i) value;
-    match live b with
-      | false -> 0
-      | true  -> (let _ := emit.one 249 (label + 1); emit.one 248 (label + 1))
+    label
   )
+
+let merge : bytes -> u32 -> u32 :=
+  | b label -> match live b with
+    | false -> 0
+    | true  -> (let _ := emit.one 249 (label + 1); emit.one 248 (label + 1))
 
 // The loop follows the entry block directly. The first two phis carry
 // the tile origin and a word (sum, scan carry or matrix accumulator).

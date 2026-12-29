@@ -98,7 +98,8 @@ let compute : u32 -> u32 / gpu.execute :=
 ```
 
 Here `auto` specializes the first argument to 129 and recognizes a sum.
-The only input word is the initial accumulator. The result should equal
+The compiler folds the sum at this extent. The only input word is the
+initial accumulator. The result should equal
 1 + 129 × 130 / 2. Build the executable and the typed shader from the
 same module. The CLI loads the standard module for the executable.
 Include it explicitly for the parse filter.
@@ -111,7 +112,7 @@ printf M | cat - "$D/tree" | "$tools/lsp_check" > "$D/marks"
 printf C | cat - "$D/marks" "$D/tree" | "$tools/lsp_settle" | grep -x accepted
 printf V | cat - "$D/marks" "$D/tree" | "$tools/next_coda" > "$D/total.gpu-input"
 { echo 'AP auto 129 1 1 total_gpu'; cat "$D/total.gpu-input"; } |
-  "$D/compile_spirv" | grep -x 'parallel auto-countdown i32'
+  "$D/compile_spirv" | grep -x 'parallel auto-closed i32'
 { echo 'TP auto 129 1 1 total_gpu'; cat "$D/total.gpu-input"; } |
   "$D/compile_spirv" > "$D/total.tgpu"
 tail -c +77 "$D/total.tgpu" | spirv-val --target-env vulkan1.1 -
