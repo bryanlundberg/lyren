@@ -1,9 +1,8 @@
 // Inputs that say how often their clause uses them, chapter 04. A generated program
 // counts nothing, since the checker did, so x @ 1 becomes x in the tree. x @ 0 has no
-// word at run time: its input becomes (), and a call gives it no argument. Braces that
-// name a type parameter or an index go, since a letter in a type or a name in an index
-// alone says the same. An input whose type is open has none, see type_open. Both
-// filters do this after they have loaded the tree.
+// word at run time. Its input becomes (), and a call gives it no argument.
+// Before removing braces, both filters mark the uses of a parameter that
+// the spelling alone cannot identify. An open input type goes too, see type_open.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
@@ -16,10 +15,11 @@ let plain_usages : bytes -> u32 -> u32 :=
     | true  -> (
       let _ := match node_kind b node with
         | 14 -> (
-          let _ := store_word b (node + 12) (behind_binders b (first_child b node));
-          plain_patterns b (first_child b node)
+          let first := behind_binders b node (first_child b node) 1;
+          let _     := store_word b (node + 12) first;
+          plain_patterns b first
         )
-        | 19 -> store_word b (node + 12) (behind_arrows b (first_child b node))
+        | 19 -> store_word b (node + 12) (behind_binders b node (first_child b node) 1)
         | 6 when node_detail b node = 10 -> plain_domain b (first_child b node)
         | 1 when is_open_type b (first_child b node) -> store_word b (node + 12) 0
         | _                                          -> 0;
@@ -32,45 +32,112 @@ let is_open_type : bytes -> u32 -> bool :=
     | true  -> node_fact b node = type_open
     | false -> false
 
-// The first input of a clause that braces do not name, or the first of all where there
-// is none.
-let behind_binders : bytes -> u32 -> u32 :=
-  | b pattern -> match true with
-    | _ when pattern = 0 -> 0
-    | _ when opposite (names_plainly b pattern) -> pattern
-    | _ when next_sibling b pattern = 0         -> pattern
-    | _ -> behind_binders b (next_sibling b pattern)
+// Pass the leading braces of a signature or a clause. In a signature each
+// group is the domain of an arrow. A clause lists the groups as patterns.
+let behind_binders : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b owner node slot -> (
+    let group := match node_kind b owner = tree_signature with
+      | false -> node
+      | true  -> match node_with b node tree_infix 10 with
+        | true  -> first_child b node
+        | false -> 0;
+    let rest := sibling_of b group;
+    match true with
+      | _ when rest = 0 -> node
+      | _ when opposite (node_with b group tree_group 123) -> node
+      | _ -> match after_group b owner group rest slot with
+        | 0 -> node
+        | n -> behind_binders b owner rest n
+  )
 
-// The type of a signature behind the arrows of such braces.
-let behind_arrows : bytes -> u32 -> u32 :=
-  | b ty -> match node_with b ty tree_infix 10 with
-    | false -> ty
-    | true  -> match names_plainly b (first_child b ty) with
-      | true  -> behind_arrows b (next_sibling b (first_child b ty))
-      | false -> ty
-
-// Whether braces name indexes, or type or constructor parameters of one letter each.
-// A longer name of a type means nothing here without them.
-let names_plainly : bytes -> u32 -> bool :=
-  | b group -> (
-    let inner   := child_of b group;
+// The next slot after this group, or zero to leave the group in place.
+// Only long type names need slots. The letters already have codes.
+let after_group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b owner group rest slot -> (
+    let inner   := first_child b group;
     let names   := child_of b inner;
     let written := sibling_of b names;
     let sort    := match node_kind b written = tree_apply with
       | true  -> first_child b written
       | false -> written;
-    let is_sort := match prelude_code b sort = word_type with
-      | true  -> true
-      | false -> constructor_sort_node b written;
-    match true with
-      | _ when opposite (node_with b group tree_group 123)    -> false
-      | _ when opposite (node_kind b inner = tree_ascription) -> false
-      | _ when prelude_code b sort = word_nat                 -> true
-      | _ when prelude_code b sort = word_effect              -> true
-      | _ when opposite is_sort               -> false
-      | _ when node_kind b names = tree_apply -> each_letter b (first_child b names)
-      | _                                     -> parameter_letter b names
+    let first := match node_kind b names = tree_apply with
+      | true  -> first_child b names
+      | false -> names;
+    match prelude_code b sort with
+      | _ when opposite (node_kind b inner = tree_ascription) -> 0
+      | code when code = word_nat    -> slot
+      | code when code = word_effect -> slot
+      | code when code = word_type   -> name_types b owner first written rest slot
+      | _ when opposite (constructor_sort_node b written) -> 0
+      | _ when first = names -> match parameter_letter b names with
+        | true  -> slot
+        | false -> 0
+      | _ when each_letter b first -> slot
+      | _                          -> 0
   )
+
+// The last name of a group is followed by zero in {left right : type}
+// and by the sort itself in {item : type}.
+let name_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b owner name sort rest slot -> match true with
+    | _ when name = 0    -> slot
+    | _ when name = sort -> slot
+    | _ when opposite (node_kind b name = tree_name) -> 0
+    | _ when parameter_letter b name ->
+      name_types b owner (next_sibling b name) sort rest slot
+    | _ when unresolved b name               -> 0
+    | _ when word_settled < node_fact b name -> 0
+    | _ when wildcard_name b name            -> 0
+    | _ when 255 < slot -> 0
+    | _ -> (
+      let _ := mark_interface b owner name rest slot;
+      name_types b owner (next_sibling b name) sort rest (slot + 1)
+    )
+
+// Give a long name its meaning only in this signature and the types
+// its clauses write. A bare input already shares its type with the
+// signature. In the private copies of both filters a type name's height
+// byte is free for the slot. The fact next to it distinguishes the name
+// from a prelude word or a free letter.
+let explicit_type := 250
+
+let mark_interface : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b owner name rest slot -> match node_kind b owner = tree_patterns with
+    | true  -> mark_inputs b name owner slot
+    | false -> (
+      let _     := mark_parameter b name rest slot;
+      let value := next_sibling b owner;
+      match node_kind b value = tree_clauses with
+        | true  -> mark_clauses b name (first_child b value) slot
+        | false -> 0
+    )
+
+let mark_clauses : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name clause slot -> match clause with
+    | 0 -> 0
+    | _ -> (
+      let _ := mark_inputs b name (first_child b clause) slot;
+      mark_clauses b name (next_sibling b clause) slot
+    )
+
+let mark_inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name patterns slot -> (
+    let result := next_sibling b patterns;
+    let _      := mark_input_types b name (first_child b patterns) slot;
+    match node_kind b result = tree_result with
+      | true  -> mark_parameter b name (first_child b result) slot
+      | false -> 0
+  )
+
+let mark_input_types : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name pattern slot -> match pattern with
+    | 0 -> 0
+    | _ -> (
+      let _ := match node_kind b (input_place b pattern) = tree_ascription with
+        | true  -> mark_parameter b name (input_type b pattern) slot
+        | false -> 0;
+      mark_input_types b name (next_sibling b pattern) slot
+    )
 
 // type -> type, where each side is type or type 0.
 let constructor_sort_node : bytes -> u32 -> bool :=
@@ -135,7 +202,7 @@ let plain_domain : bytes -> u32 -> u32 :=
         | 0     -> input_name b domain
         | noted -> first_child b noted;
       let _ := match prelude_code b (unwrapped b ty) = word_nat with
-        | true  -> mark_index_uses b name (next_sibling b domain)
+        | true  -> mark_parameter b name (next_sibling b domain) 0
         | false -> 0;
       match input_usage b domain = used_never with
         | true  -> erase_input b domain
@@ -143,20 +210,26 @@ let plain_domain : bytes -> u32 -> u32 :=
     )
     | _  -> 0
 
-// Before plain_domain drops the binder, keep its scope on uses in the
-// codomain. The clause can rename the input or discard it altogether.
+// Slot zero marks a value index in the codomain before plain_domain drops
+// its binder. A clause may rename that input or discard it altogether.
 let explicit_index := 251
 
-let mark_index_uses : bytes -> u32 -> u32 -> u32 :=
-  | b name node -> match node with
+let mark_parameter : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name node slot -> match node with
     | 0 -> 0
     | _ -> (
       let _ := match node_kind b node with
-        | 1 when 0 < node_fact b node      -> 0
-        | 1 when same_spelling b node name -> put (b, node + 3, explicit_index)
+        | 1 when slot = 0 -> match node_fact b node with
+          | 0 when same_spelling b node name -> put (b, node + 3, explicit_index)
+          | _                                -> 0
+        | 1 when word_settled < node_fact b node -> 0
+        | 1 when same_global b node name -> (
+          let _ := put (b, node + 2, slot);
+          put (b, node + 3, explicit_type)
+        )
         | 1 -> 0
-        | _ -> mark_index_uses b name (first_child b node);
-      mark_index_uses b name (next_sibling b node)
+        | _ -> mark_parameter b name (first_child b node) slot;
+      mark_parameter b name (next_sibling b node) slot
     )
 
 let erase_input : bytes -> u32 -> u32 :=

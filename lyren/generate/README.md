@@ -465,9 +465,10 @@ another effect, one of several clauses without a pattern and one of anything but
 function are unsupported. When such a signature names a type parameter, only a use of
 its function is, as of `uncurry : (a -> b -> c) -> (a, b) -> c`. So a unit may join a
 library for the functions whose types are read here. One with `{n : nat}` has an
-instance for [each length](arrays.md#lengths-that-a-call-finds), and one with a longer
-name of a type, as `item` in `{item : type} -> item -> item`, has none yet, so its use
-waits.
+instance for [each length](arrays.md#lengths-that-a-call-finds). Braces can also
+name a longer [type parameter](../.x/spec/10-elaboration.md#which-names-can-be-omitted)
+in a signature or clause, as in [`{item : type} -> item -> item`](../../tests/compiler/placement/values/generic_braces.lyr).
+The [two filters](usages.lyr) keep its uses in scope when they remove the braces.
 
 Every constructor of a sum has no payload, one field or a parenthesized pair of
 them, as in `( | nil | cons (a, list a) )`. A sum that names itself, or that holds
