@@ -191,9 +191,16 @@ let {pub} row_kind := (
   | value_row
 )
 
-// A leading env starts a test row. The same word as the name after
-// let denotes an import. Neither introduces a name into the table.
-// Resume after the head word. A zero resume position means end of input.
+// A named value and an unnamed row share a tag but only the value claims a slot.
+let {pub} row_plan : row_kind -> u32 -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | test_row _ _ _ tests      -> (false, tests)
+  | unnamed_row other _ _ _   -> (false, other)
+  | offered_row _ _ offered _ -> (true, offered)
+  | helper_row _ helper _ _   -> (true, helper)
+  | value_row other _ _ _     -> (true, other)
+
+// Leading env starts a test. After let it marks an import. Neither owns a slot.
+// Resume after the head word, or at zero to signal the end of input.
 let {pub} source_row :
   ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
     ref (slice u8) -> (u32, u32, u32, row_kind) :=
@@ -203,8 +210,7 @@ let {pub} source_row :
       | _ when start = stop -> (0, 0, 0, unnamed_row)
       | _ when keyword data start stop env_name -> (stop, start, start, test_row)
       | _ when keyword data start stop binding  -> (
-        // Imports never own a name. Checking their signatures first
-        // would scan the rest of an import list once per declaration.
+        // Skip signatures to avoid rescanning the import list for each row.
         let (from, to, visible) := binding_name data stop end public;
         match visible with
           | _ when keyword data from to env_name -> (stop, from, from, unnamed_row)
@@ -215,8 +221,7 @@ let {pub} source_row :
       | _                                       -> (stop, start, start, unnamed_row)
   )
 
-// Both row keywords are exactly three bytes. Compare them without
-// starting a recursive span walk for each short declaration.
+// Compare the three bytes of env or let without a recursive span walk.
 let keyword : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
   | data at stop word
     when (stop - at = 3)
@@ -322,18 +327,16 @@ let same : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> u32 -> bool :=
   )
   | _ _ _ _ _ -> false
 
-// Each two-byte slot holds a one-based row number. The first two
-// words of a row bound its spelling. A missing name takes the first
-// empty slot. Never let a short or exhausted table alias an empty slot:
-// the adapter reads the returned offset, so the end fails its bounds check.
+// Slots hold one-based rows in two bytes. The first two row words bound the
+// spelling. Missing names take the first free slot. A short or full table
+// returns the end so the adapter's checked read fails.
 let {pub} name_slot : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | data start stop rows stride names count -> (
     let (place, _) := lookup data start stop rows stride names count;
     place
   )
 
-// Keep the owner from the probe. A failed lookup returns the checked
-// read position to the adapter without claiming a slot.
+// Reuse the probed owner. On failure return the position for a checked read.
 let {pub} register_name :
   mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     (bool, u32) / state :=
@@ -390,15 +393,13 @@ let probe :
   )
   | _ data _ _ _ _ _ _ _ -> (slice.len data, 0)
 
-// Unnamed and duplicate rows never claim a slot. Give each a cleanup
-// link to its own first two bytes until a successful claim replaces it.
+// Until a name is claimed, cleanup clears the row's own first two bytes.
 let {pub} open_row : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool / state :=
   | data at start stop kind -> match row_fields data at start stop kind with
     | true  -> store data (at + 20) at
     | false -> false
 
-// Five words precede the name table link. Rows are reused between
-// files, so clear both the first caller and the mark on every declaration.
+// Clear caller and mark before reusing a previous file's five row fields.
 let {pub} row_fields : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool / state :=
   | data at start stop kind when 20 ≤ slice.len data ∧ at ≤ slice.len data - 20 -> (
     let _ := store data at start;
@@ -409,9 +410,8 @@ let {pub} row_fields : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool / stat
   )
   | _ _ _ _ _ -> false
 
-// The caller supplies the probed owner. A duplicate keeps the
-// original owner and its own cleanup link. For a new entry write the
-// four-byte link and the two-byte row number together.
+// Duplicates keep their owner and self-link. A new claim writes the four-byte
+// link and the two-byte row number together.
 let {pub} claim_name : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 / state :=
   | data row link place 0
     when 0 < row ∧ row < 65536 ∧ 2 ≤ slice.len data ∧ place ≤ slice.len data - 2 -> (
