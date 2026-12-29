@@ -16,7 +16,7 @@ let env.width.(
   tail_pair, read_line, skip_pair, keep_ahead, pending_cr, ignore, newline, scan_byte,
   tail_byte, consume, content, indent, fence_byte, fence_start, foreign, lyren,
   lyren_byte, more, opened, tag_byte, file_kind, input, markdown, other, program,
-  literal_byte, rule_input
+  string, character, string_escape, character_escape, literal_byte, rule_input
 )
 let env.std.host.(exit, failure, success)
 
@@ -230,8 +230,60 @@ let last_column : () -> exit :=
     let comment := scan_bytes code 47 47 88 88;
     match (last, wide, comment) with
       | ((code, 88, advance), (ignore, 89, report_here), (ignore, 89, skip_comment)) ->
-        tails ()
+        quoted_pairs ()
       | _ -> failure 22
+  )
+
+// A second byte inside a literal can close it or start an escape even
+// beyond the last column. The one-byte view must leave it untouched.
+let quoted_pairs : () -> exit :=
+  | () -> (
+    let open   := scan_bytes code      34 92 87 88;
+    let single := scan_byte  code      34 92 87 88;
+    let close  := scan_bytes character 97 39 88 88;
+    let first  := scan_byte  character 97 39 88 88;
+    match (open, single, close, first) with
+      | (
+        (string_escape, 89, advance_pair),
+        (string, 88, false),
+        (code, 90, advance_pair),
+        (character, 89, false)
+      ) -> escapes ()
+      | _ -> failure 30
+  )
+
+let escapes : () -> exit :=
+  | () -> (
+    let quote := scan_bytes string    92 34 89 88;
+    let slash := scan_bytes character 92 92 89 88;
+    let next  := scan_bytes character_escape 39 39 89 88;
+    let over  := scan_bytes code 120 0 91 88;
+    match (quote, slash, next, over) with
+      | (
+        (string,    91, advance_pair),
+        (character, 91, advance_pair),
+        (code,      91, advance_pair),
+        (ignore, 92, report_here)
+      ) -> quote_ends ()
+      | _ -> failure 31
+  )
+
+let quote_ends : () -> exit :=
+  | () -> (
+    let file := scan_bytes string        92 0   87 88;
+    let cr   := scan_bytes character     92 13  87 88;
+    let lf   := scan_bytes string_escape 34 10  87 88;
+    let wide := scan_bytes string        97 227 87 88;
+    let rest := scan_bytes character     97 128 87 88;
+    match (file, cr, lf, wide, rest) with
+      | (
+        (string_escape,    88, advance),
+        (character_escape, 88, advance),
+        (string,    88, advance),
+        (string,    90, advance_pair),
+        (character, 88, advance_pair)
+      ) -> tails ()
+      | _ -> failure 32
   )
 
 let tails : () -> exit :=

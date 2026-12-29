@@ -229,13 +229,16 @@ let {pub} scan_action := (
   | finish_crlf
 )
 
-// The one-byte interface reports the width before the second byte.
-// A paired ASCII byte adds one column and a continuation adds none.
+// The one-byte view needs lookahead only for CRLF and a code comment.
+// Suppress pairing here so an escape or closing quote stays unread.
 let {pub} scan_byte : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, bool) :=
   | state x ahead before limit -> (
-    let (after, width, step) := scan_bytes state x ahead before limit;
+    let next := match (state, x) with
+      | (_, 13) -> ahead
+      | (code, 47) when ahead = 47 -> ahead
+      | _                          -> 0;
+    let (after, width, step) := scan_bytes state x next before limit;
     match step with
-      | advance_pair when ahead < 128 -> (code, width - 1, false)
       | report_here -> (after, width, true)
       | _           -> (after, width, false)
   )
@@ -259,33 +262,63 @@ let {pub} scan_bytes : mode -> u32 -> u32 -> u32 -> u32 -> (mode, u32, scan_acti
         | newline -> (newline, 0, keep_next)
         | code    -> (
           match x with
-            | 47 when ahead = 47 -> (ignore,    width, skip_comment)
-            | 34                 -> (string,    width, advance)
-            | 39                 -> (character, width, advance)
+            | 47 when ahead = 47 -> (ignore, width, skip_comment)
+            | 34                 -> quoted string    ahead width
+            | 39                 -> quoted character ahead width
             | _ when width < limit -> lookahead ahead width
             | 9  -> (code,   width, advance)
             | 32 -> (code,   width, advance)
             | _ when limit < width -> (ignore, width, report_here)
             | _                    -> (code,   width, advance)
         )
-        | ignore  -> (ignore,    width, skip_comment)
-        | string_escape    -> (string,    width, advance)
-        | character_escape -> (character, width, advance)
+        | ignore  -> (ignore, width, skip_comment)
+        | string_escape    -> quoted string    ahead width
+        | character_escape -> quoted character ahead width
         | string    -> (
           match x with
             | 34 -> (code, width, advance)
-            | 92 -> (string_escape, width, advance)
-            | _  -> (string, width, advance)
+            | 92 -> quoted string_escape ahead width
+            | _  -> quoted string ahead width
         )
         | character -> (
           match x with
             | 39 -> (code, width, advance)
-            | 92 -> (character_escape, width, advance)
-            | _  -> (character, width, advance)
+            | 92 -> quoted character_escape ahead width
+            | _  -> quoted character ahead width
         )
     )
 
-// Only plain code can consume the lookahead. With one free column,
+// Within a literal the next byte cannot report or start a comment.
+// Stop at file and line boundaries. An escaped byte always returns to
+// its enclosing quote, even if it is another backslash or the delimiter.
+let quoted : mode -> u32 -> u32 -> (mode, u32, scan_action) :=
+  | state 0  width -> (state, width, advance)
+  | state 10 width -> (state, width, advance)
+  | state 13 width -> (state, width, advance)
+  | state x  width -> (
+    let after := match state with
+      | string    -> (
+        match x with
+          | 34 -> code
+          | 92 -> string_escape
+          | _  -> string
+      )
+      | character -> (
+        match x with
+          | 39 -> code
+          | 92 -> character_escape
+          | _  -> character
+      )
+      | string_escape -> string
+      | _             -> character;
+    match x with
+      | _ when x < 128 -> (after, width + 1, advance_pair)
+      | _ when x < 192 -> (after, width, advance_pair)
+      | _ when x < 227 -> (after, width + 1, advance_pair)
+      | _              -> (after, width + 2, advance_pair)
+  )
+
+// In plain code, with one free column,
 // a tab, space, ASCII byte from 48 or continuation fits. This excludes
 // NUL, line breaks, quotes, slash and every multibyte leading byte.
 let lookahead : u32 -> u32 -> (mode, u32, scan_action) :=
