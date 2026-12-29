@@ -211,8 +211,9 @@ Run both with `lyr exec --interpret` and `lyr exec --native`. The
 [S0 suite](../text/pattern_spec.lyr) stays for comparison during
 [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409).
 
-For Unicode lower, upper and title case and caseless lookup, see
-[case mappings](case.md). Use ASCII for protocol fields.
+Unicode operations include [case mappings and caseless lookup](case.md)
+and [character properties and identifier prefixes](unicode.md). Use ASCII
+for protocol fields.
 
 ## ASCII
 

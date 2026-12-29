@@ -1,0 +1,131 @@
+// Unicode 17.0.0 character properties. Each lookup finds one of 48
+// combinations of a category and four binary properties.
+let env.core.(
+  arith.(div),
+  array.(slice),
+  bool.(bool, false, true),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str),
+)
+let env.std.(
+  text.unicode.kinds, text.utf8,
+  text.rules.properties.(
+    decode, is_letter, is_mark, is_digit, is_number, is_punctuation, is_symbol
+  ),
+)
+let {pub} env.std.text.rules.properties.(
+  general_category, unassigned, uppercase_letter, lowercase_letter, titlecase_letter,
+  modifier_letter, other_letter, nonspacing_mark, spacing_mark, enclosing_mark,
+  decimal_number, letter_number, other_number, connector_punctuation, dash_punctuation,
+  open_punctuation, close_punctuation, initial_punctuation, final_punctuation,
+  other_punctuation, math_symbol, currency_symbol, modifier_symbol, other_symbol,
+  space_separator, line_separator, paragraph_separator, control, format, surrogate,
+  private_use, bidi_control, default_ignorable, space
+)
+
+let {pub} category : u32 -> general_category :=
+  | code -> decode (properties code & 31)
+
+let {pub} letter : u32 -> bool :=
+  | code -> is_letter (properties code & 31)
+
+let {pub} mark : u32 -> bool :=
+  | code -> is_mark (properties code & 31)
+
+let {pub} digit : u32 -> bool :=
+  | code -> is_digit (properties code & 31)
+
+let {pub} number : u32 -> bool :=
+  | code -> is_number (properties code & 31)
+
+let {pub} punctuation : u32 -> bool :=
+  | code -> is_punctuation (properties code & 31)
+
+let {pub} symbol : u32 -> bool :=
+  | code -> is_symbol (properties code & 31)
+
+let {pub} upper : u32 -> bool :=
+  | code -> 0 < (properties code & 32)
+
+let {pub} lower : u32 -> bool :=
+  | code -> 0 < (properties code & 64)
+
+let {pub} xid_start : u32 -> bool :=
+  | code -> 0 < (properties code & 128)
+
+let {pub} xid_continue : u32 -> bool :=
+  | code -> 0 < (properties code & 256)
+
+// Take a maximal XID_Start XID_Continue* prefix. Return two borrowed
+// views so the caller can read a following delimiter without copying.
+let {pub} identifier : str -> option (str, str) :=
+  | source -> match utf8.next source with
+    | some (first, rest) when xid_start first -> (
+      let size := str.len source;
+      let end  := past (str.len rest) (size - str.len rest) (str.bytes source);
+      match (str.slice 0 end source, str.slice end size source) with
+        | (ok name, ok tail) -> some (name, tail)
+        | _                  -> none
+    )
+    | _                                       -> none
+
+let past : u32 -> u32 -> bytes -> u32 :=
+  | left at input when 0 < left ∧ at < slice.len input -> (
+    let first := input[at];
+    match xid_continue (utf8.code first at input) with
+      | true  -> past (left - 1) (at + utf8.width first) input
+      | false -> at
+  )
+  | _ at _ -> at
+
+// Locate the last block whose first code point is at or below code.
+// Its four-digit start and three-digit byte offset bound the scan.
+let properties : u32 -> u32 :=
+  | code when 1114112 ≤ code -> 0
+  | code -> (
+    let keys   := str.bytes kinds.property_blocks;
+    let runs   := str.bytes kinds.property_runs;
+    let at     := 7 * locate 32 0 (div (slice.len keys) 7) code keys;
+    let start  := scalar at keys;
+    let offset := triple (at + 4) keys;
+    let first  := read_digit (offset + 1) runs;
+    let tag    := scan 15 (code - start) first (offset + 2) runs;
+    let facts  := str.bytes kinds.property_values;
+    64 * read_digit (2 * tag) facts + read_digit (2 * tag + 1) facts
+  )
+
+let locate : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | left low high code keys when 0 < left ∧ low + 1 < high -> (
+    let mid := (low + high) >> 1;
+    match scalar (7 * mid) keys ≤ code with
+      | true  -> locate (left - 1) mid high code keys
+      | false -> locate (left - 1) low mid  code keys
+  )
+  | _ low _ _ _ -> low
+
+let scalar : u32 -> bytes -> u32 :=
+  | at data -> read_digit at data * 262144 + triple (at + 1) data
+
+let triple : u32 -> bytes -> u32 :=
+  | at data ->
+    read_digit at data * 4096 + read_digit (at + 1) data * 64 + read_digit (at + 2) data
+
+let read_digit : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> u32 data[at] - 48
+  | _ _ -> 0
+
+// Values below 16 are tags one code point after the preceding run.
+// Other tags follow a gap digit. Zero gap begins the next block.
+let scan : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | left rest tag at data when 0 < left ∧ 0 < rest ∧ at < slice.len data -> (
+    match read_digit at data with
+      | n when n < 16 -> scan (left - 1) (rest - 1) n (at + 1) data
+      | n when 16 < n ∧ n - 16 ≤ rest ->
+        scan (left - 1) (rest - (n - 16)) (read_digit (at + 1) data) (at + 2) data
+      | _                             -> tag
+  )
+  | _ _ tag _ _ -> tag
+
+let env.module := env.std.text.unicode
