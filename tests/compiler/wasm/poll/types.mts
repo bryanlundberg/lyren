@@ -99,6 +99,22 @@ binary({ imports: { exchange: data => data.length } })
 // @ts-expect-error A binary argument is a Uint8Array.
 binary({ imports: { exchange: (data: string) => new Uint8Array() } })
 
+import { run as frames, type HostImports as FrameImports } from './frames.js'
+import type { HostImports as BareFrames } from './bareFrames.d.ts'
+
+const frameImports: FrameImports = {
+  async elapsed(delta) { return 16.125 + delta },
+  blend(ms, weight) { return ms * weight },
+}
+const manualFrames: BareFrames = frameImports
+const rendered: Promise<string> = frames({ imports: frameImports })
+fileHost.env.control(26, 0, 0)
+local.env.control(26, 0, 0)
+// @ts-expect-error A plain f64 reply must be a number.
+frames({ imports: { ...frameImports, elapsed: async () => '16.625' } })
+// @ts-expect-error The f32 weight is a number.
+frames({ imports: { ...frameImports, blend: (ms: number, weight: string) => ms } })
+
 import {
   run as output, byteChunks as source, byteSink, type HostImports as SinkImports,
 } from './write.js'

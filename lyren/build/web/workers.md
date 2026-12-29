@@ -124,7 +124,7 @@ Return zero from control unless the table specifies another reply.
 | Op | Action |
 | --- | --- |
 | 1 | Wait for a timer or a [host reply](promises.md#supply-a-host). |
-| 14–25 | [Submit, consume or cancel a call](promises.md#supply-a-host) on the parent. |
+| 14–26 | [Submit, consume or cancel a call](promises.md#supply-a-host) on the parent. |
 | 12 | Return 1 if a child can start, otherwise 0. Always return 0 in a child. |
 | 3 | Snapshot the parent and launch a child. Return a fresh positive job ID. |
 | 4 | Wait for job `a` to finish. |

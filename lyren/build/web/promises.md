@@ -74,6 +74,7 @@ Promise of that value.
 | --- | --- |
 | `()` | No argument, or `undefined` on return |
 | `u32`, `i32` | Integer in the declared range |
+| `f32`, `f64` | JS `number`. The host rounds an `f32` reply to single precision. |
 | `bool` | Boolean |
 | `string` | String copied as UTF-8 |
 | `ref string` | String argument copied before suspension |
@@ -81,7 +82,7 @@ Promise of that value.
 | Final `mut (vec u8)` | Destination in Lyren. Return a `Uint8Array` or `{ errno: n }` from JS |
 | `result t u32` | Return a value of type `t` for `ok` or `{ errno: n }` for `err`, with `n` between 1 and 2147483647 |
 
-A result payload can be unit, an integer from the table, a boolean or text.
+A result payload can be unit, a number from the table, a boolean or text.
 For a binary reply use a destination as [shown below](#exchange-bytes).
 Each reply is limited to 16 KiB. Text must also fit guest text storage. Overflow
 gives `err 27` for a result and rejects `run` for a plain reply.
@@ -91,6 +92,41 @@ A missing callback, an invalid reply or a thrown or rejected error rejects
 and aborts pending work through `signal`. Late replies are ignored. The
 [worker ABI](workers.md) runs the callbacks on the parent, also when
 `maxWorkers` is zero.
+
+## Pass fractional frame times
+
+The [frame example](../../../tests/compiler/wasm/poll/frames.lyr) awaits
+`elapsed 0.5` twice in one run. Each time it passes the returned `f64`
+timestamp and an `f32` weight to `blend`. The second call uses the weight
+returned by the first.
+
+```bash
+frames=tests/compiler/wasm/poll/frames.lyr
+"$lyr" build --dialect full --wasm-poll --js "$frames" --out "$out/frames.wasm"
+```
+
+Serve the generated files together and run this module beside them in a
+browser. Both `elapsed` and `blend` take and return JS numbers.
+
+```js
+import { run } from './frames.js'
+
+const imports = {
+  async elapsed(offset) {
+    const ms = await new Promise(requestAnimationFrame)
+    return ms + offset
+  },
+  blend(ms, weight) {
+    console.log(ms, weight)
+    return weight + 0.5
+  },
+}
+console.log(await run({ imports }))
+```
+
+Expect weights of 0.5 and 1 and a final `value 0x1.8p+0` (1.5).
+An `f64` keeps the full precision of a JS number. Both types support
+signed zero, infinities and NaN. Do not rely on a particular NaN payload.
 
 ## Exchange bytes
 
@@ -402,7 +438,7 @@ The only export without workers is `poll(ticket) -> i32`. See the
 
 Use a fresh argument list and empty byte buffer at operation 14. Decode
 only names and text arguments as UTF-8. Tag 1 denotes `u32`, 2 bytes,
-3 text, 4 a boolean (0 or 1), 5 unit and 6 `i32`. Add 10 for a plain
+3 text, 4 a boolean (0 or 1), 5 unit, 6 `i32`, 7 `f32` and 8 `f64`. Add 10 for a plain
 return type. Tags below 10 allow an errno. All operands are i32.
 Return zero unless specified.
 
@@ -413,14 +449,18 @@ Return zero unless specified.
 | 21 | Decode the buffer as the callback name and clear it. |
 | 22 | Append the decoded text to the arguments and clear the buffer. |
 | 25 | Append a copy of the raw bytes to the arguments and clear the buffer. |
-| 23 | Append scalar `a` of tag `b`. Interpret a `u32` as `a >>> 0`. |
+| 23 | Append one word `a` of tag `b`. Interpret a `u32` as `a >>> 0` and an `f32` as IEEE 754 bits. |
+| 26 | Append one `f64` from its IEEE 754 bits, low word `a` and high word `b`. |
 | 16 | Submit request `a`. Schedule the callback outside the import. |
 | 1 | If `b < 1000000000`, wait for a reply or a timer of `a >>> 0` seconds and `b` ns. Otherwise wait for any reply if `a = 0` or the direct file call if `a = -1`. |
 | 17 | Return the ready request ID, 0 for a timer or the [elapsed time](#timed-replies) on request. Direct calls skip this step. |
 | 18 | Return a negated errno, byte length or 0 for a scalar or unit. |
 | 19 | Return byte `b` of reply `a`. |
-| 24 | Return the scalar word for reply `a`. |
+| 24 | Return word `b` of scalar reply `a`. Word 0 is the only or low word. Word 1 is the high word of an `f64`. |
 | 20 | Release or cancel request `a`. Its ID can be reused immediately. |
+
+Return floating-point replies as bits in the same order as arguments.
+Keep both words of each `f64` until operation 20. An errno needs no words.
 
 For [binary calls](../../../tests/compiler/wasm/poll/binary.test.mjs),
 operation 25 also ends an empty argument. Reply tag 2 needs a byte length

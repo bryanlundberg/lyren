@@ -11,7 +11,7 @@ const dir = mkdtempSync('.work/browser-poll-')
 after(() => rmSync(dir, { recursive: true, force: true }))
 const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
 const files = new Map()
-for (const name of ['stream', 'parallel', 'byte_stream', 'write']) {
+for (const name of ['stream', 'parallel', 'byte_stream', 'write', 'frames']) {
   const parallel = name === 'parallel'
   const input = parallel ? 'stream' : name
   const source = readFileSync('tests/compiler/wasm/poll/' + input + '.lyr', 'utf8')
@@ -61,13 +61,31 @@ after(() => {
 })
 
 for (const engine of [chromium, firefox, webkit]) {
-  test(engine.name() + ' fetch, workers and cancellation', { timeout: 30000 }, async t => {
+  test(engine.name() + ' frames, fetch, workers and cancellation', { timeout: 30000 }, async t => {
     const browser = await engine.launch()
     t.after(() => browser.close())
     const page = await browser.newPage()
     const children = []
     page.on('worker', worker => children.push(new URL(worker.url()).pathname))
     await page.goto('http://127.0.0.1:' + server.address().port)
+    const frames = await page.evaluate(async () => {
+      const { run } = await import('/frames.js')
+      const times = [], calls = []
+      const output = await run({ imports: {
+        async elapsed(delta) {
+          const ms = await new Promise(requestAnimationFrame)
+          times.push(ms)
+          return ms + delta
+        },
+        blend(ms, weight) {
+          calls.push([ms, weight])
+          return weight + 0.5
+        },
+      } })
+      return { times, calls, output }
+    })
+    assert.deepEqual(frames.calls, [[frames.times[0] + 0.5, 0.5], [frames.times[1] + 0.5, 1]])
+    assert.equal(frames.output, 'value 0x1.8p+0\n')
     const results = await page.evaluate(async () => {
       const stream = await import('/stream.js')
       const parallel = await import('/parallel.js')

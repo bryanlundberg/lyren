@@ -24,6 +24,7 @@ and two ways to run it. Follow one column or compare both in the same shell.
 | --- | --- | --- |
 | [Timer](../../../tests/compiler/wasm/poll/timer.lyr) | [Await a delay](#generate-javascript-and-wasm) | [Advance a manual clock](#generate-wasm-and-drive-it-yourself) |
 | [Two futures](../../../tests/compiler/wasm/poll/imports.lyr) | [Supply named callbacks](promises.md#generate-javascript) | [Resume after each Promise](promises.md#supply-a-host) |
+| [Frame times](../../../tests/compiler/wasm/poll/frames.lyr) | [Await a browser frame](promises.md#pass-fractional-frame-times) | [Exchange floating-point words](promises.md#control-operations) |
 | [File read](../../../tests/compiler/wasm/poll/read.lyr) | [Provide `readFile`](files.md#generate-javascript) | [Return individual bytes](files.md#supply-a-host) |
 | [Shared mutex](../../../tests/compiler/wasm/poll/workers.lyr) | [Run tasks on Workers](workers.md#generate-the-host) | [Run the same module locally](workers.md#supply-a-host) |
 

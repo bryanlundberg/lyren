@@ -27,6 +27,7 @@ test('generated and custom hosts type-check against fresh declarations', t => {
   build('binary', 'binary')
   build('write', 'write')
   build('imports', 'named', 'bareImports')
+  build('frames', 'frames', 'bareFrames')
   build('stream', 'stream')
   build('byte_stream', 'byteStream', 'byteOnly')
 

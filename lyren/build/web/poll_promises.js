@@ -10,6 +10,8 @@ function promiseHost(imports, { wait, signal, now = () => performance.now() }) {
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   let call, winner, notify, timer
   const bytes = []
+  // Convert synchronously. Each pending reply owns its words across suspensions.
+  const bits = new DataView(new ArrayBuffer(8))
 
   function takeBytes() {
     const data = Uint8Array.from(bytes)
@@ -42,6 +44,13 @@ function promiseHost(imports, { wait, signal, now = () => performance.now() }) {
       job.word = value
     } else if (kind === 4 && typeof value === 'boolean') {
       job.word = Number(value)
+    } else if (kind === 7 && typeof value === 'number') {
+      bits.setFloat32(0, value, true)
+      job.word = bits.getInt32(0, true)
+    } else if (kind === 8 && typeof value === 'number') {
+      bits.setFloat64(0, value, true)
+      job.word = bits.getInt32(0, true)
+      job.high = bits.getInt32(4, true)
     } else if (kind !== 5 || value !== undefined) {
       throw new TypeError('Invalid result for Lyren import ' + job.name)
     }
@@ -150,7 +159,19 @@ function promiseHost(imports, { wait, signal, now = () => performance.now() }) {
       case 21: call.name = decoder.decode(takeBytes()); break
       case 22: call.args.push(decoder.decode(takeBytes())); break
       case 25: call.args.push(takeBytes()); break
-      case 23: call.args.push(b === 4 ? Boolean(a) : b === 1 ? a >>> 0 : a); break
+      case 23:
+        if (b === 7) {
+          bits.setInt32(0, a, true)
+          call.args.push(bits.getFloat32(0, true))
+        } else {
+          call.args.push(b === 4 ? Boolean(a) : b === 1 ? a >>> 0 : a)
+        }
+        break
+      case 26:
+        bits.setInt32(0, a, true)
+        bits.setInt32(4, b, true)
+        call.args.push(bits.getFloat64(0, true))
+        break
       case 16: submit(call); call = undefined; break
       case 17:
         // Only a timed guest that opts in consumes the elapsed interval.
@@ -170,7 +191,7 @@ function promiseHost(imports, { wait, signal, now = () => performance.now() }) {
       }
       case 19: return jobs.get(a).data[b]
       case 20: release(a); break
-      case 24: return jobs.get(a).word
+      case 24: return b === 1 ? jobs.get(a).high : jobs.get(a).word
       default: throw new Error('Unknown Lyren import operation ' + op)
     }
     return 0

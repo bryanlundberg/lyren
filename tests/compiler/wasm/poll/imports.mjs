@@ -6,6 +6,95 @@ import { pathToFileURL } from 'node:url'
 
 export function testImports({ build, bytes, file, lyr }) {
   const named = 'tests/compiler/wasm/poll/imports.lyr'
+  const frames = 'tests/compiler/wasm/poll/frames.lyr'
+
+  for (const workers of [false, true]) {
+    const mode = workers ? 'workers' : 'single'
+    test(mode + ' passes fractional frame times and rounds f32 replies once', async () => {
+      const name = mode + 'Frames'
+      build(frames, name, '--js', null, workers)
+      const { run } = await import(pathToFileURL(file(name + '.js')))
+      const wasm = bytes(name)
+      const calls = []
+      const imports = {
+        async elapsed(delta) {
+          calls.push(delta)
+          return 16.625
+        },
+        blend(ms, weight) {
+          calls.push([ms, weight])
+          return weight === 0.5 ? 0.1 : 1.5
+        },
+      }
+      assert.equal(await run({ wasm, imports }), 'value 0x1.8p+0\n')
+      assert.deepEqual(calls, [0.5, [16.625, 0.5], 0.5, [16.625, Math.fround(0.1)]])
+      for (const invalid of [undefined, '16.625', { errno: 2 }, 1n]) {
+        await assert.rejects(run({ wasm, imports: { ...imports, elapsed: () => invalid } }),
+          TypeError)
+        await assert.rejects(run({ wasm, imports: { ...imports, blend: () => invalid } }),
+          TypeError)
+      }
+    })
+
+    test(mode + ' keeps both words of concurrent f64 replies per request', async () => {
+      const name = mode + 'Samples'
+      writeFileSync(file(name + '.lyr'), `let env.core.(
+  num.(f64, u32), result.(result), task.(async, future, join),
+)
+
+let main :=
+  | () -> (join (future (sample 1), future (sample 2))).await
+
+let sample : u32 -> result f64 u32 / async, io
+`)
+      build(file(name + '.lyr'), name, '--js', null, workers)
+      const { run } = await import(pathToFileURL(file(name + '.js')))
+      const wasm = bytes(name)
+      const pair = (first, second) => run({
+        wasm, imports: { async sample(n) { return n === 1 ? first : second } },
+      })
+      assert.equal(await pair(Number.MIN_VALUE, 1 + 2 * Number.EPSILON),
+        'value (ok 0x0.0000000000001p-1022, ok 0x1.0000000000002p+0)\n')
+      assert.equal(await pair(-0, { errno: 42 }), 'value (ok -0, err 42)\n')
+      assert.equal(await pair(NaN, Infinity), 'value (ok nan, ok inf)\n')
+    })
+  }
+
+  test('a custom host exchanges f32 and f64 bit patterns low word first', async () => {
+    writeFileSync(file('rawFrames.lyr'), `let env.core.(num.(f32, f64), task.(async, future))
+
+let main :=
+  | () -> (future (sample 0.5 0.1)).await
+
+let sample : f32 -> f64 -> f64 / async, io
+`)
+    build(file('rawFrames.lyr'), 'rawFrames', '--types')
+    const args = [], reads = [], output = []
+    let id
+    const { instance } = await WebAssembly.instantiate(bytes('rawFrames'), { env: {
+      write(byte) { output.push(byte) },
+      control(op, a, b) {
+        switch (op) {
+          case 14: id = a; assert.equal(b, 18); break
+          case 23: args.push([a, b]); break
+          case 26: args.push([a >>> 0, b >>> 0]); break
+          case 17: return id
+          case 24:
+            assert.equal(a, id)
+            reads.push(b)
+            return [1, 0x3ff00000][b]
+          case 20: assert.deepEqual(reads, [0, 1]); break
+        }
+        return 0
+      },
+    } })
+    const { poll } = instance.exports
+    const ticket = poll(0)
+    assert.ok(ticket > 0)
+    assert.deepEqual(args, [[0x3f000000, 7], [0x9999999a, 0x3fb99999]])
+    assert.equal(poll(ticket), 0)
+    assert.equal(Buffer.from(output).toString(), 'value 0x1.0000000000001p+0\n')
+  })
 
   test('named imports share a driver and retain their types on a cache hit', async () => {
     build(named, 'plainImports')
