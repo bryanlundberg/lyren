@@ -1,0 +1,46 @@
+// Suites 51 and 89 prepare their tools once. Run one group in a
+// private copy while the independent group uses the original directory.
+// Neither group may see files that the other writes.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+let beside : bytes -> bytes -> u32 :=
+  | usage suffix -> (
+    let _   := select_output 2;
+    let _   := require (has_arguments 0) usage;
+    let dir := append_bytes (path_arg 2) "/";
+    match is_lane 0 with
+      | true  -> (
+        let _ := require (same (path_arg 3) "0") "expected lane zero";
+        let _ := require (same (path_arg 4) "1") "expected one lane";
+        on_copy dir
+      )
+      | false -> (
+        let _ := in_child dir "tools" built;
+        together dir suffix
+      )
+  )
+
+// Wait for both children before reporting either failure. A failed fork
+// still leaves the lane to collect.
+let together : bytes -> bytes -> u32 :=
+  | dir suffix -> (
+    let own := append_bytes (slice dir 0 (size dir - 1)) suffix;
+    let pid := start_lane dir own 0 1;
+    match host_fork 0 with
+      | 0     -> (
+        let _ := independent dir;
+        process_exit 0
+      )
+      | other -> (
+        let ended := wait_process other;
+        let _     := end_lane own pid;
+        match ended with
+          | failed n   -> unexpected dir " errno "  n
+          | signaled n -> unexpected dir " signal " n
+          | exited n   -> match n with
+            | 0 -> 0
+            | _ -> unexpected dir " exit " n
+      )
+  )

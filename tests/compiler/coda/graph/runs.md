@@ -6,6 +6,18 @@ ANSWER`, a [request](../../../../coda/graph/README.md#run-a-module) to the inter
 and the whole answer. The answers were worked out from the rules by hand, including the
 fuel: `sum 5` takes two transitions before its loop, five a round and two after it.
 
+The [runner](beside.lyr) prepares the tools once. A private copy runs the
+pure, short, action and send tables and checks scenario coverage using
+the same action rows. The original directory runs the memory and host
+checks, including the eight altered compilers. It reads the flat table
+once and checks that both passes see the same number of rows. Each row
+still runs in its own child. The parent waits for both groups and prints
+the private copy's reports together at the end.
+
+To compare two runs of suite 51, check the counts in both groups, the
+scenario coverage line and the eight wrong compilers. Compare the time
+of a fresh run with other fresh runs. A reused pass has no execution time.
+
 The WebAssembly compiler takes a module without the request. For a fixed
 fixture, [compiled_fixture](modules.lyr) leaves its output beside
 `of.NAME.cw` in the private directory of this run. Each request starts the

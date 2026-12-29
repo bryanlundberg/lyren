@@ -14,11 +14,10 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, size)
 
 let main : u32 -> u32 :=
-  | _ -> (
-    let _    := select_output 2;
-    let _    := require (argc 0 = 3) "usage: coda-runs LOWER0 DIR";
-    let dir  := append_bytes (path_arg 2) "/";
-    let _    := in_child dir "tools" built;
+  | _ -> beside "usage: coda-runs LOWER0 DIR [0 1]" "-runs"
+
+let on_copy : bytes -> u32 :=
+  | dir -> (
     let runs := pure_runs dir evaluated;
     let _    := report runs " runs got the same answers from the engine\n";
     let less := every_line dir (graph_file "brief.txt") evaluated;
@@ -28,9 +27,17 @@ let main : u32 -> u32 :=
     let _    := report acts " runs with actions got their answers\n";
     let ends := every_line dir (graph_file "sends.txt") sent;
     let _    := report ends " runs that send bytes or stop got their answers\n";
-    let flat := line_from dir (flat_requests 0) evaluated 0 0 0;
+    let _    := in_child dir "scenarios" (searched rows);
+    show "every scenario has a line in a table\n"
+  )
+
+let independent : bytes -> u32 :=
+  | dir -> (
+    let rows := flat_requests 0;
+    let flat := line_from dir rows evaluated 0 0 0;
     let _ := report flat " runs with wide accesses, copy and fill got their answers\n";
-    let _ := line_from dir (flat_requests 0) wrapped 0 0 0;
+    let both := line_from dir rows wrapped 0 0 0;
+    let _    := require (flat = both) "missing flat program";
     let data := every_line dir (graph_file "data.txt") evaluated;
     let _    := report data " runs with start data got their answers\n";
     let _    := every_line dir (graph_file "data.txt") wrapped;
@@ -55,11 +62,11 @@ let main : u32 -> u32 :=
     let _    := show "the last bytes of the largest memory can be read\n";
     let _    := in_child dir "flat" ruled;
     let _ := show "180 writes changed the right bytes, and a wrong copy was noticed\n";
-    finish_runs dir rows
+    finish_runs dir
   )
 
-let finish_runs : bytes -> bytes -> u32 :=
-  | dir actions -> (
+let finish_runs : bytes -> u32 :=
+  | dir -> (
     let _    := atomic_runs dir;
     let wasi := every_line dir (graph_file "wasi.txt") wasi_checked;
     let _    := report wasi " WASI runs got their answers\n";
@@ -69,9 +76,7 @@ let finish_runs : bytes -> bytes -> u32 :=
     let _    := show "imports of the largest memory compare their ends with 2^32\n";
     let _    := in_child dir "pool" pooled;
     let _    := show "constants shared by functions have the expected globals\n";
-    let _    := wrong_compilers dir;
-    let _    := in_child dir "scenarios" (searched actions);
-    show "every scenario has a line in a table\n"
+    wrong_compilers dir
   )
 
 let wrong_compilers : bytes -> u32 :=
@@ -196,12 +201,12 @@ let run_line : bytes -> bytes -> u32 :=
     match is_common fuel with
       | false -> 0
       | true  -> match get (answer, 0) |> kind_of with
-        | refused -> 0
-        | stopped -> match get (answer, 0) with
+        | refused  -> 0
+        | stopped  -> match get (answer, 0) with
           | 101 when has_fifth line answer ->
             engine_line dir (part line 1 |> module_path dir) request answer line
           | _                              -> 0
-        | ended   ->
+        | answered ->
           engine_line dir (part line 1 |> module_path dir) request answer line
   )
 
@@ -232,12 +237,12 @@ let wrap_line : bytes -> bytes -> u32 :=
 // Neither has a run that the engine does not end, whose line has a fifth part.
 let is_compared : bytes -> bytes -> bytes -> bool :=
   | line fuel answer -> match get (answer, 0) |> kind_of with
-    | ended   -> match find answer 59 0 - size answer with
+    | answered -> match find answer 59 0 - size answer with
       | 0 when has_fifth line answer -> false
       | 0 -> is_common fuel
       | _ -> false
-    | stopped -> false
-    | refused -> false
+    | stopped  -> false
+    | refused  -> false
 
 let case_file : bytes -> bytes :=
   | dir -> append_bytes dir "case.wasm"
@@ -363,16 +368,16 @@ let act_line : bytes -> bytes -> u32 :=
     let answer  := part line 3;
     let text    := part line 1 |> module_path dir |> with_request dir request;
     let code    := match get (answer, 0) |> kind_of with
-      | refused -> 1
-      | stopped -> 0
-      | ended   -> 0;
+      | refused  -> 1
+      | stopped  -> 0
+      | answered -> 0;
     output_of request answer |> observe_file dir (append_bytes dir "run") text code
   )
 
 // What an answer says, which starts with `return`, `trap`, `stop`, `exhausted` or
 // `inconclusive` if the request ran.
 let answer_kind := (
-  | ended
+  | answered
   | stopped
   | refused
 )
@@ -380,9 +385,9 @@ let answer_kind := (
 let kind_of : u32 -> answer_kind :=
   | 101 -> stopped
   | 105 -> stopped
-  | 114 -> ended
-  | 115 -> ended
-  | 116 -> ended
+  | 114 -> answered
+  | 115 -> answered
+  | 116 -> answered
   | _   -> refused
 
 let engine_line : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
