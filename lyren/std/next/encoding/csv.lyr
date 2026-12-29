@@ -85,9 +85,17 @@ let add_first :
 
 let add_next : separator -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
   | between cell page -> (
-    builder.add_char (u32 (byte_of between)) page;
-    add_as (needs_quotes between cell) cell page
+    builder.add (sep_str between) page;
+    match str.len cell with
+      | 0 -> ()
+      | _ -> add_as (needs_quotes between cell) cell page
   )
+
+let sep_str : separator -> str :=
+  | comma     -> ","
+  | semicolon -> ";"
+  | tab       -> "\t"
+  | bar       -> "|"
 
 // The first cell of a row that goes on needs no quotes when it is empty.
 let bare_first : u32 -> mut {r} builder -> () / state r :=
@@ -155,18 +163,75 @@ let byte_of : separator -> u8 :=
 
 // The mark that some programs put at the start of UTF-8.
 let has_mark : bytes -> bool :=
-  | data -> is_byte 0xef 0 data ∧ is_byte 0xbb 1 data ∧ is_byte 0xbf 2 data
+  | data when 2 < slice.len data -> (
+    match (data[0], data[1], data[2]) with
+      | (0xef, 0xbb, 0xbf) -> true
+      | _                  -> false
+  )
+  | _                            -> false
 
+// Fast-path per separator (only called with byte_of's {44, 59, 9, 124}): skip
+// ordinary bytes with a single range test and spaces before special bytes.
 let has_sign : u32 -> u8 -> bytes -> bool :=
-  | at between data when at < slice.len data -> (
+  | at 44 data -> has_sign_comma at data
+  | at 59 data -> has_sign_semi  at data
+  | at 9  data -> has_sign_tab   at data
+  | at _  data -> has_sign_bar   at data
+
+let has_sign_comma : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> (
     match data[at] with
+      | c when 44 < c -> has_sign_comma (at + 1) data
+      | 32            -> has_sign_comma (at + 1) data
+      | 44            -> true
+      | 34            -> true
+      | 10            -> true
+      | 13            -> true
+      | _             -> has_sign_comma (at + 1) data
+  )
+  | _ _ -> false
+
+let has_sign_semi : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | c when 59 < c -> has_sign_semi (at + 1) data
+      | 59            -> true
+      | c when 34 < c -> has_sign_semi (at + 1) data
+      | 32            -> has_sign_semi (at + 1) data
+      | 34            -> true
+      | 10            -> true
+      | 13            -> true
+      | _             -> has_sign_semi (at + 1) data
+  )
+  | _ _ -> false
+
+let has_sign_tab : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | c when 34 < c -> has_sign_tab (at + 1) data
+      | 32            -> has_sign_tab (at + 1) data
+      | 9             -> true
+      | 34            -> true
+      | 10            -> true
+      | 13            -> true
+      | _             -> has_sign_tab (at + 1) data
+  )
+  | _ _ -> false
+
+// Wrapping u8 subtraction maps 35..123 (below '|') to 0..88 and 0..34 to
+// 221..255, skipping digits, letters and punctuation below '|' in one test.
+let has_sign_bar : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | c when c - 35 < 89 -> has_sign_bar (at + 1) data
+      | 32                 -> has_sign_bar (at + 1) data
+      | 124                -> true
       | 34                 -> true
       | 10                 -> true
       | 13                 -> true
-      | c when c = between -> true
-      | _                  -> has_sign (at + 1) between data
+      | _                  -> has_sign_bar (at + 1) data
   )
-  | _ _ _ -> false
+  | _ _ -> false
 
 let add_as : bool -> str -> mut {r} builder -> () / alloc, fail oom, state r :=
   | false cell page -> builder.add cell page
@@ -195,8 +260,8 @@ let add_quoted :
 let next_quote : u32 -> bytes -> u32 :=
   | at data when at < slice.len data -> (
     match data[at] with
-      | 34 -> at
-      | _  -> next_quote (at + 1) data
+      | octet when octet = 34 -> at
+      | _                     -> next_quote (at + 1) data
   )
   | at _ -> at
 
@@ -204,26 +269,29 @@ let walk :
   bool -> separator -> (b -> u32 -> u32 -> str -> b / e) -> b -> str ->
     b / alloc, fail oom, fail problem, e :=
   | even between step made source -> (
-    let start := match has_mark (str.bytes source) with
+    let data  := str.bytes source;
+    let start := match has_mark data with
       | true  -> 3
       | false -> 0;
-    walk_rows (str.len source + 1) start 0 0 made even (byte_of between) step source
+    walk_rows (
+      slice.len data + 1
+    ) start 0 0 made even (byte_of between) step data source
   )
 
 // left is more than the rows and the cells that can still come. width counts the cells
 // of the first row, or is 0 before its end.
 let walk_rows :
   u32 -> u32 -> u32 -> u32 -> b -> bool -> u8 -> (b -> u32 -> u32 -> str -> b / e) ->
-    str -> b / alloc, fail oom, fail problem, e :=
-  | 0 _ _ _ made _ _ _ _ -> made
-  | left at row width made even between step source ->
-    match past_break at (str.bytes source) with
+    bytes -> str -> b / alloc, fail oom, fail problem, e :=
+  | 0 _ _ _ made _ _ _ _ _ -> made
+  | left at row width made even between step data source ->
+    match past_break at data with
       | after when at < after ->
-        walk_rows (left - 1) after row width made even between step source
-      | _ when at < str.len source -> (
-        let (more, count, after) := cells left at row 0 made between step source;
+        walk_rows (left - 1) after row width made even between step data source
+      | _ when at < slice.len data -> (
+        let (more, count, after) := cells left at row 0 made between step data source;
         same_width even width count at;
-        walk_rows (left - 1) after (row + 1) count more even between step source
+        walk_rows (left - 1) after (row + 1) count more even between step data source
       )
       | _                          -> made
 
@@ -239,44 +307,96 @@ let wrong : mistake -> u32 -> a / fail problem :=
 // The cells of one row from a place on, how many the row has, and where the next one
 // starts.
 let cells :
-  u32 -> u32 -> u32 -> u32 -> b -> u8 -> (b -> u32 -> u32 -> str -> b / e) -> str ->
-    (b, u32, u32) / alloc, fail oom, fail problem, e :=
-  | 0 at _ column made _ _ _ -> (made, column, at)
-  | left at row column made between step source -> (
-    let data := str.bytes source;
+  u32 -> u32 -> u32 -> u32 -> b -> u8 -> (b -> u32 -> u32 -> str -> b / e) -> bytes ->
+    str -> (b, u32, u32) / alloc, fail oom, fail problem, e :=
+  | 0 at _ column made _ _ _ _ -> (made, column, at)
+  | left at row column made between step data source -> (
     // A step can have effects, so reject a damaged cell before passing it on.
-    let (part, stop, doubled) := match is_byte 34 at data with
-      | false -> (
-        let end := bare at between data;
-        (between_of at end source, end, false)
-      )
-      | true  -> (
+    match at < slice.len data with
+      | true when data[at] = 34 -> (
         let (end, doubled) := closing (slice.len data - at) (at + 1) false data;
         match end < slice.len data with
           | false -> wrong open_quote at
           | true  -> ended (end + 1) between data;
-        (between_of (at + 1) end source, end + 1, doubled)
-      );
-    let more := match doubled with
-      | false -> step made row column part
-      | true  -> (
-        let meant := unquoted part;
-        step made row column (string.view meant)
-      );
-    match is_byte between stop data with
-      | true  -> cells (left - 1) (stop + 1) row (column + 1) more between step source
-      | false -> (more, column + 1, past_break stop data)
+        let part := between_of (at + 1) end source;
+        let more := match doubled with
+          | false -> step made row column part
+          | true  -> (
+            let meant := unquoted part;
+            step made row column (string.view meant)
+          );
+        let stop := end + 1;
+        match stop < slice.len data with
+          | true when data[stop] = between ->
+            cells (left - 1) (stop + 1) row (column + 1) more between step data source
+          | _                              -> (more, column + 1, past_break stop data)
+      )
+      | _ -> (
+        let stop := bare at between data;
+        let more := step made row column (between_of at stop source);
+        match stop < slice.len data with
+          | true when data[stop] = between ->
+            cells (left - 1) (stop + 1) row (column + 1) more between step data source
+          | _                              -> (more, column + 1, past_break stop data)
+      )
   )
 
+// Only called with byte_of's {44, 59, 9, 124}.
 let bare : u32 -> u8 -> bytes -> u32 / fail problem :=
-  | at between data when at < slice.len data -> (
+  | at 44 data -> bare_comma at data
+  | at 59 data -> bare_semi  at data
+  | at 9  data -> bare_tab   at data
+  | at _  data -> bare_bar   at data
+
+let bare_comma : u32 -> bytes -> u32 / fail problem :=
+  | at data when at < slice.len data -> (
     match data[at] with
+      | c when 44 < c -> bare_comma (at + 1) data
+      | 32            -> bare_comma (at + 1) data
+      | 44            -> at
+      | 10            -> before_break at data
+      | 34            -> wrong lone_quote at
+      | _             -> bare_comma (at + 1) data
+  )
+  | at _ -> at
+
+let bare_semi : u32 -> bytes -> u32 / fail problem :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | c when 59 < c -> bare_semi (at + 1) data
+      | 59            -> at
+      | c when 34 < c -> bare_semi (at + 1) data
+      | 32            -> bare_semi (at + 1) data
+      | 10            -> before_break at data
+      | 34            -> wrong lone_quote at
+      | _             -> bare_semi (at + 1) data
+  )
+  | at _ -> at
+
+let bare_tab : u32 -> bytes -> u32 / fail problem :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | c when 34 < c -> bare_tab (at + 1) data
+      | 32            -> bare_tab (at + 1) data
+      | 9             -> at
+      | 10            -> before_break at data
+      | 34            -> wrong lone_quote at
+      | _             -> bare_tab (at + 1) data
+  )
+  | at _ -> at
+
+// Same wrapping u8 range skip (35..123) as has_sign_bar above.
+let bare_bar : u32 -> bytes -> u32 / fail problem :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | c when c - 35 < 89 -> bare_bar (at + 1) data
+      | 32                 -> bare_bar (at + 1) data
+      | 124                -> at
       | 10                 -> before_break at data
       | 34                 -> wrong lone_quote at
-      | c when c = between -> at
-      | _                  -> bare (at + 1) between data
+      | _                  -> bare_bar (at + 1) data
   )
-  | at _ _ -> at
+  | at _ -> at
 
 // A cell never starts just after a return, so a return before this line feed
 // must belong to the line ending.
