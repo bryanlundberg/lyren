@@ -280,6 +280,18 @@ make them again. [pauses.lyr](pauses.lyr) does so for the levels that can keep w
 hold: a body, a sequence, the initializer of a local, the right side of a write to
 a local or its field, a tuple component, an array element, a loop state, the
 subject and an arm of a match, an attempt, a call and the await of a future.
+
+Resuming consumes a pause. A frame waiting for the same child can keep its
+description and point to the new pause. A retained owner also stays with
+its child. A tail call can change the body and captures, so the new frame
+saves its own description. See
+[RUN.UNIT.677–678](../.x/tests/evaluation/units/scope_calls.lyr).
+
+An ordinary timer poll can leave the same request pending. A frame can
+reuse its saved bindings if every name, value, state and mark still agrees.
+A move, an arena or pointer tracking requires a fresh save. See
+[RUN.UNIT.679](../.x/tests/evaluation/units/times.lyr).
+
 Both operands of an infix operation can pause. Once the left operand has
 finished, the step keeps the value read from it and any known width. Only
 the right operand resumes. If it supplies the width, the operation uses it

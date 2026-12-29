@@ -151,6 +151,14 @@ let pause_subject : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     pause_step v step_subject rest inner at
   )
 
+// Resuming consumes the pause. If the same frame or retained owner still
+// waits, only its child changes. The frame saves its current bindings again.
+let wait_again : bytes -> u32 -> u32 -> u32 :=
+  | v pause inner -> (
+    let _ := store_word v (pause + 12) inner;
+    pause
+  )
+
 let pause_frame : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v base body written types inner at -> (
     let second := new_value v value_rest body written types at;
@@ -175,6 +183,36 @@ let end_scope : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | false -> store_word v (result + 8) rows;
       result
     )
+
+// A frame that goes back to sleep often has exactly the bindings that
+// it restored. Check every name, value and mark before keeping those
+// rows. A pointer needs note_kept, and an arena has a row of its own.
+let same_rows : bytes -> u32 -> u32 -> u32 -> bool :=
+  | v saved index count -> match saved with
+    | 0 -> index = count
+    | _ when index = count -> false
+    | _ -> (
+      let row := run_binding_row index;
+      match true with
+        | _ when 0 < held_arenas v index -> false
+        | _ when opposite (value_first v saved = load_word v row)        -> false
+        | _ when opposite (value_second v saved = load_word v (row + 4)) -> false
+        | _ when opposite (load_word v saved = value_row + load_word v (row + 8) * 256) ->
+          false
+        | _ -> same_rows v (value_third v saved) (index + 1) count
+    )
+
+let wait_in_frame : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v base pause inner at -> (
+    let step := wait_again v pause inner;
+    match true with
+      | _ when run_marked v mark_pointers -> end_scope b v base step at
+      | _ when same_rows v (value_second v step) base (run_binding_count v) -> (
+        let _ := store_word v 16 base;
+        step
+      )
+      | _ -> end_scope b v base step at
+  )
 
 // The bindings below index down to base, the oldest first.
 let keep_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -234,7 +272,9 @@ let resume_pause : bytes -> bytes -> u32 -> u32 -> u32 :=
         | 4  -> resume_frame b v pause at
         | 5  -> (
           let result := resume_pause b v (value_third v pause) at;
-          end_retained b v (value_first v pause) result at
+          match paused v result with
+            | true  -> wait_again v pause result
+            | false -> end_retained b v (value_first v pause) result at
         )
         | 6  -> run_slots b v (value_first v pause) (value_third v pause) in_open at
         | 7  -> resume_subject b v pause at
@@ -281,7 +321,7 @@ let resume_pause : bytes -> bytes -> u32 -> u32 -> u32 :=
           finish_element_write b v (value_first v rest) (value_second v rest)
             (value_third v rest) given
         )
-        | _  -> go_on_turn b v (value_first v pause) at
+        | _  -> go_on_turn b v pause at
     )
 
 let resume_sequence : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -350,8 +390,11 @@ let resume_frame : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _     := stand_at v at;
     let _     := restore_rows v (value_second v pause) at;
     let given := resume_pause b v (value_third v pause) at;
-    let (result, types) :=
-      run_body b v body written (value_third v second) in_open given 0;
+    // A tail call can change the body, captures and pending result types.
+    let (result, types) := match load_word v run_next with
+      | 0 when paused v given ->
+        (wait_in_frame b v base pause given (node_start b body), 0)
+      | _ -> run_body b v body written (value_third v second) in_open given 0;
     let _ := swap_frame v floor running outer;
     let _ := leave_scope_call v away;
     end_frame b v written types result
