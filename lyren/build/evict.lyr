@@ -40,14 +40,14 @@ let env.package.capacity.entries.(
   entry_word, file_action, flatten_package, foreign, graph_end, graph_row, has_key,
   header_span, in_graph, keep_file, kept, key_last, kib_sum, listed_file, listed_row,
   lookup, mark_note, mark_present, may_go, name_size, name_start, named,
-  native_files, next_entry, next_use, note_in, notes_end, oldest_first,
+  native_files, newest_first, next_entry, next_use, note_in, notes_end, oldest_first,
   opposite, owner_in, path_note, place_in, precedes, prefix_in, print_now, product_note,
   products, products_of, record_file, release_entry, retained_note, root_rows, row_span,
   settled, standing, stays, table_space, top, use_number, view, wasm_files, whole_graph,
 )
 let env.package.capacity.weights.(
-  after_release, empty, include_size, full_order, last_only, no_order, order_for,
-  over_budget, progress, start_release, totals,
+  after_release, empty, first_only, full_order, include_size, last_only, no_order,
+  order_for, over_budget, progress, start_release, totals,
 )
 let env.std.io.input.(all, fill, more)
 let env.std.io.print
@@ -81,9 +81,8 @@ let answer : bytes -> u32 :=
     let candidates := match order_for tally budget with
       | no_order   -> open
       | full_order -> sorted entries oldest_first open
-      | last_only  -> match open with
-        | []              -> []
-        | [first, ..rest] -> postpone entries first rest [];
+      | first_only -> extreme entries newest_first open
+      | last_only  -> extreme entries oldest_first open;
     let result := released entries budget (start_release tally) candidates;
     let progress (remaining := left, count := count, freed := kib) := result;
     let _ := print.decimal count;
@@ -323,17 +322,12 @@ let sorted : table -> direction -> [u32] -> [u32] :=
         merged entries input first second []
       )
 
-// Carry the later row forward and collect the earlier rows for release.
-// The list can arrive in any order, including a tie on both use and size.
-let postpone : table -> u32 -> [u32] -> [u32] -> [u32] :=
-  | entries last list acc -> match list with
-    | [] -> onto [last] acc
-    | [row, ..rest] -> (
-      let table (input := input, cells := cells, ..) := entries;
-      match precedes cells input oldest_first last row with
-        | true  -> postpone entries row  rest [last, ..acc]
-        | false -> postpone entries last rest [row,  ..acc]
-    )
+// Keep the last row in the requested direction. A single release
+// needs only that row. A single survivor needs all other rows first.
+let extreme : table -> direction -> [u32] -> [u32] :=
+  | entries order list -> match list with
+    | []              -> []
+    | [first, ..rest] -> select_row entries order first rest []
 
 let halves : [u32] -> [u32] -> [u32] -> ([u32], [u32]) :=
   | open left right -> match open with
@@ -351,6 +345,18 @@ let merged : table -> direction -> [u32] -> [u32] -> [u32] -> [u32] :=
           | false -> merged entries order left after_other [other, ..acc]
           | true  -> merged entries order after_one right [one, ..acc]
       )
+
+let select_row : table -> direction -> u32 -> [u32] -> [u32] -> [u32] :=
+  | entries order last list acc -> match list with
+    | [] -> match order with
+      | newest_first -> [last]
+      | oldest_first -> onto [last] acc
+    | [row, ..rest] -> (
+      let table (input := input, cells := cells, ..) := entries;
+      match precedes cells input order last row with
+        | true  -> select_row entries order row  rest [last, ..acc]
+        | false -> select_row entries order last rest [row,  ..acc]
+    )
 
 // The rows of a list, the last one first, in front of another list.
 let onto : [u32] -> [u32] -> [u32] :=
