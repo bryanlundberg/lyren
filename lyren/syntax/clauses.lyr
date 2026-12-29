@@ -107,8 +107,8 @@ let parse_declaration : bytes -> u32 :=
       | _                            -> parse_missing b missing_name;
     let last := match node_kind b name with
       | 8 -> parse_value b name 0
-      | 26 when ends_declaration b (cursor b) -> name
-      | _                                     -> parse_definition b name;
+      | 26 when declaration_ends b -> name
+      | _                          -> parse_definition b name;
     let _    := parse_trailing b token_let last;
     let node := new_node b tree_declaration 0 start (cursor_after b);
     match scope with
@@ -143,15 +143,6 @@ let parse_binder : bytes -> u32 :=
       )
   )
 
-// The end of input or a let, before which every declaration ends, also behind groups
-// that lack their closing sign.
-let ends_declaration : bytes -> u32 -> bool :=
-  | b i -> match token_kind b i with
-    | 0  -> true
-    | 5  -> true
-    | 25 -> ends_declaration b (i + 1)
-    | _  -> false
-
 // The signature, := and the value of a declaration. An operation of a host or of
 // a handler, as in let read_file : string -> string / fs.read, has a type and no
 // value. The row of its result says so, thus let x : u32 and let f : u32 -> u32
@@ -161,10 +152,9 @@ let parse_definition : bytes -> u32 -> u32 :=
     let cut       := attach b name (parse_cut b);
     let signature := parse_signature b;
     let last      := attach b cut signature;
-    match cursor_kind b with
-      | 0 when requests b signature -> last
-      | 5 when requests b signature -> last
-      | _                           -> parse_value b last signature
+    match operation_ends b signature with
+      | true  -> last
+      | false -> parse_value b last signature
   )
 
 let parse_signature : bytes -> u32 :=
@@ -177,6 +167,13 @@ let parse_signature : bytes -> u32 :=
       adopt b node kind
     )
     | _  -> 0
+
+// Whether the declaration is an operation that ends at the cursor, as the row of its
+// signature says.
+let operation_ends : bytes -> u32 -> bool :=
+  | b signature -> match requests b signature with
+    | true  -> declaration_ends b
+    | false -> false
 
 // Whether a signature is an arrow whose last result has a row, a -> b -> c / e.
 let requests : bytes -> u32 -> bool :=
@@ -600,6 +597,15 @@ let finish_binding : bytes -> u32 -> u32 -> u32 -> u32 :=
         adopt b node patterns
       )
   )
+
+// The end of input or a let, before which every declaration ends, also behind groups
+// that lack their closing sign.
+let ends_declaration : bytes -> u32 -> bool :=
+  | b i -> match token_kind b i with
+    | 0  -> true
+    | 5  -> true
+    | 25 -> ends_declaration b (i + 1)
+    | _  -> false
 
 // The value of a local binding and the binding's detail. After := with, the token after
 // a handler selects the form. A parenthesized body makes a scope whose result the
