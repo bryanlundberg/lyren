@@ -6,7 +6,8 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
 [on_linux.lyr](on_linux.lyr).
 
 [GPU selection](pairs.lyr) compares complete program and library bytes
-with and without `@gpu`. It also checks that `V` refuses unmarked input
+with and without `@gpu` in [gpu.txt](gpu.txt).
+It also checks that `V` refuses unmarked input
 and returns only explicitly marked exports with the expected permission
 lines and Wire payload when other public functions and `main` are present.
 

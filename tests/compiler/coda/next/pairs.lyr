@@ -2,54 +2,28 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-// A GPU annotation changes only the explicitly requested GPU library.
-// Check the complete program and regular library against an unmarked
-// control. The two selected exports, without main or another public
-// declaration, must give precisely the library of those functions.
+// V exports exactly the marked roots. Ordinary requests ignore the marks.
 let check_gpu : bytes -> u32 :=
   | dir -> (
-    let count    := " : u32 -> u32 -> u32 :=\n  | n a -> match n with\n    | 0 -> a\n";
-    let step     := "    | _ -> total (n - 1) (a + n)\n";
-    let total    := append_bytes count step;
-    let id       := "id : u32 -> u32 :=\n  | x -> x\n";
-    let rest     := "let main : () -> u32 :=\n  | () -> total 129 1\n";
-    let plain    := "let {pub} plain : u32 -> u32 :=\n  | x -> x\n";
-    let others   := append_bytes plain rest;
-    let a        := append_bytes "let {pub} total" total;
-    let b        := append_bytes "let {pub} " id;
-    let roots    := append_bytes a b;
-    let chosen   := append_bytes "let {pub} @gpu total" total;
-    let more     := append_bytes "let {pub} @gpu " id;
-    let source   := append_bytes chosen (append_bytes more others);
-    let normal   := append_bytes roots others;
-    let wire     := lower_gpu_case dir roots "" 0;
-    let expected := append_bytes "@gpu total\n@gpu id\n" wire;
-    let output   := lower_gpu_case dir source "V" 0;
-    let _        := require (same output expected) "GPU export selection";
-    let none     := lower_gpu_case dir normal "V" 1;
-    let _        := require (same none "unsupported gpu annotation@0\n") "implicit GPU";
-    let _        := equal_cpu dir source normal "";
-    equal_cpu dir source normal "P"
+    let src   := next_file "gpu.txt" |> load;
+    let one   := edited src "@gpu " "";
+    let plain := edited one "@gpu " "";
+    let roots := slice plain 0 (place_of plain "let {pub} plain" 0);
+    let wire  := lowered_entry dir "roots" "" roots 0 true;
+    let want  := append_bytes "@gpu total\n@gpu id\n" wire;
+    let gpu   := lowered_entry dir "gpu" "V" src 0 true;
+    let _     := require (same gpu want) "GPU export selection";
+    let none  := lowered_entry dir "plain" "V" plain 1 true;
+    let _     := require (same none "unsupported gpu annotation@0\n") "implicit GPU";
+    let _     := equal_cpu dir src plain "";
+    equal_cpu dir src plain "P"
   )
 
 let equal_cpu : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | dir source normal mode -> (
-    let cpu    := lower_gpu_case dir normal mode 0;
-    let tagged := lower_gpu_case dir source mode 0;
-    require (same cpu tagged) "GPU annotation changed ordinary code"
-  )
-
-let lower_gpu_case : bytes -> bytes -> bytes -> u32 -> bytes :=
-  | dir source mode status -> (
-    let src    := append_bytes dir "gpu.lyr";
-    let _      := save src source;
-    let input  := append_bytes dir "gpu-pair";
-    let marked := append_bytes dir "next-checked";
-    let tree   := append_bytes dir "gpu.tree";
-    let _      := prepare_pair dir (alloc 65536) src tree marked mode input true "gpu";
-    let out    := append_bytes dir "gpu.out";
-    let _      := run dir (append_bytes dir "coda-emit") input out status;
-    load out
+  | dir src plain mode -> (
+    let cpu    := lowered_entry dir "plain" mode plain 0 true;
+    let marked := lowered_entry dir "gpu"   mode src   0 true;
+    require (same cpu marked) "GPU annotation changed ordinary code"
   )
 
 // The numbers of most constants take two bytes in this module.
