@@ -180,28 +180,35 @@ let stacked_module :
 let poll_bindings :
   poll_host -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | host workers promises rows types js child -> match host with
-    | bare_wasm -> 0
-    | _ -> (
-      let (raw, script, declarations) := match true with
-        | _ when workers  ->
-          ("poll_worker_abi.d.ts", "poll_parallel.js", "poll_parallel.d.ts")
-        | _ when promises -> ("poll_io_abi.d.ts", "poll.js", "poll.d.ts")
-        | _               -> ("poll_abi.d.ts",    "poll.js", "poll.d.ts");
-      let abi := append (file (sibling_path (literal raw))) (host_types rows);
-      match host with
-        | js_host -> (
-          let glue := file (sibling_path (literal script));
-          let api  := file (sibling_path (literal declarations));
-          let _    := match workers with
-            | true  -> (
-              let worker := file (sibling_path (literal "poll.worker.js"));
-              publish_binding child worker
-            )
-            | false -> 0;
-          let _ := publish_binding js glue;
-          publish_binding types (cat abi (lf 0) api)
+    | bare_wasm  -> 0
+    | typed_host -> (
+      let raw := match true with
+        | _ when workers  -> "poll_worker_abi.d.ts"
+        | _ when promises -> "poll_io_abi.d.ts"
+        | _               -> "poll_abi.d.ts";
+      let note := literal "// Experimental Wasm ABI. Use with the same build only.\n";
+      let abi  := file (sibling_path (literal raw));
+      publish_binding types (cat note abi (host_types rows))
+    )
+    | js_host    -> (
+      // Only modules with env.control can renew fuel. Keep the Wasm imports
+      // and exports out of the declarations that applications use.
+      let (script, declarations, control) := match workers with
+        | true  -> ("poll_parallel.js", "poll_parallel.d.ts", true)
+        | false -> ("poll.js", "poll.d.ts", promises);
+      let fuel := match control with
+        | true  -> literal "\ntype Fuel = 'total' | 'per-poll'\n"
+        | false -> literal "\ntype Fuel = 'total'\n";
+      let glue := file (sibling_path (literal script));
+      let api  := file (sibling_path (literal declarations));
+      let _    := match workers with
+        | true  -> (
+          let worker := file (sibling_path (literal "poll.worker.js"));
+          publish_binding child worker
         )
-        | _       -> publish_binding types abi
+        | false -> 0;
+      let _ := publish_binding js glue;
+      publish_binding types (cat (host_types rows) fuel api)
     )
 
 let publish_binding : u32 -> u32 -> u32 :=

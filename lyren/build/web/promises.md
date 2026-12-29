@@ -364,7 +364,7 @@ Use `lifetime` for a resource shared by several requests in one run.
 Run the [setup](poll.md#prepare-the-example) first. The first build writes
 only Wasm. The second adds type declarations. The [TypeScript
 host](../../../tests/compiler/wasm/poll/join_host.mts) imports those types
-and runs the first module without any generated JavaScript.
+and runs the second module without any generated JavaScript.
 
 | Type | What it describes |
 | --- | --- |
@@ -388,7 +388,7 @@ cp tests/compiler/wasm/poll/join_host.mts "$out/"
 import { readFile } from 'node:fs/promises'
 import { runJoin } from './join_host.mts'
 
-const module = await WebAssembly.compile(await readFile('./namedOnly.wasm'))
+const module = await WebAssembly.compile(await readFile('./bareImports.wasm'))
 const text = Promise.withResolvers()
 const imports = {
   fetch_text(path) { return path === '/test' ? text.promise : { errno: 2 } },

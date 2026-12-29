@@ -2,6 +2,21 @@
 
 [Workspace configuration](README.md)
 
+## Choose an interface
+
+| Caller | Build option | What the caller uses |
+| --- | --- | --- |
+| JavaScript application | [`--wasm-poll --js`](web/poll.md) or [`--wasm-jspi --js`](web/jspi.md) | The ES module's `run` and the callbacks in its `.d.ts` |
+| Custom host | [`--wasm-core`](web/core.md) or [`--wasm-poll`](web/poll.md#generate-wasm-and-drive-it-yourself) | Raw Wasm exports and optional `--types` declarations from the same build |
+| Separately built component consumer | [`--world WIT`](next.md#components) | The exports of an explicitly versioned WIT world |
+
+Ship generated JS, declarations, any Worker script and Wasm together.
+The JS API hides the calling convention. A custom host depends on the
+experimental ABI of a particular build. Regenerate its bindings and test
+the host when rebuilding. For a separately versioned interface, check the
+[types supported by the component builder](next.md#components) first.
+See the [WebAssembly profiles in the specification](../.x/spec/35-abi.md#webassembly).
+
 Use [`lyr build --wasm-core`](web/core.md) when your application owns the
 loop. Instantiate the module once and call public functions synchronously.
 Call `host_buffer()` for the byte offset and length in the exported memory.
@@ -9,7 +24,8 @@ Use [`--host-buffer BYTES`](web/core.md#choose-a-buffer-size) to change the 1 Mi
 Add [`--import-memory`](web/core.md#supply-memory-at-instantiation) to
 supply a `WebAssembly.Memory` at instantiation.
 Add [`--abi`](web/core.md#read-the-source-field-map) to locate fields in memory
-and read a fallible function's results in source order.
+and read a fallible function's results in source order. The version in
+the JSON identifies the map format only.
 
 Use [`lyr build --wasm-poll`](web/poll.md) for async programs
 in the full dialect. It emits a core module, optionally with JavaScript and

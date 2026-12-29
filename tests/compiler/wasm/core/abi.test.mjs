@@ -19,13 +19,17 @@ function library(name, src, ...flags) {
   const module = new WebAssembly.Module(readFileSync(stem + '.wasm'))
   const abi = JSON.parse(readFileSync(stem + '.abi.json', 'utf8'))
   assert.equal(abi.version, 1)
+  assert.equal(abi.scope, 'same-build')
   return { exports: new WebAssembly.Instance(module).exports, map: abi.exports }
 }
 
 // Read the active payload in source order, without sorting by the Wasm types.
 function unpack(fn, words) {
-  const tag = fn.tagColumn === undefined ? 0 : words[fn.tagColumn]
-  const payload = tag ? fn.errors.find(e => e.tag === tag).value : fn.ok
+  let payload = fn.ok
+  if (fn.tagColumn !== undefined) {
+    const tag = words[fn.tagColumn]
+    if (tag !== fn.okTag) payload = fn.errors.find(e => e.tag === tag).value
+  }
   const columns = payload.fields?.flatMap(field => field.columns) ?? payload.columns
   return [payload.type, ...columns.map(i => words[i])]
 }
@@ -43,11 +47,14 @@ test('the map reconstructs pure and fallible tuples and both failure rows', () =
     stride: 8, alignment: 8, element: { type: 'f64' },
   })
   assert.equal(map.pure.tagColumn, undefined)
+  assert.equal(map.pure.okTag, undefined)
   assert.equal(map.sample.tagColumn, 0)
+  const sample = e.sample(base, 1)
+  assert.equal(map.sample.okTag, sample[map.sample.tagColumn])
   assert.deepEqual(e.pure(1.25), [1.25, 7])
-  assert.deepEqual(e.sample(base, 1), [0, 7, 1.25])
+  assert.deepEqual(sample, [0, 7, 1.25])
   assert.deepEqual(unpack(map.pure, e.pure(1.25)), ['tuple', 1.25, 7])
-  assert.deepEqual(unpack(map.sample, e.sample(base, 1)), ['tuple', 1.25, 7])
+  assert.deepEqual(unpack(map.sample, sample), ['tuple', 1.25, 7])
   assert.deepEqual(unpack(map.sample, e.sample(base, 0)), ['bounds'])
   assert.deepEqual(unpack(map.choice, e.choice(base, 1, 0)), ['tuple', 1.25, 11, 3.5])
   assert.deepEqual(unpack(map.choice, e.choice(base, 1, 2)), ['bounds'])
@@ -61,6 +68,24 @@ test('the map keeps original names and columns when calls reclaim storage', () =
     name => name !== 'memory' && name !== 'host_buffer'))
   assert.deepEqual(unpack(map.fn_0, e.fn_0(123)), ['tuple', 1.25, 9])
   assert.deepEqual(unpack(map.stop, e.stop(123)), ['oom'])
+})
+
+test('rebuilding the same export can change field order under one map version', () => {
+  const src = dir + '/order.lyr'
+  for (const [types, values, expected] of [
+    ['f64, u32', 'xs[0], 7', [1.25, 7]],
+    ['u32, f64', '7, xs[0]', [7, 1.25]],
+  ]) {
+    writeFileSync(src, `let env.core.(num.(f64, u32), array.(slice), effect.(fail), failure.(bounds))
+
+let {pub} sample : slice f64 -> (${types}) / fail bounds :=
+  | xs -> (${values})
+`)
+    const { exports: e, map } = library('order', src, '--abi')
+    const [base] = e.host_buffer()
+    new Float64Array(e.memory.buffer, base, 1)[0] = 1.25
+    assert.deepEqual(unpack(map.sample, e.sample(base, 1)), ['tuple', ...expected])
+  }
 })
 
 test('the map locates the second padded record and its result columns', () => {
@@ -93,13 +118,14 @@ test('the map locates the second padded record and its result columns', () => {
 test('imported memory uses the same map, including after growth', () => {
   const stem = dir + '/host'
   const flags = ['--types', '--host-buffer', '8']
-  const { map } = library('fixed', fields, ...flags, '--abi')
+  library('fixed', fields, ...flags, '--abi')
   const result = build(stem, fields, '--abi', '--import-memory', ...flags)
   assert.equal(result.status, 0, result.stderr)
   for (const ext of ['.abi.json', '.d.ts']) {
     assert.deepEqual(readFileSync(stem + ext), readFileSync(dir + '/fixed' + ext))
   }
   const module = new WebAssembly.Module(readFileSync(stem + '.wasm'))
+  const { exports: map } = JSON.parse(readFileSync(stem + '.abi.json', 'utf8'))
   const [layout] = WebAssembly.Module.customSections(module, 'lyren.memory')
   const initial = new DataView(layout).getUint32(0, true)
   const memory = new WebAssembly.Memory({ initial })

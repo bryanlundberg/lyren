@@ -44,6 +44,18 @@ get a private memory snapshot even when they reuse a Worker.
 
 ## Build outputs
 
+With `--js`, import `run` and the types `RunOptions` and `HostImports` from
+the ES module. The driver handles tickets, control operations and Worker state.
+Keep the generated files together when you deploy the application.
+
+If you previously imported `PollImports`, `PollExports` or `PollOperation`
+from that module, build with `--types` and
+[import the raw types](#generate-wasm-and-drive-it-yourself) from its `.d.ts`.
+Only modules with `env.control` have `PollOperation`.
+Both modes include `HostImports` for the source callbacks. The raw ABI is
+experimental. Use the declarations with the Wasm from the same build.
+Give the two builds separate output names if you need both.
+
 Without `--out`, the last source gives the name in `.work/next/NAME.wasm`.
 With `--out`, give a path ending in `.wasm`. The driver creates parent
 directories and puts the requested bindings beside the module.
@@ -292,7 +304,7 @@ test](../../generate/runtime_poll.lyr) instead. Such a module takes 60 KB and mo
 
 After running both builds, the `--types` variant and both [worker
 examples](workers.md), compare the binaries and run the host tests.
-The last command needs TypeScript 6 on PATH. It generates fresh declarations
+The last command needs `tsc` on PATH. It generates fresh declarations
 for both hosts and checks the [TypeScript example](../../../tests/compiler/wasm/poll/join_host.mts)
 and [expected type errors](../../../tests/compiler/wasm/poll/types.mts).
 For the pinned tools and browser checks, see [the CI recipe](promises.md#test-browser-io).

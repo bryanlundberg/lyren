@@ -4,6 +4,23 @@ Use `lyr build --wasm-core` when JavaScript drives the loop. A call returns
 its result synchronously. To let Lyren wait for a JS Promise, use the
 [poll target](poll.md) instead.
 
+## Compatibility
+
+The [Web host contract](../../.x/spec/36-freestanding.md#web-hosts) describes
+who owns memory and when the host can reuse it. The exact calling convention
+exposed by `--wasm-core` is experimental.
+Keep the `.wasm`, optional `.abi.json` and optional `.d.ts` from **one build**
+together. Even with unchanged source, a new compiler can change the words
+of a call, the error tags or the layout in memory. Rebuild and test your
+host adapter with the module. A build replaces only the files you request,
+so use a fresh output directory when changing options.
+
+Keep raw calls inside that adapter. For example, let the rest of the
+application receive the pair in [source order](#read-the-source-field-map).
+The core target has no generated JS adapter. See
+[Choose an interface](../wasm.md#choose-an-interface) for the generated
+async API and the WIT component path.
+
 ## Build the library
 
 The [example](../../../tests/compiler/wasm/core/step.lyr) has three public
@@ -158,13 +175,19 @@ and the range reported by `host_buffer()` stay unchanged.
 ## Read the source field map
 
 Add `--abi` to write `NAME.abi.json` beside `NAME.wasm`. It works with or
-without `--types`. Both options leave the Wasm bytes unchanged. Keep the
-map and the module from the same build.
+without `--types`. Both options leave the Wasm bytes unchanged.
+
+`version` identifies the JSON format only. `scope: "same-build"` tells a
+reader when the map applies. Neither field identifies the module or
+guarantees ABI compatibility. Two maps with the same version can describe
+different layouts. If an older map lacks `scope` or a fallible function's
+`okTag`, regenerate the module and the map together.
 
 In [fields.lyr](../../../tests/compiler/wasm/core/fields.lyr), `pure`
 and `sample` both give a pair of an `f64` and a `u32`. Only `sample` can
-fail. Wasm returns its tag first and shares the remaining columns between
-success and failure. Use the map to read the pair in source order.
+fail. In this build Wasm returns its tag first and shares the remaining
+columns between success and failure. Use the map to read the pair in
+source order.
 
 In the shell from [Build the library](#build-the-library), run
 
@@ -176,7 +199,7 @@ import { readFile } from 'node:fs/promises'
 
 const stem = process.argv[2]
 const map = JSON.parse(await readFile(stem + '.abi.json', 'utf8'))
-if (map.version !== 1) throw new Error('Unknown ABI map')
+if (map.version !== 1 || map.scope !== 'same-build') throw new Error('Unknown map format')
 const { instance } = await WebAssembly.instantiate(await readFile(stem + '.wasm'))
 const { host_buffer, memory, pure, sample } = instance.exports
 const [base] = host_buffer()
@@ -184,8 +207,14 @@ const xs = new Float64Array(memory.buffer, base >>> 0, 1)
 xs[0] = 1.25
 
 function pair(fn, words) {
-  const tag = fn.tagColumn === undefined ? 0 : words[fn.tagColumn]
-  if (tag !== 0) return fn.errors.find(e => e.tag === tag).value.type
+  if (fn.tagColumn !== undefined) {
+    const tag = words[fn.tagColumn]
+    if (tag !== fn.okTag) {
+      const failure = fn.errors.find(e => e.tag === tag)
+      if (!failure) throw new Error('Unknown result tag')
+      return failure.value.type
+    }
+  }
   return fn.ok.fields.map(field => words[field.columns[0]])
 }
 
@@ -198,6 +227,10 @@ JS
 The first two lines both give `[ 1.25, 7 ]`. The raw results were
 `[1.25, 7]` and `[0, 7, 1.25]`. The last line gives `bounds`.
 
+Reversing the two fields of `sample` can leave the Wasm bytes and the raw
+TypeScript signature unchanged. The [field order test](../../../tests/compiler/wasm/core/abi.test.mjs)
+rebuilds that export and reads `[7, 1.25]` with the new map.
+
 ### Map version 1
 
 `exports` maps the names of public source exports to their signatures.
@@ -209,7 +242,7 @@ Indices start at zero.
 | `params`, `results` | The Wasm word types in call order. Normalize a single JS result to a one-element array before indexing it. A unit result has no words. |
 | `inputs`, `ok` | The source arguments in order and the successful return value. A tuple or record has `fields` in source order, with a `name` for each labeled field. A named type can also have a `declaration`. |
 | `type`, `columns` | Each leaf identifies its type and the indices of its words in `params` or `results`. A unit has `[]`. A type such as a closure or a sum marked `opaque` gives only its raw columns. |
-| `tagColumn`, `errors` | Present only for fallible functions. Tag 0 selects `ok`. Otherwise find the entry in `errors` with the matching `tag` and read its `value` using the same result array. Ignore inactive columns. |
+| `tagColumn`, `okTag`, `errors` | Present only for fallible functions. Read the tag at `tagColumn`. If it equals `okTag`, read `ok`. Otherwise find the entry in `errors` with the matching `tag` and read its `value` using the same result array. Ignore inactive columns. |
 | `returnArea` | When present, pass an address in the extra parameter at `column`. Reserve `bytes` at the given `alignment` in the host buffer, disjoint from the inputs. |
 
 A `slice` has two words. Its `units` are `["bytes","elements"]`. A
@@ -242,8 +275,9 @@ trap skips cleanup. Increasing `--host-buffer` does not grow the heap.
 
 ## TypeScript
 
-The generated `CoreExports` type describes the flattened Wasm signatures.
-Use the declarations from the same source as the module.
+The generated `CoreExports` type describes the flattened Wasm signatures
+of this build. Keep it private to the adapter. Here `step` gives callers
+named fields and hides the order of the result words.
 
 ```ts
 import type { CoreExports } from './typed.d.ts'
@@ -261,16 +295,16 @@ A Wasm `i64` uses `bigint`. An `i32`, `f32` or `f64` uses `number`.
 Use `>>> 0` to read an unsigned 32-bit result. Multiple results form
 a tuple and a function with no result returns `void`.
 
-For a function with `fail`, read the first word as a tag. Zero means
-success and a positive tag selects a failure. Use the [map](#map-version-1)
-to find the active columns. In [calls.lyr](../../../tests/compiler/wasm/core/calls.lyr),
+For a function with `fail`, use the [map](#map-version-1) to find the tag
+at `tagColumn`, compare it with `okTag` and read only the active columns.
+In this build of [calls.lyr](../../../tests/compiler/wasm/core/calls.lyr),
 `label(123)` returns `[0, 9]` for the nine bytes of `frame 123`, and
 `stop(123)` returns `[1, 0]` for `oom`.
 
 The target uses the [Coda library subset](../../coda/README.md#supported-fragment).
 If a build reports N38, check the indicated declaration and the supported
 types before using any previous output. After boot, run the [tests](../../../tests/compiler/wasm/core/library.test.mjs)
-with Node.js 24 and TypeScript 6 on PATH.
+with Node.js 24 and [the pinned TypeScript compiler](promises.md#test-browser-io) on PATH.
 
 ```bash
 node --test tests/compiler/wasm/core/*.test.mjs

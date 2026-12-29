@@ -548,6 +548,8 @@ reuse its buffer (1 MiB by default). The [examples](web/core.md) show
 how to get the offset and length, pass a slice and use the declarations.
 Add [`--abi`](web/core.md#read-the-source-field-map) for the source fields,
 their Wasm columns and the layout of slice elements in `NAME.abi.json`.
+The raw ABI is experimental. Keep the map, `--types` declarations and
+Wasm from one build together. See [Choose an interface](wasm.md#choose-an-interface).
 In an S0 workspace put `--dialect full` before `--wasm-core`.
 
 ## Asynchronous Wasm
@@ -560,7 +562,8 @@ that `main` returns.
 `lyr build --wasm-poll [--workers] [--js|--types] FILE... [--out NAME.wasm]` builds the
 full-dialect unit with a `poll` export. The default output is
 `.work/next/NAME.wasm`, named after the last source. Add `--js` for
-`NAME.js` and `NAME.d.ts`, or `--types` for declarations for your own host.
+`NAME.js` and its API declarations in `NAME.d.ts`. Use `--types` for
+[raw Wasm declarations](web/poll.md#build-outputs) for your own host.
 In an S0 workspace put `--dialect full` before `--wasm-poll`.
 
 Add [`--workers`](web/workers.md) to let numbered scopes start parallel

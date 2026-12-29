@@ -28,6 +28,12 @@ const ticket: number = poll(0)
 poll('0')
 // @ts-expect-error No JS entry point is declared for a bare instance.
 type RawRun = typeof import('./raw.d.ts').run
+// @ts-expect-error Only a custom host drives the raw poll entry.
+type AppExports = import('./app.js').PollExports
+// @ts-expect-error Worker opcodes are private to the generated host.
+type WorkerOperation = import('./parallel.js').PollOperation
+// @ts-expect-error JS accepts callbacks, not synchronous Wasm imports.
+type NamedImports = import('./named.js').PollImports
 // @ts-expect-error A wait gets a numeric duration.
 run({ wait: async (seconds: string) => {} })
 // @ts-expect-error A clock must return milliseconds synchronously.
@@ -79,6 +85,7 @@ const readFile = async (path: string, { signal }: { signal: AbortSignal }) => {
   return new Uint8Array(await response.arrayBuffer())
 }
 const text: Promise<string> = read({ readFile })
+read({ readFile, fuel: 'per-poll' })
 const viaWorker: Promise<string> = parallel({ readFile })
 const fileHost: FileImports = {
   env: {
