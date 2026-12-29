@@ -6,7 +6,7 @@ let env.core.(
   num.(u8, u32),
   option.(none, some),
 )
-let env.samples.(keep_time, native_launch, native_readings, scale_readings)
+let env.samples.(keep_peak, keep_time, native_launch, native_readings, scale_readings)
 let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
 
 let storage := arena 2048
@@ -31,7 +31,7 @@ let main : () -> exit / alloc, fail problem, state, diverge :=
           | (some (0, _, _, _, _), some (16909060, 13, 2, 4294967295, 0)) -> true
           | _                                                             -> false;
         match (schedule ∧ first ∧ specialization (), last, short, past) with
-          | (true, some (23, 13, 2, 4294967295, 65536), none, none) -> success
+          | (true, some (23, 13, 2, 4294967295, 65536), none, none) -> peaks data
           | _                                                       -> failure 1
       )
       | _   -> failure 1
@@ -90,16 +90,21 @@ let specialization : () -> bool / state :=
       0,
       0
     ];
-    let a     := keep_time (mut data[0..28]) 4 1 9;
-    let b     := keep_time (mut data[0..28]) 4 2 4;
-    let c     := keep_time (mut data[0..28]) 4 3 1;
-    let d     := keep_time (mut data[0..28]) 4 4 7;
-    let e     := keep_time (mut data[0..28]) 4 5 5;
-    let extra := keep_time (mut data[0..28]) 4 6 3;
-    let short := scale_readings data[0..27];
-    let row   := scale_readings data[0..28];
+    let a       := keep_time (mut data[0..28]) 4 1 9;
+    let b       := keep_time (mut data[0..28]) 4 2 4;
+    let c       := keep_time (mut data[0..28]) 4 3 1;
+    let d       := keep_time (mut data[0..28]) 4 4 7;
+    let e       := keep_time (mut data[0..28]) 4 5 5;
+    let extra   := keep_time (mut data[0..28]) 4 6 3;
+    let short   := scale_readings data[0..27];
+    let row     := scale_readings data[0..28];
+    let low     := keep_peak (mut data[0..28]) 0 16383;
+    let high    := keep_peak (mut data[0..28]) 0 16385;
+    let updated := match scale_readings data[0..28] with
+      | some (5, 1, 9, 16385) -> low ∧ high
+      | _                     -> false;
     match (extra, short, row, data[0]) with
-      | (false, none, some (5, 1, 9, 16384), 17) -> a ∧ b ∧ c ∧ d ∧ e
+      | (false, none, some (5, 1, 9, 16384), 17) -> a ∧ b ∧ c ∧ d ∧ e ∧ updated
       | _                                        -> false
   )
 
@@ -115,3 +120,21 @@ let slot : u32 -> u32 -> mut (vec u8) -> () / alloc, fail problem, state :=
     put_u32 little 34     data;
     put_u32 little 4294967295 data
   )
+
+let peaks : mut (vec u8) -> exit / state :=
+  | data when 144 ≤ vec.len data -> (
+    let first    := keep_peak (mut data[0..44])  36 16909061;
+    let stale    := keep_peak (mut data[0..144]) 36 65535;
+    let retained := match native_readings data[0..144] 36 with
+      | some (_, _, _, _, 16909061) -> first ∧ stale
+      | _                           -> false;
+    let equal   := keep_peak (mut data[0..144]) 36         16909061;
+    let missing := keep_peak (mut data[0..144]) 36         0;
+    let clipped := keep_peak (mut data[0..43])  36         4294967295;
+    let wrapped := keep_peak (mut data[0..144]) 4294967295 4294967295;
+    let row     := native_readings data[0..144] 36;
+    match (retained ∧ equal ∧ missing, clipped, wrapped, row) with
+      | (true, false, false, some (16909060, 13, 2, 4294967295, 16909061)) -> success
+      | _                                                                  -> failure 1
+  )
+  | _                            -> failure 1
