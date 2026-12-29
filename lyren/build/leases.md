@@ -295,7 +295,10 @@ the policy machine's stop operation. A grant carries evidence that the
 presented verifier equals the generation's verifier. For any ledger and
 either reason, `worker_cannot_stop` preserves the ledger without a key and
 `other_generation` preserves it whenever comparison reports a mismatch.
-The model assumes faithful verifier comparison and represents verifiers
+`check_self` proves by induction that a verifier matches itself.
+`controller_decision` then recovers the policy machine's exact transition
+for every matching key, ledger and reason, including a previous winner.
+The model assumes faithful native comparison and represents verifiers
 by equality classes. It does not prove key secrecy or process isolation.
 
 [lease_clock.lyr](../../tests/dependent/lease_clock.lyr) checks the arithmetic
