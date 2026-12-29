@@ -21,8 +21,8 @@ lowers [check.lyr](check.lyr) from full Lyren with
 [`next_module`](../../../lyren/modules/README.md). It reads quoted fields
 as spans within a single row and finds verdicts by id. It checks the status,
 rule and run and selects the span to print. The S0 [entry](entry.lyr)
-supplies the quoted keys and prints the listing. It still uses the shared
-[rows.lyr](../guards/rows.lyr) for fixture lookup and stream I/O.
+supplies the quoted keys and the fixture marker. Only stream I/O and error
+reporting still use the shared [rows.lyr](../guards/rows.lyr).
 
 The replay never chooses a program or an answer by id. For each row it
 reads `expect`, finds the program whose first line names that id and
@@ -43,7 +43,10 @@ lists the verdict.
   missing feature of an unsupported program in `feature`. Adjacent cases
   are only checked.
 - A row without a program is listed as pending, and a program without
-  a row fails the replay.
+  a row fails the replay. The full module counts lines beginning with
+  `// row ` followed by at least one byte. It looks for the whole id up to
+  a colon, space or line end, independently of fixture order. A marker in
+  the middle of a line does not open a fixture.
 
 ## Adjacent cases
 

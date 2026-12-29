@@ -39,7 +39,7 @@ let part_end : bytes -> part -> u32 -> u32 -> u32 / diverge :=
   | _ _ _ stop -> stop
 
 // The first line that starts with a brace, or n.
-let {pub} first_row : bytes -> u32 -> u32 -> u32 / diverge :=
+let first_row : bytes -> u32 -> u32 -> u32 / diverge :=
   | input i n when i < n ∧ i < slice.len input -> (
     match input[i] with
       | 123 -> i
@@ -110,6 +110,48 @@ let same_part : bytes -> u32 -> u32 -> (u32, u32) -> bool / diverge :=
   | input i stop (start, end) when stop - i = end - start ->
     bytes_match input i input start (stop - i)
   | _ _ _ _ -> false
+
+// The two cut points delimit verdicts, rows and fixtures. Count the
+// headers independently of the rows so an extra fixture fails the replay.
+let {pub} sections : bytes -> bytes -> u32 -> (u32, u32, u32) / diverge :=
+  | input marker n -> (
+    let rows     := first_row input 0 n;
+    let fixtures := first_source input marker rows n;
+    (rows, fixtures, source_count input marker fixtures n 0)
+  )
+
+// The fixture section begins at a line headed by "// row " and at least
+// one more byte. A prefix in the middle of a source line is ordinary text.
+let first_source : bytes -> bytes -> u32 -> u32 -> u32 / diverge :=
+  | input marker i n when i < n ∧ slice.len marker < n - i -> (
+    match bytes_match input i marker 0 (slice.len marker) with
+      | true  -> i
+      | false -> first_source input marker (row_end input i n + 1) n
+  )
+  | _ _ _ n -> n
+
+let {pub} row_end : bytes -> u32 -> u32 -> u32 / diverge :=
+  | input start stop -> part_end input whole_line start stop
+
+let next_source : bytes -> bytes -> u32 -> u32 -> u32 / diverge :=
+  | input marker i n -> first_source input marker (row_end input i n + 1) n
+
+let source_count : bytes -> bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | input marker i n count when i < n ->
+    source_count input marker (next_source input marker i n) n (count + 1)
+  | _ _ _ _ count -> count
+
+// Fixture order need not match row order. Compare the complete id, as on
+// verdict lines, so that a longer id with the same prefix cannot stand in.
+let {pub} source_of : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 / diverge :=
+  | input marker i n id when i < n -> (
+    let start := i + slice.len marker;
+    let stop  := part_end input row_id start n;
+    match same_part input start stop id with
+      | true  -> i
+      | false -> source_of input marker (next_source input marker i n) n id
+  )
+  | _ _ _ n _ -> n
 
 // Stop at the end of the id's own line even if the verdict is missing.
 let {pub} verdict_of : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) / diverge :=
