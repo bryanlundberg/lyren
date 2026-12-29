@@ -5,13 +5,8 @@
 // result. A signature gives the clauses of the first cases their types, and the
 // clauses say nothing of usage.
 //
-// Four sources are still expressions in an environment that no adapter supplies:
-//
-// - callback: consume_once is a one-shot callback with a linear capture.
-//   visit is a total strict traversal of its entire input with no
-//   cancellation or early termination. lazy_map stores the callback
-//   without invoking it. No chapter says how the type of visit promises one
-//   call for each element, so nobody can write these programs yet.
+// Only lazy_map still needs an environment. It stores the callback without
+// invoking it. consume_once there is a callback with a linear capture.
 //
 // The legacy IDs were rows of tests/elaboration/usage.jsonl, whose
 // observation each pending case keeps.
@@ -131,8 +126,7 @@ let discard_linear := (
 )
 
 // The demand of f on its input is the demand on x, so apply takes a linear ticket if f
-// does. The checker says unsupported generic, since no letter stands for a linear type
-// yet.
+// does. The body forwards x directly.
 let apply := (
   id := "INF.USE.016",
   legacy := "apply",
@@ -191,18 +185,30 @@ let apply_ordinary := (
   ),
 )
 
+// Each visit calls f on every element in order, with no early exit. A partial
+// application holds the linear value until it runs. All three wait at that
+// application (unsupported generic in close_duties), before the call to visit.
 let empty := (
   id := "INF.USE.017",
   legacy := "empty",
-  environment := callback,
   source := raw """
-    visit [] consume_once
+    let consume : linear u32 -> u32 -> u32 :=
+      | (linear n) x -> n + x
+
+    let visit : array u32 0 -> (u32 -> u32) -> u32 :=
+      | xs f -> 0
+
+    let main :=
+      | () -> (
+        let consume_once := consume (linear (u32 3));
+        visit [] consume_once
+      )
     """,
   check := (
     status := pending,
     verdict := reject,
     rule := unused_linear,
-    at := (line := 1, text := "consume_once"),
+    at := (line := 10, text := "consume_once"),
     message := "unconsumed linear capture",
   ),
 )
@@ -210,31 +216,166 @@ let empty := (
 let once := (
   id := "INF.USE.018",
   legacy := "once",
-  environment := callback,
   source := raw """
-    visit [7] consume_once
+    let consume : linear u32 -> u32 -> u32 :=
+      | (linear n) x -> n + x
+
+    let visit : array u32 1 -> (u32 -> u32) -> u32 :=
+      | xs f -> f xs[0]
+
+    let main :=
+      | () -> (
+        let consume_once := consume (linear (u32 3));
+        visit [7] consume_once
+      )
     """,
   check := (
     status := pending,
     verdict := accept,
     observation := "one call consumes the capture",
   ),
+  execute := (status := pending, value := "10"),
 )
 
 let many := (
   id := "INF.USE.019",
   legacy := "many",
-  environment := callback,
   source := raw """
-    visit [7, 8] consume_once
+    let consume : linear u32 -> u32 -> u32 :=
+      | (linear n) x -> n + x
+
+    let visit : array u32 2 -> (u32 -> u32) -> u32 :=
+      | xs f -> f xs[0] + f xs[1]
+
+    let main :=
+      | () -> (
+        let consume_once := consume (linear (u32 3));
+        visit [7, 8] consume_once
+      )
     """,
   check := (
     status := pending,
     verdict := reject,
     rule := use_after_move,
-    at := (line := 1, text := "consume_once"),
+    at := (line := 10, text := "consume_once"),
     message := "cannot call twice",
   ),
+)
+
+// The unused callback may drop an ordinary ticket in visit.
+let empty_owner := (
+  id := "INF.USE.036",
+  source := raw """
+    let ticket := new u32
+
+    let consume : ticket -> u32 -> u32 :=
+      | (ticket n) x -> n + x
+
+    let visit : array u32 0 -> (u32 -> u32) -> u32 :=
+      | xs f -> 0
+
+    let main :=
+      | () -> (
+        let consume_once := consume (ticket 3);
+        visit [] consume_once
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "0",
+    drops := ("visit",),
+    destroys := ("ticket",),
+    native := pass,
+  ),
+)
+
+// Only consume destroys the ticket when the callback runs.
+let once_owner := (
+  id := "INF.USE.037",
+  source := raw """
+    let ticket := new u32
+
+    let consume : ticket -> u32 -> u32 :=
+      | (ticket n) x -> n + x
+
+    let visit : array u32 1 -> (u32 -> u32) -> u32 :=
+      | xs f -> f xs[0]
+
+    let main :=
+      | () -> (
+        let consume_once := consume (ticket 3);
+        visit [7] consume_once
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "10",
+    drops := ("consume",),
+    destroys := ("ticket",),
+    native := pass,
+  ),
+)
+
+// The second call would consume the same ticket again.
+let many_owner := (
+  id := "INF.USE.038",
+  source := raw """
+    let ticket := new u32
+
+    let consume : ticket -> u32 -> u32 :=
+      | (ticket n) x -> n + x
+
+    let visit : array u32 2 -> (u32 -> u32) -> u32 :=
+      | xs f -> f xs[0] + f xs[1]
+
+    let main :=
+      | () -> (
+        let consume_once := consume (ticket 3);
+        visit [7, 8] consume_once
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 12, text := "consume_once"),
+    message := "visit calls its callback twice, but the ticket moves on the first call.",
+  ),
+)
+
+// A copyable capture lets both calls run. Each adds three.
+let many_copy := (
+  id := "INF.USE.039",
+  source := raw """
+    let consume : u32 -> u32 -> u32 :=
+      | n x -> n + x
+
+    let visit : array u32 2 -> (u32 -> u32) -> u32 :=
+      | xs f -> f xs[0] + f xs[1]
+
+    let main :=
+      | () -> (
+        let add_three := consume (u32 3);
+        visit [7, 8] add_three
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "21", native := pass),
 )
 
 let lazy := (
