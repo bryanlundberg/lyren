@@ -1,8 +1,8 @@
 // What main gives as a sum in slots, as a list or a tree that names itself, and what
 // debug shows of one. The program prints it as the evaluator does, cons (107, nil) or
 // node (leaf 1, leaf 2), with a function for the sum that walks its slots. A field
-// prints if it takes one word of a number or a bool, and one of the sum itself prints
-// by the same function.
+// prints if it takes one word of a number or a bool, also in a type of its own, and one
+// of the sum itself prints by the same function.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, size)
@@ -21,13 +21,31 @@ let fields_shown : bytes -> u32 -> u32 -> bool :=
     | _ when opposite (field_shown g sum (declared_field g index 2)) -> false
     | _ -> fields_shown g sum (index + 1)
 
-// No field, a bool, a number in one word or the sum itself.
+// No field, a bool, a number in one word, a type of its own around one of these or the
+// sum itself.
 let field_shown : bytes -> u32 -> u32 -> bool :=
   | g sum ty -> match true with
-    | _ when ty = 0         -> true
+    | _ when ty = 0            -> true
+    | _ when word_shown ty     -> true
+    | _ when nominal_word g ty -> true
+    | _                        -> ty = type_sum_base + sum
+
+let word_shown : u32 -> bool :=
+  | ty -> match true with
     | _ when ty = type_bool -> true
     | _ when number_type ty -> words_of ty = 1
-    | _                     -> ty = type_sum_base + sum
+    | _                     -> false
+
+// A type of its own around one word of a number or a bool, as key := new u32, which
+// prints its name before the word.
+let nominal_word : bytes -> u32 -> bool :=
+  | g ty -> match true with
+    | _ when opposite (is_product ty)   -> false
+    | _ when declared_owner g ty = 0    -> false
+    | _ when opposite (words_of ty = 1) -> false
+    | _ -> match declared_kind g (declared_owner g ty - 1) = kind_nominal with
+      | true  -> word_shown (part_type g ty 0)
+      | false -> false
 
 // The function that prints a value of the sum, then report_product, which calls it on
 // main's value.
@@ -108,12 +126,12 @@ let say_slot : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := match second with
           | 0 -> (
             let _ := emit_text g " \";";
-            say_field g printer sum first "first" 1 ""
+            say_field g b printer sum first "first" 1 ""
           )
           | _ -> (
             let _ := emit_text g " (\";";
-            let _ := say_field g printer sum first "first" 0 ", ";
-            say_field g printer sum second "second" 0 ")"
+            let _ := say_field g b printer sum first "first" 0 ", ";
+            say_field g b printer sum second "second" 0 ")"
           );
         emit_text g "\n        match inside with | 0 -> 0 | _ -> say m \")\"\n      )"
       )
@@ -121,9 +139,10 @@ let say_slot : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // A field, which the word slot_first or slot_second of the slot holds, and the text
 // that follows it. A field of another type prints the text with it.
-let say_field : bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> bytes -> u32 :=
-  | g printer sum ty word inside after -> match ty = type_sum_base + sum with
-    | true  -> (
+let say_field :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> bytes -> u32 :=
+  | g b printer sum ty word inside after -> match true with
+    | _ when ty = type_sum_base + sum -> (
       let _ := emit_text g "\n        let _ := ";
       let _ := emit_sum_function g printer sum;
       let _ := say_slot_word g word;
@@ -131,7 +150,8 @@ let say_field : bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> bytes -> u32 :=
       let _ := emit_decimal g inside;
       say_after g after
     )
-    | false -> (
+    | _ when nominal_word g ty -> say_nominal g b ty word inside after
+    | _ -> (
       let _ := emit_text g "\n        let _ := ";
       let _ := emit_text g (field_function ty);
       let _ := say_slot_word g word;
@@ -139,6 +159,26 @@ let say_field : bytes -> u32 -> u32 -> u32 -> bytes -> u32 -> bytes -> u32 :=
       let _ := emit_text g after;
       emit_text g "\";"
     )
+
+// A type of its own: its name, then its word, in parentheses where it is the only
+// field, as last (key 2), but not in a pair, as link (key 1, end).
+let say_nominal : bytes -> bytes -> u32 -> bytes -> u32 -> bytes -> u32 :=
+  | g b ty word inside after -> (
+    let _ := emit_text g "\n        let _ := say m \"";
+    let _ := match inside with
+      | 0 -> 0
+      | _ -> emit_byte g 40;
+    let _ := emit_name g b (declared_name g (declared_owner g ty - 1));
+    let _ := emit_text g " \";\n        let _ := ";
+    let _ := emit_text g (field_function (part_type g ty 0));
+    let _ := say_slot_word g word;
+    let _ := emit_text g " \"";
+    let _ := match inside with
+      | 0 -> 0
+      | _ -> emit_byte g 41;
+    let _ := emit_text g after;
+    emit_text g "\";"
+  )
 
 let say_slot_word : bytes -> bytes -> u32 :=
   | g word -> (
