@@ -169,8 +169,9 @@ won
 - **No task waits for a file.** One that asks for a file as a task on Linux does, as
   [beside.lyr](../../tests/next/commands/beside.lyr), reads all of it when it goes on, and no
   other task runs meanwhile.
-- A program with a single [`sleep`](../../tests/next/commands/rest.lyr) has 6.0 KB for `wasip1`
-  and 6.5 KB for both kinds of component.
+- With no other task to run, [`next_coda`](../coda/command.md#timers) waits in the host
+  directly. A [single sleep](../../tests/next/commands/rest.lyr) takes 280 bytes for
+  `wasip1`, 1,229 for `wasip2` and 1,145 for `wasip3`.
 
 #### Connections
 

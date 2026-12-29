@@ -17,8 +17,16 @@ let figure_begin : bytes -> bytes -> u32 :=
 // The module and the name of an import that only a component has.
 let figure_import : u32 -> (bytes, bytes) :=
   | id -> match id with
+    | 55 -> ("wasi_clocks", "monotonic_clock_wait_until")
     | 81 -> ("wasi_clocks", "monotonic_clock_now")
     | _  -> ("wasi_random", "get_random_u64")
+
+// The rows of the module name and the symbol in Wire v2. A wait always
+// follows the clock read that supplied its deadline, so share its module.
+let figure_rows : u32 -> u32 -> (u32, u32) :=
+  | id next -> match id = host_wait with
+    | true  -> (next - 2, next)
+    | false -> (next, next + 1)
 
 // The nanoseconds of a clock that never goes back. In Preview 1 it has the number 1, and the
 // host puts the time at 0.
@@ -41,6 +49,54 @@ let lower_time : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let (seconds, rest) := file_seconds e f whole at;
         coda_two_i32 e f (emit_unary e f op_wrap seconds at) rest at
       )
+  )
+
+// The standard library has already bounded the seconds and the remaining
+// nanoseconds. No other task can make progress during this wait.
+let lower_wait : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg next at -> (
+    let seconds := lower_scalar b e f arg  at;
+    let rest    := lower_scalar b e f next at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let second := emit_const64 e f 1000000000  0       at;
+        let long   := emit_unary   e f op_extend_u seconds at;
+        let nanos  := emit_unary   e f op_extend_u rest    at;
+        let whole  := emit_binary e f op_mul long  second at;
+        let span   := emit_binary e f op_add whole nanos  at;
+        let _      := match in_component f with
+          | false -> figure_poll e f span at
+          | true  -> (
+            let now  := emit_rt_call_n e f file_time 0 0 1 at;
+            let stop := emit_binary e f op_add now span at;
+            emit_rt_call_n e f host_wait (ir_vlist_push e f stop at) 1 0 at
+          );
+        (0, 0)
+      )
+  )
+
+// Preview 1 takes a relative timeout. Borrow the empty output buffer for
+// a clock subscription (48 bytes) and its event. Zero the tag, precision
+// and flags before setting the monotonic clock number and timeout.
+let figure_poll : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f span at -> (
+    let zero  := emit_const32 e f 0 at;
+    let one   := emit_const32 e f 1 at;
+    let sub   := emit_const32 e f file_record at;
+    let event := emit_const32 e f (file_record + 48) at;
+    let count := emit_const32 e f file_told_at at;
+    let _     := emit_fill e f sub zero (emit_const32 e f 48 at) at;
+    let _     := emit_store32 e f (emit_const32 e f (file_record + 16) at) one  at;
+    let _     := emit_store64 e f (emit_const32 e f (file_record + 24) at) span at;
+    let vl    := ir_vlist_push e f sub   at;
+    let _     := ir_vlist_push e f event at;
+    let _     := ir_vlist_push e f one   at;
+    let _     := ir_vlist_push e f count at;
+    let error := emit_rt_call_n e f host_wait vl 4 1 at;
+    let _     := emit_check e f (emit_binary e f op_eq error zero at) at;
+    let why   := emit_load16 e f (emit_const32 e f (file_record + 56) at) at;
+    emit_check e f (emit_binary e f op_eq why zero at) at
   )
 
 // When a file has changed. A component has the seconds and the rest of them apart, and in

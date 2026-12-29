@@ -82,6 +82,19 @@ first question of the program asks for that, see [arguments_rt.lyr](arguments_rt
 
 [files.md](files.md) has the files, the time and the random bytes.
 
+## Timers
+
+With no other task to run, [`sleep`](../std/next/process.lyr) needs no event loop.
+[figures.lyr](figures.lyr) takes the seconds and nanoseconds of `pass_time` and waits
+once. Preview 1 takes a relative timeout in a single `poll_oneoff` subscription. A
+[component](../../coda/component/README.md#time-and-random-bits) adds that duration to
+the monotonic clock and waits until the resulting deadline.
+
+[providers.lyr](providers.lyr) runs `(future work).await` directly. It can also run
+[`with scope (spawn (future work)).await`](../../tests/next/commands/rest.lyr) when
+the immediate wait is the whole scope. A stored task or a [group of
+timers](../../tests/next/commands/timers.lyr) still goes through the generator.
+
 ## Functions that can fail
 
 No value is a function that can fail, since a reference in Coda has one list of results. Such a
@@ -92,9 +105,9 @@ name first, and so may one for a lambda that cannot fail and goes where a functi
 
 ## What it refuses
 
-A form without a lowering is `unsupported` with its place, as elsewhere, and there is no other
-compiler that could take over. So this list matters more here than for a program of a
-processor:
+A form without a lowering is `unsupported` with its place. The
+[driver](../cli/webassembly.lyr) then tries the generator. The following forms are
+among those that `next_coda` refuses.
 
 - `process` and `net`, whose effects a command does not have, and handlers that the program
   writes for its own effects.
