@@ -81,12 +81,17 @@ The manifest has three consecutive parts.
    Every digest uses 64 lowercase hexadecimal bytes. Rows have no separators.
 
 The reader bounds the length and checks the version, framing and checksum.
-For each unresolved action, it requires exactly one matching row, derives
+It indexes the checked rows once before starting workers. Each bucket
+links every row assigned to it, including duplicates. A lookup compares
+the complete 64-byte action in each candidate. For each unresolved
+action, it requires exactly one matching row, derives
 the path from its own computed key, and checks the captured image against
 the row before installation. A missing, empty, oversized (over 16 MiB) or
-damaged image affects only that action. The [native test](tests/shared.lyr)
+damaged image affects only that action. The [native test](tests/checkpoints.lyr)
 damages one object and removes another, then checks the two keys actually
 sent to a recording index and compares all three outputs with clean builds.
+A full manifest with one duplicated action and thousands of rows sharing
+a prefix must miss only on the duplicate.
 
 This version assumes a stable local filesystem with atomic rename. It
 does not promise persistence across power loss or implement remote leases,

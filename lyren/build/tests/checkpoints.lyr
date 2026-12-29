@@ -1,0 +1,147 @@
+// Resume the three actions of the shared cache suite in fresh workspaces.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(get, size)
+
+// The keys come from the batch request in shared.lyr. The producer
+// already has warm local results. Each reader starts with no products.
+let checkpoint_replay : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver work producer keys store -> (
+    let dir      := under work "build checkpoint";
+    let writer   := cat driver (literal "\t--save-checkpoint\t")   dir;
+    let reader   := cat driver (literal "\t--resume-checkpoint\t") dir;
+    let args     := "\tbuild\t--jobs\t3";
+    let _        := prints writer producer args "";
+    let manifest := under dir "manifest";
+    let sealed   := file manifest;
+    let _        := check_inventory sealed keys dir store;
+    let _        := refuses writer producer args "fresh checkpoint directory";
+    let _        := ensure (same sealed (file manifest)) "Replaced the checkpoint.\n";
+    let fresh    := checkpoint_fixture work "first restart";
+    let (_, restored) := answered reader fresh args 0;
+    let _ := expect_count restored "Restored  " 3;
+    let _ := compare_restart producer fresh;
+    let (_, warm) := answered reader fresh args 0;
+    let _       := expect_count warm "Reused  " 3;
+    let changed := checkpoint_fixture work "changed restart";
+    let _       := edit changed "app/direct.lyr" "answer 0" "answer 0 + 1";
+    let (_, partial) := answered reader changed args 0;
+    let _          := expect_count partial "Restored  " 2;
+    let _          := expect_count partial "Built  "    1;
+    let clean      := checkpoint_fixture work "clean restart";
+    let _          := edit clean "app/direct.lyr" "answer 0" "answer 0 + 1";
+    let _          := prints driver clean args "";
+    let _          := compare_restart clean changed;
+    let _          := full_restart driver work dir sealed keys producer;
+    let first      := cat dir (literal "/") (slice keys 0  64);
+    let second     := cat dir (literal "/") (slice keys 64 128);
+    let _          := save first (literal "damaged");
+    let _          := io_result (remove_file second);
+    let broken     := checkpoint_fixture work "missing objects";
+    let _          := checkpoint_delta driver work dir broken keys;
+    let _          := compare_restart producer broken;
+    let _          := save manifest (slice sealed 0 (length sealed - 1));
+    let incomplete := checkpoint_fixture work "torn manifest";
+    let (_, ignored) := answered reader incomplete args 0;
+    let _           := expect_count ignored "Built  " 3;
+    let _           := compare_restart producer incomplete;
+    let interrupted := under work "failed checkpoint";
+    let bad         := cat driver (literal "\t--save-checkpoint\t") interrupted;
+    let _           := edit incomplete "app/direct.lyr" "answer 0" "missing 0";
+    let _           := refuses bad incomplete args "E19";
+    match file_exists (under interrupted "manifest") with
+      | true  -> fail "A failed build sealed its checkpoint.\n"
+      | false -> 0
+  )
+
+// Compare each action with the independent serial cache write before
+// testing any restore. The cache keeps the stamp and image together.
+// The checkpoint splits them between an unordered row and its object.
+let check_inventory : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | sealed keys dir store -> (
+    let first := size "lyren-b0-checkpoint-v1\n" + 64;
+    let _ := ensure (length sealed = first + 384) "Expected three checkpoint rows.\n";
+    let _ := check_record sealed first (slice keys 0  64)  dir store;
+    let _ := check_record sealed first (slice keys 64 128) dir store;
+    check_record sealed first (slice keys 128 192) dir store
+  )
+
+let check_record : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | sealed first key dir store -> (
+    let i      := recorded_action sealed first (key + 4);
+    let stamp  := slice sealed (i + 64) (i + 128);
+    let path   := append (literal "/") key;
+    let image  := file (append dir   path);
+    let cached := file (append store path);
+    ensure (same (append stamp image) cached) "Wrong checkpoint stamp or image.\n"
+  )
+
+let recorded_action : u32 -> u32 -> u32 -> u32 :=
+  | sealed i key -> match length sealed - i with
+    | 0 -> fail "Missing checkpoint action.\n"
+    | _ when equal_data (sealed + 4 + i) key 64 -> i
+    | _                                         -> recorded_action sealed (i + 128) key
+
+let checkpoint_delta : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver work dir broken keys -> (
+    let args := "\tbuild\t--jobs\t3";
+    // Only the two unusable objects may reach the recording index.
+    let batch         := literal "\t--batch-shared-cache\thttp://127.0.0.1:18764";
+    let traced_reader := trace_to (append driver batch) work "restart.jsonl";
+    let fallback      := cat traced_reader (literal "\t--resume-checkpoint\t") dir;
+    let (_, recovered) := answered fallback broken args 0;
+    let requests := file (under broken "queries");
+    let _      := ensure (same requests (slice keys 0 128)) "Wrong checkpoint delta.\n";
+    let events := file (under work "restart.jsonl");
+    let _      := expect_count events    "checkpoint.hit"  1;
+    let _      := expect_count events    "checkpoint.miss" 2;
+    let _      := expect_count recovered "Restored  "      1;
+    expect_count recovered "Built  " 2
+  )
+
+let compare_restart : u32 -> u32 -> u32 :=
+  | a b -> (
+    let _ := same_product a b ".work/dev/app/direct.b0";
+    let _ := same_product a b ".work/dev/app/through.b0";
+    same_product a b ".work/dev/app/other.b0"
+  )
+
+let same_product : u32 -> u32 -> bytes -> u32 :=
+  | a b leaf -> ensure (same (file (under a leaf)) (file (under b leaf)))
+    "Resumed product differs from a clean build.\n"
+
+// Duplicate one real row. The other two actions must still hit, even
+// with 4,092 lookalikes ahead of the second action in its chain.
+let full_restart : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | driver work dir sealed keys producer -> (
+    let header := literal "lyren-b0-checkpoint-v1\n";
+    let first  := length header + 64;
+    let real   := slice sealed first (length sealed);
+    let offset := recorded_action sealed first (keys + 4);
+    let twice  := slice sealed offset (offset + 128);
+    let rows   := cat real twice (near_actions keys);
+    let path   := under dir "manifest";
+    let _      := save path (append header rows);
+    let helper := under (arg 1) "lyr-tools";
+    let stamp  := must_run (append helper (literal "\t52")) path work;
+    let _      := save path (cat header stamp rows);
+    let dest   := checkpoint_fixture work "full restart";
+    let batch  := literal "\t--batch-shared-cache\thttp://127.0.0.1:18764";
+    let reader := cat (append driver batch) (literal "\t--resume-checkpoint\t") dir;
+    let (_, err) := answered reader dest "\tbuild\t--jobs\t3" 0;
+    let _ := expect_count err "Restored  " 2;
+    let _ := expect_count err "Built  "    1;
+    let _ := ensure (same (file (under dest "queries")) (slice keys 0 64))
+      "Expected a miss for the duplicate action alone.\n";
+    let _ := compare_restart producer dest;
+    save path sealed
+  )
+
+let near_actions : u32 -> u32 :=
+  | keys -> (
+    let last := match get (buffer keys, 127) with
+      | 48 -> literal "1"
+      | _  -> literal "0";
+    let row := cat (slice keys 64 127) last (slice keys 128 192);
+    slice (twice_more row 12) 0 (4092 * 128)
+  )

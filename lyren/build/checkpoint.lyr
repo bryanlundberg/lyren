@@ -1,9 +1,9 @@
 // A trusted local handoff of complete B0 actions. The parent owns the
 // manifest. Children inherit three words in the driver scratch: directory,
-// output descriptor (save only) and checked manifest rows (resume only).
+// output descriptor (save only) and an index of checked rows (resume only).
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(alloc, bytes, size)
 
 let checkpoint_version := "lyren-b0-checkpoint-v1\n"
 
@@ -29,9 +29,9 @@ let checkpoint_command : u32 -> bool -> u32 :=
         result
       )
       | false -> (
-        let _    := ensure (build_request cmd) "Expected build, test, task or ci.";
-        let rows := checkpoint_rows dir;
-        let _    := store_word b (checkpoint_base + 8) rows;
+        let _     := ensure (build_request cmd) "Expected build, test, task or ci.";
+        let index := checkpoint_rows dir |> index_checkpoint;
+        let _     := store_word b (checkpoint_base + 8) index;
         cli_main 0
       )
   )
@@ -137,11 +137,11 @@ let checkpoint_file : u32 -> u32 -> u32 :=
 // shared lookup and its batching and publication permissions intact.
 let resume_b0 : u32 -> [u32] -> u32 -> product_use -> shared_result :=
   | target input path use -> match load_word (scratch 0) (checkpoint_base + 8) with
-    | 0    -> lookup_b0 target input path use
-    | rows -> (
+    | 0     -> lookup_b0 target input path use
+    | index -> (
       let start  := trace_time 0;
       let action := shared_digest (action_fields target input);
-      match checkpoint_image rows action with
+      match checkpoint_image index action with
         | 0     -> (
           let _ := trace_event "checkpoint.miss" start 0;
           lookup_b0 target input path use
@@ -155,9 +155,9 @@ let resume_b0 : u32 -> [u32] -> u32 -> product_use -> shared_result :=
 // Only the locally computed key may select a file. Check the bytes that
 // will be installed, without reopening the object after verification.
 let checkpoint_image : u32 -> u32 -> u32 :=
-  | rows action -> match action with
+  | index action -> match action with
     | 0 -> 0
-    | _ -> match unique_stamp rows action (length rows) 0 with
+    | _ -> match unique_stamp index action with
       | 0     -> 0
       | stamp -> (
         let dir   := load_word (scratch 0) checkpoint_base;
@@ -169,10 +169,60 @@ let checkpoint_image : u32 -> u32 -> u32 :=
           | _                                                       -> 0
       )
 
-let unique_stamp : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | rows action end found -> match end with
+// One head and one link per row, behind the handle of the verified rows.
+// Each link is the end offset of a row, or zero. Keep all occurrences so
+// two equal actions remain ambiguous even when their stamps agree.
+let index_checkpoint : u32 -> u32 :=
+  | rows -> match rows with
+    | 0 -> 0
+    | _ -> (
+      let count := length_only rows / 128;
+      let index := alloc (4 + count * 8);
+      let _     := store_word index 0 rows;
+      let _     := link_rows index count (rows + 4) 0 0 0;
+      literal index
+    )
+
+// Read each window once, including when the rows live in the record file.
+let link_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | index count base done at left -> match left with
+    | 0 when done = count * 128 -> 0
+    | 0 -> (
+      let n := chunk (count * 128 - done, 32768);
+      link_rows index count base done (window_at (base + done) 16 n) n
+    )
+    | _ -> (
+      let slot := checkpoint_slot count (load_word (scratch 0) at);
+      let end  := done + 128;
+      let _    := store_word index (count * 4 + 4 * (end / 128)) (load_word index slot);
+      let _    := store_word index slot end;
+      link_rows index count base end (at + 128) (left - 128)
+    )
+
+// The first four bytes only select a chain. Compare all 64 for every hit.
+let checkpoint_slot : u32 -> u32 -> u32 :=
+  | count word -> 4 + 4 * (word * 2654435769 / 65536 % count)
+
+let unique_stamp : u32 -> u32 -> u32 :=
+  | index action -> (
+    let count := (length_only index - 4) / 8;
+    let slot  := checkpoint_slot count (checkpoint_word (action + 4));
+    let base  := index + 4;
+    let first := checkpoint_word (base + slot);
+    stamp_in_chain (checkpoint_word base) action (base + count * 4) first 0
+  )
+
+let checkpoint_word : u32 -> u32 :=
+  | at -> load_word (scratch 0) (window_at at 16 4)
+
+let stamp_in_chain : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | rows action links end found -> match end with
     | 0 -> found
-    | _ when equal_data (rows + 4 + end - 128) (action + 4) 64 -> match found with
-      | 0 -> unique_stamp rows action (end - 128) (slice rows (end - 64) end)
-      | _ -> 0
-    | _ -> unique_stamp rows action (end - 128) found
+    | _ -> (
+      let next := checkpoint_word (links + 4 * (end / 128));
+      match equal_data (rows + 4 + end - 128) (action + 4) 64 with
+        | false -> stamp_in_chain rows action links next found
+        | true  -> match found with
+          | 0 -> stamp_in_chain rows action links next (slice rows (end - 64) end)
+          | _ -> 0
+    )
