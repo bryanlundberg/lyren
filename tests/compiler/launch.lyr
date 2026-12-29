@@ -1,18 +1,20 @@
 // Build a suite from stdin. Keep compiler and linker failures
 // separate from test failures, then replace this process with the suite.
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, size)
 let env.deps.compiler.backends.native.host_process.(host_exec, host_fork)
 let env.deps.driver.native.host.(append_bytes, arg, argv, no_args, redirect)
 let env.deps.driver.native.host.(argv_size, pack_argv)
+let env.deps.driver.native.system.(system_path)
 let env.package.compiler.native.checks.(checked, require, unexpected)
 let env.package.compiler.native.checks.(expect_exit)
 let env.package.compiler.native.run.(build)
 
 let {super} suite : bytes -> bytes -> argv -> u32 :=
   | lowerer dir extra -> (
-    let exe := make dir;
-    execute (arg (exe, arg (lowerer, arg (dir, extra))))
+    let exe  := make dir;
+    let args := arg (exe, arg (lowerer, arg (dir, extra)));
+    execute (arg ("/usr/bin/env", arg ("-i", arg (path_variable 0, args))))
   )
 
 // Start the suite in the directory root, from which it sees dir as seen.
@@ -21,7 +23,17 @@ let {super} suite_in : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _    := make dir;
     let exe  := append_bytes seen "/.runner-suite";
     let args := arg (exe, arg (lowerer, arg (seen, no_args)));
-    execute (arg ("/usr/bin/env", arg ("-C", arg (root, args))))
+    let own  := arg ("-i", arg ("-C", arg (root, arg (path_variable 0, args))));
+    execute (arg ("/usr/bin/env", own))
+  )
+
+// The only variable of a suite: where it and its children find programs of the system.
+// native/programs.lyr reads it. The runner has other ones too, so it asks here.
+let {super} path_variable : u32 -> bytes :=
+  | _ -> (
+    let value := append_bytes "PATH=" (system_path 0);
+    let _     := require (size value < 4096) "PATH is longer than a suite can read";
+    value
   )
 
 let make : bytes -> bytes :=

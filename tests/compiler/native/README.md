@@ -18,7 +18,8 @@ root. The runner starts a suite with two arguments.
 * DIR is a private directory on an executable, writable filesystem. Paths may
   contain spaces. The caller owns cleanup. Use a fresh directory per run.
 * A suite opens its own argv[0] to inspect the linked ELF. Children use execve
-  with an empty environment. There is no PATH lookup.
+  with an empty environment. There is no PATH lookup. Only a program of the system
+  gets [the search path](#programs-by-name).
 * Success exits 0 and writes a line that ends in `passed` to stdout. Failure
   exits 1. Diagnostics go to stderr. A signal or spawn failure cannot satisfy
   an expected program trap.
@@ -31,11 +32,24 @@ or system linker. The runner finds `mkdir`, `cp`, Bash and the tools for
 before looking on PATH. It passes each path as one argument. The
 [lookup probe](../../../lyren/build/tests/programs.lyr) checks a decoy `mkdir`,
 a program available only on PATH and a missing program.
-Individual suites still use paths such as `/bin/bash` for the first stage's
-`dense` filter, which uses `sed`. See [#5033](https://github.com/ubugeeei-prod/lyren/issues/5033).
 The process bindings provide no chdir. Children inherit the
 repository working directory and use redirected files inside DIR. The verified
 tools stay in `DIR/fast` for the caller. Nothing is installed or published.
+
+### Programs by name
+
+A suite starts a program of the system as `from_system "mkdir" args`, see
+[programs.lyr](programs.lyr). NixOS, for example, has only `env` in `/usr/bin`, so a path
+such as `/usr/bin/find` fails there. The runner gives each suite one variable, PATH, with the
+system directories and then the absolute entries of its own PATH. `from_system` hands it
+to `env`, which looks the name up, and to the program itself, as `.x/join.sh` starts
+`awk` and `sed`. The PATH may have up to 4,090 bytes. Programs that a suite tests get no
+variable.
+
+Some fixed paths are left: those of the emulators and of the C compilers, and those in
+suites that run without this runner, such as [tools](../tools/). The runner also needs
+the option `-C` of `env`, which BusyBox lacks. See
+[#5033](https://github.com/ubugeeei-prod/lyren/issues/5033).
 
 ## Build
 

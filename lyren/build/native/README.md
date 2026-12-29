@@ -178,6 +178,9 @@ example, has only `sh` in `/bin` and `env` in `/usr/bin`. The search goes in thi
 2. The absolute directories of `PATH`. A relative one would find programs of the project.
 3. `/usr/bin/NAME`. Nothing is there, so the start fails and the tool says so.
 
+`system_path` gives the first two as a value of PATH, for a child that starts programs
+itself, such as Bash.
+
 A program gets options that GNU and BusyBox share. `environment_value "HOME="` reads one
 variable, on Linux from procfs. The package for Nix puts the directories of its own
 programs in front of the list.
