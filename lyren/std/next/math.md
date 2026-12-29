@@ -344,12 +344,34 @@ The digits come from pairs of numbers, see below, and from published methods:
   Taylor's series.
 - `atan` takes the angle of the nearest eighth out and sums the series of the rest.
   `asin`, `acos` and `toward` ask it for the angle of a quotient of pairs.
-- `log` sums the series of the inverse hyperbolic tangent. `power` and the
-  hyperbolic functions are made of both with pairs in between.
+- `log` sums the series of the inverse hyperbolic tangent. General powers and
+  the hyperbolic functions use both `log` and `exp` with pairs in between.
+
+### Powers
+
+For [small whole exponents](math/powers.lyr), separate the power of two
+from the digits of the base. Square the digits repeatedly, keeping each
+product as a pair. For a negative exponent take the reciprocal before
+scaling. Round only at the final spacing when the answer is subnormal.
+
+Why stop at 34? A midpoint between consecutive numbers has at most 54
+significant bits. If the odd part of the base is at least 3, its 35th
+power already needs more. At a tie, each lower power fits in one number
+and the last product fits in a pair. A power of two can tie only at
+2^-1075, halfway from zero to the smallest positive number.
+
+A fractional exponent can also give a midpoint. If the exponent in lowest
+terms is `p / 2^j`, the base must have `j` successive exact square roots
+for the result to be rational. When the estimate leaves the rounding
+uncertain, check those roots by squaring them exactly. Otherwise keep the
+general calculation. For example, a cube with edge 262143 has volume
+18014192351838207. The [edge and face calculations](../../../tests/next/math/volumes.lyr)
+both round to 18014192351838208. [Other ties](../../../tests/next/math/power_ties.lyr)
+include fractional exponents and both signs of zero.
 
 ### Single numbers first
 
-`exp`, `expm1`, `log`, `log2`, `log10`, `log1p`, `power`, `cbrt`, `sinh`, `cosh`,
+`exp`, `expm1`, `log`, `log2`, `log10`, `log1p`, general powers, `cbrt`, `sinh`, `cosh`,
 `tanh` and their inverses, `asin`, `acos`, `atan` and `toward` ask
 [env.std.math.single](math/single.lyr) before the pairs, and `sin`, `cos` and `tan`
 ask [env.std.math.wave](math/wave.lyr). Each finds an answer as the sum of two `f64`
