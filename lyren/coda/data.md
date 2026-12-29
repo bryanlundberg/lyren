@@ -32,6 +32,19 @@ and the verdict would depend on that one.
 In Library mode the same count tells whether the frames have to stand behind the
 texts.
 
+## Bytes without a length
+
+Only a `string` needs its length in front of its bytes. The value of a `str` has the length
+beside it, and so has the call that prints a text. In Program mode their bytes stand between the
+records without one, and `data_intern_bytes` puts as few of them there as it can:
+
+- They can lie inside of any text, or start in the last one and go on behind it. The search
+  goes over the last 8,192 bytes, and the index finds texts that stand farther away.
+- The place of the text before is tried first. So `"0"`, `"00"` and `"0000"` in the arms of a
+  `match` all start at one address, and the program only chooses a length. For that they may
+  add up to eight bytes to the end, although they stand somewhere else already.
+- The memory of a program starts with zeros, so those at the end are not in the file.
+
 ## Texts that a program joins
 
 In Program mode a text with holes comes from the request heap, as a box does, see

@@ -27,13 +27,14 @@ let rt_out := 50
 // Let a text wait.
 let rt_put := 51
 
-// Behind the records of the source stands one more, that of the end of a line.
+// Behind the texts of the source there is room for the longest one that a command has of
+// its own, see command_unit. The end of a line is part of it.
 let command_begin : bytes -> bytes -> u32 :=
   | o f -> match host_on_wasi o with
     | false -> 0
     | true  -> (
       let _ := store_word f fr_command_off 1;
-      store_word f fr_text_room_off (data_record_size 1)
+      store_word f fr_text_room_off (data_record_size 9)
     )
 
 // The bytes that the records of a literal need. Each piece between two holes has one of
@@ -133,12 +134,41 @@ let command_say : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let command_known_text : bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
   | e f id out len at -> (
-    let record := data_intern_string e f out 8 len at;
-    let start  := emit_const32 e f (record + 4) at;
-    let count  := emit_const32 e f len at;
+    let addr  := data_intern_bytes e f out 8 len at;
+    let start := emit_const32 e f addr at;
+    let count := emit_const32 e f len  at;
     match elaborate_failed e with
       | true  -> 0
       | false -> emit_text_call e f id (start, count) at
+  )
+
+let command_shows_unit : bytes -> bytes -> u32 -> bool :=
+  | e f ty -> match is_command f with
+    | true  -> type_kind e (resolve e ty) = type_unit
+    | false -> false
+
+// `value ()` is what a program without a result shows. Where the rest of its output goes
+// through the buffer, so does this. Another way to the host would take more code.
+let command_unit : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f at -> (
+    let shown := "value ()\n";
+    let line  := alloc 20;
+    let _     := data_copy_bytes line shown 8 0 9;
+    match command_only_waits o f with
+      | true  -> (
+        let _ := command_words e f line 0 9 at;
+        command_end e f at
+      )
+      | false -> command_say e f line 9 at
+  )
+
+let command_only_waits : bytes -> bytes -> bool :=
+  | o f -> (
+    let here := load_word f ir_rt_mask_off;
+    let used := coda_expand_rt_mask (coda_mask_or (load_word o out_rt_off) here 1 0);
+    match coda_has_bit used 536870912 with
+      | true  -> false
+      | false -> coda_has_any used 721151
   )
 
 let command_end_line : bytes -> bytes -> u32 -> u32 :=
@@ -251,16 +281,24 @@ let command_give :
       )
   )
 
-// Up to four characters fit in the word of a call. A zero would end them there.
+// Up to four characters fit in the word of a call. A zero would end them there. Two such
+// calls are as short as one with a text of eight and need no helper for texts.
 let command_piece : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
   | e f out len waits at -> match true with
     | _ when opposite waits     -> command_say e f out len at
     | _ when has_zero out 0 len -> command_known_text e f rt_put out len at
-    | _ when len < 5 -> (
-      let word := emit_const32 e f (packed_piece out 0 len) at;
-      emit_rt_call e f 20 word at
+    | _ when len < 9            -> command_words      e f out    0   len at
+    | _                         -> command_known_text e f rt_put out len at
+
+let command_words : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f out i len at -> match i < len with
+    | false -> 0
+    | true  -> (
+      let next := fewer len (i + 4);
+      let word := emit_const32 e f (packed_piece out i next) at;
+      let _    := emit_rt_call e f 20 word at;
+      command_words e f out next len at
     )
-    | _              -> command_known_text e f rt_put out len at
 
 let has_zero : bytes -> u32 -> u32 -> bool :=
   | out i len -> match i < len with

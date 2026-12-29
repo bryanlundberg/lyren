@@ -32,7 +32,10 @@ waits in it. So nothing waits longer than its statement:
 - A text with holes comes in pieces. The holes have their values before the first piece goes out,
   so nothing that can trap runs in between. If a hole shows a number, the pieces wait in the
   buffer and go out with the last one.
-- A piece of up to four characters is a number in the call and needs no place in the memory.
+- A piece of up to eight characters is a number in the call, or two, and needs no place in
+  the memory.
+- `value ()`, which a program without a result shows at its end, goes the way of its other
+  output.
 
 If the host does not take the bytes, the module traps. A program for a processor ends with a
 status there, and says as little.
