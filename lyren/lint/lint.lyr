@@ -9,7 +9,6 @@ let env.package.bars.(quoted)
 let env.std.encoding.little
 let env.std.io.print
 let env.std.text.ascii
-let env.std.text.scan
 
 let imports_at := 197610
 
@@ -89,7 +88,7 @@ let lint : bytes -> steps.reading -> u32 :=
     let _     := clear_imports b imports_at;
     let start := after_bom b;
     let mode  := directive b start "// lint: width=88" 0;
-    let left  := scan.past_blanks b start;
+    let left  := past_blanks b start;
     let first := margin (1, start, left, mode);
     walk (b, r, left, first, nesting (0, 0, 0), 0, steps.expects_any, apart, 0)
   )
@@ -120,37 +119,35 @@ let keyword := (
   | no_keyword
 )
 
-// The end of a line, or of the text at its zero sentinel.
-let line_stop := scan.until_any 0 10 13
-
 // Enter at the next token or line ending. Skip indentation only once.
 let walk :
   (bytes, steps.reading, u32, margin, nesting, u32, steps.state, distance, u32) ->
     u32 :=
   | (
-      b, r, i, margin (line, base, first, mode), nesting (raw, around, active), open,
+      b, r, i, margin (line, base, first, mode), groups, open,
       before, above, prev
     ) -> (
-    let x := get (b, i);
+    let nesting (raw, around, active) := groups;
+    let x       := get (b, i);
+    let opening := match x with
+      | 34 -> past_quotes b (i + 1)
+      | _  -> i;
     match x with
       | 0 -> 0
       | 47 when get (b, i + 1) = 47 -> (
-        let here   := margin (line, base, first, mode);
-        let groups := nesting (raw, around, active);
+        let here := margin (line, base, first, mode);
         walk (b, r, line_stop b i, here, groups, open, before, above, prev)
       )
       | _ when x - 10 < 4 -> (
-        let start  := line_start b i x;
-        let left   := scan.past_blanks b start;
-        let next   := margin (line + 1, start, left, next_width mode);
-        let groups := nesting (raw, around, active);
-        let below  := match first - i with
+        let start := line_start b i x;
+        let left  := past_blanks b start;
+        let next  := margin (line + 1, start, left, next_width mode);
+        let below := match first - i with
           | 0 -> apart
           | _ -> above;
         walk (b, r, left, next, groups, open, before, below, prev)
       )
-      | 34 when opens_text b i -> (
-        let opening   := scan.past 34 b (i + 3);
+      | 34 when opens_text b i opening -> (
         let delimiter := opening - i;
         let body      := line_start b opening (get (b, opening));
         let (closing, start, quotes, stop) := text_end b body delimiter (line + 1);
@@ -159,7 +156,7 @@ let walk :
         let after  := steps.follow b i before;
         let here   := margin (closing, start, quotes, next_width mode);
         let groups := nesting (raw, depth_at b open now around, active);
-        walk (b, r, scan.past_blanks b stop, here, groups, now, after, adjacent, x)
+        walk (b, r, past_blanks b stop, here, groups, now, after, adjacent, x)
       )
       | _ -> (
         let parents := match i - first with
@@ -168,11 +165,11 @@ let walk :
         // A name or literal inside a line cannot change blocks or groups.
         // Still follow it to tell what the next token can open.
         let (end, inside) := match x with
-          | 34 -> (ordinary_text b i, first < i)
+          | 34 -> (ordinary_text b i opening, first < i)
           | 39 -> (quoted b (i + 1) x, first < i)
           | 40 -> (i + 1, false)
           | 41 -> (i + 1, false)
-          | _ when ascii.name x -> (scan.past_name b (i + 1), first < i)
+          | _ when ascii.name x -> (ascii.past_name b (i + 1), first < i)
           | _                   -> (steps.past_sign b i, false);
         let now := match inside with
           | true  -> open
@@ -180,32 +177,27 @@ let walk :
             let _ := steps.advance r b i before;
             steps.blocks r
           );
-        // Most tokens open and end no block.
-        let depth := match now with
-          | _ when now = open -> around
-          | _                 -> depth_at b open now around;
+        let depth := depth_at b open now around;
         // The mark contributes to byte columns but never to indentation.
         let column := match line with
           | 1 -> i + 1
           | _ -> i - base + 1;
+        let place  := location (line, column);
         let groups := match x with
           | 40 -> (
-            let deeper := open_group b i raw depth (location (line, column));
+            let deeper := open_group b i raw depth place;
             nesting (raw + 1, deeper, parents)
           )
           | 41 when raw = 0 -> nesting (0, 0, parents)
           | 41              -> nesting (raw - 1, get (b, 65535 + raw), parents)
           | 108 -> (
-            let place := location (line, column);
             let outer := raw + first - base;
             nesting (raw, enter_let b i end outer place above prev depth, parents)
           )
-          | 109 -> (
-            let place := location (line, column);
+          | 109 ->
             nesting (raw, depth, enter_match b i end parents (first - base) place)
-          )
           | 124 -> (
-            let _ := check_bar b i first prev (location (line, column));
+            let _ := check_bar b i first prev place;
             nesting (raw, depth, parents)
           )
           | _   -> nesting (raw, depth, parents);
@@ -216,11 +208,28 @@ let walk :
             | _ when base + 88 < end -> width (x, line, column)
             | _                      -> checking;
         walk (
-          b, r, scan.past_blanks b end, margin (line, base, first, checked), groups,
+          b, r, past_blanks b end, margin (line, base, first, checked), groups,
           now, steps.follow b i before, adjacent, get (b, end - 1)
         )
       )
   )
+
+// ended writes zeroes after the current source. They stop all three
+// scans, even after a longer source in the same buffer. These loops keep
+// the linter within its 96 KiB Wasm frame in the offline playground.
+let past_blanks : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 32 -> past_blanks b (i + 1)
+    | 9  -> past_blanks b (i + 1)
+    | _  -> i
+
+// The end of a line, or of the text at its zero sentinel.
+let line_stop : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 0  -> i
+    | 10 -> i
+    | 13 -> i
+    | _  -> line_stop b (i + 1)
 
 // No sensible source has so many blocks in each other.
 let most_blocks := 1000
@@ -268,25 +277,26 @@ let next_width : width_mode -> width_mode :=
     | checking -> checking
     | reported -> checking
 
+let past_quotes : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 34 -> past_quotes b (i + 1)
+    | _  -> i
+
 // A run of three or more quotes before a line break opens a multiline
 // string, as lyren/syntax/lexer.lyr reads it.
-let opens_text : bytes -> u32 -> bool :=
-  | b i -> match get (b, i + 1) with
-    | 34 -> (
-      let stop := scan.past 34 b (i + 2);
-      match get (b, stop) with
-        | 10 -> 2 < stop - i
-        | 13 -> 2 < stop - i
-        | _  -> false
-    )
-    | _  -> false
+let opens_text : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match end - i with
+    | n when n < 3 -> false
+    | _ -> match get (b, end) with
+      | 10 -> true
+      | 13 -> true
+      | _  -> false
 
 // After ruling out a multiline opener, each pair is an empty string.
 // Only an odd final quote can take in the following text. Retesting
 // every remaining pair as an opener would rescan the whole suffix.
-let ordinary_text : bytes -> u32 -> u32 :=
-  | b i -> (
-    let stop := scan.past 34 b (i + 1);
+let ordinary_text : bytes -> u32 -> u32 -> u32 :=
+  | b i stop -> (
     match (stop - i) % 2 with
       | 0 -> stop
       | _ -> quoted b stop 34
@@ -298,8 +308,8 @@ let ordinary_text : bytes -> u32 -> u32 :=
 // the text runs to the end of the source.
 let text_end : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
   | b s delimiter line -> (
-    let indent := scan.past_blanks b s;
-    let run    := scan.past 34 b indent;
+    let indent := past_blanks b s;
+    let run    := past_quotes b indent;
     let stop   := line_stop b run;
     match true with
       | _ when run - indent = delimiter -> (line, s, indent, run)
@@ -382,7 +392,7 @@ let reads_path : bytes -> u32 -> u32 -> bool :=
         | _ -> (
           let stop     := path_end b start;
           let imported := match start < stop with
-            | true  -> ends_import b (scan.past_blanks b stop)
+            | true  -> ends_import b (past_blanks b stop)
             | false -> get (b, stop) = 40;
           let bit := match imported with
             | true  -> 1
@@ -399,7 +409,7 @@ let scope_path : bytes -> u32 -> u32 :=
     | 0   -> i
     | 10  -> i
     | 13  -> i
-    | 125 -> scan.past_blanks b (i + 1)
+    | 125 -> past_blanks b (i + 1)
     | _   -> scope_path b (i + 1)
 
 // A trailing comment or the end of the file can end a bare import.
@@ -600,7 +610,7 @@ let open_group : bytes -> u32 -> u32 -> u32 -> location -> u32 :=
 let opens_let : bytes -> u32 -> bool :=
   | b p -> (
     let i := next_code b p;
-    match keyword_at b i (scan.past_name b i) with
+    match keyword_at b i (ascii.past_name b i) with
       | let_keyword   -> true
       | match_keyword -> false
       | no_keyword    -> false
