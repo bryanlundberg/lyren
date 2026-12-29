@@ -72,27 +72,41 @@ jobs:
           ALL: ${{ (github.event_name != 'pull_request' || runner.debug == '1') && '--all' || '' }}
           B0_MOUNT: ${{ steps.b0.outcome }}
         run: |
-          lyr=$(cat .work/boot-path)
-          cache="$RUNNER_TEMP/lyren-b0"
-          if [[ "$B0_MOUNT" != success ]] || ! mountpoint -q "$cache"; then
-            exec "$lyr" ci ${ALL:+"$ALL"}
-          fi
-          mode=--shared-cache
-          if [[ "$B0_WRITER" == true ]]; then mode=--write-shared-cache; fi
-          # Main and debug reruns compare every report hit with a fresh execution.
-          if [[ -n "$ALL" ]]; then export LYREN_VERIFY_TEST_CACHE=1; fi
-          "$lyr" "$mode" "$cache" ci ci_checks ${ALL:+"$ALL"}
-          exec "$lyr" "$mode" "$cache" build
-      - name: Compare inline cache decisions
-        shell: bash
-        run: |
-          work=$(dirname "$(cat .work/boot-path)")
-          bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
-            .x/{native_host,build_steps,workspace,coda_tools}.lyr \
-            lyren/compiler/suite_closure.lyr lyren/build/{cache_selection,receipts}.lyr \
-            lyren/build/tests/{copies,inline}.lyr \
-            lyren/build/tests/inline_{words,index,reads,selection,windows,origins,provider,staging,exec,results}.lyr | "$work/bind" | "$work/link" > "$work/inline"
-          chmod 700 "$work/inline" && "$work/inline" "$work/workspace-tools" "$(mktemp -d)" linux
+          # The inline replay reads the boot tools and works in a private directory.
+          # Keep the shared cache options and any verification flag in the checks.
+          (
+            lyr=$(cat .work/boot-path)
+            cache="$RUNNER_TEMP/lyren-b0"
+            if [[ "$B0_MOUNT" != success ]] || ! mountpoint -q "$cache"; then
+              exec "$lyr" ci ${ALL:+"$ALL"}
+            fi
+            mode=--shared-cache
+            if [[ "$B0_WRITER" == true ]]; then mode=--write-shared-cache; fi
+            # Main and debug reruns compare every report hit with a fresh execution.
+            if [[ -n "$ALL" ]]; then export LYREN_VERIFY_TEST_CACHE=1; fi
+            "$lyr" "$mode" "$cache" ci ci_checks ${ALL:+"$ALL"}
+            exec "$lyr" "$mode" "$cache" build
+          ) &
+          checks=$!
+          (
+            work=$(dirname "$(cat .work/boot-path)")
+            dir=$(mktemp -d)
+            mkdir "$dir/cases"
+            bash .x/join.sh tests/compiler/memory.lyr lyren/build/native/records.lyr \
+              .x/{native_host,build_steps,workspace,coda_tools}.lyr \
+              lyren/compiler/suite_closure.lyr lyren/build/{cache_selection,receipts}.lyr \
+              lyren/build/tests/{copies,inline}.lyr \
+              lyren/build/tests/inline_{words,index,reads,selection,windows,origins,provider,staging,exec,results}.lyr | "$work/bind" | "$work/link" > "$dir/inline"
+            chmod 700 "$dir/inline"
+            "$dir/inline" "$work/workspace-tools" "$dir/cases" linux
+            echo "Inline cache replay took $SECONDS s"
+          ) &
+          inline=$!
+          # Reap both children. A failed check takes precedence if both fail.
+          status=0
+          wait "$inline" || { status=$?; echo "::error::Inline cache replay failed ($status)"; }
+          wait "$checks" || exit $?
+          exit "$status"
   # The first push to main in each half hour also runs on a Mac. A key can be
   # saved only once, so of several pushes one finds its own number behind it.
   # This decision runs beside the checks, so the Mac starts at once.
