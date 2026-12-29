@@ -18,8 +18,8 @@ let leading : u32 -> ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
     let (kind, start, stop) := token data at end;
     match kind with
       | 0 -> (end, end)
-      | _ when opens data kind start -> (start, stop)
-      | _                            -> leading (left - 1) data stop end
+      | 97 when opens data kind start -> (start, stop)
+      | _                             -> leading (left - 1) data stop end
   )
   | _ _ _ end -> (end, end)
 
@@ -81,9 +81,9 @@ let following :
     let (kind, start, stop) := token data at end;
     match kind with
       | 0 -> (row, 0, 0)
-      | _ when opens data kind start ->
+      | 97 when opens data kind start ->
         following (left - 1) data stop end (row + 1) kind rows stride names count
-      | _ when is_word kind -> (
+      | 97 -> (
         let (place, owner) := lookup data start stop rows stride names count;
         // An exhausted table needs a checked read even though it has no owner.
         let found := match owner with
@@ -94,7 +94,7 @@ let following :
           | true  -> (row, place, stop)
           | false -> following (left - 1) data stop end row kind rows stride names count
       )
-      | _ -> following (left - 1) data stop end row kind rows stride names count
+      | _  -> following (left - 1) data stop end row kind rows stride names count
   )
   | _ _ _ _ row _ _ _ _ _ -> (row, 0, 0)
 
@@ -108,11 +108,11 @@ let scan : u32 -> ref (slice u8) -> u32 -> u32 -> (u32, u32, u32) :=
   | left data at end when 0 < left ∧ at < end ∧ at < slice.len data -> (
     let x := u32 data[at];
     match x with
-      | 34 -> scan (left - 1) data (quote_end data x (at + 1) false) end
-      | 39 -> scan (left - 1) data (quote_end data x (at + 1) false) end
+      | _ when x < 33 -> scan (left - 1) data (at + 1) end
+      | 34            -> scan (left - 1) data (quote_end data x (at + 1) false) end
+      | 39            -> scan (left - 1) data (quote_end data x (at + 1) false) end
       | 47 when at + 1 < slice.len data ∧ decide_bool (data[at + 1] = 47) ->
         scan (left - 1) data (line_end data at) end
-      | _ when x < 33    -> scan (left - 1) data (at + 1) end
       | _ when in_word x -> (97, at, word_end data (at + 1))
       | _                -> (x, at, at + 1)
   )
@@ -143,15 +143,14 @@ let line_end : ref (slice u8) -> u32 -> u32 :=
 
 let in_word : u32 -> bool :=
   | 95 -> true
-  | x  -> 127 < x ∨ x - 48 < 10 ∨ x - 65 < 26 ∨ x - 97 < 26
+  | x  -> x - 97 < 26 ∨ x - 48 < 10 ∨ x - 65 < 26 ∨ 127 < x
 
 let word_end : ref (slice u8) -> u32 -> u32 :=
   | data at when at < slice.len data ∧ in_word (u32 data[at]) -> word_end data (at + 1)
   | _ at -> at
 
 let {pub} is_word : u32 -> bool :=
-  | 97 -> true
-  | _  -> false
+  | x -> decide_bool (x = 97)
 
 let {pub} opens : ref (slice u8) -> u32 -> u32 -> bool :=
   | _ 97 0 -> true
@@ -164,15 +163,11 @@ let {pub} opens : ref (slice u8) -> u32 -> u32 -> bool :=
 let {pub} no_use : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
   | data at end before -> match before with
     | 46 -> true
-    | 40 -> before_colon data at end
-    | 44 -> before_colon data at end
-    | _  -> false
-
-let before_colon : ref (slice u8) -> u32 -> u32 -> bool :=
-  | data at end -> (
-    let (mark, _, _) := token data at end;
-    decide_bool (mark = 58)
-  )
+    | _ when (before = 40) ∨ (before = 44) -> (
+      let (mark, _, _) := token data at end;
+      decide_bool (mark = 58)
+    )
+    | _                                    -> false
 
 let {pub} role := (
   | public_name
@@ -203,50 +198,53 @@ let {pub} pair_start : row_kind -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | _ 0 _ _ _          -> 0
   | _ pairs _ stride _ -> pairs + stride
 
-// env starts a test, let env an import. Neither claims a slot. Stop at zero.
 let {pub} source_row :
   ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
     ref (slice u8) -> (u32, u32, u32, row_kind) :=
-  | data at end env_name binding public result -> (
-    let (start, stop) := row_head data at end;
-    match start with
-      | _ when start = stop -> (0, 0, 0, unnamed_row)
-      | _ when keyword data start stop env_name -> (stop, start, start, test_row)
-      | _ when keyword data start stop binding  -> (
-        // Skip signatures to avoid rescanning the import list for each row.
-        let (from, to, visible) := binding_name data stop end public;
+  | b i end test bind pub result ->
+    match next_row b i end test bind pub result (1, 0, false) with
+      | (item, _) -> item
+
+// A partial declaration can look through many names. Within one file
+// reuse the signature up to the deciding token, at token boundaries only.
+let {pub} next_row :
+  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    ref (slice u8) -> (u32, u32, bool) ->
+    ((u32, u32, u32, row_kind), (u32, u32, bool)) :=
+  | b i end test bind pub result span -> (
+    let (a, z) := row_head b i end;
+    match a with
+      | _ when a = z              -> ((0, 0, 0, unnamed_row), span)
+      | _ when keyword b a z test -> ((z, a, a, test_row),    span)
+      | _ when keyword b a z bind -> (
+        let (from, to, visible) := binding_name b z end pub;
         match visible with
-          | _ when keyword data from to env_name -> (stop, from, from, unnamed_row)
-          | true -> (stop, from, to,   offered_row)
-          | false when is_helper data to end result -> (stop, from, to,   helper_row)
-          | false -> (stop, from, to,   value_row)
+          | _ when keyword b from to test -> ((z, from, from, unnamed_row), span)
+          | true  -> ((z, from, to,   offered_row), span)
+          | false -> (
+            let (lo, hi, prior) := span;
+            let (hit, last) := match lo ≤ to ∧ to ≤ hi with
+              | true  -> (prior, hi)
+              | false -> signature (end - to) b to end result;
+            match hit with
+              | true  -> ((z, from, to, helper_row), (to, last, hit))
+              | false -> ((z, from, to, value_row),  (to, last, hit))
+          )
       )
-      | _                                       -> (stop, start, start, unnamed_row)
+      | _                         -> ((z, a, a, unnamed_row), span)
   )
 
-// Compare the three bytes of env or let without a recursive span walk.
 let keyword : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
-  | data at stop word
-    when (stop - at = 3)
-      ∧ (slice.len word = 3)
-      ∧ 3 ≤ slice.len data
-      ∧ at ≤ slice.len data - 3 ->
-        decide_bool (
-          (data[at] = word[0]) ∧ (data[at + 1] = word[1]) ∧ (data[at + 2] = word[2])
-        )
-  | _ _ _ _ -> false
+  | data at stop word -> decide_bool (stop - at = 3) ∧ spells data at stop word
 
 // After let, only a public scope (three tokens with braces) exempts a function.
 let {pub} declaration :
   ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) ->
     (u32, u32, role) :=
-  | data at end public result -> (
-    let (from, to, visible) := binding_name data at end public;
-    match visible with
-      | true -> (from, to, public_name)
-      | false when is_helper data to end result -> (from, to, local_helper)
-      | false -> (from, to, other_name)
-  )
+  | data at end public result -> match binding_name data at end public with
+    | (from, to, true) -> (from, to, public_name)
+    | (from, to, _) when is_helper data to end result -> (from, to, local_helper)
+    | (from, to, _) -> (from, to, other_name)
 
 let binding_name : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> (u32, u32, bool) :=
   | data at end public -> (
@@ -264,21 +262,23 @@ let binding_name : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> (u32, u32, 
 // A signature arrow or a leading bar introduces a helper. A bang after
 // the name denotes a macro template. Each recursive step consumes a token.
 let {pub} is_helper : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
-  | data at end result -> signature (end - at) data at end result
+  | data at end result -> match signature (end - at) data at end result with
+    | (found, _) -> found
 
-let signature : u32 -> ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
-  | 0 _ _ _ _ -> false
+// The deciding token is reusable from its start, never from its end.
+let signature : u32 -> ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> (bool, u32) :=
+  | 0 _ _ end _ -> (false, end)
   | left data at end result -> (
-    let (mark, _, stop) := token data at end;
+    let (mark, start, stop) := token data at end;
     match mark with
-      | 0  -> false
-      | 33 -> false
-      | 45 when stop < slice.len data ∧ decide_bool (data[stop] = 62) -> true
+      | 0  -> (false, end)
+      | 33 -> (false, start)
+      | 45 when stop < slice.len data ∧ decide_bool (data[stop] = 62) -> (true,  start)
       | 58 when stop < slice.len data ∧ decide_bool (data[stop] = 61) -> (
         let (first, _, behind) := token data (stop + 1) end;
         match first with
-          | 124 -> ¬gives_type (end - behind) data behind end 0 result
-          | _   -> false
+          | 124 -> (¬gives_type (end - behind) data behind end 0 result, start)
+          | _   -> (false, start)
       )
       | _ -> signature (left - 1) data stop end result
   )

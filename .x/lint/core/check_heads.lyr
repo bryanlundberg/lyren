@@ -1,0 +1,63 @@
+// Run with lyr exec --dialect full .x/lint/core/check_heads.lyr.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  mem.(ref),
+  num.(u8, u32),
+  text.(str),
+)
+let env.tokens.(next_row, helper_row, row_kind, value_row)
+let env.std.host.(exit, failure, success)
+
+// Two names share the assignment at byte 12. The third is beyond it.
+let main : () -> exit :=
+  | () -> (
+    let data := str.bytes "let a\nlet b := | x -> x\nlet c := 0";
+    let (a, first) := read data 0 (1, 0, false);
+    let (b, second) := read data 3 first;
+    let (c, last) := read data 9 second;
+    match (a, b, c) with
+      | ((3, 4, 5, helper_row), (9, 10, 11, helper_row), (27, 28, 29, value_row)) -> (
+        match (first, second, last) with
+          | ((5, 12, true), (11, 12, true), (29, 30, false)) -> backwards ()
+          | _                                                -> failure 2
+      )
+      | _ -> failure 1
+  )
+
+let read :
+  ref (slice u8) -> u32 -> (u32, u32, bool) ->
+    ((u32, u32, u32, row_kind), (u32, u32, bool)) :=
+  | data at saved ->
+    next_row data at (slice.len data) (str.bytes "env") (str.bytes "let") (
+      str.bytes "pub"
+    ) (str.bytes "type") saved
+
+// The malformed scope uses the bang as its name and sees the arrow.
+// Starting from the second let puts the bang back in the signature.
+let backwards : () -> exit :=
+  | () -> (
+    let data := str.bytes "let {\nlet b ! -> x";
+    let (a, first) := read data 0 (1, 0, false);
+    let (b, second) := read data 3 first;
+    match (a, first, b, second) with
+      | (
+        (3, 12, 13, helper_row),
+        (13, 14, true),
+        (9, 10, 11, value_row),
+        (11, 12, false)
+      ) -> builder ()
+      | _ -> failure 3
+  )
+
+// The assignment decides both names even when the result type
+// exempts the declaration. The arrow is outside the reusable span.
+let builder : () -> exit :=
+  | () -> (
+    let data := str.bytes "let a\nlet b := | x : type -> x";
+    let (a, first) := read data 0 (1, 0, false);
+    let (b, _) := read data 3 first;
+    match (a, first, b) with
+      | ((3, 4, 5, value_row), (5, 12, false), (9, 10, 11, value_row)) -> success
+      | _                                                              -> failure 4
+  )

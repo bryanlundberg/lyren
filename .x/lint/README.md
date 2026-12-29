@@ -369,6 +369,36 @@ for i in {1..74}; do
 done | "$lyr" exec .x/lint/order.lyr | cmp - <(order_answers)
 ```
 
+## Replay incomplete declarations
+
+A declaration without an assignment, arrow or bang can see the same
+signature as the next declaration. The [reader](core/tokens.lyr) reuses
+the decision only between the end of the name and the start of that
+token. Check both bounds. In a malformed scope the next name can end
+**before** the previous one. Run the transition checks with
+`lyr exec --dialect full .x/lint/core/check_heads.lyr`.
+
+The first file below has 16,384 bare keywords in 65,535 bytes. Rescanning
+the remaining text for each name exhausted the instruction budget before
+its first answer. The second file ends in a type builder. The final file
+uses the same name for a helper and must produce one finding.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+{
+  printf 'bare.lyr\0'
+  printf 'let\n%.0s' {1..16383}
+  printf 'let\0builder.lyr\0'
+  printf 'let a\n%.0s' {1..10000}
+  printf 'let g := | x : type -> x\n\0'
+  printf 'last.lyr\0let a := | x -> x\nlet use := | x -> a x\n\0'
+} | "$lyr" exec .x/lint/order.lyr | cmp - <(
+  printf '\0\0L9@1:1 Function above its first caller\t'
+  printf 'Move it below use, which calls it first.\n\0'
+)
+```
+
 ## Replay a dense declaration scan
 
 Each input starts with 32,745 pairs of parentheses before the first
