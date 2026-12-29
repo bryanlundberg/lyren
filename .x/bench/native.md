@@ -58,3 +58,15 @@ process in milliseconds:
 
 Each call of the cycle still asks for its 64 bytes of room, which the bound makes
 certain. Without the question a call would take three instructions less.
+
+## Json by next_coda · 2026-12-29
+
+`json` stopped [next_coda](../../lyren/coda/README.md) three times: at a pattern with
+labels in a constructor, at the read of the standard input, and at the recursion of its
+reader. The pattern is lowered now. The text stands in the source, and the reader has a
+bound for its depth. One run on x86-64 under WSL2, in millions of instructions, and the
+median time of 30 runs of the whole process in milliseconds:
+
+| Program | Before | After | | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `json` | 356.3 | 198.8 | −44 % | 50.9 | 26.9 |

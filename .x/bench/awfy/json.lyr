@@ -1,5 +1,5 @@
 // Json of Are We Fast Yet: read a text of 25,820 bytes into values, 100 times. The
-// text is request.json, and comes from the standard input.
+// text is that of request.json, which request.lyr has as a literal.
 let env.core.array.(slice, vec)
 let env.core.bool.(bool, decide_bool, false, true)
 let env.core.effect.(diverge, log, state)
@@ -7,10 +7,9 @@ let env.core.mem.(alloc, arena, mut, ref)
 let env.core.num.(u8, u32)
 let env.core.result.(err, ok)
 let env.core.text.(bytes, str, string)
+let env.request.(text)
 let env.som
 let env.som.(list, nobody, field)
-
-let env.std.host
 
 let env.std.vec
 
@@ -50,10 +49,30 @@ let main :=
   | () -> (
     let r     := arena 1000000;
     let input := mut (vec.empty_in r ());
-    match host.gather_input input with
-      | ok _  -> log "Json ${rounds 100 0 input[0..vec.len input]}"
-      | err _ -> log "Json has no input"
+    joined 0 0 (str.bytes text) input;
+    log "Json ${rounds 100 0 input[0..vec.len input]}"
   )
+
+// Put the pieces of the text together: all bytes but the line feeds between them.
+let joined : u32 -> u32 -> bytes -> mut (vec u8) -> () / alloc, state, diverge :=
+  | from i pieces input when i < slice.len pieces -> (
+    match pieces[i] with
+      | 10 -> (
+        piece from i pieces input;
+        joined (i + 1) (i + 1) pieces input
+      )
+      | _  -> joined from (i + 1) pieces input
+  )
+  | from i pieces input -> piece from i pieces input
+
+// A piece that finds no room is missing, and no round counts the right operations.
+let piece : u32 -> u32 -> bytes -> mut (vec u8) -> () / alloc, state :=
+  | from end pieces input when from < end ∧ end ≤ slice.len pieces -> (
+    match vec.append pieces[from..end] input with
+      | ok _  -> ()
+      | err _ -> ()
+  )
+  | _ _ _ _ -> ()
 
 // How many rounds gave the right answer.
 let rounds : u32 -> u32 -> bytes -> u32 / alloc, state, diverge :=
@@ -97,7 +116,7 @@ let parse : bytes -> mut parser -> u32 / alloc, state, diverge :=
   | input p -> (
     read input p;
     skip input p;
-    let v := read_value input p;
+    let v := read_value 63 input p;
     skip input p;
     require end_of_text p;
     v
@@ -132,8 +151,12 @@ let skip_on : bytes -> mut parser -> () / state, diverge :=
     skip input p
   )
 
-let read_value : bytes -> mut parser -> u32 / alloc, state, diverge :=
-  | input p -> match p.current with
+// deep is how many arrays and objects may still open inside of this value. The proof
+// bounds the calls that nest, which a program with frames has to show, see
+// lyren/coda/depth.md. A text that nests deeper has a flaw at its 64th bracket.
+let read_value :=
+  | (deep : u32) (input : bytes) (p : mut parser) {h @ 0 : deep < 64}
+    : u32 / alloc, state, diverge -> match p.current with
     | 110 -> (
       read input p;
       read_required 117 input p;
@@ -160,9 +183,9 @@ let read_value : bytes -> mut parser -> u32 / alloc, state, diverge :=
       let text := read_string input p;
       new_value (quoted text) p
     )
-    | 91  -> read_array  input p
-    | 123 -> read_object input p
-    | 45  -> read_number input p
+    | 91 when 0 < deep  -> read_array  deep input p
+    | 123 when 0 < deep -> read_object deep input p
+    | 45                -> read_number input p
     | c when 48 ≤ c ∧ c < 58 -> read_number input p
     | _ -> (
       p.flaws := p.flaws + 1;
@@ -262,8 +285,9 @@ let read_escape : mut parser -> () / alloc, state :=
       p.flaws := p.flaws + 1;
     )
 
-let read_array : bytes -> mut parser -> u32 / alloc, state, diverge :=
-  | input p -> (
+let read_array :=
+  | (deep : u32) (input : bytes) (p : mut parser) {low @ 0 : 0 < deep}
+    {high @ 0 : deep < 64} : u32 / alloc, state, diverge -> (
     read input p;
     skip input p;
     match read_char 93 input p with
@@ -271,29 +295,27 @@ let read_array : bytes -> mut parser -> u32 / alloc, state, diverge :=
         let none := som.empty ();
         new_value (array_of none) p
       )
-      | false -> (
-        let all := read_items (som.empty ()) input p;
-        new_value (array_of all) p
-      )
+      | false -> read_items deep (som.empty ()) input p
   )
 
-let read_items :
-  list -> bytes -> mut parser -> list / alloc, state, diverge :=
-  | all input p -> (
+let read_items :=
+  | (deep : u32) (all : list) (input : bytes) (p : mut parser) {low @ 0 : 0 < deep}
+    {high @ 0 : deep < 64} : u32 / alloc, state, diverge -> (
     skip input p;
-    let v    := read_value input p;
+    let v    := read_value (deep - 1) input p;
     let more := som.append v all p.words;
     skip input p;
     match read_char 44 input p with
-      | true  -> read_items more input p
+      | true  -> read_items deep more input p
       | false -> (
         read_required 93 input p;
-        more
+        new_value (array_of more) p
       )
   )
 
-let read_object : bytes -> mut parser -> u32 / alloc, state, diverge :=
-  | input p -> (
+let read_object :=
+  | (deep : u32) (input : bytes) (p : mut parser) {low @ 0 : 0 < deep}
+    {high @ 0 : deep < 64} : u32 / alloc, state, diverge -> (
     read input p;
     skip input p;
     let table := vec.len p.words;
@@ -304,24 +326,25 @@ let read_object : bytes -> mut parser -> u32 / alloc, state, diverge :=
         let value := object_of (names := none, values := none, table := table);
         new_value value p
       )
-      | false -> read_members (som.empty ()) (som.empty ()) table input p
+      | false -> read_members deep (som.empty ()) (som.empty ()) table input p
   )
 
-let read_members :
-  list -> list -> u32 -> bytes -> mut parser -> u32 / alloc, state, diverge :=
-  | names values table input p -> (
+let read_members :=
+  | (deep : u32) (names : list) (values : list) (table : u32) (input : bytes)
+    (p : mut parser) {low @ 0 : 0 < deep} {high @ 0 : deep < 64}
+    : u32 / alloc, state, diverge -> (
     skip input p;
     let name := read_name input p;
     skip input p;
     read_required 58 input p;
     skip input p;
-    let v := read_value input p;
+    let v := read_value (deep - 1) input p;
     file (slot_of (size_of name p)) (som.size names) table p;
     let names  := som.append name names  p.words;
     let values := som.append v    values p.words;
     skip input p;
     match read_char 44 input p with
-      | true  -> read_members names values table input p
+      | true  -> read_members deep names values table input p
       | false -> (
         read_required 125 input p;
         let value := object_of (names := names, values := values, table := table);
@@ -376,6 +399,7 @@ let read_number : bytes -> mut parser -> u32 / alloc, state, diverge :=
           | true  -> ()
           | false -> (
             let _ := read_char 45 input p;
+            ()
           );
         read_digits input p
       )

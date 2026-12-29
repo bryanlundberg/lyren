@@ -49,9 +49,10 @@ scratch copies and build each with `lyr build --dialect full`.
   Both must print `Sieve 0`. An extra batch leaves the first 5,000 flags and the
   count of 669 primes unchanged.
 - Copy [som.lyr](som.lyr) beside [json.lyr](json.lyr). In `benchmark`, give
-  `letters` alone a separate `arena 256`. With [request.json](request.json) on
-  standard input, expect `Json 0`. The reader can still count 156 operations
-  when the arena refuses to store part of a string.
+  `letters` alone a separate `arena 256`. Expect `Json 0`. The reader can still count
+  156 operations when the arena refuses to store part of a string.
+- In the same copy of [json.lyr](json.lyr), let `parse` call `read_value 2`. Expect
+  `Json 0`, since the text nests deeper than two brackets.
 
 The other languages stand beside these programs if you build them first. Take those whose
 compiler you have. A column stays empty without its program.
@@ -129,7 +130,8 @@ asks for some differences, and a comparison should know them:
   is the proof for the access behind it. `sieve` counts places for that and not numbers. An
   access in Go or in safe Rust has a check unless their compilers find the same.
 - The same proofs bound how many calls of `permute`, `queens` and `move_disks` of
-  `towers` nest, which lets [next_coda](../../../lyren/coda/README.md) compile them.
+  `towers` nest, which lets [next_coda](../../../lyren/coda/README.md) compile them
+  and `json`.
   `towers` counts the height of a pile along its calls, where the port first added one
   behind each call. The original has no such function.
 - `json` appends a part of its text to a string at once, as the original does.
@@ -137,9 +139,13 @@ asks for some differences, and a comparison should know them:
   text. An array of C++ or a slice of Rust says the same: nothing in the run
   makes it longer or puts it elsewhere. A slice is an address and a length in registers. Those
   of a vec are in the memory, and each store into an item could have changed them.
-- `json` reads its text from the standard input before it starts. As a literal in the
-  source it is longer than what Coda takes, `G9` in
-  [its limits](../../../coda/graph/README.md), and `lyr build` would go on without Coda.
+- `json` has its text in the source, as the original does: [request.lyr](request.lyr)
+  holds the bytes of [request.json](request.json) in lines of at most 84, and the program
+  puts them together before its first round.
+- The reader of `json` counts how many arrays and objects may still open, 63 at the
+  start, and calls itself with a proof of that bound. The original nests as deep as its
+  stack allows. An array gives its value where its items end, as an object does, so that
+  only the call for an item or a member waits.
 - The tree of CD cannot take a key out, since no aircraft ever leaves.
 
 To add a program write it here and put its name, its call and its answer into
