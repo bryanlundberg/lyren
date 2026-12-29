@@ -256,6 +256,8 @@ B0. Past each other [limit of a target](../README.md#limits-of-a-target) all
 three must stop with its own message. In the full dialect, `--memory 16` selects
 the [generator](../../generate/limits.md). A zero checked at each of 96 different
 `fin` types fits. The 97th gives N39 at that zero and names the types of literals.
+A tree of calls fits the parser and checker but fills the generator output.
+N39 must name the 524,288-byte S0 limit. Calling just one subtree must build.
 
 [budget.lyr](budget.lyr) runs as its own program on copies of the package
 fixture with a small [cache](../README.md#budget-of-the-cache). The CLI accepts

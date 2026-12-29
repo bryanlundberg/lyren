@@ -5,6 +5,7 @@
 // 1,600,000 bytes with their comments. The fixture lyren/build/tests/limits has a
 // library, a program and a suite over four parts, which each case writes in
 // another size.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, size)
 
@@ -31,6 +32,7 @@ let main : u32 -> u32 :=
     let _      := file_case driver dir;
     let _      := refused_cases driver dir;
     let _      := literal_types driver dir;
+    let _      := generated_size driver dir;
     let _      := comment_breaks driver dir;
     let _      := joined_limits driver dir;
     out (literal "Unit limit checks passed.\n")
@@ -214,6 +216,45 @@ let marked_function : u32 -> u32 :=
     let head  := cat (literal "let f") name input;
     let body  := cat name (literal " := 0; f") (digits (n - 1));
     cat head body (literal " ())\n")
+  )
+
+// A short source can fill the output of next_generate. Keep its input
+// fixed except for the root call. One subtree fits, both together do not.
+let generated_size : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let path := under dir "calls.lyr";
+    let head := literal "let env.core.num.(u32)\nlet id : u32 -> u32 := | x -> x\n";
+    let main := literal "let main := | () -> f0 1\n";
+    let _    := save path (cat head (call_tree 0) main);
+    let args := "\tbuild\t--dialect\tfull\t--memory\t16\tcalls.lyr\t--out\t/dev/null";
+    let (printed, err) := answered driver dir args 3;
+    let _ := ensure (length printed = 0) "Partial program on stdout.\n";
+    let _ := reports err "calls.lyr:1:1  warning[N39]";
+    let _ := reports err "limit on output (524,288 bytes of generated S0) was reached";
+    let b := buffer err;
+    let _ := ensure (text_at b "Out of fuel" 0 = size b) "Unexpected fuel report.\n";
+    let _ := edit dir "calls.lyr" "() -> f0 1" "() -> f1 1";
+    let _ := answered driver dir args 0;
+    0
+  )
+
+// 439 forks and 440 leaves of ten calls each. The binary tree keeps
+// the depth small and the number of declarations below 1,024.
+let call_tree : u32 -> u32 :=
+  | i -> (
+    let head := cat (literal "let f") (digits i) (literal " : u32 -> u32 := | x -> ");
+    match i < 439 with
+      | false -> (
+        let five := literal "id x+id x+id x+id x+id x";
+        let body := cat five (literal "+") five;
+        cat head body (lf 0)
+      )
+      | true  -> (
+        let left  := 2 * i + 1;
+        let calls := cat (digits left) (literal " x + f") (digits (left + 1));
+        let line  := cat (append head (literal "f")) calls (literal " x\n");
+        cat line (call_tree left) (call_tree (left + 1))
+      )
   )
 
 // At 96 KiB the driver cuts whole comment lines. A bare CR ends a comment
