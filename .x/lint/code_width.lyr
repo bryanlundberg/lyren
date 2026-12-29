@@ -7,7 +7,7 @@ let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, put)
 
 let env.x.lint.core.coordinates.(first_place, next_digit)
-let env.x.lint.core.width.(consume, content, fence_byte, indent, literal_byte)
+let env.x.lint.core.width.(consume, content, fence_start, indent, literal_byte)
 let env.x.lint.core.width.(foreign, foreign_block, open_fence, prose_line, read_tag)
 let env.x.lint.core.width.(markdown, other, program, rule_input)
 let env.x.lint.core.width.(block_line, check_line, leave_block, skip_line)
@@ -86,7 +86,7 @@ let prose : warning -> u32 -> u32 -> u32 :=
   | notice x line -> match x with
     | 0 -> 0
     | _ -> (
-      let (mark, count, after, _) := indentation x 1;
+      let (mark, count, after, _) := fence x 1;
       match mark with
         | 0 -> prose notice (rest after) (line + 1)
         | _ -> match open_fence count after with
@@ -103,7 +103,7 @@ let block : warning -> u32 -> u32 -> language -> u32 -> u32 -> u32 :=
     | 0  -> 0
     | 10 -> block notice mark count holds (next 0) (line + 1)
     | _  -> (
-      let (found, n, after, col) := fence 0 0 x 1;
+      let (found, n, after, col) := fence x 1;
       match block_line holds mark count found n after with
         | leave_block -> prose notice (rest after) (line + 1)
         | skip_line   -> block notice mark count holds (rest after) (line + 1)
@@ -116,23 +116,24 @@ let block : warning -> u32 -> u32 -> language -> u32 -> u32 -> u32 :=
         )
     )
 
-// Skip the spaces of a line and count the marks behind them. Return the mark,
-// their number, the byte behind them and its column.
-let fence : u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
-  | mark count x col -> (
-    let (step, found, n) := fence_byte mark count x;
-    match step with
-      | indent  -> indentation (next 0) (col + 1)
-      | consume -> fence found n (next 0) (col + 1)
-      | content -> (mark, count, x, col)
-  )
+// Indentation contributes to the column, never to the mark count.
+// Stop at the first different byte, including a space after a mark.
+let fence : u32 -> u32 -> (u32, u32, u32, u32) :=
+  | x col -> match fence_start x with
+    | content -> (0, 0, x, col)
+    | indent  -> (
+      let (after, end) := run x (next 0) (col + 1);
+      fence after end
+    )
+    | consume -> (
+      let (after, end) := run x (next 0) (col + 1);
+      (x, end - col, after, end)
+    )
 
-// Once the reader accepts a space, consume the rest of that run in
-// the stream. Pass the first different byte back without reading ahead.
-let indentation : u32 -> u32 -> (u32, u32, u32, u32) :=
-  | x col -> match x with
-    | 32 -> indentation (next 0) (col + 1)
-    | _  -> fence 0 0 x col
+let run : u32 -> u32 -> u32 -> (u32, u32) :=
+  | byte x col -> match x with
+    | _ when x = byte -> run byte (next 0) (col + 1)
+    | _               -> (x, col)
 
 // Read the word behind the marks. Return its language and the next line.
 let marked : u32 -> u32 -> (language, u32) :=

@@ -74,8 +74,9 @@ done | "$lyr" exec .x/lint/code_width.lyr | cmp - <(
 The [width rule](code_width.lyr) must finish a batch in one process.
 Allocating a variant for each space or each letter of a fence tag can
 exhaust the arena even when no file has a finding. Run this in Bash to
-check both paths. Each invocation must exit successfully and write exactly
-one zero byte per file.
+check both paths and long runs of identical fence marks. Testing each
+mark separately used to exhaust fuel after 58 files. Each invocation must
+exit successfully and write exactly one zero byte per file.
 
 ```bash
 set -eo pipefail
@@ -83,7 +84,9 @@ lyr=$(cat .work/boot-path)
 printf -v spaces '%79s\n' {1..125}
 printf -v tags '~~~lyren\n~~~\n%.0s' {1..750}
 printf -v limit '%65535s' ''
-for text in "$spaces" "$tags" "$limit"; do
+printf -v ticks '`%.0s' {1..65535}
+printf -v tildes '~%.0s' {1..65535}
+for text in "$spaces" "$tags" "$limit" "$ticks" "$tildes"; do
   for i in {1..100}; do
     printf 'notes.md\0%s\0' "$text"
   done | "$lyr" exec .x/lint/code_width.lyr | cmp - <(printf '\0%.0s' {1..100})

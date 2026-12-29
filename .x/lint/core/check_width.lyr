@@ -11,8 +11,8 @@ let env.core.(
 let env.width.(
   open_fence, prose_line, read_tag, foreign_block, block_line, check_line, closes,
   leave_block, skip_line, code, crlf, ignore, newline, scan_byte, tail_byte, consume,
-  content, indent, fence_byte, foreign, lyren, lyren_byte, more, opened, tag_byte,
-  file_kind, input, markdown, other, program, literal_byte, rule_input
+  content, indent, fence_byte, fence_start, foreign, lyren, lyren_byte, more, opened,
+  tag_byte, file_kind, input, markdown, other, program, literal_byte, rule_input
 )
 let env.std.host.(exit, failure, success)
 
@@ -87,7 +87,7 @@ let tags : () -> exit :=
 // Compare the streaming transitions with the literal for every byte
 // at each position, the delimiter and one position past the tag.
 let all_tags : u32 -> ref (slice u8) -> exit :=
-  | 0 _ -> prefixes ()
+  | 0 _ -> starts 256
   | left tag -> (
     let i := div (left - 1) 256;
     let x := rem (left - 1) 256;
@@ -96,6 +96,23 @@ let all_tags : u32 -> ref (slice u8) -> exit :=
       | ((opened, 0, foreign), (opened, 0, foreign))        -> all_tags (left - 1) tag
       | ((opened, 0, lyren),   (opened, 0, lyren))          -> all_tags (left - 1) tag
       | _                                                   -> failure 7
+  )
+
+// Only a space, backtick or tilde can begin a run in the stream.
+let starts : u32 -> exit :=
+  | 0    -> prefixes ()
+  | left -> (
+    let x        := left - 1;
+    let expected := match x with
+      | 32  -> indent
+      | 96  -> consume
+      | 126 -> consume
+      | _   -> content;
+    match (expected, fence_start x) with
+      | (indent, indent)   -> starts (left - 1)
+      | (consume, consume) -> starts (left - 1)
+      | (content, content) -> starts (left - 1)
+      | _                  -> failure 17
   )
 
 // A tab starts the content. A space after a mark ends the run.
