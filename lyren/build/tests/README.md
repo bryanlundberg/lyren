@@ -294,59 +294,9 @@ before publication. Both workspaces must run the captured program. In
 
 ### Check a large eviction reply
 
-The [row iterator](../capacity/entries.lyr) returns an index. Allocating
-a record per entry left too little room for the last paths in this case.
-Run [evict](../evict.lyr) with its declared memory and the following input.
-End each line with LF.
-
-1. Write `1`, a tab and `/w/`, then one empty line for the graph.
-2. Write the 20,500 notes `linked/00000` through `linked/20499` in order,
-   then one empty line.
-3. Write one line per file in reverse order, from `1 /w/linked/20499`
-   through `1 /w/linked/00000`.
-
-Expect exit zero. Only the newest file fits. The first line is `20499`,
-a tab and `20499`. Then come `1`, `linked/20499` and an empty line.
-The 20,499 paths run from `/w/linked/20498` down to `/w/linked/00000`,
-each followed by a zero byte. The complete reply has 328,012 bytes.
-Check the exit status and every path even if the first line is right.
-
-Repeat with 21,000 notes and files ending at `linked/20999`. Both counts
-on the first line are now `20999`. The first path is `/w/linked/20998`
-and the complete reply has 336,012 bytes. Copying each path before
-printing it stopped partway through this reply. Only key offsets need
-to wait for the last pass.
-
-Use 22,000 notes and files ending at `linked/21999`. Expect
-`21999` in both fields and 352,012 bytes in all. Copying file names for
-table lookups left the reply incomplete. Each use note still has to find
-its entry when the file name is a span of the listing.
-
-Repeat with 23,500 notes and files. Both counts must be `23499` and
-the retained note must be `linked/23499`. Expect 376,012 bytes. Keeping
-a separate list of copied notes exhausted the filter before it could
-print even the first line.
-
-For 40,000 notes and files, add `1 /w/.config/use.log` before the file
-listing, after its empty separator. The log stays and fills the budget.
-Both counts are `40000`. Expect `1`, an empty line, then 40,000 paths
-from `/w/linked/39999` down to `/w/linked/00000`, each with a zero byte.
-The reply has 640,015 bytes. Ordering these entries exhausted the filter
-even though none of them could fit.
-
-Repeat the 40,000-file case without the log file. Expect both counts to
-be `39999`, then `1`, `linked/39999`, an empty line and paths starting at
-`/w/linked/39998`. The reply has 640,012 bytes. Ranking every pair of
-runs exhausted the filter when only the last candidate could stay.
-
-Now give that newest file 1,025 bytes. Even though an older file could
-fit on its own, the filter must release all 40,000 entries in this case.
-Expect 40,001 KiB released, a budget of one and no retained notes.
-
-With budget zero, root `/w/`, empty graph and no notes, list the one-byte
-files `1 /w/linked/000000` through `1 /w/linked/119999` in order. Expect
-both counts to be 120,000, then zero, an empty line and every path in order.
-Expect 2,040,017 bytes including each path's final zero byte.
+See [large eviction replies](eviction.md) for complete output checks
+with a single survivor, no survivors and a budget that requires ranking
+the whole set.
 
 ### Check a wrapped total
 

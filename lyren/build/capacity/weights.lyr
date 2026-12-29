@@ -143,15 +143,98 @@ let {pub} release_pending :
     option progress / state :=
   | _ cells _ current first_only row  -> release_row cells row current
   | _ _ _ _ full_order _              -> none
-  | count cells budget current _ last -> drain count cells budget current last
+  | count cells budget current _ last -> drain count cells budget current last 0
 
 let drain :
-  u32 -> mut (slice u8) -> u32 -> progress -> u32 -> option progress / state :=
-  | _ _ budget current _ when current.remaining ≤ budget -> some current
-  | 0 _     _ current 4294967295 -> some current
-  | 0 cells _ current last       -> release_row cells last current
-  | left cells budget current last -> match candidate_at cells (left - 1) with
-    | row when row = last -> drain (left - 1) cells budget current last
-    | row -> match release_row cells row current with
-      | none      -> none
-      | some next -> drain (left - 1) cells budget next last
+  u32 -> mut (slice u8) -> u32 -> progress -> u32 -> u32 -> option progress / state :=
+  | _ _ budget current _ _ when current.remaining ≤ budget -> some current
+  | 0 _ _ current 4294967295 _ -> some current
+  | 0 cells _ current last _   -> release_row cells last current
+  | left cells budget current last base ->
+    match candidate_at cells (base + left - 1) with
+      | row when row = last -> drain (left - 1) cells budget current last base
+      | row -> match release_row cells row current with
+        | none      -> none
+        | some next -> drain (left - 1) cells budget next last base
+
+// The table has two rows per file plus one. Each candidate needs at
+// least one file, so [0, count) and [count, 2 * count) both fit in
+// the key column. Swap their roles when the run width doubles.
+let {pub} runs := (
+  count  : u32,
+  width  : u32,
+  base   : u32,
+  left   : u32,
+  middle : u32,
+  right  : u32,
+  end    : u32,
+  out    : u32,
+)
+
+let {pub} start_merge : u32 -> runs :=
+  | count -> pair_of_runs count 1 0 0
+
+let pair_of_runs : u32 -> u32 -> u32 -> u32 -> runs :=
+  | count width base at -> (
+    let mid := bound (at + width) count;
+    runs (
+      count  := count,
+      width  := width,
+      base   := base,
+      left   := at,
+      middle := mid,
+      right  := mid,
+      end    := bound (mid + width) count,
+      out    := at,
+    )
+  )
+
+let bound : u32 -> u32 -> u32 :=
+  | at count when at < count -> at
+  | _ count -> count
+
+// Emit newest first so drain reads the oldest candidate first.
+// Never compare an exhausted run, including an unpaired final run.
+let {pub} merge_step :
+  ref (slice u8) -> ref (slice u8) -> runs -> option (u32, u32, runs) :=
+  | cells input r when r.width < r.count -> (
+    let (row, left, right) := choose cells input r;
+    let slot := r.count - r.base + r.out;
+    some (slot, row, advance r left right)
+  )
+  | _ _ _ -> none
+
+let choose : ref (slice u8) -> ref (slice u8) -> runs -> (u32, u32, u32) :=
+  | cells input r when r.left < r.middle -> (
+    let a := candidate_at cells (r.base + r.left);
+    match r.right with
+      | i when i < r.end -> (
+        let b := candidate_at cells (r.base + i);
+        match entries.precedes cells input entries.newest_first a b with
+          | true  -> (a, r.left + 1, i)
+          | false -> (b, r.left, i + 1)
+      )
+      | _                -> (a, r.left + 1, r.right)
+  )
+  | cells _ r -> (candidate_at cells (r.base + r.right), r.left, r.right + 1)
+
+let advance : runs -> u32 -> u32 -> runs :=
+  | r left right when r.out + 1 < r.end ->
+    runs (
+      count  := r.count,
+      width  := r.width,
+      base   := r.base,
+      left   := left,
+      middle := r.middle,
+      right  := right,
+      end    := r.end,
+      out    := r.out + 1,
+    )
+  | r _ _ when r.end < r.count -> pair_of_runs r.count r.width r.base r.end
+  | r _ _ -> pair_of_runs r.count (r.width * 2) (r.count - r.base) 0
+
+let {pub} release_ranked :
+  mut (slice u8) -> u32 -> progress -> runs -> option progress / state :=
+  | cells budget current r when r.count ≤ r.width ->
+    drain r.count cells budget current 4294967295 r.base
+  | _ _ _ _ -> none

@@ -36,19 +36,18 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, size)
 let env.package.capacity.entries.(
-  active_target, b0_files, below, count_start, deep, defer_key, delimiter, direction,
-  entry_mark, entry_word, file_action, flatten_package, foreign, graph_end, graph_row,
-  has_key, has_output, header_span, in_graph, keep_file, kept, key_last, key_start,
-  kib_sum, listed_file, listed_row, lookup, mark_note, mark_present, may_go, name_size,
-  name_start, named, native_files, next_entry, next_use, note_in,
-  notes_end, oldest_first, opposite, owner_in, path_note, place_in, precedes, prefix_in,
-  print_now, product_note, products, products_of, record_file,
-  retained_note, root_rows, row_span, settled, standing, stays, table_space, top,
-  use_number, view, wasm_files, whole_graph,
+  active_target, b0_files, below, count_start, deep, defer_key, delimiter, entry_mark,
+  entry_word, file_action, flatten_package, foreign, graph_end, graph_row, has_key,
+  has_output, header_span, in_graph, keep_file, kept, key_last, key_start, kib_sum,
+  listed_file, listed_row, lookup, mark_note, mark_present, may_go, name_size,
+  name_start, named, native_files, next_entry, next_use, note_in, notes_end, owner_in,
+  path_note, place_in, prefix_in, print_now, product_note, products, products_of,
+  record_file, retained_note, root_rows, row_span, save_index, settled, standing, stays,
+  table_space, top, use_number, view, wasm_files, whole_graph,
 )
 let env.package.capacity.weights.(
-  add_candidate, candidate_at, empty, full_order, include_size, order_for, over_budget,
-  progress, release_pending, release_row, select_row, start_release, totals,
+  add_candidate, empty, full_order, include_size, merge_step, order_for, progress,
+  release_pending, release_ranked, runs, select_row, start_merge, start_release, totals,
 )
 let env.std.io.input.(all, fill, more)
 let env.std.io.print
@@ -81,18 +80,16 @@ let answer : bytes -> u32 :=
     let (pending, tally) := weighed entries budget seen 0 0 empty;
     let current := start_release tally;
     let mode    := order_for tally budget;
-    let result  := match mode with
-      | full_order -> released entries budget current
-        (sorted entries oldest_first (candidates entries 0 pending []))
+    let (valid, result) := match mode with
+      | full_order -> ranked entries budget current (start_merge pending)
       | _ -> (
         let table (cells := cells, ..) := entries;
         let row := select_row cells input mode pending;
-        let (valid, done) := release_pending pending cells budget current mode row;
-        let _ := match valid with
-          | false -> write 256
-          | true  -> 0;
-        done
+        release_pending pending cells budget current mode row
       );
+    let _ := match valid with
+      | false -> write 256
+      | true  -> 0;
     let progress (remaining := left, count := count, freed := kib) := result;
     let _ := print.decimal count;
     let _ := write 9;
@@ -316,65 +313,18 @@ let config_entry : bytes -> u32 -> u32 -> bytes -> u32 -> view -> u32 -> standin
     | _ when budget = 0 -> may_go
     | _                 -> named seen (entry_word cells row in_graph)
 
-// Only ranking still needs a list.
-let candidates : table -> u32 -> u32 -> [u32] -> [u32] :=
-  | entries i count acc -> match i with
-    | _ when i < count -> (
-      let table (cells := cells, ..) := entries;
-      candidates entries (i + 1) count [candidate_at cells i, ..acc]
-    )
-    | _                -> acc
-
-// Prepend rows in reverse order to build the requested order directly.
-let sorted : table -> direction -> [u32] -> [u32] :=
-  | entries order open -> match open with
-    | [] -> []
-    | [_, ..rest] -> match rest with
-      | [] -> open
-      | [_, .._] -> (
-        let (left, right) := halves open [] [];
-        let input  := opposite order;
-        let first  := sorted entries input left;
-        let second := sorted entries input right;
-        merged entries input first second []
-      )
-
-let halves : [u32] -> [u32] -> [u32] -> ([u32], [u32]) :=
-  | open left right -> match open with
-    | []              -> (left, right)
-    | [first, ..rest] -> halves rest right [first, ..left]
-
-let merged : table -> direction -> [u32] -> [u32] -> [u32] -> [u32] :=
-  | entries order left right acc -> match left with
-    | [] -> onto acc right
-    | [one, ..after_one] -> match right with
-      | [] -> onto acc left
-      | [other, ..after_other] -> (
-        let table (input := input, cells := cells, ..) := entries;
-        match precedes cells input order one other with
-          | false -> merged entries order left after_other [other, ..acc]
-          | true  -> merged entries order after_one right [one, ..acc]
-      )
-
-// The rows of a list, the last one first, in front of another list.
-let onto : [u32] -> [u32] -> [u32] :=
-  | rows last_first -> match last_first with
-    | []              -> rows
-    | [first, ..rest] -> onto [first, ..rows] rest
-
-let released : table -> u32 -> progress -> [u32] -> progress :=
-  | entries budget current open -> match open with
-    | [] -> current
-    | [row, ..rest] -> match over_budget current budget with
-      | false -> current
-      | true  -> (
-        let table (cells := cells, ..) := entries;
-        let (valid, next) := release_row cells row current;
-        let _ := match valid with
-          | false -> write 256
-          | true  -> 0;
-        released entries budget next rest
-      )
+// The full module can read both buffers or update just the table.
+// Finish each comparison before writing the selected row.
+let ranked : table -> u32 -> progress -> runs -> (bool, progress) :=
+  | entries budget current order -> (
+    let table (input := input, cells := cells, ..) := entries;
+    let (ready, (slot, row, next)) := merge_step cells input order;
+    match ready with
+      | false -> release_ranked cells budget current order
+      | true  -> match save_index cells slot row with
+        | 4294967295 -> (false, current)
+        | _          -> ranked entries budget current next
+  )
 
 let print_state : view -> u32 -> u32 -> u32 :=
   | seen budget sum -> match settled seen budget sum with
