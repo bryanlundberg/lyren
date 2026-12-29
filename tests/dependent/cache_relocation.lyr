@@ -1,0 +1,412 @@
+// After numbers.lyr, words.lyr and cache_streams.lyr. Each prefix ends
+// just before an instruction block. The runtime is the first kept block.
+// Moving past a discarded definition changes only the original cursor.
+let prefix : type 0 := (
+  | beginning
+  | discard (prefix, nat)
+  | retain  (prefix, nat)
+)
+
+let raw :=
+  | (p : prefix) : nat ->
+    elim (| (q : prefix) -> nat) 0 (| (r : (prefix, nat)) (n : nat) -> n + r.1) (
+      | (r : (prefix, nat)) (n : nat) -> n + r.1
+    ) p
+
+// An independent description of the live layout, nearest block first.
+let widths :=
+  | (p : prefix) : stream ->
+    elim (| (q : prefix) -> stream) nil (| (r : (prefix, nat)) (ns : stream) -> ns) (
+      | (r : (prefix, nat)) (ns : stream) -> more (r.1, ns)
+    ) p
+
+let total :=
+  | (ns : stream) : nat ->
+    elim (| (ms : stream) -> nat) 0 (| (r : (nat, stream)) (n : nat) -> n + r.0) ns
+
+// shake_index sets dst to dst + end - first on a live row.
+let index :=
+  | (p : prefix) : nat ->
+    elim (| (q : prefix) -> nat) 0 (| (r : (prefix, nat)) (dst : nat) -> dst) (
+      | (r : (prefix, nat)) (dst : nat) -> sub 32 (add 32 dst (raw r.0 + r.1)) (raw r.0)
+    ) p
+
+let capacity :=
+  | (n : nat) : type 0 -> n + n < two 32
+
+let cancel := opaque
+  | (x y n : nat) (e : x + n = y + n) : x = y ->
+    same_number x y (at_most e) (at_least e)
+
+let advance := opaque
+  | (first n dst : nat) (down : dst ≤ first) (room : capacity (first + n))
+    : sub 32 (add 32 dst (first + n)) first = dst + n ->
+      cancel (sub 32 (add 32 dst (first + n)) first) (dst + n) first (
+        meaning (
+          exact_sub 32 (
+            exact_add 32 (itself dst) (itself (first + n)) (down + room)
+          ) (itself first) refl (down + room)
+        )
+      )
+
+let placement :=
+  | (p : prefix) : type 0 ->
+    capacity (raw p) -> (index p = total (widths p), index p ≤ raw p)
+
+let placed := opaque
+  | (p : prefix) : placement p ->
+    elim placement (| h -> (refl, refl)) (
+      | (r : (prefix, nat)) (ih : placement r.0) (h : capacity (raw (discard r))) -> (
+        (ih h).0,
+        (ih h).1
+      )
+    ) (
+      | (r : (prefix, nat)) (ih : placement r.0) (h : capacity (raw (retain r))) -> (
+        chained (advance (raw r.0) r.1 (index r.0) (ih h).1 h) (extended (ih h).0 r.1),
+        at_most (advance (raw r.0) r.1 (index r.0) (ih h).1 h) + (ih h).1
+      )
+    ) p
+
+// Unsigned range test in move_code. A target before the start wraps
+// to a large distance. It must use the table even for a backward jump.
+let choose :=
+  | (x y left right : nat) (test : compared x y) : nat ->
+    elim (
+      | (c : compared x y) -> nat
+    ) (| (h : x ≤ y) -> left) (| (h : y < x) -> right) test
+
+let select :=
+  | (x y left right : nat) : nat -> choose x y left right (compare x y)
+
+let lower := opaque
+  | (x y left right : nat) (ok : x ≤ y) : select x y left right = left ->
+    elim (
+      | (c : compared x y) -> choose x y left right c = left
+    ) (| (h : x ≤ y) -> refl) (
+      | (h : y < x) -> elim (| (bad : 1 ≤ 0) -> right = left) (ok + h)
+    ) (compare x y)
+
+let greater := opaque
+  | (x y left right : nat) (ok : y < x) : select x y left right = right ->
+    elim (| (c : compared x y) -> choose x y left right c = right) (
+      | (h : x ≤ y) -> elim (| (bad : 1 ≤ 0) -> left = right) (ok + h)
+    ) (| (h : y < x) -> refl) (compare x y)
+
+let inside :=
+  | (first n x : nat) : type 0 -> (first ≤ x, x < first + n)
+
+let away :=
+  | (first n x : nat) : type 0 -> (
+    | earlier (x < first)
+    | later   (first + n ≤ x)
+  )
+
+let nearby := opaque
+  | (first n x : nat) (in_range : inside first n x) (fit : x < two 32)
+    : sub 32 x first < n ->
+      at_most (meaning (exact_sub 32 (itself x) (itself first) in_range.0 fit))
+        + in_range.1
+
+let beyond := opaque
+  | (first n x : nat) (out : away first n x) (fit : x < two 32)
+    (space : first + n < two 32) : n ≤ sub 32 x first ->
+      elim (| (side : away first n x) -> n ≤ sub 32 x first) (
+        | (h : x < first) ->
+          at_least (
+            meaning (
+              exact_wrap 32 (difference (itself (x + two 32)) (itself first) space) h
+            )
+          ) + space
+      ) (
+        | (h : first + n ≤ x) ->
+          at_least (meaning (exact_sub 32 (itself x) (itself first) h fit)) + h
+      ) out
+
+let down :=
+  | (p : prefix) : nat -> sub 32 (raw p) (index p)
+
+let moved := opaque
+  | (p : prefix) (k : nat) (room : capacity (raw p + k))
+    : sub 32 (raw p + k) (down p) = total (widths p) + k ->
+      chained (
+        cancel (sub 32 (raw p + k) (down p)) (index p + k) (down p) (
+          agreed (
+            meaning (
+              exact_sub 32 (itself (raw p + k)) (itself (down p)) (
+                at_most (
+                  meaning (
+                    exact_sub 32 (itself (raw p)) (
+                      itself (index p)
+                    ) (placed p room).1 room
+                  )
+                )
+              ) room
+            )
+          ) (
+            extended (
+              meaning (
+                exact_sub 32 (itself (raw p)) (itself (index p)) (placed p room).1 room
+              )
+            ) k
+          )
+        )
+      ) (extended (placed p room).0 k)
+
+// move_code reads the opcode and word before storing the five-byte row.
+// The first byte of the next unread instruction bounds the whole write.
+let read_at :=
+  | (rows : nat) (p : prefix) (k : nat) : nat ->
+    add 32 rows (mul 32 (add 32 (raw p) k) 5)
+
+let write_at :=
+  | (rows : nat) (p : prefix) (k : nat) : nat ->
+    sub 32 (read_at rows p k) (mul 32 (down p) 5)
+
+let read_exact := opaque
+  | (rows : nat) (p : prefix) (k : nat) (room : rows + (raw p + k) * 5 < two 32)
+    : means (read_at rows p k) (rows + (raw p + k) * 5) 0 ->
+      exact_add 32 (itself rows) (
+        exact_mul 32 (exact_add 32 (itself (raw p)) (itself k) room) (itself 5) room
+      ) room
+
+let write_exact := opaque
+  | (rows : nat) (p : prefix) (k : nat) (room : rows + (raw p + k) * 5 < two 32)
+    : write_at rows p k = rows + (index p + k) * 5 ->
+      cancel (write_at rows p k) (rows + (index p + k) * 5) (raw p * 5) (
+        meaning (
+          exact_sub 32 (read_exact rows p k room) (
+            exact_mul 32 (
+              exact_sub 32 (itself (raw p)) (itself (index p)) (placed p room).1 room
+            ) (itself 5) room
+          ) refl room
+        )
+      )
+
+let unread := opaque
+  | (rows : nat) (p : prefix) (k : nat) (room : rows + (raw p + k + 1) * 5 < two 32)
+    : (rows ≤ write_at rows p k, write_at rows p k + 5 ≤ read_at rows p (k + 1)) -> (
+      at_least (write_exact rows p k room),
+      at_most (write_exact rows p k room)
+        + 5 * (placed p room).1
+        + at_least (meaning (read_exact rows p (k + 1) room))
+    )
+
+// move_code first checks the opcode, then the runtime boundary and
+// finally the half-open interval of the function that owns the operand.
+let block := (p : prefix, (n : nat, capacity (raw p + n)))
+
+let patch :=
+  | (table : nat -> nat) (b : block) (arg : nat) : nat ->
+    select (sub 32 arg (raw b.0) + 1) b.1.0 (sub 32 arg (down b.0)) (table arg)
+
+let branch :=
+  | (base : nat) (table : nat -> nat) (b : block) (arg : nat) : nat ->
+    select (arg + 1) base arg (patch table b arg)
+
+let relocate :=
+  | (base : nat) (table : nat -> nat) (b : block) (op arg : nat) : nat ->
+    select (sub 32 op 12) 2 (branch base table b arg) arg
+
+let active := opaque
+  | (base : nat) (table : nat -> nat) (b : block) (op arg : nat) (jump : inside 12 3 op)
+    (user : base ≤ arg) : relocate base table b op arg = patch table b arg ->
+      chained (
+        lower (sub 32 op 12) 2 (branch base table b arg) arg (
+          nearby 12 3 op jump jump.1
+        )
+      ) (greater (arg + 1) base arg (patch table b arg) user)
+
+let same_literal := opaque
+  | (base : nat) (table : nat -> nat) (b : block) (op arg : nat) (other : away 12 3 op)
+    (byte : op < 256) : relocate base table b op arg = arg ->
+      greater (sub 32 op 12) 2 (branch base table b arg) arg (
+        beyond 12 3 op other byte refl
+      )
+
+let same_runtime := opaque
+  | (base : nat) (table : nat -> nat) (b : block) (op arg : nat) (jump : inside 12 3 op)
+    (helper : arg < base) : relocate base table b op arg = arg ->
+      chained (
+        lower (sub 32 op 12) 2 (branch base table b arg) arg (
+          nearby 12 3 op jump jump.1
+        )
+      ) (lower (arg + 1) base arg (patch table b arg) helper)
+
+let within_block := opaque
+  | (base : nat) (table : nat -> nat) (b : block) (op k : nat) (jump : inside 12 3 op)
+    (user : base ≤ raw b.0 + k) (offset : k < b.1.0)
+    : relocate base table b op (raw b.0 + k) = total (widths b.0) + k ->
+      chained (active base table b op (raw b.0 + k) jump user) (
+        chained (
+          lower (
+            sub 32 (raw b.0 + k) (raw b.0) + 1
+          ) b.1.0 (sub 32 (raw b.0 + k) (down b.0)) (table (raw b.0 + k)) (
+            nearby (raw b.0) b.1.0 (raw b.0 + k) (refl, offset) (offset + b.1.1)
+          )
+        ) (moved b.0 k (2 * offset + b.1.1))
+      )
+
+let across_blocks := opaque
+  | (base : nat) (table : nat -> nat) (b : block) (op : nat) (to : prefix)
+    (jump : inside 12 3 op) (user : base ≤ raw to)
+    (other : away (raw b.0) b.1.0 (raw to)) (room : capacity (raw to))
+    (saved : table (raw to) = index to)
+    : relocate base table b op (raw to) = total (widths to) ->
+      chained (active base table b op (raw to) jump user) (
+        chained (
+          greater (
+            sub 32 (raw to) (raw b.0) + 1
+          ) b.1.0 (sub 32 (raw to) (down b.0)) (table (raw to)) (
+            beyond (raw b.0) b.1.0 (raw to) other room b.1.1
+          )
+        ) (chained saved (placed to room).0)
+      )
+
+// A logical operand is the surviving widths before the destination
+// and an offset. Constants and runtime addresses use the empty prefix.
+let target := (stream, nat)
+
+let resolve :=
+  | (t : target) : nat -> total t.0 + t.1
+
+// Each of the four cases above supplies this equality for one instruction.
+// Keep the native and logical operands separate throughout the copy.
+let row := (nat, (v : nat, (t : target, v = resolve t)))
+
+let literal :=
+  | (base : nat) (table : nat -> nat) (b : block) (op arg : nat) (other : away 12 3 op)
+    (byte : op < 256) : row -> (
+      op,
+      (
+        relocate base table b op arg,
+        ((nil, arg), same_literal base table b op arg other byte)
+      )
+    )
+
+let helper :=
+  | (base : nat) (table : nat -> nat) (b : block) (op arg : nat) (jump : inside 12 3 op)
+    (known : arg < base) : row -> (
+      op,
+      (
+        relocate base table b op arg,
+        ((nil, arg), same_runtime base table b op arg jump known)
+      )
+    )
+
+let crossing :=
+  | (base : nat) (table : nat -> nat) (b : block) (op : nat) (to : prefix)
+    (jump : inside 12 3 op) (user : base ≤ raw to)
+    (other : away (raw b.0) b.1.0 (raw to)) (room : capacity (raw to))
+    (saved : table (raw to) = index to) : row -> (
+      op,
+      (
+        relocate base table b op (raw to),
+        ((widths to, 0), across_blocks base table b op to jump user other room saved)
+      )
+    )
+
+let internal :=
+  | (base : nat) (table : nat -> nat) (b : block) (op k : nat) (jump : inside 12 3 op)
+    (user : base ≤ raw b.0 + k) (offset : k < b.1.0) : row -> (
+      op,
+      (
+        relocate base table b op (raw b.0 + k),
+        ((widths b.0, k), within_block base table b op k jump user offset)
+      )
+    )
+
+let image    := seq (nat, nat)
+
+let symbolic := seq (nat, target)
+
+let copy :=
+  | (xs : seq row) : image ->
+    elim (| (ys : seq row) -> image) nil (
+      | (r : (row, seq row)) (tail : image) -> more ((r.0.0, r.0.1.0), tail)
+    ) xs
+
+let symbols :=
+  | (xs : seq row) : symbolic ->
+    elim (| (ys : seq row) -> symbolic) nil (
+      | (r : (row, seq row)) (tail : symbolic) -> more ((r.0.0, r.0.1.1.0), tail)
+    ) xs
+
+let assemble :=
+  | (xs : symbolic) : image ->
+    elim (| (ys : symbolic) -> image) nil (
+      | (r : ((nat, target), symbolic)) (tail : image) ->
+        more ((r.0.0, resolve r.0.1), tail)
+    ) xs
+
+let copy_law :=
+  | (xs : seq row) : type 0 -> copy xs = assemble (symbols xs)
+
+let copy_sound := opaque
+  | (xs : seq row) : copy_law xs ->
+    elim (copy_law) refl (
+      | (r : (row, seq row)) (ih : copy_law r.1) -> (
+        | i -> more ((r.0.0, r.0.1.1.1 i), ih i)
+      )
+    ) xs
+
+// With the same header and encoder, equal symbolic live streams give
+// byte-identical B0 images even when both raw address maps changed.
+let spelled := opaque
+  | (encode : image -> stream) (xs : seq row)
+    : encode (copy xs) = encode (assemble (symbols xs)) -> (
+      | i -> encode (copy_sound xs i)
+    )
+
+let rebuilt := opaque
+  | (encode : image -> stream) (old now : seq row) (agree : symbols old = symbols now)
+    : encode (copy old) = encode (copy now) ->
+      elim (
+        | (target : stream) (h : encode (copy now) = target) ->
+          encode (copy old) = target -> encode (copy old) = encode (copy now)
+      ) (| h -> h) (spelled encode now) (
+        elim (
+          | (s : symbolic) (path : symbols old = s) ->
+            encode (copy old) = encode (assemble s)
+        ) (spelled encode old) agree
+      )
+
+// Two kept functions with arbitrary discarded code before and between
+// them. Each cross-function operand uses the recorded destination of its
+// own target. The three instructions exercise all three branch opcodes.
+let example_first :=
+  | (n : nat) : prefix -> discard (retain (beginning, 4), n)
+
+let example_second :=
+  | (n m : nat) : prefix -> discard (retain (example_first n, 3), m)
+
+let example_rows :=
+  | (n m : nat) (room : capacity (n + m + 9)) : seq row ->
+    more (
+      internal 4 (| (pc : nat) -> 0) (
+        example_first n,
+        (3, room)
+      ) 13 2 (refl, refl) refl refl,
+      more (
+        crossing 4 (
+          | (pc : nat) -> index (example_second n m)
+        ) (
+          example_first n,
+          (3, room)
+        ) 12 (example_second n m) (refl, refl) refl (later refl) room refl,
+        more (
+          crossing 4 (
+            | (pc : nat) -> index (example_first n)
+          ) (
+            example_second n m,
+            (2, room)
+          ) 14 (example_first n) (refl, refl) refl (earlier refl) room refl,
+          nil
+        )
+      )
+    )
+
+let two_layouts := opaque
+  | (encode : image -> stream) (n m x y : nat) (a : capacity (n + m + 9))
+    (b : capacity (x + y + 9))
+    : encode (copy (example_rows n m a)) = encode (copy (example_rows x y b)) ->
+      rebuilt encode (example_rows n m a) (example_rows x y b) refl

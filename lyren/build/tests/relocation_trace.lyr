@@ -1,0 +1,48 @@
+// Private C0 entry. Snapshot the index and patched code before the first
+// move_code. The last record is the ordinary output of b0_entry.lyr.
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let b     := alloc arena_size;
+    let count := compile_unit b;
+    flush (b, (image_magic, instruction_rows + count * 5))
+  )
+
+let trace_layout : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b base count size -> (
+    let h := alloc 16;
+    let _ := save h 0  base;
+    let _ := save h 4  count;
+    let _ := save h 8  size;
+    let _ := save h 12 instruction_rows;
+    let _ := flush (h, 0, 16);
+    let _ := trace_places b h 0 count;
+    let _ := flush (b, image_magic, instruction_rows + count * 5);
+    move_code b 0 base base 0 0
+  )
+
+// Wrap the two loads and two stores in move_code, in execution order.
+let trace_at : u32 -> u32 :=
+  | at -> (
+    let h := alloc 4;
+    let _ := save h 0 at;
+    let _ := flush (h, 0, 4);
+    at
+  )
+
+// Only marked function starts have entries. Never export the spent
+// source bytes occupying the other slots. User destinations follow the
+// nonempty runtime, so zero is unambiguous on these programs.
+let trace_places : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b h i count -> match i = count with
+    | true  -> 0
+    | false -> (
+      let dst := match get (b, live_rows + i) with
+        | 0 -> 0
+        | _ -> word b (4 * i);
+      let _ := save h 0 dst;
+      let _ := flush (h, 0, 4);
+      trace_places b h (i + 1) count
+    )

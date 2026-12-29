@@ -197,8 +197,74 @@ restoration and a fresh build in that order.
 The proof starts with decoded segments and logical function identities.
 It assumes that the native scan represents the relevant edges, that each
 source span belongs to the stated entry and that erasure preserves other
-entries. Relating actual C0 emission and relocation to `compile_live`, byte
-offsets to segments and the saved image to its original build remains open.
+entries. The next proof covers the relocation step of C0 emission.
+
+## Relocation after an unused edit
+
+In the [relocation proof](../../../tests/dependent/cache_relocation.lyr),
+`placed` shows that the destination computed by
+[`shake_index`](../../bootstrap/c0/core/emit.lyr) is the sum of the retained
+widths and never exceeds the original position. Twice the raw instruction
+count must fit in a u32 so the intermediate addition fits too. Both
+[C0](../../bootstrap/c0/core/layout.lyr) and
+[wide C0](../../bootstrap/c0/core/layout_wide.lyr) have lower limits.
+
+Given room for the raw image, `write_exact` derives the destination byte
+offset from the u32 expressions in `move_code`. The `unread` proof bounds
+the five-byte write between the start of the instruction array and the
+next unread row. Even when a row stays in place, `move_code` reads both
+the opcode and the word before storing either.
+
+The model follows the unsigned tests in `move_code`. A fixed operand or a
+runtime address stays unchanged. A local branch keeps its offset within
+the moved function. A branch to another function uses that entry's saved
+destination, even when subtracting the caller's start wraps around.
+`rebuilt` shows that two copies give identical bytes under a common header
+and encoder if the surviving opcodes and logical operands agree in order.
+`two_layouts` proves this agreement for a conditional, a forward jump and a
+backward call with arbitrary amounts of dead code before and between the
+two functions, subject to the size bound.
+
+After `./x boot`, check the proof alone.
+
+```bash
+unit=$(mktemp -d "$PWD/.work/relocation.XXXXXXXX")/relocation.lyr
+cat lyren/std/proof/{numbers,words}.lyr \
+  tests/dependent/{cache_streams,cache_relocation}.lyr > "$unit"
+"$(cat .work/boot-path)" check --dependent "$unit"
+```
+
+The [native replay](cache_batch.md#compare-native-reads-with-the-proof)
+includes a [test](inline_relocation.lyr) that grows one unused body and
+shrinks another in [one program](relocation_input.lyr). The body filter
+must allow reuse and both clean `c0_wide` outputs must match. Editing a
+live literal must prevent reuse and change the output.
+
+In the trial directory, `old.bin` and `now.bin` come from a private
+[probe](relocation_trace.lyr). Each file contains the following records.
+All words are little-endian u32s.
+
+1. Runtime length, raw count and retained count in instructions, then
+   the byte offset of the instruction array in the arena.
+2. One word per raw instruction giving the destination at marked entries
+   and zero elsewhere.
+3. The raw B0 image including its four-byte header.
+4. Four arena offsets per retained instruction, in execution order. The
+   opcode and operand loads precede the opcode and operand stores.
+5. The final B0 image including its header.
+
+The replay reconstructs function boundaries from Returns, checks every
+retained instruction and all four offsets, and compares the final image
+with unmodified C0. A wrong stride or an extra byte in the write bound
+must fail the proof.
+Run `lyr check --dependent` on each of `old.lyr` and `now.lyr` to recheck
+the [placements and five branches](../../../tests/dependent/cache_relocation_trace.lyr).
+
+The general proof still assumes well-formed blocks and correct table reads.
+It does not show that earlier C0 steps such as inlining and linking preserve
+the symbolic stream, or that native memory operations implement the model.
+Connecting source byte offsets to segments and a saved image to its build
+remains open.
 
 ## Test reports
 

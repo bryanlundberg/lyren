@@ -1,0 +1,250 @@
+// Compare a private view of shake_index and move_code with c0_wide.
+// The instrumented compiler writes the raw image before it moves any
+// instruction. Only the unmodified compiler supplies the clean image.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+let relocation := new (
+  log   : bytes,
+  base  : u32,
+  count : u32,
+  kept  : u32,
+  rows  : u32,
+  raw   : u32,
+  out   : u32,
+)
+
+let check_relocation : u32 -> u32 -> bool -> u32 :=
+  | tools work darwin -> (
+    let probe := relocation_probe tools work darwin;
+    let src   := file (literal "lyren/build/tests/relocation_input.lyr");
+    let leaf  := "input.lyr";
+    let path  := under work leaf;
+    let _     := save path src;
+    let _     := edit work leaf "x + 9" "x * 7 + 1 + 5 + 6 + 9";
+    let _     := edit work leaf "x + 1 + 2 + 3" "x";
+    let now   := file path;
+    let _     := edit work leaf "0 -> 40" "0 -> 41";
+    let live  := file path;
+    let key   := under tools "body_key";
+    let a     := run_filter key src;
+    let b     := run_filter key now;
+    let _     := ensure (matching_parts src now a b) "Rejected two unused edits.\n";
+    let _     := reject_parts now live b (run_filter key live);
+    let c0    := under tools "c0_wide";
+    let old   := run_filter c0 src;
+    let fresh := run_filter c0 now;
+    let _     := ensure (same old fresh) "An unused edit changed B0.\n";
+    let _     := match same fresh (run_filter c0 live) with
+      | true  -> fail "A live edit left B0 unchanged.\n"
+      | false -> 0;
+    let base   := relocation_model 0;
+    let before := relocation_case tools work probe src old   base "old";
+    let after  := relocation_case tools work probe now fresh base "now";
+    ensure (before < after) "The raw instruction count did not grow.\n"
+  )
+
+let relocation_probe : u32 -> u32 -> bool -> u32 :=
+  | tools work darwin -> (
+    let head  := literal "lyren/compiler/backends/native/process.lyr\t";
+    let hooks := literal "lyren/build/tests/relocation_trace.lyr";
+    let unit  := unit_text_with tools (append head (wide_unit hooks));
+    let path  := under work "relocate.lyr";
+    let _     := save path unit;
+    let _     := edit work "relocate.lyr" "move_code b 0 base base 0 0"
+      "trace_layout b base count size_out";
+    let _ := edit work "relocate.lyr" "op    := get (b, p)"
+      "op    := get (b, trace_at p)";
+    let _ := edit work "relocate.lyr" "arg   := word b (p + 1)"
+      "arg   := word b (trace_at (p + 1))";
+    let _ := edit work "relocate.lyr" "put (b, p - down * 5, op)"
+      "put (b, trace_at (p - down * 5), op)";
+    let _ := edit work "relocate.lyr" "save b (p - down * 5 + 1) value"
+      "save b (trace_at (p - down * 5 + 1)) value";
+    let exe := under work "relocate";
+    let _   := replay_filter tools darwin "c0_wide" (file path) exe;
+    exe
+  )
+
+let relocation_model : u32 -> u32 :=
+  | _ -> (
+    let nums    := file (literal "lyren/std/proof/numbers.lyr");
+    let words   := file (literal "lyren/std/proof/words.lyr");
+    let streams := file (literal "tests/dependent/cache_streams.lyr");
+    let model   := file (literal "tests/dependent/cache_relocation.lyr");
+    append (cat nums words streams) model
+  )
+
+let relocation_case : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | tools work probe src image model name -> (
+    let data  := run_filter probe src;
+    let _     := save (append (under work name) (literal ".bin")) data;
+    let _     := ensure (20 < length data) "Missing layout.\n";
+    let b     := buffer data;
+    let base  := load_word b 0;
+    let count := load_word b 4;
+    let kept  := load_word b 8;
+    let rows  := load_word b 12;
+    let _     := ensure (0     < base)  "Missing runtime.\n";
+    let _     := ensure (base  < kept)  "Missing live code.\n";
+    let _     := ensure (kept  < count) "Missing dead code.\n";
+    let _     := ensure (count < 4096)  "Excessive fixture size.\n";
+    let _     := ensure (rows < 0 - count * 5) "Instruction offsets wrap.\n";
+    let raw   := 20 + count * 4;
+    let out   := raw + count * 5 + kept * 16 + 4;
+    let _     := ensure (length data = out + kept * 5) "Wrong trace size.\n";
+    let _     := ensure (same (slice data (out - 4) (length data)) image)
+      "Probe disagrees with c0_wide.\n";
+    let _ := ensure (load_word b (raw - 4) = load_word b (out - 4)) "Changed header.\n";
+    let ctx := relocation (log := b, base := base, count := count, kept := kept,
+      rows := rows, raw := raw, out := out);
+    let terms  := layout_rows ctx 0 0 0 0;
+    let start  := stage_binding "rows" 0 " : nat := " (digits rows);
+    let size   := origin_pair (digits count) (digits kept);
+    let end    := stage_binding "counts" 0 " : (nat, nat) := " size;
+    let sample := file (literal "tests/dependent/cache_relocation_trace.lyr");
+    let unit   := cat model (append start terms) (append end sample);
+    let driver := under tools "lyr";
+    let _      := save (under work "plan.lyr") unit;
+    let _      := prints driver work "\tcheck\t--dependent\tplan.lyr" "";
+    let _      := save (append (under work name) (literal ".lyr")) unit;
+    let _      := reject_relocation driver work unit;
+    count
+  )
+
+let layout_rows : relocation -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ctx i first dst edge -> (
+    let relocation (log := b, base := base, count := count, kept := kept, ..) := ctx;
+    match i with
+      | 6 -> (
+        let _ := ensure (first = count) "Unexpected final function.\n";
+        let _ := ensure (dst   = kept)  "Truncated live image.\n";
+        let _ := ensure (edge  = 5)     "Wrong number of user edges.\n";
+        0
+      )
+      | _ -> (
+        let end := match i with
+          | 0 -> base
+          | _ -> scan_return ctx first;
+        let live := match i with
+          | 1 -> false
+          | 3 -> false
+          | _ -> true;
+        let next := match live with
+          | true  -> dst + (end - first)
+          | false -> dst;
+        let _     := ensure (next < kept + 1) "Copy past image end.\n";
+        let entry := load_word b (16 + first * 4);
+        let want  := match live with
+          | true  -> dst
+          | false -> 0;
+        let _    := ensure (entry = want) "Wrong relocation entry.\n";
+        let span := origin_pair (digits (end - first)) (digits entry);
+        let info := origin_pair (digits first) span;
+        let row  := stage_binding "region_" (digits i) " : (nat, (nat, nat)) := " info;
+        let (seen, terms) := match live with
+          | true  -> copy_rows ctx first end dst first edge
+          | false -> (edge, 0);
+        cat row terms (layout_rows ctx (i + 1) end next seen)
+      )
+  )
+
+// Find the sole Return using the original code, independently of the
+// recorded mark length. The fixture order fixes which bodies are live.
+let scan_return : relocation -> u32 -> u32 :=
+  | ctx pc -> (
+    let relocation (log := b, count := count, raw := raw, ..) := ctx;
+    match pc with
+      | _ when pc = count                 -> fail "Missing Return.\n"
+      | _ when get (b, raw + pc * 5) = 15 -> pc + 1
+      | _                                 -> scan_return ctx (pc + 1)
+  )
+
+// Classify by opcode equality and ordered comparisons. Reconstruct local
+// destinations from the new start and offset, without wrapping subtraction.
+let copy_rows : relocation -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | ctx first end dst pc edge -> match pc = end with
+    | true  -> (edge, 0)
+    | false -> (
+      let relocation (log := b, base := base, count := count, raw := raw,
+        out := out, ..) := ctx;
+      let at     := raw + pc * 5;
+      let target := dst + (pc - first);
+      let _      := check_access ctx pc target;
+      let to     := out + target * 5;
+      let op     := get (b, at);
+      let arg    := load_word b (at + 1);
+      let got    := load_word b (to + 1);
+      let _      := ensure (op = get (b, to)) "Changed opcode.\n";
+      let branch := match op with
+        | 12 -> true
+        | 13 -> true
+        | 14 -> true
+        | _  -> false;
+      let user := match arg < base with
+        | true  -> false
+        | false -> branch;
+      match user with
+        | false -> (
+          let _ := ensure (arg = got) "Changed fixed operand.\n";
+          copy_rows ctx first end dst (pc + 1) edge
+        )
+        | true  -> (
+          let _ := ensure (arg < count) "Invalid branch.\n";
+          let (value, k) := match true with
+            | _ when arg < first -> (load_word b (16 + 4 * arg), 0)
+            | _ when arg < end   -> (dst + (arg - first), arg - first)
+            | _                  -> (load_word b (16 + 4 * arg), 0);
+          let _    := ensure (0 < value) "Unmarked branch.\n";
+          let _    := ensure (got = value) "Wrong moved target.\n";
+          let pair := origin_pair (digits arg) (digits got);
+          let info := origin_pair (digits op) (origin_pair (digits k) pair);
+          let kind := " : (nat, (nat, (nat, nat))) := ";
+          let term := stage_binding "edge_" (digits edge) kind info;
+          let (seen, rest) := copy_rows ctx first end dst (pc + 1) (edge + 1);
+          (seen, append term rest)
+        )
+    )
+
+// Check both loads before both stores, including an unmoved row. The
+// addresses here are relative to the compiler arena, not the trace file.
+let check_access : relocation -> u32 -> u32 -> u32 :=
+  | ctx pc dst -> (
+    let relocation (log := b, count := count, rows := rows, raw := raw, ..) := ctx;
+    let event := raw + count * 5 + dst * 16;
+    let read  := rows + pc  * 5;
+    let write := rows + dst * 5;
+    let _     := ensure (load_word b event = read) "Wrong opcode load.\n";
+    let _     := ensure (load_word b (event + 4) = read + 1) "Wrong operand load.\n";
+    let _     := ensure (load_word b (event + 8) = write) "Wrong opcode store.\n";
+    let _     := ensure (load_word b (event + 12) = write + 1) "Wrong operand store.\n";
+    ensure (write < read + 1) "Write overlaps unread code.\n"
+  )
+
+// Check the observations against altered placements and operands. Also
+// break each arithmetic rule independently of the observed numbers.
+let reject_relocation : u32 -> u32 -> u32 -> u32 :=
+  | driver work unit -> (
+    let _ := reject_plan driver work unit "index main_at = region_5.1.1"
+      "index main_at = region_5.1.1 + 1" "error[E38]";
+    let _ := reject_plan driver work unit "e.1.1.0 = e.1.1.1"
+      "e.1.1.0 = e.1.1.1 + 1" "error[E38]";
+    let _ := reject_plan driver work unit "13 edge_2.1.0"
+      "13 (edge_2.1.0 + 1)" "error[E38]";
+    let _ := reject_plan driver work unit "table (raw to) = index to"
+      "table (raw to) = index b.0" "error[E37]";
+    let _ := reject_plan driver work unit "sub 32 arg (down b.0)" "arg" "error[E37]";
+    let _ := reject_plan driver work unit "dst : nat) -> dst)"
+      "dst : nat) -> dst + r.1)" "error[E37]";
+    let _ := reject_plan driver work unit "arg + 1) base arg"
+      "arg + 1) base 0" "error[E37]";
+    let _ := reject_plan driver work unit "op 12) 2 (branch"
+      "op 12) 1 (branch" "error[E38]";
+    let _ := reject_plan driver work unit "(mul 32 (down p) 5)"
+      "(mul 32 (down p) 4)" "error[E37]";
+    let _ := reject_plan driver work unit "write_at rows p k + 5"
+      "write_at rows p k + 6" "error[E37]";
+    reject_plan driver work unit "symbols old = symbols now"
+      "symbols old = symbols old" "error[E37]"
+  )
