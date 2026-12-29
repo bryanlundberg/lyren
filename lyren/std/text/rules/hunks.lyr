@@ -43,6 +43,50 @@ let {pub} compare_prefix : ref (slice u8) -> ref (slice u8) -> u32 -> relation :
   )
   | _ _ _ -> search
 
+// At the first differing line the byte length difference must
+// account for one whole line. A partial last line is not enough.
+// The caller still has to compare the two suffixes at these offsets.
+let {pub} single_line :
+  ref (slice u8) -> ref (slice u8) -> u32 -> option (u32, u32, change) :=
+  | old new start when slice.len old < slice.len new ∧ start ≤ slice.len old ->
+    extra_line new start (slice.len new - slice.len old) true
+  | old new start when slice.len new < slice.len old ∧ start ≤ slice.len new ->
+    extra_line old start (slice.len old - slice.len new) false
+  | _ _ _ -> none
+
+let extra_line : ref (slice u8) -> u32 -> u32 -> bool -> option (u32, u32, change) :=
+  | text start length added -> (
+    let end := start + length;
+    match end with
+      | n when 0 < n ∧ n ≤ slice.len text -> (
+        match text[n - 1] with
+          | 10 when unbroken text start (n - 1) -> (
+            let line := count_lf text start 0;
+            match added with
+              | true  -> some (start, n, from_gap line line line (line + 1))
+              | false -> some (n, start, from_gap line (line + 1) line line)
+          )
+          | _                                   -> none
+      )
+      | _                                 -> none
+  )
+
+let unbroken : ref (slice u8) -> u32 -> u32 -> bool :=
+  | text start stop when start < stop ∧ stop ≤ slice.len text -> (
+    match text[stop - 1] with
+      | 10 -> false
+      | _  -> unbroken text start (stop - 1)
+  )
+  | _ _ _ -> true
+
+let count_lf : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | text at sum when 0 < at ∧ at ≤ slice.len text -> (
+    match text[at - 1] with
+      | 10 -> count_lf text (at - 1) (sum + 1)
+      | _  -> count_lf text (at - 1) sum
+  )
+  | _ _ sum -> sum
+
 // In a tail edit both spans begin at the end of the shorter text.
 let {pub} tail_change : u32 -> u32 -> change :=
   | rows columns -> (

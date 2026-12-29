@@ -22,7 +22,7 @@ let env.package.text.rules.diagonals
 let env.package.text.rules.diagonals.(box, needs_split, slide_down, slide_up)
 let env.package.text.rules.hunks.(
   compare_prefix, from_gap, identical, line_after, mark_block, next_gap, search,
-  separate, tail_change, tail_only, window,
+  separate, single_line, tail_change, tail_only, window,
 )
 let {pub} env.package.text.rules.hunks.(change, span)
 let env.package.text.rules.line_index.(first_slot, index_bytes, next_slot)
@@ -31,10 +31,28 @@ let env.package.text.scan
 // All changes from the first text to the second, in their order. Between two of them
 // is at least one line that stays, and equal texts have none.
 let {pub} changes : bytes -> bytes -> [change] :=
-  | before after -> match compare_prefix before after (common before after) with
-    | identical -> []
-    | tail_only -> [tail_change (line_count before) (line_count after)]
-    | search    -> between (lines_of before) (lines_of after)
+  | before after ->
+    let shared := common before after
+    match compare_prefix before after shared with
+      | identical -> []
+      | tail_only -> [tail_change (line_count before) (line_count after)]
+      | search    ->
+        let edits := one_edit before after shared
+        match edits with
+          | []       -> between (lines_of before) (lines_of after)
+          | [_, .._] -> edits
+
+// The byte counts left after the two offsets are equal. Compare the
+// entire suffix before accepting the candidate, including the last LF.
+let one_edit : bytes -> bytes -> u32 -> [change] :=
+  | before after shared ->
+    let start := scan.back_until 10 before shared
+    let (possible, (i, j, edit)) := single_line before after start
+    match possible with
+      | false -> []
+      | true  -> match same_run (size before - i) before i after j with
+        | false -> []
+        | true  -> [edit]
 
 // A text with the number of its lines and the places where they start. One more
 // place is the end of the text.
@@ -311,7 +329,8 @@ let {pub} unified : u32 -> (bytes, bytes) -> (bytes, bytes) -> bytes :=
   | context before after ->
     let (old_name, old_text) := before
     let (new_name, new_text) := after
-    let kind := compare_prefix old_text new_text (common old_text new_text)
+    let shared := common old_text new_text
+    let kind   := compare_prefix old_text new_text shared
     match kind with
       | identical -> ""
       | _ ->
@@ -320,7 +339,11 @@ let {pub} unified : u32 -> (bytes, bytes) -> (bytes, bytes) -> bytes :=
         let two   := lines_of new_text
         let edits := match kind with
           | tail_only -> [tail_change (count_of one) (count_of two)]
-          | _         -> between one two
+          | _ ->
+            let found := one_edit old_text new_text shared
+            match found with
+              | []       -> between one two
+              | [_, .._] -> found
         hunks_from context one two edits [titles (old_name, new_name)]
 
 // Remember slices of the original texts until the size is known.
