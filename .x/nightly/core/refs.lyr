@@ -9,7 +9,10 @@ let env.core.(
 )
 let env.std.text.rules.substrings.(is_at, is_slice)
 
-let env.std.num.words.(decimal_span, no_digit, places, read_decimal, spells, too_large)
+let env.std.(
+  num.words.hex.(hex_digit),
+  num.words.(decimal_span, no_digit, places, read_decimal, spells, too_large),
+)
 
 // The maximum matters only until a row matches the requested commit. Keep
 // checking the remaining rows, since another match invalidates a retry.
@@ -207,7 +210,7 @@ let {pub} read_invocation : ref (slice u8) -> ref (slice u8) -> invocation :=
   | _ _ -> invalid_commit
 
 let {pub} valid_sha : ref (slice u8) -> bool :=
-  | sha -> width (slice.len sha) ∧ decide_bool (hex_end sha 0 = slice.len sha)
+  | sha -> width (slice.len sha) ∧ decide_bool (hex_end sha 0 64 = slice.len sha)
 
 // The caller has validated the supplied ID. Git must print exactly
 // that spelling followed by one LF. Only tag lookup folds hex case.
@@ -261,7 +264,7 @@ let {pub} read_row :
         ∧ 48 < refs[start]
         ∧ decide_bool (refs[end] = 32) -> (
           let first := end + 1;
-          let stop  := hex_end refs first;
+          let stop  := hex_end refs first 64;
           let count := stop - first;
           match width count ∧ newline refs stop with
             | true  -> observe state serial (stop + 1) (equal_id refs first sha 0 count)
@@ -288,18 +291,15 @@ let width : u32 -> bool :=
   | 64 -> true
   | _  -> false
 
-let hex_end : ref (slice u8) -> u32 -> u32 :=
-  | text at when at < slice.len text -> (
-    let code := lowercase text[at];
-    match code - 48 < 10 ∨ code - 97 < 6 with
-      | true  -> hex_end text (at + 1)
-      | false -> at
+// No object ID can extend beyond 64 digits. The caller still checks
+// the very next byte for LF, so a longer spelling cannot be a prefix hit.
+let hex_end : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | text at left when 0 < left ∧ at < slice.len text -> (
+    match hex_digit (u32 text[at]) with
+      | some _ -> hex_end text (at + 1) (left - 1)
+      | none   -> at
   )
-  | _ at -> at
-
-let lowercase : u8 -> u8 :=
-  | code when code - 65 < 6 -> code + 32
-  | code -> code
+  | _ at _ -> at
 
 let newline : ref (slice u8) -> u32 -> bool :=
   | text at -> at < slice.len text ∧ decide_bool (text[at] = 10)
@@ -312,3 +312,7 @@ let equal_id : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> u32 -> bool :=
       | false -> false
   )
   | _ _ _ _ _ -> false
+
+let lowercase : u8 -> u8 :=
+  | code when code - 65 < 6 -> code + 32
+  | code -> code
