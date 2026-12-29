@@ -216,11 +216,6 @@ let lower_command_operation :
       | op_pour_random -> lower_filled b e f fill_random arg at
       | op_take_time   -> lower_time b e f arg at
       | op_pass_time   -> lower_wait b e f arg next at
-      | op_open_port   -> lower_socket_start  b e f arg socket_listen  at
-      | op_call_peer   -> lower_socket_start  b e f arg socket_connect at
-      | op_take_peer   -> lower_socket_number b e f arg socket_accept  at
-      | op_read_port   -> lower_socket_number b e f arg socket_port    at
-      | op_drop_peer   -> lower_socket_number b e f arg socket_close   at
       | op_open_file   -> lower_file b e f arg (file_opening f) at
       | op_close_file  -> lower_closed b e f arg at
       | op_pour_file   -> lower_file b e f arg rt_pour      at
@@ -240,7 +235,7 @@ let lower_command_operation :
       | op_save_bytes  -> lower_saved   b e f arg at
       | op_set_mode    -> lower_no_mode b e f arg at
       | op_take_folder -> lower_working b e f arg at
-      | _              -> (unsupported e missing_expression at, 0)
+      | _              -> lower_socket b e f code arg at
   )
 
 let file_opening : bytes -> u32 :=
@@ -545,6 +540,7 @@ let lower_working : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // Where the bytes come from that go behind those of a vec.
 let file_source := (
   | fill_input
+  | fill_socket
   | fill_file
   | fill_random
 )
@@ -557,6 +553,7 @@ let lower_filled :
   bytes -> bytes -> bytes -> file_source -> u32 -> u32 -> (u32, u32) :=
   | b e f source arg at -> (
     let (file, wanted) := match source with
+      | fill_socket -> (lower_scalar b e f arg at, next_sibling b arg)
       | fill_file   -> (lower_scalar b e f arg at, next_sibling b arg)
       | fill_input  -> (native_input e f at, arg)
       | fill_random -> (0, arg);
@@ -613,8 +610,7 @@ let file_fill :
     let zero := emit_const32 e f 0 at;
     let from := match source with
       | fill_input  -> native_source f
-      | fill_file   -> fill_file
-      | fill_random -> fill_random;
+      | _ -> source;
     match from with
       | fill_input  -> (
         let cause := file_read_range e f zero next count at;
@@ -630,11 +626,15 @@ let file_fill :
         let _     := ir_enter_block f good;
         count
       )
-      | fill_file   -> (
-        let vl    := ir_vlist_push e f file  at;
-        let _     := ir_vlist_push e f next  at;
-        let _     := ir_vlist_push e f count at;
-        let came  := emit_rt_call_n e f rt_next vl 3 1 at;
+      | _ -> (
+        let came := match from with
+          | fill_socket -> socket_receive_bytes e f file next count at
+          | _ -> (
+            let vl := ir_vlist_push e f file  at;
+            let _  := ir_vlist_push e f next  at;
+            let _  := ir_vlist_push e f count at;
+            emit_rt_call_n e f rt_next vl 3 1 at
+          );
         let fault := command_pair e f (emit_binary e f op_sub zero came at) zero;
         let _     := ir_end_test e f (emit_binary e f op_lt_s came zero at)
           last fault 2 good 0 0;

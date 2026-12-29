@@ -1,0 +1,58 @@
+// An empty read and a refused reservation both leave the message for
+// the next read. Append to one vec until EOF, even across short reads.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  result.(err, ok),
+  task.(async),
+  text.(bytes, str),
+)
+let env.std.(io.(println), net.tcp, vec)
+
+let main :=
+  | () -> tcp.listen "127.0.0.1" 0 pair
+
+let pair :=
+  | (at : ref tcp.listener) -> match tcp.port_of at with
+    | err _   -> 0
+    | ok port -> match tcp.connect "localhost" port send with
+      | ok (ok _) -> (
+        match tcp.accept at read with
+          | ok n -> n
+          | _    -> 0
+      )
+      | _         -> 0
+
+let send :=
+  | (peer : ref tcp.stream) -> tcp.write peer (bytes "h\x65llo")
+
+let read :=
+  | (peer : ref tcp.stream) -> (
+    let desk := arena 200;
+    let data := mut (vec.empty_in desk ());
+    match tcp.read_into peer 0 data with
+      | ok 0 -> (
+        match with attempt (tcp.read_into peer 65536 data) with
+          | err _ -> more peer data
+          | _     -> 0
+      )
+      | _    -> 0
+  )
+
+let more :
+  ref tcp.stream -> mut (vec u8) ->
+    u32 / alloc, async, diverge, fail oom, log, net, state :=
+  | peer data -> match tcp.read_into peer 2 data with
+    | ok 0 -> (
+      match str.from_utf8 (vec.view data) with
+        | ok text -> (
+          println "${text}";
+          vec.len data
+        )
+        | _       -> 0
+    )
+    | ok _ -> more peer data
+    | _    -> 0

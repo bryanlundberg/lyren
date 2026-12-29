@@ -22,6 +22,10 @@ let socket_wait      := 125
 
 let socket_next      := 126
 
+let socket_receive   := 127
+
+let socket_send      := 128
+
 let socket_types : u32 -> (bytes, bytes) :=
   | id -> match id with
     | 118 -> ("ii", "i")
@@ -32,7 +36,9 @@ let socket_types : u32 -> (bytes, bytes) :=
     | 123 -> ("i",      "i")
     | 124 -> ("i",      "i")
     | 125 -> ("ii",     "i")
-    | _   -> ("l",      "i")
+    | 126 -> ("l",      "i")
+    | 127 -> ("ipi",    "i")
+    | _   -> ("i2i",    "i")
 
 let socket_name : u32 -> bytes :=
   | id -> match id with
@@ -44,7 +50,9 @@ let socket_name : u32 -> bytes :=
     | 123 -> "rt_connected"
     | 124 -> "rt_accept"
     | 125 -> "rt_wait_peer"
-    | _   -> "rt_next_peer"
+    | 126 -> "rt_next_peer"
+    | 127 -> "rt_receive"
+    | _   -> "rt_send_peer"
 
 let socket_origin : u32 -> host_origin :=
   | id -> match id with
@@ -57,6 +65,8 @@ let socket_origin : u32 -> host_origin :=
     | 124 -> host_figure ("wasi_sockets", "tcp_accept")
     | 125 -> host_figure ("wasi_sockets", "tcp_wait")
     | 126 -> host_figure ("wasi_sockets", "tcp_next")
+    | 127 -> host_figure ("wasi_sockets", "tcp_receive")
+    | 128 -> host_figure ("wasi_sockets", "tcp_send")
     | _   -> host_own
 
 // The first socket import writes the module name. The rest reuse that
@@ -72,6 +82,19 @@ let socket_before : bytes -> u32 -> u32 :=
     | false -> match host_is_needed o (id - 1) with
       | true  -> 1 + socket_before o (id - 1)
       | false -> socket_before o (id - 1)
+
+let lower_socket : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f code arg at -> match asked_operation code with
+    | op_open_port   -> lower_socket_start b e f arg socket_listen  at
+    | op_call_peer   -> lower_socket_start b e f arg socket_connect at
+    | op_tell_peer   -> lower_socket_send b e f arg at
+    | op_pour_peer   -> match in_component f with
+      | true  -> lower_filled b e f fill_socket arg at
+      | false -> (unsupported e missing_expression at, 0)
+    | op_take_peer   -> lower_socket_number b e f arg socket_accept at
+    | op_read_port   -> lower_socket_number b e f arg socket_port   at
+    | op_drop_peer   -> lower_socket_number b e f arg socket_close  at
+    | _ -> (unsupported e missing_expression at, 0)
 
 let lower_socket_start :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -99,7 +122,7 @@ let lower_socket_number :
       match true with
         | _ when opposite (ir_goes_on e f) -> (0, 0)
         | _ when part = socket_accept ->
-          file_signed e f (socket_ready e f part peer at) at
+          file_signed e f (socket_ready e f part peer 0 0 at) at
         | _ when part = socket_close  -> (
           let _ := socket_drop e f peer at;
           file_done e f (emit_const32 e f 0 at) at
@@ -123,7 +146,7 @@ let socket_called : bytes -> bytes -> u32 -> u32 -> u32 :=
     let bad    := emit_binary e f op_lt_s peer (emit_const32 e f 0 at) at;
     let _      := ir_end_test e f bad done (ir_vlist_push e f peer at) 1 wait 0 0;
     let _      := ir_enter_block f wait;
-    let answer := socket_ready e f socket_connected peer at;
+    let answer := socket_ready e f socket_connected peer 0 0 at;
     let _      := ir_end_jump f done (ir_vlist_push e f answer at) 1;
     let _      := ir_enter_block f done;
     ir_blk_args_vstart f done
@@ -131,21 +154,29 @@ let socket_called : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // Only -11 asks to try again. Register interest before sleeping. A zero
 // event means that the socket became ready in the meantime.
-let socket_ready : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f part peer at -> (
-    let poll   := ir_new_block e f 0 0 at;
-    let wait   := ir_new_block e f 0 0 at;
-    let sleep  := ir_new_block e f 0 0 at;
-    let done   := ir_new_block e f 0 0 at;
-    let _      := ir_end_jump f poll 0 0;
-    let _      := ir_enter_block f poll;
-    let args   := ir_vlist_push e f peer at;
-    let answer := emit_rt_call_n e f part args 1 1 at;
+let socket_ready : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f part peer addr count at -> (
+    let poll  := ir_new_block e f 0 0 at;
+    let wait  := ir_new_block e f 0 0 at;
+    let sleep := ir_new_block e f 0 0 at;
+    let done  := ir_new_block e f 0 0 at;
+    let _     := ir_end_jump f poll 0 0;
+    let _     := ir_enter_block f poll;
+    let args  := ir_vlist_push e f peer at;
+    let arity := match socket_receive - 1 < part with
+      | true  -> (
+        let _ := ir_vlist_push e f addr  at;
+        let _ := ir_vlist_push e f count at;
+        3
+      )
+      | false -> 1;
+    let answer := emit_rt_call_n e f part args arity 1 at;
     let _      := host_when e f (socket_is e f answer 4294967285) wait done;
     let _      := ir_enter_block f wait;
-    let which  := match part = socket_connected with
-      | true  -> 2
-      | false -> 0;
+    let which  := match true with
+      | _ when part = socket_connected -> 2
+      | _ when part = socket_send      -> 1
+      | _                              -> 0;
     let pair  := command_pair e f peer (emit_const32 e f which at);
     let event := emit_rt_call_n e f socket_wait pair 2 1 at;
     let _     := host_when e f event sleep poll;
@@ -155,4 +186,33 @@ let socket_ready : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := ir_end_jump f poll 0 0;
     let _     := ir_enter_block f done;
     answer
+  )
+
+let lower_socket_send :
+  bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> match in_component f with
+    | false -> (unsupported e missing_expression at, 0)
+    | true  -> (
+      let peer := lower_scalar b e f arg at;
+      let (vs, _) := lower_expr b e f (next_sibling b arg) false;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> (
+          let addr  := ir_vlist_at f vs;
+          let count := ir_vlist_at f (vs + 1);
+          file_signed e f (socket_ready e f socket_send peer addr count at) at
+        )
+    )
+
+// An empty read completes without waiting, even on an idle stream.
+let socket_receive_bytes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f peer addr count at -> (
+    let read   := ir_new_block e f 0 0 at;
+    let done   := ir_new_i32_block e f 1;
+    let _      := ir_end_test e f count read 0 0 done (ir_vlist_push e f count at) 1;
+    let _      := ir_enter_block f read;
+    let answer := socket_ready e f socket_receive peer addr count at;
+    let _      := ir_end_jump f done (ir_vlist_push e f answer at) 1;
+    let _      := ir_enter_block f done;
+    ir_blk_args_vstart f done
   )

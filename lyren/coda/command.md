@@ -144,6 +144,11 @@ sleeps only if the host returns an event number and retries. A failed
 connect closes its handle in the host. A successful one lends the stream
 to the callback under the same cleanup as a listener.
 
+The same loop waits for bytes or room to send. [A read](files.lyr) reserves
+space for up to 65,536 bytes before calling the host. A failed reservation
+leaves the input alone. The [library](../std/next/net/tcp.lyr) retries short
+writes. See [octets.lyr](../../tests/next/commands/octets.lyr).
+
 ## Functions that can fail
 
 No value is a function that can fail, since a reference in Coda has one list of results. Such a
