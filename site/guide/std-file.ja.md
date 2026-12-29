@@ -140,8 +140,9 @@ option で表します．ファイルがないときは `none`，あるときは
 let env.core.(
   effect.(log),
   mem.(ref),
+  num.(u32),
   result.(err, ok),
-  text.(string),
+  text.(str, string),
 )
 let env.std.(
   fs,
@@ -156,11 +157,17 @@ let main :=
 let counted : exit -> ref string -> exit / fs.read, io, log :=
   | status path -> match fs.read_to_string path with
     | ok all    ->
-      println "${path} has ${text.count "\n" (string.view all)} lines"
+      let n := text.lines another 0 (string.view all)
+      match n with
+        | 1 -> println "${path} has 1 line"
+        | _ -> println "${path} has ${n} lines"
       status
     | err cause ->
       warn "${path}: ${reason cause}"
       failure 1
+
+let another : u32 -> str -> u32 :=
+  | n _ -> n + 1
 ```
 
 ```sh
@@ -174,6 +181,10 @@ wed.txt: there is no such file
 ```
 
 `arguments ()` は[リスト](/ja/learn/std-list/)を返し，`list.look` は終了ステータスをファイルからファイルへ渡していきます．`main` が `failure 1` を返すと，プログラムはステータス 1 で終わります．そのため，ファイルがなかったことがスクリプトにも伝わります．`warn` はエラー出力に書くので，標準出力には混ざりません．
+
+[ファイルの読み込みを再現します](/ja/playground/?example=full/line_count)．ここでは 2 番目に `wed.txt` を指定しています．二つの行数の間に警告が出ます．最後の読み込みが成功しても，途中の失敗が引き継がれて `status 1` になります．Playground では警告に目印を付け，終了ステータスも表示します．
+
+`read` にある `tue.txt` の中身を見てください．2 行目の末尾に改行がなくても `text.lines` はこの行を数えます．末尾に改行を一つ足しても 2 行のままです．もう一つ足すと空の 3 行目も数えます．空のファイルなら 0 行です．
 
 ## ファイルの関数 {#files}
 

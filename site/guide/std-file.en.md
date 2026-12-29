@@ -140,8 +140,9 @@ Save this as `lines.lyr` in the same directory. Give `mon.txt` three lines and `
 let env.core.(
   effect.(log),
   mem.(ref),
+  num.(u32),
   result.(err, ok),
-  text.(string),
+  text.(str, string),
 )
 let env.std.(
   fs,
@@ -156,11 +157,17 @@ let main :=
 let counted : exit -> ref string -> exit / fs.read, io, log :=
   | status path -> match fs.read_to_string path with
     | ok all    ->
-      println "${path} has ${text.count "\n" (string.view all)} lines"
+      let n := text.lines another 0 (string.view all)
+      match n with
+        | 1 -> println "${path} has 1 line"
+        | _ -> println "${path} has ${n} lines"
       status
     | err cause ->
       warn "${path}: ${reason cause}"
       failure 1
+
+let another : u32 -> str -> u32 :=
+  | n _ -> n + 1
 ```
 
 ```sh
@@ -174,6 +181,10 @@ wed.txt: there is no such file
 ```
 
 `arguments ()` gives a [list](/learn/std-list/), and `list.look` carries the status from file to file. A `main` that returns `failure 1` exits with status 1, so a script notices that a file was missing. `warn` writes to the error stream and keeps the output clean.
+
+[Replay the file reads](/playground/?example=full/line_count). Here `wed.txt` comes second. Its warning appears between two successful counts. The last read succeeds, but it carries the earlier failure through to `status 1`. The replay labels warnings and prints the status in the Playground.
+
+Look at the text of `tue.txt` in `read`. The second line has no final newline. `text.lines` still visits it. Add a newline at the end and the count stays at two. Add another and the empty third line counts too. An empty file has zero lines.
 
 ## Functions for files {#files}
 

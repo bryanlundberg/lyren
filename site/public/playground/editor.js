@@ -299,6 +299,7 @@ const workshops = {
   'full/example':t('Choose a byte','バイトを選ぶ'),
   'full/import_rows':t('Import quantities','数量の読み込み'),
   'full/unknown':t('Repair a name','名前を直す'),
+  'full/line_count':t('Count lines in files','ファイルの行数'),
   'full/frames':t('Framed input','フレームの読み取り')
 }
 const examplesInS0 = {
