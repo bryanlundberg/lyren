@@ -21,6 +21,8 @@ The server checks a copy of the unit with the edit. The [comparison](pattern_sum
 uses pattern shape and usage, resolved binders and declarations, types, exclusive
 loans and numeral instantiations. An unprintable type, a proof trace or a nonempty
 table of other [evaluator answers](../elaborate/answers.lyr) leaves the hint read-only.
+This includes the final table of inputs that borrow without a written type.
+Even when empty, it ends with a zero word before the end of the answer.
 Here are other examples of types shown without an edit.
 
 | Pattern | Shown | Why nothing offers to write it |

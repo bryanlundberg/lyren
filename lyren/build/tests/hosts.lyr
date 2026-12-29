@@ -154,6 +154,7 @@ let compare_edits : u32 -> u32 :=
     let last     := edit_summary tools "x y -> y";
     let same_use := edit_summary tools "(x : u8) y -> y";
     let _        := ensure (same last same_use) "A moved binder lost its identity.\n";
+    let _        := lent_summaries tools;
     match same first last with
       | false -> 0
       | true  -> io_fail "The editor confused two locals of the same type.\n"
@@ -161,7 +162,21 @@ let compare_edits : u32 -> u32 :=
 
 let edit_summary : u32 -> bytes -> u32 :=
   | tools body -> (
-    let source  := append (literal "Ilet f : u8 -> u8 -> u8 :=\n  | ") (literal body);
+    let source := append (literal "Ilet f : u8 -> u8 -> u8 :=\n  | ") (literal body);
+    expect_summary tools source "\x01"
+  )
+
+// Only the inferred loan needs a row in the last table of request E.
+let lent_summaries : u32 -> u32 :=
+  | tools -> (
+    let apply := literal "Ilet apply : (ref u8 -> u8) -> u8 :=\n  | _ -> 0\n\n";
+    let start := append apply (literal "let f : u8 -> u8 :=\n  | x -> apply (| ");
+    let _     := expect_summary tools (append start (literal "y -> x)")) "\x00";
+    expect_summary tools (append start (literal "(y : ref u8) -> x)")) "\x01"
+  )
+
+let expect_summary : u32 -> u32 -> bytes -> u32 :=
+  | tools source expected -> (
     let tree    := run_filter (under tools "lsp_parse") source;
     let marks   := run_filter (under tools "lsp_check") (append (literal "M") tree);
     let unit    := append marks tree;
@@ -171,7 +186,7 @@ let edit_summary : u32 -> bytes -> u32 :=
     let result := run_filter (under tools "lsp_types") (cat (literal "S") unit answers);
     let n      := length result;
     let _      := ensure (0 < n) "Missing edit summary.\n";
-    let _ := ensure (is (slice result (n - 1) n) "\x01") "Incomplete edit summary.\n";
+    let _ := ensure (is (slice result (n - 1) n) expected) "Wrong edit summary flag.\n";
     result
   )
 
