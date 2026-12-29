@@ -36,8 +36,8 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, size)
 let env.package.capacity.entries.(
-  count_start, delimiter, entry_suffix, field_ends, file_lines,
-  mark_note, names_in_order, note_marked, path_parts, raw_span, row_span,
+  below, count_start, deep, delimiter, entry_suffix, field_ends, file_lines,
+  mark_note, names_in_order, note_marked, place_of, raw_span, row_span, top,
 )
 let env.std.checksum.fnv
 let env.std.cmp.(equal, greater, less, same, same_run, words)
@@ -173,13 +173,6 @@ let add_file : table -> u32 -> u32 -> bytes -> u32 :=
       | false -> 0
   )
 
-// Where a file lies below .work.
-let place := (
-  | top
-  | below (folder : bytes, leaf : bytes)
-  | deep  bytes
-)
-
 // Group side files only below a package or in linked. A name such as
 // .config/plans.key stands for an entry of its own.
 let owner : bytes -> (bytes, bool) :=
@@ -187,16 +180,20 @@ let owner : bytes -> (bytes, bool) :=
     let (end, key) := entry_suffix name;
     let whole := match end with
       | _ when end = size name -> name
-      | _ -> (
-        let (first, second) := path_parts name;
-        match second with
-          | _ when second < size name              -> take end name
-          | _ when first = size name               -> name
-          | _ when same (take first name) "linked" -> take end name
-          | _                                      -> name
-      );
+      | _ -> match place_of name with
+        | top    -> name
+        | deep _ -> take end name
+        | below slash -> match part_is name 0 slash "linked" with
+          | true  -> take end name
+          | false -> name;
     (whole, key)
   )
+
+// Compare a whole component, so a folder like linkedx stays distinct.
+let part_is : bytes -> u32 -> u32 -> bytes -> bool :=
+  | name start stop part -> match size part with
+    | _ when size part = stop - start -> same_run (size part) part 0 name start
+    | _                               -> false
 
 // The row of a name, or the free one that it can have.
 let row_of : table -> bytes -> u32 :=
@@ -373,32 +370,27 @@ let standing_of : table -> u32 -> view -> u32 -> standing :=
         | _ when same name "lint.key"     -> kept budget
         | _ when prefix_at "lint." name 0 -> may_go
         | _                               -> foreign
-      | below (folder := folder, leaf := leaf) -> match size folder with
-        | _ when same folder "linked"  -> may_go
-        | _ when same folder ".config" -> match size leaf with
-          | _ when same leaf "use.log"      -> stays
-          | _ when same leaf "root.key"     -> kept budget
-          | _ when same leaf "plans.key"    -> kept budget
-
-          // An earlier lyr had a file for each plan.
-          | _ when prefix_at "plan." leaf 0 -> may_go
-          | _ when budget = 0               -> may_go
-          | _                               -> named entries seen row
-        | _                            -> foreign
-      | deep package -> match cell entries row has_key with
-        | _ when same package ".suites" -> may_go
+      | below slash -> match slash with
+        | _ when part_is name 0 slash "linked"  -> may_go
+        | _ when part_is name 0 slash ".config" ->
+          config_entry name (slash + 1) entries budget seen row
+        | _                                     -> foreign
+      | deep (start := start, stop := stop) -> match cell entries row has_key with
+        | _ when part_is name start stop ".suites" -> may_go
         | 0 -> foreign
         | _ -> named entries seen row
   )
 
-let place_of : bytes -> place :=
-  | name -> (
-    let (first, second) := path_parts name;
-    match first with
-      | _ when first = size name  -> top
-      | _ when second < size name -> deep (slice (first + 1) second name)
-      | _ -> below (folder := take first name, leaf := drop (first + 1) name)
-  )
+let config_entry : bytes -> u32 -> table -> u32 -> view -> u32 -> standing :=
+  | name leaf entries budget seen row -> match size name with
+    | _ when part_is name leaf (size name) "use.log"   -> stays
+    | _ when part_is name leaf (size name) "root.key"  -> kept budget
+    | _ when part_is name leaf (size name) "plans.key" -> kept budget
+
+    // An earlier lyr had a file for each plan.
+    | _ when prefix_at "plan." name leaf               -> may_go
+    | _ when budget = 0 -> may_go
+    | _                 -> named entries seen row
 
 let name_of : table -> u32 -> bytes :=
   | entries row -> (
