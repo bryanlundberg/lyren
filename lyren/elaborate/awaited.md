@@ -68,7 +68,10 @@ At the head, as in `(compose (| x -> x + 1) g) (u32 2)`, the domain of the
 returned function shares a parameter with the callback. The outer argument can
 tell even the last callback, as in `(keep (| x -> x + 1)) (u32 2)`. The two
 calls still run separately. See
-[INF.APP.265–275](../.x/tests/inference/application/nested.lyr).
+[INF.APP.265–278](../.x/tests/inference/application/nested.lyr). The same
+domain selects an overload in `(id_fn pick) (u32 7)` and in
+[`(f pick) (u32 7) true`](../../tests/compiler/inference/cases/prefix_trailing.lyr).
+The trailing boolean supplies no information about the input of `pick`.
 Where the checker cannot carry that information, as in
 [run (apply pick) (u32 7)](../../tests/compiler/inference/cases/prefix_argument.lyr),
 it reports `unsupported clauses` at `pick` and leaves the choice open.
