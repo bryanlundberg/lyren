@@ -8,8 +8,10 @@
 // gives the same order each time. A native program does the same with a driver, see
 // loops.lyr of the generator.
 //
-// A request holds a deadline, the round in which it was asked last and the next
-// request. A deadline holds seconds, nanoseconds and the answer, or zero for ().
+// Two consecutive value records hold a wait, just as they hold the loop state.
+// The deadline (seconds, nanoseconds and an answer or zero for ()) immediately
+// precedes the request. While linked, the request holds the address of the word
+// pointing at it, the last round in which it was asked, and the next request.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -52,7 +54,7 @@ let comes_before : u32 -> u32 -> u32 -> u32 -> bool :=
 
 let is_due : bytes -> u32 -> u32 -> bool :=
   | v state request -> (
-    let deadline := value_first v request;
+    let deadline := request - 16;
     opposite (
       comes_before (value_second v state) (value_third v state)
         (value_first v deadline) (value_second v deadline)
@@ -126,12 +128,16 @@ let submit_time : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when left < seconds         -> 4294967295
       | _ when left - seconds < carry -> 4294967295
       | _                             -> now + seconds + carry;
-    let deadline := new_value v value_rest second (sum % 1000000000) given at;
-    let round    := value_first v (state + 16);
-    let request  := new_value v value_request deadline round (value_first v state) at;
-    let _        := match run_halted v with
+    let round   := value_first v (state + 16);
+    let head    := value_first v state;
+    let _       := new_value v value_rest second (sum % 1000000000) given at;
+    let request := new_value v value_request (state + 4) round head at;
+    let _       := match run_halted v with
       | true  -> 0
-      | false -> store_word v (state + 4) request;
+      | false -> (
+        let _ := store_word v (state + 4) request;
+        link_back v head (request + 12)
+      );
     let _ := note_progress v 1;
     request
   )
@@ -151,7 +157,7 @@ let go_on_turn : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let given_answer : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v request at -> (
-    let given := value_third v (value_first v request);
+    let given := value_third v (request - 16);
     match given with
       | 0 -> shared_value shared_unit
       | _ -> end_pour b v given at
@@ -205,7 +211,7 @@ let next_deadline : bytes -> u32 -> u32 -> u32 -> u32 :=
   | v state request found -> match request with
     | 0 -> found
     | _ -> (
-      let deadline := value_first v request;
+      let deadline := request - 16;
       let better   := match true with
         | _ when is_due v state request -> false
         | _ when found = 0              -> true
@@ -217,16 +223,23 @@ let next_deadline : bytes -> u32 -> u32 -> u32 -> u32 :=
       next_deadline v state (value_third v request) kept
     )
 
-// Take a request out of the list, once it is due or when its task never goes on.
+// place is either the head word of the loop state or the next word of a request.
+let link_back : bytes -> u32 -> u32 -> u32 :=
+  | v request place -> match request with
+    | 0 -> 0
+    | _ -> store_word v (request + 4) place
+
+// Finish or cancel a wait without walking past the other requests. Restore the
+// deadline pointer for the trace. It lies on a record boundary, unlike either
+// kind of link, so another attempt to forget the same wait does nothing.
 let forget_request : bytes -> u32 -> u32 :=
   | v request -> match request with
     | 0 -> 0
-    | _ -> forget_after v (load_word v run_loop + 4) request
-
-// The word at place names a request of the list.
-let forget_after : bytes -> u32 -> u32 -> u32 :=
-  | v place request -> match load_word v place with
-    | 0 -> 0
-    | _ -> match load_word v place = request with
-      | true  -> store_word v place (value_third v request)
-      | false -> forget_after v (load_word v place + 12) request
+    | _ -> match value_first v request with
+      | place when place = request - 16 -> 0
+      | place -> (
+        let after := value_third v request;
+        let _     := store_word v place after;
+        let _     := link_back v after place;
+        store_word v (request + 4) (request - 16)
+      )

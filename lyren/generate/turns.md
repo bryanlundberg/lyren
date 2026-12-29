@@ -321,7 +321,11 @@ other. [loops.lyr](loops.lyr) writes the loop:
   poll or yields to the enclosing scope to do so. See the timer tests for
   [local children](../../tests/compiler/wasm/poll/ties.lyr) and
   [handles](../../tests/compiler/wasm/poll/handle_ties.lyr).
-- A task that never goes on gives its request up.
+- A task that never goes on gives its request up. On completion or cancellation,
+  the requests on either side link to each other in constant time. This list
+  tracks pending requests. The queue still decides who runs first when a task
+  submits another request, as in
+  [RUN.UNIT.654](../.x/tests/evaluation/units/times.lyr).
 
 What depends on the system is a driver. Another one takes its place without a change of
 the generated code:
