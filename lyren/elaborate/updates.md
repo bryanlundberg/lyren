@@ -168,24 +168,40 @@ Local and declared functions named `loop` or `next` keep their meaning.
 [iterations.lyr](iterations.lyr) starts the header after consuming the
 initial value. It joins the states of the surrounding names at each
 reachable `next`, after consuming the new state and checking the duties
-of the iteration. If a name or field gained a possible move or a loan
-became stale, the arms are checked again from the wider header. Each pass
-adds a fact or finishes. Only returning arms contribute to the exit.
+of the iteration. If a name or field gained a possible move, a loan
+became stale, a transition widened the state's arenas, or a pass solved
+an older metavariable, blurred an older provider region or widened a
+surrounding binding's region on a path reaching `next`, the arms are
+checked again from the wider header. Writes to surrounding bindings on
+returning arms alone are deferred and replayed once the loop exits (or
+pinned into the header if the 32-entry bind log or 64-entry exit log
+fills). Each pass adds a fact or finishes. Only returning arms
+contribute to the exit.
 
 For example, moving `p.x` before `next` leaves `p.y` available. Every
 path from the header to a read of `p.x` must restore it first. The
 [initialization and loan cases](../.x/tests/ownership/places/iterations.lyr)
 include a write that conflicts with a read in a later iteration.
 
-The state may be a `ref`, a `mut`, a `str` view, a slice, a value free of
-loans or a product of such states. Each `next` checks that the new state can outlive
-the arm. It sets the loans aside until all arms have been checked. The next
-pass includes every new loan in the part of the state that received it.
-For example, starting from `(n, ref x, ref x)`, the transition
-`(k, _, b) -> next (k - 1, b, ref y)` can put a loan of `y` in the
-second component after two turns. A write to `y` followed by a read
-through that component conflicts. See the
-[state loan cases](../.x/tests/ownership/places/iteration_loans.lyr).
+The state may be a `ref`, a `mut`, a `str` view, a slice, a value free
+of loans or a product of such states. Each `next` checks that the new
+state can outlive the arm. It joins any arena brought by the new state
+into the loop header's state type (component by component for tuple
+literals, and across the whole state otherwise) and sets its loans aside
+until all arms have been checked. The next pass starts from the widened
+header, including every new loan in the part of the state that received
+it and every arena, solved metavariable, blurred provider region or
+`next`-reaching outer binding widening that a pass introduced, with the
+loop's exit regions recomputed from that header. For example, starting
+from `(n, ref x, ref x)`, the transition `(k, _, b) -> next (k - 1, b, ref y)`
+can put a loan of `y` in the second component after two turns. A write
+to `y` followed by a read through that component conflicts. See the
+[state loan cases](../.x/tests/ownership/places/iteration_loans.lyr) and
+the soundness fixtures [loop_next_local_arena][loop_arena] and
+[loop_outer_cell_return][loop_cell].
+
+[loop_arena]: ../../tests/soundness/ownership/loop_next_local_arena.lyr
+[loop_cell]: ../../tests/soundness/ownership/loop_outer_cell_return.lyr
 
 A turn may also leave a loan outside the state: in a cell that is bound around the loop,
 or in a task that nobody awaits, which its scope may run later. `send_loans` marks

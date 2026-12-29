@@ -1,0 +1,39 @@
+// attack: a nested loop in a returning arm writes a local box read after outer loop
+// source: own
+// expect: unsupported region
+let env.core.(
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc, arena, box, cell),
+  num.(u32),
+  result.(err, ok),
+)
+
+let unbox : box u32 -> u32 :=
+  | (box n) -> n
+
+let leak : () -> box u32 / alloc, diverge, fail oom :=
+  | () -> (
+    let p := arena 4;
+    let c := cell (box (u32 0));
+    let _ := loop (u32 2) with
+      | 0 -> (
+        let old := cell.replace c (box (u32 5));
+        let _   := loop (u32 1) with
+          | 0 -> ()
+          | j -> (
+            let bj := with alloc p
+              box j;
+            cell.set c bj;
+            next (j - 1)
+          );
+        old
+      )
+      | k -> next (k - 1);
+    cell.replace c (box (u32 6))
+  )
+
+let main :=
+  | () -> match with (attempt oom) (unbox (leak ())) with
+    | ok v  -> v
+    | err _ -> 0

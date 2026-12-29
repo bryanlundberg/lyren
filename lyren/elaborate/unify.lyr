@@ -232,13 +232,17 @@ let unify_same : bytes -> u32 -> u32 -> bool :=
         unify_contents e left right
       )
       | 35 -> written_as e left_first right_first
-      | _ when kind - type_ref < 2 -> unify_loans  e left right
+      | _ when kind - type_ref < 2 -> match fits_region e left right with
+        | true  -> lends_as e left left_first right_first
+        | false -> false
       | 28 -> unify_slices e left right
       | 31 -> blur_provider e left right
       | 32 -> blur_provider e left_second right_second
       | 33 -> unify_results e left right
       | 45 -> true
-      | 48 -> unify_applied     e left right
+      | 48 -> match left_second = right_second with
+        | true  -> arguments_agree e left right
+        | false -> false
       | 57 -> unify_polymorphic e left right
       | 56 -> true
       | 51 when left_second = right_second -> unify_futures e left right
@@ -356,11 +360,6 @@ let unify_futures : bytes -> u32 -> u32 -> bool :=
 
 // A loan type that names a region bound here takes a loan of that region
 // only. One without a region takes any, and so does a callee's.
-let unify_loans : bytes -> u32 -> u32 -> bool :=
-  | e left right -> match fits_region e left right with
-    | true  -> lends_as e left (type_first e left) (type_first e right)
-    | false -> false
-
 let fits_region : bytes -> u32 -> u32 -> bool :=
   | e left right -> (
     let region := type_second e left;
@@ -387,8 +386,8 @@ let meet_place : bytes -> u32 -> u32 -> bool :=
     let place := load_word e word;
     let _     := match true with
       | _ when opposite (is_place place) -> 0
-      | _ when opposite (is_place other) -> store_word e word 0
-      | _ when other < place             -> store_word e word other
+      | _ when opposite (is_place other) -> note_store e mutated_type word word 0
+      | _ when other < place             -> note_store e mutated_type word word other
       | _                                -> 0;
     true
   )
@@ -484,12 +483,18 @@ let takes_loan : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b e loan lent argument base -> (
     let kind  := type_kind  e lent;
     let inner := type_first e loan;
+    let hides := match kind = type_ref with
+      | true  -> type_kind e (resolve e inner) = type_meta
+      | false -> false;
+    let reads := match kind = type_mut with
+      | true  -> type_kind e (resolve e inner) = type_meta
+      | false -> false;
     match kind with
-      | _ when kind = type_kind e loan   -> match fits_region e loan lent with
+      | _ when kind = type_kind e loan -> match fits_region e loan lent with
         | true  -> lends_slice e loan inner (type_first e lent)
         | false -> false
-      | _ when hides_shared e kind inner -> false
-      | _ when rereads e kind inner -> unify e inner (type_first e lent)
+      | _ when hides -> false
+      | _ when reads -> unify e inner (type_first e lent)
       | _ when fits_place b e loan lent argument -> (
         let _ := match kind with
           | 28 -> 0
@@ -512,22 +517,6 @@ let fits_place : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | false -> fits_slice e inner lent
   )
 
-// An exclusive input of an unknown type would take a variable that holds a shared loan
-// as its place, as ptr.from_mut x does for x : ref u32, and hide that the origin is
-// shared. Chapter 10 lets shared access never become exclusive.
-let hides_shared : bytes -> u32 -> u32 -> bool :=
-  | e kind inner -> match kind with
-    | _ when kind = type_ref -> type_kind e (resolve e inner) = type_meta
-    | _                      -> false
-
-// A shared input of an unknown type reads through an exclusive loan, as
-// ptr.from_ref x does for x : mut u32. Chapter 10 reborrows such a loan for
-// reading, so the type is that of the value and not that of the loan.
-let rereads : bytes -> u32 -> u32 -> bool :=
-  | e kind inner -> match kind with
-    | _ when kind = type_mut -> type_kind e (resolve e inner) = type_meta
-    | _                      -> false
-
 // The left arrow is the expected one, as an input's type is at a call. The
 // expected arrow's callers pass inputs of its domain, so the found arrow's
 // domain must accept them: domains compare the other way round.
@@ -549,12 +538,10 @@ let arrows_agree : bytes -> u32 -> u32 -> bool :=
       | _                                 -> false
   )
 
-// Solve a metavariable or compare structure. A missing type, left by an earlier
-// verdict, unifies with nothing, and an overload set only with itself or, found where a
-// function is expected, through the candidate the expected domain chooses, so no
-// unknown stands for a set. An unknown that applies an unknown constructor meets a type
-// by the rule of chapter 42, see recover. The outermost of two types that disagree is
-// noted for the verdict.
+// Solve a metavariable or compare structure. A missing type unifies with nothing,
+// and an overload set only with itself or through the candidate an expected domain
+// chooses, so no unknown stands for a set. An unknown applying an unknown constructor
+// meets a type by chapter 42, see recover. The outermost disagreement is noted.
 let unify : bytes -> u32 -> u32 -> bool :=
   | e first second -> match true with
     | _ when first = 0              -> false
@@ -571,7 +558,7 @@ let unify : bytes -> u32 -> u32 -> bool :=
         | _ when left = right -> true
         | _ when type_kind e left = type_candidate  -> 0 < unselected e
         | _ when type_kind e right = type_candidate -> select_by_domain e left right
-        | _ when stands_free e left                 -> solves e left right
+        | _ when stands_free e left                 -> solve_free e left right
         | _ when stands_free e right                -> solves e right (bound_of e left)
         | _ when is_open_text e left                -> meet_text    e left  right
         | _ when is_open_text e right               -> meet_text    e right left
@@ -586,12 +573,10 @@ let unify : bytes -> u32 -> u32 -> bool :=
       result
     )
 
-// Let an unknown stand for a type, which its first word then holds. By chapter
-// 10 no solution holds its own unknown, as option ?a would for ?a. A task may
-// not leave its scope, and nothing tells where a value of a type that a use
-// fixes goes, as a payload or an argument of a generic function. A match can
-// infer a handle locally, see hides_task. No unknown stands for a universe
-// or a polymorphic input, which lives a level above the types of {a : type 0}.
+// Let an unknown stand for a type in its first word. By chapter 10 no solution holds
+// its own unknown, as option ?a would for ?a. A task may not leave its scope, and
+// nothing tells where a value of a type fixed by a use goes; a match can infer a
+// handle locally, see hides_task. No unknown stands for a universe or poly input.
 let solves : bytes -> u32 -> u32 -> bool :=
   | e unknown ty -> match true with
     | _ when hides_task e unknown ty   -> 0 < unclear_region e reason_task_scope nowhere
@@ -602,7 +587,8 @@ let solves : bytes -> u32 -> u32 -> bool :=
       | false -> 0 < unsupported e missing_generic nowhere
     | _ when meets_unknown e ty -> meet_dictionary_types e unknown ty
     | _ when stays_owned e unknown ty ->
-      0 < store_word e (unknown + 4) (solution_of e unknown (unnamed_number e ty))
+      0 < note_store e mutated_type unknown (unknown + 4)
+        (solution_of e unknown (unnamed_number e ty))
     | _                               -> 0 < unclear_region e reason_free_type nowhere
 
 // unify for a place that expects a type, which the message says.
@@ -645,12 +631,9 @@ let unselected : bytes -> u32 :=
 // candidate takes, and a known type that is no function, leave no candidate: they fail
 // to unify, so the caller reports a type error.
 let select_by_domain : bytes -> u32 -> u32 -> bool :=
-  | e expected list -> (
-    let arrow := arrow_by_domain e expected list;
-    match arrow with
-      | 0 -> false
-      | _ -> unify e expected arrow
-  )
+  | e expected list -> match arrow_by_domain e expected list with
+    | 0     -> false
+    | arrow -> unify e expected arrow
 
 // The row check needs the same candidate even when its arrow did not fit.
 let arrow_by_domain : bytes -> u32 -> u32 -> u32 :=

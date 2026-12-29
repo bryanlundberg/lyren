@@ -67,6 +67,88 @@ let unplaced_asked := 152176
 // The task whose result spawn_task is placing, or zero, see unplaced in owners.lyr.
 let deferred_task := 152180
 
+// Oldest type record and 1-based binding index mutated in place during a loop pass,
+// or zero when none changed. See check_rounds in iterations.lyr.
+let mutated_type    := 152184
+
+let mutated_binding := 152188
+
+// Undo log of outer binding-type writes in an active loop arm (32 * 12 B),
+// deferred returning-arm writes (64 * 4 B) and overflow register.
+// Packed entry word is change * 1024 + found (found <= 512, change < 131072).
+let bind_log_pinned  := 1
+
+let bind_log_limit   := 32
+
+let bind_log_count   := 152192
+
+let bind_log_rows    := 152196
+
+let exit_log_limit   := 64
+
+let exit_log_count   := 152580
+
+let exit_log_rows    := 152584
+
+let mutated_overflow := 152840
+
+// Record mark as oldest non-zero in register, and store value when slot > 0.
+let note_store : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e register mark slot value -> (
+    let old := load_word e register;
+    let _   := match true with
+      | _ when mark = 0   -> old
+      | _ when old = 0    -> store_word e register mark
+      | _ when mark < old -> store_word e register mark
+      | _                 -> old;
+    match slot with
+      | 0 -> 0
+      | _ -> store_word e slot value
+  )
+
+// Mark bind_log rows from i on: commit uncommitted rows (mark > 1) into
+// mutated_binding, or pin unpinned rows (mark = 1) and extra into overflow.
+let mark_bind_log : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e i mark reg extra -> match i < load_word e bind_log_count with
+    | false -> note_store e reg extra 0 0
+    | true  -> (
+      let row  := bind_log_rows + i * 12;
+      let comm := load_word e (row + 8);
+      let take := match mark = bind_log_pinned with
+        | true  -> opposite (comm = bind_log_pinned)
+        | false -> comm = 0;
+      let _ := match take with
+        | false -> 0
+        | true  -> (
+          let _ := store_word e (row + 8) mark;
+          note_store e reg (load_word e row % 1024) 0 0
+        );
+      mark_bind_log e (i + 1) mark reg extra
+    )
+
+// Record a binding-type widening in place. Inside a loop, log outer writes so
+// returning arms defer them until loop exit; pin all live rows if full.
+let note_binding_write : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e found old_ty change slot made -> (
+    let frame := load_word e loop_frame;
+    let _     := match frame with
+      | 0 -> 0
+      | _ when load_word e (frame + 8) < found -> 0
+      | _ -> (
+        let count := load_word e bind_log_count;
+        match count < bind_log_limit with
+          | false -> mark_bind_log e 0 bind_log_pinned mutated_overflow found
+          | true  -> (
+            let row := bind_log_rows + count * 12;
+            let _   := store_word e row (change * 1024 + found);
+            let _   := store_word e (row + 4) old_ty;
+            let _   := store_word e (row + 8) 0;
+            store_word e bind_log_count (count + 1)
+          )
+      );
+    store_word e slot made
+  )
+
 // Whether the unit has a provider. Without one no call has to be asked.
 let region_seen := 135928
 
@@ -176,7 +258,7 @@ let blur_region : bytes -> u32 -> u32 -> u32 :=
       | _ when shared     -> 0
       | _ when region = type_second e right -> 0
       | _ when 0 < region_end e region      -> 0
-      | _                                   -> store_word e (left + 8) 0
+      | _ -> note_store e mutated_type left (left + 8) 0
   )
 
 // The same for a provider that is an input, as in the arms (r, s) and (s, r). Regions name
@@ -187,14 +269,15 @@ let blur_region : bytes -> u32 -> u32 -> u32 :=
 let blur_provider : bytes -> u32 -> u32 -> bool :=
   | e left right -> (
     let input := match true with
-      | _ when left < elaborate_type_base -> false
-      | _ when left = right               -> false
-      | _ when 0 < region_end e left      -> false
+      | _ when left < elaborate_type_base  -> false
+      | _ when left = right                -> false
+      | _ when 0 < region_end e left       -> false
+      | _ when 0 < load_word e (left + 12) -> false
       | _ when opposite (names_provider e left (binding_count e)) -> false
       | _ -> opposite (takes_provider e (load_word e region_callee) left);
     match input with
       | false -> true
-      | true  -> 0 < store_word e (left + 12) 1
+      | true  -> 0 < note_store e mutated_type left (left + 12) 1
   )
 
 // Whether one of the first bindings has that provider for its type.
@@ -228,13 +311,14 @@ let takes_provider : bytes -> u32 -> u32 -> bool :=
 // A call may have put a box or a vec of another region into any part of a place.
 let forget_regions : bytes -> u32 -> u32 :=
   | e ty -> (
-    let t    := resolve e ty;
-    let kind := type_kind e t;
-    let _    := match has_region kind with
-      | true  -> match region_end e (type_second e t) with
-        | 0 -> store_word e (t + 8) 0
-        | _ -> 0
-      | false -> 0;
+    let t      := resolve e ty;
+    let kind   := type_kind   e t;
+    let region := type_second e t;
+    let _      := match true with
+      | _ when opposite (has_region kind) -> 0
+      | _ when region = 0                 -> 0
+      | _ when 0 < region_end e region    -> 0
+      | _                                 -> note_store e mutated_type t (t + 8) 0;
     match true with
       | _ when opposite (holds_part kind) -> 0
       | _ when runs_apart kind            -> 0
@@ -568,7 +652,10 @@ let renewable_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match writes with
       | false -> ty
       | true  -> (
-        let _ := store_word e slot (known_as b e doubts_arena own at);
+        let made := known_as b e doubts_arena own at;
+        let _    := match made = own with
+          | true  -> 0
+          | false -> note_binding_write e found own doubts_arena slot made;
         match found < capture_floor e + 1 with
           | true  -> known_as b e doubts_arena ty at
           | false -> ty

@@ -54,11 +54,11 @@ let tail_frame : bytes -> u32 -> u32 :=
 
 // The snapshot stack holds the current tail node, the type of the
 // state, the binding count, the number of loans that this pass
-// started with and the byte where the arms start, then two rows. The
-// first row accumulates the entry and all reachable back edges. The
-// second remembers the header that started this pass, independently of
-// guard fallthrough.
-let loop_rows := 20
+// started with, the byte where the arms start, and the bind/exit log
+// bases, then two rows. The first row accumulates the entry and all
+// reachable back edges. The second remembers the header that started
+// this pass, independently of guard fallthrough.
+let loop_rows := 28
 
 let check_loop :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -74,20 +74,33 @@ let check_loop :
       | _ when 0 < get (e, matched_duty)        -> unsupported e missing_expression at
       | _ when opposite (loop_state e subject)  -> unsupported e missing_expression at
       | _ -> (
-        let outer := load_word e loop_frame;
-        let back  := elaborate_snapshot_base + used;
-        let row   := back + loop_rows;
-        let _     := store_word e 44 after;
-        let _     := store_word e loop_frame back;
-        let _     := store_word e (back + 4) subject;
-        let _     := store_word e (back + 8) end;
-        let _     := store_word e (back + 16) (node_start b first);
-        let _     := save_states e row from from end;
-        let _     := merge_states e row from from end;
-        let paths :=
+        let outer     := load_word e loop_frame;
+        let back      := elaborate_snapshot_base + used;
+        let row       := back + loop_rows;
+        let _         := store_word e 44 after;
+        let _         := store_word e loop_frame back;
+        let _         := store_word e (back + 4) subject;
+        let _         := store_word e (back + 8) end;
+        let log_base  := load_word e bind_log_count;
+        let exit_base := load_word e exit_log_count;
+        let _         := store_word e (back + 16) (node_start b first);
+        let _         := store_word e (back + 20) log_base;
+        let _         := store_word e (back + 24) exit_base;
+        let _         := save_states e row from from end;
+        let _         := merge_states e row from from end;
+        let paths     :=
           check_rounds b e first subject result snapshot end held unknown back;
         let _ := store_word e loop_frame outer;
         let _ := close_snapshot e back;
+        let _ := match true with
+          | _ when elaborate_failed e -> store_word e bind_log_count log_base
+          | _ when outer = 0          -> store_word e bind_log_count log_base
+          | _ -> hand_bindings_up e log_base log_base (load_word e bind_log_count) back
+            (load_word e (outer + 8));
+        let _ := match elaborate_failed e with
+          | true  -> 0
+          | false -> replay_exit_bindings b e exit_base (load_word e exit_log_count);
+        let _ := store_word e exit_log_count exit_base;
         paths
       )
   )
@@ -111,19 +124,40 @@ let loop_state : bytes -> u32 -> bool :=
 // not join it with returns, or send it to an enclosing failure handler.
 let check_next : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e back head expected -> (
-    let input := next_sibling b head;
-    let from  := scope_floor e;
-    let end   := load_word e (back + 8);
-    let at    := node_start b head;
-    let duty  := lay_aside e;
-    let held  := open_given e;
-    let base  := loan_count e;
-    let ty    := checked_as b e input (load_word e (back + 4));
-    let _     := refuse_duty e duty at;
-    let _     := leave_bindings e ty end at true;
-    let _     := close_given e held;
-    let _     := add_effect_word e effect_diverge;
-    let _     := match true with
+    let input  := next_sibling b head;
+    let from   := scope_floor e;
+    let end    := load_word e (back + 8);
+    let at     := node_start b head;
+    let duty   := lay_aside e;
+    let held   := open_given e;
+    let base   := loan_count e;
+    let state  := load_word e (back + 4);
+    let inner  := unwrapped b input;
+    let target := resolve e state;
+    let tuple  := match true with
+      | _ when load_word e region_seen = 0               -> false
+      | _ when opposite (node_kind b inner = tree_tuple) -> false
+      | _ when opposite (type_kind e target = type_product) -> false
+      | _ -> no_dependent_parts e target;
+    let (ty, widened) := match tuple with
+      | true  -> (
+        let made := check_next_tuple b e input inner target at;
+        match made = target with
+          | true  -> (target, state)
+          | false -> (target, made)
+      )
+      | false -> (
+        let checked := checked_as b e input state;
+        let grown   := match load_word e region_seen with
+          | 0 -> state
+          | _ -> marked b e state (loosened (load_word e region_given)) at;
+        (checked, grown)
+      );
+    let _ := refuse_duty e duty at;
+    let _ := leave_bindings e ty end at true;
+    let _ := close_given e held;
+    let _ := add_effect_word e effect_diverge;
+    let _ := match true with
       | _ when elaborate_failed e -> 0
       | _ when flow_ended e       -> 0
       | _ -> (
@@ -137,7 +171,11 @@ let check_next : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let _    := drop_stale e end (binding_count e);
         let _    := drop_names e end (binding_count e) (current_scope e) at;
         let _    := send_loans e (load_word e (back + 12)) end;
-        let _    := merge_states e (back + loop_rows) from from end;
+        let _    := mark_bind_log e (load_word e (back + 20)) back mutated_binding 0;
+        let _    := match load_word e region_seen with
+          | 0 -> 0
+          | _ -> store_word e (back + 4) widened;
+        let _ := merge_states e (back + loop_rows) from from end;
         store_word e elaborate_flow (load_word e elaborate_flow + 1)
       );
     match expected with
@@ -145,31 +183,164 @@ let check_next : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> expected
   )
 
+let no_dependent_parts : bytes -> u32 -> bool :=
+  | e product -> match true with
+    | _ when product = 0 -> true
+    | _ when opposite (elaborate_step e 0) -> false
+    | _ when 0 < dependent_nat_param e (resolve e (type_first e product)) -> false
+    | _ -> no_dependent_parts e (type_second e product)
+
+let check_next_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e input inner product at -> (
+    let _ := forget_apart e;
+    let _ := mark_type e input product;
+    let _ := mark_type e inner product;
+    match has_room e (node_start b input) with
+      | false -> product
+      | true  -> match descend e (node_start b inner) with
+        | false -> product
+        | true  -> (
+          let pending := load_word e duties_pending;
+          let (ok, made) :=
+            check_next_parts b e (first_child b inner) product product 0 0 1 at;
+          let _ := store_word e duties_pending pending;
+          let _ := ascend e 0;
+          match ok with
+            | true  -> made
+            | false -> reject_rule e rule_type (node_start b input)
+        )
+  )
+
+let check_next_parts :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | b e element orig product first last n at -> match element with
+    | _ when elaborate_failed e -> (false, orig)
+    | 0 -> match product with
+      | 0 -> match first with
+        | 0 -> (true, orig)
+        | _ -> (true, first)
+      | _ -> (false, orig)
+    | _ when product = 0 -> (false, orig)
+    | _ -> (
+      let (name, value) := labeled_value b element;
+      let base     := loan_count e;
+      let raw      := type_first e product;
+      let head     := resolve e raw;
+      let around   := open_given e;
+      let ok_label := has_label b name (component_label e product);
+      let inner    := unwrapped b value;
+      let nested   := match true with
+        | _ when opposite ok_label -> false
+        | _ when opposite (node_kind b inner = tree_tuple)  -> false
+        | _ when opposite (type_kind e head = type_product) -> false
+        | _ -> no_dependent_parts e head;
+      let part := match true with
+        | _ when opposite ok_label -> (
+          let _ := reject_rule e rule_type (node_start b element);
+          raw
+        )
+        | _ when nested -> check_next_tuple b e value inner head at
+        | _ -> (
+          let fits := check_against b e value head use_consume;
+          let _    := match true with
+            | _ when fits -> 0
+            | _ when type_kind e head - type_ref < 2 ->
+              unsupported e missing_expression (node_start b value)
+            | _ -> reject_rule e rule_type (node_start b value);
+          marked b e raw (loosened (load_word e region_given)) at
+        );
+      let new_head := match true with
+        | _ when opposite nested -> part
+        | _ when part = head     -> raw
+        | _                      -> part;
+      let comp_word := load_word e region_given;
+      let comp_from := load_word e region_from;
+      let _         := close_given e around;
+      let _         := join_into e region_given comp_word;
+      let _         := store_word e region_from
+        (either_region e (load_word e region_from) comp_from);
+      let _ := hold_part e base (part_digit n);
+      let _ := wait_owned e head;
+      let (next_first, next_last) := match first with
+        | 0 when new_head = raw -> (0, 0)
+        | 0 -> (
+          let (p_first, p_last) := copy_product_prefix e orig product 0 0 at;
+          with_component e p_first p_last new_head (type_effects e product) at
+        )
+        | _ -> with_component e first last new_head (type_effects e product) at;
+      check_next_parts b e (next_sibling b element) orig (type_second e product)
+        next_first next_last (n + 1) at
+    )
+
+let copy_product_prefix :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e cur stop first last at -> match cur = stop with
+    | true  -> (first, last)
+    | false -> (
+      let (next_first, next_last) :=
+        with_component e first last (type_first e cur) (type_effects e cur) at;
+      copy_product_prefix e (type_second e cur) stop next_first next_last at
+    )
+
 // Each further pass adds a previously absent fact. The ordinary arm
 // snapshot keeps the exits accumulated so far, which remain reachable.
 let check_rounds :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e first subject result snapshot end held unknown back -> (
-    let from  := scope_floor e;
-    let width := end - from;
-    let row   := back + loop_rows;
-    let _     := save_states e (row + width) from from end;
-    let _     := store_word e (back + 12) (loan_count e);
+    let from       := scope_floor e;
+    let width      := end - from;
+    let row        := back + loop_rows;
+    let type_mark  := load_word e 12;
+    let saved_type := load_word e mutated_type;
+    let saved_bind := load_word e mutated_binding;
+    let saved_over := load_word e mutated_overflow;
+    let _          := store_word e mutated_type     0;
+    let _          := store_word e mutated_binding  0;
+    let _          := store_word e mutated_overflow 0;
+    let _          := store_word e exit_log_count (load_word e (back + 24));
+    let _          := close_given e (0, 0);
+    let _          := save_states e (row + width) from from end;
+    let _          := store_word e (back + 12) (loan_count e);
     let paths := check_arms b e first subject result snapshot end held 0 0 unknown back;
+    let next  := load_word e (back + 4);
+    let changed_type := load_word e mutated_type;
+    let changed_bind := load_word e mutated_binding;
+    let changed_over := load_word e mutated_overflow;
+    let _            := store_word e mutated_type saved_type;
+    let _            := note_store e mutated_type changed_type 0 0;
+    let _            := store_word e mutated_binding  saved_bind;
+    let _            := store_word e mutated_overflow saved_over;
+    let _            := note_store e mutated_overflow changed_over 0 0;
+    let type_mutated := match 0 < changed_type with
+      | true  -> changed_type < type_mark
+      | false -> false;
+    let bind_mutated := match 0 < changed_bind with
+      | true  -> changed_bind < end + 1
+      | false -> false;
+    let over_mutated := match 0 < changed_over with
+      | true  -> changed_over < end + 1
+      | false -> false;
+    let stable_loans := opposite (join_loop_loans e held held held false);
+    let stable_rows  := match stable_loans with
+      | false -> false
+      | true  -> same_header e row (row + width) width;
+    let same := match true with
+      | _ when opposite stable_rows        -> false
+      | _ when load_word e region_seen = 0 -> true
+      | _ when opposite (next = subject)   -> false
+      | _ when type_mutated                -> false
+      | _ when bind_mutated                -> false
+      | _ when over_mutated                -> false
+      | _                                  -> true;
     match true with
-      | _ when elaborate_failed e             -> 0
-      | _ when stable_header e held row width -> paths
+      | _ when elaborate_failed e -> 0
+      | _ when same               -> paths
       | _ -> (
         let _ := restore_states e row from from end;
         let _ := save_states e snapshot from from end;
-        check_rounds b e first subject result snapshot end held unknown back
+        check_rounds b e first next result snapshot end held unknown back
       )
   )
-
-let stable_header : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e held row width -> match join_loop_loans e held held held false with
-    | true  -> false
-    | false -> same_header e row (row + width) width
 
 // The bit of a loan that a turn leaves behind: one that a cell around the loop took on,
 // or one of a task that nobody awaits.
@@ -241,3 +412,68 @@ let same_header : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when opposite (load_half e (saved_parts left) =
         load_half e (saved_parts right)) -> false
     | _ -> same_header e (left + 1) (right + 1) (count - 1)
+
+// Defer uncommitted outer binding writes from a returning arm until loop exit
+// and restore each binding to its pre-arm type so sibling arms stay clean.
+let end_arm_bindings : bytes -> u32 -> u32 -> u32 :=
+  | e arm_log back -> (
+    let count := load_word e bind_log_count;
+    let row   := bind_log_rows + (count - 1) * 12;
+    match true with
+      | _ when opposite (arm_log < count) -> 0
+      | _ when 0 < load_word e (row + 8)  -> 0
+      | _ -> (
+        let packed := load_word e row;
+        let found  := packed % 1024;
+        let old_ty := load_word e (row + 4);
+        let exits  := load_word e exit_log_count;
+        let _      := match exits < exit_log_limit with
+          | false -> mark_bind_log e 0 bind_log_pinned mutated_overflow found
+          | true  -> (
+            let _ := store_word e (exit_log_rows + exits * 4) packed;
+            let _ := store_word e exit_log_count (exits + 1);
+            store_word e (binding_row (found - 1) + 4) old_ty
+          );
+        let _ := store_word e bind_log_count (count - 1);
+        end_arm_bindings e arm_log back
+      )
+  )
+
+let hand_bindings_up : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e i out count back outer_end -> match i < count with
+    | false -> store_word e bind_log_count out
+    | true  -> (
+      let src       := bind_log_rows + i * 12;
+      let packed    := load_word e src;
+      let found     := packed % 1024;
+      let comm      := load_word e (src + 8);
+      let next_comm := match comm = back with
+        | true  -> 0
+        | false -> comm;
+      let next := match outer_end < found with
+        | true  -> out
+        | false -> (
+          let dst := bind_log_rows + out * 12;
+          let _   := store_word e dst packed;
+          let _   := store_word e (dst + 4) (load_word e (src + 4));
+          let _   := store_word e (dst + 8) next_comm;
+          out + 1
+        );
+      hand_bindings_up e (i + 1) next count back outer_end
+    )
+
+let replay_exit_bindings : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e i end -> match i < end with
+    | false -> 0
+    | true  -> (
+      let packed := load_word e (exit_log_rows + i * 4);
+      let found  := packed % 1024;
+      let change := packed / 1024;
+      let slot   := binding_row (found - 1) + 4;
+      let ty     := load_word e slot;
+      let made   := placed b e 0 0 ty change nowhere;
+      let _      := match made = ty with
+        | true  -> 0
+        | false -> note_binding_write e found ty change slot made;
+      replay_exit_bindings b e (i + 1) end
+    )

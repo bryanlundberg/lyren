@@ -144,11 +144,12 @@ let runs_agree : bytes -> u32 -> u32 -> bool :=
 let take_untold : bytes -> u32 -> u32 :=
   | e found -> match found with
     | 0 -> 0
-    | _ when opposite (untold_binding e (found - 1)) -> 0
-    | _ -> put (e, calls_taken, newer (get (e, calls_taken)) (runs_again + 1))
-
-let untold_binding : bytes -> u32 -> bool :=
-  | e index -> type_kind e (resolve e (binding_type e index)) = type_meta
+    | _ -> (
+      let ty := resolve e (binding_type e (found - 1));
+      match type_kind e ty = type_meta with
+        | false -> 0
+        | true  -> put (e, calls_taken, newer (get (e, calls_taken)) (runs_again + 1))
+    )
 
 // The next byte of calls_taken says the same of a new owner that the argument lends.
 let calls_lent := calls_taken + 1
@@ -186,10 +187,10 @@ let takes_runs : bytes -> u32 -> u32 -> bool -> bool :=
       | _ when runs_of e ty = runs_shape   -> match found with
         | 3 -> set_runs e ty runs_once
         | _ -> set_runs e ty (found % runs_counted + keep)
-      | _ when runs_of e ty = runs_assumed ->
-        keeps_assumed e (match alone with
-          | true  -> runs_once
-          | false -> found)
+      | _ when runs_of e ty = runs_assumed -> match true with
+        | _ when alone                 -> unsupported e missing_recursion nowhere
+        | _ when found - 1 < runs_once -> unsupported e missing_recursion nowhere
+        | _                            -> 0
       | 0 -> set_runs e ty (runs_shown + keep)
       | 3 -> set_runs e ty runs_once
       | 4 -> set_runs e ty (runs_shown + keep)
@@ -198,11 +199,6 @@ let takes_runs : bytes -> u32 -> u32 -> bool -> bool :=
       | _ -> set_runs e ty (found      + keep);
     true
   )
-
-let keeps_assumed : bytes -> u32 -> u32 :=
-  | e found -> match found with
-    | _ when found - 1 < runs_once -> unsupported e missing_recursion nowhere
-    | _                            -> 0
 
 // The function being checked calls itself with what is found.
 let gives_runs : bytes -> u32 -> u32 -> bool :=
@@ -427,6 +423,36 @@ let meets_unknown : bytes -> u32 -> bool :=
   | e ty -> match compares_shapes e with
     | true  -> stands_free e (resolve e ty)
     | false -> false
+
+// When two free unknowns meet, keep the older one so loop passes do not chain fresh
+// arm unknowns across rounds, copying any run mark onto the survivor after solves
+// links them. Keep the active match result on the left for hides_task.
+let solve_free : bytes -> u32 -> u32 -> bool :=
+  | e left right -> (
+    let both    := stands_free e right;
+    let reverse := match true with
+      | _ when opposite both -> false
+      | _ when right < left  -> false
+      | _ when left = load_half e elaborate_match_result * 16 -> false
+      | _                                                     -> true;
+    let from := match reverse with
+      | true  -> right
+      | false -> left;
+    let to := match reverse with
+      | true  -> left
+      | false -> right;
+    match solves e from to with
+      | false -> false
+      | true  -> (
+        let _ := match true with
+          | _ when opposite both -> 0
+          | _ when opposite (type_first e from = to) -> 0
+          | _ when 0 < runs_known e to               -> 0
+          | _ when runs_known e from = 0             -> 0
+          | _ -> set_runs e to (runs_known e from);
+        true
+      )
+  )
 
 let compares_shapes : bytes -> bool :=
   | e -> load_word e 72 % any_region = 1

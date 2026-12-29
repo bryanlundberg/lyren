@@ -1,0 +1,58 @@
+// attack: twin of loop_nested_return_arm_cell converging on nested returning-arm writes
+// source: own
+// expect: value 1
+let env.core.(
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc, arena, box, cell),
+  num.(u32),
+  result.(err, ok),
+)
+
+let unbox : box u32 -> u32 :=
+  | (box n) -> n
+
+let stay : () -> u32 / alloc, diverge, fail oom :=
+  | () -> (
+    let p   := arena 4;
+    let c   := cell (box (u32 0));
+    let out := loop (u32 2) with
+      | 0 -> (
+        let _ := loop (u32 1) with
+          | 0 -> ()
+          | j -> (
+            let bj := with alloc p
+              box j;
+            cell.set c bj;
+            next (j - 1)
+          );
+        cell.replace c (box (u32 5))
+      )
+      | k -> next (k - 1);
+    unbox out
+  )
+
+let safe_old : () -> box u32 / alloc, diverge, fail oom :=
+  | () -> (
+    let p := arena 4;
+    let c := cell (box (u32 0));
+    loop (u32 2) with
+      | 0 -> (
+        let old := cell.replace c (box (u32 5));
+        let _   := loop (u32 1) with
+          | 0 -> ()
+          | j -> (
+            let bj := with alloc p
+              box j;
+            cell.set c bj;
+            next (j - 1)
+          );
+        old
+      )
+      | k -> next (k - 1)
+  )
+
+let main :=
+  | () -> match with (attempt oom) (stay () + unbox (safe_old ())) with
+    | ok v  -> v
+    | err _ -> 99
