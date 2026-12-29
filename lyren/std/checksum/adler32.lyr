@@ -30,26 +30,49 @@ let added : bytes -> u32 -> u32 -> u32 -> u32 :=
     ((mod sums 65521 << 16) | mod more 65521)
   )
 
-// Eight bytes with one look at the length, and then the rest. Two words of four bytes
-// have their even and their odd bytes in lanes of 16 bits. high gets low eight times and
-// the bytes 8, 7, 6 to 1 times, which is four times the first word and then 4, 3, 2 and 1
-// times both. No lane passes 5,100.
+// A slice of sixteen lets all the loads share one length check.
+// The high sum needs the old low sum sixteen times, then each byte
+// with weights 16 down to 1. In each group of four, falling supplies
+// weights 4, 3, 2 and 1. Add 12, 8, 4 and 0 per byte in successive
+// groups through prefix. Its lanes are at most 12 * 255 each.
 let run : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | data at low high when at < 4294967280 ∧ at + 15 < slice.len data -> (
+    let part := data[at..at + 16];
+    let (even0, odd0) := lanes part[0] part[1] part[2] part[3];
+    let (even1, odd1) := lanes part[4] part[5] part[6] part[7];
+    let (even2, odd2) := lanes part[8] part[9] part[10] part[11];
+    let (even3, odd3) := lanes part[12] part[13] part[14] part[15];
+    let prefix := 3 * (even0 + odd0) + 2 * (even1 + odd1) + even2 + odd2;
+    let evens  := even0 + even1 + even2 + even3;
+    let odds   := odd0 + odd1 + odd2 + odd3;
+    let more   := high + (low << 4) + (both_lanes prefix << 2) + falling evens odds;
+    run data (at + 16) (low + both_lanes (evens + odds)) more
+  )
+  | data at low high -> eight data at low high
+
+// A full run of 5,552 has no tail. For a shorter run, take eight
+// more bytes if available and then at most seven single bytes.
+let eight : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | data at low high when at < 4294967288 ∧ at + 7 < slice.len data -> (
-    let first   := word data[at] data[at + 1] data[at + 2] data[at + 3];
-    let second  := word data[at + 4] data[at + 5] data[at + 6] data[at + 7];
-    let even    := first & 0x00ff00ff;
-    let odd     := (first >> 8) & 0x00ff00ff;
-    let evens   := even + (second & 0x00ff00ff);
-    let odds    := odd + ((second >> 8) & 0x00ff00ff);
-    let falling := (evens * 0x40002 + odds * 0x30001) >> 16;
-    let more    := high + (low << 3) + (both_lanes (even + odd) << 2) + falling;
-    run data (at + 8) (low + both_lanes (evens + odds)) more
+    let part := data[at..at + 8];
+    let (even, odd) := lanes part[0] part[1] part[2] part[3];
+    let (e, o) := lanes part[4] part[5] part[6] part[7];
+    let evens := even + e;
+    let odds  := odd + o;
+    let more := high + (low << 3) + (both_lanes (even + odd) << 2) + falling evens odds;
+    rest data (at + 8) (low + both_lanes (evens + odds)) more
   )
   | data at low high -> rest data at low high
 
-let word : u8 -> u8 -> u8 -> u8 -> u32 :=
-  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+// Keep even and odd positions in separate pairs of 16-bit lanes.
+let lanes : u8 -> u8 -> u8 -> u8 -> (u32, u32) :=
+  | a b c d -> (u32 a | (u32 c << 16), u32 b | (u32 d << 16))
+
+// In the upper lane, multiply positions 0 and 2 by 4 and 2 and
+// positions 1 and 3 by 3 and 1. With at most four groups the lower
+// lane holds at most 3 * 4 * 255 and cannot carry into the answer.
+let falling : u32 -> u32 -> u32 :=
+  | even odd -> (even * 0x40002 + odd * 0x30001) >> 16
 
 // The sum of the two halves of a word, each below 2^15.
 let both_lanes : u32 -> u32 :=
