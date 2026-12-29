@@ -89,6 +89,27 @@ one reader. Count the base as an operand at the subtraction. A later
 `dead` can remove the unused arithmetic. The base and any trap it might
 cause remain. See the [examples](../../tests/compiler/coda/graph/loops.md#recovered-bases).
 
+### Tagged bases
+
+In [these differences](../../tests/compiler/coda/graph/modules/tagged_bases.coda),
+`5*x - 4*(x & 0x3fffffff)` gives `x`. The mask changes only multiples
+of 2^30, which disappear at scale four. A mask that also clears bit 29
+can change the answer. For XOR, toggling that bit adds or subtracts
+2^31 after scaling. Both changes give the same word.
+
+[Subtract](affine.lyr) the original forms first. If two terms remain,
+try projecting one tag at its own scale and compare with the other
+original base before projecting both. In `same` the left base is itself
+masked. Removing both tags would lose the match. Reuse a value only
+when its coefficient is one and no other variable remains. Keep the
+same pressure and reader checks for a nonzero offset.
+
+In [the result](../../tests/compiler/coda/graph/modules/tagged_bases_less.coda)
+`vanish` still divides even though its quotient has coefficient zero.
+The division can trap. Check the [edits](../../tests/compiler/coda/graph/remaining.txt),
+[calls](../../tests/compiler/coda/graph/arithmetic.txt) and
+[instruction counts](../../tests/compiler/coda/graph/steps.txt).
+
 ## Halves of a word
 
 A program of S0 has a word of 64 bits as two of 32, and the lifter
