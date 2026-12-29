@@ -14,6 +14,26 @@ finish the comparison, including two empty chunks at an exact boundary.
 
 ## Seed inputs
 
+The parser takes at most 131071 source bytes after `I`. To leave room
+for the request filter, the driver uses [the joiner](../../../.x/join.sh)
+on the three modules between `list` and `text.normal`. From the repository
+root, inspect exactly what goes into `defaults-library.lyr` with
+
+```bash
+bash .x/join.sh --raw -- lyren/std/next/{host,text/utf8,text/normal/forms}.lyr
+```
+
+Each file already closes its module. The open group after `--` keeps
+those headers and the line breaks of comment lines. `--raw` keeps
+the full dialect without asking for lowered modules. Keep the other
+sources separate. Including `list` here would also pull in the package
+version of `cmp` beside the one from `std/next`.
+
+The [native join](../native/units.lyr) saves the three paths in
+`defaults-library.lyr.files` and checks `defaults-library.lyr.err`
+before the driver copies the result. Neither file doubles as an
+observer input.
+
 The [driver](replay.lyr) builds the request filter before it can use
 the full writer. Keep the six `defaults-` files from that first build.
 Use the `observer-` prefix for the corresponding files while building
