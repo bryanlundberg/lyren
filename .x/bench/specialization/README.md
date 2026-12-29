@@ -28,6 +28,12 @@ independently of the generator. From the root after boot, run its
 `"$(cat .work/boot-path)" exec --dialect full .x/bench/specialization/core/check.lyr`.
 It exits with status zero and writes nothing on success.
 
+The [fragment counter](core/fragments.lyr) checks every possible start
+in the bytes read, including overlapping matches. The prefix check also
+stops at the end of the input. Run the [boundary cases](core/check_fragments.lyr)
+with `"$lyr" exec --dialect full .x/bench/specialization/core/check_fragments.lyr`
+using the packed `lyr` below.
+
 For a leaf with key k the value is 17x + k. Each join triples the left
 operand and adds the right one. Total weight is n². Each bit of a zero-based
 index is set on one quarter of the weight, so consecutive one-based keys
