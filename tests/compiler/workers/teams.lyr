@@ -1,5 +1,6 @@
 // Teams of env.std.thread with workers, one mode for each law. A mode writes a
 // line for each step that the program gets. README.md lists the modes.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
@@ -8,11 +9,13 @@ let env.deps.compiler.backends.native.host_process.(host_read, host_write)
 let env.deps.compiler.backends.native.process.(arg_is, argc, process_exit)
 let env.deps.compiler.backends.native.thread_process.(host_finish, host_join)
 let env.deps.compiler.backends.native.thread_process.(host_spawn)
+let env.std.cmp.(within)
 let env.std.collections.words
 let env.std.io.print
 let env.std.num.digits
 let env.std.text.copy
 let env.std.thread
+let env.package.compiler.workers.marks.(early_jobs)
 
 let main : () -> () :=
   | () -> match argc 0 with
@@ -156,13 +159,38 @@ let reader_of : bytes -> u32 -> u32 :=
 let in_turn : u32 -> u32 -> () :=
   | workers count -> (
     let (reader, writer) := host_pipe 0;
+    let _     := check_marks 0;
     let _     := listen workers count (marked writer);
     let marks := alloc (2 * count);
-    let _     := host_read (reader, 0, size marks, marks);
-    let early := early_jobs marks workers count 0;
+    let got   := host_read (reader, 0, size marks, marks);
+    let _     := match got - size marks with
+      | 0 -> 0
+      | _ -> process_exit 1;
+    let early := checked_early marks workers count;
     let _     := print.decimal early;
     let _     := print.line    " jobs too early";
     ()
+  )
+
+// With one worker the second start must wait for the first end.
+// A repeated end cannot stand in for the first start.
+let check_marks : u32 -> u32 :=
+  | _ -> (
+    let _ := match checked_early "\x00\x01\x80\x81" 1 2 with
+      | 1 -> 0
+      | _ -> process_exit 1;
+    let (valid, _) := early_jobs "\x80\x80\x01\x81" 1 2;
+    match valid with
+      | false -> 0
+      | true  -> process_exit 1
+  )
+
+let checked_early : bytes -> u32 -> u32 -> u32 :=
+  | marks workers count -> (
+    let (valid, early) := early_jobs marks (within 1 16 workers) count;
+    match valid with
+      | false -> process_exit 1
+      | true  -> early
   )
 
 let note : u32 -> u32 -> u32 :=
@@ -170,23 +198,6 @@ let note : u32 -> u32 -> u32 :=
     let text := copy.filled byte 1;
     host_write (writer, 0, 1, text)
   )
-
-let early_jobs : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | marks workers job sum -> match job with
-    | _ when job = workers -> sum
-    | _ -> (
-      let start := place_of marks (job - 1) 0;
-      let end   := place_of marks (127 + job - workers) 0;
-      match start with
-        | _ when start < end -> early_jobs marks workers (job - 1) (sum + 1)
-        | _                  -> early_jobs marks workers (job - 1) sum
-    )
-
-// Each mark is there, so this ends.
-let place_of : bytes -> u32 -> u32 -> u32 :=
-  | marks mark at -> match at with
-    | _ when get (marks, at) = mark -> at
-    | _                             -> place_of marks mark (at + 1)
 
 // The program closes its team after the job 2, while three others run or have
 // ended. Six jobs have started then, and each of them ends. The result of the
