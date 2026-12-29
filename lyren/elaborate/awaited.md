@@ -285,7 +285,7 @@ functions. A second waiting input or a suggestion prevents the retry.
 The same check applies to `let (f, x) := ((| s -> s), true); f x`.
 Here [open_local](openings.lyr) records the type on the whole subject
 before taking it apart. The binding stays monomorphic. See
-[TYP.TERM.131 and 135–151](../.x/tests/types/terms/held.lyr).
+[TYP.TERM.131 and 135–152](../.x/tests/types/terms/held.lyr).
 
 ## A number that the calls fix
 
