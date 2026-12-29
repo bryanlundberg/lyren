@@ -16,8 +16,9 @@ let env.s0.mem.(bytes)
 let writes_place : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | g b clause name local -> match true with
     | _ when opposite (is_storage (local_type g local)) -> false
-    | _ when is_immutable_place g local                 -> false
-    | _ when spelled_pair g b true clause name 0        -> true
+    | _ when is_immutable_place g local ->
+      borrows_shared_place g b clause name local
+    | _ when spelled_pair g b true clause name 0 -> true
     | _ -> (
       let start := node_start b clause;
       let stop  := node_end   b clause;
@@ -25,7 +26,8 @@ let writes_place : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       match true with
         | _ when assigned b clause name start stop last -> true
         | _ when passed_within g b clause name last     -> true
-        | _ -> place_use g b clause name last
+        | _ when place_use g b clause name last         -> true
+        | _ -> borrows_shared_place g b clause name local
     )
 
 // Ask the next run of lower_unit to capture a mutable place or live array for the root
@@ -304,7 +306,7 @@ let callee_use : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     let callee := unwrapped b head;
     let kind   := node_kind b callee;
     let bound  := match true with
-      | _ when kind = tree_name    -> inner_binder b (first_child b clause) callee 1
+      | _ when kind = tree_name -> inner_binder b (first_child b clause) callee 1 false
       | _ when kind = tree_clauses -> callee
       | _                          -> 0;
     match true with
@@ -375,9 +377,10 @@ let find_held_local : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Walk lexical scopes inside a clause to find the innermost binder in scope at target:
 // 0 if target is absent, 1 if unbound inside the clause, 2 if bound opaquely, or a
-// node (>= syntax_node_base) giving its written arrow type or tree_clauses value.
-let inner_binder : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b node target bound -> match true with
+// node (>= syntax_node_base) giving its written arrow type or tree_clauses value
+// (with body_only = true, always its tree_clauses value when present).
+let inner_binder : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b node target bound body_only -> match true with
     | _ when node = 0      -> 0
     | _ when node = target -> bound
     | _ -> (
@@ -389,9 +392,14 @@ let inner_binder : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _  -> false;
       let next := match true with
         | _ when opposite binds -> bound
-        | _ when kind = 13 -> match pattern_callee b (first_child b pat) target with
-          | 0 -> 2
-          | t -> t
+        | _ when kind = 13 -> (
+          let found := match body_only with
+            | true  -> 2
+            | false -> pattern_callee b (first_child b pat) target;
+          match found with
+            | 0 -> 2
+            | _ -> found
+        )
         | _ -> (
           let first := first_child b pat;
           let bad   := match true with
@@ -400,16 +408,22 @@ let inner_binder : bytes -> u32 -> u32 -> u32 -> u32 :=
             | _ -> not_kind b (bare_pattern b first) tree_name;
           let after_p := next_sibling b pat;
           let inner   := unwrapped b first;
-          let rhs     := unwrapped b after_p;
+          let raw     := match body_only with
+            | true  -> last_sibling b pat
+            | false -> after_p;
+          let rhs     := unwrapped b raw;
+          let clauses := match is_kind b rhs tree_clauses with
+            | true  -> rhs
+            | false -> 2;
           match true with
-            | _ when bad -> 2
+            | _ when bad       -> 2
+            | _ when body_only -> clauses
             | _ when is_kind b after_p tree_signature -> first_child b after_p
             | _ when is_kind b inner tree_ascription  ->
               next_sibling b (first_child b inner)
             | _ when is_kind b rhs tree_ascription    ->
               next_sibling b (first_child b rhs)
-            | _ when is_kind b rhs tree_clauses -> rhs
-            | _                                 -> 2
+            | _                                       -> clauses
         );
       let below := match kind with
         | 22 -> bound
@@ -418,9 +432,9 @@ let inner_binder : bytes -> u32 -> u32 -> u32 -> u32 :=
         | 22 -> next
         | _  -> bound;
       match kind with
-        | 1 -> inner_binder b (next_sibling b node) target bound
-        | _ -> match inner_binder b pat target below with
-          | 0 -> inner_binder b (next_sibling b node) target after
+        | 1 -> inner_binder b (next_sibling b node) target bound body_only
+        | _ -> match inner_binder b pat target below body_only with
+          | 0 -> inner_binder b (next_sibling b node) target after body_only
           | n -> n
     )
 

@@ -457,3 +457,201 @@ let lend_temp_place :
         (expected, record, true)
       )
   )
+
+// Whether a closure may borrow an outer scalar storage place by cell handle:
+// only when the clause itself observes/forwards `name`'s address, never captures
+// `name` inside an inner closure/future, and is provably non-escaping.
+let borrows_shared_place : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b clause name local -> match true with
+    | _ when opposite (node_kind b clause = tree_clauses) -> false
+    | _ when opposite (names_addresses g b)               -> false
+    | _ when opposite (pointed (owned_in (local_type g local))) -> false
+    | _ -> (
+      let start := node_start b clause + 1;
+      let stop  := node_end b clause;
+      let last  := nodes_at b start;
+      let needs := match referred_in b name start stop last with
+        | true  -> true
+        | false -> handed_to_sharer g b name start stop last;
+      match needs with
+        | false -> false
+        | true  -> match uses_stay_local g b name 0 start stop last 0 with
+          | false -> false
+          | true  -> clause_non_escaping g b clause
+    )
+
+let has_sibling : bytes -> u32 -> u32 -> bool :=
+  | b node target -> match true with
+    | _ when node = 0      -> false
+    | _ when node = target -> true
+    | _                    -> has_sibling b (next_sibling b node) target
+
+let parent_of : bytes -> u32 -> u32 -> u32 :=
+  | b target node -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> match true with
+      | _ when node_start b target < node_start b node ->
+        parent_of b target (node + 20)
+      | _ when node_end b node < node_end b target     ->
+        parent_of b target (node + 20)
+      | _ when has_sibling b (first_child b node) target -> node
+      | _ -> parent_of b target (node + 20)
+
+let unwrapped_parent : bytes -> u32 -> (u32, u32) :=
+  | b node -> (
+    let parent := parent_of b node (node + 20);
+    match true with
+      | _ when parent = 0 -> (0,      node)
+      | _ when opposite (node_with b parent tree_group 40) -> (parent, node)
+      | _ when node_kind b node = tree_sequence            -> (parent, node)
+      | _                                                  -> unwrapped_parent b parent
+  )
+
+// Fail closed if any ancestor strictly within `[start, stop]` is a closure or `future`.
+let direct_closure_depth : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b node start stop -> (
+    let parent := parent_of b node (node + 20);
+    match true with
+      | _ when parent = 0 -> true
+      | _ when opposite (lies_within b parent start stop) -> true
+      | _ when node_kind b parent = tree_clauses          -> false
+      | _ when node_kind b parent = tree_apply ->
+        match prelude_code b (first_child b parent) = word_future with
+          | true  -> false
+          | false -> direct_closure_depth b parent start stop
+      | _ -> direct_closure_depth b parent start stop
+  )
+
+let skip_braces : bytes -> u32 -> u32 :=
+  | b arg -> match true with
+    | _ when arg = 0 -> 0
+    | _ when node_with b arg tree_group 123 -> skip_braces b (next_sibling b arg)
+    | _                                     -> arg
+
+let saturated_call : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b clause call -> (
+    let first := first_input g b clause;
+    let arg   := skip_braces b (next_sibling b (first_child b call));
+    match true with
+      | _ when arg = 0   -> false
+      | _ when first = 0 -> true
+      | _                -> opposite (lacks_argument b first arg)
+  )
+
+// Fail-closed non-escape proof: immediate saturated call, immutable local `let f := ...`
+// whose uses are all saturated direct calls or calls to verified non-escaping helpers,
+// or direct argument to a verified non-escaping helper.
+let clause_non_escaping : bytes -> bytes -> u32 -> bool :=
+  | g b clause -> (
+    let (parent, child) := unwrapped_parent b clause;
+    match true with
+      | _ when parent = 0 -> false
+      | _ when node_kind b parent = tree_apply   ->
+        match first_child b parent = child with
+          | true  -> saturated_call g b clause parent
+          | false -> passed_to_local_helper g b parent child clause
+      | _ when node_with b parent tree_binding 0 -> (
+        let pats := first_child b parent;
+        let pat  := first_child b pats;
+        let rhs  := last_sibling b pats;
+        let rest := next_sibling b parent;
+        match true with
+          | _ when opposite (node_kind b pat = tree_name) -> false
+          | _ when 0 < next_sibling b pat                 -> false
+          | _ when wildcard_name b pat    -> false
+          | _ when opposite (rhs = child) -> false
+          | _ when rest = 0               -> false
+          | _ -> (
+            let start := node_start b rest;
+            let stop  := node_end b (last_sibling b rest);
+            uses_stay_local g b pat clause start stop (nodes_at b start) 2
+          )
+      )
+      | _                                        -> false
+  )
+
+// Verify occurrences of `name` in `[start, stop]` stay at direct closure depth
+// (`mode = 0`: depth only; `1`: saturated direct calls only; `2`: direct calls or
+// calls to a verified non-escaping helper).
+let uses_stay_local :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | g b name clause start stop node mode -> match true with
+    | _ when node = 0 -> true
+    | _ when opposite (node_kind b node = tree_name)  ->
+      uses_stay_local g b name clause start stop (node_before b node) mode
+    | _ when opposite (lies_within b node start stop) ->
+      uses_stay_local g b name clause start stop (node_before b node) mode
+    | _ when opposite (same_spelling b node name)     ->
+      uses_stay_local g b name clause start stop (node_before b node) mode
+    | _ when spells_field b node (node + 20) ->
+      uses_stay_local g b name clause start stop (node_before b node) mode
+    | _ when opposite (direct_closure_depth b node start stop) -> false
+    | _ when mode = 0 ->
+      uses_stay_local g b name clause start stop (node_before b node) mode
+    | _ -> (
+      let (parent, child) := unwrapped_parent b node;
+      let ok := match true with
+        | _ when opposite (node_kind b parent = tree_apply) -> false
+        | _ when first_child b parent = child -> saturated_call g b clause parent
+        | _ when mode = 2 -> passed_to_local_helper g b parent child clause
+        | _               -> false;
+      match ok with
+        | false -> false
+        | true  ->
+          uses_stay_local g b name clause start stop (node_before b node) mode
+    )
+
+let arg_position : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b arg target i -> match true with
+    | _ when arg = 0      -> 0
+    | _ when arg = target -> i + 1
+    | _                   -> arg_position b (next_sibling b arg) target (i + 1)
+
+let passed_to_local_helper : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b call child clause -> (
+    let head  := unwrapped b (first_child b call);
+    let first := skip_braces b (next_sibling b (first_child b call));
+    let index := arg_position b first child 0;
+    let rhs   := match true with
+      | _ when index = 0 -> 0
+      | _ when opposite (node_kind b head = tree_name) -> 0
+      | _ -> (
+        let decl  := nodes_at b (node_start b head);
+        let bound := inner_binder b (first_child b decl) head 1 true;
+        match true with
+          | _ when bound = 0 -> 0
+          | _ when bound = 2 -> 0
+          | _ when bound = 1 -> (
+            let d := find_declared g b head;
+            match d with
+              | 0 -> 0
+              | _ when declared_kind g (d - 1) = kind_function ->
+                declared_value g (d - 1)
+              | _ when declared_kind g (d - 1) = kind_template ->
+                declared_value g (d - 1)
+              | _                                              -> 0
+          )
+          | _                -> bound
+      );
+    let h_clause := match true with
+      | _ when rhs = 0 -> 0
+      | _ when opposite (node_kind b rhs = tree_clauses) -> 0
+      | _ when 0 < next_sibling b (first_child b rhs)    -> 0
+      | _                                                -> rhs;
+    match true with
+      | _ when h_clause = 0 -> false
+      | _ when opposite (saturated_call g b h_clause call) -> false
+      | _ -> (
+        let (h_first, _, h_body) := code_parts b h_clause;
+        let h_pat  := input_after b h_first (index - 1);
+        let h_name := match h_pat with
+          | 0 -> 0
+          | _ -> input_bound b h_pat;
+        match true with
+          | _ when h_name = 0             -> false
+          | _ when wildcard_name b h_name -> true
+          | _ when opposite (node_kind b h_name = tree_name) -> false
+          | _ -> uses_stay_local g b h_name clause (node_start b h_body)
+            (node_end b h_body) (nodes_at b (node_start b h_body)) 1
+      )
+  )

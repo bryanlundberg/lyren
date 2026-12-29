@@ -190,11 +190,11 @@ let lend_whole : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // may give the place of what an input reads.
 let lower_argument : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b argument expected -> (
-    let (ty, operand, _) := lower_argument_for g b argument expected false;
+    let (ty, operand, _) := lower_argument_for g b argument expected 0;
     (ty, operand)
   )
 
-let lower_argument_for : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32, bool) :=
+let lower_argument_for : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, bool) :=
   | g b argument expected shared -> (
     let (ty, operand, temp) := lower_lent g b argument expected shared;
     match true with
@@ -210,7 +210,7 @@ let lower_argument_for : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32, bool
       | _                      -> (ty, operand, temp)
   )
 
-let lower_lent : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32, bool) :=
+let lower_lent : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, bool) :=
   | g b argument expected shared -> (
     let at       := node_start b argument;
     let plain    := unwrapped b argument;
@@ -241,13 +241,24 @@ let lower_lent : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32, bool) :=
       )
       | _ when is_storage expected -> (
         let _ := meet_vec g b argument (owned_in expected);
-        lend_place_for g b argument expected shared
+        lend_place_for g b argument expected (0 < shared)
       )
       | _ when opposite (is_exclusive expected) -> (
-        let (ty, op) := match split_input g b argument with
-          | true  -> lower_apart g b argument 0 (unwind_count g) false
-          | false -> lower g b argument;
-        (ty, op, false)
+        let (place_ty, place_op) := match expected with
+          | 0 when shared = 2 -> named_place g b argument
+          | _                 -> (0, 0);
+        let keep := match is_storage place_ty with
+          | true  -> pointed (owned_in place_ty)
+          | false -> false;
+        match true with
+          | _ when generation_failed g -> (0, 0, false)
+          | _ when keep                -> (place_ty, place_op, false)
+          | _ -> (
+            let (ty, op) := match split_input g b argument with
+              | true  -> lower_apart g b argument 0 (unwind_count g) false
+              | false -> lower g b argument;
+            (ty, op, false)
+          )
       )
       | _ when selects_range b plain -> (
         let (ty, op) := lower_exclusive g b argument;
