@@ -46,6 +46,10 @@ Check the full key on each hit and clear all 32 slots at the start
 of a function. A miss recomputes the distance. The 256 bytes follow
 the unread stores in the scratch space of this pass.
 
+The [board suite](../board/README.md) also reads the action tables.
+Its target has no start data. Seed nonzero bytes with plain stores
+at fixed addresses before reading from a parameter.
+
 See the [result](modules/disjoint_loads_less.coda), [calls](loop_actions.txt),
 [edits](remaining.txt) and [instruction counts](steps.txt). A repeat
 can replace a load by a local read. Saving that local can add one
