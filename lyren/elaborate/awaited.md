@@ -199,7 +199,7 @@ declaration, and its argument or its result fixes the number. So does a number t
 the result has, as in `let one := | x -> 1`. No declaration gives such a number its
 default, and a numeral that meets it, as `3` in `dbl 3 true`, stays open with it. Once
 the unit was read, close_held checks the digits of every numeral against the type found.
-See [INF.NAME.209–219](../.x/tests/inference/names/numbers.lyr).
+See [INF.NAME.209–225](../.x/tests/inference/names/numbers.lyr).
 
 | Uses of `dbl` | Verdict |
 | --- | --- |
@@ -207,12 +207,16 @@ See [INF.NAME.209–219](../.x/tests/inference/names/numbers.lyr).
 | `dbl true true` | A type error at the first `true` |
 | None, or only `dbl 3 true` | `unsupported binder` at `n`, since nothing chooses a width |
 | `dbl (u32 3) true` and `dbl (u16 4) true` | `unsupported generic`, also from two declarations |
+| `dbl (u32 3) true` and `u8 300`, in any order | A type error at `300`, which has nothing to do with `dbl` |
 
-Full Lyren generalizes the number, so the last two rows are limits of this checker and no
-type errors. All uses share one number here, and share_declared counts each use of such a
-function, so that a second width is never taken for a mistake. A numeral out of the range
-of the number found is `unsupported generic` for the same reason, see
-[number_held_past_range](../../tests/soundness/types/number_held_past_range.lyr).
+Full Lyren generalizes the number, so the third and the fourth row are limits of this
+checker and no type errors. All uses share one number here. The type found for it has a
+record of its own, see stand_for in [numerals.lyr](numerals.lyr), and whatever takes its
+type from there has that record. So where [such a type](../../tests/soundness/types/number_held_tied.lyr)
+meets another width, a second use is never taken for a mistake, while numbers
+[apart from it](../../tests/soundness/types/number_held_apart.lyr) are compared as ever.
+A numeral out of the range of the number found is `unsupported generic` for the same
+reason, see [number_held_past_range](../../tests/soundness/types/number_held_past_range.lyr).
 A computation with an open number asks for a fixed width, so no call makes it a `nat`,
 whose product would allocate after the effects were read, see
 [number_held_requests](../../tests/soundness/types/number_held_requests.lyr). A function

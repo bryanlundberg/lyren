@@ -47,10 +47,8 @@ let in_local     := 11
 // number, see hold_numbers. No declaration closes such a one before the unit ends.
 let held_open := 3
 
-let stays_held : bytes -> u32 -> bool :=
-  | e open -> match load_word e held_checks with
-    | 0 -> false
-    | _ -> open_asks e open held_open
+// That byte in the first word of a type.
+let held_kind := 16777216
 
 let ask_open : bytes -> u32 -> u32 -> u32 :=
   | e open asked -> put (e, open + asked, 1)
@@ -108,16 +106,37 @@ let pass_asked : bytes -> u32 -> u32 -> u32 -> u32 :=
     | true  -> ask_open e other asked
     | false -> 0
 
+// The calls of a declaration give the number that they fix a record of its own. Whatever
+// takes its type from there, as x in let x := dbl 4 true, has this very record, so a
+// mismatch tells whether another call may have chosen the type, see differ. The record
+// of a numeral without a width has a meaning of its own and keeps it.
 let stand_for : bytes -> u32 -> u32 -> u32 :=
   | e open ty -> (
+    let bare := unnamed_number e ty;
+    let t    := resolve e bare;
+    let made := match true with
+      | _ when opposite (open_asks e open held_open) -> bare
+      | _ when t = default_word () -> (
+        let _ := ask_open e t held_open;
+        t
+      )
+      | _ -> new_scalar e (type_kind e t + held_kind) (type_first e t) nowhere;
+    let _ := store_word e (open + 4) made;
     let _ := count_shared e open;
-    store_word e (open + 4) (unnamed_number e ty)
+    made
   )
 
+// Whether the calls of a declaration fix a number, open or not.
+let is_tied : bytes -> u32 -> bool :=
+  | e ty -> open_asks e (resolve e ty) held_open
+
+// A tied number tells its share by itself. Counted here, it would excuse every other
+// mistake with numbers in the declaration.
 let count_shared : bytes -> u32 -> u32 :=
-  | e ty -> match shares_numeral e ty with
-    | true  -> store_word e elaborate_shared (load_word e elaborate_shared + 1)
-    | false -> 0
+  | e ty -> match true with
+    | _ when opposite (shares_numeral e ty) -> 0
+    | _ when is_tied e ty -> 0
+    | _ -> store_word e elaborate_shared (load_word e elaborate_shared + 1)
 
 let shares_numeral : bytes -> u32 -> bool :=
   | e ty -> match type_kind e ty with
@@ -125,21 +144,6 @@ let shares_numeral : bytes -> u32 -> bool :=
     | 50 when open_asks e ty asks_sharing -> true
     | _ when stands e ty -> shares_numeral e (type_first e ty)
     | _                  -> false
-
-// Whether a part of the type of a declared function is a number that all its uses share,
-// see hold_numbers.
-let shares_part : bytes -> u32 -> bool :=
-  | e ty -> (
-    let t    := resolve e ty;
-    let kind := type_kind e t;
-    match true with
-      | _ when shares_numeral e ty        -> true
-      | _ when opposite (holds_part kind) -> false
-      | _ when opposite (branch e 0)      -> false
-      | _ when ascended e (shares_part e (type_first e t)) -> true
-      | _ when holds_second kind -> shares_part e (type_second e t)
-      | _                        -> false
-  )
 
 // Whether a number type has what the uses of an open type ask. A fin takes no
 // sum, and no numeral is a pattern of one or of a floating type.
@@ -156,19 +160,26 @@ let serves : bytes -> u32 -> u32 -> bool :=
 // Two number types that differ, or a numeral outside the type that it meets, are
 // a type error unless the uses of a local or of a declaration have a part in it.
 // They share one type here, while full Lyren generalizes it, as chapter 10 asks,
-// and each use has its own. No type says which use fixed it, so any may have a
-// part once one has met another type.
+// and each use has its own. No type says which use of a local fixed it, so any may
+// have a part once one has met another type. What the uses of a declaration share
+// is told by the type itself, so numbers apart from it are compared as ever.
 let differ : bytes -> u32 -> u32 -> bool :=
   | e first second -> match true with
     | _ when opposite (numeral_type e (resolve e first))  -> false
     | _ when opposite (numeral_type e (resolve e second)) -> false
-    | _ when shares_numeral e first -> blame_sharing e first
-    | _                             -> blame_sharing e second
+    | _ when blame_sharing e first -> true
+    | _                            -> blame_sharing e second
 
 let blame_sharing : bytes -> u32 -> bool :=
-  | e ty -> match load_word e elaborate_shared with
-    | 0 when opposite (shares_numeral e ty) -> false
-    | _                                     -> 0 < unsupported e missing_generic nowhere
+  | e ty -> (
+    let part := match load_word e elaborate_shared with
+      | 0 when is_tied e ty -> true
+      | 0 -> shares_numeral e ty
+      | _ -> true;
+    match part with
+      | false -> false
+      | true  -> 0 < unsupported e missing_generic nowhere
+  )
 
 // The same for a numeral that this type does not hold.
 let blame_numeral : bytes -> u32 -> bool :=
@@ -176,13 +187,6 @@ let blame_numeral : bytes -> u32 -> bool :=
     let _ := note_reason e reason_beyond ty 0;
     blame_sharing e ty
   )
-
-// The types that a local's value left open, from the record t on, are those of
-// all its uses.
-let share_numerals : bytes -> bytes -> u32 -> u32 :=
-  | b e t -> match none_open e t with
-    | true  -> 0
-    | false -> each_numeral b e t share_types
 
 // Whether no type of a numeral or of a text was made from the record t on.
 let none_open : bytes -> u32 -> bool :=
@@ -269,7 +273,8 @@ let close_numerals : bytes -> bytes -> u32 -> u32 :=
       each_numeral b e t take_default
     )
 
-// What a walk over the types of numerals does with each.
+// What a walk over the types of numerals does with each. The types that a local's value
+// left open are those of all its uses, so they are shared.
 let numeral_walk := (
   | share_types
   | check_values
@@ -290,10 +295,14 @@ let each_numeral : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
       | _ when next = stop -> each_numeral b e stop walk
       | _ -> (
         let _ := match type_kind e next with
-          | 18 -> close_literal b e next walk
-          | _  -> match type_first e next with
-            | 0 -> still_open b e next walk
-            | _ -> solved_numeral b e next walk;
+          | 18 -> match walk with
+            // A name fixes the type of a text, and so does the end of a declaration.
+            | check_values -> 0
+            | _ -> (
+              let _ := closed_text e next;
+              place_verdict e (node_start b (type_second e next))
+            )
+          | _  -> close_numeral b e next walk;
         each_numeral b e (next + 16) walk
       )
   )
@@ -307,38 +316,24 @@ let next_numeral : bytes -> u32 -> u32 -> u32 :=
       | 18 -> t
       | _  -> next_numeral e (t + 16) stop
 
-// A name fixes the type of a text, and so does the end of a declaration.
-let close_literal : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
-  | b e t walk -> match walk with
-    | check_values -> 0
-    | share_types  -> close_at b e t
-    | take_default -> close_at b e t
-
-let close_at : bytes -> bytes -> u32 -> u32 :=
-  | b e t -> (
-    let _ := closed_text e t;
-    place_verdict e (node_start b (type_second e t))
+// Only a numeral that has met no type yet is shared or takes its default. The calls of a
+// declaration may still fix one that is held.
+let close_numeral : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
+  | b e t walk -> (
+    let found := type_first e t;
+    let _     := match walk with
+      | take_default -> 0
+      | _ -> match found with
+        | 0 -> ask_open e t asks_sharing
+        | _ -> 0;
+    let held := load_word e held_checks * get (e, t + held_open);
+    match walk with
+      | share_types  -> ask_open e t in_local
+      | check_values -> check_closed b e t
+      | take_default -> match found + held with
+        | 0 -> stand_for e t (last_choice e t)
+        | _ -> 0
   )
-
-let solved_numeral : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
-  | b e t walk -> match walk with
-    | share_types  -> ask_open e t in_local
-    | check_values -> check_closed b e t
-    | take_default -> 0
-
-let still_open : bytes -> bytes -> u32 -> numeral_walk -> u32 :=
-  | b e t walk -> match walk with
-    | share_types  -> (
-      let _ := ask_open e t in_local;
-      ask_open e t asks_sharing
-    )
-    | check_values -> (
-      let _ := ask_open e t asks_sharing;
-      check_closed b e t
-    )
-    | take_default -> match stays_held e t with
-      | true  -> 0
-      | false -> stand_for e t (last_choice e t)
 
 // Full Lyren computes with exact numbers where nothing says a width. Here
 // default_exact has already settled the supported exact computations. Any other
@@ -356,8 +351,8 @@ let check_closed : bytes -> bytes -> u32 -> u32 :=
       | _ when opposite (numeral_node b numeral) -> 0
       | _ when divides_exactly e t ty ->
         reject_because e reason_divisor 0 rule_type at
-      | _ when stays_held e ty -> 0
-      | _ when is_open e ty    -> match true with
+      | _ when is_open e ty -> match true with
+        | _ when 0 < load_word e held_checks * get (e, ty + held_open) -> 0
         | _ when 0 < fraction_asked e ty -> match open_asks e ty asks_integer with
           | true  -> unsupported e missing_expression at
           | false -> 0
@@ -365,10 +360,15 @@ let check_closed : bytes -> bytes -> u32 -> u32 :=
         | _ when numeral_holds b e numeral (prim type_u32) -> 0
         | _ -> unsupported e missing_expression at
       | _ when numeral_holds b e numeral ty -> 0
-      | _ -> match load_word e elaborate_shared with
-        | 1 when open_asks e t in_local -> reject_numeral e ty at
-        | _ -> (
-          let _ := blame_numeral e t;
-          reject_rule e rule_type at
-        )
+      | _ -> (
+        let shared := match is_tied e t with
+          | true  -> 0
+          | false -> load_word e elaborate_shared;
+        match shared with
+          | 1 when open_asks e t in_local -> reject_numeral e ty at
+          | _ -> (
+            let _ := blame_numeral e t;
+            reject_rule e rule_type at
+          )
+      )
   )
