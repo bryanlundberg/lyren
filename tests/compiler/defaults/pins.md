@@ -149,6 +149,13 @@ supplies the same failing book explicitly, the seal is still a temporary
 in `main`. In both cases the book releases the page first. Overriding
 the last field lets the caller return a box with both owners intact.
 
+The `twin` pins run the two numeric entries from [marked](cases/marked.lyr)
+alongside a [unit entry](../../../lyren/.x/spec/07-defaults.md#direct-construction).
+For the same number 7 the typed arguments choose different clauses.
+Only the selected clause logs. Both 7 and 256 without a type leave
+the choice ambiguous. Writing `u8 256` makes the range error explicit
+even though the other entry takes a wider number.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -258,3 +265,9 @@ the last field lets the caller return a box with both owners intact.
 | [stack_fill](pins/stack_fill.lyr) | failure | Release the seal in the box. |
 | [stack_arg](pins/stack_arg.lyr) | failure | Release the seal in the caller. |
 | [stack_done](pins/stack_done.lyr) | override | Destroy the complete box. |
+| [twin_unit](pins/twin_unit.lyr) | direct | Unit chooses its own clause. |
+| [twin_byte](pins/twin_byte.lyr) | literal | The byte clause keeps 7. |
+| [twin_wide](pins/twin_wide.lyr) | literal | The wide clause returns 0. |
+| [twin_bare](pins/twin_bare.lyr) | literal | A bare 7 is ambiguous. |
+| [twin_large](pins/twin_large.lyr) | literal | A bare 256 is also ambiguous. |
+| [twin_range](pins/twin_range.lyr) | range | An explicit byte cannot hold 256. |
