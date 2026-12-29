@@ -2,10 +2,10 @@
 // supplied bytes in each direction, including the noncharacters.
 let env.core.(
   array.(vec),
-  effect.(attempt, fail),
+  effect.(attempt, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut),
-  num.(u32),
+  num.(u8, u32),
   result.(err, ok),
   text.(bytes, str, string),
 )
@@ -13,7 +13,8 @@ let env.std.(
   encoding.binary,
   encoding.binary.(big, little),
   encoding.hex, encoding.utf16,
-  testing.(expect, it, suite),
+  testing.(expect, it, missed, suite),
+  text,
 )
 
 let main :=
@@ -78,6 +79,88 @@ let main :=
       expect (file (bytes "\xff\xfe\x00\xdc")) (at 2 utf16.low_alone)
       expect (file (bytes "\xfe\xff\xd8\x00\xdc\x00\xdf\xff")) (at 6 utf16.low_alone)
       expect (bad 1 (bytes "x\xdb\xff\x00A")) (at 1 utf16.high_alone)
+    with it "handles chunk boundaries, ASCII runs and late errors in both orders"
+      long_runs ()
+    with it "preserves geometric capacity and slack-arena rollback on write"
+      slack_arenas ()
+
+let long_runs : () -> () / alloc, fail oom, fail utf16.problem, missed :=
+  | () -> (
+    let ascii300 := text.repeat 300 "A";
+    let le300    := utf16.encode      little (string.view ascii300);
+    let be300    := utf16.encode      big    (string.view ascii300);
+    let f_le300  := utf16.encode_file little (string.view ascii300);
+    let f_be300  := utf16.encode_file big    (string.view ascii300);
+    expect "${vec.len le300}" "600";
+    expect "${vec.len be300}" "600";
+    expect (utf16.decode little (vec.view le300)) "${string.view ascii300}";
+    expect (utf16.decode big    (vec.view be300)) "${string.view ascii300}";
+    let (_, d_le) := utf16.decode_file (vec.view f_le300);
+    let (_, d_be) := utf16.decode_file (vec.view f_be300);
+    expect d_le "${string.view ascii300}";
+    expect d_be ascii300;
+    let mixed := text.repeat 25 "Abcdefgh café 茶🍵!";
+    let le_m  := utf16.encode little (string.view mixed);
+    let be_m  := utf16.encode big    (string.view mixed);
+    expect (utf16.decode little (vec.view le_m)) "${string.view mixed}";
+    expect (utf16.decode big    (vec.view be_m)) mixed;
+    // Late errors after a 64-unit ASCII prefix (128 bytes): odd tail, high_alone, low_alone.
+    let p64 := text.repeat 64 "x";
+    expect (late_err little (string.view p64) (bytes "\x41")) (at 128 utf16.short_unit);
+    expect (late_err big    (string.view p64) (bytes "\x41")) (at 128 utf16.short_unit);
+    expect (
+      late_err little (string.view p64) (bytes "\x00\xd8\x00")
+    ) (at 128 utf16.high_alone);
+    expect (
+      late_err big (string.view p64) (bytes "\xd8\x00\x00")
+    ) (at 128 utf16.high_alone);
+    expect (
+      late_err little (string.view p64) (bytes "\x00\xdc")
+    ) (at 128 utf16.low_alone);
+    expect (late_err big (string.view p64) (bytes "\xdc\x00")) (at 128 utf16.low_alone)
+  )
+
+let late_err : binary.order -> str -> bytes -> string / alloc, fail oom :=
+  | order prefix tail -> (
+    let room := arena 1024;
+    let buf  := mut (vec.empty_in room ());
+    utf16.write order prefix buf;
+    let _ := vec.append tail buf;
+    match with (attempt utf16.problem) (utf16.decode order (vec.view buf)) with
+      | ok _    -> "accepted"
+      | err why -> at why.at why.what
+  )
+
+let slack_arenas : () -> () / alloc, fail oom, missed :=
+  | () -> (
+    let a16 := utf16.encode little "0123456789abcdef";
+    expect "${vec.len a16}" "32";
+    expect "${vec.capacity a16}" "32";
+    // Full cap=8 vec in arena 30 (1+2+4+8 = 15 used, 15 free: allows 9..15, refuses 16).
+    let r30 := arena 30;
+    let v8  := mut (vec.empty_in r30 ());
+    push_n 8 42 v8;
+    expect "${vec.capacity v8}" "8";
+    match with (attempt oom) (utf16.write little "0123456789abcdef" v8) with
+      | ok _  -> expect "accepted" "out of room"
+      | err _ -> expect (hex.encode hex.lower (vec.view v8)) "2a2a2a2a2a2a2a2a";
+    // Partially full cap=16 (len=8) vec in arena 62 (31 used, 31 free: allows 17..31, refuses 32).
+    let r62 := arena 62;
+    let v16 := mut (vec.empty_in r62 ());
+    push_n 9 42 v16;
+    vec.truncate 8 v16;
+    expect "${vec.capacity v16}" "16";
+    match with (attempt oom) (utf16.write big "0123456789abcdef" v16) with
+      | ok _  -> expect "accepted" "out of room"
+      | err _ -> expect (hex.encode hex.lower (vec.view v16)) "2a2a2a2a2a2a2a2a"
+  )
+
+let push_n : u32 -> u8 -> mut {r} (vec u8) -> () / alloc, state r :=
+  | 0 _ _  -> ()
+  | n b xs -> (
+    let _ := vec.push b xs;
+    push_n (n - 1) b xs
+  )
 
 let file : bytes -> string / alloc, fail oom :=
   | data -> match with (attempt utf16.problem) (utf16.decode_file data) with
