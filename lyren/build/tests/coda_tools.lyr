@@ -309,12 +309,21 @@ let make_objects : place -> u32 -> u32 -> u32 :=
 
 let make_object : place -> bytes -> u32 -> u32 :=
   | at name unit -> (
-    let place (tools := tools, work := work, coda := coda, kind := kind, ..) := at;
+    let place (tools := tools, work := work, coda := coda, ..) := at;
     let image := compile_unit (literal name) (under tools "c0_wide") unit;
     // compare_units takes the same input after the workers finish.
     let _ := save (kept work name ".unit") unit;
     let _ := save (kept work name ".b0")   image;
-    match module_of coda usual_work name image with
+    match lifted coda name image with
+      | refused why -> refuse work name why
+      | given plain -> make_object_from at name unit image plain
+  )
+
+// Keep the original module for the Linux target checks before the passes.
+let make_object_from : place -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | at name unit image plain -> (
+    let place (work := work, coda := coda, kind := kind, ..) := at;
+    match all_passes coda usual_work name plain with
       | refused why  -> refuse work name why
       | given module -> (
         let _ := ensure (is (slice module 0 4) "CODA") "No module of Wire v2.\n";
@@ -325,7 +334,7 @@ let make_object : place -> bytes -> u32 -> u32 :=
             let start := slice object 0 4;
             let _     := ensure (is start "\xcf\xfa\xed\xfe") "No object file.\n";
             match kind with
-              | linux -> make_program at name image module
+              | linux -> make_program at name image plain module
               | mac (_, _) -> (
                 let _ := link_object at (native_dir at) (literal name) object;
                 bind_program at (direct_dir at) name unit
@@ -334,11 +343,11 @@ let make_object : place -> bytes -> u32 -> u32 :=
       )
   )
 
-let make_program : place -> bytes -> u32 -> u32 -> u32 :=
-  | at name image module -> (
+let make_program : place -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | at name image plain module -> (
     let place (tools := tools, work := work, coda := coda, ..) := at;
     let _ := check_other_targets  work coda name module;
-    let _ := check_without_passes work coda name image;
+    let _ := check_without_passes work coda name plain;
     match program_of coda module with
       | refused why -> refuse work name why
       | given elf   -> (
@@ -352,8 +361,8 @@ let make_program : place -> bytes -> u32 -> u32 -> u32 :=
 // and not in several runs as the one of this test.
 let check_one_run : u32 -> bytes -> u32 -> u32 -> u32 :=
   | tools name module elf -> (
-    let request := append module (literal "[1152000000]");
-    let once    := match coda_step tools (target_name x64_linux) request with
+    let turn := literal "[1152000000]";
+    let once := match coda_pair tools (target_name x64_linux) module turn with
       | refused _    -> 0
       | given answer -> answer;
     must_be (literal name) (same once elf) "It takes more than one run.\n"
@@ -373,12 +382,10 @@ let check_other_targets : u32 -> u32 -> bytes -> u32 -> u32 :=
 // behind them, and a lowerer that pays too little for them ends with `Out of fuel` for the
 // largest tools, see prices.lyr of coda/machine.
 let check_without_passes : u32 -> u32 -> bytes -> u32 -> u32 :=
-  | work coda name image -> match lifted coda name image with
-    | refused why  -> refuse work name why
-    | given module -> (
-      let _ := check_other_targets work coda name module;
-      check_target work name (program_of coda module) "\x02\x00\x3e\x00"
-    )
+  | work coda name module -> (
+    let _ := check_other_targets work coda name module;
+    check_target work name (program_of coda module) "\x02\x00\x3e\x00"
+  )
 
 let check_target : u32 -> bytes -> step -> bytes -> u32 :=
   | work name made arch -> match made with

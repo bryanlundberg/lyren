@@ -32,7 +32,7 @@ source sees its own version.
   Two paths that share a slot test the order of the first duplicate report.
 * [records.lyr](records.lyr) checks the [record store](../native/README.md#records) with
   room for small ones: joins, cuts and comparisons of records in memory and in the file.
-* [filter_io.lyr](filter_io.lyr) checks copy boundaries, EOF, exit
+* [filter_io.lyr](filter_io.lyr) checks split input, copy boundaries, EOF, exit
   status, partial output before a trap and the report of exhausted fuel.
 
 The [native trimmer checks](trim.md) cover empty output, pending slashes,
@@ -199,6 +199,12 @@ the lines that it left out.
 `check_one_run` gives each module to the lowerer of the boot with a
 [wide turn](../../../coda/machine/README.md#a-wide-turn), which has to write the same program
 in one run.
+
+On Linux each worker keeps the module that `lift` returned for the tests
+without passes. All six Linux targets still take both versions. Each time
+a lowerer asks for another turn, the worker writes the module and the
+continuation to the same input file in order. It needs no extra record
+holding a copy of both.
 
 The list is empty again. A [split move](../../../coda/graph/tails.md#repeated-literals)
 in `next_generate` used to fill the graph within six bytes of its limit. Reading the
