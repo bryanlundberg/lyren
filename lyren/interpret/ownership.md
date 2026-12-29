@@ -38,11 +38,12 @@ frame ends, in reverse order of acquisition, and a view never does.
   of a declared function with one clause, the checker can mark each name
   that stays with its owner. The evaluator runs the call if at least one
   argument is such a shared loan and every other argument is another one or
-  a declared function, which owns nothing. A local or capture can hold
+  a declared function or a closure that owns no captured resource.
+  A local or capture can hold
   [that function](../../tests/compiler/execution/cases/letter_hidden.lyr).
-  Its value distinguishes it from a closure or a partial application, even
-  when the name hides a declaration. This test runs on each invocation,
-  since the same call can receive a different callback next time.
+  The run checks the value on each invocation, since the next callback
+  may [own a handle](../../tests/compiler/execution/cases/letter_owning.lyr)
+  even when the first was a declaration. Partial callbacks still wait.
   A [partial application](../../tests/compiler/execution/cases/letter_waiting.lyr)
   can start with one marked owner when all the remaining inputs (up to 32)
   have the same type parameter. Its view of the first argument tells

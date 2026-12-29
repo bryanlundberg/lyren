@@ -197,10 +197,11 @@ Each of these changes made the replay fail when its cases were added.
 - Reading only letters as type parameters. Case letter_named then ends `invalid 1`,
   or `unsupported 5` when braces count as arguments of the call.
 - Discarding every local function stops letter_hidden with `unsupported 2`.
-  Looking through a local to the declaration of the same name instead
-  admits letter_closing even though the argument carries captures.
-- Caching the first callback's tag across calls makes letter_changed return
-  12. Treating every remaining input like the first accepts letter_distinct
+  Requiring a declaration also stops letter_closing and letter_changed
+  even though neither closure owns a resource.
+- Caching the first callback's tag across calls admits letter_owning
+  despite its captured owner. Treating every remaining input like the first
+  accepts letter_distinct
   without knowing how to pass the second type parameter.
 - Before overload sets ran, every set case stopped as `unsupported 2`,
   set_failure before its argument failed, and so did set_constructor,

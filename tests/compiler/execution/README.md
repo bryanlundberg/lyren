@@ -319,8 +319,9 @@ Each case changes one thing next to a row or another case.
 | [letter_waiting](cases/letter_waiting.lyr) | letter_written | The first supplied view tells how to pass the next argument of the same type. |
 | [letter_distinct](cases/letter_distinct.lyr) | letter_waiting | The first view does not establish the mode of another type parameter. |
 | [letter_hidden](cases/letter_hidden.lyr) | letter_identity | A local holds the declared function, and the call lends the handle. |
-| [letter_closing](cases/letter_closing.lyr) | letter_hidden | A local closure hides the function. The mark on the handle cannot settle the closure's ownership. |
-| [letter_changed](cases/letter_changed.lyr) | letter_closing | A closure follows a declared callback at the same call site. Check the value again. |
+| [letter_closing](cases/letter_closing.lyr) | letter_hidden | A closure hides the declaration and reads its captured number twice. |
+| [letter_changed](cases/letter_changed.lyr) | letter_closing | A shareable closure follows a declared callback at one call site. |
+| [letter_owning](cases/letter_owning.lyr) | letter_changed | The next callback owns its captured handle. The mark on the argument cannot settle that transfer. |
 | [letter_inside](cases/letter_inside.lyr) | letter_untold | The walk cannot tell how a call takes the handle that writes in braces a function to a loan: `unsupported 5`. |
 | [letter_given](cases/letter_given.lyr) | letter_inside | When such a call is the first argument of `apply`, the checker marks the handle as lent: `value 5`. Before: `unsupported 5`. |
 | [set_order](cases/set_order.lyr) | argument_order | An overload set's argument runs first, then its value, a seconds handle, selects the seconds candidate, which runs and gives 2. |
