@@ -80,9 +80,9 @@ let run_code : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 // ends the scope, so those that wait never start.
 //
 // A task's type is its number. Its record holds the future or the result.
-// An arm or attempt can await an outer task conditionally. In this case,
-// as for pauses and owned results, the queue lives in the machine. Only
-// the selected path can take the result, see tasks.lyr.
+// Arms, attempts and allocation providers may submit or await tasks of
+// the enclosing scope. Its queue lives in the machine, so only executed
+// spawns contribute frames and each frame starts under the scope's provider.
 //
 // The registers and the records start at generate_task_base:
 //
@@ -92,12 +92,13 @@ let run_code : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 //        around the step starts
 //   12   how many tasks there are
 //   16   the records: the scope, the state, a type and an operand, those of the
-//        future or of the result, and the node of the future
+//        future or of the result. The last word holds the future's node for
+//        static calls or its deferred call code for a queued task.
 //
 // join (f, g) and race (f, g) make one future of several, which has a record too, in
 // the state that names its word and with the number of its children in place of a
-// type. Their records follow it, each in the state of a child. Like a task such a
-// future stays in the arm or the function that made it. An owning group
+// type. Their records follow it, each in the state of a child. The group
+// stays in the arm or the function that made it. An owning group
 // keeps the children as a value until await, see keep_group.
 let task_waits := 0
 
@@ -106,10 +107,10 @@ let task_ran   := 1
 let child_held := 2
 
 // Registers for awaits inside an attempt that reach an outer scope, in the free
-// range from 26,120 on: the wall set by providers and functions, how many
+// range from 26,120 on: the wall set by functions and short circuits, how many
 // outer scopes were awaited inside open attempts, those scope numbers, and the
 // machine variable of each open scope.
-let task_attempt_wall  := 26120
+let task_queue_wall    := 26120
 
 let task_awaited_count := 26124
 
@@ -140,6 +141,7 @@ let tasks_within : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
     let _      := set_task_register g 4 scope;
     let outer  := pause_register g 28;
     let before := pause_register g away_register;
+    let first  := task_register g 12;
     let kept   := open_tasks g b stated number at;
     let _      := match 0 < kept with
       | true  -> store_word g (scope_var_slot scope) kept
@@ -153,7 +155,7 @@ let tasks_within : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
       | _ -> push_unwind g (drop_action g ty) operand at;
     let _ := match kept with
       | 0 -> run_tasks g b scope 0 at
-      | _ -> finish_tasks g b kept at;
+      | _ -> finish_tasks g b kept first at;
     let _       := pop_unwind g held;
     let _       := close_tasks g kept at;
     let _       := set_pause_register g 28 outer;
@@ -171,12 +173,7 @@ let tasks_within : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
 let spawn_future : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b head argument at -> (
     let (ty, operand) := lower g b argument;
-    let known := scheduled_future g b ty at;
-    let _     := match owns_storage g known with
-      | false -> 0
-      | true  -> match ends_draft g with
-        | false -> 0
-        | true  -> keep_tasks g;
+    let known  := scheduled_future g b ty at;
     let leaves := may_leave g b head argument known at;
     let _      := match leaves with
       | true  -> note_leaving g
@@ -184,21 +181,17 @@ let spawn_future : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
     let scope  := task_register g 4;
     let task   := task_register g 12;
     let record := task_record task;
-    let lost   := match owns_storage g known with
-      | true  -> opposite (moves_futures g)
-      | false -> false;
     match true with
       | _ when generation_failed g -> (0, 0)
       | _ when scope = 0           -> failed_pair (lacking g lacking_handler at)
-      | _ when opposite (reaches_scope g scope) ->
+      | _ when opposite (prepare_submission g scope known) ->
         failed_pair (lacking g lacking_expression at)
-      | _ when lost -> failed_pair (lacking g lacking_expression at)
       | _ -> (
-        let (held, handle) := match keeps_tasks g with
+        let (held, handle, source) := match keeps_tasks g with
           | true  -> start_task g b known operand leaves (talks b argument) at
-          | false -> (operand, 0);
+          | false -> (operand, 0, argument);
         let _ := store_word g record scope;
-        let _ := keep_record g task task_waits known held argument at;
+        let _ := keep_record g task task_waits known held source at;
         let _ := set_task_register g 12 (task + 1);
         (type_task_base + task, handle)
       )
@@ -217,13 +210,6 @@ let owns_storage : bytes -> u32 -> bool :=
     | _ when opposite (owned ty)       -> false
     | _ when opposite (is_function ty) -> true
     | _                                -> opposite (parts_own_texts g ty 0)
-
-// Only a task in the machine can own what its future holds. Which functions have such
-// tasks is not known while the functions get their types.
-let moves_futures : bytes -> bool :=
-  | g -> match ends_draft g with
-    | true  -> true
-    | false -> keeps_tasks g
 
 let keep_record : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g task state ty operand node at -> (
@@ -358,9 +344,9 @@ let hold_children : bytes -> bytes -> u32 -> u32 -> u32 :=
 let reaches_scope : bytes -> u32 -> bool :=
   | g scope -> task_register g 8 < scope
 
-// Whether only arms and attempts stand between the step and the scope.
-let attempt_reaches : bytes -> u32 -> bool :=
-  | g scope -> load_word g task_attempt_wall < scope
+// Whether the step can submit or await through the enclosing runtime queue.
+let queue_reaches : bytes -> u32 -> bool :=
+  | g scope -> load_word g task_queue_wall < scope
 
 // Giving the parent task's turn can expose a child failure just as
 // awaiting that child can. An inner attempt must let it through.
@@ -398,14 +384,14 @@ let await_task : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
           task_result g b record at
         )
       | _ when keeps_tasks g -> match true with
-        | _ when reaches_scope g scope   -> await_in_machine g b record 0     racing at
-        | _ when attempt_reaches g scope -> await_in_machine g b record scope racing at
-        | _ -> failed_pair (lacking g lacking_expression at)
+        | _ when reaches_scope g scope -> await_in_machine g b record 0     racing at
+        | _ when queue_reaches g scope -> await_in_machine g b record scope racing at
+        | _                            -> failed_pair (lacking g lacking_expression at)
       | _ when reaches_scope g scope -> (
         let _ := run_tasks g b scope 0 at;
         task_result g b record at
       )
-      | _ when ends_draft g -> match attempt_reaches g scope with
+      | _ when ends_draft g -> match queue_reaches g scope with
         | false -> failed_pair (lacking g lacking_expression at)
         | true  -> (
           let _ := keep_tasks g;
@@ -582,9 +568,7 @@ let run_alone : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let known  := load_word g (record + 8);
     let _      := match generation_failed g with
       | true  -> 0
-      | false -> match is_stored known with
-        | true  -> refuse_kept g (dispatcher g b known 0 at) at
-        | false -> refuse_kept g (shape_code g known - 1) at;
+      | false -> refuse_kept g (future_index g b known at) at;
     let _ := store_word g 100 0;
     let (ty, operand) :=
       run_code g b known (load_word g (record + 12)) future at;
@@ -596,17 +580,17 @@ let run_alone : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // reach_tasks takes back.
 let part_tasks : bytes -> u32 :=
   | g -> (
-    let before := task_register g 8 + load_word g task_attempt_wall * 65536;
+    let before := task_register g 8 + load_word g task_queue_wall * 65536;
     let now    := task_register g 0;
     let _      := set_task_register g 8 now;
-    let _      := store_word g task_attempt_wall now;
+    let _      := store_word g task_queue_wall now;
     before
   )
 
 let reach_tasks : bytes -> u32 -> u32 :=
   | g before -> (
     let _ := set_task_register g 8 (before % 65536);
-    store_word g task_attempt_wall (before / 65536)
+    store_word g task_queue_wall (before / 65536)
   )
 
 // An attempt inside a scope does not catch a failure of that scope's tasks.

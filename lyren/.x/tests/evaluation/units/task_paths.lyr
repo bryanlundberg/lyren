@@ -1,0 +1,410 @@
+// RUN.UNIT - Chapter 29. A spawn submits to the surrounding scope.
+
+// Only the chosen arm submits a task. Its handle can be awaited there.
+let conditional_await := (
+  id := "RUN.UNIT.522",
+  law := "R022",
+  source := raw """
+    let pick : bool -> u32 / async :=
+      | flag -> with scope
+        match flag with
+          | true  -> (
+            let a := spawn (future (u32 7));
+            a.await
+          )
+          | false -> 0
+
+    let main :=
+      | () -> (pick true, pick false)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(7, 0)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The queue keeps the arm's capture after its local variables are gone.
+let submitted_arm := (
+  id := "RUN.UNIT.523",
+  law := "R022",
+  source := raw """
+    let pick : bool -> () / async, log :=
+      | flag -> with scope
+        let _ := spawn (future (log "first"))
+        match flag with
+          | true  -> (
+            let n := u32 7;
+            let _ := spawn (future (log "child ${n}"));
+            log "yes"
+          )
+          | false -> log "no"
+        let _ := spawn (future (log "last"))
+        log "body"
+
+    let main :=
+      | () -> (
+        pick false;
+        pick true
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("no", "body", "first", "last", "yes", "body", "first", "child 7", "last"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A failure in the protected code leaves the submitted task on the queue.
+let failed_body := (
+  id := "RUN.UNIT.524",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 8
+      | n -> n
+
+    let main :=
+      | () -> with scope
+        let answer := with attempt
+          let _ := spawn (future (log "child"))
+          need 0
+        match answer with
+          | ok _  -> log "never"
+          | err n -> log "caught ${n}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("caught 8", "child"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The task fails the enclosing scope, passing the attempt at the spawn.
+let failed_child := (
+  id := "RUN.UNIT.525",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let _ := with attempt u32
+            let child := spawn (future (need 0))
+            need child.await
+          u32 9
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err 7",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Both spawn and await are inside an attempt on the successful path.
+let successful_child := (
+  id := "RUN.UNIT.526",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let main :=
+      | () -> with scope
+        with attempt
+          let child := spawn (future (u32 3))
+          need child.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "ok 3",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An await under a different provider uses the one at the enclosing scope.
+// After the child returns the caller can still fill its one-slot arena.
+let await_inside := (
+  id := "RUN.UNIT.527",
+  law := "R022",
+  source := raw """
+    let low := arena 1
+
+    let take : box u32 -> u32 :=
+      | b -> 1
+
+    let main :=
+      | () -> with scope
+        let a := spawn (future (take (box 7)))
+        with alloc low
+          let x := a.await
+          x + take (box 8)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "2",
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A child spawned under an inner provider still runs under the outer one.
+let spawn_inside := (
+  id := "RUN.UNIT.528",
+  law := "R022",
+  source := raw """
+    let low := arena 1
+
+    let take : box u32 -> u32 :=
+      | b -> 1
+
+    let main :=
+      | () -> with scope
+        let a := with alloc low
+          let _ := take (box 1)
+          spawn (future (take (box 2)))
+        a.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "1",
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The scope's provider can itself be an arena. A pause keeps the task there.
+let nested_providers := (
+  id := "RUN.UNIT.529",
+  law := "R022",
+  source := raw """
+    let outer := arena 2
+
+    let inner := arena 1
+
+    let give_turn : () -> () / async
+
+    let take : box u32 -> u32 :=
+      | b -> 1
+
+    let main :=
+      | () -> with alloc outer
+        with scope
+          with alloc inner
+            let a := spawn (
+              future (
+                let x := take (box 1);
+                give_turn ();
+                x + take (box 2)
+              )
+            )
+            a.await + take (box 3)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "3",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The enclosing scope unwinds a pending capture when its body fails.
+// No instruction of the submitted future may run on this path.
+let cancel_capture := (
+  id := "RUN.UNIT.530",
+  law := "R022",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let refuse : u32 -> u32 / fail u32 :=
+      | n -> fail n
+
+    let main :=
+      | () -> (
+        let _ := with attempt
+          with scope
+            match true with
+              | true  -> (
+                let x := arc.new (token 5);
+                let _ := spawn (
+                  future (
+                    log "never";
+                    x
+                  )
+                );
+                log "queued"
+              )
+              | false -> ()
+            refuse 9;
+        log "after"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("queued", "closed 5", "after"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A different error type belongs to the inner attempt. The task's error
+// reaches the outer attempt when the scope drains after the body.
+let failure_at_exit := (
+  id := "RUN.UNIT.531",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 8
+      | n -> n
+
+    let child : () -> u8 / fail u8 :=
+      | () -> fail (u8 7)
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let answer := with attempt
+            let _ := spawn (future (child ()))
+            need 0
+          match answer with
+            | ok n  -> n
+            | err n -> n
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err 7",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The await of a group can also reach the queue under an allocation provider.
+let race_under_provider := (
+  id := "RUN.UNIT.532",
+  law := "R022",
+  source := raw """
+    let low := arena 1
+
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let a := spawn (
+          future (
+            give_turn ();
+            u32 1
+          )
+        )
+        with alloc low
+          let b := spawn (future (u32 2))
+          (race (a, b)).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "2",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A spawned task can itself submit from an arm. Its suspended wait
+// leaves a turn for the peer on the outer queue.
+let child_arm := (
+  id := "RUN.UNIT.533",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pick : bool -> u32 / async, log :=
+      | flag -> with scope
+        match flag with
+          | true  -> (
+            let a := spawn (
+              future (
+                log "start";
+                give_turn ();
+                log "done";
+                u32 7
+              )
+            );
+            a.await
+          )
+          | false -> 0
+
+    let main :=
+      | () -> with scope
+        let a := spawn (future (pick true))
+        let _ := spawn (future (log  "peer"))
+        a.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("start", "peer", "done"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A match can select the future as well as the path that submits it.
+// The frame holds the tag and the words captured by the chosen future.
+let selected_future := (
+  id := "RUN.UNIT.534",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pick : bool -> u32 -> u32 / async :=
+      | flag n -> with scope
+        let f := match flag with
+          | true  -> future (
+            give_turn ();
+            n + 1
+          )
+          | false -> future (n + 2)
+        match flag with
+          | true  -> (
+            let child := spawn f;
+            child.await
+          )
+          | false -> (
+            let child := spawn f;
+            child.await
+          )
+
+    let main :=
+      | () -> (pick true 10, pick false 20)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(11, 22)",
+    native := pass,
+    heap := "0",
+  ),
+)

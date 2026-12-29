@@ -292,8 +292,28 @@ let close_tasks : bytes -> u32 -> u32 -> u32 :=
       pop_unwind g 1
     )
 
-let finish_tasks : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b scope at -> (
+// A child runs under its scope's provider and failure handlers. Account for
+// calls deferred at spawn after leaving the arm, attempt or inner provider.
+// The code survives an await that replaced the record's type with its result.
+let note_submissions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g scope task at -> match true with
+    | _ when generation_failed g       -> 0
+    | _ when task = task_register g 12 -> 0
+    | _ -> (
+      let record := task_record task;
+      let _      := match true with
+        | _ when task_ran < load_word g (record + 4) -> 0
+        | _ when load_word g record = scope ->
+          match load_word g (record + 16) with
+            | 0    -> 0
+            | code -> note_call g (code - 1) at
+        | _                                 -> 0;
+      note_submissions g scope (task + 1) at
+    )
+
+let finish_tasks : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b scope first at -> (
+    let _ := note_submissions g (task_register g 4) first at;
     let (status, value) := begin_step g at;
     let _ := match nested_queue g with
       | true  -> (
@@ -319,9 +339,10 @@ let owns_value : u32 -> u32 -> bool :=
     | false -> owned ty
 
 let start_task :
-  bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> (u32, u32) :=
+  bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> (u32, u32, u32) :=
   | g b known operand leaves once at -> (
-    let (frame, given) := start_frame g b known operand at;
+    let direct := reaches_scope g (task_register g 4);
+    let (frame, given, code) := start_frame g b known operand direct at;
     let task := fresh_variable g at;
     let _    := emit_binding g task;
     let _    := emit_text    g "task_spawn m ";
@@ -336,8 +357,8 @@ let start_task :
     let _ := emit_result_cleanup g given at;
     let _ := emit_byte g 59;
     match owned given with
-      | true  -> (task, task)
-      | false -> (task, 0)
+      | true  -> (task, task, code)
+      | false -> (task, 0,    code)
   )
 
 let emit_result_cleanup : bytes -> u32 -> u32 -> u32 :=
@@ -346,14 +367,19 @@ let emit_result_cleanup : bytes -> u32 -> u32 -> u32 :=
     | false -> emit_byte g 48
 
 // A frame that starts the code of a future holds the words of the future. Return its
-// variable and the type of the result.
-let start_frame : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | g b known operand at -> (
-    let index := shape_code g known - 1;
+// variable, the type of the result and any call deferred to the scope.
+let start_frame : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32, u32) :=
+  | g b known operand direct at -> (
+    let index := future_index g b known at;
     let given := function_type g b index at;
-    let _     := note_call g index at;
-    let _     := mark_callee g index;
-    let _     := match true with
+    let code  := match direct with
+      | true  -> (
+        let _ := note_call g index at;
+        0
+      )
+      | false -> index + 1;
+    let _ := mark_callee g index;
+    let _ := match true with
       | _ when copies_result g given -> 0
       | _ when holdable given        -> 0
       | _                            -> lacking g lacking_expression at;
@@ -376,7 +402,7 @@ let start_frame : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         emit_byte g 59
       );
     let _ := pop_unwind g count;
-    (frame, given)
+    (frame, given, code)
   )
 
 let emit_future_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=

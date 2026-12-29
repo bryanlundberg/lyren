@@ -24,6 +24,7 @@ and the evaluator say of them.
 | task_held | Tasks that hold a number and a text, one with a scope of its own, and an inner scope that awaits a task of the outer one. | `value (71, ("k", 5))` |
 | task_failed | A task that fails, so the next one never starts. | `log body`, `log a`, `log b`, then `value err 7` |
 | task_arm | An arm awaits a pending task. | `value 3` |
+| task_provider | A task uses its scope's arena before and after a pause. Its caller allocates in the inner arena. | `outer+1 outer-1 outer+2 outer-2 inner+3 inner-3`, then `value 3` |
 | task_owned | An await takes the list owned by its task. | `heap+N heap-N`, then `value 3` |
 | task_moved | An await takes the list a second time. | rejected ownership at the second `made.await` |
 | task_outlives | A task as the value of its scope. | rejected region at `with` |
@@ -59,8 +60,8 @@ The checker accepts every future program. The evaluator gives the same values an
 logs. It reaches limit 7 at
 future_tail and leaves future_open unsupported.
 
-It accepts task_order, task_held, task_failed, task_arm, task_owned, join_order,
-join_tasks, join_failed, join_owned and race_first, whose runs give the same
+It accepts task_order, task_held, task_failed, task_arm, task_owned, task_provider,
+join_order, join_tasks, join_failed, join_owned and race_first, whose runs give the same
 values and logs. It also accepts race_numeral, join_arm and join_returned,
 whose verdicts are the generator's own. It rejects task_moved and task_outlives at
 the same offsets and leaves task_alone unsupported.

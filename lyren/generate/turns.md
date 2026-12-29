@@ -50,13 +50,24 @@ See [MEM.PLACE.298 and 299](../.x/tests/ownership/places/iteration_parts.lyr).
 
 ## Tasks that pause
 
-Where a task or the body of a scope may pause, or a match arm can await
-a pending task, the order is known only at run time. Lowering one arm
-leaves the task pending for the other arms. The tasks of all scopes of
-that function lie in the machine, and
-[tasks.lyr](tasks.lyr) writes the queue that runs them. A `spawn` makes a frame that
-starts the task. While a task runs, it has the provider that it selected and the handler
-around the scope. Unlike any other task, it may take an owner.
+Where a task or the body of a scope may pause, the order is known only
+at run time. A match arm, an `attempt` or an allocation provider inside
+the scope can also [spawn or await a task](../.x/tests/evaluation/units/task_paths.lyr).
+Only a spawn on the path taken adds a frame to the queue. If a match
+selects the future, the frame keeps the tag and captures for its
+[dispatcher](dispatch.lyr) on the local worker. Lowering an
+await in one arm leaves the task pending for the other arms. All scopes
+of that function keep their queues in the machine.
+
+The child starts with the provider and failure handlers around its scope.
+An attempt inside the scope can catch a failure of its own body. A child
+failure still ends the scope, even when the attempt awaits that child.
+For a spawn under an arm, attempt or provider, [tasks.lyr](tasks.lyr)
+keeps the callee in the task record through the await. At scope exit
+`note_submissions` accounts for its requests and failures under the
+scope's handlers. Local children of a join or race use the handlers at
+their await. See the [provider trace](../../tests/compiler/placement/values/task_provider.out)
+for a task that pauses and resumes before the caller allocates again.
 
 A task may wait while it has a [local provider](runtime.md) open, so a server can give each
 connection an arena of its own. The frame keeps its handle, and the provider closes once
@@ -534,6 +545,3 @@ handle that the next future would have taken stays with the caller. See
 
 A pause is an unsupported `expression` in the code of a handler or while the
 function has a handler of its own open, since its record nests in the machine.
-
-A pending task cannot be awaited across a handler boundary. An arm or
-attempt can wait for an outer task but cannot spawn into that outer scope.
