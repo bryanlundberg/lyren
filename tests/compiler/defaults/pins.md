@@ -251,6 +251,15 @@ at the store. The marker then drops before the saved book. A failed
 initializer drops just the new page before unwinding the caller. The
 original book still belongs either to the box or to the saved binding.
 
+The `recover` pins catch that initializer failure and return the box.
+Only the new page has been acquired when the seal fails. It drops before
+the caught reason and the marker. The returned book still has page 1 and
+seal 2. After moving the old book out, the handler must put it back to
+return a complete box. Both versions restore the field on success, so
+the rejection of `recover_lost` isolates the failure branch.
+Supplying seal 8 through a fallible helper instead returns page 3 and
+drops the old book before the marker. The catch log stays absent.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -404,3 +413,7 @@ original book still belongs either to the box or to the saved binding.
 | [replace_fail](pins/replace_fail.lyr) | failure | Preserve the old field. |
 | [replace_hole](pins/replace_hole.lyr) | failure | Leave the moved field absent. |
 | [replace_fixed](pins/replace_fixed.lyr) | owned | Require a writable field. |
+| [recover_kept](pins/recover_kept.lyr) | failure | Return the original book. |
+| [recover_fixed](pins/recover_fixed.lyr) | owned | Restore the saved field. |
+| [recover_new](pins/recover_new.lyr) | override | Return the new book. |
+| [recover_lost](pins/recover_lost.lyr) | owned | Reject a hole on failure. |
