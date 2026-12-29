@@ -233,16 +233,39 @@ let listed : u32 -> u32 :=
     rows
   )
 
+// Each file is the last one in a separate invocation. Wait for every
+// child of a group before advancing to the next one or reporting a failure.
 let check_modules : u32 -> u32 -> bytes -> u32 -> u32 :=
   | driver paths b i -> match get (b, i) with
     | 0 -> 0
     | _ -> (
-      let end  := line_end b i;
-      let args := append (literal "\tcheck\t") (slice paths i end);
-      match capture_in (append driver args) 0 (literal ".") with
-        | 0 -> check_modules driver paths b (end + 1)
+      let (next, code, error) := check_group driver paths b i 4;
+      match code with
+        | 0 -> check_modules driver paths b next
         | _ -> (
-          let _ := log (stream 2);
+          let _ := log error;
           fail "A module of the library is wrong.\n"
+        )
+    )
+
+// Return the next path and the status and stderr of the first failure
+// in list order. Since we wait in reverse, an earlier failure takes
+// precedence even when its diagnostic is empty.
+let check_group : u32 -> u32 -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | driver paths b i left -> match left with
+    | 0 -> (i, 0, 0)
+    | _ when get (b, i) = 0 -> (i, 0, 0)
+    | _ -> (
+      let end   := line_end b i;
+      let args  := cat driver (literal "\tcheck\t") (slice paths i end);
+      let words := arguments args (literal ".");
+      let src   := io_result (host_open (0, 0, "/dev/null\x00"));
+      let child := begin_child words src;
+      let rest  := check_group driver paths b (end + 1) (left - 1);
+      match end_child child with
+        | 0    -> rest
+        | code -> (
+          let (next, _, _) := rest;
+          (next, code, stream 2)
         )
     )

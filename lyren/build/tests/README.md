@@ -398,6 +398,8 @@ dependent checker have a transcript too, and so have the
 of [modules](modules/.config.lyr), where each function must keep its file and line.
 It checks each module of the [library](../../std/next/README.md) by itself, since a program
 [has only what it names](../next.md#modules-and-files) of one.
+Up to four of these independent checks run at once in a directory. The driver
+waits for each group and reports the first failure in the listed order.
 Then it replays all transcripts, on Linux and on a
 [Mac](../../../tests/compiler/darwin/README.md#run-it). typed.lyr reads its
 transcript with the same functions.
