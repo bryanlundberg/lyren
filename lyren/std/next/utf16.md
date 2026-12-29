@@ -16,10 +16,10 @@ The original order travels with the decoded text.
 
 ```lyren
 let (order, text) := utf16.decode_file input;
-let table := csv.rows csv.tab (string.view text);
+let table   := csv.rows csv.tab (string.view text);
 let swapped := list.map swap table;
-let output := csv.encode csv.tab swapped;
-let file := utf16.encode_file order (string.view output);
+let output  := csv.encode csv.tab swapped;
+let file    := utf16.encode_file order (string.view output);
 ```
 
 `decode_file` reads `ff fe` as little endian and `fe ff` as big endian.
