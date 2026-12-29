@@ -20,6 +20,13 @@
 | 14 | 512 instances of functions and sums and calls choosing one, with 11 type parameters and functions each, 256 type constructors, 512 kinds of function values, 512 functions in places and 2,048 words for the types of tuples and records |
 | 15 | 96 types of options, results, [arrays and `fin`s](arrays.md#limits) that a `none` and literals are checked against |
 
+The 96 slots of limit 15 are the indices 160 through 255 in a byte.
+[Record literals](conversions.lyr) keep their declaration in the tuple node's
+[own row](known.lyr) instead. A record with two fields takes four words
+of the product table in limit 14, and each declaration counts toward limit 1.
+[The file reader](../../tests/compiler/program/record_marks.lyr) uses 97
+distinct record types in one program.
+
 A level of depth nests at most six calls and a nested typing about eight, so the depth
 and nesting limits keep the generator clear of a silent native trap, see [nested
 calls](../.x/spec/s0/nested-calls.md). C0 gives the names of a function 62 words, of

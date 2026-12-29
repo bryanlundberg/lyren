@@ -16,6 +16,11 @@ workers gets [15 MiB](../../../lyren/generate/room.lyr). To reproduce
 shows. To add one, write both files. A program without its `.out` and an `.out` without
 its program stop the replay, and it prints how many runs passed.
 
+[record_marks.lyr](record_marks.lyr) reads all eight bytes of [short.txt](short.txt)
+and adds one through each of 97 distinct records. The totals after 96 and 97
+records must be 104 and 105. The checker gives each tuple its own declaration.
+Both generator passes used to stop at limit 15 before executing the read.
+
 [arguments.lyr](arguments.lyr) receives a 144-byte word, `x`, an empty word and
 `end`. Repeated reads used to fill the name area after 2,218 copies of that
 first argument. Both native backends receive the same words.
