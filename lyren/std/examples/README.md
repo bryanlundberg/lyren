@@ -12,7 +12,7 @@ lyr run lyren/std/examples/photos.lyr
 | [feed](feed.lyr) | Turns an RSS feed into HTML, resolving relative links and keeping HTTP and HTTPS links | [html](../next/encoding.md#texts-inside-of-html), [url](../next/url.md), [text](../next/text.md) |
 | [guest_book](guest_book.lyr) | Answers an HTTP form using a cookie and escapes both inputs for HTML | [http](../next/http.md), [percent](../next/encoding.md#texts-inside-of-a-url), [html](../next/encoding.md#texts-inside-of-html) |
 | [login](login.lyr) | Follows a relative redirect after login and sends the cookies for the new path | [url](../next/url.md), [text](../next/text.md) |
-| [letter](letter.lyr) | Lists the parts of a mail with their names, types and decoded sizes | [base64](../next/encoding.md#base64), [hex](../next/encoding.md), [fmt](../next/fmt.md) |
+| [letter](letter.lyr) | Lists the parts of a mail with their names, types and decoded sizes | [base64](../next/encoding.md#base64), [quoted-printable](../next/mime.md#quoted-printable), [fmt](../next/fmt.md) |
 | [strangers](strangers.lyr) | Finds the addresses in a log that are in no allowed network | [regex](../regex/README.md), [address and block](../next/address.md) |
 | [expenses](s0/expenses.lyr) | Adds up the rows of a CSV file by one of its columns | [csv](../encoding/README.md#tables), [digits](../num/README.md#numerals), [table](../text/README.md#tables) |
 | [notes](s0/notes.lyr) | Turns lines of JSON into a table of Markdown and into CSV | [json](../encoding/README.md#json), [csv](../encoding/README.md#tables), [table](../text/README.md#tables) |
@@ -124,7 +124,8 @@ the letter. The name stays `menu.csv` because a tab can continue a header.
 In the body, replacing `is =\r\nopen` with `is\r\n\topen` changes 14 bytes to
 16. The line break and tab belong to the text.
 
-For quoted-printable, try `a \t` and then `a=20` as the whole text part.
+The example calls `quoted.size` without storing the decoded part.
+Try `a \t` and then `a=20` as the whole text part.
 The first has one byte after decoding. The second has two because the
 space was encoded. In `a= \t\r\nb` the padded soft break contributes no
 bytes, leaving two. A broken escape such as `=Z0` prints `damaged`.

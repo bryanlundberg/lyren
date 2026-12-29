@@ -1,0 +1,116 @@
+// S0 MIME suite vectors and the folded text part of the letter example.
+let env.core.(
+  array.(vec),
+  effect.(attempt, state),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  encoding.hex, encoding.mime.quoted,
+  testing.(expect, it, missed, suite),
+  text,
+)
+
+let main :=
+  | () -> with suite
+    with it "writes lines and binary data separately"
+      writes ()
+    with it "round trips all 256 byte values across lines"
+      every ()
+    with it "keeps escapes whole and reserves a column for a soft break"
+      wraps ()
+    with it "drops trailing blanks and preserves encoded whitespace"
+      reads (str.bytes "a \t")       "61"   "1"
+      reads (str.bytes "a=20")       "6120" "2"
+      reads (str.bytes "a =\n")      "6120" "2"
+      reads (str.bytes "a= \t\r\nb") "6162" "2"
+      reads (str.bytes "a \t\r\nb\t\n") "610d0a620a" "5"
+      reads (bytes "a=3D=c3 \t\r\nb=20 = \t\nc\xe9 ") "613dc30d0a62202063e9" "10"
+      reads (str.bytes "Caf=C3=A9 is =\r\nopen.") "436166c3a9206973206f70656e2e" "14"
+      reads (str.bytes "=00=7f=FF") "007fff" "3"
+      reads (str.bytes "") "" "0"
+    with it "reports the first bad offset and preserves the decoded prefix"
+      reads (str.bytes "ab=4")  "6162" "bad 2"
+      reads (str.bytes "ab=")   "6162" "bad 2"
+      reads (str.bytes "=Z0")   ""     "bad 0"
+      reads (str.bytes "a= \t") "61"   "bad 1"
+      reads (str.bytes "a\rb")  "61"   "bad 1"
+      reads (bytes "=3Dab\x00") "3d6162" "bad 5"
+      reads (bytes "=00\x7f")   "00"     "bad 3"
+      limited ()
+
+let writes : () -> () / missed :=
+  | () -> (
+    let cafe := str.bytes "café = \nok\t\r\nend ";
+    expect (quoted.encode quoted.lines cafe) "caf=C3=A9 =3D=20\r\nok=09\r\nend=20";
+    expect (quoted.encode quoted.data  cafe) "caf=C3=A9 =3D =0Aok\t=0D=0Aend=20";
+    expect (quoted.encode quoted.lines (bytes "\x00\x7f\xff\r")) "=00=7F=FF=0D"
+  )
+
+let wraps : () -> () / missed :=
+  | () -> (
+    let a    := text.repeat 75 "a";
+    let b    := text.repeat 72 "a";
+    let c    := text.repeat 73 "a";
+    let hard := "${a}\n";
+    let more := "${a}6";
+    let fits := "${b}=.";
+    let over := "${c}=.";
+    expect (quoted.encode quoted.lines (str.bytes (string.view hard))) "${a}\r\n";
+    expect (quoted.encode quoted.lines (str.bytes (string.view more))) "${a}=\r\n6";
+    expect (quoted.encode quoted.data  (str.bytes (string.view fits))) "${b}=3D=\r\n.";
+    expect (quoted.encode quoted.data  (str.bytes (string.view over))) "${c}=\r\n=3D."
+  )
+
+let reads : bytes -> string -> string -> () / missed, alloc :=
+  | input digits wanted -> (
+    let room := arena 256;
+    let out  := mut (vec.empty_in room ());
+    let size := match with (attempt quoted.problem) (quoted.size input) with
+      | ok n    -> "${n}"
+      | err why -> report why;
+    expect size "${wanted}";
+    let status := put out input;
+    expect status wanted;
+    expect (hex.encode hex.lower (vec.view out)) digits
+  )
+
+let put : mut {r} (vec u8) -> bytes -> string / state r, alloc :=
+  | out input -> match with (attempt quoted.problem) (quoted.into out input) with
+    | ok _    -> "${vec.len out}"
+    | err why -> report why
+
+let report : quoted.problem -> string :=
+  | quoted.malformed at -> "bad ${at}"
+  | quoted.no_room   at -> "full ${at}"
+
+let limited : () -> () / alloc, missed :=
+  | () -> (
+    let room := arena 3;
+    let out  := mut (vec.empty_in room ());
+    expect (put out (str.bytes "x")) "1";
+    expect (put out (str.bytes "=41=42")) "full 3";
+    expect (hex.encode hex.lower (vec.view out)) "7841"
+  )
+
+let every : () -> () / alloc, missed :=
+  | () -> (
+    let room  := arena 1024;
+    let input := mut (vec.empty_in room ());
+    fill 0 input;
+    let raw     := vec.view input;
+    let encoded := quoted.encode quoted.data raw;
+    let out     := mut (vec.empty_in room ());
+    expect (put out (str.bytes (string.view encoded))) "256";
+    expect (hex.encode hex.lower (vec.view out)) (hex.encode hex.lower raw)
+  )
+
+let fill : u32 -> mut {r} (vec u8) -> () / alloc, state r, missed :=
+  | at input when at < 256 -> (
+    match vec.push (u8 at) input with
+      | ok _  -> fill (at + 1) input
+      | err _ -> expect "no room" "256 bytes"
+  )
+  | _ _ -> ()

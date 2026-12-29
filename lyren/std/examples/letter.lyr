@@ -12,7 +12,7 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(
-  encoding.base64, encoding.hex, fmt,
+  encoding.base64, encoding.mime.quoted, fmt,
   host.(success),
   io.(println),
   list,
@@ -207,9 +207,9 @@ let length : str -> str -> string / alloc, diverge :=
       | err _ -> "damaged"
   )
   | coding body when ascii.same "quoted-printable" coding -> (
-    match quoted body 0 0 0 with
-      | some n -> "${n}"
-      | none   -> "damaged"
+    match with (attempt quoted.problem) (quoted.size (str.bytes body)) with
+      | ok n  -> "${n}"
+      | err _ -> "damaged"
   )
   | coding body
     when ascii.same "7bit" coding
@@ -219,49 +219,6 @@ let length : str -> str -> string / alloc, diverge :=
 
 let join : string -> str -> string :=
   | before part -> "${before}${part}"
-
-// Count bytes without keeping the decoded mail. A literal space or tab
-// counts only if more data follows on the line. An encoded one always counts.
-let quoted : str -> u32 -> u32 -> u32 -> option u32 / diverge :=
-  | body at size kept when at < str.len body -> (
-    match str.get at body with
-      | some 32  -> quoted body (at + 1) (size + 1) kept
-      | some 9   -> quoted body (at + 1) (size + 1) kept
-      | some 10  -> quoted body (at + 1) (kept + 1) (kept + 1)
-      | some 13  -> (
-        match str.get (at + 1) body with
-          | some 10 -> quoted body (at + 2) (kept + 2) (kept + 2)
-          | _       -> none
-      )
-      | some 61  -> (
-        let after := at + 1;
-        match with (attempt hex.problem) (hex.byte_at after body) with
-          | ok _  -> quoted body (at + 3) (size + 1) (size + 1)
-          | err _ -> match soft_break body after with
-            | some next when at < next -> quoted body next size size
-            | _                        -> none
-      )
-      | some 127 -> none
-      | some byte when byte < 32 -> none
-      | _                        -> quoted body (at + 1) (size + 1) (size + 1)
-  )
-  | _ _ _ kept -> some kept
-
-// A soft break is an equals sign, optional padding and LF or CRLF.
-let soft_break : str -> u32 -> option u32 :=
-  | body at when at < str.len body -> (
-    match str.get at body with
-      | some 32 -> soft_break body (at + 1)
-      | some 9  -> soft_break body (at + 1)
-      | some 10 -> some (at + 1)
-      | some 13 -> (
-        match str.get (at + 1) body with
-          | some 10 -> some (at + 2)
-          | _       -> none
-      )
-      | _       -> none
-  )
-  | _ _ -> none
 
 let widen : (u32, u32, u32) -> ref row -> (u32, u32, u32) :=
   | (a, b, c) it -> (width a it.name, width b it.kind, width c it.size)
