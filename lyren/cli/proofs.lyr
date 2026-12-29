@@ -201,7 +201,7 @@ let name_words : proof -> u32 :=
     | stopped _     -> 0
     | finished tree -> match ask "next_groups" "P" [tree] with
       | stopped _     -> 0
-      | finished rows -> want_import files rows (first_missing (buffer rows) 0 0 0)
+      | finished rows -> want_import files (buffer rows)
 
 let found_header := (
   | no_header
@@ -224,7 +224,7 @@ let first_missing : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       let used  := byte_after rows i 64;
       let end   := byte_after rows used 64 - 1;
       let next  := line_end rows i + 1;
-      let here  := read_count (slice (literal rows) used end) 0 0;
+      let here  := row_offset rows used end 0;
       let first := match i with
         | 0 -> true
         | _ -> here < place;
@@ -233,12 +233,13 @@ let first_missing : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         | false -> first_missing rows next row place
     )
 
-let want_import : bytes -> u32 -> (u32, u32) -> u32 :=
-  | files rows (row, place) -> match length rows with
+let want_import : bytes -> bytes -> u32 :=
+  | files rows -> match get (rows, 0) with
     | 0 -> 0
     | _ -> (
-      let end    := byte_after (buffer rows) row 64 - 1;
-      let line   := append (literal " let ") (slice rows row end);
+      let (row, place) := first_missing rows 0 0 0;
+      let end    := byte_after rows row 64 - 1;
+      let line   := append (literal " let ") (record_bytes rows row end);
       let detail := cat (literal "E67@") (digits place) (append line (lf 0));
       show_finding files detail
     )
@@ -289,23 +290,28 @@ let own_rows : proof -> u32 -> u32 :=
       let parts := joined_parts files;
       let (row, start) := row_at files parts 0 0 (length unit);
       let texts := texts_of (load_word files (row + 4)) (load_word parts (row + 4));
-      let rows  := rows_behind (buffer answer) 1 start (line_starts (0, 0)) texts;
-      append (literal "D") rows
+      let head  := gather_lines (module_lines (0, [])) (literal "D");
+      let rows  := rows_behind (buffer answer) 1 start (line_starts (0, 0)) texts head;
+      let b     := line_buffer rows;
+      record_bytes b 0 (size b - 1)
     )
 
-let rows_behind : bytes -> u32 -> u32 -> line_starts -> file_texts -> u32 :=
-  | b i start from texts -> match get (b, i) with
-    | 0 -> literal ""
+// Keep the reply in one buffer. Copying all rows for each offset and
+// then rebuilding every suffix could exhaust the driver before output.
+let rows_behind :
+  bytes -> u32 -> u32 -> line_starts -> file_texts -> module_lines -> module_lines :=
+  | b i start from texts rows -> match get (b, i) with
+    | 0 -> rows
     | _ -> (
       let end   := digits_end b i;
-      let next  := line_end b i + 1;
-      let place := read_count (slice (literal b) i end) 0 0;
+      let next  := line_end b end + 1;
+      let place := row_offset b i end 0;
       match place < start with
-        | true  -> rows_behind b next start from texts
+        | true  -> rows_behind b next start from texts rows
         | false -> (
           let (shown, line) := place_in_file texts from (place - start);
-          let later := rows_behind b next start line texts;
-          cat (digits shown) (slice (literal b) end next) later
+          let row := append (digits shown) (record_bytes b end next);
+          rows_behind b next start line texts (gather_lines rows row)
         )
     )
 

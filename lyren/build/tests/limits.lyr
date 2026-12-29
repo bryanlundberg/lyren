@@ -40,6 +40,7 @@ let main : u32 -> u32 :=
     let _      := many_findings driver dir;
     let _      := shrinking_import driver dir;
     let _      := many_repairs driver dir;
+    let _      := imported_types driver dir;
     let _      := many_edits driver (under dir "macros");
     let _      := wide_source driver dir;
     let tool   := under (arg 1) "diagnostics";
@@ -574,6 +575,37 @@ let repair_parts : u32 -> u32 -> u32 -> u32 :=
     | _  -> (
       let header := cat (literal "let env.module := env.part") (digits i) (lf 0);
       repair_parts body (cat text body header) (i + 1)
+    )
+
+// The checker reports offsets in the joined unit. Show just the last
+// file, with the original CRLF offsets, even for a thousand type rows.
+let imported_types : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let lib  := "let env.core.num.(u32)\n\nlet {pub} value : u32 := 41\n";
+    let _    := save (under dir "support.lyr") (literal lib);
+    let path := under dir "query.lyr";
+    let args := "\ttypes\tquery.lyr";
+    let use  := literal "let env.support.(value)\r\n";
+    let num  := literal "let env.core.num.(u32)\r\n";
+    let sort := literal "let env.core.universe.(type)\r\n";
+    let body := "\r\nlet a_type : type 0 := u32\r\nlet second : u32 := value\r\n";
+    let decl := literal body;
+    let _    := save path (append use decl);
+    let why := "query.lyr:3:14  error[E67] Missing import let env.core.universe.(type)";
+    let _   := refuses driver dir args why;
+    let _   := save path (cat (cat use num sort) decl (type_names 0 512));
+    let (rows, _) := answered driver dir args 0;
+    let _ := expect_count rows "\n" 1028;
+    let _ := reports rows "17\tvalue\tu32\n85\ta_type\ttype 0\n";
+    reports rows "14338\tbind511\tu32\n14355\tvalue\tu32\n"
+  )
+
+let type_names : u32 -> u32 -> u32 :=
+  | start n -> match n with
+    | 1 -> cat (literal "let bind") (digits start) (literal " : u32 := value\r\n")
+    | _ -> (
+      let half := n / 2;
+      append (type_names start half) (type_names (start + half) half)
     )
 
 // Both commands used to copy the whole report for each declaration.
