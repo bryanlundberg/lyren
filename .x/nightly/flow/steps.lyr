@@ -3,14 +3,24 @@ let env.core.(bool.(bool, false, true), num.(u32))
 // Stages are lookup, reserve, inspect, publish, done and stopped (0..5).
 // The caller supplies an observation from the completed stage. Only a
 // reservation conflict may consume a retry, always by repeating lookup.
+// Match the observation first. Matching both numbers at once repeats
+// tuple tests in the lowered module, crowding the offline suite.
 let {pub} transition : u32 -> u32 -> u32 -> u32 :=
-  | 0 0 _ -> 1 // Absent tag.
-  | 0 1 _ -> 2 // Existing tag at the requested commit.
-  | 1 0 _ -> 3 // Reserved here.
-  | 1 1 retries when 0 < retries -> 0
-  | 2 0 _ -> 3 // Confirmed missing release.
-  | 2 1 _ -> 4 // Already a published prerelease.
-  | 3 0 _ -> 4 // Publication succeeded.
+  | stage 0 _ -> (
+    match stage with
+      | 0 -> 1 // Absent tag.
+      | 1 -> 3 // Reserved here.
+      | 2 -> 3 // Confirmed missing release.
+      | 3 -> 4 // Publication succeeded.
+      | _ -> 5
+  )
+  | stage 1 retries -> (
+    match stage with
+      | 0 -> 2 // Existing tag at the requested commit.
+      | 1 when 0 < retries -> 0
+      | 2 -> 4 // Already a published prerelease.
+      | _ -> 5
+  )
   | _ _ _ -> 5
 
 let {pub} lookup := (
@@ -22,11 +32,11 @@ let {pub} lookup := (
 // A concurrent writer may have reserved this very commit. Only a new
 // reservation needs a serial strictly above the last failed attempt.
 let {pub} after_lookup : u32 -> u32 -> bool -> u32 -> lookup :=
-  | _ 0 _ _          -> malformed
-  | _ _ true retries -> proceed (transition 0 1 retries)
-  | previous serial false retries when previous < serial ->
-    proceed (transition 0 0 retries)
-  | _ _ _ _ -> stale
+  | previous serial found retries -> match serial with
+    | 0            -> malformed
+    | _ when found -> proceed (transition 0 1 retries)
+    | _ when previous < serial -> proceed (transition 0 0 retries)
+    | _                        -> stale
 
 let {pub} action := (
   | retry_with u32

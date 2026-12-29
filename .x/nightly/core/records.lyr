@@ -146,18 +146,34 @@ let {pub} listing_reply := (
   | other_tag
 )
 
-// A release fixture has its tag from the start. Otherwise a conflict
-// can reveal this commit, a different commit or no new tag at all.
+let {pub} listing_step := (
+  | ready listing_reply
+  | check_attempt
+)
+
+// A release fixture has its tag from the start. Only a repeated
+// listing without such a tag needs the first reservation reply.
+let {pub} begin_listing :
+  ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> bool -> bool -> listing_step :=
+  | test blocked broken listed first -> match exact test blocked with
+    | true -> ready lookup_denied
+    | _ when exact test broken -> ready malformed
+    | _ when listed            -> ready own_tag
+    | _ when first             -> ready no_tags
+    | _                        -> check_attempt
+
+let {pub} after_conflict : reservation_reply -> listing_reply :=
+  | stale       -> no_tags
+  | same_commit -> own_tag
+  | _           -> other_tag
+
 let {pub} read_listing :
   ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> bool -> bool ->
     reservation_reply -> listing_reply :=
-  | test blocked _ _ _ _ when exact test blocked -> lookup_denied
-  | test _ broken _ _ _ when exact test broken   -> malformed
-  | _ _ _ true _ _        -> own_tag
-  | _ _ _ _ true _        -> no_tags
-  | _ _ _ _ _ stale       -> no_tags
-  | _ _ _ _ _ same_commit -> own_tag
-  | _ _ _ _ _ _           -> other_tag
+  | test blocked broken listed first attempt ->
+    match begin_listing test blocked broken listed first with
+      | ready reply   -> reply
+      | check_attempt -> after_conflict attempt
 
 let exact : ref (slice u8) -> ref (slice u8) -> bool :=
   | data word -> is_slice word data 0 (slice.len data)

@@ -56,6 +56,9 @@ The [mock CLI](mock.lyr) handles `release` first. For API calls the
 The selected handler still checks every argument before recording the
 call. Run the prefix and trailing-slash cases separately with
 `lyr exec --dialect full .x/nightly/core/check_endpoints.lyr`.
+The [listing reader](core/records.lyr) requests the reservation result
+only on a repeated lookup without a known tag. Check the two lookup
+paths with `lyr exec --dialect full .x/nightly/core/check_listings.lyr`.
 Keep imports from each reader together. The joined source includes the
 import lists and has little room left in the first-stage binder.
 

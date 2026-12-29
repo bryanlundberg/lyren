@@ -1,0 +1,49 @@
+// Keep this matrix out of the first-stage publisher fixture.
+let env.core.(bool.(bool, false, true), text.(str))
+let env.records.(
+  after_conflict, begin_listing, check_attempt, collision, listing_step, lookup_denied,
+  malformed, no_tags, other_tag, own_tag, read_listing, ready, same_commit, stale,
+)
+let env.std.host.(exit, failure, success)
+
+let main : () -> exit :=
+  | () -> (
+    let denied := start "refs403"     true  true;
+    let broken := start "malformed"   true  false;
+    let known  := start "existing"    true  true;
+    let first  := start "same commit" false true;
+    match (denied, broken, known, first) with
+      | (ready lookup_denied, ready malformed, ready own_tag, ready no_tags) ->
+        retries ()
+      | _ -> failure 1
+  )
+
+let start : str -> bool -> bool -> listing_step :=
+  | name listed first ->
+    begin_listing (str.bytes name) (str.bytes "refs403") (
+      str.bytes "malformed"
+    ) listed first
+
+// A near match still needs the reply. Only an exact failure can preempt it.
+let retries : () -> exit :=
+  | () -> (
+    let later := start "refs403 " false false;
+    let empty := after_conflict stale;
+    let same  := after_conflict same_commit;
+    let other := after_conflict collision;
+    match (later, empty, same, other) with
+      | (check_attempt, no_tags, own_tag, other_tag) -> eager ()
+      | _                                            -> failure 2
+  )
+
+let eager : () -> exit :=
+  | () -> (
+    let test   := str.bytes "same commit";
+    let denied := str.bytes "refs403";
+    let broken := str.bytes "malformed";
+    let first  := read_listing test denied broken false true  same_commit;
+    let later  := read_listing test denied broken false false same_commit;
+    match (first, later) with
+      | (no_tags, own_tag) -> success
+      | _                  -> failure 3
+  )
