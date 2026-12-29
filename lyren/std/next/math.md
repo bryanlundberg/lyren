@@ -284,7 +284,11 @@ The digits come from pairs of numbers, see below, and from published methods:
 - `sqrt` is the operation of the format on one lane, which rounds once. `cbrt` takes
   steps of Halley and one with a pair.
 - `exp` takes out multiples of the logarithm of 2 in three parts, after Cody and
-  Waite, and sums Taylor's series.
+  Waite, and sums Taylor's series. Below 700 in size it does so in single numbers
+  first and knows how far they can be off: less than 2^-58 of the answer. If the
+  nearest `f64` is the same at both ends of that doubt, it is the answer. For the
+  others, 3 in 100, the pairs decide as before. So each answer is the one that the
+  pairs give, in a sixth of the time.
 - `sin`, `cos` and `tan` take quarter turns out with three-part Cody and Waite
   reduction up to `2^20` and fall back to Payne and Hanek near multiples of `pi / 2`,
   at the eighth-turn boundary, and for larger angles. That needs 1,152 bits of

@@ -158,10 +158,44 @@ let leg : f64 -> f64 -> (f64, f64) :=
 // e^x, and e^x - 1 without the loss that the subtraction has near 0.
 let {pub} exp : f64 -> f64 :=
   | x -> match x with
-    | _ when 710 < x    -> infinite
-    | _ when x < (-746) -> 0
-    | _ when x ≤ 710    -> exponential 0 (x, 0)
-    | _                 -> x
+    | _ when size x < 700 -> quick x
+    | _ when 710 < x      -> infinite
+    | _ when x < (-746)   -> 0
+    | _ when x ≤ 710      -> exponential 0 (x, 0)
+    | _                   -> x
+
+// e^x of a size below 700 in single numbers, where 2^n is a number and no answer is
+// subnormal. x = n ln 2 + j ln 2 / 16 + r - s with an exact r of at most ln 2 / 32 and
+// an s below 2^-29, so the answer is 2^n c (1 + r + v) for the pair c of 2^(j/16).
+let quick : f64 -> f64 :=
+  | x -> (
+    let t := sixteenths x;
+    let k := (t - 0x1.8p52) * 0.0625;
+    let r := x - k * 0x1.62e42fefap-1;
+    let s := k * 0x1.cf79abc9ep-40 + k * 0x1.d9cc01f97b578p-79;
+    settled x (exponent t) r (bend r s) (factor (u32 (bits.u64 t + 8 & 15)))
+  )
+
+// e^(r - s) - 1 - r. Its size is below 2^-12, so its rounding stays below 2^-63.
+let bend : f64 -> f64 -> f64 :=
+  | r s -> (
+    let q := r * r * (0.5 + r * (0x1.5555555555555p-3 + r * tail r));
+    q - (s - 0.5 * s * s) * (1 + (r + q))
+  )
+
+// hi + lo is c (1 + r + v) but for the rounding of c * r, which is below 2^-59, and
+// what bend and the small sums add, below 2^-61 together. The doubt of 1.25 * 2^-59
+// covers both. If the answer is the same f64 at both of its ends, it is the one that
+// the pairs give. They decide the others, about one in thirty.
+let settled : f64 -> i32 -> f64 -> f64 -> (f64, f64) -> f64 :=
+  | x n r v (c, d) -> (
+    let u  := c * r;
+    let hi := c + u;
+    let lo := u - (hi - c) + (c * v + (d + d * r));
+    match hi + (lo + 0x1.4p-59) with
+      | y when ieee.equal y (hi + (lo - 0x1.4p-59)) -> y * two_to n
+      | _                                           -> exponential 0 (x, 0)
+  )
 
 // Taking half before scaling keeps sinh and cosh finite past the limit of exp.
 let exponential : i32 -> (f64, f64) -> f64 :=
@@ -219,20 +253,23 @@ let ln2_times : f64 -> (f64, f64) :=
 // |r| ≤ ln(2)/32. Keep the first terms in pairs, including for expm1 near zero.
 let rise : (f64, f64) -> (f64, f64) :=
   | r -> (
-    let t    := wide.near r;
-    let tail :=
-      0x1.71de3a556c734p-19
-        |> onto t 0x1.a01a01a01a01ap-16
-        |> onto t 0x1.a01a01a01a01ap-13
-        |> onto t 0x1.6c16c16c16c17p-10
-        |> onto t 0x1.1111111111111p-7
-        |> onto t 0x1.5555555555555p-5;
-    let s := (tail, 0) |> step r (0x1.5555555555555p-3, 0x1.5555555555555p-57);
+    let s := (tail (wide.near r), 0)
+      |> step r (0x1.5555555555555p-3, 0x1.5555555555555p-57);
     s
       |> step r (0.5, 0)
       |> step r (1, 0)
       |> wide.times r
   )
+
+// The terms of e^t from t^4 / 24 on, divided by t^4.
+let tail : f64 -> f64 :=
+  | t ->
+    0x1.71de3a556c734p-19
+      |> onto t 0x1.a01a01a01a01ap-16
+      |> onto t 0x1.a01a01a01a01ap-13
+      |> onto t 0x1.6c16c16c16c17p-10
+      |> onto t 0x1.1111111111111p-7
+      |> onto t 0x1.5555555555555p-5
 
 // In both series the coefficient dominates the product. FastTwoSum therefore
 // leaves the addition error in the low part without renormalising each step.
