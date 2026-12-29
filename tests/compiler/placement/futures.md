@@ -34,7 +34,7 @@ and the evaluator say of them.
 | task_alone | A spawn without a scope. | unsupported handler at `spawn` |
 | turn_arms | Tasks that pause in the arms of a match. | `log a`, `log c`, `log b`, `log a`, `log b`, `log x`, then `value (12, 7, 10)` |
 | turn_words | Frames and results of several words, and pauses between two functions that call each other. | `value ((20000000000, "t", 5000000000), 8, 4, 98)` |
-| turn_shared | The second call returns at once, is cancelled with a live array or pauses twice before reading the array. | `value (7, 9, 7)`, no live block |
+| turn_shared | The second call returns at once, is cancelled with a live array or pauses twice before reading the array. A word returned between pairs of pauses survives the next pair. | `value (7, 9, 7, 11)`, no live block |
 | turn_chain | A caller keeps one input across 32 unit calls, each of which pauses twice. | 32 times `log done`, then `value 6` |
 | turn_scopes | A scope in the body of another one, both of which pause. | `log in`, `log b1`, `log b2`, `log six`, `log end`, then `value 10` |
 | turn_owners | A failure that ends two tasks at a pause within two attempts, and a run whose attempts catch failures after a pause. | `value (9, 11)`, and no live array |
