@@ -86,6 +86,29 @@ the last partial group if the field fits. The later check goes only if the earli
 one dominates it and admits at most as many groups. The pass remembers just the last
 such comparison for each base.
 
+### Masked fields
+
+For a base with fixed low bits, write it as `r + step*j` using the
+[same suffix](affine.lyr) as for a loop. Then `m*base + p` becomes
+`(m*step)*j + (m*r + p)` modulo 2^32. Use these terms for both fields.
+Keep the original value number as the key. Two inputs with identical
+masks can still have different indices. When the new scale is zero,
+compare the constant offset directly with its unsigned limit.
+
+In [masked_fields](../../tests/compiler/coda/graph/modules/masked_fields.coda),
+`record` takes `q = (x & -16) | 2`. If q is below 64, it is at most 50.
+Then q + 6 is below 57. In `scaled`, multiplying q by 2^28 + 1 and
+subtracting 2^29 recovers q because 16 × 2^28 vanishes in a word.
+The [second check](../../tests/compiler/coda/graph/modules/masked_fields_less.coda)
+can go there too. Compare the [instruction counts](../../tests/compiler/coda/graph/steps.txt).
+
+Include the fixed bits in the offset before assigning groups.
+In `cross`, q ends in 14 modulo 16. At q = 62, q + 1 is below 64
+but q + 2 is not. In `wrap`, q + 2 and q + 10 move together into
+the next group, even when the first sum wraps to zero. In `blocked`,
+the scaled address plus six is exactly the limit. Its check must
+[still trap](../../tests/compiler/coda/graph/remaining_actions.txt).
+
 ## One check for two
 
 `x < 65533` and `x + 4 < 65533` hold together exactly if `x < 65529`. If both checks stand in
