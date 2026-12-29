@@ -16,13 +16,15 @@ let main : u32 -> u32 :=
     let dir  := arg 2;
     let runs := decimal_at (buffer (arg 3)) 0;
     let (valid, layout) := report_layout awfy_report runs;
-    let _ := ensure valid "Expected LYR DIR RUNS [UPSTREAM [OTHERS]].\n";
-    let _ := print_versions 0 (arg 4) (arg 5);
-    let _ := out (literal "| Benchmark | Lyren | C++ | Rust | Go | Zig | ");
-    let _ := out (literal "MoonBit | Node |\n");
+    let _        := ensure valid "Expected LYR DIR RUNS [UPSTREAM [OTHERS]].\n";
+    let original := arg 4;
+    let ports    := arg 5;
+    let _        := print_versions 0 original ports;
+    let _        := out (literal "| Benchmark | Lyren | C++ | Rust | Go | Zig | ");
+    let _        := out (literal "MoonBit | Node |\n");
     let _ := out (literal "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     let table := file (literal ".x/bench/awfy/programs.tsv");
-    all_rows (lyr, dir) layout (buffer table) (0, 0)
+    all_rows (lyr, dir, original, ports) layout (buffer table) (0, 0)
   )
 
 // A line for each column that has times, and one for each checkout.
@@ -59,21 +61,29 @@ let print_version : bytes -> u32 -> u32 :=
   )
 
 let external_version : (harness_kind, u32) -> u32 :=
-  | (tool, folder) -> match harness tool folder with
-    | 0 -> 0
-    | _ -> print_version (language tool) (version_call tool folder)
+  | (tool, folder) -> match harness query_version tool folder with
+    | 0   -> 0
+    | cmd -> print_version (language tool) cmd
 
-let harness : harness_kind -> u32 -> u32 :=
-  | tool folder -> match tool with
-    | node_tool -> match capture_in (literal "node\t--version") 0 0 with
-      | 0 -> cat (literal "node\t") (tool_dir tool folder) (literal "/harness.js\t")
-      | _ -> 0
-    | _ -> (
-      let path := append (tool_dir tool folder) (literal "/harness");
-      match capture_in (append (literal "test\t-x\t") path) 0 0 with
-        | 0 -> append path (literal "\t")
-        | _ -> 0
-    )
+let harness : harness_use -> harness_kind -> u32 -> u32 :=
+  | purpose tool folder -> (
+    let (status, path) := match tool with
+      | node_tool -> (capture_in (literal "node\t--version") 0 0, 0)
+      | _ -> (
+        let exe   := append (tool_dir tool folder) (literal "/harness");
+        let check := append (literal "test\t-x\t") exe;
+        (capture_in check 0 0, exe)
+      );
+    match choose_command purpose tool status with
+      | no_harness    -> 0
+      | cpp_version   -> literal "g++\t--version"
+      | node_version  -> literal "node\t--version"
+      | port_version  ->
+        cat (literal "cat\t") (tool_dir tool folder) (literal "/version")
+      | node_script   ->
+        cat (literal "node\t") (tool_dir tool folder) (literal "/harness.js\t")
+      | native_binary -> append path (literal "\t")
+  )
 
 // Each port puts its compiler version beside its executable.
 let tool_dir : harness_kind -> u32 -> u32 :=
@@ -97,14 +107,8 @@ let language : harness_kind -> bytes :=
     | moon_tool -> "MoonBit"
     | node_tool -> "Node"
 
-let version_call : harness_kind -> u32 -> u32 :=
-  | tool folder -> match tool with
-    | cpp_tool  -> literal "g++\t--version"
-    | node_tool -> literal "node\t--version"
-    | _         -> cat (literal "cat\t") (tool_dir tool folder) (literal "/version")
-
 // A record buffer includes one trailing NUL after the last LF.
-let all_rows : (u32, u32) -> row_layout -> bytes -> (u32, u32) -> u32 :=
+let all_rows : (u32, u32, u32, u32) -> row_layout -> bytes -> (u32, u32) -> u32 :=
   | tools layout data cursor -> (
     let (status, next, (a, b), (c, d), (e, f)) := next_benchmark data cursor;
     match status with
@@ -120,17 +124,17 @@ let all_rows : (u32, u32) -> row_layout -> bytes -> (u32, u32) -> u32 :=
       )
   )
 
-let print_row : (u32, u32) -> row_layout -> (u32, u32, u32) -> u32 :=
+let print_row : (u32, u32, u32, u32) -> row_layout -> (u32, u32, u32) -> u32 :=
   | tools layout program -> match layout with
     | oversized_table     -> fail "Timing table too large.\n"
     | row_size dimensions -> (
-      let (lyr, dir) := tools;
+      let (lyr, dir, original, ports) := tools;
       let (name, call, answer) := program;
       let (stride, bytes_needed) := dimensions;
       let table := alloc bytes_needed;
       let path  := build_lyren lyr dir name;
       let _     := ensure (set_program table stride 0 path) "Missing program slot.\n";
-      let _     := store_calls table stride (call, arg 4, arg 5) 1;
+      let _     := store_calls table stride (call, original, ports) 1;
       let _     := rounds table stride (buffer answer) 0 0;
       let _     := out (cat (literal "| `") name (literal "` |"));
       let _     := print_cells table stride;
@@ -161,7 +165,7 @@ let store_calls : bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
     match found with
       | false -> 0
       | true  -> (
-        let argv := match harness tool folder with
+        let argv := match harness run_benchmark tool folder with
           | 0    -> 0
           | path -> append path call;
         let stored := set_program table stride column argv;
