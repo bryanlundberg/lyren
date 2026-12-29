@@ -75,7 +75,7 @@ let say_selections :
         let depth := selection_chain b chain root (load_word offsets (i * 4)) 0;
         let _     := chain_starts b cursor chain points 0 depth;
         let _     := chain_ends b cursor chain points depth;
-        let _     := say_closing (say_selection b chain points depth depth 0);
+        let _     := say_closing (say_selection b chain points depth 0 0);
         say_selections b cursor chain points offsets root (i + 1) count
       )
 
@@ -92,9 +92,9 @@ let selection_chain : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // The child of a node that lies around an offset. One that holds the
 // offset wins over one that ends right at it, as when the cursor follows
-// a name. A missing node has no text to select. An error node keeps the
-// operand after it as a child outside its own span, so the walk stops
-// at its parent there.
+// a name. A missing node has no text to select. Right at the end
+// of a recovery token its operand may start. Keep walking to the
+// operand and let say_selection skip the token.
 let around : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b node offset fallback -> match node with
     | 0 -> fallback
@@ -111,8 +111,8 @@ let around : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _                   -> around b after offset fallback
     )
 
-// Starts grow from the root inward and ends from the innermost node out,
-// so two passes keep the cursor moving forward. Each node keeps four
+// Outside recovery, starts grow from the root inward and ends from the
+// innermost node out. Two passes let the cursor advance. Each node keeps four
 // words: the line and column of its start, then of its end.
 let chain_starts : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b cursor chain points i count -> match i with
@@ -159,12 +159,13 @@ let say_closing : u32 -> u32 :=
     )
 
 // The innermost range first, then each larger ancestor as its parent. An
-// ancestor over the same span adds no step. Return the objects opened.
+// ancestor must contain the last range printed, even when we skipped
+// one or more nodes in between. Return the number of objects opened.
 let say_selection : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b chain points i count opened -> match i with
+  | b chain points i child opened -> match i with
     | 0 -> opened
-    | _ when repeats_child b chain i count ->
-      say_selection b chain points (i - 1) count opened
+    | _ when skips_parent b (load_word chain ((i - 1) * 4)) child ->
+      say_selection b chain points (i - 1) child opened
     | _ -> (
       let _ := match opened with
         | 0 -> say_text "{\"range\":" 0
@@ -175,22 +176,23 @@ let say_selection : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let end_line     := load_word points (row + 8);
       let end_column   := load_word points (row + 12);
       let _            := say_range start_line start_column end_line end_column;
-      say_selection b chain points (i - 1) count (opened + 1)
+      let node         := load_word chain ((i - 1) * 4);
+      say_selection b chain points (i - 1) node (opened + 1)
     )
 
-// Whether the node before index i of the chain spans what its child does.
-let repeats_child : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b chain i count -> match i with
-    | _ when i = count -> false
-    | _ -> same_span b (load_word chain ((i - 1) * 4)) (load_word chain (i * 4))
-
-let same_span : bytes -> u32 -> u32 -> bool :=
-  | b outer inner -> (
-    let start := node_start b outer;
-    match start with
-      | _ when start = node_start b inner -> shown_end b outer = shown_end b inner
-      | _                                 -> false
-  )
+// An equal span adds no step. A stray token can end where the child begins.
+let skips_parent : bytes -> u32 -> u32 -> bool :=
+  | b outer inner -> match inner with
+    | 0 -> false
+    | _ -> (
+      let start := node_start b outer;
+      let end   := shown_end b outer;
+      match true with
+        | _ when node_start b inner < start -> true
+        | _ when end < shown_end b inner    -> true
+        | _ when start = node_start b inner -> end = shown_end b inner
+        | _                                 -> false
+    )
 
 // Symbols for request S and folding ranges for request R, at most 4,096
 // of either. A failed parse or a malformed image gives null. The folds read

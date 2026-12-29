@@ -475,8 +475,9 @@ multiline string in it, such as a template. A reply lists at most 4,096 entries.
 A selection grows from the innermost node around a position through
 every larger span to the whole source, so in `let f := | x -> (x + 1)`
 the `x` inside the group grows to `x + 1`, `(x + 1)`, the clause and
-the declaration. A node that ends right at the position counts when no
-node holds it. In `(_ - _)` a hole grows to `_ - _` and the group, but the
+the declaration. A node ending at the position counts if none holds it.
+In `:b` after `:=`, selecting `b` skips the stray `:` as it does not contain `b`.
+In `(_ - _)` a hole grows to `_ - _` and the group, but the
 call of such a name with both inputs is an infix expression in the tree, so
 there a position in the name selects the call first. A request names at most
 64 positions, each inside the text and off a surrogate pair, or it fails with
