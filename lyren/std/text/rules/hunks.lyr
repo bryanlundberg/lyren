@@ -43,41 +43,75 @@ let {pub} compare_prefix : ref (slice u8) -> ref (slice u8) -> u32 -> relation :
   )
   | _ _ _ -> search
 
-// At the first differing line the byte length difference must
-// account for one whole line. A partial last line is not enough.
-// The caller still has to compare the two suffixes at these offsets.
+// The caller supplies the start of the first differing line. If
+// removing a run of complete lines there leaves identical suffixes,
+// no other lines need to change. Keep ambiguous alignments for the
+// normal search, which discards unshared names before matching.
+// The caller checks both suffixes at the returned offsets.
+let {pub} one_block :
+  ref (slice u8) -> ref (slice u8) -> u32 -> option (u32, u32, change) :=
+  | old new start -> candidate old new start true
+
+// The single-line candidate still leaves suffix comparison to its caller.
 let {pub} single_line :
   ref (slice u8) -> ref (slice u8) -> u32 -> option (u32, u32, change) :=
-  | old new start when slice.len old < slice.len new ∧ start ≤ slice.len old ->
-    extra_line new start (slice.len new - slice.len old) true
-  | old new start when slice.len new < slice.len old ∧ start ≤ slice.len new ->
-    extra_line old start (slice.len old - slice.len new) false
-  | _ _ _ -> none
+  | old new start -> candidate old new start false
 
-let extra_line : ref (slice u8) -> u32 -> u32 -> bool -> option (u32, u32, change) :=
-  | text start length added -> (
-    let end := start + length;
-    match end with
-      | n when 0 < n ∧ n ≤ slice.len text -> (
-        match text[n - 1] with
-          | 10 when unbroken text start (n - 1) -> (
+let candidate :
+  ref (slice u8) -> ref (slice u8) -> u32 -> bool -> option (u32, u32, change) :=
+  | old new start many when slice.len old < slice.len new ∧ start ≤ slice.len old ->
+    extra new start (slice.len new - slice.len old) true many
+  | old new start many when slice.len new < slice.len old ∧ start ≤ slice.len new ->
+    extra old start (slice.len old - slice.len new) false many
+  | _ _ _ _ -> none
+
+let extra : ref (slice u8) -> u32 -> u32 -> bool -> bool -> option (u32, u32, change) :=
+  | text start length added many -> (
+    let stop := start + length;
+    match stop with
+      | n when 0 < n ∧ n ≤ slice.len text ∧ (text[n - 1] = 10) -> (
+        match gap_size text start n many 0 with
+          | 0     -> none
+          | count -> (
             let line := count_lf text start 0;
             match added with
-              | true  -> some (start, n, from_gap line line line (line + 1))
-              | false -> some (n, start, from_gap line (line + 1) line line)
+              | true  -> some (start, n, from_gap line line line (line + count))
+              | false -> some (n, start, from_gap line (line + count) line line)
           )
-          | _                                   -> none
       )
-      | _                                 -> none
+      | _                                                      -> none
   )
 
-let unbroken : ref (slice u8) -> u32 -> u32 -> bool :=
-  | text start stop when start < stop ∧ stop ≤ slice.len text -> (
-    match text[stop - 1] with
-      | 10 -> false
-      | _  -> unbroken text start (stop - 1)
+// The first extra line already differs. If a later one repeats
+// the first suffix line, dropping the unshared lines may expose
+// that copy as a prefix match, splitting the edit into two gaps.
+let gap_size : ref (slice u8) -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | text at stop many count when at < stop ∧ at < slice.len text -> (
+    match text[at] with
+      | 10 when at + 1 = stop -> count + 1
+      | 10 when many -> (
+        match same_line text (at + 1) stop with
+          | true  -> 0
+          | false -> gap_size text (at + 1) stop many (count + 1)
+      )
+      | 10 -> 0
+      | _  -> gap_size text (at + 1) stop many count
   )
-  | _ _ _ -> true
+  | _ _ _ _ _ -> 0
+
+// Every extra line ends at LF. A final fragment in the suffix
+// cannot match it, even when the bytes up to the LF agree.
+let same_line : ref (slice u8) -> u32 -> u32 -> bool :=
+  | text at other when at < slice.len text ∧ other < slice.len text -> (
+    match text[at] with
+      | byte when byte = text[other] -> (
+        match byte with
+          | 10 -> true
+          | _  -> same_line text (at + 1) (other + 1)
+      )
+      | _                            -> false
+  )
+  | _ _ _ -> false
 
 let count_lf : ref (slice u8) -> u32 -> u32 -> u32 :=
   | text at sum when 0 < at ∧ at ≤ slice.len text -> (
