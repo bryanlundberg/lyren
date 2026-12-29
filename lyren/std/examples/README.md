@@ -160,6 +160,14 @@ Try `name = demo\r` as the file in both programs. The added line starts with
 `+name = demo\r\n` because a lone carriage return belongs to the name line.
 With `name = demo\r\n` as input, the added line ends in just `\n`.
 
+The [full example](setting.lyr) folds over the lines once. Each step
+writes one line and keeps a flag that records whether it changed a key.
+After the first match, later definitions pass through unchanged. A file
+ending in a bare return gets an extra CRLF before the fold so that
+[`text.lines`](../next/text.md) removes only the added line ending.
+[Whole-file checks](setting_spec.lyr) cover blank lines, missing keys,
+duplicate definitions and returns both with and without a line feed.
+
 [transcript.txt](transcript.txt) and [s0/transcript.txt](s0/transcript.txt) have the
 output of all of them. The
 [tests of the command line](../../../.x/cli_tests.lyr) run them again and compare, so
