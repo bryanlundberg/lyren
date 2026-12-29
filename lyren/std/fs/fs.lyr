@@ -178,44 +178,106 @@ let {pub} read_dir : ref string -> result listing io_error / fs.read :=
 // Each name follows a letter for its kind and ends with a NUL.
 let take_names : ref string -> result string u32 / fs.read
 
-// Match one name on each pass. A long path costs no stack for its parents.
+// Keep the possible suffixes of the pattern together. A directory reached by two
+// ways of splitting ** still needs only one read, and each name gets one answer.
 let {pub} glob :
   str -> ref string -> result (list string) io_error / alloc, fail oom, fs.read :=
   | pattern path -> with attempt io_error
-    let paths := levels deepest pattern (cons ("${path}", nil))
+    let first := visit (dir := "${path}", lengths := cons (str.len pattern, nil))
+    let paths := levels deepest pattern (nil, cons (first, nil))
     list.sort by_path paths
 
 let by_path := texts |> by (| (path : ref string) -> string.view path)
 
+// Each length identifies a suffix starting at a name boundary in the original
+// pattern. A directory can carry several suffixes without copying their text.
+let visit := (
+  dir     : string,
+  lengths : list u32,
+)
+
+// Each pass uses one more name. Leave no call on the stack for a parent directory.
 let levels :
-  u32 -> str -> list string -> list string / alloc, fail oom, fail io_error, fs.read :=
-  | _ _ nil -> nil
-  | 0 _ _   -> fail failed
-  | left pattern dirs -> match cut "/" pattern with
-    | none -> list.fold (searched pattern true) nil dirs
-    | some (part, rest) -> (
-      let children := list.fold (searched part false) nil dirs;
-      levels (left - 1) rest children
-    )
+  u32 -> str -> (list string, list visit) ->
+    list string / alloc, fail oom, fail io_error, fs.read :=
+  | _ _ (paths, nil) -> paths
+  | 0 _ _            -> fail failed
+  | left pattern (paths, dirs) -> (
+    let next := list.fold (searched pattern) (paths, nil) dirs;
+    levels (left - 1) pattern next
+  )
 
 let searched :
-  str -> bool -> list string -> string ->
-    list string / alloc, fail oom, fail io_error, fs.read :=
-  | part last paths dir -> match read_dir dir with
+  str -> (list string, list visit) -> visit ->
+    (list string, list visit) / alloc, fail oom, fail io_error, fs.read :=
+  | pattern made at -> match read_dir at.dir with
     | err cause -> fail cause
-    | ok found  -> entries (matching part last (string.view dir)) paths found
+    | ok found  -> entries (descend pattern at.lengths (string.view at.dir)) made found
 
-// Only an entry supplied by the directory can become the next path.
-let matching :
-  str -> bool -> str -> list string -> file_type -> str ->
-    list string / alloc, fail oom, fail io_error, fs.read :=
-  | part last dir paths kind name when matches part name -> (
-    let child := join name dir;
-    match last ∨ can_enter kind child with
-      | true  -> cons (child, paths)
-      | false -> paths
+let descend :
+  str -> ref (list u32) -> str -> (list string, list visit) -> file_type -> str ->
+    (list string, list visit) / alloc, fail oom, fail io_error, fs.read :=
+  | pattern lengths dir (paths, dirs) kind name ->
+    match choices pattern lengths name (may_enter kind) (false, nil) with
+      | (false, nil) -> (paths, dirs)
+      | (true,  nil) -> (cons (join name dir, paths), dirs)
+      | (keep, next) -> (
+        let child := join name dir;
+        let found := match keep with
+          | true  -> cons ("${child}", paths)
+          | false -> paths;
+        match can_enter kind child with
+          | true  -> (found, cons (visit (dir := child, lengths := next), dirs))
+          | false -> (found, dirs)
+      )
+
+let may_enter : file_type -> bool :=
+  | directory -> true
+  | other     -> true
+  | _         -> false
+
+// Whether to keep this entry, and which suffixes to try on its children.
+let choices :
+  str -> ref (list u32) -> str -> bool -> (bool, list u32) ->
+    (bool, list u32) / alloc, fail oom :=
+  | _ nil _ _ found -> found
+  | whole (cons (n, later)) name more found -> (
+    let end    := str.len whole;
+    let picked := match str.slice (end - n) end whole with
+      | ok part -> advance n part name more found
+      | err _   -> found;
+    choices whole later name more picked
   )
-  | _ _ _ paths _ _ -> paths
+
+// A ** can take this name and stay for the next, or let the following part try
+// this one. Consecutive ** parts need only the last. A final ** takes a name.
+let advance :
+  u32 -> str -> str -> bool -> (bool, list u32) -> (bool, list u32) / alloc, fail oom :=
+  | _ "**" _ more (_, next) -> (true, continued more "**" next)
+  | 0 _ _ _ found           -> found
+  | left pattern name more (keep, next) -> match cut "/" pattern with
+    | none -> (keep ∨ matches pattern name, next)
+    | some ("**", rest) when starts "**/" rest ->
+      advance (left - 1) rest name more (keep, next)
+    | some ("**", "**") -> (true, continued more "**" next)
+    | some ("**", rest) -> (
+      let after := continued more pattern next;
+      advance (left - 1) rest name more (keep, after)
+    )
+    | some (part, rest) when matches part name -> (keep, continued more rest next)
+    | _                                        -> (keep, next)
+
+// Two suffixes of the same pattern with the same length are the same suffix.
+// For a file or link there are no children to try, so keep no list for it.
+let continued : bool -> str -> list u32 -> list u32 / alloc, fail oom :=
+  | false _ next -> next
+  | true rest next when seen (str.len rest) next -> next
+  | true rest next -> cons (str.len rest, next)
+
+let seen : u32 -> ref (list u32) -> bool :=
+  | _ nil -> false
+  | n (cons (part, _)) when n = u32 part -> true
+  | n (cons (_, rest)) -> seen n rest
 
 // Some file systems omit the kind. Ask about the entry itself, even for a link.
 let can_enter : file_type -> ref string -> bool / fail io_error, fs.read :=

@@ -91,13 +91,19 @@ it only reads, which is an effect error.
 `fs.glob "*.lyr" "src"` reads `src` once. If it holds `b.lyr`, `a.lyr`, `notes.txt` and
 a directory `lib` with `c.lyr` in it, the answer is `ok` with the two paths `src/a.lyr`
 and `src/b.lyr`, in that order. In the same directory `fs.glob "*/*.lyr" "src"`
-gives only `src/lib/c.lyr`.
+gives only `src/lib/c.lyr`. To find all three files use `fs.glob "**/*.lyr" "src"`.
 
 - [`text.matches`](../next/text.md) tests the whole name of each entry. A `*` stands
   for any text, even the empty text. Every other character stands for itself.
 - Each `/` starts another name. Only a matching directory can supply it. The search
   takes names from `read_dir`, which leaves out `.` and `..`. An empty part, as in
   `/lib`, `lib//a` or `lib/`, matches no name. Names that start with a dot count.
+- A whole part `**` takes any number of directories, even zero. At the end it takes
+  at least one name, so `lib/**` gives everything below `lib` and leaves out `lib`
+  itself. The two stars of `a**` stay within one name. These are the rules for
+  [paths](../text/README.md#patterns) in S0. Here `?` and brackets stay literal.
+- Each directory path is [read once](../../../tests/next/fs/once.run). For example,
+  `**/net/**/a.txt` finds `net/net/a.txt` once even though either `net` can match.
 - The last part can match a file, a directory or a link. The search skips links on
   the way down. If the [kind is missing](../../../tests/next/fs/kinds.run), it asks
   `symlink_metadata`. The starting path follows links as `read_dir` does. Another
