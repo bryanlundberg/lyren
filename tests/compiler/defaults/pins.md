@@ -112,6 +112,13 @@ producer pure. If it omits height, allowing logs in the caller alone
 cannot cover that effect. Without the result annotation, the returned
 product stays anonymous even when its caller must return a `size`.
 
+The `gate` constructors all return `count 3` for the three tested
+inputs. With unit the numeric pattern misses and its guard never runs.
+Both 2 and 3 enter the guard once. Only 2 selects its body, while 3
+falls through to the next byte clause. The log identifies each body.
+The [guard purity rule](../../../lyren/.x/spec/06-guards.md) still
+applies to the numeric clause when the only call supplies unit.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -200,3 +207,7 @@ product stays anonymous even when its caller must return a `size`.
 | [result_given](pins/result_given.lyr) | override | Only the caller logs. |
 | [result_bound](pins/result_bound.lyr) | effects | The producer needs log. |
 | [result_saved](pins/result_saved.lyr) | order | The inferred result stays anonymous. |
+| [gate_unit](pins/gate_unit.lyr) | direct | Unit enters no numeric guard. |
+| [gate_low](pins/gate_low.lyr) | literal | The guard selects the low clause. |
+| [gate_high](pins/gate_high.lyr) | literal | The guard fails at the boundary. |
+| [gate_effect](pins/gate_effect.lyr) | guard | A skipped guard must still be pure. |
