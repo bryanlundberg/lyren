@@ -40,11 +40,11 @@ let env.package.capacity.entries.(
   entry_mark, entry_word, file_action, file_lines, flatten_package, foreign, graph_end,
   graph_row, has_key, header_span, in_graph, keep_file, kept, key_last, kib_sum,
   listed_row, lookup, mark_note, mark_present, may_go, may_stop_early, name_size,
-  name_start, named, native_files, needs_order, next_entry, note_marked, note_parts,
-  notes_end, oldest_first, opposite, owner_in, path_note, place_in, precedes,
-  previous_note, print_now, product_note, products, products_of, raw_span, record_file,
-  release_entry, retained_note, root_rows, settled, standing, stays, top, use_number,
-  view, wasm_files, whole_graph,
+  name_start, named, native_files, needs_order, next_entry, note_marked, note_in,
+  notes_end, oldest_first, opposite, owner_in, path_note, place_in, precedes, print_now,
+  product_note, products, products_of, raw_span, record_file, release_entry,
+  retained_note, root_rows, row_span, settled, standing, stays, top, use_number, view,
+  wasm_files, whole_graph,
 )
 let env.std.cmp.(same_run)
 let env.std.io.input.(all, fill, more)
@@ -69,12 +69,11 @@ let answer : bytes -> u32 :=
       | true  -> 0
       | false -> write 256;
     let last    := notes_end input (end + 1);
-    let used    := read_notes input (end + 1) last [];
     let files   := last + 1;
     let budget  := decimal_at input 0;
     let entries := file_lines input files |> table_for input;
     let _       := add_files entries root width files;
-    let limit   := add_notes entries used 1;
+    let limit   := add_notes entries (end + 1) last 1;
     let seen    := add_graph entries rows end [] "" root_rows;
     let (open, sum, rank) := weighed entries budget seen 0 [] 0 false;
     let candidates := match needs_order budget sum rank with
@@ -88,19 +87,10 @@ let answer : bytes -> u32 :=
     let _ := print_state seen budget (sum - kib);
     let _ := match budget with
       | 0 -> 0
-      | _ -> print_kept entries used (alloc limit);
+      | _ -> print_kept entries (end + 1) last (alloc limit);
     let _ := write 10;
     print_files entries [] root width files
   )
-
-// Build the notes in use order without a second list for reversal.
-let read_notes : bytes -> u32 -> u32 -> [bytes] -> [bytes] :=
-  | input first end acc -> match end with
-    | _ when first < end -> (
-      let (start, stop) := previous_note input first end;
-      read_notes input first start [slice start stop input, ..acc]
-    )
-    | _                  -> acc
 
 // A hash table of the entries that have files. A row has a word for each of the
 // columns in capacity.entries. One whose name has no bytes is free, as most are.
@@ -169,39 +159,44 @@ let file_row : table -> u32 -> u32 -> (u32, u32, bool) :=
     (row, length, key)
   )
 
-// Return the first unused note number for the mark table.
-let add_notes : table -> [bytes] -> u32 -> u32 :=
-  | entries notes number -> match notes with
-    | [] -> number
-    | [note, ..rest] -> (
-      let _ := mark entries (use_number number) (noted_name note);
-      add_notes entries rest (number + 1)
+// A note's number is its position in the log, starting at one.
+// Read the same rows again when printing the notes that remain.
+let add_notes : table -> u32 -> u32 -> u32 -> u32 :=
+  | entries at end number -> match at with
+    | _ when at < end -> (
+      let table (input := input, cells := cells, rows := rows) := entries;
+      let (stop, next) := row_span input at;
+      let kind := use_number number;
+      let _    := match note_in input at stop with
+        | path_note -> (
+          let (found, row) := listed_row cells input rows at (stop - at);
+          mark_row cells kind found row
+        )
+        | product_note (colon := colon, first := a, second := b, third := c) -> (
+          let package := slice (at + 2) colon input;
+          let _       := flatten_package package 0;
+          let target  := slice (colon + 1) a input;
+          let profile := slice (a     + 1) b input;
+          let suffix  := slice (b     + 1) c input;
+          concat [profile, "/", package, "/", target, suffix] |> mark entries kind
+        );
+      add_notes entries next end (number + 1)
     )
+    | _               -> number
 
 let mark : table -> entry_mark -> bytes -> u32 :=
   | entries kind name -> (
     let table (input := input, cells := cells, rows := rows) := entries;
     let (found, row) := lookup cells input name rows;
-    match found with
-      | false -> write 256
-      | true  -> match mark_present cells row kind with
-        | true  -> 0
-        | false -> write 256
+    mark_row cells kind found row
   )
 
-// A suite note is already a path. A product note gives
-// //PACKAGE:TARGET TAB PROFILE TAB SUFFIX. A native suffix is empty.
-let noted_name : bytes -> bytes :=
-  | note -> match note_parts note with
-    | path_note -> note
-    | product_note (colon := colon, first := a, second := b, third := c) -> (
-      let package := slice 2 colon note;
-      let _       := flatten_package package 0;
-      let target  := slice (colon + 1) a note;
-      let profile := slice (a     + 1) b note;
-      let suffix  := slice (b     + 1) c note;
-      concat [profile, "/", package, "/", target, suffix]
-    )
+let mark_row : bytes -> entry_mark -> bool -> u32 -> u32 :=
+  | cells kind found row -> match found with
+    | false -> write 256
+    | true  -> match mark_present cells row kind with
+      | true  -> 0
+      | false -> write 256
 
 // The files that a profile can produce.
 let output := new (profile : bytes, kind : products)
@@ -391,11 +386,11 @@ let print_budget : u32 -> u32 :=
   )
 
 // Mark by table row, then print in the original use order.
-let print_kept : table -> [bytes] -> bytes -> u32 :=
-  | entries notes marks -> (
-    let table (cells := cells, rows := rows, ..) := entries;
+let print_kept : table -> u32 -> u32 -> bytes -> u32 :=
+  | entries at end marks -> (
+    let table (input := input, cells := cells, rows := rows) := entries;
     let _ := mark_latest cells rows marks;
-    print_notes notes 1 marks
+    print_notes input at end 1 marks
   )
 
 let mark_latest : bytes -> u32 -> bytes -> u32 :=
@@ -410,18 +405,22 @@ let mark_latest : bytes -> u32 -> bytes -> u32 :=
           | false -> write 256
   )
 
-let print_notes : [bytes] -> u32 -> bytes -> u32 :=
-  | notes number marks -> match notes with
-    | [] -> 0
-    | [note, ..rest] -> (
+let print_notes : bytes -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | input at end number marks -> match at with
+    | _ when at < end -> (
+      let (stop, next) := row_span input at;
       let (valid, keep) := note_marked marks number;
       let _ := match valid with
         | false -> write 256
         | true  -> match keep with
           | false -> 0
-          | true  -> print.line note;
-      print_notes rest (number + 1) marks
+          | true  -> (
+            let _ := print.part input at stop;
+            write 10
+          );
+      print_notes input next end (number + 1) marks
     )
+    | _               -> 0
 
 // Print paths from the listing itself. Keep only the start offsets of
 // keys. As long as a key is there, the next run still knows its product.

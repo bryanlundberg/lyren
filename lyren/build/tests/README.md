@@ -278,10 +278,15 @@ and the complete reply has 336,012 bytes. Copying each path before
 printing it stopped partway through this reply. Only key offsets need
 to wait for the last pass.
 
-Finally use 22,000 notes and files ending at `linked/21999`. Expect
+Use 22,000 notes and files ending at `linked/21999`. Expect
 `21999` in both fields and 352,012 bytes in all. Copying file names for
 table lookups left the reply incomplete. Each use note still has to find
 its entry when the file name is a span of the listing.
+
+Repeat with 23,500 notes and files. Both counts must be `23499` and
+the retained note must be `linked/23499`. Expect 376,012 bytes. Keeping
+a separate list of copied notes exhausted the filter before it could
+print even the first line.
 
 ### Rebuild the eviction filter after edits
 
