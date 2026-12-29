@@ -1,33 +1,41 @@
 let env.core.num.(u32)
-let env.s0.mem.(alloc)
+let env.s0.mem.(alloc, put)
 
+// A file command without -- can start one word past argc. For a nonempty
+// tail the entire request fits in the transfer window, including the last
+// NUL added by buffer. Only read the window back once all words are in it.
 let original_args : u32 -> u32 -> u32 :=
-  | i head -> (
-    let dst := scratch_file 0;
-    let _   := emit_data dst head;
-    append_args i dst (length head)
-  )
+  | i head -> match i with
+    | _ when i < argc 0 -> (
+      let n := length head;
+      let _ := argument_room n;
+      let _ := read_store (head + 4) (scratch 0) 16 n;
+      append_args i n
+    )
+    | _                 -> head
+
+// Ask for the length first so truncation cannot change the argument count.
+let append_args : u32 -> u32 -> u32 :=
+  | i total -> match i with
+    | _ when i = argc 0 -> record_bytes (scratch 0) 16 (16 + total)
+    | _ -> (
+      let n    := io_result (host_arg (i, alloc 0));
+      let next := total + 1 + n;
+      let _    := argument_room next;
+      let b    := alloc n;
+      let _    := io_result (host_arg (i, b));
+      let _    := put (scratch 0, 16 + total, 0);
+      let _    := copy_run b 0 (scratch 0) (17 + total) n;
+      append_args (i + 1) next
+    )
+
+let argument_room : u32 -> u32 :=
+  | n -> io_ensure (n < 32768) "Argument list too long (os error 7)\n"
 
 // Each call owns a fresh anonymous file. The name is only a debug label.
 // Keep its construction in one place in the driver and helper.
 let scratch_file : u32 -> u32 :=
   | _ -> io_result (host_memfd "lyr\x00")
-
-// Append argv[start..] as NUL-separated fields in a single pass. Ask
-// for lengths before writing so truncation cannot alter argument count.
-let append_args : u32 -> u32 -> u32 -> u32 :=
-  | i dst total -> match i with
-    | _ when i = argc 0 -> read_fd dst
-    | _ -> (
-      let n    := io_result (host_arg (i, alloc 0));
-      let next := total + 1 + n;
-      let _    := io_ensure (next < 32768) "Argument list too long (os error 7)\n";
-      let _    := write_all dst "\x00" 0 1;
-      let b    := alloc n;
-      let _    := io_result (host_arg (i, b));
-      let _    := write_all dst b 0 n;
-      append_args (i + 1) dst next
-    )
 
 let separate : u32 -> u32 -> u32 :=
   | x y -> cat x (literal "\x00") y
