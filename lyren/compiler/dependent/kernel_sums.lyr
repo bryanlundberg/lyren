@@ -414,56 +414,60 @@ let occurs_twice : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> occurrence b former y
     | _ -> x
 
-// The first occurrence of a group in a normal term, else zero. Only a sum
-// older than all of the group cannot mention it. Any other one counts as an
-// occurrence, and so does a tag that no type holds. The index of a
-// projection reads as a leaf, and a dimension mentions no sum.
+// Only sums older than the group are safe. Check the children in order,
+// skipping projection indices and dimensions. Unknown tags count as occurrences.
 let {super} occurrence : bytes -> u32 -> u32 -> u32 :=
   | b former term -> (
     let depth := arena.enter b;
-    let found := match tag_of b term with
-      | _ when arena.failed b                 -> 0
-      | _ when tag_of b term < 9              -> 0
-      | _ when primitive_type (tag_of b term) -> 0
-      | _ when tag_of b term - 15 < 2         -> 0
-      | 49 when term < oldest b former        -> 0
-      | 50 -> occurrence b former (first b term)
-      | 10 -> occurs_twice b former (first b term) (second b term)
-      | 48 -> occurrence b former (first b term)
-      | 53 -> occurs_thrice b former term
-      | 11 -> occurs_twice b former (second b term) (third b term)
-      | 12 -> occurs_twice b former (second b term) (third b term)
-      | 17 -> occurrence b former (third b term)
-      | 46 -> occurs_twice b former (second b term) (third b term)
-      | 36 -> occurs_thrice b former term
-      | 39 -> occurs_thrice b former term
-      | 47 -> occurs_thrice b former term
-      | 51 -> occurs_thrice b former term
-      | 64 -> occurrence b former (third b term)
-      | 65 -> occurs_twice b former (first b term) (second b term)
-      | 66 -> occurs_twice b former (first b term) (second b term)
-      | 68 -> occurs_thrice b former term
-      | 69 -> occurs_twice b former (first b term) (second b term)
-      | 70 -> occurs_twice b former (first b term) (second b term)
-      | 71 -> occurs_thrice b former term
-      | 79 -> occurs_thrice b former term
-      | 72 -> occurs_twice b former (first b term) (second b term)
-      | 73 -> occurs_twice b former (first b term) (second b term)
-      | 74 -> occurs_twice b former (first b term) (second b term)
-      | 75 -> occurs_twice b former (first b term) (second b term)
-      | 76 -> occurs_twice b former (first b term) (third  b term)
-      | 77 -> occurs_thrice b former term
-      | 78 -> occurrence b former (third b term)
-      | 84 -> occurs_twice b former (first b term) (third b term)
-      | 85 -> occurs_thrice b former term
-      | 86 -> occurs_thrice b former term
-      | 87 -> occurs_thrice b former term
-      | 61 -> occurs_twice b former (second b term) (third  b term)
-      | 94 -> occurs_twice b former (first  b term) (second b term)
-      | 95 -> occurs_twice b former (first  b term) (second b term)
-      | _  -> term;
+    let kind  := tag_of b term;
+    let found := match kind with
+      | _ when arena.failed b          -> 0
+      | _ when kind < 9                -> 0
+      | _ when primitive_type kind     -> 0
+      | _ when kind - 15 < 2           -> 0
+      | 49 when term < oldest b former -> 0
+      | _ -> match occurrence_fields kind with
+        | 1   -> occurrence b former (first b term)
+        | 3   -> occurrence b former (third b term)
+        | 12  -> occurs_twice b former (first  b term) (second b term)
+        | 13  -> occurs_twice b former (first  b term) (third  b term)
+        | 23  -> occurs_twice b former (second b term) (third  b term)
+        | 123 -> match occurs_twice b former (first b term) (second b term) with
+          | 0 -> occurrence b former (third b term)
+          | _ -> term
+        | _   -> term;
     arena.leave b found
   )
+
+// Each digit names a field to visit, e.g. 13 selects the first and third.
+let occurrence_fields : u32 -> u32 :=
+  | kind -> match kind with
+    | 10 -> 12
+    | _ when kind - 11 < 2 -> 23
+    | 17 -> 3
+    | 36 -> 123
+    | 39 -> 123
+    | 46 -> 23
+    | 47 -> 123
+    | 48 -> 1
+    | 50 -> 1
+    | 51 -> 123
+    | 53 -> 123
+    | 61 -> 23
+    | 64 -> 3
+    | _ when kind - 65 < 2 -> 12
+    | 68 -> 123
+    | _ when kind - 69 < 2 -> 12
+    | 71 -> 123
+    | _ when kind - 72 < 4 -> 12
+    | 76 -> 13
+    | 77 -> 123
+    | 78 -> 3
+    | 79 -> 123
+    | 84 -> 13
+    | _ when kind - 85 < 3 -> 123
+    | _ when kind - 94 < 2 -> 12
+    | _                    -> 0
 
 let {super} parameters : bytes -> u32 -> u32 :=
   | b former -> get (b, former + 2)
@@ -485,11 +489,6 @@ let {super} arguments : bytes -> u32 -> u32 :=
   | b term -> match tag_of b term with
     | 10 -> 1 + arguments b (first b term)
     | _  -> 0
-
-let occurs_thrice : bytes -> u32 -> u32 -> u32 :=
-  | b former term -> match occurs_twice b former (first b term) (second b term) with
-      | 0 -> occurrence b former (third b term)
-      | _ -> term
 
 // A declared sum (spec 12). Its family has a closed type that leads to a
 // universe and mentions neither its group nor a younger sum. It agrees in the
