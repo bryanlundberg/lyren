@@ -284,6 +284,9 @@ const inputs = {
   frames:'5:hello,5:lyren,\n12:cut short,', postfix:'3 4 + 2 *\n10 2 - 4 /\n7 0 /\n1 +\n2 3\n'
 }
 const examples = {
+  'full/ignored':t('Filter file names','ファイル名の絞り込み'),
+  'full/photos':t('Rename photos','写真の名前を変更'),
+  'full/setting':t('Preview a setting','設定の変更を確認'),
   'full/shopping':t('Shopping list','買い物リスト'),
   'full/order':t('Read JSON','JSON を読む')
 }

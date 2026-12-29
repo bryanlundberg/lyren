@@ -101,3 +101,8 @@ let bitmap : u32 -> u32 -> u32 / fail overflow :=
 パスの組み立てには [path.join](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/path.lyr) を使います．[fs.read](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/fs.lyr) は `string` のパスを受け取り `result bytes io_error` を返します．`fs.read_to_string` はパスを借用し，内容が UTF-8 として正しいかを調べます．どちらも `fs.read` エフェクトを宣言します．文字列の書き込みには `fs.write` エフェクトが必要です．[host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.lyr) には引数を読む `argument` と失敗の理由を説明する `reason` があります．
 
 [tree.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/fs/tree.lyr) は値が 255 のバイトに続けて 0 を書きます．書き込みは成功しますが，文字列として読み出すと[ネイティブ実行の記録](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/fs/transcript.txt) に `it is no text` と出ます．[ファイル操作のガイド](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/README.md) が対応先として挙げているのは Linux x86-64 と macOS arm64 です．
+
+書き込みまでの手順を Playground で試せます．
+[ファイル名の絞り込み](/ja/playground/?example=full/ignored) でパスを選び，
+[写真の名前を変更](/ja/playground/?example=full/photos) で末尾の名前に含まれる日付を調べ，
+[設定の変更を確認](/ja/playground/?example=full/setting) で編集の差分を読みます．

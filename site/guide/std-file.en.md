@@ -186,6 +186,27 @@ wed.txt: there is no such file
 
 Look at the text of `tue.txt` in `read`. The second line has no final newline. `text.lines` still visits it. Add a newline at the end and the count stays at two. Add another and the empty third line counts too. An empty file has zero lines.
 
+## Preview a change before writing {#preview}
+
+These three programs keep the file names and contents in strings. You can
+change the inputs and inspect the proposed changes without touching a file.
+
+1. Open [Filter file names](/playground/?example=full/ignored). Replace
+   `rules` with `"*.o\n!keep.o\n"`. Both rules match `keep.o`, and the last
+   one keeps it. Swap the lines to hide it again. Try `"*.o\n!src/*.o\n"`.
+   The slash makes the second rule match the whole path, so `src/util.o`
+   comes back.
+2. In [Rename photos](/playground/?example=full/photos), change the first
+   name to `旅//29.2.2000 木.jpg`. Only the date changes, giving
+   `旅//2000-02-29 木.jpg`. Try `29.2.1900.jpg`. The digits still match the
+   pattern, but the calendar rejects the day. A fifth year digit as in
+   `29.2.20000.jpg` skips the name entirely.
+3. In [Preview a setting](/playground/?example=full/setting), set `file`
+   to `"port = 80\nport = 81\n"`. Only the first line changes. Apply the
+   suggested edit by replacing 80 with 8080 in that line. Run again.
+   An empty diff means the first match already has the requested value.
+   With just `"report = 80\n"`, the program adds a new line for `port`.
+
 ## Functions for files {#files}
 
 | Name | Type | What it does |

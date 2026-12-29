@@ -103,3 +103,9 @@ budget. All three leave the balance alone.
 Use [path.join](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/path.lyr) to compose a name. [fs.read](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/fs.lyr) takes a `string` path and returns `result bytes io_error`. `fs.read_to_string` borrows the path and checks UTF-8. Both declare the `fs.read` effect. Writing text requires the `fs.write` effect. [host](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/host.lyr) supplies `argument` and `reason` for reading arguments and explaining errors.
 
 [tree.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/fs/tree.lyr) writes a byte of value 255 followed by zero. The write succeeds and reading it as text produces `it is no text` in the [native transcript](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/fs/transcript.txt). The [file guide](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/fs/README.md) lists Linux x86-64 and macOS arm64 as supported targets for file programs.
+
+Try the steps before a write in the Playground.
+[Filter file names](/playground/?example=full/ignored) selects paths,
+[Rename photos](/playground/?example=full/photos) checks dates in the final
+name, and [Preview a setting](/playground/?example=full/setting) shows a
+unified diff of the proposed edit.

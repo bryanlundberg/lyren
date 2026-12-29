@@ -384,6 +384,7 @@ require('./worker/ownership.cjs')({ test, example, full })
 require('./worker/header.cjs')({ test, example, full })
 require('./worker/workshops.cjs')({ test, example, load, full })
 require('./worker/fragments.cjs')({ test, example, full })
+require('./worker/previews.cjs')({ test, example, full })
 require('./worker/bitmaps.cjs')({ test, example, full })
 
 test('unknown name and invalid source point at the original UTF-16 text', async () => {
