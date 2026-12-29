@@ -199,7 +199,7 @@ to `lyr`, in `workspace-tools`:
 | `next_runtime` | the files that such a program joins, in front of what the generator wrote |
 | `next_wasi` | the same with [program_wasi.lyr](program_wasi.lyr) for the files of a [command of WASI](../build/wasm.md#files), from [wasi.files](wasi.files). It and the next two have [wasi_loop.lyr](wasi_loop.lyr) in the place of program_loop.lyr, program_ring.lyr, program_net.lyr and program_talks.lyr |
 | `next_streams` | the same with [program_streams.lyr](program_streams.lyr) for a component of WASI without files, from [streams.files](streams.files) |
-| `next_wasi3` | the same with [program_wasi3.lyr](program_wasi3.lyr) for WASI 0.3, from [wasi3.files](wasi3.files) |
+| `next_wasi3` | the same with [program_wasi3.lyr](program_wasi3.lyr) for WASI 0.2 and 0.3, from [wasi3.files](wasi3.files) |
 | `next_times`, `next_talks` | one of them stands behind these three: what waits [for a time](wasi_times.lyr), from [times.files](times.files), or [for connections](turns.md#connections-in-a-command-of-wasi) as well, from [talks.files](talks.files) |
 | `next_floats` | the runtime of floating numbers, between the two if the program asks for it |
 | `next_workers` | what a program needs for [other workers](turns.md#tasks-on-other-workers), behind that one if the program asks for it |

@@ -36,19 +36,44 @@ let {pub} shared : bytes -> u32 -> u32 -> u32 :=
 
 // The same memory for a command with files, where each name from the host gets room.
 let {pub} rooms : bytes -> u32 -> u32 :=
-  | b pages ->
+  | b pages -> file_rooms b pages 0
+
+// Preview 2 also writes bytes directly to the caller's buffer. Add
+// shared.wat's allocator as r when stdin or a file needs it.
+let {pub} file_rooms : bytes -> u32 -> u32 -> u32 :=
+  | b pages reads ->
     header b
       |> part.text b "\x01\x09\x01\x60\x04\x7f\x7f\x7f\x7f\x01\x7f"
-      |> part.text b "\x03\x03\x02\x00\x00"
+      |> room_functions b reads
       |> limits b pages
       |> part.text b "\x06\x0d\x02\x7f\x01\x41\x80\x10\x0b\x7f\x01\x41\x80\x10\x0b"
-      |> part.text b "\x07\x0d\x03\x01\x6d\x02\x00\x01\x61\x00\x00\x01\x6c\x00\x01"
-      |> part.text b "\x0a\x48\x02\x2f\x00\x20\x03\x41\xfc\xff\x03\x23\x00\x6b\x4a\x04"
+      |> room_exports b reads
+      |> part.text b "\x2f\x00\x20\x03\x41\xfc\xff\x03\x23\x00\x6b\x4a\x04"
       |> part.text b "\x40\x23\x01\x24\x00\x0b\x23\x00\x41\x03\x6a\x41\x7c\x71\x22\x00"
       |> part.text b "\x20\x03\x6a\x24\x00\x23\x00\x41\x80\x80\x04\x4b\x04\x40\x00\x0b"
       |> part.text b "\x20\x00\x0b\x16\x00\x41\x80\x80\x04\x24\x01\x20\x00\x20\x01\x20"
       |> part.text b "\x02\x20\x03\x10\x00\x23\x00\x24\x01\x0b"
+      |> byte_room b reads
       |> finish b
+
+let room_functions : bytes -> u32 -> u32 -> u32 :=
+  | b reads at -> match reads with
+    | 0 -> part.text b "\x03\x03\x02\x00\x00" at
+    | _ -> part.text b "\x03\x04\x03\x00\x00\x00" at
+
+let room_exports : bytes -> u32 -> u32 -> u32 :=
+  | b reads at -> match reads with
+    | 0 ->
+      part.text b "\x07\x0d\x03\x01m\x02\x00\x01a\x00\x00\x01l\x00\x01" at
+        |> part.text b "\x0a\x48\x02"
+    | _ ->
+      part.text b "\x07\x11\x04\x01m\x02\x00\x01a\x00\x00\x01l\x00\x01" at
+        |> part.text b "\x01r\x00\x02\x0a\x50\x03"
+
+let byte_room : bytes -> u32 -> u32 -> u32 :=
+  | b reads at -> match reads with
+    | 0 -> at
+    | _ -> part.text b "\x07\x00\x41\x00\x28\x02\x04\x0b" at
 
 let limits : bytes -> u32 -> u32 -> u32 :=
   | b pages at ->
@@ -552,11 +577,11 @@ let {pub} lookup : bytes -> u32 :=
       |> part.text b "\x04\x20\x02\x6a\x2d\x00\x00\x0b"
       |> finish b
 
-let header : bytes -> u32 :=
+let {pub} header : bytes -> u32 :=
   | b -> part.text b "\x00asm\x01\x00\x00\x00" part.open
 
 // Write the module that ends here and return its number.
-let finish : bytes -> u32 -> u32 :=
+let {pub} finish : bytes -> u32 -> u32 :=
   | b stop -> (
     let _ := part.close b part.core_module stop;
     part.fresh b part.a_module 1

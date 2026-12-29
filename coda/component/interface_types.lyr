@@ -11,6 +11,14 @@
 //   Z  option<string>            S  string                      N  u64
 //   M  s64                       G  u32
 //
+// For 0.2 files I is datetime, K and E are enums, U is list<u8>, P is the
+// result of read and W that of opening a stream for writing. X is the
+// directory-entry-stream resource, Z its borrow, Q the result of opening it.
+// The six remaining slots hold
+//
+//   0  output-stream            1  own<0>                    2  tuple<U, bool>
+//   3  own<X>                   4  option<Y>                 5  result<4, E>
+//
 // and those of `wasi:sockets/types`, where S, G, U, R and W stand for the same,
 //
 //   C  resource tcp-socket       B  borrow<tcp-socket>          V  own<tcp-socket>
@@ -39,6 +47,8 @@ let {pub} files   := 0
 let {pub} sockets := 1
 
 let {pub} lookup  := 2
+
+let {pub} sync_files := 3
 
 // Start one of these interfaces. Its count goes to the place behind the first two bytes.
 let {pub} begin : bytes -> u32 -> u32 :=
@@ -86,12 +96,33 @@ let {pub} function : bytes -> bytes -> u32 -> bytes -> bytes -> u32 -> u32 :=
 let {pub} wanted : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b text i at -> match size text - i with
     | 0 -> at
-    | _ -> match get (text, i) - 65 < 26 with
+    | _ -> match is_letter b (get (text, i)) with
       | false -> wanted b text (i + 1) at
       | true  -> ready b (get (text, i)) at |> wanted b text (i + 1)
 
+let is_letter : bytes -> u32 -> bool :=
+  | b c -> match true with
+    | _ when c - 65 < 26 -> true
+    | _ when c - 48 < 6  -> get (b, room.type_counts + 2) = sync_files
+    | _                  -> false
+
 let place_of : u32 -> u32 :=
-  | letter -> room.types + letter - 65
+  | letter -> match letter < 65 with
+    | true  -> room.types + 26 + letter - 48
+    | false -> room.types + letter - 65
+
+// The output stream belongs to wasi:io/streams. The file interface
+// re-exports that very resource as its second type.
+let {pub} with_output : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b writes stream at -> match writes with
+    | 0 -> at
+    | _ -> (
+      let own := declared b 2;
+      let _   := put (b, place_of 48, own + 1);
+      wasi.outer_type b stream at
+        |> wasi.exported b "output-stream"
+        |> wasi.same_as b (own - 1)
+    )
 
 let ready : bytes -> u32 -> u32 -> u32 :=
   | b letter at -> match primitive b letter + get (b, place_of letter) with
@@ -99,7 +130,8 @@ let ready : bytes -> u32 -> u32 -> u32 :=
       let next := match get (b, room.type_counts + 2) with
         | 0 -> define b letter at
         | 1 -> define_socket b letter at
-        | _ -> define_lookup b letter at;
+        | 2 -> define_lookup b letter at
+        | _ -> define_sync b letter at;
       let _ := put (b, place_of letter, get (b, room.type_counts));
       next
     )
@@ -184,6 +216,44 @@ let define : bytes -> u32 -> u32 -> u32 :=
         |> named b "directory-entry"
     | _  -> plain b "\x6bS" at
 
+// Preview 2 has synchronous results. Its enums have a would-block
+// error and an unknown file kind, and no payload on the other cases.
+let define_sync : bytes -> u32 -> u32 -> u32 :=
+  | b letter at -> match letter with
+    | 49 -> plain b "\x690" at
+    | 50 -> plain b "\x6f\x02U\x7f" at
+    | 51 -> plain b "\x69X" at
+    | 52 -> plain b "\x6bY" at
+    | 53 -> plain b "\x6a\x014\x01E" at
+    | 69 ->
+      opened b "" 109 37 at
+        |> fields b "access,would-block,already,bad-descriptor,busy" alone
+        |> fields b "deadlock,quota,exist,file-too-large,illegal-byte-sequence" alone
+        |> fields b "in-progress,interrupted,invalid,io,is-directory,loop" alone
+        |> fields b "too-many-links,message-size,name-too-long,no-device" alone
+        |> fields b "no-entry,no-lock,insufficient-memory" alone
+        |> fields b "insufficient-space,not-directory,not-empty" alone
+        |> fields b "not-recoverable,unsupported,no-tty,no-such-device" alone
+        |> fields b "overflow,not-permitted,pipe,read-only,invalid-seek" alone
+        |> fields b "text-file-busy,cross-device" alone
+        |> named b "error-code"
+    | 73 ->
+      opened b "" 114 2 at
+        |> fields b "seconds=N,nanoseconds=G" with_type
+        |> named b "datetime"
+    | 75 ->
+      opened b "" 109 8 at
+        |> fields b "unknown,block-device,character-device,directory" alone
+        |> fields b "fifo,symbolic-link,regular-file,socket" alone
+        |> named b "descriptor-type"
+    | 80 -> plain b "\x6a\x012\x01E" at
+    | 81 -> plain b "\x6a\x013\x01E" at
+    | 85 -> plain b "\x70\x7d" at
+    | 87 -> plain b "\x6a\x011\x01E" at
+    | 88 -> resource b "directory-entry-stream" at
+    | 90 -> plain b "\x68X" at
+    | _  -> define b letter at
+
 // The lookup interface has its own error-code E. A is an ip-address,
 // L a list of them, and R the result of resolve-addresses. The address
 // tuples X and Y and the optional message Z have the same shape as in TCP.
@@ -260,7 +330,7 @@ let plain : bytes -> bytes -> u32 -> u32 :=
 let letters : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b text i at -> match size text - i with
     | 0 -> at
-    | _ -> match get (text, i) - 65 < 26 with
+    | _ -> match is_letter b (get (text, i)) with
       | true  -> type_of b (get (text, i)) at |> letters b text (i + 1)
       | false -> binary.byte b (get (text, i)) at |> letters b text (i + 1)
 

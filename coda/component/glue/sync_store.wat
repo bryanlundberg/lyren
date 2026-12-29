@@ -1,0 +1,35 @@
+;; A negative position selects append-via-stream. A blocking write and
+;; flush takes up to 4096 bytes. Give both the stream and any last
+;; operation error back before returning to the program.
+(module
+  (import "x" "m" (memory 1))
+  (import "x" "L" (func $open (param i32 i64 i32)))
+  (import "x" "M" (func $append (param i32 i32)))
+  (import "x" "O" (func $write (param i32 i32 i32 i32)))
+  (import "x" "P" (func $close (param i32)))
+  (import "x" "Q" (func $drop (param i32)))
+  (func (export "f")
+    (param $file i32) (param $to i64) (param $at i32) (param $n i32) (result i32)
+    (if (i64.lt_s (local.get $to) (i64.const 0))
+      (then (call $append (local.get $file) (i32.const 1024)))
+      (else (call $open (local.get $file) (local.get $to) (i32.const 1024))))
+    (if (i32.load8_u (i32.const 1024))
+      (then
+        (local.set $n (i32.load8_u (i32.const 1028)))
+        (i32.store (i32.const 1028)
+          (select (i32.const 36)
+            (i32.sub (local.get $n) (i32.gt_u (local.get $n) (i32.const 1)))
+            (i32.eq (local.get $n) (i32.const 1))))
+        (return (i32.const 0))))
+    (local.set $file (i32.load (i32.const 1028)))
+    (if (i32.gt_u (local.get $n) (i32.const 4096))
+      (then (local.set $n (i32.const 4096))))
+    (call $write (local.get $file) (local.get $at) (local.get $n) (i32.const 1024))
+    (call $close (local.get $file))
+    (if (i32.load8_u (i32.const 1024))
+      (then
+        (if (i32.eqz (i32.load8_u (i32.const 1028)))
+          (then (call $drop (i32.load (i32.const 1032)))))
+        (i32.store (i32.const 1028) (i32.const 12))
+        (return (i32.const 0))))
+    (local.get $n)))

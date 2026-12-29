@@ -2,7 +2,7 @@
 
 [`next_coda`](README.md) · [Commands of WASI](command.md)
 
-A command of WASI Preview 1 or 0.3 answers the effects `fs.read`, `fs.write`, `clock` and
+A command of WASI Preview 1, 0.2 or 0.3 answers the effects `fs.read`, `fs.write`, `clock` and
 `random` of [`env.std.host`](../std/next/host.md) and [`env.std.fs`](../std/fs/README.md)
 itself. Each operation is a call of a function that the module has only if something calls it.
 So a program for Preview 1 that reads the time takes 422 bytes, and one that writes a file and
@@ -21,7 +21,7 @@ reads it again 3,070. As [components](#a-component) of WASI 0.3 they take 1,239 
 What a program sees is that of the [generator](../generate/program.md), and
 [wasm.md](../build/wasm.md#files) has the rules. The [WASI checks](../../.x/command_tests.lyr)
 run one list of [110 requests](../../tests/next/commands/files.txt) on the host, in a module
-of Preview 1 and in a component of WASI 0.3.
+of Preview 1 and in components of WASI 0.2 and 0.3.
 
 ## Errors
 
@@ -63,7 +63,7 @@ time](../../coda/component/README.md#time-and-random-bits) and one that gives ei
 and no import that fills a range. A `J` in place of the `I` of the [request](command.md) asks for
 those.
 
-Files are other interfaces there, which only WASI 0.3 has. The module imports the functions of
+Both component versions use the same file calls. The module imports the functions of
 [`wasi_filesystem`](../../coda/component/README.md#files-of-wasi-03), and
 [component_files.lyr](component_files.lyr) puts one function in front of each. That takes the
 inputs of the function of Preview 1 with the same task and answers the number that Linux has
@@ -80,6 +80,6 @@ for both hosts.
 - **A listing comes one entry at a time** and not in records behind each other. `rt_listed` makes
   the same list of both.
 
-`next_coda` does not know the version of WASI. A program with files for WASI 0.2 becomes a module
-too, but its world has none of these functions, so `compile_component` ends with `W9`. `lyr build`
-then takes the way through the generator, which says that `wasip2` has no files.
+`next_coda` does not need to know the version of WASI. For a 0.2 world,
+[`compile_component`](../../coda/component/README.md#files-of-wasi-02) translates
+the synchronous results into the same records that this module reads for 0.3.

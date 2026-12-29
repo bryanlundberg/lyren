@@ -160,18 +160,11 @@ let command_of : wasm_form -> u32 -> u32 -> u32 -> u32 :=
     | 0      -> module_with_files form target (append (wasi_runtime 0) waits) text
     | module -> module
 
-// The streams, the clock, the timers and the random bytes are the same for both versions of a
-// component.
-// Only a program that needs files as well gets the other runtime, and WASI 0.2 has none.
+// Both component versions use the same file calls. Only a program
+// that needs them gets the larger runtime.
 let component_of : wasm_form -> u32 -> u32 -> u32 -> u32 :=
   | form target waits text -> match streams_module waits text with
-    | 0 -> (
-      let runtime := append (wasi3_runtime 0) waits;
-      let module  := module_with_files form target runtime text;
-      match form with
-        | preview2_component -> fatal 0 0 (append target (literal no_files))
-        | _                  -> module
-    )
+    | 0 -> module_with_files form target (append (wasi3_runtime 0) waits) text
     | module -> module
 
 let streams_module : u32 -> u32 -> u32 :=
@@ -203,9 +196,6 @@ let module_of : u32 -> u32 -> u32 :=
         | false -> broken_wasm "lift" verdict
         | true  -> 0
 
-let no_files : bytes :=
-  " needs files, which wasip1 and wasip3 have. wasip2 has none yet."
-
 let no_net : bytes := " needs connections, which only wasip3 has."
 
 let no_names : bytes :=
@@ -227,14 +217,14 @@ let written_wasm : wasm_form -> u32 -> u32 :=
     let writer := wasm_writer form;
     match ask writer (wasm_line form) (wasm_texts form ready) with
       | finished wasm   -> wasm
-      | stopped verdict -> match lacks_files form verdict with
+      | stopped verdict -> match lacks_interface form verdict with
         | true  -> 0
         | false -> coda_refusal writer verdict
   )
 
-// next_coda does not know that WASI 0.2 has no files, so its module may ask for functions that
-// the world lacks. Then the way through the generator says what is missing.
-let lacks_files : wasm_form -> u32 -> bool :=
+// next_coda targets both component versions. If an interface is
+// missing, let the generator report the unsupported operation.
+let lacks_interface : wasm_form -> u32 -> bool :=
   | form verdict -> match form with
     | preview2_component -> starts verdict "W9@"
     | _                  -> false

@@ -32,6 +32,8 @@ let env.package.component.flows
 
 let env.package.component.files
 
+let env.package.component.sync_files
+
 let env.package.component.file_calls
 
 let env.package.component.figures
@@ -77,10 +79,16 @@ let {pub} write_all : bytes -> u32 :=
 let {pub} write_command : bytes -> u32 -> u32 :=
   | b reads -> (
     let _       := sections.text "\x00asm\x0d\x00\x01\x00";
-    let streams := match wasi.prints b + reads with
+    let writes := match world.is_async b with
+      | true  -> 0
+      | false -> file_calls.calls b file_calls.writing;
+    let streams := match wasi.prints b + reads + writes with
       | 0 -> (0, 0, 0, 0)
       | _ -> open_streams b reads;
-    let asked   := files.interfaces b;
+    let (io, _, _, _) := streams;
+    let asked := match world.is_async b with
+      | true  -> files.interfaces b
+      | false -> sync_files.interfaces b io;
     let stopper := wasi.ending b;
     let types   := declare b 0 0 1;
     let host    := match world.is_async b with
@@ -92,8 +100,14 @@ let {pub} write_command : bytes -> u32 -> u32 :=
         first
       )
       | false -> (
-        let page := glue.shared b (cells.load4 b places.memory) reads;
-        let (_, first) := wasi.reached b page reads streams;
+        let pages := cells.load4 b places.memory;
+        let fills := reads + file_calls.calls b file_calls.reading;
+        let page  := match file_calls.taken b with
+          | 0 -> glue.shared b pages reads
+          | _ -> glue.file_rooms b pages fills;
+        let (shared, first) := wasi.reached b page reads streams;
+        let own := part.made b part.a_core_memory - 1;
+        let _   := sync_files.connect b asked (own, shared, io);
         first
       );
     let memory := part.made b part.a_core_memory - 1;

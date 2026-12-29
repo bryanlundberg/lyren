@@ -65,6 +65,10 @@ The worlds `figures` and `figures_3` have the interfaces for
 checks run [figures.coda](../graph/modules/figures.coda) in both, since the engine has neither,
 and [wait.coda](../graph/modules/wait.coda), which waits for a time and uses no memory.
 
+The worlds `files_2` and `files` run the same [file](../graph/modules/files.coda)
+and [directory](../graph/modules/folders.coda) operations in WASI 0.2 and 0.3.
+The WASI checks also compare their adapters with the corresponding Wasm texts.
+
 The world `talks` has the interface for
 [connections](../../../../coda/component/README.md#connections-of-wasi-03). The WASI checks run
 [talk.coda](../graph/modules/talk.coda), which opens a port and calls it itself.

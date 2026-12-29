@@ -1,0 +1,233 @@
+// File interfaces of WASI 0.2. A program uses the same imports as in 0.3.
+// Only the adapters know the layout of a synchronous answer. A letter in
+// their instance x stands for a lowered method, in the order below.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.binary
+
+let env.package.component.part
+
+let env.package.component.wasi
+
+let env.package.component.file_calls
+
+let env.package.component.files
+
+let env.package.component.interface_types
+
+let env.package.component.sync_glue
+
+let reading : bytes -> u32 :=
+  | b -> file_calls.calls b file_calls.reading
+
+let writing : bytes -> u32 :=
+  | b -> file_calls.calls b file_calls.writing
+
+let listing : bytes -> u32 :=
+  | b -> wasi.least_one (file_calls.calls b 9 + file_calls.calls_any b 12 13)
+
+let name : u32 -> bytes :=
+  | k -> match k with
+    | 10 -> "[method]descriptor.read"
+    | 13 -> "[method]directory-entry-stream.read-directory-entry"
+    | _  -> files.name k
+
+let inputs : u32 -> bytes :=
+  | k -> match k with
+    | 10 -> "self=B,length=N,offset=N"
+    | 11 -> "self=B,offset=N"
+    | 12 -> "self=B"
+    | 13 -> "self=Z"
+    | _  -> files.inputs k
+
+let result : u32 -> bytes :=
+  | k -> match k with
+    | 13 -> "5"
+    | _  -> files.result k
+
+// A listing opens a resource, reads names from it and gives it back.
+// A write can start at a given offset or append atomically at the end.
+let needs : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | 9  -> listing b
+    | 12 -> writing b
+    | 13 -> listing b
+    | _  -> file_calls.calls b k
+
+let count_from : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | 14 -> 0
+    | _  -> needs b k + count_from b (k + 1)
+
+let methods : bytes -> u32 -> u32 -> u32 :=
+  | b k at -> match k with
+    | 14 -> at
+    | _ when needs b k = 0 -> methods b (k + 1) at
+    | _ ->
+      interface_types.function b (name k) 64 (inputs k) (result k) at
+        |> methods b (k + 1)
+
+// The same five places as files.interfaces, the last two here for the
+// output stream and the directory iterator.
+let {pub} interfaces : bytes -> u32 -> (u32, u32, u32, u32, u32) :=
+  | b streams -> match file_calls.taken b with
+    | 0 -> (0, 0, 0, 0, 0)
+    | _ -> (
+      let output := match writing b with
+        | 0 -> 0
+        | _ -> wasi.type_from b streams "output-stream";
+      let types := interface_types.begin b interface_types.sync_files
+        |> interface_types.with_output b (writing b) output
+        |> interface_types.wanted b "C" 0
+        |> methods b 0
+        |> interface_types.finish b
+        |> wasi.asked b "wasi:filesystem/types@0.";
+      let descriptor := wasi.type_from b types "descriptor";
+      let entries := match listing b with
+        | 0 -> 0
+        | _ -> wasi.type_from b types "directory-entry-stream";
+      let folders := match file_calls.calls b file_calls.get_directories with
+        | 0 -> 0
+        | _ -> files.folders_of b descriptor;
+      (types, folders, descriptor, output, entries)
+    )
+
+let aliases : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b types k at -> match k with
+    | 14 -> at
+    | _ ->
+      wasi.maybe_function b (needs b k) types (name k) at
+        |> aliases b types (k + 1)
+
+// Slots 12 to 15 belong to the program. Keep the extra functions
+// behind them until all adapters have their imports.
+let slot : u32 -> u32 :=
+  | k -> match k < 12 with
+    | true  -> k
+    | false -> k + 4
+
+let lower : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b k f rooms at -> match k with
+    | 14 -> at
+    | _ when needs b k = 0 -> lower b (k + 1) f rooms at
+    | _ -> (
+      let (memory, at_name) := rooms;
+      let place := match k with
+        | 10 -> (memory, at_name + 1)
+        | _  -> rooms;
+      files.lowered b f place at
+        |> files.into b (slot k)
+        |> lower b (k + 1) (f + 1) rooms
+    )
+
+let drop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b present k type at -> match present with
+    | 0 -> at
+    | _ -> files.on_type b 3 type at |> files.into b (slot k)
+
+let flush : bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b f rooms at -> match writing b with
+    | 0 -> at
+    | _ -> files.lowered b f rooms at |> files.into b (slot 14)
+
+// A place for names, one for incoming bytes, and one for preopens.
+// Only the first may wrap around after the last name has been used.
+let {pub} connect :
+  bytes -> (u32, u32, u32, u32, u32) -> (u32, u32, u32) -> u32 :=
+  | b asked (memory, shared, streams) -> match file_calls.taken b with
+    | 0 -> 0
+    | _ -> (
+      let (types, folders, descriptor, output, entries) := asked;
+      let opens  := file_calls.calls b file_calls.get_directories;
+      let drops  := file_calls.calls b file_calls.drop;
+      let reads  := reading b;
+      let writes := writing b;
+      let lists  := listing b;
+      let error  := match writes with
+        | 0 -> 0
+        | _ -> wasi.type_from b streams "error";
+      let count := count_from b 0;
+      let total := count + opens + writes;
+      let _ := binary.number b (1 + reads + opens + total) part.open
+        |> wasi.core_export b 0 shared "a"
+        |> wasi.maybe_core_function b reads shared "r"
+        |> wasi.maybe_core_function b opens shared "l"
+        |> aliases b types 0
+        |> wasi.maybe_function b writes streams wasi.write_name
+        |> wasi.maybe_function b opens folders "get-directories"
+        |> part.close b part.alias;
+      let place := part.fresh b part.a_core_function (1 + reads + opens);
+      let first := part.fresh b part.a_function total;
+      let _ := binary.number b (total + drops + 2 * writes + lists) part.open
+        |> lower b 0 first (memory, place)
+        |> flush b (first + count) (memory, place)
+        |> files.lower_folders b opens (first + total - 1) (memory, place + 1 + reads)
+        |> files.dropping b drops descriptor
+        |> drop b writes 15 output
+        |> drop b writes 16 error
+        |> drop b lists 17 entries
+        |> part.close b part.canon;
+      adapters b memory count
+    )
+
+let raw : bytes -> u32 -> u32 -> u32 :=
+  | b k at -> match k with
+    | 18 -> at
+    | _ -> files.named_slot b (65 + k) (files.number_in b (slot k)) at
+      |> raw b (k + 1)
+
+// One adapter for each path method in use, one for each direction of
+// transfer and one for the three calls on directory streams.
+let modules : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | 12 -> 0
+    | _ when needs b k = 0 -> modules b (k + 1)
+    | _ -> (
+      let _ := match k with
+        | 9  -> sync_glue.entries b
+        | 10 -> sync_glue.fetch b
+        | 11 -> sync_glue.store b
+        | _  -> sync_glue.path b k;
+      1 + modules b (k + 1)
+    )
+
+let instances : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n code host at -> match n with
+    | 0 -> at
+    | _ -> wasi.instantiated b 1 code host at
+      |> instances b (n - 1) (code + 1) host
+
+let exports : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k instance at -> match k with
+    | 12 -> at
+    | _ when needs b k = 0 -> exports b (k + 1) instance at
+    | 9 ->
+      files.given b (file_calls.calls b 9) instance "f" 9 at
+        |> files.given b (file_calls.calls b 12) instance "n" 12
+        |> files.given b (file_calls.calls b 13) instance "e" 13
+        |> exports b 10 (instance + 1)
+    | _ -> files.given b 1 instance "f" k at |> exports b (k + 1) (instance + 1)
+
+let adapters : bytes -> u32 -> u32 -> u32 :=
+  | b memory count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let code := part.made b part.a_module;
+      let n    := modules b 0;
+      let host := part.fresh b part.a_core_instance (1 + n);
+      let more := 3 * writing b + listing b;
+      let _    := binary.number b (1 + n) part.open
+        |> binary.byte b 1
+        |> binary.number b (1 + count + more)
+        |> part.name b "m"
+        |> binary.byte b 2
+        |> binary.number b memory
+        |> raw b 0
+        |> instances b n code host
+        |> part.close b part.core_instance;
+      let names := file_calls.taken b - file_calls.calls b 14 - file_calls.calls b 15;
+      binary.number b names part.open
+        |> exports b 0 (host + 1)
+        |> part.close b part.alias
+    )

@@ -99,7 +99,7 @@ filters. The other profiles for WebAssembly refuse such a target.
 | Status | That of `main` with `wasip1` and `wasip3`. A component of WASI 0.2 can only tell success from failure, so each status above 0 is 1 |
 | Arguments | Those that the host passes, up to 64 MiB of them in a component. A module has 8 MiB for them and for a copy of each one that it asks for |
 | Environment | `variable` of [`env.std.host`](../std/next/host.md) on all three profiles. Preview 1 needs the names, values, separators, terminators and four bytes per entry to fit in 64 KiB. Components read the [host's list](../../coda/component/README.md#arguments) on first use |
-| [Files](#files) | With `wasip1` and `wasip3`. `wasip2` refuses a program that uses them |
+| [Files](#files) | All three profiles, in folders opened by the host |
 | Time and random bytes | `now` of [`env.std.host`](../std/next/host.md) reads a clock of the host that never goes back, and `random_bytes_into` gives bytes that nobody can guess. All three profiles have them |
 | [Timers](#timers) | `sleep`, `join`, `race` and `spread` with all three profiles |
 | [Connections and names of hosts](#connections) | With `wasip3`. `wasip1` and `wasip2` refuse a program that uses them |
@@ -123,9 +123,9 @@ Hello, World!
 
 #### Files
 
-All of [`env.std.fs`](../std/fs/README.md) but `set_permissions` works in a command of
-Preview 1 and of WASI 0.3. The [program](../../tests/next/commands/files.lyr) of the WASI
-checks does the same things with files in both and on the host, and gets the [same
+All three profiles support [`env.std.fs`](../std/fs/README.md) except for
+`set_permissions`. The [program](../../tests/next/commands/files.lyr) of the WASI
+checks does the same things with files in all three and on the host, and gets the [same
 answers](../../tests/next/commands/files.txt).
 
 ```text
@@ -135,6 +135,9 @@ write note.txt hello: ok
 read note.txt -: hello
 ```
 
+- **WASI 0.2 uses synchronous calls.** [The adapter](../../coda/component/README.md#files-of-wasi-02)
+  reads at an explicit offset. Writes and appends use an output stream and flush
+  at most 4,096 bytes per call.
 - **The host opens the folders.** Wasmtime does it for each `--dir`, and `--dir notes::/data`
   gives the folder `notes` the name `/data`. A path belongs to the longest name that it starts
   with. If it starts with none, there is no such file. Nothing leads out of a folder, neither
