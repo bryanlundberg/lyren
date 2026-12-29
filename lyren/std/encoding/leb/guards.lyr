@@ -74,9 +74,13 @@ let {package} close : mut (slice u8) -> u32 -> option u32 / state :=
   | _ _ -> none
 
 // A failed append must leave the previous word and its stop intact.
-let {package} retained : ref (slice u8) -> ref (slice u8) -> u32 -> option u32 -> u32 :=
-  | row expected stop none -> filled row expected (some stop)
-  | _ _ _ (some _)         -> 0
+let {package} retained :
+  ref (slice u8) -> ref (slice u8) -> (u32, u32) -> option u32 -> u32 / state :=
+  | row expected (word, stop) none ->
+    filled row expected (some stop)
+      * is_number word stop (load row 1)
+      * read_both row stop cut cut
+  | _ _ _ (some _) -> 0
 
 let {package} filled : ref (slice u8) -> ref (slice u8) -> option u32 -> u32 :=
   | row expected (some stop) when stop = slice.len row -> written row stop expected 0
@@ -122,9 +126,9 @@ let intact : ref (slice u8) -> u8 -> u32 -> u32 :=
 // Keep the blank and marked rows. The third has two leading guards and
 // room for a suffix even when the word takes five bytes.
 let {package} stored :
-  ref (slice u8) -> (ref (slice u8), u32) -> (ref (slice u8), u32) ->
-    (ref (slice u8), u32) -> u32 :=
-  | expected (blank, first) (marked, second) (row, stop)
+  (bool, u32) -> ref (slice u8) -> (ref (slice u8), u32) -> (ref (slice u8), u32) ->
+    (ref (slice u8), u32) -> u32 / state :=
+  | value expected (blank, first) (marked, second) (row, stop)
     when 2 ≤ stop
       ∧ stop < slice.len row
       ∧ (stop - 2 = slice.len expected)
@@ -133,7 +137,16 @@ let {package} stored :
         written blank first expected 0
           * written marked second expected 63
           * compare row expected 63 2 0
-  | _ _ _ _ -> 0
+          * reads blank value 0 first
+          * reads marked value 0 second
+          * reads row value 2 stop
+  | _ _ _ _ _ -> 0
+
+// The sign and the word come from the store fixture. The stop is the
+// absolute offset returned by the S0 writer for this particular row.
+let reads : ref (slice u8) -> (bool, u32) -> u32 -> u32 -> u32 / state :=
+  | row (true,  word) at stop -> is_number word stop (load_signed row at)
+  | row (false, word) at stop -> is_number word stop (load row at)
 
 // The expected bytes determine the stop. Check the rest of the destination
 // separately so a zero written after the last group cannot look like padding.

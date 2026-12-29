@@ -92,7 +92,8 @@ let stores : bool -> u32 -> bytes -> u32 :=
     let first  := store signed_word blank  word 0;
     let second := store signed_word marked word 0;
     let third  := store signed_word framed word 2;
-    guards.stored expected (blank, first) (marked, second) (framed, third)
+    guards.stored (signed_word, word) expected (blank, first) (marked, second)
+      (framed, third)
   )
 
 let store : bool -> bytes -> u32 -> u32 -> u32 :=
@@ -122,18 +123,25 @@ let cannot_append : u32 -> u32 :=
     let row      := alloc 3;
     let expected := "[\x80\x01";
     let _        := guards.prepare row;
-    let stop     := leb128.store row 128 1;
+    let word     := 128;
+    let stop     := leb128.store row word 1;
+    let stored   := (word, stop);
     let saved    := guards.written row stop expected 0;
     let signed   := leb128.write_signed row 0 stop;
-    let first    := guards.retained row expected stop signed;
+    let first    := guards.retained row expected stored signed;
     let unsigned := leb128.write_unsigned row 0 at;
-    let second   := guards.retained row expected stop unsigned;
+    let second   := guards.retained row expected stored unsigned;
     let closed   := guards.close row at;
-    saved * first * second * guards.retained row expected stop closed
+    saved * first * second * guards.retained row expected stored closed
   )
 
 let short_write : u32 -> bool -> u32 -> u32 -> u32 :=
   | size signed word at -> guards.short_write (alloc size) signed word at
+
+// The single byte 0x41 means 65 unsigned and -63 signed.
+let unsigned_a := (false, 65)
+
+let signed_a   := (true, 4294967233)
 
 // Three signed numbers in sequence: 1, -65 and 2.
 let signed_stream := "\x01\xbf\x7f\x02"
@@ -294,19 +302,25 @@ env.test (
   | it "keeps a complete word after a rejected append"
     | expect (cannot_append 3) to_be 1
     | expect (cannot_append 4294967295) to_be 1
-    | expect (guards.retained "[A" "[A" 2 (false, 0)) to_be 1
-    | expect (guards.retained "[A" "[A" 1 (false, 0)) to_be 0
-    | expect (guards.retained "[A" "[A" 2 (true,  2)) to_be 0
-    | expect (guards.retained "[?" "[A" 2 (false, 0)) to_be 0
+    | expect (guards.retained "[A" "[A" (65, 2) (false, 0)) to_be 1
+    | expect (guards.retained "[A" "[A" (65, 1) (false, 0)) to_be 0
+    | expect (guards.retained "[A" "[A" (65, 2) (true,  2)) to_be 0
+    | expect (guards.retained "[?" "[A" (65, 2) (false, 0)) to_be 0
 
   | it "requires the absolute stop after the two leading guards"
-    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[?A?", 3)) to_be 1
-    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[?A?", 1)) to_be 0
-    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[?A?", 4)) to_be 0
-    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[?B?", 3)) to_be 0
-    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("!?A?", 3)) to_be 0
-    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[!A?", 3)) to_be 0
-    | expect (guards.stored "A" ("A", 1) ("A?", 1) ("[?A!", 3)) to_be 0
+    | expect (guards.stored unsigned_a "A" ("A", 1) ("A?", 1) ("[?A?", 3)) to_be 1
+    | expect (guards.stored unsigned_a "A" ("A", 1) ("A?", 1) ("[?A?", 1)) to_be 0
+    | expect (guards.stored unsigned_a "A" ("A", 1) ("A?", 1) ("[?A?", 4)) to_be 0
+    | expect (guards.stored unsigned_a "A" ("A", 1) ("A?", 1) ("[?B?", 3)) to_be 0
+    | expect (guards.stored unsigned_a "A" ("A", 1) ("A?", 1) ("!?A?", 3)) to_be 0
+    | expect (guards.stored unsigned_a "A" ("A", 1) ("A?", 1) ("[!A?", 3)) to_be 0
+    | expect (guards.stored unsigned_a "A" ("A", 1) ("A?", 1) ("[?A!", 3)) to_be 0
+
+  | it "checks the word and its sign independently of the stored bytes"
+    | expect (guards.stored (true, 65) "A" ("A", 1) ("A?", 1) ("[?A?", 3)) to_be 0
+    | expect (guards.stored signed_a "A" ("A", 1) ("A?", 1) ("[?A?", 3)) to_be 1
+    | expect (guards.retained "[A"    "[A"    (64,  2) (false, 0)) to_be 0
+    | expect (guards.retained "[\x80" "[\x80" (128, 2) (false, 0)) to_be 0
 
   | it "requires both a refusal and intact destination bytes"
     | expect (guards.refused "[??"   63 (false, 0)) to_be 1
