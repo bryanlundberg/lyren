@@ -184,6 +184,13 @@ postfix recovery without a final newline, the ASCII boundary in the tree
 and the source span before repairing the call. Include these tests with
 `node --test --test-name-pattern="postfix|shared rows|selected byte" site/tests/worker.cjs`.
 
+The voting workshops use [HTML elements](../tests/next/html/poll.lyr) in
+`full/poll` and [scripted requests](../lyren/examples/server/script.lyr)
+in `full/server`. Copy these sources directly. Replaying the frontend
+template with CSS exceeds the worker's trace buffer. After a site build,
+`node --test --test-name-pattern="two polls" site/tests/worker.cjs` checks
+both assets against the project transcripts and edited votes.
+
 Edit `input` in the [compiler workshop](guide/ex-compiler.en.md) to try a
 translation. The [native suite](tests/compiler_project.lyr) checks 30 fixed
 cases and 2,916 generated cases against independently computed output.

@@ -105,6 +105,8 @@ nothing is here
 
 `DELETE` and `/tea` have no line in `app`. The library answers them with 405 and 404.
 
+[Run the request script](/playground/?example=full/server). Put `GET /score` on its own line immediately before and after `POST /vote milk`. The two scores agree. Change `milk` to `coffee` and predict which number changes. Compare the [button version](/learn/ex-frontend/#script), where a click names a button instead of a route.
+
 ## Routes {#routes}
 
 Each line of `app` is a request on the left and its reply on the right. A `post` has a path and a body, and the pattern looks at both at once: `("/vote", "tea")` is a vote for tea, and `("/vote", other)` is a vote for anything else. Any request that matches no earlier line falls through to `missing`.

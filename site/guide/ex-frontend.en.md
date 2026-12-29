@@ -118,6 +118,8 @@ no button has this name
 
 The page has no button for milk, and the last lines say so.
 
+[Try the buttons in the Playground](/playground/?example=full/poll). The smaller view uses `with button vote` and `text` to build the elements directly. It has the same messages and prints the same transcript. Move `click Milk` above the first vote. Does the next click still count? Compare the [same vote over HTTP](/learn/ex-server/#script).
+
 ## The page {#view}
 
 `show` writes HTML to the page. A value in `${ }` keeps its type: a string becomes plain text and never markup, and a number becomes digits. If `name` were `<b>`, the button would say `<b>`.

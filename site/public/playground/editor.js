@@ -294,6 +294,8 @@ const workshops = {
   'full/uppercase':t('Part labels','部品ラベル'),
   'full/bitmaps':t('Image budget','画像の容量計算'),
   'full/identifiers':t('Post bylines','投稿と著者'),
+  'full/poll':t('Click a vote','投票ボタン'),
+  'full/server':t('Vote over HTTP','HTTP で投票'),
   'full/postfix':t('Postfix expressions','後置記法の計算'),
   'full/tree':t('Shared branches','枝の共有'),
   'full/example':t('Choose a byte','バイトを選ぶ'),

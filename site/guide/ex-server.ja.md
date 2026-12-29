@@ -105,6 +105,8 @@ nothing is here
 
 `DELETE` と `/tea` の行は `app` にありません．ライブラリが 405 と 404 で答えます．
 
+[Playground でリクエストを送ります](/ja/playground/?example=full/server)．`POST /vote milk` の直前と直後に `GET /score` を 1 行ずつ挿入してください．前後の得票数は同じです．`milk` を `coffee` に替えると，どちらの数が変わるでしょうか．ルートの代わりにボタンの名前を指定する[画面からの投票](/ja/learn/ex-frontend/#script)とも比べてみましょう．
+
 ## ルート {#routes}
 
 `app` の各行は，左がリクエスト，右がその応答です．`post` はパスと本文を持ち，パターンは両方を同時に調べます．`("/vote", "tea")` は紅茶への票で，`("/vote", other)` はそれ以外への票です．どの行にも当てはまらなければ `missing` になります．

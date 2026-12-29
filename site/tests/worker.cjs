@@ -90,6 +90,7 @@ test('lesson edits keep their dialect when opened in the Playground', async () =
   assert.equal(bad.diagnostics[0].code, 'N30')
 })
 
+require('./worker/poll.cjs')({ test, example, full })
 require('./worker/streams.cjs')({ test, example, ask, full })
 
 test('indexed lessons distinguish missing bytes from data', async () => {

@@ -118,6 +118,8 @@ no button has this name
 
 このページに牛乳のボタンはなく，最後の行がそれを知らせます．
 
+[Playground でボタンを試します](/ja/playground/?example=full/poll)．こちらの短い `view` は `with button vote` と `text` で要素を直接作ります．メッセージも実行結果も上の例と同じです．`click Milk` を最初の投票の前に移してください．次の投票は数えられるでしょうか．[HTTP での投票](/ja/learn/ex-server/#script)とも比べてみましょう．
+
 ## ページ {#view}
 
 `show` はページに HTML を書きます．`${ }` の中の値は型を保ちます．テキストは必ず文字として表示され，HTML にはなりません．数は数字になります．`name` が `<b>` なら，ボタンには `<b>` と表示されます．
