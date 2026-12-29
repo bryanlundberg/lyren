@@ -50,8 +50,8 @@ let keep_together : u32 -> u32 -> u32 :=
 let suite_record : u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | unit files first module run -> (
     let lines := map_row (suite_lines (buffer unit) first module);
-    let head  := append lines (covered_rows files 0 (literal ""));
-    cat head (inspection "arms" "t" unit) (inspection "cover" "h" run)
+    let head  := covered_rows files 0 (module_lines (0, []));
+    cat (append lines head) (inspection "arms" "t" unit) (inspection "cover" "h" run)
   )
 
 let show_coverage : u32 -> u32 :=
@@ -94,17 +94,42 @@ let map_row : line_map -> u32 :=
     cat head (digits import) (cat (literal " ") (digits added) (lf 0))
   )
 
-// A line for each entry of files: how many lines the file takes, whether it counts, and
-// its path.
-let covered_rows : bytes -> u32 -> u32 -> u32 :=
+// One row per source file in either dialect, in the order of the joined unit.
+let covered_rows : bytes -> u32 -> module_lines -> u32 :=
   | files at rows -> match size files - at with
-    | 0 -> rows
+    | 0 -> report_rows rows
     | _ -> (
-      let lines := digits (load_word files (at + 4));
-      let shown := cat (literal " ") (digits (load_word files (at + 8))) (literal " ");
-      let row   := cat (literal "file ") lines shown;
-      let path  := append (load_word files at) (lf 0);
-      covered_rows files (at + file_entry) (cat rows row path)
+      let lines := load_word files (at + 4);
+      let shown := load_word files (at + 8) = 1;
+      let row   := file_row (load_word files at) lines shown;
+      covered_rows files (at + file_entry) (gather_lines rows row)
+    )
+
+let file_row : u32 -> u32 -> bool -> u32 :=
+  | path lines counts -> (
+    let shown := match counts with
+      | true  -> literal " 1 "
+      | false -> literal " 0 ";
+    let head := cat (literal "file ") (digits lines) shown;
+    cat head path (lf 0)
+  )
+
+// Repeatedly appending one file recopies all earlier paths. Reserve the
+// complete table once and place the most recently gathered row at the end.
+let report_rows : module_lines -> u32 :=
+  | (module_lines (n, parts)) -> (
+    let h := reserve n;
+    let _ := place_rows parts (h + 4 + n);
+    h
+  )
+
+let place_rows : [u32] -> u32 -> u32 :=
+  | parts end -> match parts with
+    | [] -> end
+    | [row, ..rest] -> (
+      let n := length_only row;
+      let _ := move_store (row + 4) (end - n) n;
+      place_rows rest (end - n)
     )
 
 // Say for each file of the suite whether it counts. b has the rows of the plan in the
