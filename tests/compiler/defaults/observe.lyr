@@ -53,59 +53,78 @@ let main : () -> exit / alloc, async, diverge, fail oom, io, process :=
 
 // Keep the tree and the checker's image for solving an accepted fixture.
 // The directory passed by the driver ends with a slash.
-let check : str -> result string u8 / alloc, async, diverge, fail oom, process :=
+let check : str -> result string u8 / alloc, async, diverge, fail oom, io, process :=
   | dir -> (
     let prefix := "${dir}defaults-prefix";
     let image  := "${dir}defaults-image";
     let parse  := program "${dir}defaults-parse" |> with_output_to image;
-    match pipe (program prefix) parse with
+    match observed "parse" (pipe (program prefix) parse) with
       | success      -> check_image dir (string.view image)
       | failure code -> err code
   )
 
 let check_image :
-  str -> str -> result string u8 / alloc, async, diverge, fail oom, process :=
+  str -> str -> result string u8 / alloc, async, diverge, fail oom, io, process :=
   | dir image -> (
-    let known   := "${dir}next-checked";
-    let request := program "${dir}defaults-prefix" |> with_argument  "C";
-    let checker := program "${dir}defaults-check"  |> with_output_to known;
-    match pipe (request |> with_input_from "${image}") checker with
+    let known := "${dir}next-checked";
+    match check_tree dir image (string.view known) with
       | failure code -> err code
       | success      -> settle dir image known
   )
 
+let check_tree :
+  str -> str -> str -> exit / alloc, async, diverge, fail oom, io, process :=
+  | dir image known -> (
+    let request := program "${dir}defaults-prefix" |> with_argument  "C";
+    let checker := program "${dir}defaults-check"  |> with_output_to "${known}";
+    observed "check" (pipe (request |> with_input_from "${image}") checker)
+  )
+
 let settle :
-  str -> str -> string -> result string u8 / alloc, async, diverge, fail oom, process :=
+  str -> str -> string ->
+    result string u8 / alloc, async, diverge, fail oom, io, process :=
   | dir image known -> (
     let input   := paired dir "C" known "${image}";
     let filters := cons (input, cons (program "${dir}defaults-settle", nil));
     match process.pipe_output filters with
-      | err _ -> err 1
+      | err _ -> err (pipeline_error "settle" 1)
       | ok ended when ended.status = 0 -> ok ended.text
-      | ok ended -> err ended.status
+      | ok ended -> err (pipeline_error "settle" ended.status)
   )
 
 // Solve only after an accepted scenario or pin. E takes the checked
 // image and the tree. L takes the same tree and the solutions.
-let run : str -> exit / alloc, async, diverge, fail oom, process :=
+let run : str -> exit / alloc, async, diverge, fail oom, io, process :=
   | dir -> match solve dir with
     | success      -> evaluate dir
     | failure code -> failure code
 
-let solve : str -> exit / alloc, async, diverge, fail oom, process :=
+let solve : str -> exit / alloc, async, diverge, fail oom, io, process :=
   | dir -> (
     let request := paired dir "E" "${dir}next-checked" "${dir}defaults-image";
     let solver  := program "${dir}defaults-settle"
       |> with_output_to "${dir}defaults-solved";
-    pipe request solver
+    observed "solve" (pipe request solver)
   )
 
-let evaluate : str -> exit / alloc, async, diverge, fail oom, process :=
+let evaluate : str -> exit / alloc, async, diverge, fail oom, io, process :=
   | dir -> (
     let input    := paired dir "L" "${dir}defaults-image" "${dir}defaults-solved";
     let observer := cons (program "${dir}defaults-observe",  nil);
     let filters  := cons (program "${dir}defaults-evaluate", observer);
-    execute (cons (input, filters))
+    observed "evaluate" (execute (cons (input, filters)))
+  )
+
+let observed : str -> exit -> exit / io :=
+  | _ success           -> success
+  | step (failure code) -> failure (pipeline_error step code)
+
+// process.pipe reports the last failing status, not the individual
+// process. Name the pipeline and leave its status intact for the driver.
+let pipeline_error : str -> u8 -> u8 / io :=
+  | step code -> (
+    let _ := print_error "defaults ${step} pipeline failed\n";
+    code
   )
 
 // Once this observer is built, use the fixture filters for the remaining

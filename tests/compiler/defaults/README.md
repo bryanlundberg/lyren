@@ -559,6 +559,29 @@ echo direct | cmp - "$trial/calls"
 echo 'defaults fixture failed: direct' | cmp - "$trial/err"
 ```
 
+The observer names the pipeline that failed. The `settle` pipeline checks
+a verdict and `solve` collects solutions. The `evaluate` pipeline includes
+the trace observer. The status belongs to the last failing command in
+that pipeline. To reproduce a failing verdict request, leave the parser
+and checker in place and substitute a settler that exits with 37.
+
+```bash
+set -eo pipefail
+trial=$(mktemp -d "$w/settle.XXXXXXXX")
+for tool in prefix parse check; do
+  ln -s "$(cd "$dir" && pwd)/defaults-$tool" "$trial/defaults-$tool"
+done
+printf '%s\n' '#!/bin/sh' 'cat >/dev/null' 'exit 37' > "$trial/defaults-settle"
+chmod 700 "$trial/defaults-settle"
+status=0
+"$w/observe" --adjacent "$trial/" other_path \
+  < tests/compiler/defaults/cases/other_path.lyr \
+  > "$trial/out" 2> "$trial/err" || status=$?
+test "$status" = 37
+test ! -s "$trial/out"
+echo 'defaults settle pipeline failed' | cmp - "$trial/err"
+```
+
 Check the copy filter at the last path of a full batch and the first
 path beyond it. Each preceding file contributes three bytes, including
 a NUL. The missing path must stop the copy before the final file.
