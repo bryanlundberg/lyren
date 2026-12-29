@@ -12,7 +12,7 @@ let env.core.(
   num.(f64, i32, i64, u32, u64),
   option.(none, some),
 )
-let env.std.(math, num.f64, num.wide)
+let env.std.(math, math.single, num.f64, num.wide)
 
 let infinite : f64 := 1e999
 
@@ -303,11 +303,12 @@ let pair_over : (f64, f64) -> (f64, f64) -> (f64, f64) :=
 // The inverse of the sine, the cosine and the tangent, in radians. No angle has a
 // sine or a cosine beyond 1, so that gives NaN.
 let {pub} asin : f64 -> f64 :=
-  | x -> match size x with
-    | a when a < 0x1p-30 -> x
-    | a when a < 1       -> asin_near a |> like x
-    | a when a ≤ 1       -> like x (0.5 * math.pi)
-    | _                  -> nothing
+  | x -> match (size x, single.asin x) with
+    | (a, _) when a < 0x1p-30 -> x
+    | (a, some y) when a < 1  -> y
+    | (a, _) when a < 1       -> asin_near a |> like x
+    | (a, _) when a ≤ 1       -> like x (0.5 * math.pi)
+    | _                       -> nothing
 
 let asin_near : f64 -> f64 :=
   | a -> (
@@ -353,7 +354,7 @@ let arc_low : f64 -> (f64, f64) -> (f64, f64) :=
 let arc_from : f64 -> u64 -> (f64, f64) -> (f64, f64) :=
   | n idx t -> (
     let u := between (0.125 * n) t;
-    arc_near u |> wide.plus (eighth idx)
+    arc_near u |> wide.plus (single.eighth idx)
   )
 
 // (t - c) / (1 + c * t) for an exact multiple c = n / 8 with n in 1..8.
@@ -370,48 +371,18 @@ let between : f64 -> (f64, f64) -> (f64, f64) :=
 let arc_near : (f64, f64) -> (f64, f64) :=
   | (uh, ul) -> (
     let x := uh + ul;
-    let y := x * arc_tail (x * x);
+    let y := x * single.arc_tail (x * x);
     let (s, e) := wide.sum uh y;
     wide.sum s (e + ul)
   )
-
-let arc_tail : f64 -> f64 :=
-  | z -> 0 - z * arc_rest z
-
-let arc_rest : f64 -> f64 :=
-  | z -> (
-    let s1 :=
-      -0x1.e1e1e1e1e1e1ep-5
-        |> onto z 0x1.1111111111111p-4
-        |> onto z (-0x1.3b13b13b13b14p-4)
-        |> onto z 0x1.745d1745d1746p-4;
-    let s2 :=
-      s1
-        |> onto z (-0x1.c71c71c71c71cp-4)
-        |> onto z 0x1.2492492492492p-3
-        |> onto z (-0x1.999999999999ap-3);
-    s2 |> onto z 0x1.5555555555555p-2
-  )
-
-// The angle whose tangent is n / 8 for a whole n up to 8.
-let eighth : u64 -> (f64, f64) :=
-  | idx -> match idx with
-    | 0 -> (0, 0)
-    | 1 -> (0x1.fd5ba9aac2f6ep-4, -0x1.cd37686760c17p-59)
-    | 2 -> (0x1.f5b75f92c80ddp-3, 0x1.8ab6e3cf7afbdp-57)
-    | 3 -> (0x1.6f61941e4def1p-2, -0x1.c63aae6f6e918p-56)
-    | 4 -> (0x1.dac670561bb4fp-2, 0x1.a2b7f222f65e2p-56)
-    | 5 -> (0x1.1e00babdefeb4p-1, -0x1.928df287a668fp-58)
-    | 6 -> (0x1.4978fa3269ee1p-1, 0x1.2419a87f2a458p-56)
-    | 7 -> (0x1.700a7c5784634p-1, -0x1.8c34d25aadef6p-56)
-    | _ -> (0x1.921fb54442d18p-1, 0x1.1a62633145c07p-55)
 
 // y with the sign of x.
 let like : f64 -> f64 -> f64 :=
   | x y -> f64.signed (f64.sign_of x) y
 
 let {pub} acos : f64 -> f64 :=
-  | x -> match x with
+  | x -> match single.acos x with
+    | some y when size x < 1   -> y
     | _ when size x < 1        -> acos_near x
     | _ when ieee.equal x 1    -> 0
     | _ when ieee.equal x (-1) -> math.pi
@@ -431,14 +402,15 @@ let acos_near : f64 -> f64 :=
     )
 
 let {pub} atan : f64 -> f64 :=
-  | x -> match size x with
-    | a when a < 0x1p-30 -> x
-    | a when a < 0x1p60  ->
+  | x -> match (size x, single.atan x) with
+    | (a, _) when a < 0x1p-30     -> x
+    | (a, some y) when a < 0x1p60 -> y
+    | (a, _) when a < 0x1p60 ->
       arc (a, 0)
         |> wide.near
         |> like x
-    | a when 0x1p60 ≤ a  -> like x (0.5 * math.pi)
-    | _                  -> x
+    | (a, _) when 0x1p60 ≤ a -> like x (0.5 * math.pi)
+    | _                      -> x
 
 // The inverse tangent of a pair that is not below zero.
 let arc : (f64, f64) -> (f64, f64) :=
@@ -471,6 +443,11 @@ let angle_fin : f64 -> f64 -> f64 -> f64 :=
     | _ -> angle_of x b
 
 let angle_ratio : f64 -> f64 -> f64 -> f64 :=
+  | x a b -> match single.toward x b with
+    | some y -> y
+    | none   -> angle_pairs x a b
+
+let angle_pairs : f64 -> f64 -> f64 -> f64 :=
   | x a b -> match b with
     | _ when a < b -> (
       let ang := arc_low_pair (over_f64 b a);

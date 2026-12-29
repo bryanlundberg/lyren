@@ -10,11 +10,12 @@
 // that rounding costs. The README lists what was measured.
 let env.core.(
   arith.(bits, div, ieee, mod),
+  bool.(bool),
   num.(f64, i32, u32, u64),
   option.(none, option, some),
   simd.(simd),
 )
-let env.std.(num.f64, num.wide)
+let env.std.(math.single, num.f64, num.wide)
 
 let {pub} pi : f64 := 0x1.921fb54442d18p+1
 
@@ -99,7 +100,7 @@ let {pub} cbrt : f64 -> f64 :=
   | x -> match f64.split x with
     | some (a, n) -> (
       let k := third n;
-      let m := size a * two_to (n - 3 * k);
+      let m := size a * single.two_to (n - 3 * k);
       cube_root m
         |> f64.scale k
         |> like x
@@ -127,10 +128,6 @@ let cube_settled : f64 -> f64 -> f64 :=
     c + wide.near rest / (3 * c * c)
   )
 
-// 2^n for -1022 ≤ n ≤ 1023.
-let two_to : i32 -> f64 :=
-  | n -> bits.f64 (u64 (n + 1023 & 2047) << 52)
-
 let third : i32 -> i32 :=
   | n -> i32 ((u32 (n + 3072 & 8191) * 0xaaab) >> 17) - 1024
 
@@ -157,61 +154,20 @@ let leg : f64 -> f64 -> (f64, f64) :=
 
 // e^x, and e^x - 1 without the loss that the subtraction has near 0.
 let {pub} exp : f64 -> f64 :=
-  | x -> match x with
-    | _ when size x < 700 -> quick x
-    | _ when 710 < x      -> infinite
-    | _ when x < (-746)   -> 0
-    | _ when x ≤ 710      -> exponential 0 (x, 0)
-    | _                   -> x
-
-// e^x of a size below 700 in single numbers, where 2^n is a number and no answer is
-// subnormal. x = n ln 2 + j ln 2 / 16 + r - s with an exact r of at most ln 2 / 32 and
-// an s below 2^-29, so the answer is 2^n c (1 + r + v) for the pair c of 2^(j/16).
-let quick : f64 -> f64 :=
-  | x -> (
-    let t := sixteenths x;
-    let k := (t - 0x1.8p52) * 0.0625;
-    let r := x - k * 0x1.62e42fefap-1;
-    let s := k * 0x1.cf79abc9ep-40 + k * 0x1.d9cc01f97b578p-79;
-    settled x (exponent t) r (bend r s) (factor (u32 (bits.u64 t + 8 & 15)))
-  )
-
-// e^(r - s) - 1 - r. Its size is below 2^-12, so its rounding stays below 2^-63.
-let bend : f64 -> f64 -> f64 :=
-  | r s -> (
-    let q := r * r * (0.5 + r * (0x1.5555555555555p-3 + r * tail r));
-    q - (s - 0.5 * s * s) * (1 + (r + q))
-  )
-
-// hi + lo is c (1 + r + v) but for the rounding of c * r, which is below 2^-59, and
-// what bend and the small sums add, below 2^-61 together. The doubt of 1.25 * 2^-59
-// covers both. If the answer is the same f64 at both of its ends, it is the one that
-// the pairs give. They decide the others, about one in thirty.
-let settled : f64 -> i32 -> f64 -> f64 -> (f64, f64) -> f64 :=
-  | x n r v (c, d) -> (
-    let u  := c * r;
-    let hi := c + u;
-    let lo := u - (hi - c) + (c * v + (d + d * r));
-    match hi + (lo + 0x1.4p-59) with
-      | y when ieee.equal y (hi + (lo - 0x1.4p-59)) -> y * two_to n
-      | _                                           -> exponential 0 (x, 0)
-  )
+  | x -> match single.exp x with
+    | some y when size x < 700 -> y
+    | _ when 710 < x           -> infinite
+    | _ when x < (-746)        -> 0
+    | _ when x ≤ 710           -> exponential 0 (x, 0)
+    | _                        -> x
 
 // Taking half before scaling keeps sinh and cosh finite past the limit of exp.
 let exponential : i32 -> (f64, f64) -> f64 :=
   | offset (x, y) -> (
-    let t := sixteenths x;
-    let n := exponent t;
+    let t := single.sixteenths x;
     let p := reduced t (x, y);
-    wide.rounded (n + offset) p
+    wide.rounded (single.exponent t + offset) p
   )
-
-// Adding 1.5 * 2^52 rounds to a whole number and leaves its low bits in place.
-let sixteenths : f64 -> f64 :=
-  | x -> x * 0x1.71547652b82fep4 + 0x1.8p52
-
-let exponent : f64 -> i32 :=
-  | t -> i32 ((bits.u64 t + 32776 & 65535) >> 4) - 2048
 
 // t encodes 16 * n + j with -8 ≤ j < 8. The first product is exact even
 // for the largest n, since the multiplier still has at most fifteen significant bits.
@@ -220,29 +176,9 @@ let reduced : f64 -> (f64, f64) -> (f64, f64) :=
     let k := (t - 0x1.8p52) * 0.0625;
     let r := x |> wide.less (ln2_times k);
     let p := rise r;
-    let c := factor (u32 (bits.u64 t + 8 & 15));
+    let c := single.factor (u32 (bits.u64 t + 8 & 15));
     wide.plus c (wide.times c p)
   )
-
-// 2^(j/16) rounded to nearest and the rounded residual.
-let factor : u32 -> (f64, f64) :=
-  | i -> match i with
-    | 0  -> (0x1.6a09e667f3bcdp-1, -0x1.bdd3413b26456p-55)
-    | 1  -> (0x1.7a11473eb0187p-1, -0x1.41577ee04992fp-56)
-    | 2  -> (0x1.8ace5422aa0dbp-1, 0x1.6e9f156864b27p-55)
-    | 3  -> (0x1.9c49182a3f090p-1, 0x1.c7c46b071f2bep-57)
-    | 4  -> (0x1.ae89f995ad3adp-1, 0x1.7a1cd345dcc81p-55)
-    | 5  -> (0x1.c199bdd85529cp-1, 0x1.11065895048ddp-56)
-    | 6  -> (0x1.d5818dcfba487p-1, 0x1.2ed02d75b3707p-56)
-    | 7  -> (0x1.ea4afa2a490dap-1, -0x1.e9c23179c2893p-55)
-    | 8  -> (1, 0)
-    | 9  -> (0x1.0b5586cf9890fp+0, 0x1.8a62e4adc610bp-54)
-    | 10 -> (0x1.172b83c7d517bp+0, -0x1.19041b9d78a76p-55)
-    | 11 -> (0x1.2387a6e756238p+0, 0x1.9b07eb6c70573p-54)
-    | 12 -> (0x1.306fe0a31b715p+0, 0x1.6f46ad23182e4p-55)
-    | 13 -> (0x1.3dea64c123422p+0, 0x1.ada0911f09ebcp-55)
-    | 14 -> (0x1.4bfdad5362a27p+0, 0x1.d4397afec42e2p-56)
-    | _  -> (0x1.5ab07dd485429p+0, 0x1.6324c054647adp-54)
 
 // n times the logarithm of 2, whose first two parts have at most 38 bits.
 // Their products with a 15-bit multiplier are exact.
@@ -253,23 +189,13 @@ let ln2_times : f64 -> (f64, f64) :=
 // |r| ≤ ln(2)/32. Keep the first terms in pairs, including for expm1 near zero.
 let rise : (f64, f64) -> (f64, f64) :=
   | r -> (
-    let s := (tail (wide.near r), 0)
+    let s := (single.tail (wide.near r), 0)
       |> step r (0x1.5555555555555p-3, 0x1.5555555555555p-57);
     s
       |> step r (0.5, 0)
       |> step r (1, 0)
       |> wide.times r
   )
-
-// The terms of e^t from t^4 / 24 on, divided by t^4.
-let tail : f64 -> f64 :=
-  | t ->
-    0x1.71de3a556c734p-19
-      |> onto t 0x1.a01a01a01a01ap-16
-      |> onto t 0x1.a01a01a01a01ap-13
-      |> onto t 0x1.6c16c16c16c17p-10
-      |> onto t 0x1.1111111111111p-7
-      |> onto t 0x1.5555555555555p-5
 
 // In both series the coefficient dominates the product. FastTwoSum therefore
 // leaves the addition error in the low part without renormalising each step.
@@ -279,23 +205,21 @@ let step : (f64, f64) -> (f64, f64) -> (f64, f64) -> (f64, f64) :=
 let added : f64 -> f64 -> (f64, f64) -> (f64, f64) :=
   | c d (p, q) -> (c + p, p - (c + p - c) + (q + d))
 
-let onto : f64 -> f64 -> f64 -> f64 :=
-  | r c s -> c + r * s
-
 let {pub} expm1 : f64 -> f64 :=
-  | x -> match x with
+  | x -> match single.expm1 x with
     | _ when size x < 0x1p-60 -> x
     | _ when 50 < x           -> exp x
     | _ when x < (-50)        -> -1
+    | some y when x < 51      -> y
     | _ when x < 51           -> less_one (x, 0) |> wide.near
     | _                       -> x
 
 // e^x - 1 for a pair below 50 in size.
 let less_one : (f64, f64) -> (f64, f64) :=
-  | (x, y) -> match sixteenths x with
+  | (x, y) -> match single.sixteenths x with
     | t when ieee.equal t 0x1.8p52 -> rise (x, y)
     | t -> (
-      let c := two_to (exponent t);
+      let c := single.two_to (single.exponent t);
       let p := reduced t (x, y);
       wide.by c p |> wide.less (1, 0)
     )
@@ -303,9 +227,14 @@ let less_one : (f64, f64) -> (f64, f64) :=
 // The logarithm of x to the base e, to the base 2 and to the base 10. It is
 // infinite for a zero and NaN below.
 let {pub} log : f64 -> f64 :=
-  | x -> match x with
+  | x -> match single.log x with
+    | some y when plain x             -> y
     | _ when (0 < x) ∧ (x < infinite) -> log_of (x, 0) |> wide.near
     | _                               -> log_edge x
+
+// The numbers that env.std.math.single takes: the normal ones above zero.
+let plain : f64 -> bool :=
+  | x -> (0x1p-1022 ≤ x) ∧ (x < infinite)
 
 // The logarithm of a pair above zero, and of one more than a pair.
 let log_of : (f64, f64) -> (f64, f64) :=
@@ -396,6 +325,9 @@ let log_tail : f64 -> f64 :=
       |> onto z 0x1.2492492492492p-3
   )
 
+let onto : f64 -> f64 -> f64 -> f64 :=
+  | r c s -> c + r * s
+
 let log_edge : f64 -> f64 :=
   | x -> match x with
     | _ when ieee.equal x 0 -> -1e999
@@ -404,9 +336,10 @@ let log_edge : f64 -> f64 :=
 
 // Exact for the powers of two.
 let {pub} log2 : f64 -> f64 :=
-  | x -> match f64.split x with
-    | some (a, n) when 0 < x -> twos (of_i32 (n + shift a)) (centered a)
-    | _                      -> log_edge x
+  | x -> match (single.log2 x, f64.split x) with
+    | (some y, _) when plain x    -> y
+    | (_, some (a, n)) when 0 < x -> twos (of_i32 (n + shift a)) (centered a)
+    | _                           -> log_edge x
 
 let twos : f64 -> f64 -> f64 :=
   | n a -> (
@@ -418,7 +351,8 @@ let twos : f64 -> f64 -> f64 :=
   )
 
 let {pub} log10 : f64 -> f64 :=
-  | x -> match x with
+  | x -> match single.log10 x with
+    | some y when plain x             -> y
     | _ when (0 < x) ∧ (x < infinite) -> tens (log_of (x, 0))
     | _                               -> log_edge x
 
@@ -430,10 +364,11 @@ let tens : (f64, f64) -> f64 :=
 
 // The logarithm of 1 + x to the base e, without the loss that the sum has near 0.
 let {pub} log1p : f64 -> f64 :=
-  | x -> match x with
-    | _ when size x < 0x1p-60          -> x
-    | _ when (-1 < x) ∧ (x < infinite) -> log_above (x, 0) |> wide.near
-    | _                                -> log_edge (1 + x)
+  | x -> match single.log1p x with
+    | _ when size x < 0x1p-60               -> x
+    | some y when (-1 < x) ∧ (x < infinite) -> y
+    | _ when (-1 < x) ∧ (x < infinite)      -> log_above (x, 0) |> wide.near
+    | _                                     -> log_edge (1 + x)
 
 let log_above : (f64, f64) -> (f64, f64) :=
   | x -> match wide.near x with
@@ -466,14 +401,18 @@ let parity_of_half : f64 -> parity :=
 let raised : f64 -> f64 -> f64 -> f64 :=
   | s y a when ieee.equal a 1 -> s
   | s y a when 0 < a ∧ a < infinite -> (
-    let l := log_of (a, 0);
-    match y * wide.near l with
-      | h when 710 < h  -> s * infinite
-      | h when h < -746 -> s * 0
-      | h when h ≤ 710  -> s * exponential 0 (wide.times (y, 0) l)
-      | h               -> h
+    match single.power y a with
+      | some v when plain a -> s * v
+      | _                   -> lifted s y (log_of (a, 0))
   )
   | s y a -> s * exp (y * log_edge a)
+
+let lifted : f64 -> f64 -> (f64, f64) -> f64 :=
+  | s y l -> match y * wide.near l with
+    | h when 710 < h  -> s * infinite
+    | h when h < -746 -> s * 0
+    | h when h ≤ 710  -> s * exponential 0 (wide.times (y, 0) l)
+    | h               -> h
 
 let parity := (
   | odd
@@ -483,14 +422,19 @@ let parity := (
 
 // The hyperbolic sine, cosine and tangent.
 let {pub} sinh : f64 -> f64 :=
-  | x -> match size x with
-    | a when a < 0x1p-30 -> x
-    | a when a < 40  -> (
+  | x -> match (size x, single.sinh x) with
+    | (a, some y) when (0x1p-30 ≤ a) ∧ (a < 36) -> y
+    | (a, _) -> sinh_of a x
+
+let sinh_of : f64 -> f64 -> f64 :=
+  | a x -> match a with
+    | _ when a < 0x1p-30 -> x
+    | _ when a < 40  -> (
       let p := less_one (a, 0);
       let y := odd_half p;
       like x y
     )
-    | a when a < 720 -> (
+    | _ when a < 720 -> (
       let y := half_power a;
       like x y
     )
@@ -509,14 +453,15 @@ let half_power : f64 -> f64 :=
   | a -> exponential (-1) (a, 0)
 
 let {pub} cosh : f64 -> f64 :=
-  | x -> match size x with
-    | a when a < 40  -> (
+  | x -> match (size x, single.cosh x) with
+    | (a, some y) when a < 36 -> y
+    | (a, _) when a < 40  -> (
       let p := less_one (a, 0);
       let y := wide.plus (1, 0) p;
       even_half y
     )
-    | a when a < 720 -> half_power a
-    | a -> a * infinite
+    | (a, _) when a < 720 -> half_power a
+    | (a, _) -> a * infinite
 
 let even_half : (f64, f64) -> f64 :=
   | p -> (
@@ -526,15 +471,16 @@ let even_half : (f64, f64) -> f64 :=
   )
 
 let {pub} tanh : f64 -> f64 :=
-  | x -> match size x with
-    | a when a < 0x1p-30 -> x
-    | a when a < 22 -> (
+  | x -> match (size x, single.tanh x) with
+    | (a, _) when a < 0x1p-30 -> x
+    | (a, some y) when a < 22 -> y
+    | (a, _) when a < 22 -> (
       let p := less_one (2 * a, 0);
       let y := level p;
       like x y
     )
-    | a when 22 ≤ a -> like x 1
-    | _             -> x
+    | (a, _) when 22 ≤ a -> like x 1
+    | _                  -> x
 
 let level : (f64, f64) -> f64 :=
   | p -> (
@@ -546,18 +492,19 @@ let level : (f64, f64) -> f64 :=
 
 // Their inverses.
 let {pub} asinh : f64 -> f64 :=
-  | x -> match size x with
-    | a when a < 0x1p-30  -> x
-    | a when a < 0x1p30   -> (
+  | x -> match (size x, single.asinh x) with
+    | (a, _) when a < 0x1p-30     -> x
+    | (a, some y) when a < 0x1p30 -> y
+    | (a, _) when a < 0x1p30   -> (
       let u := asinh_part a (wide.product a a);
       let y := log_above u;
       wide.near y |> like x
     )
-    | a when a < infinite -> (
+    | (a, _) when a < infinite -> (
       let y := log_twice a;
       like x y
     )
-    | _                   -> x
+    | _                        -> x
 
 // a + sqrt (1 + q) - 1 for a q that is a * a.
 let asinh_part : f64 -> (f64, f64) -> (f64, f64) :=
@@ -578,12 +525,13 @@ let log_twice : f64 -> f64 :=
   )
 
 let {pub} acosh : f64 -> f64 :=
-  | x -> match x with
-    | _ when x < 1        -> nothing
-    | _ when x ≤ 1        -> 0
-    | _ when x < 0x1p30   -> acosh_near (wide.sum x (-1))
-    | _ when x < infinite -> log_twice x
-    | _                   -> x
+  | x -> match single.acosh x with
+    | _ when x < 1           -> nothing
+    | _ when x ≤ 1           -> 0
+    | some y when x < 0x1p30 -> y
+    | _ when x < 0x1p30      -> acosh_near (wide.sum x (-1))
+    | _ when x < infinite    -> log_twice x
+    | _                      -> x
 
 let acosh_near : (f64, f64) -> f64 :=
   | t -> (
@@ -595,14 +543,15 @@ let acosh_near : (f64, f64) -> f64 :=
   )
 
 let {pub} atanh : f64 -> f64 :=
-  | x -> match size x with
-    | a when a < 0x1p-30 -> x
-    | a when a < 1 -> (
+  | x -> match (size x, single.atanh x) with
+    | (a, _) when a < 0x1p-30 -> x
+    | (a, some y) when a < 1  -> y
+    | (a, _) when a < 1 -> (
       let u := (2 * a, 0) |> wide.over (wide.sum 1 (0 - a));
       let l := log_above u;
       like x (0.5 * wide.near l)
     )
-    | a when a ≤ 1 -> like x infinite
-    | _            -> nothing
+    | (a, _) when a ≤ 1 -> like x infinite
+    | _                 -> nothing
 
 let env.module := env.std.math

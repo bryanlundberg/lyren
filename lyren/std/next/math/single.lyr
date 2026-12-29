@@ -1,0 +1,596 @@
+// env.std.math.single: functions of env.std.math in single numbers, for the numbers
+// where one f64 is sure to be the nearest to the answer.
+//
+// A function here finds its answer as the sum of two f64, hi + lo, and a doubt that
+// is more than the sum can be off by. If the f64 nearest to the sum is the same at
+// both ends of the doubt, it is the nearest to the true answer too, and the function
+// gives it. Else it gives none, and env.std.math asks the pairs. Nothing here owns,
+// allocates or fails.
+let env.core.(
+  arith.(bits, ieee),
+  num.(f64, i32, u32, u64),
+  option.(none, option, some),
+  simd.(simd),
+)
+let env.std.(num.f64, num.wide)
+
+// The logarithm of a normal number above zero to the base e, 2 and 10.
+let {pub} log : f64 -> option f64 :=
+  | x -> sure (ln x)
+
+let sure : (f64, f64, f64) -> option f64 :=
+  | (hi, lo, doubt) -> match hi + (lo + doubt) with
+    | y when ieee.equal y (hi + (lo - doubt)) -> some y
+    | _                                       -> none
+
+// The logarithm of a normal x above zero as hi + lo, and its doubt. x is 2^k a / c
+// for a whole k, the digits a of x and the c of their sixty-fourth, so its logarithm
+// is t + log (1 + r) for the pair t of k ln 2 - log c and r = a c - 1.
+let ln : f64 -> (f64, f64, f64) :=
+  | x -> (
+    let w := bits.u64 x;
+    let n := (w >> 52) + (((w >> 46 & 63) + 37) >> 6) + 0x4330000000000000;
+    parts (bits.f64 n - 0x1.00000000003ffp52) (halves w) (piece (u32 (w >> 46 & 63)))
+  )
+
+// The digits of a number, from 1 up to 2, as their first 26 bits and the 27 below.
+let halves : u64 -> (f64, f64) :=
+  | w -> (
+    let a := bits.f64 ((w & 0xfffffffffffff) + 0x3ff0000000000000);
+    let b := bits.f64 ((w & 0xffffff8000000) + 0x3ff0000000000000);
+    (b, a - b)
+  )
+
+// c has seven bits, so both of its products are exact, and so is r, which has no bit
+// below 2^-59 and is at most 2^-6 in size. The first number of t is exact too: it is
+// a multiple of 2^-42 below 2^10. It is zero, where hi is r, or above r in size, so
+// hi and what the sum leaves are exact. The curve is off by three roundings of half
+// of r^2, and lo by three more of its own size, which the curve or else the small
+// part of t decides. The doubt allows for eight of the first and for 2^-75 of hi.
+let parts : f64 -> (f64, f64) -> (f64, f64, f64) -> (f64, f64, f64) :=
+  | k (a, b) (c, t, u) -> (
+    let r  := a * c - 1 + b * c;
+    let th := k * 0x1.62e42fefap-1 + t;
+    let hi := th + r;
+    let lo := r - (hi - th) + (k * 0x1.cf79abc9e3b3ap-40 + u + curve r);
+    (hi, lo, r * r * 0x1p-51 + size hi * 0x1p-75)
+  )
+
+let size : f64 -> f64 :=
+  | x -> f64.signed f64.plus x
+
+// log (1 + r) - r for an r of at most 2^-6 in size, from the terms of its series up
+// to r^10 / 10. The next one is below 2^-56 of the answer.
+let curve : f64 -> f64 :=
+  | r -> (
+    let z := r * r;
+    let d := 0x1.c71c71c71c71cp-4 - r * 0x1.999999999999ap-4;
+    let c := 0x1.2492492492492p-3 - r * 0.125 + z * d;
+    let b := 0x1.999999999999ap-3 - r * 0x1.5555555555555p-3 + z * c;
+    let a := 0x1.5555555555555p-2 - r * 0.25 + z * b;
+    z * (r * a - 0.5)
+  )
+
+// For the digits from 1 + i / 64 on: the fraction c of 128 nearest to the inverse of
+// their middle, and -log c as a pair whose first number is a multiple of 2^-42. From
+// i = 27 on it is -log (2 c), and ln counts one power of two more. The first c is 1
+// and the last 1/2, so the numbers beside 1 have r = x - 1 and no t.
+let piece : u32 -> (f64, f64, f64) :=
+  | i -> match i with
+    | 0  -> (1, 0, 0)
+    | 1  -> (0.9765625, 0x1.8492528c90000p-6, -0x1.aa0ba325a0c34p-45)
+    | 2  -> (0.9609375, 0x1.466aed42e0000p-5, -0x1.c167375bdfd28p-45)
+    | 3  -> (0.9453125, 0x1.ccb73cddd8000p-5, 0x1.965c36e09f5fep-44)
+    | 4  -> (0.9375,   0x1.08598b59e4000p-4, -0x1.7e5dd7009902cp-46)
+    | 5  -> (0.921875, 0x1.4d3115d208000p-4, -0x1.53a2582f4e1efp-48)
+    | 6  -> (0.90625,   0x1.9335e5d594000p-4, 0x1.3115c3abd47dap-45)
+    | 7  -> (0.8984375, 0x1.b6ac88dad4000p-4, 0x1.b1bdff50225c7p-44)
+    | 8  -> (0.8828125, 0x1.fe89139dbc000p-4, 0x1.56594d82f7a82p-44)
+    | 9  -> (0.8671875, 0x1.23d712a49c000p-3, 0x1.00d238fd3df5cp-46)
+    | 10 -> (0.859375,  0x1.365fcb015a000p-3, -0x1.fd3a0afb9691bp-44)
+    | 11 -> (0.8515625, 0x1.4913d8333c000p-3, -0x1.53e43558124c4p-44)
+    | 12 -> (0.8359375, 0x1.6f0128b756000p-3, 0x1.577390d31ef0fp-44)
+    | 13 -> (0.828125,  0x1.823c16551a000p-3, 0x1.e0ddb9a631e83p-46)
+    | 14 -> (0.8125,    0x1.a93ed3c8ae000p-3, -0x1.8724350562169p-45)
+    | 15 -> (0.8046875, 0x1.bd087383be000p-3, -0x1.d4bc4595412b6p-45)
+    | 16 -> (0.796875,  0x1.d1037f2656000p-3, -0x1.84a7e75b6f6e4p-47)
+    | 17 -> (0.7890625, 0x1.e530effe72000p-3, -0x1.fdbdbb13f7c18p-44)
+    | 18 -> (0.7734375, 0x1.07138604d6000p-2, -0x1.e76324e912b17p-44)
+    | 19 -> (0.765625, 0x1.1178e8227e000p-2, 0x1.1ef78ce2d07f2p-44)
+    | 20 -> (0.7578125, 0x1.1bf99635a7000p-2, -0x1.1ac89575c2125p-44)
+    | 21 -> (0.75,      0x1.269621134e000p-2, -0x1.1b61f10522625p-44)
+    | 22 -> (0.7421875, 0x1.314f1e1d36000p-2, -0x1.8e27ad3213cb8p-45)
+    | 23 -> (0.734375,  0x1.3c25277333000p-2, 0x1.83b54b606bd5cp-46)
+    | 24 -> (0.7265625, 0x1.4718dc271c000p-2, 0x1.06c18fb4c14c5p-44)
+    | 25 -> (0.71875,   0x1.522ae0738a000p-2, 0x1.ebe708164c759p-45)
+    | 26 -> (0.7109375, 0x1.5d5bddf596000p-2, -0x1.a0b2a08a465dcp-47)
+    | 27 -> (0.703125,  -0x1.5d1bdbf581000p-2, 0x1.8d6bdc9c7c238p-44)
+    | 28 -> (0.6953125, -0x1.51aad872e0000p-2, 0x1.f4bd8db0a7cc1p-44)
+    | 29 -> (0.6875,    -0x1.4618bc21c6000p-2, 0x1.3d82f484c84ccp-46)
+    | 30 -> (0.6796875, -0x1.3a64c55694000p-2, -0x1.7a71cbcd735d0p-44)
+    | 31 -> (0.671875,  -0x1.2e8e2bae12000p-2, 0x1.67b1e99b72bd8p-45)
+    | 32 -> (0.6640625, -0x1.22941fbcf8000p-2, 0x1.a6976f5eb0963p-44)
+    | 33 -> (0.65625,   -0x1.1675cababa000p-2, -0x1.8380e731f55c4p-44)
+    | 34 -> (0.6484375, -0x1.0a324e2739000p-2, -0x1.c6bee7ef4030ep-47)
+    | 35 -> (0.640625,  -0x1.fb9186d5e4000p-3, 0x1.d572aab993c87p-47)
+    | 36 -> (0.640625,  -0x1.fb9186d5e4000p-3, 0x1.d572aab993c87p-47)
+    | 37 -> (0.6328125, -0x1.e27076e2b0000p-3, 0x1.a342c2af0003cp-44)
+    | 38 -> (0.625,     -0x1.c8ff7c79aa000p-3, 0x1.7794f689f8434p-45)
+    | 39 -> (0.6171875, -0x1.af3c94e80c000p-3, 0x1.a4e633fcd9066p-52)
+    | 40 -> (0.609375,  -0x1.9525a9cf46000p-3, 0x1.297137d9f158fp-44)
+    | 41 -> (0.609375,  -0x1.9525a9cf46000p-3, 0x1.297137d9f158fp-44)
+    | 42 -> (0.6015625, -0x1.7ab890210e000p-3, 0x1.bdb9072534a58p-45)
+    | 43 -> (0.59375,   -0x1.5ff3070a7a000p-3, 0x1.8586f183bebf2p-44)
+    | 44 -> (0.59375,   -0x1.5ff3070a7a000p-3, 0x1.8586f183bebf2p-44)
+    | 45 -> (0.5859375, -0x1.44d2b6ccb8000p-3, 0x1.70cc16135783cp-46)
+    | 46 -> (0.578125,  -0x1.29552f8200000p-3, 0x1.5b967f4471dfcp-44)
+    | 47 -> (0.5703125, -0x1.0d77e7cd08000p-3, -0x1.cb2cd2ee2f482p-44)
+    | 48 -> (0.5703125, -0x1.0d77e7cd08000p-3, -0x1.cb2cd2ee2f482p-44)
+    | 49 -> (0.5625, -0x1.e27076e2b0000p-4, 0x1.a342c2af0003cp-45)
+    | 50 -> (0.5625, -0x1.e27076e2b0000p-4, 0x1.a342c2af0003cp-45)
+    | 51 -> (0.5546875, -0x1.a926d3a4ac000p-4, -0x1.563650bd22a9cp-44)
+    | 52 -> (0.546875, -0x1.6f0d28ae58000p-4, 0x1.4b4641b664613p-44)
+    | 53 -> (0.546875, -0x1.6f0d28ae58000p-4, 0x1.4b4641b664613p-44)
+    | 54 -> (0.5390625, -0x1.341d7961bc000p-4, -0x1.1d09299837610p-44)
+    | 55 -> (0.5390625, -0x1.341d7961bc000p-4, -0x1.1d09299837610p-44)
+    | 56 -> (0.53125,   -0x1.f0a30c0118000p-5, 0x1.d599e83368e91p-45)
+    | 57 -> (0.5234375, -0x1.77458f6330000p-5, 0x1.181dce586af09p-44)
+    | 58 -> (0.5234375, -0x1.77458f6330000p-5, 0x1.181dce586af09p-44)
+    | 59 -> (0.515625,  -0x1.f829b0e780000p-6, -0x1.980267c7e09e4p-45)
+    | 60 -> (0.515625,  -0x1.f829b0e780000p-6, -0x1.980267c7e09e4p-45)
+    | 61 -> (0.5078125, -0x1.fc0a8b0fc0000p-7, -0x1.f1e7cf6d3a69cp-50)
+    | 62 -> (0.5078125, -0x1.fc0a8b0fc0000p-7, -0x1.f1e7cf6d3a69cp-50)
+    | _  -> (0.5, 0, 0)
+
+let {pub} log2 : f64 -> option f64 :=
+  | x ->
+    ln x
+      |> turned 0x1.715476p+0 0x1.4ae0bf8p-26 0x1.777d0ffda0d24p-56
+      |> sure
+
+let {pub} log10 : f64 -> option f64 :=
+  | x ->
+    ln x
+      |> turned 0x1.bcb7b1p-2 0x1.49b9438p-28 0x1.95355baaafad3p-57
+      |> sure
+
+// hi + lo times a + b + c, for an a of 26 bits and a b of 27. The halves of hi have
+// as many, so p and the two products after it are exact. What else rounds in s is
+// at most four roundings of lo or of 2^-24 of hi, times a + b.
+let turned : f64 -> f64 -> f64 -> (f64, f64, f64) -> (f64, f64, f64) :=
+  | a b c (hi, lo, doubt) -> (
+    let h := upper hi;
+    let l := hi - h;
+    let p := h * a;
+    let s := h * b + l * a + (l * b + (hi * c + lo * (a + b)));
+    let y := p + s;
+    let d := doubt * 0x1.1p0 + (size lo + size hi * 0x1p-24) * 0x1p-51;
+    (y, s - (y - p), (a + b) * d)
+  )
+
+// The first 26 bits of a number.
+let upper : f64 -> f64 :=
+  | x -> bits.f64 (bits.u64 x & 0xfffffffff8000000)
+
+// The logarithm of 1 + x for an x above -1 that is not infinite.
+let {pub} log1p : f64 -> option f64 :=
+  | x -> sure (above x 0)
+
+// The logarithm of 1 + x + y for a y below a unit in the last place of x. Below 2^-6
+// x is the r of parts. Above, 1 + x is s + d, and its logarithm is that of s and
+// d / s, but for less than 2^-106.
+let above : f64 -> f64 -> (f64, f64, f64) :=
+  | x y when size x < 0x1p-6 -> (
+    x,
+    curve x + y * (1 - x),
+    x * x * 0x1.4p-51 + size x * 0x1p-75
+  )
+  | x y -> (
+    let s := 1 + x;
+    let t := s - 1;
+    let d := 1 - (s - t) + (x - t) + y;
+    match ln s with
+      | (hi, lo, doubt) -> (hi, lo + d / s, doubt + (size lo + size d) * 0x1p-52)
+  )
+
+// e^x for an x below 700 in size, where 2^n is a number and no answer is subnormal.
+let {pub} exp : f64 -> option f64 :=
+  | x -> match folded x 0 with
+    | (n, p) -> sure p |> times (two_to n)
+
+let times : f64 -> option f64 -> option f64 :=
+  | c (some y) -> some (c * y)
+  | c none     -> none
+
+// e^(x + y) as 2^n (hi + lo), for an x below 700 in size and a y below 2^-40. x is
+// n ln 2 + j ln 2 / 16 + r - s for whole n and j, an exact r of at most ln 2 / 32 and
+// an s below 2^-29, so the answer is 2^n c (1 + r + v) for the pair c of 2^(j/16).
+let folded : f64 -> f64 -> (i32, (f64, f64, f64)) :=
+  | x y -> (
+    let t := sixteenths x;
+    let k := (t - 0x1.8p52) * 0.0625;
+    let r := x - k * 0x1.62e42fefap-1;
+    let s := k * 0x1.cf79abc9ep-40 + k * 0x1.d9cc01f97b578p-79 - y;
+    let i := u32 (bits.u64 t + 8 & 15);
+    (exponent t, grown (factor i) r (bend r s))
+  )
+
+// Adding 1.5 * 2^52 rounds to a whole number and leaves its low bits in place.
+let {pub} sixteenths : f64 -> f64 :=
+  | x -> x * 0x1.71547652b82fep4 + 0x1.8p52
+
+let {pub} exponent : f64 -> i32 :=
+  | t -> i32 ((bits.u64 t + 32776 & 65535) >> 4) - 2048
+
+// 2^(j/16) rounded to nearest and the rounded residual.
+let {pub} factor : u32 -> (f64, f64) :=
+  | i -> match i with
+    | 0  -> (0x1.6a09e667f3bcdp-1, -0x1.bdd3413b26456p-55)
+    | 1  -> (0x1.7a11473eb0187p-1, -0x1.41577ee04992fp-56)
+    | 2  -> (0x1.8ace5422aa0dbp-1, 0x1.6e9f156864b27p-55)
+    | 3  -> (0x1.9c49182a3f090p-1, 0x1.c7c46b071f2bep-57)
+    | 4  -> (0x1.ae89f995ad3adp-1, 0x1.7a1cd345dcc81p-55)
+    | 5  -> (0x1.c199bdd85529cp-1, 0x1.11065895048ddp-56)
+    | 6  -> (0x1.d5818dcfba487p-1, 0x1.2ed02d75b3707p-56)
+    | 7  -> (0x1.ea4afa2a490dap-1, -0x1.e9c23179c2893p-55)
+    | 8  -> (1, 0)
+    | 9  -> (0x1.0b5586cf9890fp+0, 0x1.8a62e4adc610bp-54)
+    | 10 -> (0x1.172b83c7d517bp+0, -0x1.19041b9d78a76p-55)
+    | 11 -> (0x1.2387a6e756238p+0, 0x1.9b07eb6c70573p-54)
+    | 12 -> (0x1.306fe0a31b715p+0, 0x1.6f46ad23182e4p-55)
+    | 13 -> (0x1.3dea64c123422p+0, 0x1.ada0911f09ebcp-55)
+    | 14 -> (0x1.4bfdad5362a27p+0, 0x1.d4397afec42e2p-56)
+    | _  -> (0x1.5ab07dd485429p+0, 0x1.6324c054647adp-54)
+
+// e^(r - s) - 1 - r, which is about half of r^2.
+let bend : f64 -> f64 -> f64 :=
+  | r s -> (
+    let q := r * r * (0.5 + r * (0x1.5555555555555p-3 + r * tail r));
+    q - (s - 0.5 * s * s) * (1 + (r + q))
+  )
+
+// The terms of e^t from t^4 / 24 on, divided by t^4.
+let {pub} tail : f64 -> f64 :=
+  | t -> (
+    let a := 0x1.a01a01a01a01ap-16 + t * 0x1.71de3a556c734p-19;
+    let b := 0x1.6c16c16c16c17p-10 + t * (0x1.a01a01a01a01ap-13 + t * a);
+    0x1.5555555555555p-5 + t * (0x1.1111111111111p-7 + t * b)
+  )
+
+// c (1 + r + v) as hi + lo for the pair (c, d). a has the first 26 bits of c and h
+// those of r, so a * h and a * (r - h) are exact, and a is the greater in a + p. What
+// rounds is v, by four roundings of its size, and the sums that hold c * v, by five.
+// That is less than 7 roundings of r^2. The doubt allows for eight, and for what
+// rounds where r is small. lo is at most half a unit in the last place of hi.
+let grown : (f64, f64) -> f64 -> f64 -> (f64, f64, f64) :=
+  | (c, d) r v -> (
+    let a := upper c;
+    let h := upper r;
+    let e := c - a + d;
+    let p := a * h;
+    let s := a + p;
+    let w := e * r + c * v;
+    packed s (p - (s - a) + (a * (r - h) + (e + w))) (r * r * 0x1p-50 + 0x1p-75)
+  )
+
+// x + y as hi + lo, for an x that is the greater.
+let packed : f64 -> f64 -> f64 -> (f64, f64, f64) :=
+  | x y doubt -> (x + y, y - (x + y - x), doubt)
+
+// 2^n for -1022 ≤ n ≤ 1023.
+let {pub} two_to : i32 -> f64 :=
+  | n -> bits.f64 (u64 (n + 1023 & 2047) << 52)
+
+// e^x - 1 for an x from 2^-60 up to 50 in size.
+let {pub} expm1 : f64 -> option f64 :=
+  | x -> sure (less_one x)
+
+// Below 2^-5 it is x + x^2 / 2 and the terms after them. h has the first 26 bits of
+// x, so half of its square is exact, and so is its product with the rest of x. The
+// terms from x^3 / 6 on round four times, and lo three times. Above, e^x is 2^n times
+// the sum of folded, and taking 1 away leaves no more than that sum was off by.
+let less_one : f64 -> (f64, f64, f64) :=
+  | x when size x < 0x1p-5 -> (
+    let h := upper x;
+    let l := x - h;
+    let q := 0.5 * h * h;
+    let s := x + q;
+    let w := x * x * x * (0x1.5555555555555p-3 + x * tail x);
+    packed s (
+      q - (s - x) + (h * l + 0.5 * l * l + w)
+    ) (size x * (x * x * 0x1p-52 + 0x1p-80))
+  )
+  | x -> match folded x 0 with
+    | (n, (hi, lo, doubt)) -> (
+      let c := two_to n;
+      match wide.sum (c * hi) (-1) with
+        | (y, z) -> (y, z + c * lo, c * doubt + 0x1p-100)
+    )
+
+// The hyperbolic sine of an x from 2^-30 up to 36 in size, and the cosine below 36.
+let {pub} sinh : f64 -> option f64 :=
+  | x when size x < 0.125 -> (
+    let z := x * x;
+    sure (x, x * z * odd z, size x * z * 0x1p-52)
+  )
+  | x -> match apart (size x) (-1) with
+    | (n, p) -> sure p |> times (like x (two_to (n - 1)))
+
+// The terms of the hyperbolic sine from x^3 / 6 up to x^11 / 11!, divided by x^3.
+let odd : f64 -> f64 :=
+  | z -> (
+    let a := 0x1.a01a01a01a01ap-13
+      + z * (0x1.71de3a556c734p-19 + z * 0x1.ae64567f544e4p-26);
+    0x1.5555555555555p-3 + z * (0x1.1111111111111p-7 + z * a)
+  )
+
+// e^a + g e^-a as 2^n (hi + lo) for an a from zero up to 36 and a g of 1 or -1.
+// -a has the n, j, r and s of a with their signs turned.
+let apart : f64 -> f64 -> (i32, (f64, f64, f64)) :=
+  | a g -> (
+    let t := sixteenths a;
+    let k := (t - 0x1.8p52) * 0.0625;
+    let r := a - k * 0x1.62e42fefap-1;
+    let s := k * 0x1.cf79abc9ep-40 + k * 0x1.d9cc01f97b578p-79;
+    (
+      exponent t,
+      mirror (g * two_to (0 - 2 * exponent t)) (u32 (bits.u64 t + 8 & 15)) r s
+    )
+  )
+
+// c (1 + r + v) for the factor of i, and e times that of -r for the mirrored one.
+let mirror : f64 -> u32 -> f64 -> f64 -> (f64, f64, f64) :=
+  | e i r s ->
+    grown (mirrored i) (0 - r) (bend (0 - r) (0 - s))
+      |> joined e (grown (factor i) r (bend r s))
+
+// The pair of 2^(-j/16) for the i of j, which is twice the first factor for j = -8.
+let mirrored : u32 -> (f64, f64) :=
+  | i -> match i with
+    | 0 -> (0x1.6a09e667f3bcdp+0, -0x1.bdd3413b26456p-54)
+    | _ -> factor (16 - i)
+
+// p + c m for a power of two c with a sign.
+let joined : f64 -> (f64, f64, f64) -> (f64, f64, f64) -> (f64, f64, f64) :=
+  | c (a, b, d) (x, y, e) -> match wide.sum a (c * x) with
+    | (hi, lo) -> (hi, lo + (b + c * y), d + size c * e + 0x1p-100)
+
+// y with the sign of x.
+let like : f64 -> f64 -> f64 :=
+  | x y -> f64.signed (f64.sign_of x) y
+
+let {pub} cosh : f64 -> option f64 :=
+  | x -> match apart (size x) 1 with
+    | (n, p) -> sure p |> times (two_to (n - 1))
+
+// The hyperbolic tangent of an x from 2^-30 up to 22 in size, which is p / (2 + p)
+// for p = e^(2 a) - 1.
+let {pub} tanh : f64 -> option f64 :=
+  | x ->
+    less_one (2 * size x)
+      |> level
+      |> sure
+      |> times (like x 1)
+
+// The quotient y leaves p + q - y (d + e + q), with an exact product. A p that is off
+// by its doubt moves the quotient by 2 / (d d) of it.
+let level : (f64, f64, f64) -> (f64, f64, f64) :=
+  | (p, q, doubt) -> match wide.sum 2 p with
+    | (d, e) -> (
+      let y := p / d;
+      let g := 2 / d;
+      let w := q - y * (e + q);
+      match wide.product y d with
+        | (a, b) -> (y, (p - a - b + w) / d, doubt * g * g * 0x1.01p-1 + y * 0x1p-100)
+    )
+
+// x^y, as in x |> power y, for a normal x above zero and a y whose product with the
+// logarithm of x is below 700 in size.
+let {pub} power : f64 -> f64 -> option f64 :=
+  | y x -> match ln x with
+    | (hi, lo, doubt) ->
+      risen (wide.product y hi) (y * lo) (
+        size y * (doubt + size lo * 0x1p-52) + 0x1p-100
+      )
+
+// e^(p + q + l) for an exponent that is off by at most d. The answer of folded is
+// below 1.5, so it is off by at most 1.5 d more.
+let risen : (f64, f64) -> f64 -> f64 -> option f64 :=
+  | (p, q) l d -> (
+    let z := p + (q + l);
+    match folded z (q + l - (z - p)) with
+      | (n, (hi, lo, doubt)) when size z < 700 ->
+        sure (hi, lo, doubt + 1.5 * d) |> times (two_to n)
+      | _                                      -> none
+  )
+
+// The inverse hyperbolic sine of an x from 2^-30 up to 2^30 in size: the logarithm
+// of 1 + a + q / (1 + sqrt (1 + q)) for the square q of a.
+let {pub} asinh : f64 -> option f64 :=
+  | x ->
+    swung (size x)
+      |> sure
+      |> times (like x 1)
+
+let swung : f64 -> (f64, f64, f64) :=
+  | a -> match wide.product a a with
+    | (p, e) -> match wide.sum 1 p with
+      | (z, f) -> match rooted (z, f + e) with
+        | (c, d) -> past (p, e) d (wide.sum 1 c) |> beside a
+
+// The square root of a pair above zero: that of its sum and what the exact square of
+// that leaves. w may be far above the last place of z, as beside 1 in asin.
+let rooted : (f64, f64) -> (f64, f64) :=
+  | (z, w) -> (
+    let c := simd.lane 0 (simd.sqrt (simd.splat 1 (z + w)));
+    match wide.product c c with
+      | (p, e) -> (c, (z - p - e + w) / (2 * c))
+  )
+
+// q over m + n + d.
+let past : (f64, f64) -> f64 -> (f64, f64) -> (f64, f64) :=
+  | q d (m, n) -> over q (m, n + d)
+
+// The logarithm of 1 + a + q + l.
+let beside : f64 -> (f64, f64) -> (f64, f64, f64) :=
+  | a (q, l) -> match wide.sum a q with
+    | (x, y) -> above x (y + l)
+
+// The inverse hyperbolic cosine of an x above 1 and below 2^30: the logarithm of
+// 1 + t + sqrt (t (2 + t)) for t = x - 1, which is exact.
+let {pub} acosh : f64 -> option f64 :=
+  | x -> sure (hung (x - 1))
+
+let hung : f64 -> (f64, f64, f64) :=
+  | t -> match wide.product t t with
+    | (p, e) -> match wide.sum (2 * t) p with
+      | (z, f) -> rooted (z, f + e) |> beside t
+
+// The inverse hyperbolic tangent of an x from 2^-30 up to 1 in size: half of the
+// logarithm of 1 + 2 a / (1 - a).
+let {pub} atanh : f64 -> option f64 :=
+  | x -> match over (2 * size x, 0) (wide.sum 1 (0 - size x)) with
+    | (q, l) -> sure (above q l) |> times (like x 0.5)
+
+// The inverse tangent of an x from 2^-30 up to 2^60 in size.
+let {pub} atan : f64 -> option f64 :=
+  | x ->
+    arc (size x, 0)
+      |> sure
+      |> times (like x 1)
+
+// The inverse tangent of a pair above zero. Above 1 it is a quarter turn less that of
+// the inverse.
+let arc : (f64, f64) -> (f64, f64, f64) :=
+  | (t, u) when 1 < t ->
+    over (1, 0) (t, u)
+      |> low
+      |> about quarter (-1)
+  | t -> low t
+
+// n + m over d + f: the quotient and what its exact product with d leaves of n.
+let over : (f64, f64) -> (f64, f64) -> (f64, f64) :=
+  | (n, m) (d, f) -> (
+    let q := n / d;
+    match wide.product q d with
+      | (p, e) -> (q, (n - p - e + (m - q * f)) / d)
+  )
+
+// The inverse tangent of a pair up to 1. With c = n / 8, the eighth nearest to t, it
+// is the angle of c and that of (t - c) / (1 + c t), which is at most a 16th and
+// has an exact t - c.
+let low : (f64, f64) -> (f64, f64, f64) :=
+  | (t, u) -> (
+    let s := 8 * t + 0x1.8p52;
+    let c := (s - 0x1.8p52) * 0.125;
+    match wide.product c t with
+      | (p, e) -> match wide.sum 1 p with
+        | (d, f) ->
+          over (t - c, u) (d, f + e + c * u) |> tilted (eighth (bits.u64 s & 15))
+  )
+
+// The angle whose tangent is n / 8 for a whole n up to 8.
+let {pub} eighth : u64 -> (f64, f64) :=
+  | idx -> match idx with
+    | 0 -> (0, 0)
+    | 1 -> (0x1.fd5ba9aac2f6ep-4, -0x1.cd37686760c17p-59)
+    | 2 -> (0x1.f5b75f92c80ddp-3, 0x1.8ab6e3cf7afbdp-57)
+    | 3 -> (0x1.6f61941e4def1p-2, -0x1.c63aae6f6e918p-56)
+    | 4 -> (0x1.dac670561bb4fp-2, 0x1.a2b7f222f65e2p-56)
+    | 5 -> (0x1.1e00babdefeb4p-1, -0x1.928df287a668fp-58)
+    | 6 -> (0x1.4978fa3269ee1p-1, 0x1.2419a87f2a458p-56)
+    | 7 -> (0x1.700a7c5784634p-1, -0x1.8c34d25aadef6p-56)
+    | _ -> (0x1.921fb54442d18p-1, 0x1.1a62633145c07p-55)
+
+// The angle a + b of c and that of q + l, whose series beyond its first term rounds
+// four times. The sums that hold it round three times more, and once again where the
+// angle is taken from a quarter or a half turn. That is eight roundings of the third
+// of x^3, and the doubt allows for 24.
+let tilted : (f64, f64) -> (f64, f64) -> (f64, f64, f64) :=
+  | (a, b) (q, l) -> (
+    let x := q + l;
+    let y := x * arc_tail (x * x);
+    let s := a + q;
+    (s, q - (s - a) + (b + (l + y)), size x * x * x * 0x1p-50 + s * 0x1p-75)
+  )
+
+// The series of the inverse tangent of x from x^3 up to x^17, divided by x, for the
+// square z of an x up to a 16th.
+let {pub} arc_tail : f64 -> f64 :=
+  | z -> (
+    let a := 0x1.1111111111111p-4 - z * 0x1.e1e1e1e1e1e1ep-5;
+    let b := 0x1.745d1745d1746p-4 - z * (0x1.3b13b13b13b14p-4 - z * a);
+    let c := 0x1.2492492492492p-3 - z * (0x1.c71c71c71c71cp-4 - z * b);
+    0 - z * (0x1.5555555555555p-2 - z * (0x1.999999999999ap-3 - z * c))
+  )
+
+// c + g (hi + lo) for a pair c and a g of 1 or -1.
+let about : (f64, f64) -> f64 -> (f64, f64, f64) -> (f64, f64, f64) :=
+  | (c, d) g (hi, lo, doubt) -> match wide.sum c (g * hi) with
+    | (y, z) -> (y, z + (d + g * lo), doubt + 0x1p-100)
+
+let quarter : (f64, f64) := (0x1.921fb54442d18p+0, 0x1.1a62633145c07p-54)
+
+// The inverse sine of an x from 2^-30 up to 1 in size. With c = sqrt (1 - a a) it is
+// the angle of a / c up to an eighth of a turn, and a quarter turn less that of c / a
+// above.
+let {pub} asin : f64 -> option f64 :=
+  | x ->
+    bowed (size x)
+      |> sure
+      |> times (like x 1)
+
+let bowed : f64 -> (f64, f64, f64) :=
+  | a -> match wide.product a a with
+    | (p, e) -> match wide.sum 1 (0 - p) with
+      | (z, f) -> match rooted (z, f - e) with
+        | c when a ≤ 0x1.6a09e667f3bcdp-1 -> over (a, 0) c |> low
+        | c ->
+          over c (a, 0)
+            |> low
+            |> about quarter (-1)
+
+// The inverse cosine of an x below 1 in size: twice the angle of
+// sqrt ((1 - a) / (1 + a)), and for an x below zero a half turn less that.
+let {pub} acos : f64 -> option f64 :=
+  | x when x < 0 ->
+    leaning (size x)
+      |> about quarter (-1)
+      |> sure
+      |> times 2
+  | x ->
+    leaning x
+      |> sure
+      |> times 2
+
+let leaning : f64 -> (f64, f64, f64) :=
+  | a ->
+    over (wide.sum 1 (0 - a)) (wide.sum 1 a)
+      |> rooted
+      |> low
+
+// The angle toward (x, y) for an x and a y from 2^-400 up to 2^400 in size, the one
+// within 2^60 times the other.
+let {pub} toward : f64 -> f64 -> option f64 :=
+  | x y ->
+    point x (size x) (size y)
+      |> sure
+      |> times (like y 1)
+
+let point : f64 -> f64 -> f64 -> (f64, f64, f64) :=
+  | x a b -> match x with
+    | _ when (a < b) ∧ (0 < x) ->
+      over (a, 0) (b, 0)
+        |> low
+        |> about quarter (-1)
+    | _ when a < b ->
+      over (a, 0) (b, 0)
+        |> low
+        |> about quarter 1
+    | _ when 0 < x -> over (b, 0) (a, 0) |> low
+    | _ ->
+      over (b, 0) (a, 0)
+        |> low
+        |> about (0x1.921fb54442d18p+1, 0x1.1a62633145c07p-53) (-1)
+
+let env.module := env.std.math.single

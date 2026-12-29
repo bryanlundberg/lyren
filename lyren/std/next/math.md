@@ -284,11 +284,7 @@ The digits come from pairs of numbers, see below, and from published methods:
 - `sqrt` is the operation of the format on one lane, which rounds once. `cbrt` takes
   steps of Halley and one with a pair.
 - `exp` takes out multiples of the logarithm of 2 in three parts, after Cody and
-  Waite, and sums Taylor's series. Below 700 in size it does so in single numbers
-  first and knows how far they can be off: less than 2^-58 of the answer. If the
-  nearest `f64` is the same at both ends of that doubt, it is the answer. For the
-  others, 3 in 100, the pairs decide as before. So each answer is the one that the
-  pairs give, in a sixth of the time.
+  Waite, and sums Taylor's series.
 - `sin`, `cos` and `tan` take quarter turns out with three-part Cody and Waite
   reduction up to `2^20` and fall back to Payne and Hanek near multiples of `pi / 2`,
   at the eighth-turn boundary, and for larger angles. That needs 1,152 bits of
@@ -298,6 +294,56 @@ The digits come from pairs of numbers, see below, and from published methods:
   `asin`, `acos` and `toward` ask it for the angle of a quotient of pairs.
 - `log` sums the series of the inverse hyperbolic tangent. `power` and the
   hyperbolic functions are made of both with pairs in between.
+
+### Single numbers first
+
+`exp`, `expm1`, `log`, `log2`, `log10`, `log1p`, `power`, `sinh`, `cosh`, `tanh` and
+their inverses, `asin`, `acos`, `atan` and `toward` ask
+[env.std.math.single](math/single.lyr) before the pairs. It finds an answer as the sum
+of two `f64` and a doubt, which is more than that sum can be off by:
+
+- The exponential is `2^n c (1 + r + v)` for one of sixteen `c = 2^(j/16)` and a rest
+  `r` of at most `ln 2 / 32`. The logarithm of `x = 2^k a / c` is `k ln 2 - log c` and
+  that of `1 + r` for `r = a c - 1`, with one of 64 fractions `c` of 128. Tables
+  hold `c` and `log c` as pairs.
+- The products that decide the first digits are exact, since one factor has seven or
+  26 bits and the other is cut into halves of 26 and 27. Only the tail of a series
+  and the last sums round, and the doubt counts those roundings: 2^-50 of `r^2` for
+  the exponential, 2^-51 for the logarithm. That is 2^-61 of the answer or less.
+- `expm1` and the hyperbolic functions take 1 or the exponential of `-x` away with an
+  exact sum, and `power` multiplies the logarithm by `y` exactly. Next to zero
+  `expm1` and `sinh` sum their own series, with an exact half of `x^2`.
+- `asinh`, `acosh` and `atanh` are the logarithm of one more than a pair, which exact
+  sums, one quotient and one square root make. An exact product tells what the
+  quotient and the root leave.
+- `atan` takes the angle of the nearest eighth out of a table, as the pairs do, and
+  sums the series of the quotient that is left, which is 1/16 at most. Above 1 it
+  takes the angle of `1 / x` from a quarter turn. `asin` and `acos` ask for the angle
+  of a quotient with a square root, and `toward` for that of `y / x`. The doubt is
+  2^-50 of the cube of that rest.
+
+If the `f64` nearest to the sum is the same at both ends of the doubt, it is the
+nearest to the true answer, and that is the answer. Else the pairs decide as before.
+That happens for 1 to 30 numbers in 1,000, more often only where the answer is tiny
+beside what was taken away: a `power` of a number next to 1, or `log1p` next to
+2^-6.
+
+The sums were compared with 500 bits of mpmath for 300,000 numbers or more each, of
+every size and next to each edge of a table or a range. None was off by half of its
+doubt, and every answer the single numbers were sure of was the nearest `f64`. That
+is a measurement like the one above.
+
+The pairs alone gave the same answers but for 11 of 9.5 billion numbers of the first
+ten functions: `log` five times, `log1p` four times, `log2` and `power` once. In
+each the pairs were 0.50000 units off and the single numbers 0.49999, so the answer
+changed to the nearest one. The seven inverse functions were compared on 135 to 210
+million numbers each, and none differed. The pairs of `atan`, `asin`, `acos` and `toward`
+still miss the nearest number in some of the cases that are left to them, as they
+did.
+
+Under Wasm on x86-64 `exp` and the logarithms take a fourth to a sixth of the time
+that the pairs took, `power`, `expm1` and the hyperbolic functions and their inverses
+a fourth, and `asin`, `acos`, `atan` and `toward` about half.
 
 ## Pairs
 
@@ -352,7 +398,9 @@ NaN, infinite numbers and both ends of the range.
 Python's `decimal` module, [pairs.lyr](../../../tests/next/math/pairs.lyr) 1,500 pairs
 with exact fractions, and [laws.lyr](../../../tests/next/math/laws.lyr) checks eight
 laws. [angles.lyr](../../../tests/next/math/angles.lyr) compares 2,460 answers with
-sums of 300 bits. The [transcript](../../../tests/next/math/transcript.txt) runs them
+sums of 300 bits. [single.lyr](../../../tests/next/math/single.lyr) holds 254 answers
+of the functions that ask the single numbers first, among them three for each that
+only the doubt and the pairs get right. The [transcript](../../../tests/next/math/transcript.txt) runs them
 as native programs. For complex numbers
 [many.lyr](../../../tests/next/complex/many.lyr) compares 1,200 products, quotients and
 roots with fractions and 80 digits,
