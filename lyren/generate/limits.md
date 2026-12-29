@@ -99,6 +99,10 @@ added once for each declaration in question, which a program with
 asks a question that spreads along the calls too. It goes over the nodes a fixed number of
 times, notes who hands a record to whom and then follows these notes backwards from each
 function that is out. A round for each link of a chain of 300 functions ran out of steps.
+[recursion.lyr](recursion.lyr) ranks the functions from the last callee up, and its rounds
+go through them from the first one and from the last one in turns. So a chain takes a few
+of them in whichever direction it goes. When all rounds went one way, a chain of 870
+functions took one for each link and ended without fuel.
 
 ## Local names
 

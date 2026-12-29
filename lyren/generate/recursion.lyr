@@ -308,38 +308,43 @@ let type_ranked : bytes -> bytes -> u32 :=
   | g b -> (
     let deepest := match generation_failed g with
       | true  -> 0
-      | false -> rank_functions g b;
+      | false -> rank_functions g b false;
     match generate_ranked_chain < deepest with
       | true  -> type_ranks g b 1 deepest
       | false -> 0
   )
 
-// The greatest rank. Each round ranks the functions whose callees have ranks, the
-// last one first, since a file mostly names a function above it.
-let rank_functions : bytes -> bytes -> u32 :=
-  | g b -> match rank_round g b (declared_count g) 0 with
+// The greatest rank. Each round ranks the functions whose callees have ranks. A
+// round from the first function on ranks a whole chain in which each function names
+// the one above it, and a round from the last one ranks a chain that goes down. A
+// round in the other direction ranks one function of it, so the rounds take turns:
+// 870 functions in a chain ran out of fuel. The order does not change a rank.
+let rank_functions : bytes -> bytes -> bool -> u32 :=
+  | g b falling -> match rank_round g b falling (declared_count g) 0 with
     | 0 -> greatest_rank g (declared_count g) 0
-    | _ -> rank_functions g b
+    | _ -> rank_functions g b (opposite falling)
 
-let rank_round : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b index found -> match index with
+let rank_round : bytes -> bytes -> bool -> u32 -> u32 -> u32 :=
+  | g b falling left found -> match left with
     | 0 -> found
     | _ -> (
-      let last := index - 1;
-      let rank := match unranked g last with
+      let index := match falling with
+        | true  -> left - 1
+        | false -> declared_count g - left;
+      let rank := match unranked g index with
         | true  -> (
           let count := known_place (load_word b 52) + 16;
           let _     := store_word g count (load_word g count + 1);
-          ranks_below g b last (first_child b (declared_value g last)) 1
+          ranks_below g b index (first_child b (declared_value g index)) 1
         )
         | false -> 0;
       let more := match rank with
         | 0 -> found
         | _ -> (
-          let _ := store_word g (group_caller last) rank;
+          let _ := store_word g (group_caller index) rank;
           found + 1
         );
-      rank_round g b last more
+      rank_round g b falling (left - 1) more
     )
 
 let unranked : bytes -> u32 -> bool :=
