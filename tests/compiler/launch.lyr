@@ -1,14 +1,16 @@
 // Build a suite from stdin. Keep compiler and linker failures
 // separate from test failures, then replace this process with the suite.
+let env.core.bool.(true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, size)
+let env.s0.mem.(alloc, bytes, get, size)
 let env.deps.compiler.backends.native.host_process.(host_exec, host_fork)
 let env.deps.driver.native.host.(append_bytes, arg, argv, no_args, redirect)
 let env.deps.driver.native.host.(argv_size, pack_argv)
 let env.deps.driver.native.system.(system_path)
-let env.package.compiler.native.checks.(checked, require, unexpected)
-let env.package.compiler.native.checks.(expect_exit)
+let env.deps.driver.native.host.(exited, failed, read_file, signaled, wait_process)
+let env.package.compiler.native.checks.(checked, require, show, unexpected)
 let env.package.compiler.native.run.(build)
+let env.package.compiler.native.texts.(slice)
 
 let {super} suite : bytes -> bytes -> argv -> u32 :=
   | lowerer dir extra -> (
@@ -56,8 +58,52 @@ let bind_source : bytes -> u32 :=
         let _  := require (fd = 1) image;
         execute (arg (binder, no_args))
       )
-      | _ -> expect_exit pid 0 binder
+      | _ -> match wait_process pid with
+        | failed n   -> unexpected binder " errno "  n
+        | signaled n -> unexpected binder " signal " n
+        | exited n   -> match n with
+          | 0 -> 0
+          | _ -> (
+            let _ := show_rejection image;
+            unexpected binder " exit " n
+          )
   )
+
+// C0 writes E<reason>@<offset> and LF in place of the image. Each u32
+// takes at most ten digits. Never print a partial image or hide the exit.
+let show_rejection : bytes -> u32 :=
+  | image -> (
+    let line := alloc 23;
+    let n    := read_file image line;
+    match true with
+      | _ when size line < n -> 0
+      | _ when n < 5         -> 0
+      | _ when get (line, 0) = 69 -> (
+        let after := after_number line 1 n 64;
+        match after with
+          | 0 -> 0
+          | _ when after_number line after n 10 = n -> show (slice line 0 n)
+          | _                                       -> 0
+      )
+      | _                         -> 0
+  )
+
+// Return the position after the delimiter, or zero for a malformed field.
+let after_number : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | line start n delimiter -> (
+    let end := past_digits line start n;
+    match true with
+      | _ when end = start -> 0
+      | _ when end = n     -> 0
+      | _ when get (line, end) = delimiter -> end + 1
+      | _                                  -> 0
+  )
+
+let past_digits : bytes -> u32 -> u32 -> u32 :=
+  | line i n -> match i with
+    | _ when i = n -> i
+    | _ when get (line, i) - 48 < 10 -> past_digits line (i + 1) n
+    | _                              -> i
 
 let {super} execute : argv -> u32 :=
   | args -> (
