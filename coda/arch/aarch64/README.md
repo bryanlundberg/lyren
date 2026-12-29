@@ -30,11 +30,11 @@ words with those of an assembler, which takes no part in a build.
 
 ## Operations
 
-[forms.lyr](forms.lyr) says which literal an instruction can hold. For a sum, a difference
-and a comparison that is a number below 4096 or a multiple of 4096 below 2^24. A division by
-zero is a trap in Coda and zero on this processor, so there is a test in front of it.
-It is left out only for a literal other than zero. An operation without a use
-has no code, except for the test of a division.
+[forms.lyr](forms.lyr) lets sums, differences and comparisons hold 0 to 4095,
+that many pages of 4096, or −4095 to −1. A negative comparison uses `cmn`.
+Division by zero traps in Coda and gives zero here, so the code checks the
+divisor unless it is a nonzero literal. An operation without a use has no
+code, except for that test.
 
 A number of 64 bits can take four instructions, one for each quarter. From three on,
 `ldr` reads it from [behind the function](behind.lyr) instead, where each number stands
