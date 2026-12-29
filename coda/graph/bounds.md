@@ -69,6 +69,9 @@ products and masks. An input, a different operation or the depth
 limit gives no information. When `may % 4 = 0`, p is already word aligned.
 This says nothing about the size or contents of memory.
 
+In `ranges` the [same identity](#aligned-addresses) can use masks saved
+at a join and the alignment of a loop input.
+
 [Product bits](../../tests/compiler/coda/graph/modules/product_bits.coda)
 uses two even factors in `round`. With just one even factor in `partial`,
 the product can still be 2 modulo 4. In `lookup` one factor is a
@@ -118,6 +121,29 @@ independent masks leave free. In `coupled` the word x ends in 000 or
 001. The masks for x and `3 - x` force bit 2 of their difference to
 one. Its affine form `2*x - 3` fixes bit 0 as well. Combine the two
 facts to fold the projection onto bits 0 and 2 to 5.
+
+## Aligned addresses
+
+If p is a multiple of a positive k then `(p /u k) * k` is p. In the
+[proof](../rules/fold.lyr) p is the unsigned value after any earlier
+wrap. Since the unwrapped product equals p, wrapping the product has
+no further effect.
+
+Before applying the [scale rule](#scaled-indices), look for a product
+with one known i32 operand k on either side. The
+other must come from an unsigned i32 division. At the product, require
+the divisor to have the same single value k. Use the [remainder
+mask](#bit-slices) to check that p has no possible nonzero remainder.
+This test covers powers of two. Checking only that `may` itself divides
+evenly would be unsafe for other divisors. For example, `x & -16` can
+be 16 even though its possible mask 4294967280 is a multiple of 12.
+
+In [aligned_indices](../../tests/compiler/coda/graph/modules/aligned_indices.coda),
+both incoming addresses in `joined` are multiples of four. The step of
+16 in `loop` keeps each address aligned even across zero. In `path`
+only one arm fixes the divisor at 8. Replace the product there and
+leave the earlier division in place. The other arm can still see a
+different divisor, and zero must still trap before the switch.
 
 ## Scaled indices
 

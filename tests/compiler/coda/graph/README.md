@@ -536,9 +536,9 @@ Reducing it to 4 leaves 45 pairs but only eight different tests.
 Check the [emitted loops](modules/lane_residues_less.coda), the last
 word and the scalar tail. See [shared tests](loops.md#shared-tests) for the limit.
 
-In [apart](apart.lyr) `x23`
-gives each of 23 functions 15,000 uses of one quotient. Asking about its
-alignment at every product used to exhaust the budget of `report fold`.
+In [apart](apart.lyr) `x23` gives 23 functions 15,000 uses of one quotient
+each. Both `fold` and `ranges` must recover the address at every product.
+[Aligned indices](modules/aligned_indices.coda) tests joins, loops and traps.
 
 [kept.lyr](kept.lyr) reads [calls](modules/calls.coda) with a 66-byte limit on functions
 whose blocks the verifier can save. It restores `even` at a different address. At

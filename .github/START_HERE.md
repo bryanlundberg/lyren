@@ -446,7 +446,7 @@ next, add that to [crew.md](../coda/graph/crew.md). For full-dialect
 `fold` and `ranges` share [product bits](../coda/graph/bounds.md#bits-of-a-word).
 `ranges` uses [affine products](../coda/graph/bounds.md#products-of-affine-forms)
 and [slices](../coda/graph/bounds.md#bit-slices) in [loops](../tests/compiler/coda/graph/loops.md).
-[Scaled indices](../coda/graph/bounds.md#scaled-indices) use carries and borrows.
+It can recover [aligned addresses](../coda/graph/bounds.md#aligned-addresses).
 [Suite 52](../tests/compiler/coda/graph/README.md#passes) reads `bounds.txt`.
 `share` and `checks` [count readers](../coda/graph/use_counts.lyr) on each edge.
 [Loop copies](../coda/graph/vectors.md#loops-in-lanes) reuse block value ranges.

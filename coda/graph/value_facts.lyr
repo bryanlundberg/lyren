@@ -1,7 +1,7 @@
 // Facts that belong to an SSA definition, including a block input. Only
 // the bounds in notes may change along the dominator walk. A narrower
 // bound can inform a new result or an edge, never change its operand here.
-let env.core.bool.(true)
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -154,6 +154,37 @@ let {pub} difference : bytes -> u32 -> u32 -> (u32, u32) -> (u32, (u32, u32)) :=
       (low, known)
     )
     | _ -> bit_facts.difference (bits b x) (bits b y) known
+
+// For (p /u k) * k return p plus one as a value number, or zero.
+// The path to the product can fix the divisor even if the division
+// precedes the guard. Only replace the product on this path.
+let {pub} unscaled : bytes -> u32 -> u32 -> u32 :=
+  | b q k -> match stand.meaning_of q with
+    | stand.known -> 0
+    | stand.other_value -> (
+      let at := stand.definition b q;
+      // The full instruction cell specifies unsigned division at i32.
+      match stand.is_operation b at 4 with
+        | false -> 0
+        | true  -> (
+          let d := cells.load b (at + 4) |> stand.resolve b;
+          let (low, high) := notes.endpoints b d;
+          match high - low with
+            | 0 when low = k -> aligned b at k
+            | _              -> 0
+        )
+    )
+
+// A multiple of k at the top of an interval is not enough. The
+// remainder mask must exclude every nonzero low part.
+let aligned : bytes -> u32 -> u32 -> u32 :=
+  | b at k -> (
+    let p := cells.load b (at + 2) |> stand.resolve b;
+    let (_, may) := bit_facts.split 5 (bits b p) k;
+    match may with
+      | 0 -> p + 1
+      | _ -> 0
+  )
 
 // For an xor or sum of two interval prefixes, bounds.result already
 // has every bit we could save. A stored mask can also fix interior bits.
