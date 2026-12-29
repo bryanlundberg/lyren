@@ -43,6 +43,11 @@ The number that a pipeline carries comes last, so `x |> math.power 2` is the squ
 of `x`. Below zero a number has whole powers only. `f64.to_i64` of
 `env.std.num.f64` makes a whole number an integer.
 
+Use `math.hypot x y` for a distance. For example, the squares of
+`3 * 2^-1074` and `4 * 2^-1074` both round to zero, but their distance
+from the origin is `5 * 2^-1074`. The [length tests](../../../tests/next/math/hypot.lyr)
+also cover a change of spacing and lengths halfway between two numbers.
+
 ## Angles
 
 `env.std.math.angle` holds the sine, cosine and tangent of an angle in radians, their

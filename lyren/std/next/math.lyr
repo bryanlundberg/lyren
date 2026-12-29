@@ -182,17 +182,39 @@ let {pub} hypot : f64 -> f64 -> f64 :=
     | a when a < size y -> longer (size y) a
     | a                 -> longer a (size y)
 
+// If b ≤ a / 2^27, the extra length b^2 / (hypot a b + a) is at
+// most a / 2^55. For two subnormals lift both inputs together. Even the
+// smallest then has an exact square, and the final cut sees the low part.
+// For normal a the cutoff may round in the subnormal range, by at most
+// a / 2^53. Even then the extra length stays below half a step.
+// The remaining legs fit between 2^-428 and 2^400 after scaling.
 let longer : f64 -> f64 -> f64 :=
-  | a b when 0x1p-400 ≤ a ∧ a ≤ 0x1p400 -> leg a b |> wide.near
-  | a b -> match f64.split a with
-    | some (c, n) ->
-      f64.scale (0 - n) b
-        |> leg c
-        |> wide.rounded n
-    | none -> a + b
+  | a b when ieee.equal b 0  -> a
+  | a b when a < 0x1p-1022   -> tiny_length (leg (a * 0x1p1022) (b * 0x1p1022))
+  | a b when b ≤ a * 0x1p-27 -> a
+  | a b when a < 0x1p-400    -> distance (a * 0x1p700) (b * 0x1p700) * 0x1p-700
+  | a b when 0x1p400 < a     -> distance (a * 0x1p-700) (b * 0x1p-700) * 0x1p700
+  | a b -> distance a b
 
+// In these units the subnormal spacing is 2^-52. Add one before
+// rounding below one so the spacing is the same on both sides.
+let tiny_length : (f64, f64) -> f64 :=
+  | (h, l) when h < 1 -> (wide.near_sum (1, 0) (wide.sum h l) - 1) * 0x1p-1022
+  | (h, l)            -> (h + l) * 0x1p-1022
+
+let distance : f64 -> f64 -> f64 :=
+  | a b -> wide.near (leg a b)
+
+// One correction from the square of the first root. The two high
+// parts are within a factor of two, so x - y is exact. Keep the
+// correction separate until the spacing of the result is known.
 let leg : f64 -> f64 -> (f64, f64) :=
-  | c d -> wide.plus (wide.product c c) (wide.product d d) |> wide.root
+  | a b -> (
+    let (x, u) := wide.plus (wide.product a a) (wide.product b b);
+    let r := sqrt x;
+    let (y, v) := wide.product r r;
+    (r, (x - y + (u - v)) / (2 * r))
+  )
 
 // e^x, and e^x - 1 without the loss that the subtraction has near 0.
 let {pub} exp : f64 -> f64 :=
