@@ -40,11 +40,15 @@ single root beyond the named locals and the exact byte ceiling.
 The [fragment reader](core/fragments.lyr) ends the source at NUL and
 the emitted body at EOF. The terminator takes no buffer space. EOF
 before the separator fails even when the source buffer has room.
-The verifier reuses one buffer after checking the source. The source
-still has a 65535-byte limit and the body keeps its own case ceiling.
-The counter checks every possible start
-in the bytes read, including overlapping matches. Both printers use the
-same end for their four counts. A named local counts as a binding too.
+The verifier reads the source in windows, then reuses the buffer for
+the whole body. The buffer holds 1024 bytes or the case's S0 byte
+ceiling, whichever is larger. The source limit stays at 65535 bytes.
+
+The [source counter](core/prints.lyr) retains one byte less than the
+longest marker between windows. It subtracts matches wholly inside
+that prefix, so each crossing counts once. For example, the windows
+`aba` and `baba` with a shared `ba` spell `ababa`. Both `aba` and `ba`
+occur twice. A named local counts as a binding too.
 The contract checks for one more binding than locals before reporting
 the root, steps, joins, locals and body length. The prefix check also
 stops at the end of the input. Run the [boundary cases](core/check_fragments.lyr)

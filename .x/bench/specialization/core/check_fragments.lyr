@@ -3,11 +3,13 @@ let env.core.(
   effect.(diverge, state),
   mem.(mut),
   num.(u8),
+  option.(none, some),
   text.(str),
 )
 let env.fragments.(
   bad_input, byte_stored, count, part_end, starts, take_byte, take_part, tally,
-  verifier_parts
+  verifier_parts, next_byte, reading, rejected_byte, retain_suffix, window_end,
+  window_room
 )
 let env.std.host.(exit, failure, success)
 
@@ -53,7 +55,7 @@ let markers : () -> exit / diverge, state :=
       | _                            -> failure 1
   )
 
-let boundaries : () -> exit / state :=
+let boundaries : () -> exit / state, diverge :=
   | () -> (
     let data   := mut [u8 42, 43, 44];
     let eof    := 4294967295;
@@ -73,7 +75,7 @@ let boundaries : () -> exit / state :=
       | _                                               -> failure 1
   )
 
-let reuse : () -> exit / state :=
+let reuse : () -> exit / state, diverge :=
   | () -> (
     let (room, source, body) := verifier_parts 2;
     let (larger, _, _) := verifier_parts 65536;
@@ -88,6 +90,52 @@ let reuse : () -> exit / state :=
       | (65535, 65536, part_end, bad_input) -> true
       | _                                   -> false;
     match (sizes, final, extra, eof, past, data[1], data[2]) with
-      | (true, byte_stored, bad_input, part_end, bad_input, 0, 44) -> success
+      | (true, byte_stored, bad_input, part_end, bad_input, 0, 44) -> windows ()
       | _                                                          -> failure 1
+  )
+
+// One byte crosses the boundary. The last new byte exactly fills the
+// five-byte source limit, leaving only the separator legal.
+let windows : () -> exit / state, diverge :=
+  | () -> (
+    let buf   := mut [u8 97, 98, 0, 42];
+    let part  := (5, 0);
+    let full  := next_byte (mut buf[0..3]) part 2 99;
+    let stuck := retain_suffix (mut buf[0..3]) part 3;
+    let rest  := retain_suffix (mut buf[0..3]) part 1;
+    let sizes := (window_room 64, window_room 1024, window_room 6208);
+    match (sizes, full, stuck, rest, buf[0]) with
+      | ((1024, 1024, 6208), window_end (false, 3), none, some (3, 0), 99) ->
+        last_window ()
+      | _                                                                  -> failure 1
+  )
+
+let last_window : () -> exit / state, diverge :=
+  | () -> (
+    let buf   := mut [u8 99, 0, 0, 42];
+    let part  := (3, 0);
+    let a     := next_byte (mut buf[0..3]) part 1 100;
+    let b     := next_byte (mut buf[0..3]) part 2 101;
+    let rest  := retain_suffix (mut buf[0..3]) part 1;
+    let zero  := next_byte (mut buf[0..3]) (1, 0) 1 0;
+    let over  := next_byte (mut buf[0..3]) (1, 0) 1 102;
+    let eof   := next_byte (mut buf[0..3]) (1, 0) 1 4294967295;
+    let valid := match (a, b, rest, buf[0], buf[3]) with
+      | (reading 2, window_end (false, 3), some (1, 0), 101, 42) -> true
+      | _                                                        -> false;
+    match (valid, zero, over, eof) with
+      | (true, window_end (true, 1), rejected_byte, rejected_byte) -> body_end ()
+      | _                                                          -> failure 1
+  )
+
+let body_end : () -> exit / state :=
+  | () -> (
+    let buf  := mut [u8 97, 42];
+    let part := (1, 4294967295);
+    let last := next_byte (mut buf[0..1]) part 0 0;
+    let bad  := next_byte (mut buf[0..1]) part 1 99;
+    let end  := next_byte (mut buf[0..1]) part 1 4294967295;
+    match (last, bad, end, buf[0], buf[1]) with
+      | (reading 1, rejected_byte, window_end (true, 1), 0, 42) -> success
+      | _                                                       -> failure 1
   )

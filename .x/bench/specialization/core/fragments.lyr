@@ -6,6 +6,7 @@ let env.core.(
   effect.(diverge, state),
   mem.(mut, ref),
   num.(u8, u32),
+  option.(none, option, some),
 )
 
 let {pub} count : ref (slice u8) -> ref (slice u8) -> u32 -> u32 / diverge :=
@@ -82,3 +83,47 @@ let {pub} take_part :
   | data (limit, stop) i c when i < limit ∨ ((i = limit) ∧ (c = stop)) ->
     take_byte data stop i c
   | _ _ _ _ -> bad_input
+
+// The source can span many windows. Its byte limit is independent of
+// the storage needed to check the emitted program in one piece.
+let {pub} window_room : u32 -> u32 :=
+  | ceiling when 1024 < ceiling -> ceiling
+  | _                           -> 1024
+
+let {pub} read_step := (
+  | rejected_byte
+  | reading    u32
+  | window_end (bool, u32)
+)
+
+// Only the NUL-delimited source can continue into another window.
+// Even when the body fills its buffer it needs one more read for EOF.
+let {pub} next_byte : mut (slice u8) -> (u32, u32) -> u32 -> u32 -> read_step / state :=
+  | data (limit, stop) i c -> (
+    match take_part data (limit, stop) i c with
+      | bad_input -> rejected_byte
+      | part_end  -> window_end (true, i)
+      | byte_stored when (stop = 0) ∧ (i + 1 = slice.len data) ->
+        window_end (false, i + 1)
+      | byte_stored -> reading (i + 1)
+  )
+
+// Keep the longest possible unfinished marker. Copy forward because
+// the source starts strictly after the destination. Charge only the
+// discarded bytes against the limit as the next cursor includes keep.
+let {pub} retain_suffix :
+  mut (slice u8) -> (u32, u32) -> u32 -> option (u32, u32) / state, diverge :=
+  | data (limit, 0) keep when keep < slice.len data ∧ slice.len data ≤ limit -> (
+    let dropped := slice.len data - keep;
+    shift data dropped 0;
+    some (limit - dropped, 0)
+  )
+  | _ _ _ -> none
+
+let shift : mut (slice u8) -> u32 -> u32 -> () / state, diverge :=
+  | data from i when i < slice.len data ∧ from < slice.len data -> (
+    let c := data[from];
+    data[i] := c;
+    shift data (from + 1) (i + 1)
+  )
+  | _ _ _ -> ()

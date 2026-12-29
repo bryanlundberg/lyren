@@ -19,11 +19,51 @@ let {pub} checked_source :
   (shape, version, u32) -> ref (slice u8) -> u32 -> ref (slice u8) -> ref (slice u8) ->
     ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> bool / diverge :=
   | (kind, form, n) data end apply direct idle choice positive -> (
-    let counts := match form with
-      | generic  -> tally data end apply  idle choice positive
-      | concrete -> tally data end direct idle choice positive;
+    let counts := source_tally form data end apply direct idle choice positive;
     valid_source kind form n counts
   )
+
+let source_tally :
+  version -> ref (slice u8) -> u32 -> ref (slice u8) -> ref (slice u8) ->
+    ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    (u32, u32, u32, u32) / diverge :=
+  | generic data end apply _ idle choice positive   ->
+    tally data end apply idle choice positive
+  | concrete data end _ direct idle choice positive ->
+    tally data end direct idle choice positive
+
+// A marker of length n can start at most n - 1 bytes before a boundary.
+// Subtract matches wholly inside that prefix. A match crossing the
+// boundary then contributes exactly once, even if it overlaps another.
+let {pub} source_window :
+  version -> ref (slice u8) -> (u32, u32) -> (u32, u32, u32, u32) -> ref (slice u8) ->
+    ref (slice u8) -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    (u32, (u32, u32, u32, u32)) / diverge :=
+  | form data (prefix, end) previous apply direct idle choice positive -> (
+    let call := match form with
+      | generic  -> slice.len apply
+      | concrete -> slice.len direct;
+    let first := larger call (slice.len idle);
+    let last  := larger (slice.len choice) (slice.len positive);
+    let keep  := larger 1 (larger first last) - 1;
+    let all   := source_tally form data end    apply direct idle choice positive;
+    let seen  := source_tally form data prefix apply direct idle choice positive;
+    (keep, add_new previous all seen)
+  )
+
+let add_new :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) ->
+    (u32, u32, u32, u32) :=
+  | (calls, idle, choices, yes) (a, b, c, d) (old_a, old_b, old_c, old_d) -> (
+    calls + (a - old_a),
+    idle + (b - old_b),
+    choices + (c - old_c),
+    yes + (d - old_d)
+  )
+
+let larger : u32 -> u32 -> u32 :=
+  | a b when b < a -> a
+  | _ b            -> b
 
 // Reject a wrong prefix before scanning for the four remaining fragments.
 let {pub} checked_body :

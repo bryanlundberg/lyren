@@ -1,3 +1,4 @@
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes)
@@ -15,10 +16,11 @@ let check_case : (shape, version, u32, u32) -> u32 :=
   | (kind, form, depth, n) -> (
     let bounds := limits kind depth n;
     let (_, _, _, ceiling) := bounds;
-    let (room, source, body) := verifier_parts ceiling;
-    let data := alloc room;
-    let _    := check_source (kind, form, n) data (read_until data source 0);
-    let used := read_until data body 0;
+    let (_, source, body) := verifier_parts ceiling;
+    let data := alloc (window_room ceiling);
+    let _    := check_source (kind, form, n) data source 0 (0, 0, 0, 0);
+    let (complete, used) := read_until data body 0;
+    let _ := require complete;
     let (roots, leaves, branches, named, end) := check_body bounds data used;
     let _   := check_values (begin_values kind n);
     let row := alloc 66;
@@ -27,23 +29,30 @@ let check_case : (shape, version, u32, u32) -> u32 :=
     emit_bytes row len 0
   )
 
-// A smaller input can produce exactly the same result, especially if a
-// generator change drops unused declarations or pre-shares the repeated tree.
-let check_source : (shape, version, u32) -> bytes -> u32 -> u32 :=
-  | args b end -> (
-    let generic_call := "(apply u32 step x ";
-    let valid        := checked_source args b end generic_call "(step x " "let idle"
-      "(or_default " " true)";
-    require valid
+// Leave the body unread until all four source counts agree.
+let check_source :
+  (shape, version, u32) -> bytes -> (u32, u32) -> u32 ->
+    (u32, u32, u32, u32) -> u32 :=
+  | args b part prefix counts -> (
+    let (kind, form, n) := args;
+    let (last, end) := read_until b part prefix;
+    let apply := "(apply u32 step x ";
+    let (keep, total) := source_window form b (prefix, end) counts apply "(step x "
+      "let idle" "(or_default " " true)";
+    match last with
+      | true  -> require (valid_source kind form n total)
+      | false -> (
+        let (valid, next) := retain_suffix b part keep;
+        let _ := require valid;
+        check_source args b next keep total
+      )
   )
 
-// A NUL separates the dependent source from the emitted S0. Neither
-// grammar accepts a raw NUL. Require the separator even on early EOF.
-let read_until : bytes -> (u32, u32) -> u32 -> u32 :=
-  | b part i -> match take_part b part i (read 0) with
-    | part_end    -> i
-    | byte_stored -> read_until b part (i + 1)
-    | bad_input   -> write 256
+let read_until : bytes -> (u32, u32) -> u32 -> (bool, u32) :=
+  | b part i -> match next_byte b part i (read 0) with
+    | window_end result -> result
+    | reading next      -> read_until b part next
+    | rejected_byte     -> (false, write 256)
 
 // The pass names locals vN. Count all other declarations as roots.
 let check_body :
