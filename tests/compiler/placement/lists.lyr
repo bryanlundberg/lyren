@@ -14,17 +14,82 @@ let replay_lists : bytes -> bytes -> bytes -> u32 :=
     let folder := append_bytes dir "placement-lists";
     let paths  := append_bytes dir "placement-paths";
     let names  := append_bytes dir "placement-names";
-    let _ := tool dir (arg ("/bin/mkdir", arg ("-p", arg (folder, no_args)))) "/dev/null"
-      (append_bytes dir "stdout") 0;
-    let _  := files_in dir list_folder "*.txt" "%p\\n" paths;
+    let make   := arg ("/bin/mkdir", arg ("-p", arg (folder, no_args)));
+    let _      := tool dir make "/dev/null" (append_bytes dir "stdout") 0;
+    let _      := files_in dir list_folder "*.txt" "%p\\n" paths;
+    let all    := read_text paths 16384;
+    let total  := lines_in all 0 0;
+    let code   := start_groups dir generator buffer all folder total group_count;
+    let _      := match code with
+      | 0 -> 0
+      | _ -> unexpected "placement value lists" " exit " code;
     let fd := checked (open_file names 577 384) names;
-    let _  := replay_paths dir generator buffer (read_text paths 16384) folder fd 0;
+    let _  := collect_names dir buffer fd group_count;
     let _  := checked (host_close fd) names;
     let _  := none_missing dir names;
     let _  := same_folders dir folder;
     let _  := show (digits (lines_in (read_text names 65536) 0 0));
     show " value programs passed\n"
   )
+
+// Split the sorted paths at line boundaries. Wait for every group before
+// checking its output, even if one of the children fails.
+let group_count := 4
+
+let start_groups : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | dir generator buffer paths folder total n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let pid := host_fork 0;
+      match pid with
+        | 0 -> (
+          let first := after_lines paths 0 (total * (n - 1) / group_count);
+          let last  := after_lines paths 0 (total * n / group_count);
+          let part  := span_bytes paths first last;
+          let _     := group dir generator buffer part folder n;
+          process_exit 0
+        )
+        | _ -> (
+          let rest := start_groups dir generator buffer paths folder total (n - 1);
+          match exit_code pid with
+            | 0    -> rest
+            | code -> code
+        )
+    )
+
+let after_lines : bytes -> u32 -> u32 -> u32 :=
+  | paths i n -> match n with
+    | 0 -> i
+    | _ -> after_lines paths (line_stop paths i + 1) (n - 1)
+
+let group : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir generator buffer paths folder n -> (
+    let own  := group_dir dir n;
+    let make := arg ("/bin/mkdir", arg ("-p", arg (own, no_args)));
+    let _    := expect_exit (spawn make "/dev/null" "/dev/null" "/dev/null" false)
+      0 own;
+    let tail    := arg (append_bytes dir "placement-collect", arg (own, no_args));
+    let more    := arg (append_bytes dir "placement-parse", tail);
+    let filters := arg (append_bytes dir "compact", more);
+    let copy    := arg ("/bin/cp", arg (append_bytes dir "c0-wide", filters));
+    let _       := tool own copy "/dev/null" "/dev/null" 0;
+    let path    := append_bytes own "names";
+    let fd      := checked (open_file path 577 384) path;
+    let _       := replay_paths own generator buffer paths folder fd 0;
+    checked (host_close fd) path
+  )
+
+let group_dir : bytes -> u32 -> bytes :=
+  | dir n -> append_bytes dir (append_bytes "values-" (append_bytes (digits n) "/"))
+
+// Join the lists of names in the same order as the paths.
+let collect_names : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | dir buffer fd n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := collect_names dir buffer fd (n - 1);
+      source_part fd buffer (append_bytes (group_dir dir n) "names")
+    )
 
 // Each list has a child, whose buffers leave with it.
 let replay_paths : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -159,8 +224,9 @@ let exit_code : u32 -> u32 :=
 let files_in : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
   | dir folder form line output -> (
     let found := append_bytes dir "placement-unsorted";
-    let named := arg ("-name", arg (form, arg ("!", arg ("-name", arg (".*",
-      arg ("-printf", arg (line, no_args)))))));
+    let print := arg ("-printf", arg (line, no_args));
+    let shown := arg ("!", arg ("-name", arg (".*", print)));
+    let named := arg ("-name", arg (form, shown));
     let words := arg ("/usr/bin/find", arg (folder, named));
     let _     := tool dir words "/dev/null" found 0;
     let order := arg ("/usr/bin/env", arg ("LC_ALL=C", arg ("sort", no_args)));

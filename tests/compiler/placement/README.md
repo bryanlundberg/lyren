@@ -265,6 +265,12 @@ of the same unit. A `library_` program imports a module of
 first word of its name, and the names in a list rise. [lists.lyr](lists.lyr) checks
 this, finds each program that no list names and says how many ran.
 
+Four processes replay consecutive groups of the sorted list paths. Each has a
+private directory for the intermediate files and writes only the lists in its
+group. They share the generator. After all four succeed, the parent joins their
+files of names in path order, checks for missing programs and compares the
+whole directory of observed lists with the expected one.
+
 To add a program, write `values/NAME.lyr` and, unless it is refused, `values/NAME.out`.
 Put its line into `lists/WORD.txt`, where WORD is the name up to the first underscore, at
 its place in the order of the names. A new word gets a new file, which the replay finds.
