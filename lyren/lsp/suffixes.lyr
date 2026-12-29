@@ -1,0 +1,79 @@
+// Advice for the name bytes after a numeral in an error token (N15).
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+// A prefix minus belongs to the number, unlike the infix minus of x-1i8.
+// Keep the sign inside the application, since i8 128 loses the sign of
+// -128i8 and exceeds the bound. The largest u128 has 39 decimal digits.
+let put_suffix_advice : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | out b parent start stop end -> match true with
+    | _ when opposite (type_suffix b stop end) -> 0
+    | _ when 39 < stop - start ->
+      put_text out ". Use an expected type instead of a suffix" 0
+    | _ when node_with b parent tree_prefix 45 -> match source_byte b stop with
+      | 117 -> put_text out ". Use an expected type instead of an unsigned suffix" 0
+      | _   -> typed_example out b start stop end true
+    | _ -> typed_example out b start stop end false
+
+let typed_example : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | out b start stop end minus -> match example_fits b start stop end minus with
+    | true  -> put_example out b start stop end minus
+    | false -> (
+      let _ := put_text out ". This value does not fit " 0;
+      let _ := put_span out b stop end;
+      put_text out ". Use an expected type instead of a suffix" 0
+    )
+
+// The sign can be separated by space. Count the magnitude in the token
+// and apply the sign of the enclosing prefix, as numeral_integer does for
+// a contiguous numeral. Float examples do not have an integer bound.
+let example_fits : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b start stop end minus -> (
+    let suffix := (syntax_source_base + stop, syntax_source_base + end);
+    match number_width b suffix with
+      | 0     -> true
+      | width -> (
+        let (found, bits, single) := numeral_size b (numeral_buffer 0) start stop;
+        let most := match source_byte b stop with
+          | 117          -> width
+          | _ when minus -> signed_most negative width single
+          | _            -> signed_most positive width single;
+        match found with
+          | 0 -> opposite (most < bits)
+          | _ -> false
+      )
+  )
+
+let put_example : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | out b start stop end minus -> (
+    let _ := put_text out ". Write " 0;
+    let _ := put_span out b stop end;
+    let _ := match minus with
+      | true  -> put_text out " (-" 0
+      | false -> put_byte out 32;
+    let _ := put_span out b start stop;
+    let _ := match minus with
+      | true  -> put_byte out 41
+      | false -> 0;
+    put_text out ", or use an expected type" 0
+  )
+
+// Only suggest a fixed-width name from env.core.num (chapter 17).
+let type_suffix : bytes -> u32 -> u32 -> bool :=
+  | b i end -> (
+    let choices := "u8 u16 u32 u64 u128 i8 i16 i32 i64 i128 f32 f64";
+    suffix_in b i (end - i) choices 0
+  )
+
+let suffix_in : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
+  | b i width choices from -> (
+    let stop  := word_end choices from (size choices);
+    let found := match stop - from = width with
+      | true  -> same_word b choices i from stop
+      | false -> false;
+    match stop with
+      | _ when found               -> true
+      | _ when stop = size choices -> false
+      | _                          -> suffix_in b i width choices (stop + 1)
+  )
