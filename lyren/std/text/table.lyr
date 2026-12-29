@@ -12,6 +12,7 @@ let env.package.encoding.little
 
 let env.package.text.rules.alignment.(cell_size, escape_cell, mark, padding)
 let {pub} env.package.text.rules.alignment.(left, middle, right, side)
+let env.package.text.rules.byte_runs.(line_end)
 let env.package.text.ascii
 let env.package.text.copy
 let env.package.text.list
@@ -93,12 +94,14 @@ let cells_from : layout -> [side] -> [bytes] -> u32 -> [bytes] -> [bytes] :=
       cells_from plan others rest (column + 1) [cell, ..done]
 
 let placed : side -> u32 -> bytes -> u32 -> bytes :=
-  | where width text own ->
-    let (front, back) := padding where (width - own)
-    match front with
-      | 0               -> copy.append text (copy.filled 32 back)
-      | _ when back = 0 -> copy.append (copy.filled 32 front) text
-      | _               -> copy.concat [copy.filled 32 front, text, copy.filled 32 back]
+  | where width text own -> match width - own with
+    | 0    -> text
+    | free ->
+      let (front, back) := padding where free
+      let cell := alloc (size text + free)
+      let at   := copy.fill cell 32 front 0 |> copy.into cell text
+      let _    := copy.fill cell 32 back at
+      cell
 
 let side_of : [side] -> (side, [side]) :=
   | sides -> match sides with
@@ -174,8 +177,19 @@ let are_printable : [bytes] -> bool :=
 // The rows with a row for each line of their cells.
 let unfolded : [[bytes]] -> [[bytes]] -> [[bytes]] :=
   | rows done -> match rows with
-    | []              -> turned done []
-    | [cells, ..rest] -> lines_in cells [] |> unfold done |> unfolded rest
+    | [] -> turned done []
+    | [cells, ..rest] -> match single_line cells with
+      | true  -> unfolded rest [cells, ..done]
+      | false -> lines_in cells [] |> unfold done |> unfolded rest
+
+// With no LF the first line is the cell itself, even for an empty
+// cell or a trailing CR. The final join copies every borrowed byte.
+let single_line : [bytes] -> bool :=
+  | cells -> match cells with
+    | [] -> true
+    | [cell, ..rest] -> match line_end cell 0 = size cell with
+      | true  -> single_line rest
+      | false -> false
 
 // Each cell as a list of its lines.
 let lines_in : [bytes] -> [[bytes]] -> [[bytes]] :=
