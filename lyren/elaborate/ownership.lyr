@@ -555,12 +555,16 @@ let synth_piped : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
         | _ -> head_type b e head braces
       | _ when opposite (argument = braces) -> 0
       | _ -> (
-        // As in f x, a bare stage in x |> f requires a function. Start counting
-        // calls here, but leave the use of f to apply_input after checking x.
+        // Start counting calls here. The use of the stage still follows
+        // the input in apply_input.
         let at := node_start b head;
-        let _  := match argument = input with
-          | true  -> applied_input b e (local - 1) at
-          | false -> 0;
+        let ty := binding_type e (local - 1);
+        let _  := match awaits e ty with
+          | false -> 0
+          | true  -> (
+            let _ := applied_input b e (local - 1) at;
+            suggest_stage b e (resolve e ty) argument input at
+          );
         local_callee b e (local - 1) at
       ));
     let _ := store_word e 64 (load_word e 60);
@@ -571,6 +575,21 @@ let synth_piped : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | 0 -> (0, unsupported e missing_expression (node_start b head))
       | _ -> (callee, apply_call b e head callee argument input)
   )
+
+// In y |> f x the result of f x must itself take y. Follow the written
+// arguments up to the input, as apply_argument does in a direct call.
+// Only the shape of the function travels ahead of the input.
+let suggest_stage : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e arrow argument input at -> match true with
+    | _ when argument = input   -> 0
+    | _ when elaborate_failed e -> 0
+    | _ when opposite (type_kind e arrow = type_arrow) -> 0
+    | _ when opposite (elaborate_step e at)            -> 0
+    | _ -> (
+      let result := type_second e arrow;
+      let _      := suggest_function e result at 0;
+      suggest_stage b e (resolve e result) (next_sibling b argument) input at
+    )
 
 // Check the input against the last input that the callee takes, then the
 // uses of the callee and of its written arguments, which come before the
