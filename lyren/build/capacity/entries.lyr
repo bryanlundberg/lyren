@@ -446,8 +446,7 @@ let {pub} has_key : u32 := 5
 
 let {pub} is_gone : u32 := 6
 
-// A key may arrive before its product. Set its flag once and keep
-// accumulating the sizes of all files with that owner.
+// Accumulate every file size without clearing a key that came first.
 let {pub} record_file :
   mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool -> bool / state :=
   | cells row start length kib key when row < div (slice.len cells) (columns * 4) -> (
@@ -463,8 +462,7 @@ let {pub} record_file :
   )
   | _ _ _ _ _ _ -> false
 
-// A lookup may return a free row. No note or graph reference can
-// create an entry there.
+// A note or graph reference cannot create an entry in a free row.
 let {pub} entry_mark := (
   | use_number u32
   | active_target
@@ -473,11 +471,10 @@ let {pub} entry_mark := (
 let {pub} mark_present : mut (slice u8) -> u32 -> entry_mark -> bool / state :=
   | cells row mark when row < div (slice.len cells) (columns * 4) -> (
     let at := row * columns * 4;
-    match word_at cells (at + name_size * 4) with
-      | 0 -> ()
-      | _ -> match mark with
-        | use_number n  -> put_word cells (at + last_note * 4) n
-        | active_target -> put_word cells (at + in_graph  * 4) 1;
+    match mark with
+      | _ when word_at cells (at + name_size * 4) = 0 -> ()
+      | use_number n  -> put_word cells (at + last_note * 4) n
+      | active_target -> put_word cells (at + in_graph  * 4) 1;
     true
   )
   | _ _ _ -> false
@@ -491,8 +488,7 @@ let {pub} release_entry : mut (slice u8) -> u32 -> option u32 / state :=
   )
   | _ _ -> none
 
-// Every writer checks the entire row first. Keep the low byte first,
-// as in word_at.
+// Every writer checks the row first. Store the low byte first as in word_at.
 let put_word : mut (slice u8) -> u32 -> u32 -> () / state :=
   | cells at value when 4 ≤ slice.len cells ∧ at ≤ slice.len cells - 4 -> (
     cells[at] := u8 (rem value 256);
@@ -503,15 +499,11 @@ let put_word : mut (slice u8) -> u32 -> u32 -> () / state :=
   )
   | _ _ _ -> ()
 
-// Iterate rows by index. A new record for every occupied row takes
-// space away from the paths in the reply. The row count marks the end.
+// Return the row count at the end. Allocating a record per row limits output.
 let {pub} next_entry : ref (slice u8) -> u32 -> u32 :=
-  | cells cursor -> (
-    let rows := div (slice.len cells) (columns * 4);
-    match cursor with
-      | _ when cursor < rows -> scan_entries (rows - cursor) cells cursor
-      | _                    -> rows
-  )
+  | cells cursor -> match div (slice.len cells) (columns * 4) with
+    | rows when cursor < rows -> scan_entries (rows - cursor) cells cursor
+    | rows -> rows
 
 let scan_entries : u32 -> ref (slice u8) -> u32 -> u32 :=
   | 0 _ row -> row
@@ -519,16 +511,14 @@ let scan_entries : u32 -> ref (slice u8) -> u32 -> u32 :=
     | 0 -> scan_entries (left - 1) cells (row + 1)
     | _ -> row
 
-// Both find_row and next_entry identify complete rows. Return zero
-// outside the table, as for an empty row.
+// A missing row reads as zero, like an empty row.
 let {pub} entry_word : ref (slice u8) -> u32 -> u32 -> u32 :=
   | cells row column
     when column < columns ∧ row < div (slice.len cells) (columns * 4) ->
       word_at cells ((row * columns + column) * 4)
   | _ _ _ -> 0
 
-// The marker belongs to the whole entry, but only its key waits
-// until every ordinary path has been printed.
+// Only the key waits until all ordinary paths have been printed.
 let {pub} action := (
   | keep_file
   | print_now
@@ -537,12 +527,22 @@ let {pub} action := (
 
 let {pub} file_action : ref (slice u8) -> u32 -> bool -> action :=
   | cells row key -> match entry_word cells row is_gone with
-    | 0 -> keep_file
-    | _ -> (
-      match key with
-        | true  -> key_last
-        | false -> print_now
-    )
+    | 0          -> keep_file
+    | _ when key -> key_last
+    | _          -> print_now
+
+// Once eviction is decided, lookups no longer read has_key. Use
+// that column as a stack of path offsets, one slot per listed key.
+// There are more rows than files, even when one key appears twice.
+let {pub} defer_key : mut (slice u8) -> u32 -> u32 -> u32 / state :=
+  | cells count path when count < div (slice.len cells) (columns * 4) -> (
+    put_word cells ((count * columns + has_key) * 4) path;
+    count + 1
+  )
+  | _ _ _ -> 4294967295
+
+let {pub} key_start : ref (slice u8) -> u32 -> u32 :=
+  | cells index -> entry_word cells index has_key
 
 // The module boundary cannot accept a mutable mark buffer alongside
 // the table. Return the next note and the number of rows still to scan.
