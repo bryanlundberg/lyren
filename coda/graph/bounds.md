@@ -161,6 +161,35 @@ In `counts` the two shift counts can have different high bits, but both
 end in 00101. In `variable` the right shift can instead be by 2 or 3.
 For an input of 8 the final result can be 16 or 8. Keep both shifts.
 
+### Recovering an index
+
+In the other direction, `(i * k) /u k` gives i when k is positive
+and the unsigned product fits. This includes strides such as 12.
+Interpret each shift with a known effective count as its power of two.
+For a variable stride the multiplication must use the divisor itself.
+Two inputs with the same range can still differ on the same execution.
+
+At the division, take the greatest possible index and stride. Check
+the product of these bounds with [the same test](bounds.lyr) that
+computes a product interval. Multiplying first and inspecting the
+result would miss overflow. For example, twice 2147483648 wraps to zero.
+The [proof](../rules/fold.lyr) needs the bound before the wrap.
+
+In [scaled_indices](../../tests/compiler/coda/graph/modules/scaled_indices.coda),
+`path` computes the product before the guard. Only the arm below
+1431655766 can divide out the factor 3. The last safe product is
+4294967295. The next one wraps to 2 and gives 0 on division. In
+`loop` recovering the index exposes the loop guard again, so the
+second check goes away. In `possible` the stride can be zero. Keep
+the division even though the product always fits.
+
+To time the loop with a variable stride, keep just `loop`, add a second
+i32 parameter and take its low byte with bit zero set, as in `stride`.
+Mask the first argument with 8388607. Replace the multiplication by
+four and the shift by a multiplication and an unsigned division by the
+stride. Run with 8388607 turns. For every second argument the result
+must be the low word of 8388607 × 8388606 / 2.
+
 ## Scaled indices
 
 Multiplying by a power of two shifts both masks left. A bit shifted

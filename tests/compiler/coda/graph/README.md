@@ -537,8 +537,8 @@ Check the [emitted loops](modules/lane_residues_less.coda), the last
 word and the scalar tail. See [shared tests](loops.md#shared-tests) for the limit.
 
 In [apart](apart.lyr) `x23` both `fold` and `ranges` recover 23 × 15,000 addresses.
-[Indices](modules/aligned_indices.coda) test joins, loops and traps.
-[Shifts](modules/aligned_shifts.coda) test the low five count bits.
+[Indices](modules/aligned_indices.coda) and [shifts](modules/aligned_shifts.coda)
+test alignment. [Scaling](modules/scaled_indices.coda) tests overflow and strides.
 
 [kept.lyr](kept.lyr) reads [calls](modules/calls.coda) with a 66-byte limit on functions
 whose blocks the verifier can save. It restores `even` at a different address. At

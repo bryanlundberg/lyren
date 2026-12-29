@@ -1,7 +1,7 @@
 // Facts that belong to an SSA definition, including a block input. Only
 // the bounds in notes may change along the dominator walk. A narrower
 // bound can inform a new result or an edge, never change its operand here.
-let env.core.bool.(true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -214,6 +214,63 @@ let aligned : bytes -> u32 -> u32 -> u32 :=
     match may with
       | 0 -> p + 1
       | _ -> 0
+  )
+
+// In the other direction the product must fit before wrapping. The
+// caller excludes zero divisors. Look up a shift count only after
+// finding a candidate. Return the index plus one or zero as in unscaled.
+let {pub} index : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p op d low high -> match stand.meaning_of p with
+    | stand.known -> 0
+    | stand.other_value -> match stand.definition b p with
+      | 0  -> 0
+      | at -> match cells.load b at with
+        | 3  -> from_product b at op d low high
+        | 11 -> from_product b at op d low high
+        | _  -> 0
+
+let from_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at op d low high -> (
+    let x     := cells.load b (at + 2) |> stand.resolve b;
+    let y     := cells.load b (at + 4) |> stand.resolve b;
+    let scale := cells.load b at;
+    match op with
+      | 12                -> by_factor b scale x y (shift_unit b d)
+      | 4 when low = high -> by_factor b scale x y low
+      // Equal ranges do not imply equal factors. For a variable
+      // stride require the very same value on both operations.
+      | 4 when scale = 3 -> match d with
+        | _ when d = y -> exact_index b x high
+        | _ when d = x -> exact_index b y high
+        | _            -> 0
+      | _                -> 0
+  )
+
+let by_factor : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scale x y k -> match k with
+    | 0 -> 0
+    | _ when scale = 11  -> match shift_unit b y with
+      | n when n = k -> exact_index b x k
+      | _            -> 0
+    | _ when fixed b y k -> exact_index b x k
+    | _ when fixed b x k -> exact_index b y k
+    | _                  -> 0
+
+let fixed : bytes -> u32 -> u32 -> bool :=
+  | b x k -> (
+    let (low, high) := interval b x;
+    match low - high with
+      | 0 -> low = k
+      | _ -> false
+  )
+
+// Use the path to the division, even for a product before the guard.
+let exact_index : bytes -> u32 -> u32 -> u32 :=
+  | b x k -> (
+    let (_, high) := interval b x;
+    match bounds.product high k with
+      | bounds.exact _  -> x + 1
+      | bounds.too_much -> 0
   )
 
 // For an xor or sum of two interval prefixes, bounds.result already

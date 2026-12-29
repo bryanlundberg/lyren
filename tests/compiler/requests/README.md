@@ -42,7 +42,7 @@ words of negative numbers, `signed_sum` adds one to the greatest number, and
 programs come last.
 
 Seven more processes check the [rules of the optimizer](../../../coda/rules/README.md)
-behind the laws of words, and 19 [rewrites](../../dependent/rules/) that are wrong. The
+behind the laws of words, and 20 [rewrites](../../dependent/rules/) that are wrong. The
 texts of a process have room for 64 KiB together, so the replay leaves the comments of laws
 and rules out and each space that keeps no two words apart.
 
@@ -59,6 +59,7 @@ and rules out and each space that keeps no two words apart.
 | `missed_cross` | Dropping the product of the slopes predicts that 1 times 3 is even |
 | `partial_alignment` | Rounding to a multiple of 8 can change a multiple of 4 |
 | `unequal_counts` | A left shift by two cannot undo an unsigned right shift by three |
+| `wrapped_index` | Doubling an index can wrap even if the index fits |
 | `half_long`, `right_wide` | A half that is a whole word |
 | `full_turn` | A shift by the width as a product |
 | `sign_lost` | `shr_s` as `shr_u` for a word that can have the sign |
