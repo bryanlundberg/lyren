@@ -1,38 +1,59 @@
 let env.core.(
-  array.(vec),
+  array.(slice, vec),
   bool.(bool, false, true),
-  effect.(fail, state),
-  mem.(alloc, arena, mut),
+  effect.(diverge, fail, state),
+  mem.(alloc, arena, mut, ref),
   num.(u8, u32),
   option.(none, some),
 )
-let env.samples.(keep_time, native_readings, scale_readings)
+let env.samples.(keep_time, native_launch, native_readings, scale_readings)
 let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
 
 let storage := arena 2048
 
-let main : () -> exit / alloc, fail problem, state :=
+let main : () -> exit / alloc, fail problem, state, diverge :=
   | () -> (
     let data : vec u8 := mut (vec.empty_in storage ());
     slot 0        0     data;
     slot 16909060 0     data;
     slot 23       65536 data;
+    slot 0        0     data;
     match vec.len data with
-      | 108 -> (
-        let rows  := data[0..108];
-        let skip  := native_readings rows 0;
-        let na    := native_readings rows 36;
-        let last  := native_readings rows 72;
-        let short := native_readings data[0..107] 72;
-        let past  := native_readings rows 4294967295;
-        let first := match (skip, na) with
+      | 144 -> (
+        let schedule := rotation data[0..144];
+        let rows     := data[0..108];
+        let skip     := native_readings rows 0;
+        let na       := native_readings rows 36;
+        let last     := native_readings rows 72;
+        let short    := native_readings data[0..107] 72;
+        let past     := native_readings rows 4294967295;
+        let first    := match (skip, na) with
           | (some (0, _, _, _, _), some (16909060, 13, 2, 4294967295, 0)) -> true
           | _                                                             -> false;
-        match (first ∧ specialization (), last, short, past) with
+        match (schedule ∧ first ∧ specialization (), last, short, past) with
           | (true, some (23, 13, 2, 4294967295, 65536), none, none) -> success
           | _                                                       -> failure 1
       )
       | _   -> failure 1
+  )
+
+// Only columns one and two are available. Reaching the end of one
+// round must not start another with the previous seed.
+let rotation : ref (slice u8) -> bool / diverge :=
+  | rows -> (
+    let a    := native_launch rows 0 0;
+    let b    := native_launch rows 0 2;
+    let end  := native_launch rows 0 3;
+    let warm := match (a, b, end) with
+      | (some (0, 2, 1, 36, 16909060), some (0, 3, 2, 72, 23), none) -> true
+      | _                                                            -> false;
+    let c     := native_launch rows 2 0;
+    let d     := native_launch rows 2 1;
+    let stop  := native_launch rows 7 4;
+    let extra := native_launch rows 8 0;
+    match (c, d, stop, extra) with
+      | (some (2, 1, 2, 72, 23), some (2, 4, 1, 36, 16909060), none, none) -> warm
+      | _                                                                  -> false
   )
 
 // The first two words are a spare word and a peak of 16384 KiB. Starting

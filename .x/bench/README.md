@@ -90,7 +90,10 @@ low and high halves separately with carry. Each of its eight answers must
 match the fixed little-endian bytes before measuring the native programs.
 
 One warmup (42) precedes seven seeds (0, 1, 17, 98, 128, 203, 255).
-The starting slot rotates each round. Each timed run uses Hyperfine
+The starting slot rotates each round. The [selector](core/samples.lyr)
+skips unavailable tools and stops at each seed boundary. The driver checks
+the next seed against all three reference programs before another launch.
+Each timed run uses Hyperfine
 without a shell, with a file for stdin and a fresh empty output file.
 The driver checks the four bytes after every run. A separate checked
 launch under GNU time records peak RSS for each seed. NA means that the

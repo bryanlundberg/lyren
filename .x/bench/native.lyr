@@ -1,6 +1,6 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, size)
 
 let native : u32 -> u32 -> u32 :=
   | lyr tmp -> (
@@ -41,6 +41,40 @@ let compare_native : u32 -> u32 -> u32 :=
     let _      := extend "compare.log" header;
     let _      := csv_results t 0;
     out (file (probe_path "compare.log"))
+  )
+
+let measure_samples : bytes -> (u32, u32, u32) -> bytes -> u32 -> u32 :=
+  | t checks seeds i -> match size seeds - i with
+      | 0 -> 0
+      | _ -> (
+        let (oracle, direct, halves) := checks;
+        let seed     := slice (literal seeds) i (i + 1);
+        let input    := stage_file (literal "reports") "seed" seed;
+        let want     := run oracle input;
+        let expected := mix_answer (get (seeds, i));
+        let _        := ensure (size expected = 4) "Unknown benchmark input.\n";
+        let _        := ensure (is want expected) "Native reference differs.\n";
+        let _        := ensure (is (run direct input) expected) "Full mix differs.\n";
+        let _ := ensure (is (run halves input) expected) "Full reference differs.\n";
+        let _ := round_robin t input want i 0;
+        measure_samples t checks seeds (i + 1)
+      )
+
+let round_robin : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | t input want i j -> (
+    let (found, (_, next, _, slot, exe)) := native_launch t i j;
+    match found with
+      | false -> 0
+      | true  -> (
+        let _ := match i with
+          | 0 -> ensure (same (run exe input) want) "Incorrect warmup.\n"
+          | _ -> (
+            let ns := timed_run exe input want i;
+            let _  := ensure (keep_time t (slot + 4) i ns) "Missing native sample.\n";
+            record_peak t slot exe input want
+          );
+        round_robin t input want i next
+      )
   )
 
 let csv_results : bytes -> u32 -> u32 :=

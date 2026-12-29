@@ -1,6 +1,5 @@
-let env.core.bool.(true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(alloc, bytes)
 
 // Each slot in the table holds a program path, its peak RSS and seven
 // ascending times. Index zero is the untimed warmup.
@@ -45,23 +44,6 @@ let baseline : u32 -> bytes -> bytes -> u32 -> bytes -> u32 :=
       )
   )
 
-let measure_samples : bytes -> (u32, u32, u32) -> bytes -> u32 -> u32 :=
-  | t checks seeds i -> match size seeds - i with
-      | 0 -> 0
-      | _ -> (
-        let (oracle, direct, halves) := checks;
-        let seed     := slice (literal seeds) i (i + 1);
-        let input    := stage_file (literal "reports") "seed" seed;
-        let want     := run oracle input;
-        let expected := mix_answer (get (seeds, i));
-        let _        := ensure (size expected = 4) "Unknown benchmark input.\n";
-        let _        := ensure (is want expected) "Native reference differs.\n";
-        let _        := ensure (is (run direct input) expected) "Full mix differs.\n";
-        let _ := ensure (is (run halves input) expected) "Full reference differs.\n";
-        let _ := round_robin t input want i 0;
-        measure_samples t checks seeds (i + 1)
-      )
-
 // Little-endian answers for the warmup and seven timed inputs.
 let mix_answer : u32 -> bytes :=
   | 42  -> "\x3d\x3c\x0b\x46"
@@ -73,31 +55,6 @@ let mix_answer : u32 -> bytes :=
   | 203 -> "\xee\x39\x54\x57"
   | 255 -> "\xab\x72\x34\xd7"
   | _   -> alloc 0
-
-let round_robin : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | t input want i j -> match j with
-    | 4 -> 0
-    | _ -> (
-      let slot := 36 * ((i + j) % 4);
-      let _    := measure_one t slot input want i;
-      round_robin t input want i (j + 1)
-    )
-
-let measure_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | t slot input want i -> (
-    let exe := load_word t slot;
-    match true with
-      | _ when exe = 0 -> 0
-      | _ when i = 0   -> (
-        let output := run exe input;
-        ensure (same output want) "Incorrect warmup.\n"
-      )
-      | _ -> (
-        let ns := timed_run exe input want i;
-        let _  := insert_time t (slot + 8) (slot + 4 + i * 4) ns;
-        record_peak t slot exe input want
-      )
-  )
 
 let timed_run : u32 -> u32 -> u32 -> u32 -> u32 :=
   | exe input want index -> (
@@ -118,15 +75,6 @@ let timed_run : u32 -> u32 -> u32 -> u32 -> u32 :=
     let _      := ensure (0 < ns) "Missing wall time.\n";
     ns
   )
-
-let insert_time : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | t start i ns -> match true with
-    | _ when start = i                -> store_word t i ns
-    | _ when load_word t (i - 4) < ns -> store_word t i ns
-    | _ -> (
-      let _ := store_word t i (load_word t (i - 4));
-      insert_time t start (i - 4) ns
-    )
 
 let record_peak : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | t offset exe input want -> (
