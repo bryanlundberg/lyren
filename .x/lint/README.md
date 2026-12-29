@@ -58,7 +58,11 @@ for i in {1..39}; do
 done | "$lyr" exec .x/lint/code_width.lyr | cmp - <(printf '\0%.0s' {1..39})
 ```
 
-For individual transitions run
+Both width and order stream decimal coordinates without allocating a
+string per finding. Check the shared digit reader through the largest
+`u32` with `"$lyr" exec --dialect full .x/lint/core/check_coordinates.lyr`.
+
+For individual width transitions run
 `"$lyr" exec --dialect full .x/lint/core/check_width.lyr`.
 Run the [order rule](order.lyr) reader and row lifecycle cases separately
 so both fit the default checker budget.
