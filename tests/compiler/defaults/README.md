@@ -198,6 +198,13 @@ expected answers.
   id on a source header such as `// row x: example`, but `x:accepted`
   cannot supply the verdict for `x`.
 
+In `controls --suite` the comparator receives `--suite` for the collected
+input. Before printing the listing it checks each nonempty `neighbor`
+against a whole scenario id. The scenario can be pending. For instance,
+`logged_entry` points to `effects`. Another adjacent id cannot serve as
+the target. Run the comparator without arguments for a subset that can
+omit the referenced scenario.
+
 ## Adjacent cases
 
 | Case | Next to | Shows |
@@ -295,8 +302,10 @@ The controls also check the single-input parser and checker requests
 `I` and `C` with a NUL inside the input.
 
 After collecting the input, `--suite` runs `groups DIR/ --copies` and
-requires a quiet zero exit before checking the rows. Keeping the copy
-checks in the group runner keeps the two generated programs below
+requires a quiet zero exit before checking the rows. After verifying the pin
+listing, the controls run `groups DIR/ --destruction` and require the
+same quiet success before inspecting the last solve request. Running
+both sets of checks in the group runner keeps the two programs below
 the [generator limit](../../../lyren/generate/arena.lyr).
 The group runner stages a sample through
 `request --copy` in `DIR/defaults-sample`. A NUL and LF follow the

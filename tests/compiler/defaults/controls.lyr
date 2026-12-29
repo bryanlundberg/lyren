@@ -14,9 +14,7 @@ let env.plan.(
   verdict_only
 )
 
-let env.probes.(
-  destruction, double, expect_file, expect_output, requests, staged_request
-)
+let env.probes.(double, expect_file, expect_output, requests, staged_request)
 
 let env.stages.(verdict)
 
@@ -75,7 +73,7 @@ let pin_listing : str -> string -> exit / async, io, process :=
 // with a checker reply that lets the settler skip the whole tree.
 let pin_checks : str -> () / async, fail str, process :=
   | dir -> (
-    destruction dir;
+    check_destruction dir;
     staged_request dir "E";
     let check :=
       program "${dir}defaults-run"
@@ -85,6 +83,15 @@ let pin_checks : str -> () / async, fail str, process :=
     expect_output check "early settler exit" 0 "unsupported import@77\n";
     staged_request dir "C";
     failed_stages dir
+  )
+
+let check_destruction : str -> () / async, fail str, process :=
+  | dir -> (
+    let traces :=
+      program "${dir}defaults-groups"
+        |> with_argument "${dir}"
+        |> with_argument "--destruction";
+    expect_output traces "destruction checks" 0 ""
   )
 
 // A writer that exits 37 has already written a whole line. A failed
@@ -174,11 +181,18 @@ let control_failure : str -> exit / io :=
     failure 1
   )
 
-// Run the real listing with the same command as the controls. Send every
-// completed row and the failing id to the error stream on failure.
+// Only the full listing has a verifier and all the neighboring scenarios.
+// Send the comparator output to the error stream on failure.
 let replay : str -> string -> option string -> exit / async, io, process :=
   | path input verifier -> (
-    let command := program "${path}" |> with_input_from input;
+    let child := program "${path}" |> with_input_from input;
+    match verifier with
+      | none        -> finish_replay child none
+      | some filter -> finish_replay (child |> with_argument "--suite") (some filter)
+  )
+
+let finish_replay : command -> option string -> exit / async, io, process :=
+  | command verifier -> (
     match process.output command with
       | err _ -> failure 1
       | ok ended when ended.status = 0 -> listing verifier ended.text
@@ -225,6 +239,7 @@ let controls : str -> option string -> () / async, diverge, fail str, io, proces
     bare_id path;
     row_fields path;
     headers path;
+    scenario_links path;
     repeated_row     path;
     repeated_verdict path;
     stray_verdict path;
@@ -233,6 +248,39 @@ let controls : str -> option string -> () / async, diverge, fail str, io, proces
     framing ();
     short_replies ();
     requests request
+  )
+
+// Unlike a subset, the complete collection must include the scenario
+// itself. It can be pending, and it can come after the adjacent row.
+let scenario_links : str -> () / async, fail str, process :=
+  | path -> (
+    let row :=
+      "x accepted\n{\"id\":\"x\",\"neighbor\":\"p\",\"status\":\"accepted\"}\n";
+    let src     := "// row x\n";
+    let pending := "{\"id\":\"p\",\"scenario\":\"awaiting a fixture\"}\n";
+    let good    := "defaults: every fixture checked against its row\n";
+    check path "subset" "${row}${src}" 0 "x accepted\n${good}";
+    linked path "${row}${pending}${src}" 0 "x accepted\np pending\n${good}";
+    missing_links path row src
+  )
+
+let missing_links : str -> str -> str -> () / async, fail str, process :=
+  | path row src -> (
+    let bad      := "x replay FAIL rows: unknown scenario\n";
+    let other    := "{\"id\":\"px\",\"scenario\":\"different id\"}\n";
+    let case_row := "{\"id\":\"p\",\"neighbor\":\"x\"}\n";
+    linked path "${row}${src}" 1 "${bad}";
+    linked path "${row}${other}${src}" 1 "${bad}";
+    linked path "${row}${case_row}${src}" 1 "${bad}"
+  )
+
+let linked : str -> string -> u8 -> string -> () / async, fail str, process :=
+  | path input code expected -> (
+    let child :=
+      program "${path}"
+        |> with_argument "--suite"
+        |> with_input input;
+    expect_output child "scenario link" code expected
   )
 
 // An ordinary mismatch exits 1. Other failures and signals must retain

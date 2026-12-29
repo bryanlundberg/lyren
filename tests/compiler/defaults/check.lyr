@@ -22,11 +22,15 @@ let limit : u32 := 196608
 
 let main : () -> exit / alloc, fail oom, io, state, diverge :=
   | () -> match argument 0 with
+    | some mode when string.view mode = "--suite" -> compare true
     | some group -> fixtures (string.view group)
-    | none -> (
-      let data := mut (vec.empty_in room ());
-      read_rows data
-    )
+    | none       -> compare false
+
+let compare : bool -> exit / alloc, fail oom, io, state, diverge :=
+  | complete -> (
+    let data := mut (vec.empty_in room ());
+    read_rows data complete
+  )
 
 // The driver uses the same ordered names for the verdicts and the sources.
 // A scenario without a fixture stays out of this list and prints as pending.
@@ -42,16 +46,16 @@ let names : str -> exit / io :=
     | err _ -> failure 1
 
 // At the limit, ask for one more byte to distinguish EOF from overflow.
-let read_rows : mut (vec u8) -> exit / alloc, fail oom, io, state, diverge :=
-  | data when limit < vec.len data -> refused "input: longer than 196608 bytes"
-  | data -> match read_input_into ((limit + 1) - vec.len data) data with
+let read_rows : mut (vec u8) -> bool -> exit / alloc, fail oom, io, state, diverge :=
+  | data _ when limit < vec.len data -> refused "input: longer than 196608 bytes"
+  | data complete -> match read_input_into ((limit + 1) - vec.len data) data with
     | err _ -> refused "input: read failed"
     | ok 0  -> (
-      match with attempt (replay (vec.view data)) with
+      match with attempt (replay (vec.view data) complete) with
         | ok ()   -> success
         | err why -> refused why
     )
-    | ok _  -> read_rows data
+    | ok _  -> read_rows data complete
 
 let refused : str -> exit / io :=
   | why -> (
@@ -61,9 +65,12 @@ let refused : str -> exit / io :=
     failure 1
   )
 
-let replay : bytes -> () / io, fail str, diverge :=
-  | input -> (
+let replay : bytes -> bool -> () / io, fail str, diverge :=
+  | input complete -> (
     let (rows, fixtures, count, replies) := sections input (slice.len input);
+    match complete with
+      | true  -> links input rows rows fixtures
+      | false -> ();
     let matched := check_rows input rows rows fixtures 0;
     match count - matched with
       | 0 when replies = matched ->
@@ -71,6 +78,40 @@ let replay : bytes -> () / io, fail str, diverge :=
       | 0 -> fail "verdict: no fixture for a reply"
       | _ -> fail "fixtures: a fixture has no row or two rows"
   )
+
+// A standalone replay can omit the related scenario. In the complete
+// suite the target must be a scenario row, even if it has no fixture.
+let links : bytes -> u32 -> u32 -> u32 -> () / io, fail str, diverge :=
+  | input i rows stop when i < stop -> (
+    let end := row_end input i stop;
+    let (first, last) := row_field input (bytes "\"neighbor\"") i end;
+    match first < last with
+      | false -> ()
+      | true  -> (
+        match scenario input rows stop (first, last) with
+          | true  -> ()
+          | false -> (
+            span input (row_field input (bytes "\"id\"") i end);
+            emit (bytes " ");
+            fail "rows: unknown scenario"
+          )
+      );
+    links input (end + 1) rows stop
+  )
+  | _ _ _ _ -> ()
+
+let scenario : bytes -> u32 -> u32 -> (u32, u32) -> bool / fail str, diverge :=
+  | input i stop target when i < stop -> (
+    let end := row_end input i stop;
+    let (first, last) := row_field input (bytes "\"id\"") i end;
+    match same_part input first last target with
+      | false -> scenario input (end + 1) stop target
+      | true  -> (
+        let (start, finish) := row_field input (bytes "\"scenario\"") i end;
+        start < finish
+      )
+  )
+  | _ _ _ _ -> false
 
 let check_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 / io, fail str, diverge :=
   | input i rows fixtures matched when i < fixtures -> (
