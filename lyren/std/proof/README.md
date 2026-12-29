@@ -196,6 +196,25 @@ dependencies of `root.consequence`.
 lyr check --dependent --allow-axioms root.ac tests/dependent/library/admit_choice.lyr
 ```
 
+## Maps out of a surjection
+
+For a surjection `f : a -> b`, the law `cancel` in [choice.lyr](choice.lyr)
+shows that two functions from `b` into a set agree if they agree after
+composition with `f`. The [quotient projection](../../../tests/dependent/library/representatives.lyr)
+is surjective by induction, so this also gives extensionality on classes.
+
+[descent.lyr](descent.lyr) constructs the function on `b`. For `g : a -> c`,
+`respects f g` says that equal images under `f` give equal values of `g`.
+Given this proof and sethood of `c`, `descend` defines a map on `b` and
+`computes` identifies its value at `f x` with `g x`. See the
+[key calculation](../../../tests/dependent/library/descent.lyr)
+and the [rejected data projection](../../../tests/dependent/library/not_constant.lyr).
+
+The construction uses `extend` on each fiber. A constant function on a
+merely inhabited type has a unique value together with equations at every
+input. This pair is a proposition, so truncation can eliminate into it
+without choosing a representative.
+
 ## Subsets
 
 [subset.lyr](subset.lyr) describes a subset by a proposition for each element.
