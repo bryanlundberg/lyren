@@ -288,6 +288,39 @@ lyr=$(cat .work/boot-path)
 )
 ```
 
+Now put both chains and the cycle in **one** file. The smallest row
+in any cycle must call forward. The largest must receive a forward
+call. Only the middle group needs closure, using all calls, even the
+one from the final row. The old rule stopped after 156 of 181 findings.
+Carry the previous line number across both group boundaries.
+
+```bash
+set -eo pipefail
+lyr=$(cat .work/boot-path)
+chain() {
+  printf 'let f%d := | x -> x\n' "$1"
+  for ((i = $1 + 1; i <= $1 + 90; i++)); do
+    printf 'let f%d := | x -> f%d x\n' "$i" "$((i - 1))"
+  done
+}
+warning() {
+  printf 'L9@%d:1 Function above its first caller\t' "$1"
+  printf 'Move it below %s, which calls it first.\n' "$2"
+}
+{
+  printf 'mixed.lyr\0'
+  chain 0
+  printf 'let g := | x -> h x\nlet h := | x -> g x\n'
+  chain 91
+  printf 'let k := | x -> g x\n\0'
+} | "$lyr" exec .x/lint/order.lyr | cmp - <(
+  for i in {1..90}; do warning "$i" "f$i"; done
+  warning 92 h
+  for i in {92..181}; do warning "$((i + 2))" "f$i"; done
+  printf '\0'
+)
+```
+
 ## Replay long caller labels
 
 Check names of 79, 80 and 81 bytes, then split a two-byte character

@@ -9,41 +9,78 @@ let env.core.(
 // remains a caller but cannot itself have a later caller. Linked pairs
 // exclude self calls. With just one pair a cycle is impossible.
 let {pub} finding_range : ref (slice u8) -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | _ _ _ 0 -> (0, 0, 0)
-  | _ rows _ _ when rows < 2 -> (0, 0, 0)
-  | _ rows _ 1               -> (1, rows - 1, 0)
-  | data rows pairs calls
-    when pairs ≤ slice.len data ∧ calls ≤ div (slice.len data - pairs) 8 ->
-      bounds calls data pairs rows 0 0 calls
-  | _ rows _ calls -> (1, rows - 1, calls)
+  | data rows pairs calls -> (
+    let (first, last, active, _, _) := plan data rows pairs calls;
+    (first, last, active)
+  )
 
-// Track the smallest and largest backward targets. Without a forward
-// edge all paths strictly decrease. First callers still live in their
-// rows, so only the cycle search can omit the pairs.
-let bounds :
-  u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | 0 _ _ _ 0 _ _           -> (0, 0, 0)
-  | 0 _ _ low high active _ -> (low, high, active)
-  | left data at low high active calls -> (
-    let from := word data at;
-    let to   := word data (at + 4);
-    match to with
-      | _ when from ≤ to -> bounds (left - 1) data (at + 8) low high calls calls
+// In a cycle the smallest row must call forward and the largest
+// must receive a forward call. Only helpers between those bounds
+// need closure. Keep every pair there, including outside callers.
+// The upper bound is exclusive because the first caller is later.
+let {pub} finding_groups :
+  ref (slice u8) -> u32 -> u32 -> u32 ->
+    ((u32, u32, u32), (u32, u32, u32), (u32, u32, u32)) :=
+  | data rows pairs calls -> (
+    let (first, last, active, lo, hi) := plan data rows pairs calls;
+    match active with
+      | 0                 -> ((first, last, 0), (0, 0, 0), (0, 0, 0))
+      | _ when last < lo  -> ((first, last, 0), (0, 0, 0), (0, 0, 0))
+      | _ when hi ≤ first -> ((first, last, 0), (0, 0, 0), (0, 0, 0))
       | _ -> (
-        let start := match to with
-          | _ when to < low -> to
-          | _               -> low;
-        let stop := match to with
-          | _ when high < to -> to
-          | _                -> high;
-        bounds (left - 1) data (at + 8) start stop active calls
+        let start := match lo with
+          | _ when first < lo -> lo
+          | _                 -> first;
+        let stop := match hi with
+          | _ when last < hi -> last + 1
+          | _                -> hi;
+        ((first, start - 1, 0), (start, stop - 1, active), (stop, last, 0))
       )
   )
 
-let word : ref (slice u8) -> u32 -> u32 :=
-  | data at when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
-    let low  := u32 data[at] + 256 * u32 data[at + 1];
-    let high := u32 data[at + 2] + 256 * u32 data[at + 3];
-    low + 65536 * high
-  )
-  | _ _ -> 0
+let plan : ref (slice u8) -> u32 -> u32 -> u32 -> (u32, u32, u32, u32, u32) :=
+  | _ _ _ 0 -> (0, 0, 0, 0, 0)
+  | _ rows _ _ when rows < 2 -> (0, 0, 0, 0, 0)
+  | _ rows _ 1               -> (1, rows - 1, 0, 0, 0)
+  | data rows pairs calls
+    when pairs ≤ slice.len data ∧ calls ≤ div (slice.len data - pairs) 8 ->
+      bounds calls data pairs rows 0 rows 0 calls
+  | _ rows _ calls -> (1, rows - 1, calls, 1, rows)
+
+// Bound backward targets and forward spans independently. A graph
+// without backward targets cannot have any findings.
+let bounds :
+  u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32, u32, u32) :=
+  | left data at low high lo hi calls
+    when 0 < left ∧ 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+      let a    := u32 data[at] + 256 * u32 data[at + 1];
+      let b    := u32 data[at + 2] + 256 * u32 data[at + 3];
+      let c    := u32 data[at + 4] + 256 * u32 data[at + 5];
+      let d    := u32 data[at + 6] + 256 * u32 data[at + 7];
+      let from := a + 65536 * b;
+      let to   := c + 65536 * d;
+      match to with
+        | _ when from ≤ to -> (
+          let start := match from with
+            | _ when from < lo -> from
+            | _                -> lo;
+          let stop := match to with
+            | _ when hi < to -> to
+            | _              -> hi;
+          bounds (left - 1) data (at + 8) low high start stop calls
+        )
+        | _ -> (
+          let start := match to with
+            | _ when to < low -> to
+            | _               -> low;
+          let stop := match to with
+            | _ when high < to -> to
+            | _                -> high;
+          bounds (left - 1) data (at + 8) start stop lo hi calls
+        )
+    )
+  | 0 _ _ _   0    _  _  _     -> (0,   0,    0,     0,  0)
+  | 0 _ _ low high _  0  _     -> (low, high, 0,     0,  0)
+  | 0 _ _ low high lo hi calls -> (low, high, calls, lo, hi)
+  | _ _ _ _ _ _ _ _            -> (0, 0, 0, 0, 0)

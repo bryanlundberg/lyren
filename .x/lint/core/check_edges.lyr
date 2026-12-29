@@ -5,7 +5,7 @@ let env.core.(
   mem.(alloc, arena, mut, ref),
   num.(u8),
 )
-let env.edges.(finding_range)
+let env.edges.(finding_groups, finding_range)
 let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
 
 let storage := arena 512
@@ -28,7 +28,7 @@ let main : () -> exit / alloc, fail problem, state :=
     inspect b
   )
 
-let inspect : ref (vec u8) -> exit :=
+let inspect : ref (vec u8) -> exit / alloc, fail problem, state :=
   | b when vec.len b = 40 -> (
     let empty := finding_range b[0..40] 0   0  0;
     let one   := finding_range b[0..40] 513 16 1;
@@ -42,12 +42,49 @@ let inspect : ref (vec u8) -> exit :=
   | _                     -> failure 2
 
 // A repeated forward reference still cannot yield a later caller.
-let forward : ref (vec u8) -> exit :=
+let forward : ref (vec u8) -> exit / alloc, fail problem, state :=
   | b when vec.len b = 40 -> (
     let a := finding_range b[0..40] 513 0 2;
     let z := finding_range b[0..40] 513 4294967295 4;
     match (a, z) with
-      | ((0, 0, 0), (1, 512, 4)) -> success
+      | ((0, 0, 0), (1, 512, 4)) -> groups ()
       | _                        -> failure 3
   )
   | _                     -> failure 4
+
+// A cycle from 3 to 6 contains a shorter one. The last row calls 6,
+// which cannot reach it. Both outer findings need only their first caller.
+let groups : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in storage ());
+    put_u32 little 2 b;
+    put_u32 little 1 b;
+    put_u32 little 3 b;
+    put_u32 little 6 b;
+    put_u32 little 4 b;
+    put_u32 little 5 b;
+    put_u32 little 5 b;
+    put_u32 little 4 b;
+    put_u32 little 6 b;
+    put_u32 little 3 b;
+    put_u32 little 7 b;
+    put_u32 little 6 b;
+    split b
+  )
+
+let split : ref (vec u8) -> exit :=
+  | b when vec.len b = 48 -> (
+    let all          := finding_groups b[0..48] 7 0 6;
+    let early        := finding_groups b[0..48] 7 0 2;
+    let forward_only := finding_groups b[0..48] 7 8 2;
+    let short        := finding_groups b[0..47] 7 0 6;
+    match (all, early, forward_only, short) with
+      | (
+        ((1, 2, 0), (3, 5, 6), (6, 6, 0)),
+        ((1, 1, 0), (0, 0, 0), (0, 0, 0)),
+        ((0, 0, 0), (0, 0, 0), (0, 0, 0)),
+        ((1, 0, 0), (1, 6, 6), (7, 6, 0))
+      ) -> success
+      | _ -> failure 5
+  )
+  | _                     -> failure 6
