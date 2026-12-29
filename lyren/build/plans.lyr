@@ -152,7 +152,12 @@ let kept_plans : u32 -> u32 -> bool -> bytes :=
     let start := fields_end old 0 (plans_origin graph);
     match start with
       | 0 -> alloc 1
-      | _ -> buffer (slice old start (length old))
+      | _ -> (
+        let n     := length_only old - start;
+        let plans := alloc (n + 1);
+        let _     := read_store (old + 4 + start) plans 0 n;
+        plans
+      )
   )
 
 let plans_path : u32 -> u32 :=
@@ -168,42 +173,54 @@ let stage_plans : planning -> u32 :=
     match n with
       | 0 -> 0
       | _ -> (
-        let start  := with_fields 0 (plans_origin graph);
-        let fields := fresh_fields (plan_key planned) fresh n (length_only start);
-        match fields with
-          | [] -> 0
-          | [_, .._] -> (
-            let added := with_fields start fields;
-            stage pending (plans_path 0) (with_older_plans added plans)
+        let origin := plans_origin graph;
+        let start  := with_fields 0 origin;
+        let (stop, used) := fresh_fit fresh n (length_only start);
+        match stop = n with
+          | true  -> 0
+          | false -> (
+            let end  := plan_prefix plans 0 (most_plans - used);
+            let key  := hash_fields origin (1, 1);
+            let slot := reserve (used + end);
+            let at   := move_store (start + 4) (slot + 4) (length_only start);
+            let next := copy_fresh key fresh n stop at (alloc 4);
+            let _    := write_store next plans 0 end;
+            stage pending (plans_path 0) slot
           )
       )
   )
 
-// Two field lengths and the stamp take 24 bytes per request. Stop at
-// the first pair that cannot fit, before copying or hashing its plan.
-let fresh_fields : (u32, u32) -> bytes -> u32 -> u32 -> [u32] :=
-  | key fresh i used -> match i with
-    | 0 -> []
+// Return the cursor of the first pair that does not fit and the bytes
+// through the last one that fits. Two lengths and the stamp take 24 bytes.
+let fresh_fit : bytes -> u32 -> u32 -> (u32, u32) :=
+  | fresh i used -> match i with
+    | 0 -> (0, used)
     | _ -> (
       let request := load_word fresh (i - 4);
       let plan    := load_word fresh i;
       let end     := used + 24 + length_only request + length_only plan;
       match most_plans < end with
-        | true  -> []
-        | false -> (
-          let entry := append (literal (key_bytes key request plan)) plan;
-          [request, entry, ..fresh_fields key fresh (i - 8) end]
-        )
+        | true  -> (i, used)
+        | false -> fresh_fit fresh (i - 8) end
     )
 
-let with_older_plans : u32 -> bytes -> u32 :=
-  | added plans -> (
-    let room := most_plans - length_only added;
-    let end  := plan_prefix plans 0 room;
-    match end with
-      | 0 -> added
-      | _ -> append added (record_bytes plans 0 end)
-  )
+// Write newest first. Each request already has a length word. Write the
+// stamped length and plan directly, without reserving another record while
+// the slot is open at the end of the record file.
+let copy_fresh : (u32, u32) -> bytes -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | key fresh i stop at word -> match i with
+    | _ when i = stop -> at
+    | _ -> (
+      let request := load_word fresh (i - 4);
+      let plan    := load_word fresh i;
+      let n       := length_only plan;
+      let pos     := move_store request at (length_only request + 4);
+      let _       := store_word word 0 (n + 16);
+      let next    := write_store pos word 0 4;
+      let data    := write_store next (key_bytes key request plan) 0 16;
+      let tail    := move_store (plan + 4) data n;
+      copy_fresh key fresh (i - 8) stop tail word
+    )
 
 // Keep complete pairs in their original order. Never skip over a stale
 // first entry to reach an older plan for the same request.
