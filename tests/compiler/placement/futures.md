@@ -27,6 +27,9 @@ and the evaluator say of them.
 | task_provider | A task uses its scope's arena before and after a pause. Its caller allocates in the inner arena. | `outer+1 outer-1 outer+2 outer-2 inner+3 inner-3`, then `value 3` |
 | task_owned | An await takes the list owned by its task. | `heap+N heap-N`, then `value 3` |
 | task_moved | An await takes the list a second time. | rejected ownership at the second `made.await` |
+| task_selected | A match takes a task from `ok` or spawns another one on failure. | `value (5, 8)` |
+| task_wrapped | An attempt gives a handle as the value of its scope. | rejected region at `with` |
+| task_component | A pair contains a selected handle of the scope it leaves. | rejected region at `with` |
 | task_outlives | A task as the value of its scope. | rejected region at `with` |
 | task_alone | A spawn without a scope. | unsupported handler at `spawn` |
 | turn_arms | Tasks that pause in the arms of a match. | `log a`, `log c`, `log b`, `log a`, `log b`, `log x`, then `value (12, 7, 10)` |
@@ -61,10 +64,11 @@ logs. It reaches limit 7 at
 future_tail and leaves future_open unsupported.
 
 It accepts task_order, task_held, task_failed, task_arm, task_owned, task_provider,
-join_order, join_tasks, join_failed, join_owned and race_first, whose runs give the same
-values and logs. It also accepts race_numeral, join_arm and join_returned,
-whose verdicts are the generator's own. It rejects task_moved and task_outlives at
-the same offsets and leaves task_alone unsupported.
+task_selected, join_order, join_tasks, join_failed, join_owned and race_first.
+Their runs give the same values and logs. It also accepts race_numeral, join_arm
+and join_returned, whose verdicts are the generator's own. It rejects task_moved,
+task_outlives, task_wrapped and task_component at the same offsets and leaves
+task_alone unsupported.
 
 It accepts every turn program. It gives the same values and logs for turn_arms,
 turn_words, turn_scopes, turn_table, turn_times, turn_race, turn_join,

@@ -1,0 +1,531 @@
+// RUN.UNIT - Chapter 29. A task handle stays in its original scope.
+
+// Only the chosen handle leaves the arm.
+let selected := (
+  id := "RUN.UNIT.537",
+  law := "R022",
+  source := raw """
+    let pick : bool -> u32 / async :=
+      | flag -> with scope
+        let child := match flag with
+          | true  -> spawn (future (u32 7))
+          | false -> spawn (future (u32 8))
+        child.await
+
+    let main :=
+      | () -> (pick true, pick false)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(7, 8)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An attempt carries a handle only on its successful path.
+let protected := (
+  id := "RUN.UNIT.538",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let pick : u32 -> u32 / async :=
+      | n -> with scope
+        let child := with attempt
+          let x := need n
+          spawn (future x)
+        match child with
+          | ok t  -> t.await
+          | err e -> e
+
+    let main :=
+      | () -> (pick 2, pick 0)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(2, 7)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The selected task may already be waiting beside an earlier one.
+let selected_existing := (
+  id := "RUN.UNIT.539",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let a := spawn (future (u32 7))
+        let b := spawn (future (u32 8))
+        let t := match false with
+          | true  -> a
+          | false -> b
+        t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "8",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An attempt around a selection cannot catch the selected child failure.
+let child_failure := (
+  id := "RUN.UNIT.540",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let main :=
+      | () -> with attempt
+        with scope
+          let answer := with attempt
+            let n := need 2
+            match false with
+              | true  -> spawn (future n)
+              | false -> spawn (future (need 0))
+          match answer with
+            | ok t  -> t.await
+            | err e -> e
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "err 7",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A selected handle transfers the result of a pausing child once.
+let chosen_owner := (
+  id := "RUN.UNIT.541",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let take : box u32 -> u32 :=
+      | b -> 42
+
+    let main :=
+      | () -> with scope
+        let t := match true with
+          | true  -> spawn (
+            future (
+              give_turn ();
+              box 7
+            )
+          )
+          | false -> spawn (future (box 8))
+        take t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// The success pattern takes the handle and its owned result.
+let protected_owner := (
+  id := "RUN.UNIT.542",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let take : box u32 -> u32 :=
+      | b -> 3
+
+    let main :=
+      | () -> with scope
+        let answer := with attempt
+          let n := need 2
+          spawn (future (box n))
+        match answer with
+          | ok t  -> take t.await
+          | err e -> e
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "3",
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// An unopened result holds the completed owner until the binding ends.
+let leave_unopened := (
+  id := "RUN.UNIT.543",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> with scope
+        let answer := with attempt
+          let n := need 2
+          spawn (future (arc.new (token n)))
+        let x := spawn (future (log "other"))
+        let _ := x.await
+        log "end"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("other", "end", "closed 2"),
+    drops := ("drop", "main"),
+    destroys := ("token", "arc"),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A failing attempt leaves a submitted child on the queue.
+let body_failure := (
+  id := "RUN.UNIT.544",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let main :=
+      | () -> with scope
+        let answer := with attempt
+          let a := spawn (
+            future (
+              log "done";
+              u32 3
+            )
+          )
+          let _ := need 0
+          a
+        match answer with
+          | ok t  -> log "unexpected"
+          | err e -> log "caught ${e}"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("caught 7", "done"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A join consumes the selected link in argument order.
+let joined := (
+  id := "RUN.UNIT.545",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let t := match false with
+          | true  -> spawn (future (u32 7))
+          | false -> spawn (future (u32 8))
+        let a := spawn (future (u32 9))
+        (join (a, t)).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(9, 8)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A suspended selected task loses to a ready task of an inner scope.
+let raced := (
+  id := "RUN.UNIT.546",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> with scope
+        let t := match false with
+          | true  -> spawn (future (u32 7))
+          | false -> spawn (
+            future (
+              give_turn ();
+              u32 8
+            )
+          )
+        with scope
+          let a := spawn (future (u32 9))
+          (race (t, a)).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "9",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// An inner scope can return a handle that belongs to its parent.
+let inner_scope := (
+  id := "RUN.UNIT.547",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let a := spawn (future (u32 9))
+        let t := with scope
+          match true with
+            | true  -> a
+            | false -> a
+        t.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "9",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// No selected handle may leave its own scope.
+let match_escape := (
+  id := "RUN.UNIT.548",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        match true with
+          | true  -> spawn (future (u32 7))
+          | false -> spawn (future (u32 8))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 2, text := "with scope"),
+    message := "The task leaves its scope.",
+  ),
+)
+
+// A successful result cannot hide the scope of the task.
+let attempt_escape := (
+  id := "RUN.UNIT.549",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let main :=
+      | () -> with scope
+        with attempt
+          let n := need 2
+          spawn (future n)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 6, text := "with scope"),
+    message := "The task inside ok leaves its scope.",
+  ),
+)
+
+// The first await consumes the selected handle.
+let use_twice := (
+  id := "RUN.UNIT.550",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let t := match true with
+          | true  -> spawn (future (u32 7))
+          | false -> spawn (future (u32 8))
+        let _ := t.await
+        t.await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 7, text := "t.await"),
+    message := "The first await consumed the selected task.",
+  ),
+)
+
+// Opening a result consumes its task, even when the value is a number.
+let move_result := (
+  id := "RUN.UNIT.551",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let main :=
+      | () -> with scope
+        let answer := with attempt
+          let n := need 2
+          spawn (future n)
+        let w := match answer with
+          | ok t  -> t.await
+          | err e -> e
+        match answer with
+          | ok t  -> t.await
+          | err e -> e
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 13, text := "answer"),
+    message := "The first match moved the result.",
+  ),
+)
+
+// A loan from either arm stays live until the selected handle is consumed.
+let arm_loan := (
+  id := "RUN.UNIT.552",
+  law := "R022",
+  source := raw """
+    let main :=
+      | () -> (
+        let w := mut (u32 1);
+        with scope
+          let t := match true with
+            | true  -> spawn (future (w + 1))
+            | false -> spawn (future (u32 8))
+          w := 2
+          t.await
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 8, text := "w := 2"),
+    message := "The selected task may still read w.",
+  ),
+)
+
+// Wrapping a handle in ok keeps its loan live.
+let attempt_loan := (
+  id := "RUN.UNIT.553",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let main :=
+      | () -> (
+        let w := mut (u32 1);
+        with scope
+          let r := with attempt
+            let n := need 2
+            spawn (future (w + n))
+          w := 2
+          match r with
+            | ok t  -> t.await
+            | err e -> e
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 12, text := "w := 2"),
+    message := "The protected task may still read w.",
+  ),
+)
+
+// A success pattern and a fresh spawn can give the same handle type.
+let fallback := (
+  id := "RUN.UNIT.554",
+  law := "R022",
+  source := raw """
+    let need : u32 -> u32 / fail u32 :=
+      | 0 -> fail 7
+      | n -> n
+
+    let pick : u32 -> u32 / async :=
+      | x -> with scope
+        let r := with attempt
+          let n := need x
+          spawn (future n)
+        let child := match r with
+          | ok t  -> t
+          | err e -> spawn (future (e + 1))
+        child.await
+
+    let main :=
+      | () -> (pick 5, pick 0)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(5, 8)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Only the selected task gives up its result at the await.
+let left_owner := (
+  id := "RUN.UNIT.555",
+  law := "R022",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log :=
+      | (token n) -> log "closed ${n}"
+
+    let main :=
+      | () -> with scope
+        let a      := spawn (future (arc.new (token 1)))
+        let b      := spawn (future (arc.new (token 2)))
+        let chosen := match false with
+          | true  -> a
+          | false -> b
+        let _ := chosen.await
+        log "end"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 2", "end", "closed 1"),
+    drops := ("drop", "main", "drop", "main"),
+    destroys := ("token", "arc", "token", "arc"),
+    native := pass,
+    heap := "2",
+  ),
+)

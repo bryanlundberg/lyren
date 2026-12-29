@@ -80,6 +80,90 @@ let enter_task_path : bytes -> u32 :=
     before
   )
 
+// The variable made by spawn may belong to just one arm. Pass its
+// queue link through the group before the enclosing code reuses it.
+let carry_task : bytes -> (u32, u32) -> u32 -> (u32, u32) :=
+  | g part at -> (
+    let (ty, _) := part;
+    match true with
+      | _ when generation_failed g   -> (0, 0)
+      | _ when opposite (is_task ty) -> part
+      | _ when opposite (submitted g ty) ->
+        failed_pair (lacking g lacking_expression at)
+      | _ -> (
+        let index := ty - type_task_base;
+        let _     := match ends_draft g with
+          | true  -> keep_tasks g
+          | false -> 0;
+        (type_task_link + index, load_word g (task_record index + 12))
+      )
+  )
+
+let link_scope : bytes -> u32 -> u32 :=
+  | g ty -> load_word g (task_record (ty - type_task_link))
+
+let link_result : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b ty at -> child_type g b (type_task_base + (ty - type_task_link)) at
+
+// Different spawns may supply the same scope and result. Their actual
+// queue links arrive in the value of the match.
+let agree_links : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b agreed ty at -> match true with
+    | _ when generation_failed g            -> 0
+    | _ when opposite (is_task_link agreed) -> ty
+    | _ when opposite (is_task_link ty)     -> ty
+    | _ when opposite (link_scope g agreed = link_scope g ty)  ->
+      lacking g lacking_expression at
+    | _ when link_result g b agreed at = link_result g b ty at -> agreed
+    | _                                                        -> ty
+
+let leaves_scope : bytes -> u32 -> u32 -> bool :=
+  | g ty scope -> match true with
+    | _ when generation_failed g -> false
+    | _ when is_task ty      -> load_word g (task_record (ty - type_task_base)) = scope
+    | _ when is_task_link ty -> link_scope g ty = scope
+    | _ when opposite (holds_owner ty) -> false
+    | _ when is_outcome ty             -> leaves_scope g (part_type g ty 0) scope
+    | _ when is_product ty             -> parts_leave_scope g ty scope (part_count g ty)
+    | _                                -> false
+
+let parts_leave_scope : bytes -> u32 -> u32 -> u32 -> bool :=
+  | g ty scope count -> match count with
+    | 0 -> false
+    | _ when leaves_scope g (part_type g ty (count - 1)) scope -> true
+    | _ -> parts_leave_scope g ty scope (count - 1)
+
+let await_link : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b ty task at -> (
+    let given := link_result g b ty at;
+    match ends_draft g with
+      | true  -> (given, 0)
+      | false -> (
+        let _ := reach_submitted g (link_scope g ty) at;
+        wait_for_task g b task_waits task given false at
+      )
+  )
+
+// A group has contiguous child records. Give a selected child its own
+// reference to the queue link where the group is unpacked. During typing
+// its original spawn already accounts for the call and its effects.
+let unpack_link : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b child ty at -> (
+    let task := task_register g 12;
+    let from := task_record (ty - type_task_link);
+    let (state, known) := match ends_draft g with
+      | true  -> (task_ran, link_result g b ty at)
+      | false -> (task_waits, load_word g (from + 8));
+    let _ := keep_record g task state known (load_word g (child + 12)) 0 at;
+    match generation_failed g with
+      | true  -> 0
+      | false -> (
+        let _ := store_word g (task_record task) (link_scope g ty);
+        let _ := set_task_register g 12 (task + 1);
+        store_word g (child + 8) (type_task_base + task)
+      )
+  )
+
 // A race needs the queue even if all tasks can finish in their first
 // turn. Eagerly running every spawn would also start the losers.
 let queued_race : bytes -> u32 -> u32 -> bool :=

@@ -85,6 +85,21 @@ an awaited task or a request to finish the queue. The caller keeps the scope on
 its unwind stack until the wait ends. See the
 [nested scopes](../.x/tests/evaluation/units/task_turns.lyr).
 
+## Selected handles
+
+When a match selects a spawned task, the variable that `spawn` bound can
+disappear at the end of its arm. [queues.lyr](queues.lyr) passes the
+selected queue link out as one owned word. Its type names a task record
+for the scope and result type shared by the arms. An await reads the link
+from the value, so it always runs the selected task. A join or race builds
+a reference to that link when unpacking its children.
+
+An `attempt` can hold a link in `ok`. The success pattern takes it once.
+Dropping an unopened result releases the handle on the success path only.
+The task stays on the queue and its scope still waits for it. See the
+[selection and cleanup cases](../.x/tests/evaluation/units/task_handles.lyr)
+and the [scope exit checks](../../tests/compiler/placement/futures.md).
+
 ## Children that pause
 
 A local `join` or `race` can take futures that own [counted handles](counts.md).

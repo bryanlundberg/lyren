@@ -452,8 +452,8 @@ its value. Status 1 means it failed and already dropped what it held.
   the generator uses a [queue](turns.md#tasks-that-pause). A match arm,
   an `attempt` or the body of `with (alloc p)` can spawn or await a task
   of the enclosing scope. The child uses that scope's provider and any
-  failure ends that scope. The checker still cannot track a task returned
-  by a match or an `attempt`. A `spawn` outside a scope is unsupported
+  failure ends that scope. A match can [select a handle](turns.md#selected-handles)
+  and an `attempt` can return one in `ok`. A `spawn` outside a scope is unsupported
   `handler`. A task escaping its scope is rejected for `region`.
 - **Joins.** `join (f, g)` and `race (f, g)` keep records of the children.
   A group that owns storage keeps the futures in a movable product until

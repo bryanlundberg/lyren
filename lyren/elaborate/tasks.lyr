@@ -52,13 +52,39 @@ let tasks_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                              -> reject_because e reason_task 0 rule_region at
   )
 
-// The innermost scope that a task in a value of this type has, or zero. Only a
-// product holds one as a part: no unknown stands for such a type, see solves.
+// The half word between the 512 binding states and elaborate_floor
+// stores the type number of the innermost synthesized match result.
+let elaborate_match_result := elaborate_open + elaborate_binding_limit + 2
+
+// Only the private result of a match may infer a task. A type supplied by
+// a caller can stand for a generic input or for a part of a container.
+let match_value : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let result := open_result e (node_start b node);
+    let before := load_half e elaborate_match_result;
+    let _      := store_half e elaborate_match_result (result / 16);
+    let found  := check_match b e node result;
+    let _      := store_half e elaborate_match_result before;
+    close_top e found
+  )
+
+// An attempt (unknown zero) can wrap a handle directly. A match may
+// solve only its own result, leaving unknowns from generic calls closed.
+let hides_task : bytes -> u32 -> u32 -> bool :=
+  | e unknown ty -> match task_scope e ty with
+    | 0 -> false
+    | _ when opposite (type_kind e (resolve e ty) = type_task) -> true
+    | _ when unknown = 0 -> false
+    | _                  -> opposite (unknown = load_half e elaborate_match_result * 16)
+
+// The innermost scope of a task, alone, in a product or in the success
+// payload of an attempt. Failure payloads cannot contain tasks.
 let task_scope : bytes -> u32 -> u32 :=
   | e ty -> (
     let t := resolve e ty;
     match type_kind e t with
       | 51 -> scope_in e (type_second e t)
+      | 33 -> task_scope e (type_first e t)
       | 44 when branch e 0 -> (
         let first := ascend e (task_scope e (type_first e t));
         inner_scope first (task_scope e (type_second e t))
@@ -109,6 +135,7 @@ let outer_scope : bytes -> u32 -> u32 :=
     let t := resolve e ty;
     match type_kind e t with
       | 51 -> scope_out e (type_second e t)
+      | 33 -> outer_scope e (type_first e t)
       | 44 when branch e 0 -> (
         let first := ascend e (outer_scope e (type_first e t));
         let rest  := outer_scope e (type_second e t);
