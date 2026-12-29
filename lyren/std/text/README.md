@@ -31,6 +31,7 @@ start. What it answers with is a new text or an index, never a view.
 
 | Module | Holds |
 | --- | --- |
+| [text.parts](parts.lyr) | Copy regions and join lists of bytes with only the comparison library. `text.copy` reexports all eight operations. |
 | [text.copy](copy.lyr) | New texts: `slice`, `take`, `drop`, `append`, `concat`, `join`, `replace`, `repeat`, `filled`, `lower_ascii`, `upper_ascii`. Parts of a region: `into`, `part_into`, `fill`. |
 | [text.find](find.lyr) | The place of a part: `first`, `next`, `last`, `is_at`, `is_slice`, `after`, `count` |
 | [text.scan](scan.lyr) | The end of a run of bytes: `until`, `past` and their forms for some bytes or a class, `line_end`, `next_line`, `past_break`, `past_quoted`. Backwards: `back_until`. |

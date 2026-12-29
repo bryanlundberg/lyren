@@ -38,8 +38,13 @@ This keeps the GitHub launcher out of the joined test unit. The offline
 publisher still exercises that launcher against the fixture CLI.
 
 The ordinary first-stage binder reads the entire joined unit, including
-unused functions in each imported module. Keep the offline suite within
-that limit by reusing the full [substring reader](../../lyren/std/text/rules/substrings.lyr)
+unused functions in each imported module. For taking prefixes, joining
+arguments and filling a tag, import [text.parts](../../lyren/std/text/parts.lyr)
+directly. This avoids bringing the search, case conversion and repeat
+implementations into all three units. The [text.copy](../../lyren/std/text/copy.lyr)
+module reexports those same operations for general callers.
+
+Keep the offline suite within that limit by reusing the full [substring reader](../../lyren/std/text/rules/substrings.lyr)
 for byte comparisons and the [word routines](../../lyren/std/num/words/words.lyr)
 for both parsing and writing serial numbers.
 
