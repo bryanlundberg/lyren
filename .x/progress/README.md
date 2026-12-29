@@ -113,6 +113,11 @@ accepts a digit after 429496728 but rejects one after 429496729. A space
 or control byte ends the count. A nondecimal byte above space reports a
 bad digit before the size check.
 
+The [decimal writer](parse/check_numbers.lyr) emits every JSON integer
+into bytes 16 through 25 of the [transfer window](../../lyren/build/native/records.lyr).
+It returns the width of the suffix to write, leaving the four driver words
+intact. The collector writes that suffix before the next transfer.
+
 The [phase check](parse/check_phases.lyr) covers both entries in
 `syntax 86 pass and 0 pending, run 1 pass and 20 pending` and distinguishes
 a truncated field from a wrong pass or pending label.
