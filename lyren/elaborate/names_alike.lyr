@@ -6,7 +6,7 @@
 // one NFC just when these scalars are the same.
 //
 // A name without a mark is in NFC, since composed.lyr has no letter that stands for
-// another one. So all this is only for a unit whose source has a mark somewhere.
+// another one. So all this is only for a unit with a mark in a name.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, size)
@@ -23,7 +23,7 @@ let row_alike     := 16
 // Number the names of the nodes up to last. A unit with more numbers than a node has
 // bits for gets no tree.
 let number_names : bytes -> u32 -> u32 :=
-  | b last -> match holds_mark b 0 (source_length b) with
+  | b last -> match marked_names b syntax_node_base last with
     | false -> 0
     | true  -> (
       let table := composition_table 0;
@@ -31,8 +31,7 @@ let number_names : bytes -> u32 -> u32 :=
       let loose := alloc room;
       let forms := alloc room;
       let rows  := alloc (alike_row last);
-      let _     := form_names b table loose forms syntax_node_base last;
-      let count := match_names b forms rows syntax_node_base last 0;
+      let count := form_names b table loose forms rows syntax_node_base last 0;
       match count with
         | 0 -> 0
         | _ when name_number_limit < count -> syntax_fail b failed_nodes 0
@@ -42,16 +41,21 @@ let number_names : bytes -> u32 -> u32 :=
         )
     )
 
-// Whether the source has a combining mark from i on, in a name or anywhere else. In the
-// middle of a scalar no sequence starts, so each byte outside ASCII can be asked.
+// Only a mark in a name can affect comparison. A name in a string hole
+// has its own node, separate from the literal text around it.
+let marked_names : bytes -> u32 -> u32 -> bool :=
+  | b node last -> match node < last with
+    | false -> false
+    | true  -> match node_kind b node with
+      | 1 when holds_mark b (node_start b node) (node_end b node) -> true
+      | _ -> marked_names b (node + 20) last
+
 let holds_mark : bytes -> u32 -> u32 -> bool :=
   | b i stop -> match i < stop with
     | false -> false
-    | true  -> match source_byte b i < 128 with
-      | true  -> holds_mark b (i + 1) stop
-      | false -> match lex_mark b i with
-        | true  -> true
-        | false -> holds_mark b (i + 1) stop
+    | true  -> match lex_mark b i with
+      | true  -> true
+      | false -> holds_mark b (i + 1) stop
 
 // A name outside ASCII, which alone can have a mark or a letter of the table.
 let outside_ascii : bytes -> u32 -> bool :=
@@ -66,19 +70,23 @@ let has_wide : bytes -> u32 -> u32 -> bool :=
       | true  -> has_wide b (i + 1) stop
       | false -> true
 
-let form_names : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b table loose forms node last -> match node < last with
-    | false -> 0
+// Compare each form as soon as it is ordered. Only earlier forms can
+// already have a row in the same bucket.
+let form_names :
+  bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b table loose forms rows node last count -> match node < last with
+    | false -> count
     | true  -> (
-      let _ := match outside_ascii b node with
+      let more := match outside_ascii b node with
         | false -> 0
         | true  -> (
           let at    := form_of b node;
           let start := node_start b node;
           let stop  := spread_scalars b table loose at start (node_end b node);
-          order_marks table loose forms at stop at
+          let _     := order_marks table loose forms at stop at;
+          match_name b forms rows node count
         );
-      form_names b table loose forms (node + 20) last
+      form_names b table loose forms rows (node + 20) last (count + more)
     )
 
 let spread_scalars : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -153,16 +161,6 @@ let same_form : bytes -> u32 -> u32 -> bool :=
 let alike_row : u32 -> u32 :=
   | node -> buckets_alike * 4 + (node - syntax_node_base) / 20 * row_alike
 
-let match_names : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b forms rows node last count -> match node < last with
-    | false -> count
-    | true  -> (
-      let more := match outside_ascii b node with
-        | true  -> match_name b forms rows node count
-        | false -> 0;
-      match_names b forms rows (node + 20) last (count + more)
-    )
-
 let match_name : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b forms rows node count -> (
     let sum   := form_sum forms (form_of b node) 0;
@@ -202,13 +200,14 @@ let first_spelling : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | false -> first_spelling b forms rows node sum (load_word rows (row + 8))
     )
 
+// Only a name compared above has a first spelling in its zero-filled row.
 let give_numbers : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b rows node last -> match node < last with
     | false -> 0
     | true  -> (
-      let number := match outside_ascii b node with
-        | true  -> load_word rows (alike_row (load_word rows (alike_row node + 4)) + 12)
-        | false -> 0;
+      let number := match load_word rows (alike_row node + 4) with
+        | 0     -> 0
+        | first -> load_word rows (alike_row first + 12);
       let _ := match number with
         | 0 -> 0
         | _ -> (

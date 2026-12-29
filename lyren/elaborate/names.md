@@ -8,9 +8,13 @@ the other way.
 The readers of a tree compare names by their bytes and have no tables of Unicode. So the
 parse filter numbers the names that need it, in the unit that all its modules make:
 
-1. The filter looks for a combining mark in the source. A unit without one has each name
-   in one spelling, since no letter of a name stands for another one alone. For such a
-   unit nothing else happens.
+1. The filter looks for a combining mark in the bytes of name nodes. This includes
+   [names in string holes](../../tests/next/rules/syntax/mark_in_hole.lyr). Marks in
+   comments and literal text do not cause the filter to allocate normalization tables.
+   A name without a mark has one spelling, since no letter of the profile
+   stands for another letter alone.
+   [The character tests](../../tests/compiler/syntax/chars.lyr) check the byte test
+   against the scalar rule for every Unicode scalar.
 2. [names_alike.lyr](names_alike.lyr) takes the letters and marks of each name outside
    ASCII apart with the table of [composed.lyr](../syntax/composed.lyr) and puts the marks
    of a letter in the order of their classes. Two names are one if this is the same.
