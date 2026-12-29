@@ -163,6 +163,9 @@ start with `lyren/syntax/arena.lyr`, [tree.lyr](tree.lyr) and the first six of t
     [polymorphic.lyr](polymorphic.lyr) reads the types of
     [polymorphic inputs](declarations.md#polymorphic-inputs), from which
     [patterns.lyr](patterns.lyr) finds the constructors they name.
+    [whole_uses.lyr](whole_uses.lyr) gives an input without a type the polymorphic
+    type that the declared functions it is passed to state, and finds the clause of
+    an input.
     [local_types.lyr](local_types.lyr) gives a
     [local function](declarations.md#local-functions) parameters of its own.
 33. [arguments.lyr](arguments.lyr) reads the type arguments that braces write.
