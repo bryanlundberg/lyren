@@ -1,0 +1,291 @@
+// MEM.ALLOC - chapter 25, Scope and evaluation, with Regions and checking: nested calls
+// inherit the nearest provider unless they select another. A function whose every
+// clause, or every arm of the match that its clauses become by chapter 04, is a scope
+// of alloc r for an arena r of the top level and nothing else serves all that it
+// builds from r. Its tree outlives the scope of a local arena around the call, and the
+// native trace shows each slot that r serves. What runs before such a scope, as a
+// binding, or a clause without one, serves from the scope around the call.
+
+// other selects r for its whole body, so the leaf outlives a.
+let selected_by_callee := (
+  id := "MEM.ALLOC.841",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let r := arena 3
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let other :=
+      | () -> with alloc r
+        leaf 3
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a := arena 1;
+          with alloc a
+            other ()
+        );
+        total kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// sample inherits r, the nearest provider, inside the scope of other, so r serves the
+// node and both leaves.
+let selected_for_nested_call := (
+  id := "MEM.ALLOC.842",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let r := arena 3
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let sample :=
+      | () -> node (leaf 1, leaf 2)
+
+    let other :=
+      | () -> with alloc r
+        sample ()
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a := arena 1;
+          with alloc a
+            other ()
+        );
+        total kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// Both clauses of other select r, also as the arms of the match that they become under
+// the signature.
+let selected_by_each_clause := (
+  id := "MEM.ALLOC.843",
+  source := raw """
+    let env.core.option.(none, option, some)
+
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let r := arena 3
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let other : option u32 -> tree / alloc, fail oom :=
+      | (some n) -> with alloc r
+        node (leaf n, leaf 1)
+      | none     -> with alloc r
+        leaf 0
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a := arena 1;
+          with alloc a
+            other (some 2)
+        );
+        total kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// The adjacent case: other selects no provider, so a serves its leaf, which may not
+// leave the sequence of a. The generator rejects it too.
+let selected_by_nobody := (
+  id := "MEM.ALLOC.844",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let r := arena 3
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let other :=
+      | () -> leaf 3
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a := arena 1;
+          with alloc a
+            other ()
+        );
+        total kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 19, text := "with alloc a"),
+    message := "The leaf that other () builds in a leaves the sequence of a.",
+  ),
+)
+
+// The pattern r of other names its input, which hides the arena of the top level, so
+// with alloc r serves from a. The generator rejects it too.
+let selected_by_input := (
+  id := "MEM.ALLOC.845",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let r := arena 3
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let other :=
+      | (r : provider) -> with alloc r
+        leaf 3
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a := arena 1;
+          with alloc a
+            other a
+        );
+        total kept
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := region,
+    at := (line := 20, text := "with alloc a"),
+    message := "The leaf that other a builds in a leaves the sequence of a.",
+  ),
+)
+
+// Pending: a serves t before the scope of r, and the node holds t, so the tree may not
+// leave the sequence of a. The checker leaves it unsupported, and the generator rejects
+// it for region.
+let selected_after_binding := (
+  id := "MEM.ALLOC.846",
+  source := raw """
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let r := arena 3
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let other :=
+      | () -> (
+        let t := leaf 4;
+        with alloc r
+          node (t, leaf 3)
+      )
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a := arena 1;
+          with alloc a
+            other ()
+        );
+        total kept
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := region,
+    at := (line := 23, text := "with alloc a"),
+    message := "The leaf t that other () builds in a leaves the sequence of a.",
+  ),
+)
+
+// Pending: the clause for none selects no provider, so a serves its leaf. The checker
+// leaves it unsupported, and the generator rejects it for region.
+let selected_by_one_clause := (
+  id := "MEM.ALLOC.847",
+  source := raw """
+    let env.core.option.(none, option, some)
+
+    let tree := (
+      | leaf u32
+      | node (tree, tree)
+    )
+
+    let r := arena 3
+
+    let total : ref tree -> u32 :=
+      | leaf n      -> n
+      | node (l, r) -> total l + total r
+
+    let other :=
+      | (some n) -> with alloc r
+        leaf n
+      | none     -> leaf 0
+
+    let main :=
+      | () -> (
+        let kept := (
+          let a := arena 1;
+          with alloc a
+            other none
+        );
+        total kept
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := region,
+    at := (line := 23, text := "with alloc a"),
+    message := "The leaf that other none builds in a leaves the sequence of a.",
+  ),
+)
