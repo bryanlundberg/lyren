@@ -236,13 +236,17 @@ let guest_reply : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> guest_clock -> u32 :
 
 // The guard closes 5 on entry, then reads its limits on 4. Sample time
 // after that handshake so loading the guard cannot extend the lease.
-// The module on 3 is the only extra descriptor the runtime receives.
+// A managed guard watches the store via a separate directory description
+// on 6. It closes 6 in its child before exec. Only 3 reaches the runtime.
 let start_guest : bytes -> u32 -> u32 -> u32 -> guest_clock -> u32 -> tool_run :=
   | args src err guest clock limit -> (
     let code := input_fd guest;
     let dst  := scratch_file 0;
     let (note, ready)   := guard_pipe 0;
     let (config, send)  := guard_pipe 0;
+    let watch := match load_word (scratch 0) store_cell with
+      | 0    -> 0
+      | root -> lease_directory root;
     let pid := io_result (host_fork 0);
     let _   := match pid with
       | 0 -> (
@@ -251,11 +255,17 @@ let start_guest : bytes -> u32 -> u32 -> u32 -> guest_clock -> u32 -> tool_run :
         let _ := io_result (host_dup (code,   3));
         let _ := io_result (host_dup (config, 4));
         let _ := io_result (host_dup (ready,  5));
+        let _ := match watch with
+          | 0 -> 0
+          | _ -> io_result (host_dup (watch, 6));
         exec_outputs args dst 2
       )
       | _ -> (
         let _ := host_close code;
         let _ := host_close ready;
+        let _ := match watch with
+          | 0 -> 0
+          | _ -> host_close watch;
         let _ := match host_read (note, 0, 1, alloc 1) with
           | 0 -> arm_guest send clock (limit + 1)
           | _ -> 0;
@@ -274,17 +284,29 @@ let guard_pipe : u32 -> (u32, u32) :=
 // Keep a reader until the one atomic write returns, even on exec failure.
 // A short record or EOF stops the guard. Zero would disarm the timer.
 let arm_guest : u32 -> guest_clock -> u32 -> u32 :=
-  | fd (guest_clock (issued, span)) cap ->
-    match lease_remaining issued (host_monotonic 0) span with
+  | fd (guest_clock (issued, span)) cap -> (
+    let b    := alloc 56;
+    let _    := store_word b 0 cap;
+    let _    := store_word b 8 cap;
+    let left := match load_word (scratch 0) store_cell with
+      | 0    -> lease_remaining issued (host_monotonic 0) span
+      | root -> match path_status (append root (literal stop_leaf)) with
+        | absent_path -> match size stop_leaf with
+          // Eight bytes including the terminating zero, excluding the slash.
+          | 8 -> (
+            let _ := copy_run stop_leaf 1 b 48 7;
+            lease_remaining issued (host_monotonic 0) span
+          )
+          | _ -> 0
+        | _           -> 0;
+    match left with
       | 0  -> 0
       | ms -> (
-        let b := alloc 48;
-        let _ := store_word b 0 cap;
-        let _ := store_word b 8 cap;
         let _ := store_word b 32 (ms / 1000);
         let _ := store_word b 40 ((ms % 1000) * 1000);
-        host_write (fd, 0, 48, b)
+        host_write (fd, 0, 56, b)
       )
+  )
 
 // Allow one sentinel byte past the largest ticket and B0. A short write
 // at the kernel limit must never turn an oversized stream into a winner,
@@ -293,7 +315,11 @@ let finish_guest : tool_run -> u32 -> u32 -> u32 -> u32 -> guest_clock -> u32 :=
   | (tool_run (pid, dst)) src err start limit (guest_clock (issued, ms)) -> (
     let _      := host_close src;
     let status := wait_guest pid;
+    let store  := load_word (scratch 0) store_cell;
     let event  := match status with
+      // Managed exits 126 (interrupted) and 125 (SIGXFSZ), shifted by wait.
+      | 32256 when 0 < store -> "worker.interrupted"
+      | 32000 when 0 < store -> "worker.oversize"
       | 25 -> "worker.oversize" // SIGXFSZ on both hosts
       | _ when limit < extent dst -> "worker.oversize"
       | _ when limit < extent err -> "worker.oversize"

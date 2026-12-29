@@ -191,8 +191,11 @@ If a stop wins, the pending worker cannot commit. The driver discards
 staged bytes and fails the request. It also checks for a stop before
 starting a local fallback after a failed worker. If commit or replay wins
 first, that decision stands. Later clients cannot replay from the closed
-store. The command does not kill a child, undo an authorized installation,
-interrupt local work, or invalidate local, shared or checkpoint hits.
+store. A [managed WASI guard](wasi_worker.md#interrupt-a-running-guest)
+also watches for the stop and interrupts its own runtime child. The
+controller never signals or waits for workers. Trusted native workers
+can keep running. A stop cannot undo an authorized installation,
+interrupt local C0 or invalidate local, shared or checkpoint hits.
 Operators must signal a policy change explicitly. A new policy must also
 select suitable inputs, tools and cache permissions.
 
@@ -265,15 +268,17 @@ cat "$trial/base.lyr" tests/dependent/lease_guest.lyr > "$trial/guest.lyr"
 "$lyr" check --dependent "$trial/guest.lyr" || exit 1
 cat "$trial/base.lyr" tests/dependent/lease_policy.lyr > "$trial/policy.lyr"
 "$lyr" check --dependent "$trial/policy.lyr" || exit 1
-sed '/^let chain :=/,$d' "$trial/policy.lyr" > "$trial/authority.lyr"
-cat tests/dependent/lease_authority.lyr >> "$trial/authority.lyr"
-"$lyr" check --dependent "$trial/authority.lyr" || exit 1
+for example in authority interrupt; do
+  sed '/^let chain :=/,$d' "$trial/policy.lyr" > "$trial/$example.lyr"
+  cat "tests/dependent/lease_$example.lyr" >> "$trial/$example.lyr"
+  "$lyr" check --dependent "$trial/$example.lyr" || exit 1
+done
 cat lyren/std/proof/{numbers,words}.lyr tests/dependent/lease_clock.lyr \
   > "$trial/clock.lyr"
 "$lyr" check --dependent "$trial/clock.lyr"
 ```
 
-Expect seven successful checks. [Commit examples](../../tests/dependent/lease_commit.lyr)
+Expect eight successful checks. [Commit examples](../../tests/dependent/lease_commit.lyr)
 expire attempt 1 at tick 2. Its delayed answer cannot displace attempt 2.
 [Control examples](../../tests/dependent/lease_renew.lyr) cover renewal,
 cancellation, rollback, restart and stale requests. The `takeover` proof
@@ -319,6 +324,15 @@ for every matching key, ledger and reason, including a previous winner.
 The model assumes faithful native comparison and represents verifiers
 by equality classes. It does not prove key secrecy or process isolation.
 
+[lease_interrupt.lyr](../../tests/dependent/lease_interrupt.lyr) checks
+the guard's decision after each wait. A signal carries evidence of the
+exact positive child PID, an outstanding wait and a stop marker or lookup
+failure. A completed wait or wait error cannot authorize a signal.
+Reporting an interruption requires a successful second wait on that child.
+`exit_race` covers a reply that beats the guard's next lookup after a stop.
+The proof assumes an exclusive waiter, faithful host results and a stable
+directory. It does not verify machine code or bound interruption latency.
+
 [lease_clock.lyr](../../tests/dependent/lease_clock.lyr) checks the arithmetic
 of [lease_live](lease.lyr). For normalized seconds and nanoseconds, forward
 seconds and the CLI duration bound, the split sum and carry fit in u32.
@@ -349,6 +363,8 @@ changes only the tag on an old reply. Two clients exercise the same
 request concurrently. The [control fixture](tests/lease_control.lyr)
 tries to stop from the worker, then independently closes a generation
 while a worker holds back a valid reply or a failure. Neither case may
-install a product after the stop.
+install a product after the stop. Both stop reasons must interrupt a
+managed runtime even after it has written a valid image. Its final marker
+and the checkpoint manifest must both be absent.
 These tests leave host clock correctness, the compiler, storage atomicity,
 concurrency and eventual progress outside the proof.

@@ -1,0 +1,100 @@
+// Append to the policy definitions in lyren/build/leases.md. The guard
+// has a single waiter for its own child, whose positive PID is n + 1.
+// Model the wait result after EINTR retries. Only zero permits a lookup.
+let waited : type 0 := (
+  | outstanding
+  | reaped
+  | wait_error
+)
+
+let lookup : type 0 := (
+  | missing
+  | present
+  | unreadable
+)
+
+let interrupting :=
+  | (leaf : lookup) : nat -> elim (| (v : lookup) -> nat) 0 1 1 leaf
+
+let absent_is_clear : interrupting missing = 0 := refl
+
+let target :=
+  | (n : nat) (w : waited) (leaf : lookup) : type 0 -> (
+    pid : nat,
+    (pid = n + 1, (w = outstanding, interrupting leaf = 1))
+  )
+
+let action :=
+  | (n : nat) (w : waited) (leaf : lookup) : type 0 -> (
+    | again
+    | done   (w = reaped)
+    | failed
+    | signal (target n w leaf)
+  )
+
+let inspect :=
+  | (n : nat) (leaf : lookup) : action n outstanding leaf ->
+    elim (
+      | (v : lookup) -> action n outstanding v
+    ) again (signal (n + 1, (refl, (refl, refl)))) (
+      signal (n + 1, (refl, (refl, refl)))
+    ) leaf
+
+let supervise :=
+  | (n : nat) (w : waited) (leaf : lookup) : action n w leaf ->
+    elim (| (v : waited) -> action n v leaf) (inspect n leaf) (done refl) failed w
+
+let store_leaf :=
+  | (s : store) : lookup ->
+    elim (| (v : store) -> lookup) (| (x : state) -> missing) (
+      | (why : reason) -> present
+    ) s
+
+let keep_running :=
+  | (n : nat) (x : state) : supervise n outstanding (store_leaf (running x)) = again ->
+    refl
+
+let interrupt :=
+  | (n : nat) (why : reason)
+    : supervise n outstanding (store_leaf (closed why))
+      = signal (n + 1, (refl, (refl, refl))) -> refl
+
+let uncertain :=
+  | (n : nat)
+    : supervise n outstanding unreadable = signal (n + 1, (refl, (refl, refl))) -> refl
+
+let already_reaped :=
+  | (n : nat) (leaf : lookup) : supervise n reaped leaf = done refl -> refl
+
+let lost_child :=
+  | (n : nat) (leaf : lookup) : supervise n wait_error leaf = failed -> refl
+
+// A signal attempt is not a completed interruption. Require a second,
+// blocking wait for the same child before reporting the event.
+let outcome :=
+  | (n pid : nat) (w : waited) : type 0 -> (
+    | fault
+    | interrupted (pid = n + 1, w = reaped)
+  )
+
+let after_signal :=
+  | (n : nat) (w : waited) (leaf : lookup) (p : target n w leaf) (last : waited)
+    : outcome n p.0 last ->
+      elim (
+        | (v : waited) -> outcome n p.0 v
+      ) fault (interrupted (p.1.0, refl)) fault last
+
+let acknowledged :=
+  | (n : nat) (w : waited) (leaf : lookup) (p : target n w leaf)
+    : after_signal n w leaf p reaped = interrupted (p.1.0, refl) -> refl
+
+let unconfirmed :=
+  | (n : nat) (w : waited) (leaf : lookup) (p : target n w leaf)
+    : after_signal n w leaf p wait_error = fault -> refl
+
+// A normal exit may win the race with the lookup. Even a complete reply
+// cannot publish once the controller has closed the generation.
+let exit_race :=
+  | (x : state) (why : reason) (m : delivery)
+    : apply (apply (pending (running x), 0) (stop why)) (reply m) = blocked why ->
+      stays_closed why (reply m)

@@ -27,7 +27,9 @@ source sees its own version.
   against native decisions and recovered attempt numbers. It joins
   [lease_control.lyr](lease_control.lyr) to check controller keys and
   stop a generation while a worker holds a completed reply. It checks
-  WASI expiry, oversized output and the exact stderr limit. See also the
+  WASI interruption, expiry, oversized output and the exact stderr limit.
+  It rejects changes to the [wait and signal rules](../../../tests/dependent/lease_interrupt.lyr).
+  See the
   [isolated worker checks](../wasi_worker.md#checks) in the WASI suite.
 * [contracts.lyr](contracts.lyr) checks entry ownership, private names,
   version pins and package graph isolation. It checks the closing header

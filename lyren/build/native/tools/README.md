@@ -73,7 +73,7 @@ process linker.
 For `lyr-sys`, compile the native backend's `linux_x64.lyr` followed by
 `sys.lyr` with C0. Lower the result with the filter lowerer. Run that
 generator with empty input and save its 771-byte stdout as mode 0700.
-Repeat with [guard.lyr](guard.lyr) as the second source for the 643-byte
+Repeat with [guard.lyr](guard.lyr) as the second source for the 963-byte
 `lyr-guard`. This launcher is private to [WASI B0 dispatch](../../wasi_worker.md#runtime-limits).
 
 For `lyr-tools`, use `tool_source` to combine the common prefix,
@@ -99,12 +99,19 @@ Mach-O shim from `darwin_sys.lyr`, the [guard](darwin_guard.lyr) on input
 On both hosts the guard takes the runtime and its arguments after its own
 name. The driver supplies anonymous files for stdin, stdout, stderr and
 the module (3), then two pipes. Closing 5 asks the parent for the time
-left. The reply on 4 is 48 bytes in the host layout, little endian.
+left. The reply on 4 is 56 bytes in the host layout, little endian.
 Two u64 file limits precede a zeroed 16-byte repeat interval, then
 seconds and microseconds in separate eight-byte slots. Darwin uses just
-the low four bytes of the latter field. An expired assignment receives
-EOF. Short reads, setup errors and a failed exec all exit 127. Only
-the module survives exec among the three extra descriptors.
+the low four bytes of the latter field. The final eight bytes are zero or
+the NUL-terminated leaf `stopped` under the directory on 6. Only the
+module survives exec among these extra descriptors. An expired or stopped
+assignment receives EOF. A short read or failed setup exits 127.
+
+For a nonempty leaf the [guard](../../wasi_worker.md#interrupt-a-running-guest)
+waits for its own runtime child. Success returns 0, SIGXFSZ returns 125 and
+all other runtime failures return 1. The guard reserves 126 for a completed
+interruption. A failed wait returns 127. Without a leaf, exec replaces the
+guard and the driver sees the runtime status directly.
 
 The driver never searches PATH for these siblings. Treat the complete
 installation and its parent directories as trusted, just like the other

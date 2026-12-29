@@ -1,19 +1,21 @@
 // The arm64 peer of guard.lyr. Preserve argv in x19. Close 5 to ask
 // for the remaining lease, as in the Linux launcher. Descriptor 4
-// supplies the two structures at sp + 32, and is closed before exec.
+// supplies the two structures at sp + 32 and a leaf name at sp + 80.
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+let guard_greater := 1409286156
+
 let guard_shim : bytes -> u32 :=
   | b -> (
-    let _   := arm b "\xfd\x7b\xbb\xa9\xfd\x03\x00\x91\xf3\x0b\x00\xf9";
+    let _   := arm b "\xfd\x7b\xb0\xa9\xfd\x03\x00\x91\xf3\x0b\x00\xf9";
     let _   := arm b "\xf3\x03\x01\xaa\x1f\x08\x00\x71";
     let few := pending b below;
     let _   := arm b "\xa0\x00\x80\x52";
     let ask := guard_zero b 2;
-    let _   := arm b "\x80\x00\x80\x52\xe1\x83\x00\x91\x02\x06\x80\x52";
+    let _   := arm b "\x80\x00\x80\x52\xe1\x83\x00\x91\x02\x07\x80\x52";
     let _   := library_call b 1;
-    let _   := arm b "\x1f\xc0\x00\xf1";
+    let _   := arm b "\x1f\xe0\x00\xf1";
     let bad := pending b unequal;
     let _   := arm b "\x80\x00\x80\x52";
     let fd  := guard_zero b 2;
@@ -27,23 +29,106 @@ let guard_shim : bytes -> u32 :=
     let _     := arm b "\x40\x00\x80\x52\xe1\x63\x00\x91\x02\x00\x80\xd2";
     let mask  := guard_zero b 4;
 
-    // setrlimit(RLIMIT_FSIZE, sp + 32), setitimer(ITIMER_REAL, sp + 48, NULL).
-    let _     := arm b "\x20\x00\x80\x52\xe1\x83\x00\x91";
-    let limit := guard_zero b 5;
+    // Inherit RLIMIT_FSIZE. Only a managed launch needs a waiter.
+    let _      := arm b "\x20\x00\x80\x52\xe1\x83\x00\x91";
+    let limit  := guard_zero b 5;
+    let watch  := guard_dispatch b;
+    let failed := host_position b;
+    let _      := resolve b few;
+    let _      := resolve b ask;
+    let _      := resolve b bad;
+    let _      := resolve b fd;
+    let _      := resolve b alarm;
+    let _      := resolve b full;
+    let _      := resolve b mask;
+    let _      := resolve b limit;
+    let _      := arm b "\xe0\x0f\x80\x52";
+    let leave  := host_position b;
+    let _      := arm b "\xf3\x0b\x40\xf9\xfd\x7b\xd0\xa8\xc0\x03\x5f\xd6";
+    let _      := resolve b watch;
+    guard_watch b failed leave
+  )
+
+let guard_dispatch : bytes -> u32 :=
+  | b -> (
+    let _      := arm b "\xe8\x43\x41\x39\x1f\x01\x00\x71";
+    let direct := pending b equal;
+    let _      := arm b "\x80\x02\x80\x52";
+    let child  := reset_guard_signal b; // SIGCHLD, no automatic reap
+    let _      := library_call b 8;
+    let _      := arm b "\x1f\x00\x00\x71";
+    let error  := pending b signed_below;
+    let watch  := pending b guard_greater;
+    let _      := arm b "\xc0\x00\x80\x52";
+    let dir    := guard_zero b 2;
+
+    // Arm ITIMER_REAL in the process that executes the runtime.
+    let _     := resolve b direct;
     let _     := arm b "\x00\x00\x80\x52\xe1\xc3\x00\x91\x02\x00\x80\xd2";
     let timer := guard_zero b 6;
     let _     := arm b "\x60\x06\x40\xf9\x61\x22\x00\x91";
     let _     := library_call b 7;
-    let _     := resolve b few;
-    let _     := resolve b ask;
-    let _     := resolve b bad;
-    let _     := resolve b fd;
-    let _     := resolve b alarm;
-    let _     := resolve b full;
-    let _     := resolve b mask;
-    let _     := resolve b limit;
+    let _     := resolve b child;
+    let _     := resolve b error;
+    let _     := resolve b dir;
     let _     := resolve b timer;
-    arm b "\xe0\x0f\x80\x52\xf3\x0b\x40\xf9\xfd\x7b\xc5\xa8\xc0\x03\x5f\xd6"
+    watch
+  )
+
+// w19 is the positive result of fork. waitpid(pid, sp + 24, WNOHANG)
+// must return zero before we can signal that child. Retry only EINTR.
+let guard_watch : bytes -> u32 -> u32 -> u32 :=
+  | b failed leave -> (
+    let _       := arm b "\xf3\x03\x00\x2a";
+    let again   := host_position b;
+    let _       := arm b "\xe0\x03\x13\x2a\xe1\x63\x00\x91\x22\x00\x80\x52";
+    let _       := library_call b 9;
+    let _       := arm b "\x1f\x00\x00\x71";
+    let inspect := pending b equal;
+    let ended   := pending b guard_greater;
+    let _       := retry_wait b again failed;
+    let _       := resolve b ended;
+    // Return 125 for SIGXFSZ and 1 for all other failures.
+    let _ := arm b "\xe8\x1b\x40\xb9\x1f\x01\x00\x71\xe0\x07\x9f\x1a";
+    let _ := arm b "\x1f\x65\x00\x71\xa9\x0f\x80\x52\x20\x01\x80\x1a";
+    let _ := jump_to b leave;
+
+    // fstatat(6, leaf, sp + 96, AT_SYMLINK_NOFOLLOW). Sleep 10 ms on ENOENT.
+    let _       := resolve b inspect;
+    let _       := arm b "\xc0\x00\x80\x52\xe1\x43\x01\x91\xe2\x83\x01\x91";
+    let _       := arm b "\x03\x04\x80\x52";
+    let _       := library_call b 11;
+    let _       := arm b "\x1f\x00\x00\x71";
+    let stop    := pending b equal;
+    let _       := library_call b 10;
+    let _       := arm b "\x08\x00\x40\xb9\x1f\x09\x00\x71";
+    let unknown := pending b unequal;
+    let _       := arm b "\x00\x00\x80\xd2\x01\x00\x80\x52\x42\x01\x80\x52";
+    let _       := library_call b 12;
+    let _       := jump_to b again;
+
+    // SIGKILL, then reap even if the child exited during the lookup.
+    let _    := resolve b stop;
+    let _    := resolve b unknown;
+    let _    := arm b "\xe0\x03\x13\x2a\x21\x01\x80\x52";
+    let _    := library_call b 13;
+    let reap := host_position b;
+    let _    := arm b "\xe0\x03\x13\x2a\xe1\x63\x00\x91\x02\x00\x80\x52";
+    let _    := library_call b 9;
+    let _    := arm b "\x1f\x00\x00\x71";
+    let done := pending b guard_greater;
+    let _    := retry_wait b reap failed;
+    let _    := resolve b done;
+    let _    := arm b "\xc0\x0f\x80\x52";
+    jump_to b leave
+  )
+
+let retry_wait : bytes -> u32 -> u32 -> u32 :=
+  | b again failed -> (
+    let _ := library_call b 10;
+    let _ := arm b "\x08\x00\x40\xb9\x1f\x11\x00\x71";
+    let _ := condition b equal again;
+    jump_to b failed
   )
 
 let guard_zero : bytes -> u32 -> u32 :=
@@ -63,15 +148,22 @@ let reset_guard_signal : bytes -> u32 :=
 
 let guard_names : u32 -> u32 :=
   | _ -> (
-    let _ := symbol 1  271;
-    let _ := symbol 7  1;
-    let _ := symbol 13 1;
-    let _ := symbol 20 1;
-    let _ := symbol 28 1;
-    let _ := symbol 41 1;
-    let _ := symbol 52 1;
-    let _ := symbol 63 1;
+    let _ := symbol 1   271;
+    let _ := symbol 7   1;
+    let _ := symbol 13  1;
+    let _ := symbol 20  1;
+    let _ := symbol 28  1;
+    let _ := symbol 41  1;
+    let _ := symbol 52  1;
+    let _ := symbol 63  1;
+    let _ := symbol 70  1;
+    let _ := symbol 76  1;
+    let _ := symbol 85  1;
+    let _ := symbol 94  1;
+    let _ := symbol 103 1;
+    let _ := symbol 109 1;
     let _ := raw "\x00_main\x00_read\x00_close\x00_signal\x00_sigprocmask\x00";
     let _ := raw "_setrlimit\x00_setitimer\x00_execv\x00";
-    zeros 2
+    let _ := raw "_fork\x00_waitpid\x00___error\x00_fstatat\x00_poll\x00_kill\x00";
+    zeros 5
   )

@@ -1,28 +1,34 @@
 // Generate the x86-64 Linux launcher for --b0-wasi. The driver gives
-// descriptor 4 a struct rlimit and an itimerval. Keep the module on 3.
-// Install both limits in this process before execve, with no extra waiter.
+// descriptor 4 a struct rlimit, an itimerval and an optional leaf name.
+// Keep the module on 3. Only a managed launch needs a waiter.
 let env.core.num.(u32)
 
 let main : u32 -> u32 :=
   | _ -> (
-    let _ := elf_header 1 5;
+    let _ := elf_header 1 10;
     let _ := elf_repeat 32 0;
-    let _ := guard_setup   0;
-    let _ := guard_signals 0;
-    let _ := guard_exec    0;
+    let _ := guard_setup    0;
+    let _ := guard_signals  0;
+    let _ := guard_dispatch 0;
+    let _ := guard_exec     0; // block 5
+    let _ := guard_wait     0;
+    let _ := guard_check    0;
+    let _ := guard_kill     0;
     let _ := elf_exit_code 127;
-    elf_repeat 51 0
+    let _ := guard_status 0;
+    let _ := elf_exit_code 126;
+    elf_repeat 3 0
   )
 
-// Close 5 to ask for the remaining lease, then read(4, data, 48),
+// Close 5 to ask for the remaining lease, then read(4, data, 56),
 // close(4), setrlimit(RLIMIT_FSIZE, data).
 let guard_setup : u32 -> u32 :=
   | _ -> (
     let ready := elf_immediate 191 5 + checked_call 3 0;
     let fd    := elf_immediate 191 4;
     let ptr   := elf_immediate 190 (elf_base 1);
-    let len   := elf_immediate 186 48;
-    let take  := checked_call 0 48;
+    let len   := elf_immediate 186 56;
+    let take  := checked_call 0 56;
     let shut  := checked_call 3 0;
     let kind  := elf_immediate 191 1;
     let set   := checked_call 160 0;
@@ -33,14 +39,28 @@ let guard_setup : u32 -> u32 :=
 // input. Unblock both even if the driver inherited a blocked signal.
 let guard_signals : u32 -> u32 :=
   | _ -> (
-    let act   := elf_immediate 190 (elf_base 1 + 48);
+    let act   := elf_immediate 190 (elf_base 1 + 64);
     let none  := elf_two 49 210;
     let width := elf_one 65 + elf_immediate 186 8;
     let alarm := elf_immediate 191 14 + checked_call 13 0;
     let full  := elf_immediate 191 25 + checked_call 13 0;
+    let child := elf_immediate 191 17 + checked_call 13 0; // no automatic reap
     let mask  := elf_two 199 6 + elf_word 16785408;
     let clear := elf_immediate 191 1 + checked_call 14 0;
-    elf_pad (act + none + width + (alarm + full + mask + clear)) 96
+    elf_pad (act + none + width + child + (alarm + full + mask + clear)) 128
+  )
+
+// With a nonempty leaf, fork a runtime child and close its directory fd.
+// Preserve the positive child PID in ebp and the record pointer in ebx.
+let guard_dispatch : u32 -> u32 :=
+  | _ -> (
+    let data   := elf_immediate 187 (elf_base 1);
+    let leaf   := elf_three 128 123 48 + elf_one 0;
+    let direct := guard_branch 117 5;
+    let fork   := guard_call 57 + elf_two 133 192 + guard_branch 121 9;
+    let watch  := elf_two 137 197 + guard_branch 116 6;
+    let close  := elf_immediate 191 6 + checked_call 3 0;
+    elf_pad (data + leaf + direct + (fork + watch + close)) 96
   )
 
 // setitimer(ITIMER_REAL, data + 16, NULL), then execve(argv[1], argv + 1, NULL).
@@ -48,17 +68,77 @@ let guard_exec : u32 -> u32 :=
   | _ -> (
     let kind := elf_two 49 255;
     let ptr  := elf_immediate 190 (elf_base 1 + 16);
-    let set  := checked_call 38 0;
+    let set  := elf_two 49 210 + checked_call 38 0;
     let path := elf_three 72 139 124 + elf_two 36 16;
     let args := elf_three 72 141 116 + elf_two 36 16;
-    let run  := elf_immediate 184 59 + elf_two 15 5;
+    let run  := guard_call 59 + elf_jump (elf_block 9);
     elf_pad (kind + ptr + set + (path + args + run)) 64
   )
 
-// Compare the exact return value. Jump to block 4 on any setup error.
+// wait4(pid, data + 80, WNOHANG, NULL). Only a zero result permits
+// inspecting the stop marker. Never signal a PID after reaping or ECHILD.
+let guard_wait : u32 -> u32 :=
+  | _ -> (
+    let wait  := guard_waitpid 1 (elf_block 6);
+    let check := guard_branch 117 7;
+    let done  := elf_jump (elf_block 9 + 16);
+    elf_pad (wait + check + done) 64
+  )
+
+// newfstatat(6, data + 48, data + 96, AT_SYMLINK_NOFOLLOW).
+// Only ENOENT leads to poll(NULL, 0, 10) and a fresh wait.
+let guard_check : u32 -> u32 :=
+  | _ -> (
+    let dir   := elf_immediate 191 6;
+    let paths := elf_three 141 115 48 + elf_three 141 83 96;
+    let flags := elf_one 65 + elf_immediate 186 256;
+    let stat  := guard_call 262 + elf_three 131 248 254 + guard_branch 116 8;
+    let none  := elf_two 49 255 + elf_two 49 246;
+    let sleep := elf_immediate 186 10 + guard_call 7 + elf_jump (elf_block 6);
+    elf_pad (dir + paths + flags + (stat + none + sleep)) 64
+  )
+
+// SIGKILL, then reap even if the child exited during the lookup.
+let guard_kill : u32 -> u32 :=
+  | _ -> (
+    let stop := elf_two 137 239 + elf_immediate 190 9 + guard_call 62;
+    let reap := guard_waitpid 0 (elf_block 8 + stop);
+    let done := elf_jump (elf_block 9 + 48);
+    elf_pad (stop + reap + done) 64
+  )
+
+let guard_waitpid : u32 -> u32 -> u32 :=
+  | flags again -> (
+    let args  := elf_two 137 239 + elf_three 141 115 80;
+    let wait  := elf_immediate 186 flags + elf_three 69 49 210 + guard_call 61;
+    let retry := elf_three 131 248 252 + elf_two 117 7 + elf_jump again;
+    let error := elf_two 133 192 + guard_branch 121 9;
+    args + wait + retry + error
+  )
+
+// Return 125 for SIGXFSZ and 1 for all other failures. Reserve 126 for
+// the supervisor, even if the runtime itself exits with that code.
+let guard_status : u32 -> u32 :=
+  | _ -> (
+    let zero := elf_two 49 255;
+    let test := elf_three 131 123 80  + elf_one 0;
+    let code := elf_three 64  15  149 + elf_one 199;
+    let full := elf_three 131 123 80  + elf_one 25;
+    let mark := elf_two 117 5 + elf_immediate 191 125;
+    let exit := guard_call 60;
+    elf_pad (zero + test + code + (full + mark + exit)) 32
+  )
+
+let guard_call : u32 -> u32 :=
+  | nr -> elf_immediate 184 nr + elf_two 15 5
+
+let guard_branch : u32 -> u32 -> u32 :=
+  | skip block -> elf_two skip 7 + elf_jump (elf_block block)
+
+// Compare the exact return value. Jump to block 9 on any setup error.
 let checked_call : u32 -> u32 -> u32 :=
   | nr expected -> (
-    let call := elf_immediate 184 nr + elf_two 15 5;
-    let test := elf_three 131 248 expected + elf_two 116 7;
-    call + test + elf_jump (elf_block 4)
+    let call := guard_call nr;
+    let test := elf_three 131 248 expected;
+    call + test + guard_branch 116 9
   )

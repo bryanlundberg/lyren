@@ -87,9 +87,9 @@ must read a full record on descriptor 4 before it can start Wasmtime.
 
 The [Linux](native/tools/guard.lyr) and [Darwin](native/tools/darwin_guard.lyr)
 launchers close descriptor 4, restore the default actions for SIGALRM and
-SIGXFSZ and unblock both signals. They set a per-file limit and a one-shot
-real timer, then replace themselves with the runtime. The driver waits for
-that one child. It never signals a PID from a stored lease.
+SIGXFSZ and unblock both signals. They set a per-file limit. The process
+that will execute the runtime arms a one-shot real timer before exec.
+Without a lease store the guard runs the runtime directly.
 
 * The [remaining time](lease.lyr) rounds up to whole milliseconds. The
   timer can interrupt a stalled runtime. The coordinator checks the original
@@ -106,15 +106,38 @@ The guard bounds the runtime under the assumption that it preserves the
 timer and signal settings and runs the guest in-process. Fuel separately
 limits guest computation. The launcher's own startup, signal delivery,
 kernel waits, lock contention and cleanup can delay return to the caller.
-This is no deadline for the whole build. A store cancellation still blocks
-publication without interrupting a running guest immediately.
+This is no deadline for the whole build.
+
+## Interrupt a running guest
+
+With `--lease-store`, the driver opens the store directory separately on
+descriptor 6 without holding a store lock. It withholds the configuration
+if it already sees a stop. The guard restores the default SIGCHLD action
+and forks once. The child closes 6 before starting Wasmtime. Only the
+guard watches the directory. Neither process needs the controller key.
+
+The guard is the sole waiter for its child. Only a zero result from a
+nonblocking wait on the positive PID returned by fork permits a lookup
+of `stopped`. On ENOENT the guard sleeps for 10 ms and retries the wait.
+On a marker or any other lookup result it requests SIGKILL for that
+child and waits to reap it before reporting `worker.interrupted`.
+A completed wait or wait error cannot trigger a signal. Interrupted waits
+retry. No PID comes from disk. The polling interval is no latency guarantee.
+
+The [store lock](leases.md#stop-a-generation) still decides publication
+and the stop reason. If the child exits before the guard sees the stop,
+the driver can reject a complete reply without an interruption event.
+This mechanism covers one direct runtime child on the local host. It
+does not manage descendants or interrupt trusted native workers.
 
 ## Checks
 
 The [native fixture](tests/lease_control.lyr) checks the exact argument list,
 module descriptor, module replacement, stale replies and a failed exit
 after complete output. It checks a delayed runtime, both streams over
-budget and a successful exit at each side of the stderr boundary.
+budget and a successful exit at each side of the stderr boundary. It
+also checks both stop reasons, a closed directory descriptor and the
+distinction between a runtime exit of 126 and an actual interruption.
 The [WASI suite](../../.x/lane_tests.lyr) builds
 the real guest and compares its image with local C0. Its
 [access probe](../../.x/wasi/worker_access.wat) opens a test file when
