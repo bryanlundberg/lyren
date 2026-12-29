@@ -10,7 +10,7 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.checksum.fnv
 
-let env.package.cmp.(same, same_run)
+let env.package.cmp.(common, same_run)
 
 let env.package.encoding.little
 
@@ -22,7 +22,8 @@ let env.package.text.rules.byte_runs.(line_count)
 let env.package.text.rules.diagonals
 let env.package.text.rules.diagonals.(box, needs_split, slide_down, slide_up)
 let env.package.text.rules.hunks.(
-  from_gap, line_after, mark_lines, next_gap, separate, window
+  compare_prefix, from_gap, identical, line_after, mark_lines, next_gap, search,
+  separate, tail_change, tail_only, window,
 )
 let {pub} env.package.text.rules.hunks.(change, span)
 let env.package.text.rules.line_index.(first_slot, index_bytes, next_slot)
@@ -31,13 +32,10 @@ let env.package.text.scan
 // All changes from the first text to the second, in their order. Between two of them
 // is at least one line that stays, and equal texts have none.
 let {pub} changes : bytes -> bytes -> [change] :=
-  | before after -> match same before after with
-    | true  -> []
-    | false -> match size before with
-      | 0 -> [from_gap 0 0 0 (line_count after)]
-      | _ -> match size after with
-        | 0 -> [from_gap 0 (line_count before) 0 0]
-        | _ -> between (lines_of before) (lines_of after)
+  | before after -> match compare_prefix before after (common before after) with
+    | identical -> []
+    | tail_only -> [tail_change (line_count before) (line_count after)]
+    | search    -> between (lines_of before) (lines_of after)
 
 // A text with the number of its lines and the places where they start. One more
 // place is the end of the text.
@@ -314,21 +312,18 @@ let {pub} unified : u32 -> (bytes, bytes) -> (bytes, bytes) -> bytes :=
   | context before after ->
     let (old_name, old_text) := before
     let (new_name, new_text) := after
-    match same old_text new_text with
-      | true  -> ""
-      | false ->
-        let one  := lines_of old_text
-        let two  := lines_of new_text
+    let kind := compare_prefix old_text new_text (common old_text new_text)
+    match kind with
+      | identical -> ""
+      | _ ->
+        // Rendering needs the line starts even when the search is unnecessary.
+        let one   := lines_of old_text
+        let two   := lines_of new_text
+        let edits := match kind with
+          | tail_only -> [tail_change (count_of one) (count_of two)]
+          | _         -> between one two
         let head := ["\n", new_name, "+++ ", "\n", old_name, "--- "]
-        hunks_from context one two (edits one two) head
-
-// Rendering needs line starts even for a whole file, but no search.
-let edits : side -> side -> [change] :=
-  | one two -> match count_of one with
-    | 0 -> [from_gap 0 0 0 (count_of two)]
-    | _ -> match count_of two with
-      | 0 -> [from_gap 0 (count_of one) 0 0]
-      | _ -> between one two
+        hunks_from context one two edits head
 
 // Changes with few lines between them share a hunk. Those lines and the ones around
 // the hunk stay.
