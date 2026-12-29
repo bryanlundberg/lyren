@@ -20,7 +20,13 @@ A value may keep a loan past the call that took it, and the name it is
 bound to keeps it as long as the name is used. The declared type of the
 callee tells which loans the
 [result of a call](../.x/spec/26-destruction.md#loans-of-results-callbacks-and-failures)
-keeps. The body is never read.
+keeps. Loan origins follow the signature independently of the callee's body.
+In `bump (id x)`, [looking for the result](lent_numbers.lyr) of
+`id : a -> a` may be its first use. The checker visits that declaration
+before deciding whether `a` can be the exclusive loan that `bump` expects.
+A recursive use sees the signature already in progress. A local named
+`id` still takes precedence. See the
+[call cases](../.x/tests/ownership/places/origins.lyr).
 
 - A type parameter holds what came in as that parameter. For
   `first : a -> b -> a`, `v` in `let v := first (view x) (view y);` keeps the

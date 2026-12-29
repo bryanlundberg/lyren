@@ -315,3 +315,289 @@ let block := (
   ),
   execute := (status := pass, value := "6", native := pass),
 )
+
+// A call may be the first use of its callee. The result of id can take
+// the expected loan even when the declaration follows the caller.
+
+let forward_local := (
+  id := "MEM.PLACE.320",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u32 1);
+        bump (id x);
+        x + 0
+      )
+
+    let bump : mut u32 -> () / state :=
+      | m -> (
+        m := m + 5;
+        ()
+      )
+
+    let id : a -> a :=
+      | a -> a
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "6", native := pass),
+)
+
+let forward_nested := (
+  id := "MEM.PLACE.321",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u32 1);
+        bump (id (id x));
+        x + 0
+      )
+
+    let bump : mut u32 -> () / state :=
+      | m -> (
+        m := m + 5;
+        ()
+      )
+
+    let id : a -> a :=
+      | a -> a
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "6", native := pass),
+)
+
+let forward_prefix := (
+  id := "MEM.PLACE.322",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u32 1);
+        bump ((pick x) 3);
+        x + 0
+      )
+
+    let bump : mut u32 -> () / state :=
+      | m -> (
+        m := m + 5;
+        ()
+      )
+
+    let pick : a -> b -> a :=
+      | x y -> x
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "6", native := pass),
+)
+
+let forward_staged := (
+  id := "MEM.PLACE.323",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u32 1);
+        let q : mut u32 := id x;
+        bump q;
+        bump (id x);
+        x + 0
+      )
+
+    let bump : mut u32 -> () / state :=
+      | m -> (
+        m := m + 5;
+        ()
+      )
+
+    let id : a -> a :=
+      | a -> a
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "11", native := pass),
+)
+
+let forward_owner := (
+  id := "MEM.PLACE.324",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (box (u32 4));
+        let q : mut (box u32) := id x;
+        bump q;
+        let box n := x;
+        n
+      )
+
+    let bump : mut (box u32) -> () / state, alloc, fail oom :=
+      | b -> (
+        b := box 7;
+      )
+
+    let id : a -> a :=
+      | a -> a
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "7", native := pass),
+)
+
+let forward_read := (
+  id := "MEM.PLACE.325",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u32 1);
+        let r := (u32 2) + see x;
+        r
+      )
+
+    let see : ref u32 -> ref u32 :=
+      | y -> y
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+let forward_immutable := (
+  id := "MEM.PLACE.326",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := u32 1;
+        bump (id x);
+        x + 0
+      )
+
+    let bump : mut u32 -> () / state :=
+      | m -> (
+        m := m + 5;
+        ()
+      )
+
+    let id : a -> a :=
+      | a -> a
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := immutable_place,
+    at := (line := 4, text := "x"),
+    message := "Only a mutable place can supply the loan.",
+  ),
+)
+
+let forward_value := (
+  id := "MEM.PLACE.327",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u32 1);
+        bump (id (x + 1));
+        x + 0
+      )
+
+    let bump : mut u32 -> () / state :=
+      | m -> (
+        m := m + 5;
+        ()
+      )
+
+    let id : a -> a :=
+      | a -> a
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := exclusive_place,
+    at := (line := 4, text := "x + 1"),
+    message := "The sum has no place to lend.",
+  ),
+)
+
+let forward_overlap := (
+  id := "MEM.PLACE.328",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u32 1);
+        bump (id x) (id x);
+        x + 0
+      )
+
+    let bump : mut u32 -> mut u32 -> () / state :=
+      | m n -> (
+        m := m + 5;
+        ()
+      )
+
+    let id : a -> a :=
+      | a -> a
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 4, text := "(id x) (id x)"),
+    message := "The first argument already lends x.",
+  ),
+)
+
+let forward_alias := (
+  id := "MEM.PLACE.329",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u32 1);
+        let q : mut u32 := id x;
+        bump x;
+        q + 0
+      )
+
+    let bump : mut u32 -> () / state :=
+      | m -> (
+        m := m + 5;
+        ()
+      )
+
+    let id : a -> a :=
+      | a -> a
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 5, text := "x"),
+    message := "The later read of q keeps the loan alive.",
+  ),
+)
+
+let forward_shadow := (
+  id := "MEM.PLACE.330",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := mut (u32 1);
+        let id : u32 -> u32 :=
+          | n -> n;
+        bump (id x);
+        x + 0
+      )
+
+    let bump : mut u32 -> () / state :=
+      | m -> (
+        m := m + 5;
+        ()
+      )
+
+    let id : a -> a :=
+      | a -> a
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := exclusive_place,
+    at := (line := 6, text := "id x"),
+    message := "The local id returns a number.",
+  ),
+)
