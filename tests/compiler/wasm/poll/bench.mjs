@@ -1,0 +1,112 @@
+// Node host for the Lyren workloads in .x/bench/wasm_async.md.
+// Each sample calls a fresh run. Compilation by lyr, file reads, JS module
+// imports and waiting for terminated Workers to exit are outside the clock.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpus } from 'node:os'
+import { pathToFileURL } from 'node:url'
+
+const lyr = process.env.LYREN || readFileSync('.work/boot-path', 'utf8').trim()
+const root = 'tests/compiler/wasm/poll/'
+const dir = mkdtempSync('.work/wasm-async-bench-')
+const jspi = typeof WebAssembly.Suspending === 'function' &&
+  typeof WebAssembly.promising === 'function'
+
+async function build(source, mode) {
+  const name = source + '-' + mode
+  const path = dir + '/' + name
+  const target = mode === 'jspi' ? '--wasm-jspi' : '--wasm-poll'
+  const flags = mode === 'workers' ? ['--workers'] : []
+  execFileSync(lyr, [
+    'build', '--dialect', 'full', target, ...flags, '--js',
+    root + source + '.lyr', '--out', path + '.wasm',
+  ], { stdio: ['ignore', 'ignore', 'inherit'] })
+  const wasm = readFileSync(path + '.wasm')
+  const { run } = await import(pathToFileURL(path + '.js'))
+  const js = statSync(path + '.js').size
+  const child = mode === 'workers' ? statSync(path + '.worker.js').size : 0
+  console.log([name, wasm.length, js, child].join('\t'))
+  return { run, wasm, mode }
+}
+
+async function sample({ guest, count, workers, limit, task }) {
+  const { run, wasm, mode } = guest
+  let calls = 0
+  const options = { wasm }
+  if (mode === 'workers') options.maxWorkers = limit
+  if (task === 'callbacks' || task === 'timers') {
+    options.imports = { async next_frame(n) {
+      calls++
+      if (task === 'timers') await new Promise(resolve => setTimeout(resolve, 1))
+      return Number(n + 1 < count)
+    } }
+  }
+  if (task === 'scopes') options.imports = { rounds() { calls++; return count } }
+  const exits = []
+  function started(worker) {
+    exits.push(new Promise(resolve => worker.once('exit', resolve)))
+  }
+  process.on('worker', started)
+  try {
+    const begin = performance.now()
+    const value = await run(options)
+    const ms = performance.now() - begin
+    if (task === 'mutex') {
+      assert.equal(value, 'value ((31, 2, 3), (31, 5, 6))\n')
+    } else {
+      const result = task === 'scopes' ? count : count - 1
+      assert.equal(calls, task === 'scopes' ? 1 : count)
+      assert.equal(value, mode === 'jspi' ? result : 'value ' + result + '\n')
+    }
+    assert.equal(exits.length, workers)
+    return ms
+  } finally {
+    process.off('worker', started)
+    await Promise.all(exits)
+  }
+}
+
+async function compare(cases) {
+  const samples = cases.map(() => [])
+  // Rotate the first case to spread out JIT and scheduling effects.
+  for (let round = 0; round < 15; round++) {
+    for (let i = 0; i < cases.length; i++) {
+      const index = (i + round) % cases.length
+      const ms = await sample(cases[index])
+      if (round >= 2) samples[index].push(ms)
+    }
+  }
+  for (const [i, { task, count, guest, workers, limit }] of cases.entries()) {
+    const times = samples[i].sort((a, b) => a - b)
+    const stats = [times[3], times[6], times[9]].map(ms => ms.toFixed(3))
+    console.log([task, count, guest.mode, limit ?? '-', workers, ...stats].join('\t'))
+  }
+}
+
+try {
+  writeFileSync(dir + '/package.json', '{"type":"module"}\n')
+  console.log(process.version, process.versions.v8, process.platform, process.arch, cpus()[0].model)
+  console.log('build\twasm_bytes\tjs_bytes\tworker_js_bytes')
+  const poll = await build('heartbeat', 'poll')
+  const parent = await build('heartbeat', 'workers')
+  const stack = jspi && await build('heartbeat', 'jspi')
+  if (!jspi) console.error('JSPI unavailable: skipping its callback samples')
+  const scopes = await build('scopes', 'workers')
+  const mutex = await build('workers', 'workers')
+  console.log('task\tcount\tmode\tlimit\tthreads\tp25_ms\tmedian_ms\tp75_ms')
+  for (const [task, count] of [['callbacks', 1], ['callbacks', 10000], ['timers', 20]]) {
+    const controls = { task, count, workers: 0 }
+    const cases = [{ ...controls, guest: poll }, { ...controls, guest: parent, limit: 1 }]
+    if (stack) cases.push({ ...controls, guest: stack })
+    await compare(cases)
+  }
+  for (const count of [1, 16]) {
+    await compare([0, 1].map(limit =>
+      ({ guest: scopes, task: 'scopes', count, limit, workers: limit })))
+  }
+  await compare([0, 3].map(limit =>
+    ({ guest: mutex, task: 'mutex', count: 1, limit, workers: limit })))
+} finally {
+  rmSync(dir, { recursive: true, force: true })
+}

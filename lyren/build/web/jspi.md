@@ -80,6 +80,8 @@ before invoking any callback and reports an error if either is missing.
 It also checks [host compatibility](poll.md#reuse-a-generated-host) before
 instantiating the module. Changing the result of `main` from `u32` to
 `f64` requires new bindings even though both are JS numbers.
+See [callback timings](../../../.x/bench/wasm_async.md#callbacks) for
+ready Promises and timers on the same loop.
 
 ## Coda
 

@@ -210,20 +210,22 @@ test('a silent worker times out before receiving guest memory', { timeout: 10000
 })
 
 test('the startup deadline ends at the first worker reply', { timeout: 10000 }, async t => {
-  const wasm = build('ready', 'workers', source('workers'))
+  const wasm = build('ready', 'workers', source('scopes'))
   const { run } = await driver('ready')
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const send = Worker.prototype.postMessage
-  let snapshots = 0
+  let snapshots = 0, greetings = 0
   t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
     if (message.snapshot) {
       snapshots++
       t.mock.timers.tick(60000)
-    }
+    } else greetings++
     return send.call(this, message, ...rest)
   })
-  assert.equal(await run({ wasm, maxWorkers: 1 }), 'value ((31, 2, 3), (31, 5, 6))\n')
-  assert.ok(snapshots > 0)
+  const imports = { rounds: () => 4 }
+  assert.equal(await run({ wasm, imports, maxWorkers: 1 }), 'value 4\n')
+  assert.equal(greetings, 1)
+  assert.equal(snapshots, 4)
 })
 
 test('caller cancellation wins during worker startup', { timeout: 10000 }, async t => {

@@ -85,7 +85,8 @@ Each task sent to a Worker gets a fresh Wasm instance and a private 17-page
 memory snapshot including both stacks. The host shares the compiled module
 and a separate table of lock records. No Wasm heap pointer is shared.
 Reusing a Worker saves startup time. Copying still costs time, so use
-coarse tasks. A CPU-intensive local task can occupy the calling thread
+coarse tasks. [Compare local and Worker runs](../../../.x/bench/wasm_async.md#workers)
+to measure that cost. A CPU-intensive local task can occupy the calling thread
 until its next suspension. This path uses neither JSPI nor WASI component
 futures.
 
