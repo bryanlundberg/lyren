@@ -278,3 +278,23 @@ are independent. Either change lets the product end in 4. In `divide`
 the result is always zero on return but the division can still trap.
 See the [result](modules/tagged_products_less.coda), [calls](arithmetic.txt),
 [edits](remaining.txt) and [instruction counts](steps.txt).
+
+## Covering masks
+
+The [range pass](../../../../coda/graph/ranges.lyr) can replace an AND or
+OR even if both operands vary. If every bit that y may set is one that
+x must set, then x AND y gives y and x OR y gives x. The minimum x
+and maximum y allowed by the masks witness any missing bit.
+[Suite 52](bounds.lyr) checks both identities on samples and that
+counterexample on a miss.
+
+In [covering_masks](modules/covering_masks.coda), `joined` selects
+85 or 127. Both include every bit in 85. With 126 instead of 127
+in `missing`, bit 0 can disappear. In `sides`, either 130 or 40
+can be ORed into a word that already contains every bit in 170.
+Changing 40 to 41 in `outside` can set another bit. In `larger`,
+128 exceeds 85 but the two values have no set bit in common.
+Equal masks do not make two independent values equal.
+
+Compare the [result](modules/covering_masks_less.coda), [calls](arithmetic.txt),
+[edits](forwarding.txt) and [counts](steps.txt).
