@@ -49,8 +49,9 @@ let main :=
 - Its type has a record in the table of [products.lyr](products.lyr), so equal types
   are equal words. A result goes wherever an option of that length goes.
 - `ok x` and `err x` take the type that is expected where they stand and tell `x`
-  its side of it. One without any is unsupported `expression`. A `let` always
-  [has one](#types-that-a-let-leaves-open).
+  its side of it. A `let` and the subject of a match can get the type from
+  [later uses](#types-that-a-let-leaves-open). Without a type the constructor
+  is unsupported `expression`.
 - A match takes `ok` and `err` with a pattern for what they carry, and guards. The
   arms must cover both, but for the side of a `never`.
 
@@ -70,6 +71,13 @@ A declaration of the unit without a written type hands over its type the same wa
 `tell_unit_value`, and `unit_value` expects it. Without it a function in a generic
 record, as `empty` in `monoid (empty := | () -> 0, ...)`, would meet `() -> a` with
 nothing to fill `a`.
+
+In `match ok 255 with | ok r -> r + 1 | err _ -> u8 0`, the second arm makes
+`r` a byte. The checker records the type of the subject under this occurrence
+of `ok`. The generator reads it before lowering the payload, so the sum wraps
+to zero. With `0` in the second arm, the literal instead bounds the exact sum,
+which gives 256. See the [payload cases](../.x/tests/evaluation/numbers/payloads.lyr).
+A loop cannot use that bound because its next state may hold a larger number.
 
 A part that nothing settles is a `u32` here: a numeral has that type then, and no other
 value of the part is ever made. A type that has no form here tells nothing, as that of a
