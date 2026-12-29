@@ -14,6 +14,8 @@ dialect は，ファイルを置いたディレクトリで決まります．[te
 
 ## 文字列を往復させる {#run}
 
+[Playground で 16 進数の例を試します](/ja/playground/?example=full/hex_text)．`hex.lower` を `hex.upper` に替えて，先頭の 2 行を見比べてください．
+
 [ツールチェーンをビルド](/ja/learn/boot/)したら，リポジトリのルートで Bash を使います．最初の行で，ビルド時に記録されたドライバのパスを読み込みます．
 
 ```text
@@ -90,6 +92,8 @@ let read : str -> string / alloc :=
 
 ## 圧縮されたバイト列を展開する {#binary}
 
+[三つの例を展開します](/ja/playground/?example=full/unpack)．`deflate.into 1000` を `deflate.into 25` に替え，次に 26 で試してください．文全体が収まるのは後者だけです．
+
 次の例は，圧縮された文字列を三つ持っています．
 
 ```text
@@ -101,7 +105,7 @@ let read : str -> string / alloc :=
 ```lyren full
 let env.core.(
   array.(vec),
-  effect.(attempt, fail),
+  effect.(attempt, fail, log),
   failure.(oom),
   io.(println),
   mem.(alloc, arena, mut),
@@ -140,5 +144,11 @@ let text_of : bytes -> string :=
 最初の 2 桁で `0b` が加わります．最後の 0 と対になる桁が必要なのは，今回の入力の位置 3 です．ベクタには 2 バイトが残り，出力は `0a0b` になります．入力を直して先頭から同じベクタに追記すると，空きがあれば `0b` が重複します．
 
 [cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) の `vecs` を読むか，`"$lyr" run tests/next/encoding/hex/cases.lyr` で確かめてください．[読み取りの仕様](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md)には失敗後に残る変更が書かれています．全体を読めたときだけ結果を使いたい場合は，新しいベクタに読み込んで成功時にだけ採用します．
+
+## 次の行で 1 バイトを完成させる {#fragments}
+
+[分割した 16 進数を読みます](/ja/playground/?example=full/fragments)．`pieces` の各行を順に読みます．`"48C\n3a\n9"` の先頭行でバイト `48` を書き，数字 `C` を残します．次の行で `C3` がそろい，`a` が残ります．最後の行で `a9` がそろうと，ようやく `Hé` と表示できます．
+
+`"0a\n0b0"` に替えると，`0a0b` を残し，行をつないだ入力での位置 5 を報告します．`hex.into` の呼び出し前に，ベクタにある 1 バイトにつき 2 桁を数えます．先頭の 2 桁に，今回の入力での位置 3 を足します．改行は数えません．末尾に `\nc` を足すと重複なく `0a0b0c` になります．
 
 次の [CSV と表の整形](/ja/learn/std-data/) では行全体を扱います．ほかの `full` のモジュールは[標準ライブラリ案内](/ja/learn/library/)から探せます．

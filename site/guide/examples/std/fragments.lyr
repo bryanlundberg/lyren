@@ -1,0 +1,51 @@
+// Each line brings another piece of one hex string. A pair may cross a line.
+let env.core.(
+  array.(vec),
+  effect.(attempt, state),
+  mem.(alloc, arena, mut),
+  num.(u8),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(encoding.hex, io.(println), text)
+
+let pieces := "48C\n3a\n9"
+
+let main :=
+  | () ->
+    let room   := arena 1000000
+    let xs     := mut (vec.empty_in room ())
+    let status := text.lines (feed xs) (ok "") pieces
+    println "bytes [${hex.encode hex.lower (vec.view xs)}]"
+    match status with
+      | err why -> println (hex.message why)
+      | ok rest when 0 < str.len (string.view rest) ->
+        let at := 2 * vec.len xs + 1
+        println (hex.message (hex.problem (at := at, what := hex.unfinished)))
+      | ok _ -> match str.from_utf8 (vec.view xs) with
+        | ok words -> println "text [${words}]"
+        | err at   -> println "invalid UTF-8 at byte ${at}"
+
+// The first problem survives the rest of the input. Only an incomplete
+// pair can be continued on another line.
+let feed :
+  mut {r} (vec u8) -> result string hex.problem -> str ->
+    result string hex.problem / alloc, state r :=
+  | _ (err why) _ -> err why
+  | xs (ok carry) part -> (
+    let before := 2 * vec.len xs;
+    let joined := "${carry}${part}";
+    let digits := string.view joined;
+    match with (attempt hex.problem) (hex.into xs digits) with
+      | ok ()   -> ok ""
+      | err why -> (
+        let problem := hex.problem (at := before + why.at, what := why.what);
+        match why.what with
+          | hex.unfinished -> (
+            match str.slice (why.at - 1) why.at digits with
+              | ok last -> ok "${last}"
+              | err _   -> err problem
+          )
+          | _              -> err problem
+      )
+  )

@@ -14,6 +14,8 @@ Keep the files in place for the first run. The [driver](https://github.com/ubuge
 
 ## Run the round trip {#run}
 
+[Run the hex example](/playground/?example=full/hex_text). Try changing `hex.lower` to `hex.upper` and compare the first two lines.
+
 After [building the toolchain](/learn/boot/), use Bash at the root of the checkout. The first command reads the path of the driver that the build produced.
 
 ```text
@@ -90,6 +92,8 @@ Expect N30 and exit status 1. The function receives `text : str` and passes it d
 
 ## Unpack compressed bytes {#binary}
 
+[Unpack the three samples](/playground/?example=full/unpack). Change `deflate.into 1000` to `deflate.into 25`. Try 26 next. Only the latter limit fits the whole sentence.
+
 The next example holds three packed texts of its own.
 
 ```text
@@ -101,7 +105,7 @@ The next example holds three packed texts of its own.
 ```lyren full
 let env.core.(
   array.(vec),
-  effect.(attempt, fail),
+  effect.(attempt, fail, log),
   failure.(oom),
   io.(println),
   mem.(alloc, arena, mut),
@@ -140,5 +144,11 @@ A vec already holds the byte `0a`. Append the digits `0b0` with `hex.into`. Ther
 The first pair adds `0b`. The last zero needs a digit at offset 3 of the new input. The vec now holds two bytes, so encoding it gives `0a0b`. If there is room, retrying the entire corrected input on this same vec will append a second copy of `0b`.
 
 Check the `vecs` function in [cases.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/tests/next/encoding/hex/cases.lyr) or run `"$lyr" run tests/next/encoding/hex/cases.lyr`. The [reader contract](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/std/next/encoding.md) explains which changes survive a failure. If the caller needs all or nothing, decode into a fresh vec and use it only on success.
+
+## Finish a pair on the next line {#fragments}
+
+[Run the fragment reader](/playground/?example=full/fragments). Each line in `pieces` supplies more digits. With `"48C\n3a\n9"` the first line writes byte `48` and leaves the digit `C`. The second line completes `C3` and leaves `a`. The last line completes `a9`. Only now can the reader display `Hé`.
+
+Try `"0a\n0b0"`. It keeps `0a0b` and reports offset 5 in the joined input. Before each call to `hex.into`, the reader counts two digits per byte already in the vec. Add the local offset 3 to those first two digits. Line breaks take no positions. Append `\nc` and the three bytes become `0a0b0c` without repeating a pair.
 
 Continue with [CSV and text tables](/learn/std-data/) to handle whole rows. The [standard library map](/learn/library/) covers more full-dialect modules.
