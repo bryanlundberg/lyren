@@ -11,49 +11,58 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-// The first pass only checks every link, so the second can write fixes
-// without stopping halfway through a reply. The second carries the next node
-// after the current list, or zero at the end of the tree.
-let fix_pass := (
-  | checking
-  | writing u32
-)
+// The state of a fix walk: the start and end of the range, the length of
+// the URI, the fixes written, a reserved word, the quote range
+// and token start of the last run without a partner, see run_fix. The path
+// uses the same slots as the diagnostic walk for prefix_quantity.
 
-let fix_children :
-  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> fix_pass -> tree_walk :=
-  | b uri state cursor node parent depth pass -> match node with
-      | 0 -> complete_walk
-      | _ -> match fix_walk b uri state cursor node parent depth pass with
-        | broken_walk   -> broken_walk
-        | complete_walk -> (
-          let after := next_sibling b node;
-          fix_children b uri state cursor after parent depth pass
+// Quick fixes for request A: the range's ends, then its URI as JSON of at
+// most 4,096 bytes, then the image. A longer URI gets no fix.
+let fix_reply : bytes -> u32 -> u32 :=
+  | b left -> (
+    let (start, after_start) := read_number left 0;
+    let (stop, after_stop) := read_number after_start 0;
+    let uri  := alloc 4096;
+    let kept := match after_stop with
+      | _ when 4096 < after_stop -> drain after_stop
+      | _                        -> read_into uri 0 after_stop;
+    let root   := load_tree b;
+    let state  := alloc editor_output_start;
+    let _      := store_word state 0 start;
+    let _      := store_word state 4 stop;
+    let _      := store_word state 8 kept;
+    let walked := match root with
+      | 0 -> broken_walk
+      | _ -> walk_nodes b root;
+    match walked with
+      | broken_walk   -> say_text "null" 0
+      | complete_walk -> match after_stop with
+        | _ when 4096 < after_stop -> say_text "[]" 0
+        | _ -> (
+          let _ := write 91;
+          let _ := fix_walk b uri state (alloc 12) root 0 0 0;
+          write 93
         )
+  )
 
-// Walk the tree in preorder, which is source order, as the diagnostics do.
+// walk_nodes checks the entire tree before the first edit. Walk the
+// validated lists in source order, carrying the node after each list.
 let fix_walk :
-  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> fix_pass -> tree_walk :=
-  | b uri state cursor node parent depth pass -> match node with
-      | _ when opposite (tree_record b node)         -> broken_walk
-      | _ when syntax_height_limit < depth           -> broken_walk
-      | _ when syntax_node_limit < count_visit state -> broken_walk
-      | _ -> (
-        let children := match pass with
-          | checking -> checking
-          | writing after -> (
-            let next := match next_sibling b node with
-              | 0       -> after
-              | sibling -> sibling;
-            let _ := store_word state (editor_path + depth * 4) node;
-            let _ := offer b uri state cursor node parent next depth;
-            writing next
-          );
-        let first := first_child b node;
-        fix_children b uri state cursor first node (depth + 1) children
-      )
-
-let count_visit : bytes -> u32 :=
-  | state -> store_word state 16 (load_word state 16 + 1)
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b uri state cursor node parent depth after -> match node with
+    | 0 -> 0
+    | _ when fix_limit = load_word state 12 -> 0
+    | _ -> (
+      let sibling := next_sibling b node;
+      let next    := match sibling with
+        | 0 -> after
+        | _ -> sibling;
+      let _     := store_word state (editor_path + depth * 4) node;
+      let _     := offer b uri state cursor node parent next depth;
+      let first := first_child b node;
+      let _     := fix_walk b uri state cursor first node (depth + 1) next;
+      fix_walk b uri state cursor sibling parent depth after
+    )
 
 let fix_limit := 64
 
@@ -67,10 +76,10 @@ let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 
     match node_kind b node with
       | 3  -> backslash_fixes b uri state cursor node
       | 37 -> char_fix b uri state cursor at
-      | 2 when source_byte b at = 39          -> char_fix b uri state cursor at
-      | 4 when 2 < run_width b node           -> run_fix b uri state cursor node
-      | 4 when source_byte b at = 34          -> hole_fix b uri state cursor at node
-      | _ when fix_limit = load_word state 12 -> 0
+      | 2 when source_byte b at = 39   -> char_fix b uri state cursor at
+      | 4 when 2 < run_width b node    -> run_fix b uri state cursor node
+      | 4 when source_byte b at = 34   -> hole_fix b uri state cursor at node
+      | 5 when node_detail b node = 16 -> wrap_arm b uri state cursor node parent at
       | 5 -> missing_fix b uri state cursor node parent at next
       | _ when outside_fix state at   -> 0
       | 4 when node_detail b node = 2 ->
@@ -79,32 +88,16 @@ let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 
         let (title, sign) := match node_detail b node with
           | 44 -> ("Replace , with ;", ";")
           | _  -> ("Replace ; with ,", ",");
-        let _ := fix_opening state;
-        let _ := say_text title 0;
-        fix_edit b uri state cursor at (node_end b node) sign
+        titled_edit b uri state cursor at (node_end b node) title sign
       )
-      | 4 when clause_arrow b node parent   -> (
-        let _ := fix_opening state;
-        let _ := say_text "Replace => with ->" 0;
-        fix_edit b uri state cursor at (node_end b node) "->"
-      )
-      | 4 when defines b node parent    -> (
-        let _ := fix_opening state;
-        let _ := say_text "Replace = with :=" 0;
-        fix_edit b uri state cursor at (node_end b node) ":="
-      )
-      | 4 when ends_body b node parent  -> (
-        let _ := fix_opening state;
-        match touches_let b node with
-          | true  -> (
-            let _ := say_text "Replace ; with a space" 0;
-            fix_edit b uri state cursor at (at + 1) " "
-          )
-          | false -> (
-            let _ := say_text "Delete ;" 0;
-            fix_edit b uri state cursor at (at + 1) ""
-          )
-      )
+      | 4 when clause_arrow b node parent   ->
+        titled_edit b uri state cursor at (node_end b node) "Replace => with ->" "->"
+      | 4 when defines b node parent    ->
+        titled_edit b uri state cursor at (node_end b node) "Replace = with :=" ":="
+      | 4 when ends_body b node parent  -> match touches_let b node with
+        | true  ->
+          titled_edit b uri state cursor at (at + 1) "Replace ; with a space" " "
+        | false -> titled_edit b uri state cursor at (at + 1) "Delete ;" ""
       | 4 when extra_closer b node next -> (
         let _ := fix_opening state;
         let _ := say_text "Delete " 0;
@@ -114,6 +107,40 @@ let offer : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 
       | 4 -> invalid_fix b uri state cursor node at
       | _ -> 0
   )
+
+// The action uses the same bounds as the diagnostic. A final update
+// needs its own separator, and separate lines can need a deletion.
+let wrap_arm :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b uri state cursor node parent end -> match true with
+    | _ when end < load_word state 0            -> 0
+    | _ when opposite (node_kind b parent = 10) -> 0
+    | _ -> (
+      let (before, arm, _) := cut_location b node parent;
+      match arm with
+        | 0 -> 0
+        | _ -> (
+          let body  := arm_body b arm;
+          let start := node_start b body;
+          let after := next_sibling b before;
+          match true with
+            | _ when body = 0        -> 0
+            | _ when end < start + 1 -> 0
+            | _ when load_word state 4 < start              -> 0
+            | _ when is_update b (next_sibling b arm)       -> 0
+            | _ when is_update b (last_before b after node) -> 0
+            | _ when cut_lines b body after node            -> 0
+            | _ -> (
+              let _ := fix_opening state;
+              let _ := say_text "Wrap the steps in parentheses" 0;
+              let _ := edits_opening uri state;
+              let _ := say_edit b cursor start start "(";
+              let _ := write 44;
+              let _ := say_edit b cursor end end ")";
+              say_text "]}}}" 0
+            )
+        )
+    )
 
 // Keep the name in place and write both edits in source order.
 let quantity_fix :
@@ -233,21 +260,13 @@ let repair_fix : bytes -> bytes -> bytes -> bytes -> u32 -> repair -> u32 :=
     | _ when fix_limit = load_word state 12 -> 0
     | _ -> match made with
       | no_repair -> 0
-      | doubled   -> (
-        let _ := fix_opening state;
-        let _ := say_text "Double the backslash" 0;
-        fix_edit b uri state cursor at at "\\\\"
-      )
+      | doubled   -> titled_edit b uri state cursor at at "Double the backslash" "\\\\"
       | braced    -> (
-        let _ := fix_opening state;
-        let _ := say_text "Put the hex digits in braces" 0;
-        fix_edit b uri state cursor (at + 2) (at + 6) (braced_digits b (at + 2))
+        let title := "Put the hex digits in braces";
+        let text  := braced_digits b (at + 2);
+        titled_edit b uri state cursor (at + 2) (at + 6) title text
       )
-      | removed   -> (
-        let _ := fix_opening state;
-        let _ := say_text "Remove the backslash" 0;
-        fix_edit b uri state cursor at (at + 1) ""
-      )
+      | removed -> titled_edit b uri state cursor at (at + 1) "Remove the backslash" ""
 
 // The four hex digits from i as written, in braces.
 let braced_digits : bytes -> u32 -> bytes :=
@@ -502,6 +521,14 @@ let say_fix : bytes -> bytes -> bytes -> bytes -> u32 -> bytes -> u32 :=
     fix_edit b uri state cursor at at text
   )
 
+let titled_edit :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bytes -> bytes -> u32 :=
+  | b uri state cursor start end title text -> (
+    let _ := fix_opening state;
+    let _ := say_text title 0;
+    fix_edit b uri state cursor start end text
+  )
+
 // Open the next fix of the reply up to its title.
 let fix_opening : bytes -> u32 :=
   | state -> (
@@ -625,40 +652,3 @@ let twin_text : u32 -> bytes :=
       let _   := put (one, 0, twin);
       one
     )
-
-// The state of a fix walk: the start and end of the range, the length of
-// the URI, the fixes written, the nodes visited and the quote range and
-// token start of the last run without a partner, see run_fix. The path
-// uses the same slots as the diagnostic walk for prefix_quantity.
-
-// Quick fixes for request A: the range's ends, then its URI as JSON of at
-// most 4,096 bytes, then the image. A longer URI gets no fix.
-let fix_reply : bytes -> u32 -> u32 :=
-  | b left -> (
-    let (start, after_start) := read_number left 0;
-    let (stop, after_stop) := read_number after_start 0;
-    let uri  := alloc 4096;
-    let kept := match after_stop with
-      | _ when 4096 < after_stop -> drain after_stop
-      | _                        -> read_into uri 0 after_stop;
-    let root   := load_tree b;
-    let state  := alloc editor_output_start;
-    let _      := store_word state 0 start;
-    let _      := store_word state 4 stop;
-    let _      := store_word state 8 kept;
-    let walked := match root with
-      | 0 -> broken_walk
-      | _ -> fix_walk b uri state (alloc 12) root 0 0 checking;
-    match walked with
-      | broken_walk   -> say_text "null" 0
-      | complete_walk -> match after_stop with
-        | _ when 4096 < after_stop -> say_text "[]" 0
-        | _ -> (
-          let _ := store_word state 16 0;
-          let _ := store_word state 24 0;
-          let _ := store_word state 32 0;
-          let _ := write 91;
-          let _ := fix_walk b uri state (alloc 12) root 0 0 (writing 0);
-          write 93
-        )
-  )

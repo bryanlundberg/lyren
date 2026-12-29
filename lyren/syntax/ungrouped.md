@@ -57,6 +57,10 @@ keeps it. The checker rejects nearly all of them for what is left of the `match`
 [cut_arms.lyr](../lsp/cut_arms.lyr) of the language server finds the arm again and says
 what it lacks.
 
+During recovery the editor can wrap the steps of such an arm with two
+insertions. Select any part of the steps in the N18 diagnostic. It leaves
+aligned lines that need a semicolon removed and final updates alone.
+
 The checker never sees a source with an error, though. So if one has such a bar, the
 parser reads it once more, and [its own cut_arms.lyr](cut_arms.lyr) goes on with the arms:
 
