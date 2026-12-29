@@ -35,7 +35,19 @@ let read_from :
   | region signed at (sum, unit) group when at < slice.len region -> (
     let byte := region[at];
     match group with
-      | 4 -> fifth signed byte (sum, unit) (at + 1)
+      // Only four bits remain. Check the sign extension and continuation
+      // bit before taking the low nibble.
+      | 4 -> (
+        let fits := match signed with
+          | false -> byte < 16
+          | true  -> byte < 8 ∨ (120 ≤ byte ∧ byte < 128);
+        match fits with
+          | true  -> (
+            let high := u4 (mod byte 16);
+            number (word := sum + u32 high * unit, stop := at + 1)
+          )
+          | false -> too_large
+      )
       | _ -> (
         let c     := mut (cursor (group := group,));
         let digit := u7 (mod byte 128);
@@ -54,17 +66,6 @@ let read_from :
       )
   )
   | _ _ _ _ _ -> cut
-
-// Only four bits remain. The upper bits must be zero or repeat the sign bit.
-let fifth : bool -> u8 -> (u32, u32) -> u32 -> loaded :=
-  | false byte partial stop when byte < 16 -> finish (u4 byte) partial stop
-  | true byte partial stop when byte < 8   -> finish (u4 byte) partial stop
-  | true byte partial stop when 120 ≤ byte ∧ byte < 128 ->
-    finish (u4 (mod byte 16)) partial stop
-  | _ _ _ _ -> too_large
-
-let finish : u4 -> (u32, u32) -> u32 -> loaded :=
-  | high (sum, unit) stop -> number (word := sum + u32 high * unit, stop := stop)
 
 // The unsigned form always needs at least one byte, even for zero.
 let {pub} width : u32 -> u32 :=
