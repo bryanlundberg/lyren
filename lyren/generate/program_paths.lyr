@@ -112,3 +112,34 @@ let named_below : u32 -> u32 -> u32 -> bytes -> (u32, u32, u32, bytes) :=
   | folder at count region -> match folder with
     | 4294967196 -> placed_path region at
     | _          -> (handle_of folder, at, count - 1, region)
+
+// A file is always ready there. It opens with its request, and its task reads it at once when
+// it goes on, as on Linux without io_uring. Word 8 of the request is the open file, or the
+// error below zero.
+let driver_file : bytes -> u32 -> u32 -> u32 :=
+  | m request path -> block_put m request 8 (open_named m path 0 0)
+
+let finish_file : bytes -> u32 -> (u32, u32, u32) :=
+  | m request -> (
+    let file := block_word m request 8;
+    match block_word m request 5 with
+      | 0 -> (0, 0, 0)
+      | _ when host_failed file -> (1, 0 - file, 0)
+      | 2 -> (
+        let (tag, answer) := pour_opened m file (block_word m request 10);
+        (tag, answer, 0)
+      )
+      | _ -> (
+        let (tag, answer) := read_as_text m file;
+        (tag, answer, 0)
+      )
+  )
+
+let cancel_file : bytes -> u32 -> u32 :=
+  | m request -> (
+    let file := block_word m request 8;
+    match block_word m request 5 with
+      | 0 -> 0
+      | _ when host_failed file -> 0
+      | _                       -> host_close file
+  )

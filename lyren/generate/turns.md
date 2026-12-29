@@ -481,8 +481,11 @@ one that has its number. A call that nobody waits for any more closes its connec
 
 [webassembly.lyr](../cli/webassembly.lyr) puts this text behind the runtime only if the
 program names `driver_net` or `host_open_port`. A text in it can do that, too, and it costs
-such a program a few bytes. Any other command gets [wasi_times.lyr](wasi_times.lyr). [wasi_loop.lyr](wasi_loop.lyr) has
-what both share: files, and other programs, which WASI does not have.
+such a program a few bytes. Any other command gets [wasi_times.lyr](wasi_times.lyr).
+Both share [wasi_loop.lyr](wasi_loop.lyr). Starting a file request selects
+[program_paths.lyr](program_paths.lyr) for its completion and cancellation.
+A component with only sockets and timers keeps [program_streams.lyr](program_streams.lyr)
+and imports no file operations.
 
 ## Tasks on other workers
 
