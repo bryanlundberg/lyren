@@ -162,14 +162,18 @@ let asks_last : bytes -> bytes -> u32 -> bool :=
   )
 
 // The declaration whose clauses with type parameters a call of several arguments runs,
-// counted from one, or zero.
+// counted from one, or zero. Where the result is itself applied, the next
+// argument follows the call, so even a single argument can ask for a type.
 let declared_clauses : bytes -> bytes -> u32 -> u32 :=
   | b e call -> (
     let head     := first_child    b call;
     let argument := first_argument b head;
+    let alone    := match next_sibling b argument with
+      | 0 -> opposite (load_word e applied_head = call)
+      | _ -> false;
     let declared := match true with
-      | _ when argument = 0                -> 0
-      | _ when next_sibling b argument = 0 -> 0
+      | _ when argument = 0 -> 0
+      | _ when alone        -> 0
       | _ when opposite (node_kind b head = tree_name) -> 0
       | _ when 0 < find_local b e head                 -> 0
       | _                                              -> find_declaration b e head;
@@ -201,7 +205,7 @@ let asks_type : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     let last := last_input b e ty argument;
     match last with
       | 0 -> false
-      | _ -> some_letter_asked b e ty argument last parameters
+      | _ -> some_letter_asked b e ty argument last parameters false
   )
 
 // The input that the last argument goes to, or zero where the type has too few.
@@ -216,17 +220,18 @@ let last_input : bytes -> bytes -> u32 -> u32 -> u32 :=
   )
 
 // Whether the last argument tells one of the parameters of a function, and a clause
-// value asks for it before any other argument does.
-let some_letter_asked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b e ty argument last parameter -> match true with
+// value asks for it before any other argument does. If the telling argument
+// is outside the call, its last argument can ask too, as in (keep f) x.
+let some_letter_asked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b e ty argument last parameter outside -> match true with
     | _ when parameter = 0                 -> false
     | _ when opposite (elaborate_step e 0) -> false
     | _ when opposite (parameter_sort e parameter = sort_type) ->
-      some_letter_asked b e ty argument last (type_second e parameter)
+      some_letter_asked b e ty argument last (type_second e parameter) outside
     | _ when opposite (holds e last parameter) ->
-      some_letter_asked b e ty argument last (type_second e parameter)
-    | _ when letter_asked b e ty argument parameter -> true
-    | _ -> some_letter_asked b e ty argument last (type_second e parameter)
+      some_letter_asked b e ty argument last (type_second e parameter) outside
+    | _ when letter_asked b e ty argument parameter outside -> true
+    | _ -> some_letter_asked b e ty argument last (type_second e parameter) outside
 
 // Whether an argument before the last asks for the letter: a clause value that writes
 // no type of an input that takes it, a named overload set, or a call whose first
@@ -237,18 +242,21 @@ let some_letter_asked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
 //   apply_to (compose (| x -> x + 1) (| y -> y * 10)) (u32 2)
 //
 // with apply_to : (a -> u32) -> a -> u32 and compose : (a -> b) -> (b -> c) -> a -> c.
-let letter_asked : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e ty argument letter -> (
+let letter_asked : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b e ty argument letter outside -> (
     let t      := resolve e ty;
     let domain := type_first e t;
     let given  := unwrapped b argument;
     let next   := next_sibling b argument;
+    let stop   := match outside with
+      | true  -> argument = 0
+      | false -> next = 0;
     match true with
-      | _ when next = 0 -> false
+      | _ when stop -> false
       | _ when opposite (type_kind e t = type_arrow) -> false
       | _ when opposite (elaborate_step e 0)         -> false
       | _ when opposite (holds e domain letter) ->
-        letter_asked b e (type_second e t) next letter
+        letter_asked b e (type_second e t) next letter outside
       | _ when node_kind b given = tree_clauses -> (
         let first := first_child b (first_child b (first_child b given));
         input_asks b e domain first letter
@@ -544,8 +552,8 @@ let meet_returned : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     let input  := type_first e result;
     let outer  := load_word e applied_hint;
     match true with
-      | _ when opposite (type_kind e result = type_arrow)             -> false
-      | _ when opposite (some_letter_asked b e ty given input params) -> false
+      | _ when opposite (type_kind e result = type_arrow) -> false
+      | _ when opposite (some_letter_asked b e ty given input params true) -> false
       | _ -> match whole_told b e outer with
         | 0     -> false
         | found -> meet_argument_type e (after_arguments b e callee given) found

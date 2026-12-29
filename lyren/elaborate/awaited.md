@@ -63,8 +63,12 @@ value that is the first argument of a call in front takes its input from a later
 argument, as `| x -> x + 1` does in `apply_to (compose (| x -> x + 1) g) (u32 2)`: that
 argument meets the input that the call fills, and the call meets its result with that
 input before it checks its own arguments, see
-[INF.APP.260–265](../.x/tests/inference/application/nested.lyr). At the head, as in
-`(compose (| x -> x + 1) g) (u32 2)`, the input still waits.
+[INF.APP.260–264](../.x/tests/inference/application/nested.lyr).
+At the head, as in `(compose (| x -> x + 1) g) (u32 2)`, the domain of the
+returned function shares a parameter with the callback. The outer argument can
+tell even the last callback, as in `(keep (| x -> x + 1)) (u32 2)`. The two
+calls still run separately. See
+[INF.APP.265–275](../.x/tests/inference/application/nested.lyr).
 Where the checker cannot carry that information, as in
 [run (apply pick) (u32 7)](../../tests/compiler/inference/cases/prefix_argument.lyr),
 it reports `unsupported clauses` at `pick` and leaves the choice open.
