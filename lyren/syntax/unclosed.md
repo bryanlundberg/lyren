@@ -28,6 +28,13 @@ recovered
   the semicolon still separates the binding from its body, and in `g (1] * 2 + 3`
   the multiplication still binds first. The [editor](../lsp/fixes.lyr) can then
   replace just the stray sign, even across a comment.
+- In `([{1) + 2`, the first reading ends with the brackets and parentheses
+  still open. On the second reading a closing sign can reach back through
+  consecutive opening signs, up to the tree height limit. Here the braces and
+  brackets both end before the `)`, so `+ 2` stays outside the group. The search
+  stops at an intervening name or block. It also skips runs opened after the
+  last unmatched opener. In `(g ([{1)])` only the first group was left open,
+  so the inner `]` and `)` still close their own groups.
 - At column 0 only a `let` leaves a group, since each token of an expression can stand on
   a line of its own. A comma or a semicolon at the start of a line leaves none.
 - What the lines do not tell stays as it was. A group on the last line of a
