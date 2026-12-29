@@ -518,22 +518,30 @@ let rejected_member : u32 -> u32 -> bytes -> u32 :=
     | _          -> invalid_workspace_path 0
 
 // A hit writes the stamped rows straight to the graph, after those of the queued
-// members before it. A miss reads the module again as a record, even one too
-// large for its buffer, so the front end and its diagnostics see the whole file.
+// members before it. On a miss, copy only the bytes read for this member before
+// the next one reuses the buffer. A full buffer or a read error needs read_fd,
+// which seeks back to the start of the same open module.
 let read_member :
   member_inputs -> member_buffers -> bytes -> u32 -> u32 -> bytes -> u32 -> u32 ->
     u32 -> u32 :=
   | inputs buffers b first graph pending member fd n -> (
     let member_inputs (shared, _, _, cached, nested) := inputs;
-    let member_buffers (leaf, file_name, source, slot, entry, _, queue) := buffers;
-    let sn := read_open fd source;
-    let en := slot_entry b first cached slot entry;
+    let member_buffers (leaf, _, source, slot, entry, _, queue) := buffers;
+    let sn := read_into fd source 0;
+    let en := match sn with
+      | _ when sn = size source -> 0
+      | _ -> (
+        let _ := host_close fd;
+        slot_entry b first cached slot entry
+      );
     let at := entry_rows buffers shared n sn en;
     match at with
       | 0 -> (
         let path := append member (literal leaf);
-        let data := read_fd (io_result (host_open (133120, 0, file_name)));
-        let _    := match data with
+        let data := match sn with
+          | _ when sn = size source -> read_fd fd
+          | _                       -> record_bytes source 0 sn;
+        let _ := match data with
           | _ when load_word queue 0 * 12 + 4 = size queue ->
             flush_modules inputs queue b graph pending
           | _                                              -> 0;
