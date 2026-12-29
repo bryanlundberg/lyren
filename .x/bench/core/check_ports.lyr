@@ -1,8 +1,16 @@
-let env.core.option.(none, some)
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  num.(u8),
+  option.(none, some),
+  result.(err, ok),
+  text.(str),
+)
 let env.programs.(
-  build_prefixes, command_parts, destination, lyren_compiler, port_files, source_build,
-  source_parts, build_result, compile_port, failed_build, optional_compiler,
-  packaged_port, port_action, port_at, port_path, source_port
+  library_layout, source_kind, go_source, rust_source, source_layout, moon_layout,
+  moon_executable, build_prefixes, command_parts, destination, lyren_compiler,
+  port_files, source_build, source_parts, build_result, compile_port, failed_build,
+  optional_compiler, packaged_port, port_action, port_at, port_path, source_port
 )
 let env.std.host.(exit, failure, success)
 
@@ -52,10 +60,57 @@ let arguments : () -> exit :=
           | some build -> (
             let cmd := command_parts optional_compiler build 61 62;
             match (cmd, destination build) with
-              | (((21, 62, 22), 61), 23) -> success
+              | (((21, 62, 22), 61), 23) -> builds ()
               | _                        -> failure 1
           )
           | none -> failure 1
       )
       | _                                                                -> failure 1
+  )
+
+// Test command bytes separately from the record handles above. The
+// driver inserts paths between the fields without shell quoting.
+let builds : () -> exit :=
+  | () -> (
+    let (cmd, out, stem) := library_layout ();
+    let local := spells cmd "\tbuild\t--dialect\tfull\t.x/bench/std/"
+      ∧ spells out ".lyr\t--out\t"
+      ∧ spells stem "/lyren-";
+    let go :=
+      source
+        go_source "env\tGOTOOLCHAIN=local\tgo\tbuild\t-trimpath\t-o\t" "/go-" "/go/"
+        ".go";
+    let rust :=
+      source rust_source "rustc\t--edition=2021\t-O\t-o\t" "/rust-" "/rust/" ".rs";
+    match local ∧ go ∧ rust ∧ moon () with
+      | true  -> success
+      | false -> failure 2
+  )
+
+let source : source_kind -> str -> str -> str -> str -> bool :=
+  | tool command prefix root ext -> (
+    let (cmd, dest, path, suffix) := source_layout tool;
+    spells cmd command ∧ spells dest prefix ∧ spells path root ∧ spells suffix ext
+  )
+
+let spells : slice u8 -> str -> bool :=
+  | data want -> match str.from_utf8 data with
+    | ok text -> decide_bool (text = want)
+    | err _   -> false
+
+// A missing build has no executable to inspect. The directory and
+// binary repeat the same program name even on consecutive rows.
+let moon : () -> bool :=
+  | () -> (
+    let (cmd, folder, out) := moon_layout ();
+    let target := spells cmd "moon\tbuild\t--target\tnative\t--release\t--target-dir\t"
+      ∧ spells folder "/moonbit"
+      ∧ spells out "/native/release/build/";
+    let absent := moon_executable 0  41;
+    let first  := moon_executable 23 41;
+    let next   := moon_executable 23 42;
+    match (absent, first, next) with
+      | (none, some ((23, 41), (sep, 41, end)), some ((23, 42), (_, 42, _))) ->
+        target ∧ spells sep "/" ∧ spells end ".exe"
+      | _                                                                    -> false
   )

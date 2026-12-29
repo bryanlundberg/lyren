@@ -13,10 +13,11 @@ let main : u32 -> u32 :=
     let lyr := arg 1;
     let dir := arg 2;
     let (valid, layout) := requested_layout library_report (buffer (arg 3));
-    let _      := ensure valid "Expected LYR DIR RUNS [OTHERS [NAME...]].\n";
-    let cmd    := append lyr (literal "\tbuild\t--dialect\tfull\t.x/bench/std/");
-    let dest   := append dir (literal "/lyren-");
-    let build  := build_prefixes (cmd, literal ".lyr\t--out\t", dest);
+    let _ := ensure valid "Expected LYR DIR RUNS [OTHERS [NAME...]].\n";
+    let (start, split, prefix) := library_layout ();
+    let cmd    := append lyr (literal start);
+    let dest   := append dir (literal prefix);
+    let build  := build_prefixes (cmd, literal split, dest);
     let ports  := prepare_ports dir (arg 4);
     let header := scratch 0;
     let (fits, end) := heading_into library_table 16 header;
@@ -91,18 +92,19 @@ let prepare_ports : u32 -> u32 -> library_ports :=
   | dir ports -> match ports with
     | 0 -> no_ports
     | _ -> (
-      let moon       := build_moon dir ports;
-      let tab        := literal "\t";
-      let go         := literal "env\tGOTOOLCHAIN=local\tgo\tbuild\t-trimpath\t-o\t";
-      let rust       := literal "rustc\t--edition=2021\t-O\t-o\t";
-      let go_cmd     := build_prefixes (go,   tab, append dir (literal "/go-"));
-      let rust_cmd   := build_prefixes (rust, tab, append dir (literal "/rust-"));
-      let go_root    := append ports (literal "/go/");
-      let rust_root  := append ports (literal "/rust/");
-      let go_files   := port_files (go_cmd,   go_root,   literal ".go");
-      let rust_files := port_files (rust_cmd, rust_root, literal ".rs");
-      comparisons (go_files, rust_files, moon)
+      let moon := build_moon dir ports;
+      let tab  := literal "\t";
+      let go   := source_paths go_source   dir ports tab;
+      let rust := source_paths rust_source dir ports tab;
+      comparisons (go, rust, moon)
     )
+
+let source_paths : source_kind -> u32 -> u32 -> u32 -> port_sources :=
+  | kind dir ports tab -> (
+    let (command, prefix, root, ext) := source_layout kind;
+    let build := build_prefixes (literal command, tab, append dir (literal prefix));
+    port_files (build, append ports (literal root), literal ext)
+  )
 
 // Do not create a destination record until the source exists.
 let build_source : port_sources -> u32 -> u32 :=
@@ -124,22 +126,26 @@ let compile : compiler_kind -> build_paths -> u32 -> u32 -> u32 :=
 
 let build_moon : u32 -> u32 -> u32 :=
   | dir ports -> (
-    let path    := append dir (literal "/moonbit");
-    let build   := literal "moon\tbuild\t--target\tnative\t--release\t--target-dir\t";
-    let sources := append ports (literal "/moonbit");
-    let dest    := append path  (literal "/native/release/build/");
-    built optional_compiler (append build path) sources dest
+    let (command, folder, release) := moon_layout ();
+    let path    := append dir   (literal folder);
+    let sources := append ports (literal folder);
+    let dest    := append path  (literal release);
+    built optional_compiler (append (literal command) path) sources dest
   )
 
 let moon_program : u32 -> u32 -> u32 :=
-  | moon name -> match moon with
-    | 0 -> 0
-    | _ -> (
-      let path := cat moon name (cat (literal "/") name (literal ".exe"));
-      match port_at packaged_port (standing_kind path) path with
-        | port_path found -> found
-        | compile_port _  -> 0
-    )
+  | moon name -> (
+    let (present, parts) := moon_executable moon name;
+    match present with
+      | false -> 0
+      | true  -> (
+        let ((root, dir), (sep, file, ext)) := parts;
+        let path := cat root dir (cat (literal sep) file (literal ext));
+        match port_at packaged_port (standing_kind path) path with
+          | port_path found -> found
+          | compile_port _  -> 0
+      )
+  )
 
 // Publish the destination only when the compiler succeeded.
 let built : compiler_kind -> u32 -> u32 -> u32 -> u32 :=

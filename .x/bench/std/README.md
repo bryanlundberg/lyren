@@ -92,6 +92,12 @@ The reports tell what changed it for
 [items that move](../containers.md#items-that-move--2026-12-27) and for
 [regular expressions](../performance.md#searches-with-an-expression--2026-12-27).
 
+The [build plans](../core/programs.lyr) give the driver the fixed arguments
+and paths. The driver keeps the output directory and program names as
+records, so their length does not depend on a command buffer. Go and Rust
+build one source at a time. MoonBit builds the directory once, then the
+report looks for each program under `native/release/build/NAME/NAME.exe`.
+
 The report checks Go and Rust source paths and built MoonBit executables
 with [standing_kind](../../../lyren/build/native/records.lyr). This follows
 links without launching a process for each path. A missing target leaves
