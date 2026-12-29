@@ -46,13 +46,20 @@ the first configuration check adds a line to the expected empty standard error.
 pull requests and of main, which takes about a minute. It needs a `gh` that is signed in:
 
 ```bash
-lyr=$(cat .work/boot-path) logs=.work/ci
+lyr=$(cat .work/boot-path) logs=$(mktemp -d .work/ci.XXXXXXXX)
 "$lyr" exec --dialect full --native .x/ci/fetch.lyr -- "$logs" 50
 "$lyr" ci --learn "$logs"/*.log
 ```
 
-Remove the logs before the next time, so none counts twice. Renew the file when steps or
-suites were added or got much slower. An old one costs little: with 65 failures of 28
+Some versions of `gh api` refuse terminal escape sequences even in redirected
+output. The fetcher checks `gh api --help` once and uses `--allow-escape-sequences`
+only for log downloads to files when the option is available. Keep the raw logs
+out of the terminal. On failure, retry with the same directory. A job keeps its
+`.part` suffix until the download succeeds, so `*.log` skips incomplete files.
+A retry skips complete logs.
+
+Start a new directory for the next renewal so no log counts twice. Renew the
+file when steps or suites were added or got much slower. An old one costs little: with 65 failures of 28
 December 2026, a file from the first half of them found those of the second half within
 half a second of one that was always fresh.
 
@@ -63,3 +70,17 @@ The renewal on 29 December 2026 takes the 50 completed runs through
 [52431613032](https://github.com/ubugeeei-prod/lyren/actions/runs/52431613032).
 The 147 jobs gave 7,482 times in order of job ID. Use a fresh log directory
 and leave out those runs when renewing again.
+
+
+### Check the fetcher
+
+Use a private directory on `PATH` with a test double for `gh`. Return one run
+and two job IDs for the two listings. Run the fetch command above with a count
+of 1. Neither listing should get the extra option.
+
+| Response from the double | Expected result |
+| --- | --- |
+| Help lists the option as a word | Both log requests have the option. A color escape in the reply reaches the file unchanged and stdout stays empty. |
+| Help lists only a longer name, or fails | Neither request has the option. |
+| One job writes a timing and exits 1 | The fetcher fails. Only the other job contributes to `--learn` with the glob above. |
+| Both jobs succeed on retry | Only the incomplete job is requested. Its log replaces the partial file. |

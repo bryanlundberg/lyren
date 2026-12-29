@@ -51,10 +51,25 @@ let fetch :
     let query := "status=completed&per_page=${most}";
     match asked "workflows/check.yml/runs?${query}" ".workflow_runs[].id" with
       | none -> refused "GitHub does not list the runs"
-      | some runs -> match each_run dir 0 runs with
+      | some runs -> match each_run dir (allows_escapes ()) 0 runs with
         | 0 -> success
         | n -> refused "${n} runs or logs are missing"
   )
+
+// Some versions of gh refuse logs with terminal controls even when writing
+// to a file. Ask once, and keep the old command if the option is absent.
+let allows_escapes : () -> bool / async, process :=
+  | () -> (
+    let help := tool "gh" |> with_argument "api" |> with_argument "--help";
+    match process.output help with
+      | ok done when done.status = 0 ->
+        text.words has_option false (string.view done.text)
+      | _                            -> false
+  )
+
+let has_option : bool -> str -> bool :=
+  | true _     -> true
+  | false word -> text.equal word "--allow-escape-sequences"
 
 // The words that a request gives, or none if it fails.
 let asked :
@@ -84,14 +99,14 @@ let request : ref string -> command :=
       |> with_argument "repos/ubugeeei-prod/lyren/actions/${path}"
 
 let each_run :
-  ref string -> u32 -> list string ->
+  ref string -> bool -> u32 -> list string ->
     u32 / async, fs.read, fs.write, process, alloc, fail oom, diverge :=
-  | _ missed nil -> missed
-  | dir missed (cons (run, rest)) -> (
+  | _ _ missed nil -> missed
+  | dir allow missed (cons (run, rest)) -> (
     let lost := match asked "runs/${run}/jobs?per_page=100" jobs_with_times with
       | none      -> 1
-      | some jobs -> each_job dir 0 jobs;
-    each_run dir (missed + lost) rest
+      | some jobs -> each_job dir allow 0 jobs;
+    each_run dir allow (missed + lost) rest
   )
 
 // These jobs say how each part went. A job that was cancelled does not.
@@ -104,27 +119,29 @@ let named := (
 let ended := "select(.conclusion == \"success\" or .conclusion == \"failure\")"
 
 let each_job :
-  ref string -> u32 -> list string ->
+  ref string -> bool -> u32 -> list string ->
     u32 / async, fs.read, fs.write, process, diverge :=
-  | _ missed nil -> missed
-  | dir missed (cons (job, rest)) -> match saved dir job with
-    | true  -> each_job dir missed rest
-    | false -> each_job dir (missed + 1) rest
+  | _ _ missed nil -> missed
+  | dir allow missed (cons (job, rest)) -> match saved dir job allow with
+    | true  -> each_job dir allow missed rest
+    | false -> each_job dir allow (missed + 1) rest
 
 // The log gets its name once all of it is there.
-let saved : ref string -> ref string -> bool / async, fs.read, fs.write, process :=
-  | dir job -> (
+let saved :
+  ref string -> ref string -> bool -> bool / async, fs.read, fs.write, process :=
+  | dir job allow -> (
     let path := "${dir}/${job}.log";
     match fs.exists path with
       | true  -> true
       | false -> (
-        let part := "${dir}/${job}.part";
-        match
-          request "jobs/${job}/logs"
-            |> with_output_to part
-            |> process.run with
-              | ok 0 -> renamed part path
-              | _    -> false
+        let part     := "${dir}/${job}.part";
+        let log      := request "jobs/${job}/logs" |> with_output_to part;
+        let download := match allow with
+          | true  -> with_argument "--allow-escape-sequences" log
+          | false -> log;
+        match process.run download with
+          | ok 0 -> renamed part path
+          | _    -> false
       )
   )
 
