@@ -299,10 +299,8 @@ let place_of : suite_map -> u32 -> u32 :=
     match source with
       | 0 -> place_text path number (offset - line_start text 0 raw)
       | _ -> (
-        let b     := buffer source;
-        let found := declared_at b text offset;
-        let own   := line_feeds b 0 found 0;
-        place_text path own (found - line_start b 0 own)
+        let (own, across) := declared_at (buffer source) text offset;
+        place_text path own across
       )
   )
 
@@ -326,41 +324,79 @@ let place_text : u32 -> u32 -> u32 -> u32 :=
 // Where a source in the full dialect declares the name at offset in its written text.
 // next_module puts _at and a number behind some names. What it adds by itself has no
 // declaration, and its place is the start of the file.
-let declared_at : bytes -> bytes -> u32 -> u32 :=
+let declared_at : bytes -> bytes -> u32 -> (u32, u32) :=
   | source text start -> (
-    let end := word_end text start;
-    let own := declared_from source 0 text start (end - start);
-    match own with
-      | 0 -> declared_from source 0 text start (word_stem text start end - start)
-      | _ -> own
+    let end  := word_end text start;
+    let stem := match end - start with
+      | 0 -> start
+      | _ when get (text, end - 1) - 48 < 10 -> word_stem text start end
+      | _                                    -> start;
+    let name := hot_name (text, start, end - start, stem - start);
+    declared_from source 0 0 name (0, 0)
   )
+
+let hot_name := new (bytes, u32, u32, u32)
 
 // The end of the word without _at and its number. A word without them has none.
 let word_stem : bytes -> u32 -> u32 -> u32 :=
-  | b start end -> match get (b, end - 1) - 48 < 10 with
-    | true  -> word_stem b start (end - 1)
-    | false -> match equal_chunk b (end - 3) "_at" 0 3 with
-      | true  -> end - 3
-      | false -> start
+  | b start end -> match end - start with
+    | n when n < 4 -> start
+    | _ when get (b, end - 1) - 48 < 10        -> word_stem b start (end - 1)
+    | _ when equal_chunk b (end - 3) "_at" 0 3 -> end - 3
+    | _                                        -> start
 
-// The place behind let and its scope where the source has the word of n bytes of text
-// at start, or 0.
-let declared_from : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
-  | source i text start n -> match get (source, i) with
-      | 0 -> 0
-      | _ -> (
-        let own := match equal_chunk source i "let {" 0 5 with
-          | true  -> byte_after source (i + 4) 32
-          | false -> i + 4;
-        let found := match equal_chunk source i "let " 0 4 with
-          | true  -> is_same_word source own text start n
-          | false -> false;
-        match found with
-          | true  -> own
-          | false -> declared_from source (line_end source i + 1) text start n
+// Record the first matching stem while looking for an exact name. Keep
+// line and column together so neither match needs a second source scan.
+let declared_from :
+  bytes -> u32 -> u32 -> hot_name -> (u32, u32) -> (u32, u32) :=
+  | source i line name fallback -> match get (source, i) with
+    | 0 -> fallback
+    | _ -> (
+      let hot_name (text, start, n, stem) := name;
+      let (_, known) := fallback;
+      let own := hot_word source (past_bom source i);
+      match own with
+        | _ when is_same_word source own text start n -> (line, own - i)
+        | _ -> (
+          let best := match known with
+            | 0 when is_same_word source own text start stem -> (line, own - i)
+            | _                                              -> fallback;
+          let next := break_from source i (size source - 1);
+          declared_from source next (line + 1) name best
+        )
+    )
+
+// A top-level let followed by a space or a tab ("let\t" in little endian).
+let hot_word : bytes -> u32 -> u32 :=
+  | b i -> match i + 4 < size b with
+    | false -> 0
+    | true  -> match load_word b i with
+      | let_start when let_start = let_letters -> after_let_space b (i + 4)
+      | 158623084 -> after_let_space b (i + 4)
+      | _         -> 0
+
+let after_let_space : bytes -> u32 -> u32 :=
+  | b i -> (
+    let at := horizontal_space b i;
+    match get (b, at) with
+      | 123 -> (
+        let end := scope_end b (at + 1);
+        match get (b, end) with
+          | 125 -> horizontal_space b (end + 1)
+          | _   -> 0
       )
+      | _   -> at
+  )
+
+let horizontal_space : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 9  -> horizontal_space b (i + 1)
+    | 32 -> horizontal_space b (i + 1)
+    | _  -> i
 
 let is_same_word : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
-  | source i text start n -> match equal_chunk source i text start n with
-      | true  -> word_end source (i + n) = i + n
-      | false -> false
+  | source i text start n -> match n with
+    | 0            -> false
+    | _ when i = 0 -> false
+    | _ when equal_chunk source i text start n -> word_end source (i + n) = i + n
+    | _                                        -> false
