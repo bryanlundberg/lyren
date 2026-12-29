@@ -30,6 +30,14 @@ generator](../../../site/ui/worker.lyr) share this declaration. The generator
 checks the entry path and the names of the version and asset bindings before
 linking the four Wasm modules. A missing or duplicate module fails the build.
 
+The [field checks](rules/fields.lyr) read borrowed byte slices in the full
+dialect. Worker names use a single lowercase DNS label. Domains require at
+least two labels. The date must exist in the Gregorian calendar with a
+four-digit year from 0001 to 9999. A local path starts with `./` and a
+worker-first pattern ends with a separate `*` component. The
+[stack checker](check.lyr) owns duplicate detection and the order of errors.
+The [deployment tests](../../../site/tests/deploy.lyr) exercise both layers.
+
 ## Inspect the site offline
 
 Run at the repository root after building the site.
