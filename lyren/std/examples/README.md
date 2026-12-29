@@ -113,6 +113,10 @@ bytes, leaving two. A broken escape such as `=Z0` prints `damaged`.
 `out/old copy.txt`. The rule `out/**` excludes the whole path. Splitting it
 at the space would print an extra `copy.txt` in the transcript.
 
+Append `!main.o\r` to the rules in both programs. The return belongs to
+the pattern, so `*.o` still excludes `main.o`. End the rule with `\r\n` or
+`\n` instead and `main.o` appears just after `main.c`.
+
 The programs in [s0](s0) read an empty input, as in
 `lyr run lyren/std/examples/s0/feed.lyr < /dev/null`. The [S0 version of
 setting](s0/setting.lyr) prints the same diff, including the final newline.
