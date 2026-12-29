@@ -8,7 +8,7 @@
 // stay between 2^-400 and 2^400 or are zero, since a pair has the exponents of an
 // f64. There is no infinite pair.
 let env.core.(
-  arith.(bits),
+  arith.(bits, ieee),
   num.(f64, i32, u32, u64),
   option.(none, some),
   simd.(simd),
@@ -160,16 +160,22 @@ let {pub} near : (f64, f64) -> f64 :=
 // The f64 nearest to a pair times 2^n, for a pair from 1/2 up to 4. It is rounded
 // once, also where a subnormal number keeps fewer digits.
 let {pub} rounded : i32 -> (f64, f64) -> f64 :=
-  | n x -> match near x with
-    | _ when n < -1080 -> 0
-    | y when f64.scale (-1022 - n) 1 ≤ y -> f64.scale n y
-    | _ -> cut (f64.scale (-1022 - n) 1) x |> f64.scale n
+  | n _ when n < -1077 -> 0
+  | n x when -1021 ≤ n -> f64.scale n (near x)
+  | n (x, y)           -> cut (f64.scale (-1022 - n) 1) (sum x y) |> f64.scale n
 
-// The pair rounded to the last digit that a sum with a greater power of two keeps.
+// c scales to the least normal number. Below c, adding c rounds the high
+// part to the subnormal spacing. Every midpoint is representable, so the
+// remainder of the normalized pair can change the answer only at a midpoint.
 let cut : f64 -> (f64, f64) -> f64 :=
-  | c (x, y) -> cut_at c (sum c x) y
-
-let cut_at : f64 -> (f64, f64) -> f64 -> f64 :=
-  | c (s, t) y -> s + (t + y) - c
+  | c (x, _) when c ≤ x -> x
+  | c (x, y) -> (
+    let (s, t) := sum c x;
+    let half_step := c * 0x1p-53;
+    match t with
+      | _ when (0 < y) ∧ ieee.equal t half_step       -> s - c + 2 * half_step
+      | _ when (y < 0) ∧ ieee.equal t (0 - half_step) -> s - c - 2 * half_step
+      | _                                             -> s - c
+  )
 
 let env.module := env.std.num.wide

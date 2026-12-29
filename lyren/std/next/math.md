@@ -361,8 +361,8 @@ fifths of it, `tan` two thirds, and `sin` and `cos` seven tenths.
 
 ## Pairs
 
-`env.std.num.wide` holds a number as two `f64` whose sum it is. That is 106 bits,
-enough to round once at the end of a calculation.
+`env.std.num.wide` holds a number as two `f64` whose sum it is. A normalized
+pair keeps about 106 bits. Its second part holds what the first leaves out.
 
 ```text
 $ cat thirds.lyr
@@ -391,9 +391,20 @@ value (0x1p-54, 0x1p-55, (0x1.5555555555555p-2, 0x1.5555555555555p-56))
 | `near x` | The nearest `f64` |
 | `rounded n x` | The nearest `f64` to `x * 2^n` for an `x` from 1/2 up to 4, also a subnormal one |
 
-A sum and a product are within one part in 2^104, a quotient and a root within
-two. This holds while the numbers and the answer stay between 2^-400 and 2^400 or
-are zero. There is no infinite pair.
+For pairs, a sum is within one part in 2^104 and a root within two. A product
+or quotient can lose a few parts in 2^100. These estimates apply while the
+inputs and answer are zero or between 2^-400 and 2^400 in magnitude.
+There is no infinite pair.
+
+For example, comparing
+[`times` and `over`](https://github.com/ubugeeei-prod/lyren/issues/6853) with
+exact fractions gives relative errors of about 1.25 and 2.25 parts in 2^104
+respectively. Larger errors may occur.
+
+For a subnormal answer, `rounded` keeps the sign of the low part until it
+has tested for a tie. In [the midpoint tests](../../../tests/next/math/subnormal.lyr),
+scaling 1.5 by 2^-1074 gives two units of 2^-1074. Subtracting 2^-60 from
+1.5 before scaling gives just one.
 
 ## Cost
 
