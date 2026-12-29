@@ -196,7 +196,11 @@ A call may apply a clause value where it stands, as `(| n -> n + 1) (u32 2)` doe
 Then [told.lyr](told.lyr) gives each input that is a name the type that its argument
 tells, as a callback takes the domain of its callee, if that type is whole. So `n` is a
 `u32` there, `(| x -> x) true` gives `true`, and `(| n -> n + 1) true` is a type error
-at `n + 1`. In `| n -> (| m -> m + n) a` with `a : u32`, `m` does not wait, so the
+at `n + 1`. A [character literal](../.x/spec/14-data.md#text-representations)
+gives its input the type `char`, so `(| c -> u32 c) 'λ'` gives 955. The argument
+still has to name one scalar. See
+[INF.APP.174–177](../.x/tests/inference/application/heads.lyr).
+In `| n -> (| m -> m + n) a` with `a : u32`, `m` does not wait, so the
 clause proves `n`. The arguments are still checked where they stand, after the head,
 so no move goes back with a type, see
 [applied_owner_twice](../../tests/soundness/ownership/applied_owner_twice.lyr). The
