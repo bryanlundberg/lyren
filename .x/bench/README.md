@@ -99,6 +99,13 @@ The driver checks the four bytes after every run. A separate checked
 launch under GNU time records peak RSS for each seed. NA means that the
 OS reported zero for every sample. Compilation is outside the timer.
 
+The native and specialization probes [read decimal measurements](core/timing.lyr)
+from GNU time, jq and du. A byte below 33 ends the number. Any other
+non-digit fails the probe. The [report driver's limit](../report.lyr)
+allows another digit only when the value so far is at most 429496728.
+Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_measurements.lyr`
+to check delimiters, invalid bytes and the exact overflow boundary.
+
 The [probe driver](../probes.lyr) joins the [native imports](native_imports.lyr)
 before the host, outside all measurements. The [sample reader](core/samples.lyr)
 reads a 36-byte slot for each tool. The handle and peak RSS precede seven

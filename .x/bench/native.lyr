@@ -77,6 +77,44 @@ let round_robin : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
+let timed_run : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | exe input want index -> (
+    let output := probe_path "result.bin";
+    let _      := save output 0;
+    let leaf   := cat (basename exe) (literal "-") (digits index);
+    let dest   := append (join (literal "reports") leaf) (literal ".json");
+    let prefix := literal "hyperfine\t-N\t--runs\t1\t--style\tnone\t--input\t";
+    let files  := cat input (literal "\t--output\t") output;
+    let args   := cat prefix files (literal "\t--export-json\t");
+    let last   := cat dest (literal "\t") exe;
+    let _      := command (append args last);
+    let _      := ensure (same (file output) want) "Unexpected timed probe output.\n";
+    let select := literal "jq\t-er\t.results[0].times | select(length == 1) | ";
+    let nanos  := literal ".[0] * 1000000000 | round\t";
+    let value  := command (cat select nanos dest);
+    let ns     := measurement_value value;
+    let _      := ensure (0 < ns) "Missing wall time.\n";
+    ns
+  )
+
+let record_peak : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | t offset exe input want -> (
+    let path   := probe_path "peak.txt";
+    let last   := append (literal "\t") exe;
+    let result := run (rss_command path last) input;
+    let _      := ensure (same result want) "Unexpected RSS probe output.\n";
+    let peak   := measurement_value (file path);
+    match peak with
+      | _ when load_word t (offset + 4) < peak -> store_word t (offset + 4) peak
+      | _                                      -> 0
+  )
+
+let measurement_value : u32 -> u32 :=
+  | text -> match read_measurement (buffer text) with
+    | measured n  -> n
+    | not_decimal -> fail "Expected decimal input.\n"
+    | too_large   -> fail "Measurement exceeds u32.\n"
+
 let csv_results : bytes -> u32 -> u32 :=
   | t slot -> match slot with
     | 144 -> 0
