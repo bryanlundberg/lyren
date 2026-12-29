@@ -7,45 +7,23 @@
 // must match rows.txt. Each pinned program is checked and, once accepted,
 // run the same way, and those lines must match pins.txt.
 //
-// Each name below is a fixture file and the id of its row. A row of
-// defaults.jsonl without a fixture is listed as pending.
 let env.core.bool.(false)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, size)
 
-let default_rows : u32 -> bytes :=
-  | _ -> (
-    let direct := "direct literal generic scalar alias order override depend derive ";
-    let owned  := "owned failure apply_scalar range plain unknown missing cycle ";
-    append_bytes direct (append_bytes owned "duplicate bypass self guard")
-  )
-
-let default_cases : u32 -> bytes :=
-  | _ -> (
-    let neighbors  := "edge byte kept representation unit_entry distinct ";
-    let entries    := append_bytes neighbors "identity twin marked body widen ";
-    let targets    := "unimported no_entry no_zero optional through_alias argument ";
-    let boundaries := "generalized logged_entry logged_signature logged_later ";
-    let effects    := "other_path awaited calm reused logged_argument silent_bound ";
-    let defaults   := append_bytes targets (append_bytes boundaries effects);
-    let fields     := "filled supplied earlier unknown_label twice_given wrong_field ";
-    let initializers := "self_read untyped_field moved_field suppressed initialized ";
-    let runs      := append_bytes initializers "rolled record_required record_logged ";
-    let labels    := "record_target compact ordered reversed bare_names";
-    let configs   := append_bytes labels " config_value config_inline";
-    let defaulted := append_bytes runs   configs;
-    let records   := append_bytes fields defaulted;
-    append_bytes entries (append_bytes defaults records)
-  )
-
-// Programs in pins/, whose verdict and run pins.txt states whole, offsets
-// included. cases.jsonl takes no new rows.
-let default_pins : u32 -> bytes :=
-  | _ -> (
-    let effects := "concealed admitted widened self_looped diverged ";
-    let derived := "self_other self_direct self_optional self_guard self_named ";
-    let open    := "self_clause self_built self_mutual self_mention self_field";
-    append_bytes effects (append_bytes derived open)
+// Ask for each group once. The same bytes select the runs and the sources
+// that follow them in the comparator's input.
+let fixture_names : bytes -> bytes -> bytes -> bytes :=
+  | dir buffer group -> (
+    let exe   := append_bytes dir "defaults-compare";
+    let out   := append_bytes dir "defaults-names";
+    let error := append_bytes dir "stderr";
+    let args  := arg (exe, arg (group, no_args));
+    let pid   := spawn args "/dev/null" out error false;
+    let _     := expect_quiet group error pid 0;
+    let n     := checked (read_file out buffer) out;
+    let _     := require (0 < n) "empty fixture group";
+    slice buffer 0 n
   )
 
 // A full program can read stdin and return an exit status. Use the same
@@ -126,20 +104,6 @@ let build_tools : bytes -> bytes -> (bytes, bytes) -> bytes -> bytes -> bytes ->
       | _ -> expect_exit pid 0 "defaults tools"
   )
 
-let name_stop : bytes -> u32 -> u32 :=
-  | names i -> match i with
-    | _ when i = size names      -> i
-    | _ when get (names, i) = 32 -> i
-    | _                          -> name_stop names (i + 1)
-
-let copy_name : bytes -> bytes -> u32 -> u32 -> bytes :=
-  | names leaf start i -> match i with
-    | _ when i = size leaf -> leaf
-    | _ -> (
-      let _ := put (leaf, i, get (names, start + i));
-      copy_name names leaf start (i + 1)
-    )
-
 // A filter's input: the request byte, then the file at path.
 let request_input : bytes -> bytes -> bytes -> bytes -> bytes :=
   | dir buffer request path -> (
@@ -199,43 +163,32 @@ let run_fixture : bytes -> bytes -> fixture_use -> u32 -> bytes -> bytes -> u32 
 
 let run_fixtures :
   bytes -> bytes -> bytes -> bytes -> fixture_use -> u32 -> u32 -> u32 :=
-  | dir buffer base names use listing i -> match i with
-      | _ when i < size names -> (
-        let stop := name_stop names i;
-        let id   := copy_name names (alloc (stop - i)) i 0;
+  | dir buffer base names use listing i -> match list_entry_at names i with
+      | no_entry -> 0
+      | one_entry (id, next) -> (
         let path := append_bytes base (append_bytes id ".lyr");
         let _    := run_fixture dir buffer use listing id path;
-        run_fixtures dir buffer base names use listing (stop + 1)
+        run_fixtures dir buffer base names use listing next
       )
-      | _                     -> 0
-
-let append_fixtures : u32 -> bytes -> bytes -> bytes -> u32 -> u32 :=
-  | fd buffer base names i -> match i with
-    | _ when i < size names -> (
-      let stop := name_stop names i;
-      let leaf := copy_name names (alloc (stop - i)) i 0;
-      let path := append_bytes base (append_bytes leaf ".lyr");
-      let _    := source_part fd buffer path;
-      append_fixtures fd buffer base names (stop + 1)
-    )
-    | _                     -> 0
 
 // The verdicts and runs come first, then the rows, then every fixture.
 // Each fixture names its row in its first line. Adjacent cases are only
 // checked.
 let comparator_input : bytes -> bytes -> bytes :=
   | dir buffer -> (
-    let path  := append_bytes dir "defaults-input";
-    let fd    := checked (open_file path 577 384) path;
-    let rows  := "lyren/.x/tests/defaults/";
-    let cases := "tests/compiler/defaults/cases/";
-    let _     := run_fixtures dir buffer rows  (default_rows  0) run_if_accepted fd 0;
-    let _     := run_fixtures dir buffer cases (default_cases 0) only_checked    fd 0;
-    let _     := source_part fd buffer "lyren/.x/tests/defaults.jsonl";
-    let _     := source_part fd buffer "tests/compiler/defaults/cases.jsonl";
-    let _     := append_fixtures fd buffer rows  (default_rows  0) 0;
-    let _     := append_fixtures fd buffer cases (default_cases 0) 0;
-    let _     := checked (host_close fd) path;
+    let scenarios := fixture_names dir buffer "rows";
+    let neighbors := fixture_names dir buffer "cases";
+    let path      := append_bytes dir "defaults-input";
+    let fd        := checked (open_file path 577 384) path;
+    let rows      := "lyren/.x/tests/defaults/";
+    let cases     := "tests/compiler/defaults/cases/";
+    let _         := run_fixtures dir buffer rows  scenarios run_if_accepted fd 0;
+    let _         := run_fixtures dir buffer cases neighbors only_checked    fd 0;
+    let _         := source_part fd buffer "lyren/.x/tests/defaults.jsonl";
+    let _         := source_part fd buffer "tests/compiler/defaults/cases.jsonl";
+    let _         := source_parts fd buffer rows  scenarios 0;
+    let _         := source_parts fd buffer cases neighbors 0;
+    let _         := checked (host_close fd) path;
     path
   )
 
@@ -263,10 +216,11 @@ let compare_or_report : bytes -> bytes -> bytes -> bytes -> u32 :=
 // accepts it, and compare the listing with pins.txt byte for byte.
 let check_pins : bytes -> bytes -> u32 :=
   | dir buffer -> (
+    let pins    := fixture_names dir buffer "pins";
     let listing := append_bytes dir "defaults-pins.out";
     let fd      := checked (open_file listing 577 384) listing;
     let base    := "tests/compiler/defaults/pins/";
-    let _       := run_fixtures dir buffer base (default_pins 0) run_if_accepted fd 0;
+    let _       := run_fixtures dir buffer base pins run_if_accepted fd 0;
     let _       := checked (host_close fd) listing;
     identical "tests/compiler/defaults/pins.txt" listing
   )

@@ -26,9 +26,14 @@ checker as the fixtures, [generator request P](../../../lyren/generate/program.m
 the host runtime, a wide binder and the process linker. The comparator no
 longer links the parser or the shared guard reader.
 
-The replay never chooses a program or an answer by id. For each row it
-reads `expect`, finds the program whose first line names that id and
-lists the verdict.
+With one argument, `rows`, `cases` or `pins`, the comparator writes that
+group's fixture ids in replay order. The driver reads each group once.
+It uses the same names to run the filters and append the corresponding
+sources. With no argument the comparator reads the resulting stream.
+
+For each row the replay reads `expect`, finds the program whose first
+line names that id and lists the verdict. The fixture lists supply no
+expected answers.
 
 - The verdict's word must equal the status. A recovered tree, a missing
   feature and an exhausted limit never pass as a rejection.
@@ -197,8 +202,8 @@ id. For an accepted scenario program, write its resolutions with request
 `L`, the same image and the resolutions, and put the line that its
 observer prints of the run after `accepted`.
 The comparator reads those lines, `defaults.jsonl`, `cases.jsonl` and
-the programs, in the order of `default_rows` and `default_cases` in
-replay.lyr. List the pinned programs of `default_pins` the same way, each
+the programs, in the order printed by `compare rows` and `compare cases`.
+List the pinned programs of `compare pins` the same way, each
 accepted one with its run, and compare those lines with pins.txt.
 
 Set `w` to the private directory under `.work` holding the comparator
