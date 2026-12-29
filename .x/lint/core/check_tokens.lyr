@@ -10,8 +10,8 @@ let env.core.(
 )
 let env.tokens.(
   declaration, local_helper, other_name, public_name, role, is_helper, name_hash,
-  has_stranger, mark_pass, next_mark, same_name, name_slot, label_byte, label_end,
-  line_of
+  has_stranger, mark_pass, next_mark, outside_cycle, same_name, name_slot, label_byte,
+  label_end, line_of
 )
 let env.std.host.(exit, failure, success)
 
@@ -172,10 +172,36 @@ let callers : () -> exit / state :=
             let after  := u32 data[12];
             let done   := mark_pass (mut data[0..48]) 1 4 16 0 4;
             match (one, two, before, more, after, done, u32 data[16]) with
-              | (true, 1, 0, true, 1, false, 2) -> success
+              | (true, 1, 0, true, 1, false, 2) -> closure (mut data[0..48])
               | _                               -> failure 8
           )
           | _                        -> failure 7
       )
       | _                   -> failure 6
   )
+
+// The complete graph reaches the second caller only on the second pass.
+// Redirect two's call to three back to one and three stays outside.
+let closure : mut (slice u8) -> exit / state :=
+  | data when slice.len data = 48 -> (
+    data[4] := u8 0;
+    data[8] := u8 0;
+    data[12] := u8 2;
+    let closed := outside_cycle data 1 2 4 16 0 4;
+    match closed with
+      | false -> redirect data
+      | true  -> failure 9
+  )
+  | _                             -> failure 10
+
+let redirect : mut (slice u8) -> exit / state :=
+  | data when 36 < slice.len data ∧ (u32 data[12] = 1) -> (
+    data[4] := u8 0;
+    data[8] := u8 0;
+    data[12] := u8 2;
+    data[36] := u8 1;
+    match outside_cycle data 1 2 4 16 0 4 with
+      | true  -> success
+      | false -> failure 11
+  )
+  | _                                                  -> failure 12
