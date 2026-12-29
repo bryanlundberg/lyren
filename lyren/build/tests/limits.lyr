@@ -38,6 +38,8 @@ let main : u32 -> u32 :=
     let _      := module_limit driver dir;
     let _      := parse_limits driver dir;
     let _      := many_findings driver dir;
+    let _      := wide_source driver dir;
+    let _      := diagnostic_packet (under (arg 1) "diagnostics");
     out (literal "Unit limit checks passed.\n")
   )
 
@@ -437,3 +439,37 @@ let missing_files : u32 -> u32 -> u32 -> u32 :=
       let _    := save (join dir path) (append head tail);
       missing_files dir (cat args (literal "\t") path) (i + 1)
     )
+
+// A diagnostic used to overwrite part of the long comment with its
+// own final LF. The unknown name moved down a line in both formats.
+let wide_source : u32 -> u32 -> u32 :=
+  | driver dir -> (
+    let head := literal "let env.core.num.(u32)\n\n//";
+    let note := doubled (literal "aaa") 19;
+    let tail := literal "\nlet main : u32 -> u32 := | _ -> bad\n";
+    let _    := save (under dir "wide.lyr") (cat head note tail);
+    let (out1, text) := answered driver dir "\texec\t--dialect\ts0\twide.lyr" 1;
+    let _ := reports text "wide.lyr:4:33  error[E19] Unknown identifier";
+    let (out2, json) := answered driver dir "\t--ai\texec\t--dialect\ts0\twide.lyr" 1;
+    let _ := ensure (length out1 + length out2 = 0) "Expected no output.\n";
+    let _ := expect_count json "\n" 1;
+    reports json "\"line\":4,\"column\":33,\"offset\":1572923"
+  )
+
+// A wide source and the byte where E1 stands, 2,359,296 bytes in all.
+// One more exceeds the packet limit even with a complete message.
+let diagnostic_packet : u32 -> u32 :=
+  | renderer -> (
+    let path   := literal "J\x08\x00\x00\x00wide.lyr";
+    let front  := append path (literal "\x00\x00\x24\x00");
+    let source := doubled (literal "12345678\n") 18;
+    let report := literal "\x0b\x00\x00\x00E1@2359295\n";
+    let input  := cat front source report;
+    let json   := run_filter renderer input;
+    let _      := reports json "\"line\":262144,\"column\":9,\"offset\":2359295";
+    let longer := cat path (literal "\x01\x00\x24\x00x") source;
+    let status := filter_parts renderer longer report;
+    let _      := ensure (status = 1) "Expected a packet limit.\n";
+    let bytes  := length (stream 1) + length (stream 2);
+    ensure (bytes = 0) "Expected no partial diagnostic.\n"
+  )
