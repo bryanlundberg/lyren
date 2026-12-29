@@ -505,15 +505,11 @@ sequence of `let x := e;` and `let _ := e;` bindings and discarded expressions t
 with an expression. `let x : t := e;` checks `e` against the written type `t`, as a body
 is checked against a written result, so `let b : bool := 3;` is rejected for type at `3`
 and `let s : str := "a";` lends the literal's text. In a sequence, `let _ := with h;`
-protects the rest of the sequence with the handler `h`, as `let _ := with (alloc r);`
-and `let _ := with attempt;` do, and `let a := arena 3;` opens a [local
-provider](lowering.md) for the rest. The binding can give its type explicitly,
-as in `let a : provider := arena slots;`. The capacity can be a numeral or an
-immutable local `u32`. The [reservation program](../../tests/programs/reservation.lyr)
-tries pools of one and zero slots and retries in the outer pool only on failure.
-An argument `arena n` opens one for its call, as
-in `count (arena 1)`, and a call whose result still reaches it is unsupported. A match
-takes an integer subject and arms, guarded
+protects the rest, as in `let _ := with (alloc r);` or `let _ := with attempt;`.
+A [local provider](lowering.md) takes a numeral or an immutable `u32` for the
+rest, as in [`arena slots`](../../tests/programs/reservation.lyr) with type `provider`.
+An argument like `arena 1` in `count (arena 1)` lasts for the call. A result
+that still reaches it is unsupported. A match takes an integer subject and arms, guarded
 or not: numerals of its type that no earlier arm without a guard names, then a final `_`
 or name, which binds the value for its arm, as in `match k with | 0 -> leaf 7 | n ->
 leaf n`. A text and a function take names alone, and so does a loan of anything but a

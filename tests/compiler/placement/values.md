@@ -511,9 +511,8 @@ holes, whose runs give the same values and logs, byte for byte, and
 text_full, text_count and text_bytes, whose runs give their texts, so limit 12 is the
 generator's own. It accepts text_mixed and text_log_str: the literal of the first
 arm takes the `str` of the second one. text_applied and text_hole_str are unsupported there too,
-at the same offsets. It accepts typed_word, typed_text, typed_match and
-typed_provider. The runs give the same values and log. It rejects typed_mismatch and
-typed_string at the generator's offsets. It accepts the first four int
+at the same offsets. The word, text, match and provider runs agree. Both reject
+typed_mismatch and typed_string at the same offsets. It accepts the first four int
 programs, int_option, int_hex and int_field, whose runs give the same values
 and logs, does not read the recursion of int_tail, and rejects int_wide,
 int_negative, int_mixed and int_arm at the generator's offsets, or at the
