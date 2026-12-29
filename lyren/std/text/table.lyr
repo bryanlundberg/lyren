@@ -12,11 +12,10 @@ let env.package.encoding.little
 
 let env.package.text.rules.alignment.(cell_size, escape_cell, mark, padding)
 let {pub} env.package.text.rules.alignment.(left, middle, right, side)
-let env.package.text.rules.byte_runs.(line_end)
+let env.package.text.rules.byte_runs.(line_bounds, line_end)
 let env.package.text.ascii
 let env.package.text.copy
 let env.package.text.list
-let env.package.text.split
 let env.package.text.unicode.cluster
 
 // How to measure a text. One of printable ASCII has as many columns as bytes, and
@@ -180,7 +179,9 @@ let unfolded : [[bytes]] -> [[bytes]] -> [[bytes]] :=
     | [] -> turned done []
     | [cells, ..rest] -> match single_line cells with
       | true  -> unfolded rest [cells, ..done]
-      | false -> lines_in cells [] |> unfold done |> unfolded rest
+      | false ->
+        let starts := copy.filled 0 (4 * list.length cells)
+        unfold done (list.reversed cells) starts |> unfolded rest
 
 // With no LF the first line is the cell itself, even for an empty
 // cell or a trailing CR. The final join copies every borrowed byte.
@@ -191,41 +192,33 @@ let single_line : [bytes] -> bool :=
       | true  -> single_line rest
       | false -> false
 
-// Each cell as a list of its lines.
-let lines_in : [bytes] -> [[bytes]] -> [[bytes]] :=
-  | cells done -> match cells with
-    | []             -> turned done []
-    | [cell, ..rest] -> lines_in rest [split.lines cell, ..done]
+// Keep one byte offset for each cell instead of building all of its
+// lines ahead of time. Visiting cells from the right makes each row
+// come out in display order without reversing it again.
+let unfold : [[bytes]] -> [bytes] -> bytes -> [[bytes]] :=
+  | done columns starts ->
+    let (row, more) := next_row columns starts 0 [] false
+    match more with
+      | true  -> unfold [row, ..done] columns starts
+      | false -> [row, ..done]
 
-// The first lines of all cells make a row, then the second ones, and so on.
-let unfold : [[bytes]] -> [[bytes]] -> [[bytes]] :=
-  | done columns ->
-    let rows  := [heads columns [], ..done]
-    let below := tails columns []
-    match have_lines below with
-      | true  -> unfold rows below
-      | false -> rows
-
-let heads : [[bytes]] -> [bytes] -> [bytes] :=
-  | columns done -> match columns with
-    | [] -> list.reversed done
-    | [lines, ..rest] ->
-      let (first, _) := cell_of lines
-      heads rest [first, ..done]
-
-let tails : [[bytes]] -> [[bytes]] -> [[bytes]] :=
-  | columns done -> match columns with
-    | [] -> turned done []
-    | [lines, ..rest] ->
-      let (_, others) := cell_of lines
-      tails rest [others, ..done]
-
-let have_lines : [[bytes]] -> bool :=
-  | columns -> match columns with
-    | [] -> false
-    | [lines, ..rest] -> match lines with
-      | []       -> have_lines rest
-      | [_, .._] -> true
+let next_row : [bytes] -> bytes -> u32 -> [bytes] -> bool -> ([bytes], bool) :=
+  | columns starts slot row more -> match columns with
+    | [] -> (row, more)
+    | [cell, ..rest] ->
+      let start := little.load starts slot
+      let (present, (stop, next)) := line_bounds cell start
+      match present with
+        | false -> next_row rest starts (slot + 4) ["", ..row] more
+        | true  ->
+          let part := match stop - start = size cell with
+            | true  -> cell
+            | false -> copy.slice start stop cell
+          let tail := match next < size cell with
+            | true  -> true
+            | false -> more
+          let after := little.store starts next slot
+          next_row rest starts after [part, ..row] tail
 
 let turned : [[bytes]] -> [[bytes]] -> [[bytes]] :=
   | done later -> match done with
