@@ -70,6 +70,13 @@ case depth reads the actual height of the completed inner record.
 An anonymous binding loses the expected type at the field. With an
 annotation, height is filled before the `saved` log and the frame call.
 
+The `loan` pins check
+[borrowing an earlier field](../../../lyren/generate/owners.md#fields-with-a-default).
+The count initializer reads the handle already in the packet, including
+an explicitly supplied handle. Supplying count skips that call and its
+log. The two final drops belong to the packet and its handle. Changing
+the helper to consume the handle would leave the packet incomplete.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -138,3 +145,7 @@ annotation, height is filled before the `saved` log and the frame call.
 | [nested_bound](pins/nested_bound.lyr) | effects | Omitted height requires log. |
 | [nested_saved](pins/nested_saved.lyr) | depend | A saved product stays anonymous. |
 | [nested_typed](pins/nested_typed.lyr) | depend | Fill height once at the binding. |
+| [loan_fill](pins/loan_fill.lyr) | owned | Borrow the default handle. |
+| [loan_given](pins/loan_given.lyr) | owned | Read the supplied handle. |
+| [loan_skip](pins/loan_skip.lyr) | override | An explicit count suppresses the call. |
+| [loan_take](pins/loan_take.lyr) | owned | Consuming the earlier field fails. |
