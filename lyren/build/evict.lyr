@@ -37,7 +37,7 @@ let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, size)
 let env.package.capacity.entries.(
   active_target, b0_files, count_start, defer_key, delimiter, entry_mark, entry_word,
-  file_action, flatten_package, foreign, graph_end, graph_row, has_key, has_output,
+  file_action, flatten_package, foreign, graph_end, has_key, has_output,
   header_span, in_graph, keep_file, kept, key_last, key_start, kib_sum, listed_file,
   listed_row, lookup, mark_note, mark_present, may_go, name_size, name_start, named,
   native_files, next_entry, next_use, notes_end, owner_in, place_bounds,
@@ -46,7 +46,8 @@ let env.package.capacity.entries.(
   wasm_files, whole_graph,
 )
 let env.package.capacity.weights.(
-  add_candidate, empty, full_order, include_size, merge_step, order_for, progress,
+  add_candidate, binary_target, empty, full_order, graph_target, include_size,
+  library_target, merge_step, order_for, package_target, profile_target, progress,
   release_pending, release_ranked, runs, select_row, start_merge, start_release, totals,
   use_run,
 )
@@ -77,7 +78,8 @@ let answer : bytes -> u32 :=
     let entries := table_for input files;
     let _       := add_files entries root width files;
     let limit   := add_notes entries (end + 1) last 1;
-    let seen    := add_graph entries rows end [] "" root_rows;
+    let tags    := ("profile", "package", "library", "binary", "suite");
+    let seen    := add_graph entries rows end [] "" root_rows tags;
     let (pending, tally) := weighed entries budget seen 0 0 empty;
     let current := start_release tally;
     let mode    := order_for tally budget;
@@ -203,41 +205,43 @@ let output := new (profile : bytes, kind : products)
 
 // The graph names the products of each target in each profile, and the rows of
 // each module. Its profiles come before its packages.
-let add_graph : table -> u32 -> u32 -> [output] -> bytes -> view -> view :=
-  | entries at end outputs package seen -> match at with
+let add_graph :
+  table -> u32 -> u32 -> [output] -> bytes -> view ->
+    (bytes, bytes, bytes, bytes, bytes) -> view :=
+  | entries at end outputs package seen tags -> match at with
     | _ when at = end -> seen
     | _ -> (
       let table (input := input, ..) := entries;
-      let (first, second, third, stop, next) := graph_row input at;
-      let name := slice (first + 1) second input;
-      match first with
-        | _ when is_slice "profile" input at first -> (
-          let kind := products_of input (second + 1) third;
-          let made := output (profile := name, kind := kind);
-          add_graph entries next end [made, ..outputs] package seen
+      let (profile, member, library, binary, suite) := tags;
+      let (found, (tag, first, second, third, complete, next)) :=
+        graph_target input at end profile member library binary suite;
+      let scope := match complete with
+        | true  -> whole_graph
+        | false -> seen;
+      match found with
+        | false -> seen
+        | true  -> (
+          let name := slice (first + 1) second input;
+          match tag with
+            | profile_target -> (
+              let kind := products_of input (second + 1) third;
+              let made := output (profile := name, kind := kind);
+              add_graph entries next end [made, ..outputs] package seen tags
+            )
+            | package_target -> (
+              let _ := flatten_package name 0;
+              let _ := append ".config/" name |> mark entries active_target;
+              add_graph entries next end outputs name scope tags
+            )
+            | library_target -> (
+              let _ := add_targets entries outputs package name true;
+              add_graph entries next end outputs package seen tags
+            )
+            | binary_target  -> (
+              let _ := add_targets entries outputs package name false;
+              add_graph entries next end outputs package seen tags
+            )
         )
-        | _ when is_slice "package" input at first -> (
-          let _ := flatten_package name 0;
-          let _ := append ".config/" name |> mark entries active_target;
-          // Only a package row with a tab proves the graph is complete.
-          let scope := match first with
-            | _ when first < stop -> whole_graph
-            | _                   -> seen;
-          add_graph entries next end outputs name scope
-        )
-        | _ when is_slice "library" input at first -> (
-          let _ := add_targets entries outputs package name true;
-          add_graph entries next end outputs package seen
-        )
-        | _ when is_slice "binary" input at first  -> (
-          let _ := add_targets entries outputs package name false;
-          add_graph entries next end outputs package seen
-        )
-        | _ when is_slice "suite" input at first   -> (
-          let _ := add_targets entries outputs package name false;
-          add_graph entries next end outputs package seen
-        )
-        | _ -> add_graph entries next end outputs package seen
     )
 
 let add_targets : table -> [output] -> bytes -> bytes -> bool -> u32 :=

@@ -117,3 +117,38 @@ the `.b01` note, an empty line and the zero-terminated paths of the
 Insert another original note after the `.b01` note. Now the `.b0`
 note must stay and the `.b01` product and key must go. Change any
 note ending to CR LF and expect the same LF output.
+
+## Ignored graph rows
+
+Write `1`, a tab and `/w/`. Write 1,025,000 lines containing `x`,
+a tab and `a`. Finish with two empty lines and `1 /w/linked/test`.
+End every line with LF. Expect exit zero and seven bytes. The first
+line contains two zeros separated by a tab. Next come `1` and an
+empty line. Copying names of ignored rows exhausted the filter.
+
+Check the [graph reader](../capacity/weights.lyr) at a package boundary.
+Use the same header and replace the graph by one line containing
+`package`. After the empty lines, list one byte each for
+`/w/p/app/run.b0` and `/w/p/app/run.b0.key`. Expect zero releases,
+zero KiB, `-` and an empty line. Add a tab after `package` and repeat.
+Now expect one release of two KiB, budget one, an empty line and the
+product and key paths, each followed by a zero byte. With `packageX`
+and a tab, expect the original reply. CR LF endings on the graph rows
+must give the same answers as LF.
+
+Repeat with budget two and these graph rows in order. Separate fields
+with tabs. Before each of the last three rows, insert 250,000 copies
+of the ignored row `x`, a tab and `a` with LF.
+
+1. `profile`, `p`, `b0`
+2. `package`, `app`
+3. `suite`, `run`
+4. `package` without a tab
+
+Keep the empty lines and the first two files. Append one byte each for
+`/w/p/old/z.b0` and its key. The final bare package must preserve the
+scope established by the earlier tabbed package. Expect one release of
+two KiB, budget two, an empty line and only the old product and key in
+that order, each followed by a zero byte. Expect 39 bytes in all.
+Change the second tag to `packageX`. The answer must now be two zeros
+separated by a tab, then `-` and an empty line, seven bytes in all.

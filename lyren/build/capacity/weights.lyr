@@ -269,3 +269,46 @@ let repeated : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32,
           | _                -> (cursor, number)
       )
   | _ _ _ _ cursor _ number -> (cursor, number)
+
+// Only these graph rows can protect cache entries. Binary and suite
+// targets use the same output names. A package row needs a tab to
+// establish that the graph includes more than its root rows.
+let {pub} target := (
+  | profile_target
+  | package_target
+  | library_target
+  | binary_target
+)
+
+let {pub} graph_target :
+  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    ref (slice u8) -> ref (slice u8) -> option (target, u32, u32, u32, bool, u32) :=
+  | input at end profile package library binary suite ->
+    find_target (end - at) input at end profile package library binary suite
+
+// Skip metadata without retaining its name or another copy of each tag.
+let find_target :
+  u32 -> ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) ->
+    ref (slice u8) -> ref (slice u8) -> ref (slice u8) ->
+    option (target, u32, u32, u32, bool, u32) :=
+  | left input at end profile package library binary suite
+    when 0 < left ∧ at < end ∧ end ≤ slice.len input -> (
+      let (a, b, c, stop, next) := entries.graph_row input at;
+      match a with
+        | _ when tag_is input at a profile ->
+          some (profile_target, a, b, c, false, next)
+        | _ when tag_is input at a package ->
+          some (package_target, a, b, c, a < stop, next)
+        | _ when tag_is input at a library ->
+          some (library_target, a, b, c, false, next)
+        | _ when tag_is input at a binary ∨ tag_is input at a suite ->
+          some (binary_target, a, b, c, false, next)
+        | _ ->
+          find_target (left - 1) input next end profile package library binary suite
+    )
+  | _ _ _ _ _ _ _ _ _ -> none
+
+let tag_is : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> bool :=
+  | input at end name when end - at = slice.len name ->
+    entries.prefix_in name input at end
+  | _ _ _ _ -> false
