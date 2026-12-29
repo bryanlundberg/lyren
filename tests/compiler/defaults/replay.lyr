@@ -48,7 +48,8 @@ let build_programs : bytes -> bytes -> u32 :=
     let runtime  := next_filter dir "defaults-runtime.lyr" "generate/program";
     let tools    := (collect, generate, binder, runtime);
     let input    := request_source dir buffer;
-    let _        := compile_program dir buffer tools "request" "defaults-prefix" input;
+    let seed     := (input, "");
+    let _        := compile_program dir buffer tools "request" "defaults-prefix" seed;
     let _        := build_program dir buffer tools "check"    "defaults-compare";
     let _        := build_program dir buffer tools "controls" "defaults-controls";
     let _        := build_program dir buffer tools "groups"   "defaults-groups";
@@ -75,12 +76,13 @@ let build_program :
     let prefix := append_bytes dir "defaults-prefix";
     let args   := arg (prefix, arg ("--unit", arg (name, no_args)));
     let _      := capture dir args "/dev/null" source name;
-    compile_program dir buffer tools name exe source
+    compile_program dir buffer tools name exe (source, prefix)
   )
 
 let compile_program :
-  bytes -> bytes -> (bytes, bytes, bytes, bytes) -> bytes -> bytes -> bytes -> u32 :=
-  | dir buffer (collect, generate, binder, runtime) name exe input -> (
+  bytes -> bytes -> (bytes, bytes, bytes, bytes) ->
+    bytes -> bytes -> (bytes, bytes) -> u32 :=
+  | dir buffer (collect, generate, binder, runtime) name exe (input, prefix) -> (
     let image   := append_bytes dir "defaults-tree";
     let _       := run dir (append_bytes dir "defaults-parse") input image 0;
     let reply   := append_bytes dir "defaults-checked";
@@ -88,7 +90,7 @@ let compile_program :
     let _       := expect name reply "accepted\n";
     let solved  := append_bytes dir "defaults-solved";
     let _       := settle_image dir buffer "defaults" "E" image solved;
-    let program := generate_program dir buffer collect generate image solved;
+    let program := generate_program dir buffer collect generate image solved prefix;
     let full    := append_bytes dir "defaults-full.lyr";
     let _       := append_files buffer full runtime program;
     let table   := append_bytes dir "defaults.lrp";
@@ -109,22 +111,32 @@ let file_sources : u32 -> bytes -> u32 :=
     write_part fd fs 0 (size fs)
   )
 
-// Request P takes a memory exponent, the tree, its declarations and
-// the checker's solutions. 24 gives the program 16 MiB.
-let generate_program : bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
-  | dir buffer collect generate image solved -> (
+// Only the request filter itself needs the seed writer.
+let generate_program :
+  bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
+  | dir buffer collect generate image solved prefix -> (
     let table   := append_bytes dir "defaults-table";
     let _       := run dir collect image table 0;
     let request := append_bytes dir "defaults-generate.in";
-    let fd      := checked (open_file request 577 384) request;
-    let _       := write_part fd "P\x18" 0 2;
-    let _       := source_part fd buffer image;
-    let _       := source_part fd buffer table;
-    let _       := source_part fd buffer solved;
-    let _       := checked (host_close fd) request;
+    let _       := match size prefix with
+      | 0 -> seed_request buffer request image table solved
+      | _ -> (
+        let args := arg (prefix, arg ("P", arg (table, arg (solved, no_args))));
+        capture dir args image request "generator request"
+      );
     let program := append_bytes dir "defaults-program.lyr";
     let _       := run dir generate request program 0;
     program
+  )
+
+let seed_request : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | buffer request image table solved -> (
+    let fd := checked (open_file request 577 384) request;
+    let _  := write_part fd "P\x18" 0 2;
+    let _  := source_part fd buffer image;
+    let _  := source_part fd buffer table;
+    let _  := source_part fd buffer solved;
+    checked (host_close fd) request
   )
 
 // The program with the host runtime exceeds the first binder's source limit.

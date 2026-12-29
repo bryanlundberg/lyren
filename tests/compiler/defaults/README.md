@@ -38,6 +38,12 @@ The filter closes each package source with its module header. An unknown
 name fails before the first byte. A failed read stops the build before
 the parser can consume a partial unit.
 
+The same four builds use `request P TABLE SOLUTIONS` with the tree on
+stdin. The filter writes `P`, the byte 0x18 (16 MiB), the tree, its
+declaration table and the checker's solutions. Only the request filter
+itself uses the seed writer in [replay.lyr](replay.lyr). The driver
+checks the exit status and stderr before passing the bytes to the generator.
+
 The [group program](groups.lyr) runs `observe --scenario DIR/ ID` for scenarios and pins and
 `observe --adjacent DIR/ ID` for adjacent cases, with the fixture on stdin.
 The program writes the tree to `defaults-image` and the checked
@@ -237,6 +243,8 @@ program exits successfully, even if every row matches.
 
 For both `E` and `L`, omitting the second file must fail with no output.
 An empty second file must preserve the first part, including a NUL byte.
+For `P`, a missing solutions argument also fails before the first byte.
+Two empty files leave the two header bytes and the entire tree.
 Once the controls pass, the program feeds the input file to the comparator.
 It writes the listing to stdout
 on success or sends the partial listing to stderr on failure, so the log
@@ -370,6 +378,16 @@ printf 'cannot assemble unknown defaults program\n' | cmp - "$w/error"
 cmp tests/compiler/defaults/rows.txt "$w/listing"
 tools=$(dirname "$lyr")/workspace-tools
 fixture=lyren/.x/tests/defaults/direct.lyr
+printf 't\000b' > "$w/table"
+printf 's\000d' > "$w/solved"
+printf 'i\000m' | "$w/request" P "$w/table" "$w/solved" > "$w/generator-input"
+printf 'P\030i\000mt\000bs\000d' | cmp - "$w/generator-input"
+status=0
+printf 'i\000m' | "$w/request" P "$w/table" "$w/absent" \
+  > "$w/partial" 2> "$w/error" || status=$?
+test "$status" = 1
+printf 'P\030i\000mt\000b' | cmp - "$w/partial"
+printf 'cannot copy %s\n' "$w/absent" | cmp - "$w/error"
 printf I | cat - "$fixture" | "$tools/lsp_parse" > "$w/expected-tree"
 "$w/observe" "$w/request" "$tools/lsp_parse" < "$fixture" > "$w/tree"
 cmp "$w/expected-tree" "$w/tree"
