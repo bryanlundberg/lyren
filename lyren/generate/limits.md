@@ -41,7 +41,8 @@ and two levels, its binding and the group behind its failure arm. A call whose v
 more than one word, a match, a part and an `attempt` take a third word. A call that
 [cannot fail](lowering.md) takes two words and one level. So a sum of 14 calls that can
 fail fits, and one of 19 that cannot.
-A checked call returning unit can instead take just the level of its
+A call returning unit that can suspend its caller outside a task queue
+can instead take just the level of its
 success arm. The three words of the call stay inside the match subject.
 When those temporary names would exceed the variable budget, the call
 keeps its usual pair. At a [pause](turns.md#functions-that-pause), the
