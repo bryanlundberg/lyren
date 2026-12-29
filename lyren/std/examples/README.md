@@ -20,6 +20,7 @@ lyr run lyren/std/examples/photos.lyr
 | [photos](photos.lyr) | Gives files a name that starts with their date, and tells of dates that do not exist | [regex](../regex/README.md), [calendar](../time/README.md#the-calendar), [path](../fs/path.md) |
 | [ignored](ignored.lyr) | Applies the last matching ignore rule, as in the [S0 example](s0/ignored.lyr) | [pattern](../next/text.md#globs), [text](../next/text.md) |
 | [setting](setting.lyr) | Changes the first matching setting or adds it, then shows a unified diff with one line of context | [diff](../next/diff.md), [text](../next/text.md) |
+| [proposals](proposals.lyr) | Tries a series of edits on a newer copy and undoes them in reverse order | [diff and patch](../next/diff.md#applying-a-unified-diff), [list](../next/list.md) |
 
 [feed](feed.lyr) reads the simple channel and item elements of the
 [original feed](s0/feed.lyr). A field can mix text and CDATA sections.
@@ -195,6 +196,29 @@ ending in a bare return gets an extra CRLF before the fold so that
 [`text.lines`](../next/text.md) removes only the added line ending.
 [Whole-file checks](setting_spec.lyr) cover blank lines, missing keys,
 duplicate definitions and returns both with and without a line feed.
+
+## Review a series of edits
+
+Run [proposals](proposals.lyr). It uses [setting](setting.lyr) twice to
+propose changing the port and turning on logging. Each proposal is a unified
+diff against the result of the previous step, with one line of context.
+
+The first copy has `log = auto`. The port edit fits, but the second edit
+expects to remove `log = no`. The program reports step 2 and returns no
+partly edited text. The second copy still has `log = no`, so both edits fit.
+Its owner has changed from Sam to Rui outside both hunks. Check that Rui
+appears both after the edits and after undo.
+
+Try changing `mode = dev` in `current` to `mode = test`. This time the
+line being replaced still matches, but its context differs. To see why
+order matters, change the second proposal to set the port again. Now it
+depends on the value written by the first. Undo starts at the last edit.
+
+[The checks](proposals_spec.lyr) compare whole texts, including a final
+line without a line break. The last five numbers are the steps that fail,
+counted from 1 in the direction of the operation. A stored
+[`patch.problem`](../next/diff.md#applying-a-unified-diff) also gives
+the byte offset within that step's diff.
 
 ## Keep an appointment at the same local time
 

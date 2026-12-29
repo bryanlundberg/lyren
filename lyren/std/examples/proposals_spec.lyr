@@ -1,0 +1,95 @@
+// The second edit expects the output of the first. Undoing in forward
+// order would fail at the changed context, even for the empty file.
+let env.core.(
+  bool.(bool),
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  examples.proposals.(apply, change, stopped, undo),
+  list.(cons, nil),
+  text, text.patch,
+)
+
+let main :=
+  | () -> (
+    pair "" "a\n" "b\n",
+    pair "old\n" "" "new",
+    pair "a\r\n茶" "a\r\n茶\n" "a\r\n木\n",
+    pair "a\n" "a\n" "a\n",
+    untouched (),
+    no_edits (),
+    reject "other\nx\ny\nold\n",
+    reject "old\nx\ny\nother\n",
+    reject "old\nx\nY\nold\n",
+    stale_undo (),
+    malformed ()
+  )
+
+let pair : str -> str -> str -> bool / alloc, diverge, fail oom, fail stopped :=
+  | a b c -> (
+    let edits  := cons (change a b, cons (change b c, nil));
+    let result := apply edits a;
+    let before := undo edits (string.view result);
+    text.equal c (string.view result) ∧ text.equal a (string.view before)
+  )
+
+let untouched : () -> bool / alloc, diverge, fail oom, fail stopped :=
+  | () -> (
+    let a        := change "a\nb\nc\nd\ne\n" "A\nb\nc\nd\ne\n";
+    let b        := change "A\nb\nc\nd\ne\n" "A\nb\nc\nd\nE\n";
+    let edits    := cons (a, cons (b, nil));
+    let current  := "a\nb\n別\r\nd\ne\n";
+    let result   := apply edits current;
+    let restored := undo edits (string.view result);
+    text.equal "A\nb\n別\r\nd\nE\n" (string.view result)
+      ∧ text.equal current (string.view restored)
+  )
+
+let no_edits : () -> bool / alloc, fail oom, fail stopped :=
+  | () -> (
+    let after := apply nil "one\r";
+    let back  := undo nil (string.view after);
+    text.equal "one\r" (string.view after) ∧ text.equal "one\r" (string.view back)
+  )
+
+// The first deletion, second deletion or second context can be stale.
+let reject : str -> u32 / alloc, diverge, fail oom :=
+  | file -> (
+    let a     := change "old\nx\ny\nold\n" "new\nx\ny\nold\n";
+    let b     := change "new\nx\ny\nold\n" "new\nx\ny\nnew\n";
+    let edits := cons (a, cons (b, nil));
+    match with (attempt stopped) (apply edits file) with
+      | ok _ -> 0
+      | err failure -> match failure.problem.what with
+        | patch.mismatch -> failure.step
+        | _              -> 0
+  )
+
+let stale_undo : () -> u32 / alloc, diverge, fail oom :=
+  | () -> (
+    let a     := change "a\nb\nc\nd\n" "A\nb\nc\nd\n";
+    let b     := change "A\nb\nc\nd\n" "A\nb\nc\nD\n";
+    let edits := cons (a, cons (b, nil));
+    match with (attempt stopped) (undo edits "changed\nb\nc\nD\n") with
+      | ok _ -> 0
+      | err failure -> match failure.problem.what with
+        | patch.mismatch -> failure.step
+        | _              -> 0
+  )
+
+let malformed : () -> u32 / alloc, diverge, fail oom :=
+  | () -> (
+    let a     := change "a" "b";
+    let b     := change "b" "c";
+    let edits := cons (a, cons (b, cons ("bad header", nil)));
+    match with (attempt stopped) (apply edits "a") with
+      | ok _ -> 0
+      | err failure -> match failure.problem.what with
+        | patch.bad_header -> failure.step
+        | _                -> 0
+  )

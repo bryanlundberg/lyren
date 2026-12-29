@@ -1,0 +1,88 @@
+// Review a series of setting changes against today's copy of a file.
+let env.core.(
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  examples.setting.(set),
+  host.(success),
+  io.(print, println),
+  list,
+  list.(cons, list, nil),
+  text.diff, text.patch,
+)
+
+let {package} stopped := (
+  step    : u32,
+  problem : patch.problem,
+)
+
+let direction := (
+  | forward
+  | backward
+)
+
+let base := "port = 80\nname = demo\nowner = Sam\nmode = dev\nlog = no\n"
+
+let main :=
+  | () -> (
+    let first   := set "port" "8080" base;
+    let final   := set "log" "yes" (string.view first);
+    let a       := change base (string.view first);
+    let b       := change (string.view first) (string.view final);
+    let edits   := cons (a, cons (b, nil));
+    let current := "port = 80\nname = demo\nowner = Rui\nmode = dev\nlog = no\n";
+    let stale   := "port = 80\nname = demo\nowner = Rui\nmode = dev\nlog = auto\n";
+    match with (attempt stopped) (apply edits stale) with
+      | err why ->
+        println "stopped at edit ${why.step}: ${patch.explain why.problem.what}"
+      | ok _    -> println "all edits fit";
+    match with (attempt stopped) (apply edits current) with
+      | err why    -> println "stopped at edit ${why.step}"
+      | ok changed -> (
+        println "after both edits";
+        print changed;
+        match with (attempt stopped) (undo edits (string.view changed)) with
+          | err why     -> println "stopped at undo ${why.step}"
+          | ok restored -> (
+            println "after undo";
+            print restored
+          )
+      );
+    success
+  )
+
+let {package} change : str -> str -> string / alloc, diverge, fail oom :=
+  | before after -> diff.unified 1 ("a/server.conf", before) ("b/server.conf", after)
+
+// Keep the original text and each diff on loan until the last edit fits.
+let {package} apply :
+  ref (list string) -> str -> string / alloc, fail oom, fail stopped :=
+  | edits source -> (
+    let (_, after) := list.look (step forward) (1, "${source}") edits;
+    after
+  )
+
+let {package} undo : list string -> str -> string / alloc, fail oom, fail stopped :=
+  | edits source -> (
+    let back := list.reverse edits;
+    let (_, before) := list.look (step backward) (1, "${source}") back;
+    before
+  )
+
+let step :
+  direction -> (u32, string) -> ref string ->
+    (u32, string) / alloc, fail oom, fail stopped :=
+  | way (index, file) delta -> (
+    let result := with attempt patch.problem
+      match way with
+        | forward  -> patch.apply  (string.view delta) (string.view file)
+        | backward -> patch.revert (string.view delta) (string.view file);
+    match result with
+      | ok updated -> (index + 1, updated)
+      | err why    -> fail (stopped (step := index, problem := why))
+  )
