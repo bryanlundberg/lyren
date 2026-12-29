@@ -8,17 +8,18 @@ Read the same book twice, then hand it over. A change to one parameter type dete
 let env.core.(
   mem.(ref),
   num.(u32),
-  text.(string),
+  text.(str, string),
 )
+let env.std.io.(println)
 
 let book := (
   title : string,
   pages : u32,
 )
 
-let title : ref book -> string :=
+let title : ref book -> str :=
  // ^?
-  | b -> b.title
+  | b -> string.view b.title
 
 let shred : book -> u32 :=
   | b -> b.pages
@@ -29,13 +30,11 @@ The full dialect treats this record as an owned value. `title` borrows the book 
 ## Follow the owner {#section-2}
 
 ```lyren
-let env.std.io.(println)
-
 let main :=
   | () ->
     let novel := book (title := "Lyra", pages := 212)
-    println (title novel)
-    println (title novel)
+    println "${title novel}"
+    println "${title novel}"
     shred novel
 ```
 
@@ -59,7 +58,7 @@ When the operation really consumes the book, finish the reads first. If all you 
 
 ## Follow the title into the log {#title-view}
 
-Open [owners.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/owners.lyr) alongside the [signatures above](#section-1). There is an important difference if you want to run the example. The field has type `string`, which owns its text. Returning that field as an owned `string` would take it out of a borrowed book. Use the file's `title : ref book -> str` and `string.view b.title` together.
+[Run the book example](/playground/?example=full/owners). The field `b.title` owns a `string`. The function returns a `str` view into it. Try changing the return type to `string` and the body to `b.title`. N30 points to the attempted move out of a borrowed book. Restore both lines before continuing.
 
 Follow the first call. The view refers to the letters in the book. The log message reads those letters and has no further use for the view. The second call can read the same letters. The transcript shows `Lyra` twice, then `value 212`. The number comes from the final call to `shred`.
 
@@ -82,6 +81,8 @@ If the book must stay on the shelf, use a reader of type `ref book -> u32` with 
 Imagine a device with one boxed number on each side and a counter that advances with every swap. In [MEM.OWN.203](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L51-L96), the record `pair` holds two values of type `box u32` and a number `n`. Write down the left number, the right number and the counter, in that order. Start with `(1, 2, 3)`.
 
 One assignment of `p := turn p` gives `(2, 1, 4)`, two give `(1, 2, 5)` and three give `(2, 1, 6)`. Finally `eat` multiplies the left number by 100 and the right by 10, then adds the counter. That gives the expected 216. While each field fits in one digit, the hundreds digit tells you whether the sides have switched.
+
+[Run the turns and replacement](/playground/?example=full/turns). Each `report` borrows the current pair. Remove one turn and its report to see the score change from 216 to 125. In `replace`, remove the assignment of the new pair. N30 now points to `p` in the last call to `eat`. The reports show the numbers. The fixture records which function destroyed each box.
 
 ## Count the boxes behind each return value {#turn-drops}
 

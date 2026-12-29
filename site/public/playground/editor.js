@@ -297,6 +297,8 @@ const workshops = {
   'full/poll':t('Click a vote','投票ボタン'),
   'full/server':t('Vote over HTTP','HTTP で投票'),
   'full/postfix':t('Postfix expressions','後置記法の計算'),
+  'full/owners':t('Borrow a book','本を借りる'),
+  'full/turns':t('Swap two boxes','ボックスの入れ替え'),
   'full/tree':t('Shared branches','枝の共有'),
   'full/example':t('Choose a byte','バイトを選ぶ'),
   'full/import_rows':t('Import quantities','数量の読み込み'),

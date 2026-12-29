@@ -8,17 +8,18 @@
 let env.core.(
   mem.(ref),
   num.(u32),
-  text.(string),
+  text.(str, string),
 )
+let env.std.io.(println)
 
 let book := (
   title : string,
   pages : u32,
 )
 
-let title : ref book -> string :=
+let title : ref book -> str :=
  // ^?
-  | b -> b.title
+  | b -> string.view b.title
 
 let shred : book -> u32 :=
   | b -> b.pages
@@ -29,13 +30,11 @@ let shred : book -> u32 :=
 ## 所有権が移るタイミング {#section-2}
 
 ```lyren
-let env.std.io.(println)
-
 let main :=
   | () ->
     let novel := book (title := "Lyra", pages := 212)
-    println (title novel)
-    println (title novel)
+    println "${title novel}"
+    println "${title novel}"
     shred novel
 ```
 
@@ -59,7 +58,7 @@ lyr=$(cat .work/boot-path)
 
 ## タイトルがログに届くまでを追う {#title-view}
 
-[冒頭の型](#section-1)と[実行用の owners.lyr](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/compiler/examples/next/owners.lyr)を見比べると，戻り値に大切な違いがあります．フィールドの型 `string` は文字列を所有します．これをそのまま `string` として返そうとすると，借りた本から文字列の所有権を取り出すことになります．実行するときはファイルのとおり，型を `title : ref book -> str`，本体を `string.view b.title` とします．
+[本の例を実行します](/ja/playground/?example=full/owners)．フィールド `b.title` は `string` を所有し，関数はその中身を指す `str` を返します．戻り値の型を `string`，本体を `b.title` に替えてください．借りた本からタイトルをムーブしようとした箇所に N30 が出ます．両方の行を元に戻してから先に進みましょう．
 
 最初の呼び出しで得た `str` は，本が持つ文字列を参照しています．ログの文にタイトルを埋め込むと，その参照の役目は終わります．二度目も同じ文字列を読めます．実行記録には `Lyra` が 2 行並び，続いて `value 212` とあります．この数は最後に呼んだ `shred` の戻り値です．
 
@@ -82,6 +81,8 @@ lyr=$(cat .work/boot-path)
 左右に一つずつ数を入れたボックスを置き，入れ替えるたびに回数を記録する装置を考えます．[MEM.OWN.203](https://github.com/ubugeeei-prod/lyren/blob/main/lyren/.x/tests/ownership/owners/refilled_parts.lyr#L51-L96) の `pair` は，二つの `box u32` と数値 `n` を持つレコードです．左の中身，右の中身，回数の順に紙に書くと，初めは `(1, 2, 3)` です．
 
 `p := turn p` を一回行うと `(2, 1, 4)`，二回で `(1, 2, 5)`，三回で `(2, 1, 6)` です．最後に `eat` が左を 100 倍，右を 10 倍して回数を足すと，期待値の 216 になります．各欄が一桁のうちは，百の位を見るだけで左右が入れ替わったかどうかを確認できます．
+
+[入れ替えと再代入を試します](/ja/playground/?example=full/turns)．`report` はその時点の組を借りて表示します．入れ替えと表示を 1 回分取り除くと，得点は 216 から 125 に変わります．次に `replace` から新しい組の代入を取り除くと，最後に `eat` に渡す `p` に N30 が出ます．数値は表示から，各ボックスを破棄した関数はテストの記録から読み取れます．
 
 ## 値が戻るたびにボックスを数える {#turn-drops}
 
