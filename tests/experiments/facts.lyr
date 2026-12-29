@@ -2,190 +2,267 @@
 // after a split. B pairs each C frame with its R frame.
 // Q supplies a weight for rule 13. S asks version 10 to search the full batch.
 // D selects the DAG and a two-digit count the reconstruction experiment.
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.s0.io.(read, write)
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  result.(err, ok),
+)
 
-let main : u32 -> u32 :=
-  | _ -> match read 0 with
-    | 65    -> assumption (read 0 - 48) (read 0 - 48)
-    | 66    -> batch false 0
-    | 67    -> coverage (read 0 - 48) (read 0 - 48) (read 0 - 48)
-    | 68    -> chain ((read 0 - 48) * 10 + (read 0 - 48)) (read 0)
-    | 81    -> scaled_case (read 0 - 48) (read 0 - 48) (read 0 - 48) (read 0 - 48)
-    | 82    -> remaining (read 0 - 48) (read 0 - 48) (read 0 - 48) (read 0 - 48)
-    | 83    -> batch true 0
-    | 87    -> weighted (read 0 - 48) (read 0 - 48) (read 0 - 48)
-    | digit -> many ((digit - 48) * 10 + (read 0 - 48))
+let env.request.(byte, rejected)
+let env.std.(host.(exit, success, write_output), num.u32, slice)
 
-// Key 1 names 1 <= 2. The proposed key and upper bound vary independently.
-let assumption : u32 -> u32 -> u32 :=
-  | key bound -> (
-    let _ := words [40, 1, 1, 9, 3, 1, 1, 3, 1, 2, 7, 0, 1, 8, 1, 2];
-    let _ := words [3, 1, bound, 7, 0, 3, 12, 4, 16];
-    words [1, 1, 9, 1, 1, 0, 1, key, 7, 7, 2, 1, 1, 2, 1, bound]
+let main : () -> exit / alloc, fail oom, io, state :=
+  | () -> match with (attempt u32) (generate ()) with
+    | ok () -> success
+    | err _ -> rejected ()
+
+let generate :=
+  | () -> match byte () with
+    | 65    -> assumption (digit ()) (digit ())
+    | 66    -> batch 512 false
+    | 67    -> coverage (digit ()) (digit ()) (digit ())
+    | 68    -> chain (number (byte ())) (byte ())
+    | 81    -> scaled_case (digit ()) (digit ()) (digit ()) (digit ())
+    | 82    -> remaining (digit ()) (digit ()) (digit ()) (digit ())
+    | 83    -> batch 512 true
+    | 87    -> weighted (digit ()) (digit ()) (digit ())
+    | first -> many (number first) (byte ()) (byte ())
+
+let digit :=
+  | () -> value (byte ())
+
+let value :=
+  | (code : u32) -> match code with
+    | n when 48 ≤ n ∧ n ≤ 57 -> n - 48
+    | _                      -> fail 1
+
+let number :=
+  | (first : u32) -> (
+    let tens  := value first;
+    let units := digit ();
+    tens * 10 + units
   )
 
-// Goal 2*x + n*y <= k. The certificate uses weights 2 and w.
-let weighted : u32 -> u32 -> u32 -> u32 :=
-  | n k w -> (
-    let _ := words [107, 1, 1, 9, 3, 1, 1];
-    let _ := facts 2 0;
-    let _ := words [3, 1, 2, 5, 1, 5, 1, 3, 1, n, 5, 1, 7, 3];
-    let _ := words [4, 1, 6, 8, 3, 1, k, 7, 9, 10, 12, 11, 58, 1, 1, 9, 3];
-    let _ := citations 2 0;
-    let _ := words [2, 2, 0, 1, 2, 2, w, 22, 7, 3, 1];
-    let _ := words [4, 1, 2, 1, 2, 1, 1, 0];
-    words [4, 1, 2, 1, n, 1, 1, 1, 2, 1, k]
+// Key 1 names 1 ≤ 2. The proposed key and upper bound vary independently.
+let assumption :=
+  | (key bound : u32) -> (
+    let start := [u32 40, 1, 1, 9, 3, 1, 1, 3, 1, 2, 7, 0, 1, 8, 1, 2];
+    let goal  := [u32 3, 1, bound, 7, 0, 3, 12, 4, 16];
+    let proof := [u32 1, 1, 9, 1, 1, 0, 1, key, 7, 7, 2, 1, 1, 2, 1, bound];
+    words start[0..16];
+    words goal[0..9];
+    words proof[0..16]
+  )
+
+// Emit little-endian words directly. The two batches contain arbitrary
+// bytes, including zeros, and never go through a text conversion.
+let words : slice u32 -> () / io, fail u32 :=
+  | row -> slice.each (| (x : ref u32) -> word (u32 x)) row
+
+let word : u32 -> () / io, fail u32 :=
+  | x -> (
+    let data := u32.bytes_le x;
+    match write_output data[0..4] with
+      | ok () -> ()
+      | err _ -> fail 1
   )
 
 // B replays the two steps. S asks search for the original disjunction.
-let batch : bool -> u32 -> u32 :=
-  | search i -> match i with
-    | 512 -> 0
-    | _   -> (
-      let w := i / 64;
-      let k := i / 8 % 8;
-      let m := i % 8;
-      let _ := match search with
-        | true  -> (
-          let _ := question 33 10 w k m;
-          words [11, 7, 8192, 2, 0]
-        )
-        | false -> (
-          let _ := coverage w k m;
-          remaining w k m w
-        );
-      batch search (i + 1)
-    )
+let batch : u32 -> bool -> () / io, fail u32 :=
+  | 0 _ -> ()
+  | left search -> (
+    let i := 512 - left;
+    let w := div i 64;
+    let k := mod (div i 8) 8;
+    let m := mod i 8;
+    match search with
+      | true  -> (
+        question 33 10 w k m;
+        let limits := [u32 11, 7, 8192, 2, 0];
+        words limits[0..5]
+      )
+      | false -> (
+        coverage w k m;
+        remaining w k m w
+      );
+    batch (left - 1) search
+  )
 
-// Rule 13 with no premises. Terms 5 and 6 are the arms of x < m or k <= w*x.
-let coverage : u32 -> u32 -> u32 -> u32 :=
-  | w k m -> (
-    let _ := question 59 9 w k m;
-    let _ := words [12, 7, 28, 1, 1, 9, 1, 13, 0, 0];
+// Rule 13 with no premises. Terms 5 and 6 are the arms of x < m or k ≤ w*x.
+let coverage :=
+  | (w k m : u32) -> (
+    question 59 9 w k m;
+    let proof := [u32 12, 7, 28, 1, 1, 9, 1, 13, 0, 0];
+    words proof[0..10];
     conclusion w k m
   )
 
-let scaled_case : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | w k m weight -> (
-    let _ := question 60 10 w k m;
-    let _ := words [12, 7, 29, 1, 1, 10, 1, 13, 0, 1, weight];
+let scaled_case :=
+  | (w k m weight : u32) -> (
+    question 60 10 w k m;
+    let proof := [u32 12, 7, 29, 1, 1, 10, 1, 13, 0, 1, weight];
+    words proof[0..11];
     conclusion w k m
   )
 
-let question : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | length version w k m -> (
-    let _ := terms length version w k m;
-    words [6, 0, 1, 7, 2, 4, 13, 12, 5, 6]
+let question :=
+  | (length version w k m : u32) -> (
+    terms length version w k m;
+    let arms := [u32 6, 0, 1, 7, 2, 4, 13, 12, 5, 6];
+    words arms[0..10]
   )
 
-let conclusion : u32 -> u32 -> u32 -> u32 :=
-  | w k m -> (
-    let _ := words [20, 12, 6, 1, 1, 0, 2, 1, m];
-    words [7, 2, 1, k, 4, 1, 2, 1, w, 1, 1, 0]
+let conclusion :=
+  | (w k m : u32) -> (
+    let left  := [u32 20, 12, 6, 1, 1, 0, 2, 1, m];
+    let right := [u32 7, 2, 1, k, 4, 1, 2, 1, w, 1, 1, 0];
+    words left[0..9];
+    words right[0..12]
   )
 
-// In a fresh session key 1 names m <= x (term 5).
-// Rule 1 cites it and rule 2 scales it to prove k <= w*x (term 6).
-let remaining : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | w k m weight -> (
-    let _ := terms 64 9 w k m;
-    let _ := words [7, 1, 0, 8, 1, 5, 7, 2, 4, 12, 6, 34];
-    let _ := words [1, 1, 9, 2, 1, 0, 1, 1, 7, 7, 2, 1, m, 1, 1, 0];
-    words [2, 1, 0, 1, weight, 12, 7, 2, 1, k, 4, 1, 2, 1, w, 1, 1, 0]
+// In a fresh session key 1 names m ≤ x (term 5).
+// Rule 1 cites it and rule 2 scales it to prove k ≤ w*x (term 6).
+let remaining :=
+  | (w k m weight : u32) -> (
+    terms 64 9 w k m;
+    let goal    := [u32 7, 1, 0, 8, 1, 5, 7, 2, 4, 12, 6, 34];
+    let premise := [u32 1, 1, 9, 2, 1, 0, 1, 1, 7, 7, 2, 1, m, 1, 1, 0];
+    let proof   := [u32 2, 1, 0, 1, weight, 12, 7, 2, 1, k, 4, 1, 2, 1, w, 1, 1, 0];
+    words goal[0..12];
+    words premise[0..16];
+    words proof[0..18]
   )
 
 // Both sessions start with terms 0..4 for x, m, k, w and w*x.
-let terms : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | length version w k m ->
-    words [length, 1, 1, version, 2, 1, 3, 1, m, 3, 1, k, 3, 1, w, 5, 1, 3, 0]
+let terms :=
+  | (length version w k m : u32) -> (
+    let start := [length, 1, 1, version, 2, 1, 3, 1, m, 3, 1, k, 3, 1, w, 5, 1, 3, 0];
+    words start[0..19]
+  )
+
+// Goal 2*x + n*y ≤ k. The certificate uses weights 2 and w.
+let weighted :=
+  | (n k w : u32) -> (
+    let start    := [u32 107, 1, 1, 9, 3, 1, 1];
+    let products := [u32 3, 1, 2, 5, 1, 5, 1, 3, 1, n, 5, 1, 7, 3];
+    let goal     := [u32 4, 1, 6, 8, 3, 1, k, 7, 9, 10, 12, 11, 58, 1, 1, 9, 3];
+    let proof    := [u32 2, 2, 0, 1, 2, 2, w, 22, 7, 3, 1];
+    let left     := [u32 4, 1, 2, 1, 2, 1, 1, 0];
+    let right    := [u32 4, 1, 2, 1, n, 1, 1, 1, 2, 1, k];
+    words start[0..7];
+    facts 2 0;
+    words products[0..14];
+    words goal[0..17];
+    citations 2 0;
+    words proof[0..11];
+    words left[0..8];
+    words right[0..11]
+  )
 
 // D uses distinct variables, S reuses one rule 1 node. The last byte
 // selects a tight conclusion (T) or a bound one smaller (F).
-let many : u32 -> u32 :=
-  | n -> (
-    let count := match read 0 with
-      | 68 -> n
-      | _  -> 1;
-    let bound := match read 0 with
-      | 84 -> n
-      | _  -> n - 1;
-    let length := 10 + count * 12 + n * 7;
-    let limit  := count * 2 + n;
-    let _      := words [11 + count * 8 + n * 4 + length, 1, 1, 9, 3, 1, 1];
-    let _      := facts count 0;
-    let sum    := additions count n 1 1;
-    let _      := words [3, 1, bound, 7, sum, limit, 12, limit + 1, length];
-    let _      := words [1, 1, 9, count + 1];
-    let _      := citations count 0;
-    let _      := words [2, n];
-    let _      := indices count n 0;
-    let _      := words [n];
-    let _      := repeat n [1];
-    let _      := words [5 * n + 2, 7];
-    let _      := repeat (n - 1) [3, 1];
-    let _      := variables count n 0;
-    words [2, 1, bound]
-  )
+let many :=
+  | (n kind mode : u32) -> match n with
+    | 0 -> fail 1
+    | _ -> (
+      let count := match kind with
+        | 68 -> n
+        | _  -> 1;
+      let bound := match mode with
+        | 84 -> n
+        | _  -> n - 1;
+      let length := 10 + count * 12 + n * 7;
+      let limit  := count * 2 + n;
+      let start  := [11 + count * 8 + n * 4 + length, 1, 1, 9, 3, 1, 1];
+      words start[0..7];
+      facts count 0;
+      let sum   := additions (n - 1) count 1 1;
+      let goal  := [u32 3, 1, bound, 7, sum, limit, 12, limit + 1, length];
+      let proof := [u32 1, 1, 9, count + 1];
+      words goal[0..9];
+      words proof[0..4];
+      citations count 0;
+      word 2;
+      word n;
+      indices n count 0;
+      word n;
+      let unit := [u32 1];
+      repeat n unit[0..1];
+      word (5 * n + 2);
+      word 7;
+      let plus := [u32 3, 1];
+      repeat (n - 1) plus[0..2];
+      variables n count 0;
+      let result := [u32 2, 1, bound];
+      words result[0..3]
+    )
 
 // Each variable has term id 2i+1 and its comparison has id 2i+2.
-let facts : u32 -> u32 -> u32 :=
-  | count i -> match i = count with
-    | true  -> 0
-    | false -> (
-      let _ := words [2, 1, 7, 2 * i + 1, 0, 8, i + 1, 2 * i + 2];
-      facts count (i + 1)
-    )
+let facts : u32 -> u32 -> () / io, fail u32 :=
+  | 0 _    -> ()
+  | left i -> (
+    let row := [u32 2, 1, 7, 2 * i + 1, 0, 8, i + 1, 2 * i + 2];
+    words row[0..8];
+    facts (left - 1) (i + 1)
+  )
 
-let additions : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | count n i previous -> match i = n with
-    | true  -> previous
-    | false -> (
-      let _ := words [4, 1, previous, 2 * (i % count) + 1];
-      additions count n (i + 1) (2 * count + i)
-    )
+let additions : u32 -> u32 -> u32 -> u32 -> u32 / io, fail u32 :=
+  | 0 _ _ previous -> previous
+  | left count i previous -> (
+    let row := [u32 4, 1, previous, 2 * index count i + 1];
+    words row[0..4];
+    additions (left - 1) count (i + 1) (2 * count + i)
+  )
 
-let citations : u32 -> u32 -> u32 :=
-  | count i -> match i = count with
-    | true  -> 0
-    | false -> (
-      let _ := words [1, 0, 1, i + 1, 7, 7, 1, 1, i, 2, 1, 1];
-      citations count (i + 1)
-    )
+// A shared sum always names variable zero. In a distinct sum i is
+// already below the number of variables.
+let index : u32 -> u32 -> u32 :=
+  | 1 _ -> 0
+  | _ i -> i
 
-let indices : u32 -> u32 -> u32 -> u32 :=
-  | count n i -> match i = n with
-    | true  -> 0
-    | false -> (
-      let _ := words [i % count];
-      indices count n (i + 1)
-    )
+let citations : u32 -> u32 -> () / io, fail u32 :=
+  | 0 _    -> ()
+  | left i -> (
+    let row := [u32 1, 0, 1, i + 1, 7, 7, 1, 1, i, 2, 1, 1];
+    words row[0..12];
+    citations (left - 1) (i + 1)
+  )
 
-let repeat : u32 -> [u32] -> u32 :=
-  | n row -> match n with
-    | 0 -> 0
-    | _ -> (
-      let _ := words row;
-      repeat (n - 1) row
-    )
+let indices : u32 -> u32 -> u32 -> () / io, fail u32 :=
+  | 0 _ _ -> ()
+  | left count i -> (
+    word (index count i);
+    indices (left - 1) count (i + 1)
+  )
 
-let variables : u32 -> u32 -> u32 -> u32 :=
-  | count n i -> match i = n with
-    | true  -> 0
-    | false -> (
-      let _ := words [1, 1, i % count];
-      variables count n (i + 1)
-    )
+let repeat : u32 -> slice u32 -> () / io, fail u32 :=
+  | 0 _   -> ()
+  | n row -> (
+    words row;
+    repeat (n - 1) row
+  )
 
-// D and a depth from 01 to 31 build a DAG. Starting with x <= 1,
+let variables : u32 -> u32 -> u32 -> () / io, fail u32 :=
+  | 0 _ _ -> ()
+  | left count i -> (
+    let row := [u32 1, 1, index count i];
+    words row[0..3];
+    variables (left - 1) count (i + 1)
+  )
+
+// D and a depth from 01 to 31 build a DAG. Starting with x ≤ 1,
 // each rule 2 node cites the previous node twice, with unit weights.
 // T is tight, F lowers the goal, W changes one weight and O overflows
 // a u32 sum. S and L state the same tight and lowered goals in one step.
-let chain : u32 -> u32 -> u32 :=
-  | depth mode -> match true with
-    | _ when depth = 0  -> write 256
-    | _ when 31 < depth -> write 256
+let chain :=
+  | (depth mode : u32) -> match depth with
+    | 0             -> fail 1
+    | n when 31 < n -> fail 1
     | _ -> (
       let scale := power depth;
       let bound := match mode with
@@ -199,53 +276,46 @@ let chain : u32 -> u32 -> u32 :=
       let (length, nodes) := match direct with
         | true  -> (34, 2)
         | false -> (16 + 20 * depth, depth + 1);
-      let _ := words [30 + length, 1, 1, 9, 3, 1, 1];
-      let _ := facts 1 0;
-      let _ := words [3, 1, scale, 5, 1, 3, 1, 3, 1, bound, 7, 4, 5];
-      let _ := words [12, 6, length, 1, 1, 9, nodes];
-      let _ := citations 1 0;
+      let start := [30 + length, 1, 1, 9, 3, 1, 1];
+      let goal  := [u32 3, 1, scale, 5, 1, 3, 1, 3, 1, bound, 7, 4, 5];
+      let proof := [u32 12, 6, length, 1, 1, 9, nodes];
+      words start[0..7];
+      facts 1 0;
+      words goal[0..13];
+      words proof[0..7];
+      citations 1 0;
       match direct with
         | true  -> (
-          let _ := words [2, 1, 0, 1, scale, 12];
+          let row := [u32 2, 1, 0, 1, scale, 12];
+          words row[0..6];
           scaled scale bound
         )
-        | false -> links 0 2 depth bound mode
+        | false -> links (depth - 1) 0 2 bound mode
     )
 
 let power : u32 -> u32 :=
-  | n -> match n with
-    | 0 -> 1
-    | _ -> 2 * power (n - 1)
+  | 0 -> 1
+  | n -> 2 * power (n - 1)
 
-let links : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | i scale depth bound mode -> (
-    let last := i + 1 = depth;
-    let k    := match last with
-      | true  -> bound
-      | false -> scale;
-    let weight := match i with
-      | 0 -> match mode with
-        | 87 -> 2
-        | 79 -> 4294967295
-        | _  -> 1
-      | _ -> 1;
-    let _ := words [2, 2, i, i, 2, weight, 1, 12];
-    let _ := scaled scale k;
-    match last with
-      | true  -> 0
-      | false -> links (i + 1) (scale * 2) depth bound mode
+let links : u32 -> u32 -> u32 -> u32 -> u32 -> () / io, fail u32 :=
+  | left i scale bound mode -> (
+    let k := match left with
+      | 0 -> bound
+      | _ -> scale;
+    let weight := match (i, mode) with
+      | (0, 87) -> 2
+      | (0, 79) -> 4294967295
+      | _       -> 1;
+    let row := [u32 2, 2, i, i, 2, weight, 1, 12];
+    words row[0..8];
+    scaled scale k;
+    match left with
+      | 0 -> ()
+      | _ -> links (left - 1) (i + 1) (scale * 2) bound mode
   )
 
-let scaled : u32 -> u32 -> u32 :=
-  | scale k -> words [7, 4, 1, 2, 1, scale, 1, 1, 0, 2, 1, k]
-
-let words : [u32] -> u32 :=
-  | row -> match row with
-    | [] -> 0
-    | [x, ..xs] -> (
-      let _ := write (x % 256);
-      let _ := write (x / 256   % 256);
-      let _ := write (x / 65536 % 256);
-      let _ := write (x / 16777216);
-      words xs
-    )
+let scaled :=
+  | (scale k : u32) -> (
+    let row := [u32 7, 4, 1, 2, 1, scale, 1, 1, 0, 2, 1, k];
+    words row[0..12]
+  )

@@ -235,8 +235,17 @@ between the two dialects and the library.
 
 ## [4076](https://github.com/ubugeeei-prod/lyren/issues/4076) · Costs of a sum of facts
 
-[facts.lyr](facts.lyr) encodes a rule 2 sum of n assumptions `xᵢ ≤ 1`
-with unit weights. Both replays accept 13, 14 and 16 distinct inputs.
+[facts.lyr](facts.lyr) runs in full Lyren. It writes little-endian words
+directly to the frame file that both replays read. For example, `16DT`
+encodes a rule 2 sum of 16 distinct assumptions `xᵢ ≤ 1` with unit weights
+and a tight bound. To inspect the bytes after boot, run
+
+```sh
+lyr=$(cat .work/boot-path)
+printf 16DT | "$lyr" exec --dialect full --native tests/experiments/facts.lyr | od -tx1
+```
+
+Both replays accept 13, 14 and 16 distinct inputs.
 For the [documented boundary](../../tono/kernel.md#what-the-kernel-lacks)
 `history` builds the adapter from 17dec0c9f with today's C0, translating
 only the visibility keyword. That adapter checks 13 and exhausts capacity
