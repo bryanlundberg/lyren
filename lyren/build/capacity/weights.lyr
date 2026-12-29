@@ -27,15 +27,10 @@ let {pub} empty : totals := totals (
 
 let {pub} include_size : totals -> u32 -> bool -> totals :=
   | t kib keep -> (
-    let used  := t.used + kib;
-    let fixed := match keep with
-      | true  -> t.fixed + kib
-      | false -> t.fixed;
-    let least := match keep with
-      | true  -> t.least
-      | false -> match kib with
-        | _ when kib < t.least -> kib
-        | _                    -> t.least;
+    let used := t.used + kib;
+    let (fixed, least) := match keep with
+      | true  -> (t.fixed + kib, t.least)
+      | false -> (t.fixed, bound kib t.least);
     totals (
       used    := used,
       fixed   := fixed,
@@ -158,9 +153,8 @@ let drain :
         | none      -> none
         | some next -> drain (left - 1) cells budget next last base
 
-// The table has two rows per file plus one. Each candidate needs at
-// least one file, so [0, count) and [count, 2 * count) both fit in
-// the key column. Swap their roles when the run width doubles.
+// Two rows per file plus one leave two slots per candidate in the key
+// column. Swap the two halves when the run width doubles.
 let {pub} runs := (
   count  : u32,
   width  : u32,
@@ -175,20 +169,45 @@ let {pub} runs := (
 let {pub} start_merge : u32 -> runs :=
   | count -> pair_of_runs count 1 0 0
 
+// A nonzero note can name at most one candidate. If the last count notes
+// cover them all, fill the spare half newest first. A gap leaves the
+// original half intact for comparison by age, size and spelling.
+let {pub} prepare_runs : mut (slice u8) -> u32 -> u32 -> runs / state :=
+  | _ count limit when limit ≤ count -> start_merge count
+  | cells count limit -> match place_notes count cells count limit with
+    | true  -> pair_of_runs count count count 0
+    | false -> start_merge count
+
+let place_notes : u32 -> mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | 0 _ _ _ -> true
+  | left cells count limit -> (
+    let row := candidate_at cells (left - 1);
+    let age := limit - 1 - entries.entry_word cells row entries.last_note;
+    match age with
+      | _ when count ≤ age -> false
+      | _ -> match entries.save_index cells (count + age) row with
+        | 4294967295 -> false
+        | _          -> place_notes (left - 1) cells count limit
+  )
+
 let pair_of_runs : u32 -> u32 -> u32 -> u32 -> runs :=
   | count width base at -> (
     let mid := bound (at + width) count;
+    run_state count width base at mid mid (bound (mid + width) count) at
+  )
+
+let run_state : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> runs :=
+  | count width base left middle right end out ->
     runs (
       count  := count,
       width  := width,
       base   := base,
-      left   := at,
-      middle := mid,
-      right  := mid,
-      end    := bound (mid + width) count,
-      out    := at,
+      left   := left,
+      middle := middle,
+      right  := right,
+      end    := end,
+      out    := out,
     )
-  )
 
 let bound : u32 -> u32 -> u32 :=
   | at count when at < count -> at
@@ -221,16 +240,7 @@ let choose : ref (slice u8) -> ref (slice u8) -> runs -> (u32, u32, u32) :=
 
 let advance : runs -> u32 -> u32 -> runs :=
   | r left right when r.out + 1 < r.end ->
-    runs (
-      count  := r.count,
-      width  := r.width,
-      base   := r.base,
-      left   := left,
-      middle := r.middle,
-      right  := right,
-      end    := r.end,
-      out    := r.out + 1,
-    )
+    run_state r.count r.width r.base left r.middle right r.end (r.out + 1)
   | r _ _ when r.end < r.count -> pair_of_runs r.count r.width r.base r.end
   | r _ _ -> pair_of_runs r.count (r.width * 2) (r.count - r.base) 0
 

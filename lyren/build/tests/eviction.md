@@ -63,7 +63,7 @@ Expect 2,040,017 bytes including each path's final zero byte.
 
 ## Ranking the whole set
 
-To test the [merge passes](../capacity/weights.lyr), use the first
+To test [ranking](../capacity/weights.lyr), use the first
 request above with a budget of 20,000 and 40,001 notes and files.
 End the ascending notes at `linked/40000`. Start the descending file
 listing at `1 /w/linked/40000`. Keep the empty graph and the empty
@@ -77,9 +77,30 @@ run from `/w/linked/20000` down to `/w/linked/00000`.
 Repeat with 26,000 notes and files and a budget of 13,000. Both first
 line counts are `13000`. Keep the notes from `linked/13000` through
 `linked/25999` and print paths from `/w/linked/12999` down to
-`/w/linked/00000`. Expect 377,019 bytes. These cases finish in
-opposite halves of the table. If the filter stops before the first
-line, check for a list allocation in each merge pass.
+`/w/linked/00000`. Expect 377,019 bytes.
+
+Run both requests again with one more note, `stale`, immediately before
+the empty line. Expect the same replies. This gap forces a merge instead
+of placing each candidate at its age in the spare half of the table.
+The merges finish in opposite halves. If the filter stops before the
+first line, check for a list allocation in each merge pass.
+
+### Latest uses in one pass
+
+Use six digits throughout, from `linked/000000` through `linked/117999`,
+and budget 59,000. Keep the files in reverse order. Each candidate now
+has a distinct position among the final 118,000 uses. A comparison sort
+ran out of fuel before printing the first line for this request.
+
+Expect 1,829,019 bytes and exit zero. Both counts and the budget are
+`59000`. Keep notes from `linked/059000` through `linked/117999`. After
+the empty line, expect zero-terminated paths from `/w/linked/058999`
+down to `/w/linked/000000`.
+
+With 64,600 notes and files and budget 32,300, add the `stale` note as
+above. Expect 1,001,319 bytes. All three numbers are `32300`. The first
+kept note is `linked/032300` and the first path is `/w/linked/032299`.
+The merge needs file sizes only on an age tie.
 
 ## Deep keys and repeated notes
 

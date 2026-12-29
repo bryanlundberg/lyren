@@ -56,7 +56,6 @@ let check_choice : u32 -> u32 :=
     let _       := check_raw_root    filter;
     let _       := check_owner_span  filter;
     let _       := check_collision   filter;
-    let _       := check_wide_note   filter;
     let request := fixture "request.txt";
     let b       := buffer request;
     let first   := slice request 0 (text_at b "package\t" 0);
@@ -153,8 +152,8 @@ let check_prefixes : u32 -> u32 :=
     ensure (is gone "1\t1\n1\n\n/w/.config/plan.\x00") "The plan prefix needs a dot.\n"
   )
 
-// Only notes 7, 8 and 9 survive. Print them in the order of their last
-// uses, skipping earlier copies and notes without a file.
+// Keep the last three notes in order, skipping stale and repeated uses.
+// With two more files, the final five notes give the entire release order.
 let check_last_notes : u32 -> u32 :=
   | filter -> (
     let old      := literal "3\t/w/\n\nlinked/a\nlinked/b\nlinked/c\nx\ny\nz\n";
@@ -162,7 +161,23 @@ let check_last_notes : u32 -> u32 :=
     let files    := literal "1 /w/linked/a\n1 /w/linked/b\n1 /w/linked/c\n";
     let reply    := run_filter filter (cat old recent files);
     let expected := append (literal "0\t0\n3\n") recent;
-    ensure (same reply expected) "Wrong last uses in the cache.\n"
+    let _        := ensure (same reply expected) "Wrong last uses in the cache.\n";
+    let early    := literal "linked/e\nlinked/d\n";
+    let more     := append files (literal "1 /w/linked/d\n1 /w/linked/e\n");
+    let cut      := run_filter filter (cat old early (append recent more));
+    let paths    := literal "/w/linked/d\x00/w/linked/e\x00";
+    let left     := cat (literal "2\t2\n3\n") recent paths;
+    let _        := ensure (same cut left) "Wrong order in the last five notes.\n";
+    // The last use of a is note 258. Its low byte would select a stale note.
+    let head  := literal "2\t/w/\n\nlinked/c\n";
+    let stale := stale_notes 8 (literal "x\n");
+    let uses  := literal "linked/a\nlinked/b\n\n";
+    let wide  := run_filter filter (cat head stale (append uses files));
+    let want  := "1\t1\n2\nlinked/a\nlinked/b\n\n/w/linked/c\x00";
+    let _     := ensure (is wide want) "Lost the high byte of a cache note.\n";
+    let gaps  := literal "x\r\nlinked/a\r\ny\nlinked/b\nz\r\n\n";
+    let kept  := run_filter filter (cat head gaps files);
+    ensure (is kept want) "Lost a marked use between obsolete notes.\n"
   )
 
 // Only exact components count. The use log stays even at a zero
@@ -417,22 +432,6 @@ let check_collision : u32 -> u32 :=
     let _    := ensure (is (run_filter filter rows) want) "Lost the last file.\n";
     let reply := run_filter filter (append rows (lf 0));
     ensure (is reply want) "Confused two cache names with the same slot.\n"
-  )
-
-// The last use of a is note 258. Reading just the low byte of
-// its number would print a stale note instead.
-let check_wide_note : u32 -> u32 :=
-  | filter -> (
-    let head  := literal "2\t/w/\n\nlinked/c\n";
-    let old   := stale_notes 8 (literal "x\n");
-    let uses  := literal "linked/a\nlinked/b\n\n";
-    let files := literal "1 /w/linked/a\n1 /w/linked/b\n1 /w/linked/c\n";
-    let reply := run_filter filter (cat head old (append uses files));
-    let want  := "1\t1\n2\nlinked/a\nlinked/b\n\n/w/linked/c\x00";
-    let _     := ensure (is reply want) "Lost the high byte of a cache note.\n";
-    let gaps  := literal "x\r\nlinked/a\r\ny\nlinked/b\nz\r\n\n";
-    let kept  := run_filter filter (cat head gaps files);
-    ensure (is kept want) "Lost a marked use between obsolete notes.\n"
   )
 
 let stale_notes : u32 -> u32 -> u32 :=
