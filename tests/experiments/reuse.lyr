@@ -1,16 +1,21 @@
 // Contracts constrain a total function on three inputs with three outputs.
 // An observation outside the precondition is unconstrained.
-let env.core.bool.(bool, false, true)
-let env.core.num.(u32)
-let env.package.experiments.contracts.(lost, proves, route, supports, witness)
-let env.s0.io.(write)
-let env.std.io.print
+let env.core.(
+  arith.(div, mod),
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  result.(err, ok),
+  text.(string),
+)
 
-let scope    := new (u32, u32)
+let env.contracts.(lost, proves, route, supports, witness)
+let env.request.(rejected)
+let env.std.(host.(exit, print, success), list, list.(cons, list, nil))
 
-let contract := new (u32, u32, u32)
-
-let trace    := (
+let trace := (
   | unknown
   | recorded (route, route)
 )
@@ -21,167 +26,137 @@ let decision := (
   | unresolved
 )
 
-let main : u32 -> u32 :=
-  | _ -> (
-    let key  := scope (0, 0);
-    let live := recorded (proves 2, proves 3);
-    let _    := match propose key (contract (0, 0, 0)) (withdraw 8 unknown 1) with
-      | unresolved -> print.line "unknown"
-      | _          -> write 256;
-    let _ := match propose key (contract (1, 0, 5)) live with
-      | miss -> print.line "subject miss"
-      | _    -> write 256;
-    let _ := match propose key (contract (0, 1, 5)) live with
-      | miss -> print.line "observation miss"
-      | _    -> write 256;
-    let _ := sweep 0 0 0;
-    combinations 0 0 0 0
+let main : () -> exit / alloc, fail oom, io :=
+  | () -> match with (attempt u32) (checks ()) with
+    | ok () -> success
+    | err _ -> rejected ()
+
+let checks :=
+  | () -> (
+    let key := (0, 0);
+    match propose key (0, 0, 0) (withdraw 8 unknown) with
+      | unresolved -> emit "unknown\n"
+      | _          -> fail 1;
+    match propose key (1, 0, 5) (recorded (proves 2, proves 3)) with
+      | miss -> emit "subject miss\n"
+      | _    -> fail 1;
+    match propose key (0, 1, 5) (recorded (proves 2, proves 3)) with
+      | miss -> emit "observation miss\n"
+      | _    -> fail 1;
+    sweep 36 0;
+    combinations 216 0 0 0
   )
 
+let emit :=
+  | (body : ref string) -> match print body with
+    | ok () -> ()
+    | err _ -> fail 1
+
 // First reproduce the matrix where the two routes prove the same law.
-let sweep : u32 -> u32 -> u32 -> u32 :=
-  | a b total -> match true with
-    | _ when a = 6 -> (
-      let _ := print.text    "reuse ";
-      let _ := print.decimal total;
-      print.line " / 1152"
-    )
-    | _ when b = 6 -> (
-      let _ := print.line "";
-      sweep (a + 1) 0 total
-    )
-    | _ -> (
-      let n := compare a a b;
-      let _ := match n with
-        | 0 -> print.text "."
-        | 5 -> print.text "+"
-        | _ -> write 256;
-      sweep a (b + 1) (total + n)
-    )
+let sweep : u32 -> u32 -> () / alloc, fail oom, fail u32, io :=
+  | 0 total    -> emit "reuse ${total} / 1152\n"
+  | left total -> (
+    let row    := 36 - left;
+    let a      := div row 6;
+    let target := mod row 6;
+    let n      := compare a a target;
+    match n with
+      | 0 -> emit "."
+      | 5 -> emit "+"
+      | _ -> fail 1;
+    match target with
+      | 5 -> emit "\n"
+      | _ -> ();
+    sweep (left - 1) (total + n)
+  )
 
 // Six choices each for the arithmetic claim, the kernel claim and the target.
 // Both routes survive one mask, arithmetic alone one and kernel alone three.
 // Keeping the initial guarantee while either route lives would accept all five
 // whenever any mask passes. A single passing mask means both proofs are needed.
-let combinations : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | row kept joint stale -> match row with
-    | 216 -> (
-      let _ := print.text    "two laws ";
-      let _ := print.decimal kept;
-      let _ := print.line    " / 6912";
-      let _ := print.text    "need both ";
-      let _ := print.decimal joint;
-      let _ := print.text    "\nstale reuses ";
-      let _ := print.decimal stale;
-      print.line ""
-    )
-    | _   -> (
-      let n := compare (row / 36) (row / 6 % 6) (row % 6);
-      match n with
-        | 0 -> combinations (row + 1) kept joint stale
-        | 1 -> combinations (row + 1) (kept + 1) (joint + 1) (stale + 4)
-        | _ -> combinations (row + 1) (kept + n) joint (stale + 5 - n)
-    )
-
-// Keep the two dependency lists fixed through all withdrawals for one target.
-let evidence := new (u32, [u32])
-
-let compare : u32 -> u32 -> u32 -> u32 :=
-  | a b target -> (
-    let pair   := evidence (a, [1, 2, 4, 16]);
-    let kernel := evidence (b, [1, 8, 16]);
-    let both   := recorded (proves a, proves b);
-    withdrawals pair kernel (contract (0, 0, target)) both 0
+let combinations : u32 -> u32 -> u32 -> u32 -> () / alloc, fail oom, fail u32, io :=
+  | 0 kept joint stale    -> (
+    emit "two laws ${kept} / 6912\n";
+    emit "need both ${joint}\nstale reuses ${stale}\n"
+  )
+  | left kept joint stale -> (
+    let row := 216 - left;
+    let n   := compare (div row 36) (mod (div row 6) 6) (mod row 6);
+    match n with
+      | 0 -> combinations (left - 1) kept joint stale
+      | 1 -> combinations (left - 1) (kept + 1) (joint + 1) (stale + 4)
+      | _ -> combinations (left - 1) (kept + n) joint (stale + 5 - n)
   )
 
-let withdrawals : evidence -> evidence -> contract -> trace -> u32 -> u32 :=
-  | a b target prior mask -> match mask with
-    | 32 -> 0
-    | _  -> (
-      let routes   := withdraw mask prior 1;
-      let outcome  := propose (scope (0, 0)) target routes;
-      let expected := fresh a b target mask;
-      let n        := match outcome with
-        | unresolved -> mismatch a b target mask
-        | reuse -> match expected with
-          | true  -> 1
-          | false -> mismatch a b target mask
-        | miss  -> match expected with
-          | false -> 0
-          | true  -> mismatch a b target mask;
-      n + withdrawals a b target prior (mask + 1)
-    )
+// Keep the two dependency lists fixed through all withdrawals for one target.
+let compare :=
+  | (a b target : u32) -> (
+    let checks := cons (2, cons (4, cons (16, nil)));
+    let pair   := cons (1, checks);
+    let kernel := cons (1, cons (8, cons (16, nil)));
+    withdrawals 32 a b target pair kernel
+  )
 
-let mismatch : evidence -> evidence -> contract -> u32 -> u32 :=
-  | first second next mask -> (
-    let evidence (a, _) := first;
-    let evidence (b, _) := second;
-    let contract (_, _, target) := next;
-    let _ := print.text    "disagreement on pair, kernel, target, mask: ";
-    let _ := print.decimal a;
-    let _ := print.text    " ";
-    let _ := print.decimal b;
-    let _ := print.text    " ";
-    let _ := print.decimal target;
-    let _ := print.text    " ";
-    let _ := print.decimal mask;
-    let _ := print.line    "";
-    write 256
+let withdrawals :
+  u32 -> u32 -> u32 -> u32 -> ref (list u32) -> ref (list u32) ->
+    u32 / alloc, fail oom, fail u32, io :=
+  | 0 _ _ _ _ _ -> 0
+  | left a b target pair kernel -> (
+    let mask     := 32 - left;
+    let routes   := withdraw mask (recorded (proves a, proves b));
+    let outcome  := propose (0, 0) (0, 0, target) routes;
+    let expected := fresh a b target (present mask pair) (present mask kernel);
+    let n        := match (outcome, expected) with
+      | (reuse, true) -> 1
+      | (miss, false) -> 0
+      | _ -> (
+        emit
+          "disagreement on pair, kernel, target, mask: ${a} ${b} ${target} ${mask}\n";
+        fail 1
+      );
+    n + withdrawals (left - 1) a b target pair kernel
   )
 
 // Rebuild each dependency list independently and test whole functions.
 // No surviving proof means a miss even for the unconstrained target.
-let fresh : evidence -> evidence -> contract -> u32 -> bool :=
-  | first second next mask -> (
-    let evidence (a, left) := first;
-    let evidence (b, right) := second;
-    let contract (_, _, target) := next;
-    let pair   := present mask left;
-    let kernel := present mask right;
-    match pair with
-      | true  -> match kernel with
-        | true  -> witness a b target 0 = 27
-        | false -> witness a a target 0 = 27
-      | false -> match kernel with
-        | true  -> witness b b target 0 = 27
-        | false -> false
-  )
+let present :=
+  | (mask : u32) (needed : ref (list u32)) ->
+    list.all (| (bit : ref u32) -> decide_bool (mask & bit = 0)) needed
+
+let fresh :=
+  | (a b target : u32) (pair kernel : bool) -> match (pair, kernel) with
+    | (true, true)   -> decide_bool (witness a b target 0 = 27)
+    | (true, false)  -> decide_bool (witness a a target 0 = 27)
+    | (false, true)  -> decide_bool (witness b b target 0 = 27)
+    | (false, false) -> false
 
 // Invalidate the routes affected by each withdrawal, one at a time.
-let withdraw : u32 -> trace -> u32 -> trace :=
-  | mask prior bit -> match bit with
-    | 32 -> prior
-    | _  -> (
-      let next := match mask / bit % 2 with
-        | 0 -> prior
-        | _ -> match prior with
-          | unknown -> unknown
-          | recorded (pair, kernel) -> match bit with
-            | 2 -> recorded (lost, kernel)
-            | 4 -> recorded (lost, kernel)
-            | 8 -> recorded (pair, lost)
-            | _ -> recorded (lost, lost);
-      withdraw mask next (bit * 2)
-    )
+let withdraw :=
+  | (mask : u32) (prior : trace) ->
+    prior
+      |> remove mask 1
+      |> remove mask 2
+      |> remove mask 4
+      |> remove mask 8
+      |> remove mask 16
 
-let present : u32 -> [u32] -> bool :=
-  | mask needed -> match needed with
-    | [] -> true
-    | [bit, ..rest] -> match mask / bit % 2 with
-      | 0 -> present mask rest
-      | _ -> false
+let remove :=
+  | (mask bit : u32) (prior : trace) -> match mask & bit with
+    | 0 -> prior
+    | _ -> match prior with
+      | unknown -> unknown
+      | recorded (pair, kernel) -> match bit with
+        | 2 -> recorded (lost, kernel)
+        | 4 -> recorded (lost, kernel)
+        | 8 -> recorded (pair, lost)
+        | _ -> recorded (lost, lost)
 
-let propose : scope -> contract -> trace -> decision :=
-  | old next routes -> (
-    let scope (s, o) := old;
-    let contract (t, p, target) := next;
-    match s = t with
+let propose :=
+  | ((s, o) : (u32, u32)) ((t, p, target) : (u32, u32, u32)) (routes : trace) ->
+    match decide_bool (s = t) ∧ decide_bool (o = p) with
       | false -> miss
-      | true  -> match o = p with
-        | false -> miss
-        | true  -> match routes with
-          | unknown -> unresolved
-          | recorded (pair, kernel) -> match supports pair kernel target with
-            | true  -> reuse
-            | false -> miss
-  )
+      | true  -> match routes with
+        | unknown -> unresolved
+        | recorded (pair, kernel) -> match supports pair kernel target with
+          | true  -> reuse
+          | false -> miss

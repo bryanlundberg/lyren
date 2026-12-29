@@ -317,10 +317,11 @@ reason yet to add grouping to the production printer.
 
 ## [4077](https://github.com/ubugeeei-prod/lyren/issues/4077) · Reuse under changes of contract
 
-[reuse.lyr](reuse.lyr) compares six guarantees for total functions from
-{0, 1, 2} to itself. In matrix order they are identity, identity after
-adding one to both sides, output at most input, output at least input,
-identity on {0, 1} only and no restriction. A plus means the old row
+[reuse.lyr](reuse.lyr) runs in full Lyren and compares six guarantees for
+total functions from {0, 1, 2} to itself. In matrix order they are
+identity, identity after adding one to both sides, output at most input,
+output at least input, identity on {0, 1} only and no restriction.
+A plus means the old row
 implies the new column. The first two are equivalent. The two bounds
 are incomparable. Restricting the domain preserves identity, while
 extending it requires a fresh check.
@@ -356,6 +357,10 @@ model. The production cache is unchanged.
 
 [Suite 59](../compiler/models/README.md) runs the same [implication and
 witness checks](contracts.lyr) with the [cache model](../../lyren/.x/tests/models.md#cache-model).
+The suite joins the source as S0, so check this module in both dialects.
+Each row of the inclusion table marks which outputs are allowed with
+ones and zeros. The independent search still numbers the 27 functions in
+base three, with the output at zero in the least significant digit.
 Run the [native replay](../compiler/native/README.md#run-chosen-suites)
 with `--only "59" 1` on Linux x86-64. The [listing](../compiler/models/artifacts.txt)
 records six leases in 64 queries. Dropping the second arithmetic check

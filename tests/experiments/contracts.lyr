@@ -1,5 +1,6 @@
 // Two independent checks of implication between guarantees on {0, 1, 2}.
 // Each law admits the identity, so their intersection always has a model.
+// Suite 59 joins this source as S0. The experiment imports it in full Lyren.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 
@@ -13,63 +14,108 @@ let {pub} route := (
 // no restriction, but at least one proof has to remain.
 let {pub} supports : route -> route -> u32 -> bool :=
   | pair kernel target -> match pair with
-    | lost     -> match kernel with
-      | lost     -> false
-      | proves b -> implies b b target
+    | lost     -> (
+      match kernel with
+        | lost     -> false
+        | proves b -> implies b b target
+    )
     | proves a -> match kernel with
       | lost     -> implies a a target
       | proves b -> implies a b target
 
 let implies : u32 -> u32 -> u32 -> bool :=
-  | a b target -> subset (allowed a) (allowed b) (allowed target)
+  | a b target -> match included a b target 0 with
+    | false -> false
+    | true  -> match included a b target 1 with
+      | false -> false
+      | true  -> included a b target 2
 
-// Independent table. Each octal digit holds the allowed output set for
-// one input. Low to high, the identity relation has digits 1, 2, 4.
-let allowed : u32 -> u32 :=
-  | law -> match law with
-    | 0 -> 1 + 8 * 2 + 64 * 4
-    | 1 -> 1 + 8 * 2 + 64 * 4
-    | 2 -> 1 + 8 * 3 + 64 * 7
-    | 3 -> 7 + 8 * 6 + 64 * 4
-    | 4 -> 1 + 8 * 2 + 64 * 7
-    | _ -> 7 + 8 * 7 + 64 * 7
+// One column per output. Keep the table independent of the laws below.
+let allowed : u32 -> u32 -> (u32, u32, u32) :=
+  | law x -> match law with
+    | 0            -> identity x
+    | 1            -> identity x
+    | 2 when x = 0 -> (1, 0, 0)
+    | 2 when x = 1 -> (1, 1, 0)
+    | 3 when x = 1 -> (0, 1, 1)
+    | 3 when x = 2 -> (0, 0, 1)
+    | 4 when x < 2 -> identity x
+    | _            -> (1, 1, 1)
+
+let identity : u32 -> (u32, u32, u32) :=
+  | 0 -> (1, 0, 0)
+  | 1 -> (0, 1, 0)
+  | _ -> (0, 0, 1)
 
 // A forbidden observation refutes implication only if both proofs allow it.
-let subset : u32 -> u32 -> u32 -> bool :=
-  | a b target -> match true with
-    | _ when a = 0 -> true
-    | _ when b = 0 -> true
-    | _ when target % 2 < (a % 2) * (b % 2) -> false
-    | _                                     -> subset (a / 2) (b / 2) (target / 2)
+let included : u32 -> u32 -> u32 -> u32 -> bool :=
+  | a b target x -> (
+    let (a0, a1, a2) := allowed a x;
+    let (b0, b1, b2) := allowed b x;
+    let (t0, t1, t2) := allowed target x;
+    match t0 < a0 * b0 with
+      | true  -> false
+      | false -> match t1 < a1 * b1 with
+        | true  -> false
+        | false -> match t2 < a2 * b2 with
+          | true  -> false
+          | false -> true
+  )
 
 // Each base-three numeral gives a whole function. A witness satisfies both
 // surviving claims and fails the target.
 let {pub} witness : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | a b target f -> match f with
-    | 27 -> 27
-    | _  -> match satisfies a f 0 with
-      | false -> witness a b target (f + 1)
-      | true  -> match satisfies b f 0 with
-        | false -> witness a b target (f + 1)
-        | true  -> match satisfies target f 0 with
-          | false -> f
-          | true  -> witness a b target (f + 1)
+  | a b target f -> search (27 - f) a b target
+
+let search : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | left a b target -> match left with
+    | 0 -> 27
+    | _ -> (
+      let f := 27 - left;
+      match refutes a b target f with
+        | true  -> f
+        | false -> search (left - 1) a b target
+    )
+
+let refutes : u32 -> u32 -> u32 -> u32 -> bool :=
+  | a b target f -> match satisfies a f 3 with
+    | false -> false
+    | true  -> match satisfies b f 3 with
+      | false -> false
+      | true  -> match satisfies target f 3 with
+        | false -> true
+        | true  -> false
 
 let satisfies : u32 -> u32 -> u32 -> bool :=
-  | law f x -> match x with
-    | 3 -> true
+  | law f left -> match left with
+    | 0 -> true
     | _ -> (
-      let y     := f % 3;
-      let holds := match law with
-        | 0 -> y = x
-        | 1 -> y + 1 = x + 1
-        | 2 -> y < x + 1
-        | 3 -> x < y + 1
-        | 4 -> match x with
-          | 2 -> true
-          | _ -> y = x
-        | _ -> true;
-      match holds with
-        | true  -> satisfies law (f / 3) (x + 1)
+      let rest := third f;
+      let x    := 3 - left;
+      let y    := f - 3 * rest;
+      match holds law x y with
+        | true  -> satisfies law rest (left - 1)
         | false -> false
     )
+
+// Strip one base-three digit from a number at most 26. The dialects
+// spell integer division differently.
+let third : u32 -> u32 :=
+  | n -> match n < 3 with
+    | true  -> 0
+    | false -> 1 + third (n - 3)
+
+let holds : u32 -> u32 -> u32 -> bool :=
+  | law x y -> match law with
+    | 0            -> same y x
+    | 1            -> same (y + 1) (x + 1)
+    | 2            -> y < x + 1
+    | 3            -> x < y + 1
+    | 4 when x = 2 -> true
+    | 4            -> same y x
+    | _            -> true
+
+let same : u32 -> u32 -> bool :=
+  | x y -> match x with
+    | _ when x = y -> true
+    | _            -> false
