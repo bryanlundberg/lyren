@@ -131,6 +131,11 @@ expected answers.
 - An adjacent case names the rule of its rejection in `rule` and the
   missing feature of an unsupported program in `feature`. Adjacent cases
   are only checked.
+- The listing omits offsets. If a rule or feature ends in `@`, the
+  [checker](../../../lyren/elaborate/report.lyr) supplies a decimal
+  offset after it. The comparator accepts a bare rule, `type@0` and
+  `type@39` followed by a space and a reason. It rejects `type@`,
+  `type@x` and `type@4x` before printing the rule.
 - A row without a program is listed as pending, and a program without
   a row fails the replay. The full module counts lines beginning with
   `// row ` followed by at least one byte. It looks for the whole id up to
