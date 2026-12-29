@@ -1,0 +1,87 @@
+// The static directory lists paths in strict byte order. Every row
+// repeats its id verbatim inside code. Read only the bytes of the page.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge),
+  num.(u32),
+  option.(none, option, some),
+  text.(bytes),
+)
+let env.std.text.rules.substrings.(is_at)
+
+// The opening marker ends just before the first quote of the id.
+let {pub} entry_count :
+  bytes -> bytes -> bytes -> bytes -> u32 -> option u32 / diverge :=
+  | html row code close end when end ≤ slice.len html ∧ 0 < slice.len row ->
+    entries html row code close 0 end 0 0
+  | _ _ _ _ _ -> none
+
+let entries :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 ->
+    option u32 / diverge :=
+  | html row code close i end previous count when i < end ∧ i < slice.len html -> (
+    match u32 html[i] with
+      | 60 when marker html row i end -> (
+        let at := i + slice.len row;
+        match entry html code close at end previous with
+          | some next -> entries html row code close next end (at + 1) (count + 1)
+          | none      -> none
+      )
+      | _ -> entries html row code close (i + 1) end previous count
+  )
+  | _ _ _ _ _ _ _ count -> some count
+
+let marker : bytes -> bytes -> u32 -> u32 -> bool :=
+  | html word at end when at ≤ end ∧ slice.len word ≤ end - at -> is_at word html at
+  | _ _ _ _ -> false
+
+let entry : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> option u32 / diverge :=
+  | html code close at end previous
+    when at < end ∧ at < slice.len html ∧ decide_bool (u32 html[at] = 34) -> (
+      let start   := at + 1;
+      let stop    := quote html start end;
+      let width   := stop - start;
+      let ordered := earlier html previous start stop;
+      match ordered with
+        | true when 0 < width ∧ marker html code stop end -> (
+          let name := stop + slice.len code;
+          match width with
+            | _
+              when width ≤ end - name
+                ∧ same_path html start name width
+                ∧ marker html close (name + width) end ->
+                  some (name + width + slice.len close)
+            | _ -> none
+        )
+        | _                                               -> none
+    )
+  | _ _ _ _ _ _ -> none
+
+let same_path : bytes -> u32 -> u32 -> u32 -> bool :=
+  | _ _ _ 0 -> true
+  | html i j left
+    when i < slice.len html ∧ j < slice.len html ∧ decide_bool (html[i] = html[j]) ->
+      same_path html (i + 1) (j + 1) (left - 1)
+  | _ _ _ _ -> false
+
+let quote : bytes -> u32 -> u32 -> u32 / diverge :=
+  | html i end when i < end ∧ i < slice.len html -> (
+    match u32 html[i] with
+      | 34 -> i
+      | 60 -> end
+      | _  -> quote html (i + 1) end
+  )
+  | _ _ end -> end
+
+// Offset zero means there is no preceding key. A prefix sorts first,
+// and reaching the end of both keys together means a duplicate.
+let earlier : bytes -> u32 -> u32 -> u32 -> bool / diverge :=
+  | _ 0 _ _ -> true
+  | html i j stop when j < stop ∧ i < slice.len html ∧ j < slice.len html -> (
+    match u32 html[i] with
+      | 34 -> true
+      | a when a = u32 html[j] -> earlier html (i + 1) (j + 1) stop
+      | a -> a < u32 html[j]
+  )
+  | _ _ _ _ -> false
