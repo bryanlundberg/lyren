@@ -310,6 +310,18 @@ Dropping either from the signature is an effect error. The successful
 allocation pins use the direct entry. The generic `effects` scenario
 remains pending while generation cannot lower that call.
 
+The [arena](../../../lyren/interpret/storage.md) keeps a slot spent
+even after the parcel, ticket and box have dropped in `take`. The next
+call under the same one-slot provider fails in the constructor, leaving
+only its ticket to drop. Copying the provider shares that limit.
+Two slots or two fresh providers let both calls finish.
+
+The inner call in `retry` either returns 7 or fails before it can make
+the box. The handler adds 3 on failure. In both arms the next call uses
+the outer arena. It succeeds with one outer slot and fails with none,
+even if the inner arena had a spare slot. Catching the inner failure
+does not handle the outer request or remove the allocation effect.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -497,6 +509,16 @@ remains pending while generation cannot lower that call.
 | [slot_oom](pins/slot_oom.lyr) | effects | Require failure on a direct call. |
 | [derive_alloc](pins/derive_alloc.lyr) | effects | Require allocation through default. |
 | [derive_oom](pins/derive_oom.lyr) | effects | Require failure through default. |
+| [spent_one](pins/spent_one.lyr) | effects | Catch the second request after a drop. |
+| [spent_two](pins/spent_two.lyr) | effects | Spend two slots in succession. |
+| [restore_full](pins/restore_full.lyr) | effects | Retry with the outer slot after a refusal. |
+| [restore_empty](pins/restore_empty.lyr) | effects | Restore the empty outer arena on failure. |
+| [return_full](pins/return_full.lyr) | effects | Use the outer slot after success. |
+| [return_empty](pins/return_empty.lyr) | effects | Leave the spare inner slot behind. |
+| [spent_copy](pins/spent_copy.lyr) | effects | Share the spent slot across a copy. |
+| [spent_fresh](pins/spent_fresh.lyr) | effects | Get a second slot from a fresh provider. |
+| [spent_alloc](pins/spent_alloc.lyr) | effects | Require allocation even after catching failure. |
+| [restore_oom](pins/restore_oom.lyr) | effects | Require the outer failure effect. |
 
 ## Checking destruction
 

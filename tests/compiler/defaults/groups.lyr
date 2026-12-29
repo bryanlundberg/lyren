@@ -54,10 +54,10 @@ let suite_controls : str -> () / async, diverge, fail str, process :=
   | dir -> (
     check_copies dir;
     repeated_fields dir;
-    catalog_cases dir "--catalog" 0;
-    catalog_cases dir "--suite"   26;
+    catalog_cases dir "--catalog" 0  32;
+    catalog_cases dir "--suite"   26 32;
     dense_input dir;
-    dense_rows  dir
+    catalog_cases dir "--catalog" 32 35
   )
 
 // The rejected verdict is valid for either role. Only the group list
@@ -97,15 +97,20 @@ let catalog_scenarios : u32 -> (string, u8, string) :=
 
 // Keep one asynchronous call site for all catalog controls.
 // Repeating it per row exhausts the generator's output buffer.
-let catalog_cases : str -> str -> u32 -> () / async, diverge, fail str, process :=
-  | _ _ 32     -> ()
-  | dir mode i -> (
+let catalog_cases :
+  str -> str -> u32 -> u32 -> () / async, diverge, fail str, process :=
+  | _ _ i end when i = end -> ()
+  | dir mode i end -> (
     let (input, code, expected) := match i with
-      | n when n < 4 -> catalog_roles     n
-      | n when n < 7 -> catalog_scenarios n
-      | _            -> field_case (i - 7);
+      | n when n < 4  -> catalog_roles     n
+      | n when n < 7  -> catalog_scenarios n
+      | n when n < 32 -> field_case (i - 7)
+      | _ -> (
+        let (input, expected) := dense_case (i - 32);
+        (input, u8 1, expected)
+      );
     group_check dir mode input code expected;
-    catalog_cases dir mode (i + 1)
+    catalog_cases dir mode (i + 1) end
   )
 
 let field_case : u32 -> (string, u8, string) / fail str :=
@@ -266,25 +271,23 @@ let dense_input : str -> () / async, fail str, process :=
 
 // More than 65536 lines grow the span vector to its largest capacity.
 // Resolve a forward link and a repeated claim even with little room for ids.
-let dense_rows : str -> () / async, fail str, process :=
-  | dir -> (
-    let extra := double 16 "x\n";
-    let first := "{\"id\":\"q\",\"scenario\":\"other\"}\n";
-    let link  := "{\"id\":\"byte\",\"neighbor\":\"p\",";
-    let row   := "${link}\"status\":\"rejected\",\"rule\":\"type\"}\n";
-    let last  := "{\"id\":\"p\",\"scenario\":\"pending\"}\n";
-    let head  := "${extra}byte rejected type@3\n${first}${row}${last}";
-    let shown := "q pending\nbyte rejected type\np pending\n";
-    group_check
-      dir "--catalog" "${extra}${first}${first}" 1
-      "q pending\nq replay FAIL rows: duplicate id\n";
-    let twice := "replay FAIL fixtures: a fixture has no row or two rows\n";
-    group_check
-      dir "--catalog" "${head}// row byte\n" 1
-      "${shown}replay FAIL verdict: no fixture for a reply\n";
-    group_check
-      dir "--catalog" "${head}${row}// row byte\n" 1
-      "${shown}byte rejected type\n${twice}"
+let dense_case : u32 -> (string, string) / fail str :=
+  | i -> (
+    let extra   := double 16 "x\n";
+    let first   := "{\"id\":\"q\",\"scenario\":\"other\"}\n";
+    let link    := "{\"id\":\"byte\",\"neighbor\":\"p\",";
+    let row     := "${link}\"status\":\"rejected\",\"rule\":\"type\"}\n";
+    let last    := "{\"id\":\"p\",\"scenario\":\"pending\"}\n";
+    let head    := "${extra}byte rejected type@3\n${first}${row}${last}";
+    let shown   := "q pending\nbyte rejected type\np pending\n";
+    let twice   := "replay FAIL fixtures: a fixture has no row or two rows\n";
+    let unknown := "replay FAIL verdict: no fixture for a reply\n";
+    let pending := "q pending\nq replay FAIL rows: duplicate id\n";
+    match i with
+      | 0 -> ("${extra}${first}${first}", "${pending}")
+      | 1 -> ("${head}// row byte\n", "${shown}${unknown}")
+      | 2 -> ("${head}${row}// row byte\n", "${shown}byte rejected type\n${twice}")
+      | _ -> fail "missing dense row control"
   )
 
 // Source order is lost when the comparator looks up fixtures by id.
@@ -557,7 +560,7 @@ let destruction : str -> () / async, diverge, fail str, process :=
 // Share the process steps across all cases. Keep the expected frames,
 // owner names, logs and final result independent of the ordinary listing.
 let traces : str -> u32 -> () / async, diverge, fail str, process :=
-  | _ 50  -> ()
+  | _ 58  -> ()
   | dir i -> (
     let (id, guards, frames, detail, outcome) := observation i;
     distinct_trace id i;
