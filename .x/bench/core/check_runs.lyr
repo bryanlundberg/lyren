@@ -225,7 +225,7 @@ let growth : () -> exit / state, diverge :=
 
 // With "AB" expected, two bytes are enough only for an exact record.
 // A third byte can be a delimiter or the start of a wrong suffix.
-let prefixes : () -> exit / diverge :=
+let prefixes : () -> exit / state, diverge :=
   | () -> (
     let want  := str.bytes "AB\nnotes";
     let end   := answer_end want;
@@ -241,13 +241,32 @@ let prefixes : () -> exit / diverge :=
       | _                                       -> failure 1
   )
 
-let columns : () -> exit :=
+let columns : () -> exit / state, diverge :=
   | () -> (
     let local   := awfy_bytes 0 2 70003;
     let first   := awfy_bytes 1 2 70003;
     let last    := awfy_bytes 6 2 70003;
     let invalid := awfy_bytes 0 2 4294967295;
     match (local, first, last, invalid) with
-      | (3, 70003, 70003, 4294967295) -> success
+      | (3, 70003, 70003, 4294967295) -> copied ()
       | _                             -> failure 1
+  )
+
+// Simulate the host copying just the selected prefix. With AB expected,
+// the third byte must survive the copy even when it is not a delimiter.
+// Old suffix bytes must not turn a later exact answer into a mismatch.
+let copied : () -> exit / state, diverge :=
+  | () -> (
+    let want   := str.bytes "AB\nlater";
+    let end    := answer_end want;
+    let data   := mut [u8 65, 66, 67, 68, 69];
+    let count  := answer_bytes end 70000;
+    let first  := next_capture (mut data[0..5]) count;
+    let clocks := (0, 0, 0, 9000);
+    let wrong  := library_time want data[0..5] clocks;
+    let second := next_capture (mut data[0..5]) (awfy_bytes 0 end 2);
+    let exact  := captured_time 0 9 want data[0..5] 2;
+    match (first, wrong, second, exact, data[2], data[3], data[4]) with
+      | (keep_capture, different_answer, keep_capture, sample_us 9, 0, 0, 69) -> success
+      | _ -> failure 1
   )
