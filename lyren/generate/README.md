@@ -73,7 +73,7 @@ These files follow.
 | | [tuples.lyr](tuples.lyr) lowers `(e, f)` and an arm that takes every value of a product, and writes the helper that prints one. [owners.lyr](owners.lyr) drops and takes apart those that [own something](owners.md). |
 | | [records.lyr](records.lyr) constructs a record and reads its fields, and [field_moves.lyr](field_moves.lyr) moves one out of a local. |
 | | [room.lyr](room.lyr) writes the places in the [machine](program.md) that the size of its memory decides. |
-| | [sealed.lyr](sealed.lyr) makes the constructor clauses of `new t with` a function and calls it. [clause_groups.lyr](clause_groups.lyr) makes the same match of a declaration's clauses that only guards choose among, each of one input `(p : t)` with the same `t` or of one tuple `(p : t, q : u)` with the same types. |
+| | [sealed.lyr](sealed.lyr) makes the constructor clauses of `new t with` a function and calls it. [clause_groups.lyr](clause_groups.lyr) makes the same match of a declaration's clauses that only guards choose among, each of one input `(p : t)` with the same `t`, and the same result where they write one, or of one tuple `(p : t, q : u)` with the same types. |
 | | [built.lyr](built.lyr) makes a function of a constructor that is a value, as `round` in `ap round 7`. |
 | | [options.lyr](options.lyr) lowers `some e` and `none`, finds the type of a `none` and prints an option or a result. |
 | | [features.lyr](features.lyr) answers a test for a [feature of the processor](../elaborate/features.md) with `none`. |
