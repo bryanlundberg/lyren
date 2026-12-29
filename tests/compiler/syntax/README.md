@@ -302,8 +302,8 @@ clauses on lines of their own, the guard `0<x<10` spaces its chain, and
 [syntax library](../../../lyren/syntax/README.md), in a process of its
 own. The rule cases come from [lyren/.x/tests](../../../lyren/.x/tests/): R220 renders
 `(+ 1 2)` in a hole, R212 a pipeline, R221 nests a literal with a hole of
-its own, as `syntax_nested` of
-[syntax.jsonl](../../../lyren/.x/tests/syntax.jsonl) asks, R224 has two
+its own, as `syntax_nested` of the
+[source profile](#scenarios-of-the-source-profile) asks, R224 has two
 holes, R265 applies `inner` in one and R269 keeps text around it. The raw
 string of R214 and a string without holes stay leaves. `\${` stays text,
 and a hole can hold braces, a match with literals and holes of its own, a
@@ -525,3 +525,28 @@ A second process puts 300 of the sources between `let a:=0` and
 `let c:=|x->x`, where each must settle too, though a broken one is read for
 no levels: `drawn: 300 units, 184 laid out around a broken declaration`.
 It prints no tree, so its unit leaves out observe.lyr.
+
+## Scenarios of the source profile
+
+The [profile](../../../lyren/.x/spec/01-profile.md) of chapter 3 kept sixteen scenarios in
+lyren/.x/tests/syntax.jsonl. A case that holds one now names it as its `legacy`, and this
+table names the case, the test that holds it or what is missing.
+
+| Scenario | What it asks | Where it stands |
+| --- | --- | --- |
+| `syntax_nfc` | `let é := 17`, then use the decomposed `é` | SYN.OP.036, one binder, 17 in both runs |
+| `syntax_dup` | declare the composed and the decomposed `é` | SYN.OP.037, rejected `duplicate_name` |
+| `syntax_text` | compare both spellings of `é` as texts | SYN.LIT.731, two texts, 2 in both runs |
+| `syntax_bidi` | a name that holds U+202E | SYN.OP.032, an error token, the value stays |
+| `syntax_invalid` | the bytes 61 ff 62 | SYN.OP.046, a name, an error token and a name |
+| `syntax_grapheme` | e and U+0301: 3 bytes, 2 scalars, 1 grapheme | SYN.OP.047, one name; [lexical.lyr](lexical.lyr) counts |
+| `syntax_arrow` | `x → y` and `x -> y` | SYN.OP.039, one tree |
+| `syntax_raw` | a raw string that holds `\n` and `${` | SYN.LIT.390, one token with both |
+| `syntax_quotes` | four quotes around a run of three | SYN.LIT.389, the run is text |
+| `syntax_indent` | a line short of the closing indentation | SYN.LIT.419, one error token |
+| `syntax_nested` | a string with a hole in a hole | SYN.LIT.387, each string with its holes |
+| `syntax_edit` | delete an inner closing brace, then restore it | [edits.lyr](edits.lyr), as no case holds an edit |
+| `syntax_syntax` | two visible competing complete parses | SYN.GRAMMAR.013 of R248, rejected in the draft |
+| `syntax_escape` | an extension reads past its closing delimiter | SYN.GRAMMAR.018 of R258, rejected in the draft |
+| `syntax_fuel` | 1,000,001 reductions in one expansion | none: no adapter computes an expansion |
+| `syntax_limit` | 65,537 tokens across the children of one expansion | none, for the same reason |

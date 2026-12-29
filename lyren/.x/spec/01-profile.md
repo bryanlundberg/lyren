@@ -23,7 +23,7 @@ It carries no public stability promise.
 | [Native and WebAssembly interfaces](35-abi.md) | [abi](../tests/abi.jsonl) |
 | [Foreign peers, capabilities, board startup and size](36-freestanding.md) | [freestanding](../tests/freestanding.jsonl) |
 | [Container framing, reuse, eviction and compatibility](34-artifacts.md) | [artifacts](../tests/artifacts.jsonl), [cache](../tests/models.md#cache-model) |
-| [Unicode, source recovery and extensions](03-syntax.md) | [syntax](../tests/syntax.jsonl) |
+| [Unicode, source recovery and extensions](03-syntax.md) | [syntax](../../../tests/compiler/syntax/README.md#scenarios-of-the-source-profile) |
 | [Reflection and generated terms](40-reflection.md) | [reflection](../tests/reflection.jsonl) |
 | [Formal judgments and evidence](41-semantics.md) | [judgments](../tests/judgments.jsonl) |
 | [Deterministic inference and exported overloads](42-inference.md) | [inference](../tests/inference.jsonl) |

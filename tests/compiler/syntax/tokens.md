@@ -9,7 +9,7 @@ One program of the [syntax tests](README.md) checks the token table of
 span, for 90 sources written from the
 [source profile](../../../lyren/.x/spec/03-syntax.md). Malformed UTF-8
 gives one error token per byte: a lone `ff` between two names, as in
-`syntax_invalid` of [syntax.jsonl](../../../lyren/.x/tests/syntax.jsonl),
+`syntax_invalid` of [the source profile](README.md#scenarios-of-the-source-profile),
 a sequence cut short by the end, an overlong form and a surrogate.
 U+202E between two letters is one error token, so no name contains it,
 and a combining acute stays in its name. `→` and `->` are the same token.
