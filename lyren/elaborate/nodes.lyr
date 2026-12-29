@@ -68,34 +68,42 @@ let plain_word : bytes -> u32 -> bool :=
     | true  -> decimal_spelling b (node_start b number) (node_end b number)
     | false -> false
 
-// Whether a number of 33 to 64 bits in decimal digits is a power of two, which
-// no word holds. It is read into four limbs of 16 bits, so no step passes a word.
-let lone_decimal : bytes -> u32 -> bool :=
+// Whether a number of 33 to 64 bits in decimal or 0x hex digits is a power of two,
+// which no word holds. It is read into four limbs of 16 bits, so no step passes a word.
+let lone_bit : bytes -> u32 -> bool :=
   | b number -> (
     let start := node_start b number;
     let end   := node_end   b number;
     match number_size b number - 33 < 32 with
       | false -> false
-      | true  -> match decimal_spelling b start end with
-        | false -> false
-        | true  -> (
-          let (low, mid, high, top) := decimal_limbs b start end (0, 0, 0, 0);
+      | true  -> match written_radix b start end with
+        | 0     -> false
+        | radix -> (
+          let first := start + radix / 16 * 2;
+          let (low, mid, high, top) := limbs_of b first end radix (0, 0, 0, 0);
           set_bits low + set_bits mid + set_bits high + set_bits top = 1
         )
   )
 
-let decimal_limbs :
-  bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
-  | b i end limbs -> match i < end with
+// 10 or 16 for a number in decimal or 0x hex digits alone, else 0.
+let written_radix : bytes -> u32 -> u32 -> u32 :=
+  | b start end -> match true with
+    | _ when decimal_spelling b start end -> 10
+    | _ when hex_spelling b start end     -> 16
+    | _                                   -> 0
+
+let limbs_of :
+  bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
+  | b i end radix limbs -> match i < end with
     | false -> limbs
     | true  -> (
       let (low, mid, high, top) := limbs;
-      let first  := low * 10 + source_byte b i - 48;
-      let second := mid * 10 + first / 65536;
-      let third  := high * 10 + second / 65536;
-      let fourth := top * 10 + third / 65536;
+      let first  := low * radix + hex_value (source_byte b i);
+      let second := mid * radix + first / 65536;
+      let third  := high * radix + second / 65536;
+      let fourth := top * radix + third / 65536;
       let next   := (first % 65536, second % 65536, third % 65536, fourth);
-      decimal_limbs b (i + 1) end next
+      limbs_of b (i + 1) end radix next
     )
 
 let set_bits : u32 -> u32 :=
@@ -110,7 +118,7 @@ let first_past_word : bytes -> u32 -> bool :=
     match true with
       | _ when opposite (node_kind b node = tree_number) -> false
       | _ when opposite (number_size b node = 33)        -> false
-      | _                                                -> lone_decimal b node
+      | _                                                -> lone_bit b node
   )
 
 // Whether a number is spelled with decimal or 0x hex digits and fits a word,
