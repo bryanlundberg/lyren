@@ -20,7 +20,10 @@ its program stop the replay, and it prints how many runs passed.
 ephemeral UDP ports exchange DNS packets on loopback. The replay checks server families,
 port and address widths, both question types, interrupted storage, a short record,
 a different family, the answer limit and the resulting text without an external
-name server.
+name server. The generated [bits](bits.lyr) program supplies the memory layout and
+drop routines. A TCP listener splits the length and payload across reads. The
+[transcript](dns.expected) has one Y per check, including reuse of the answer block
+after success, cancellation and early close.
 
 Keep each program self-contained. The replay passes one image straight to the
 checker, without resolving package imports. For example, [brimful](brimful.lyr)

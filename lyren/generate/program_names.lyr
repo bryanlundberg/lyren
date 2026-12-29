@@ -6,12 +6,13 @@
 // word: a rule, for localhost and for a text that is an address already, then /etc/hosts,
 // and then the name servers of /etc/resolv.conf. These get their questions over UDP, one
 // server and one name at a time, each time from a new port and with a number that nobody
-// can guess. RFC 1035 has the form of both messages.
+// can guess. A truncated answer may lead to a retry over TCP. RFC 1035 describes both.
 //
 // A request of kind 11 has these words, and its deadline is that of the question:
 //
-//   7    the socket and 8 one more than the number of the question, or zero before it
+//   7    the socket and 8 the phase (1 idle, 2 datagram, 3 to 6 stream)
 //   9    a block with the name, since the text can move while the task waits
+//   10, 12 and 13   for a retry over TCP, see program_dns_stream.lyr
 //
 // The block has the words
 //
@@ -20,6 +21,7 @@
 //   5    the octets of the name, at most 254, and from 69 on those of the question
 //   138  the type of question, 139 the length of the saved IPv4 answer
 //   140  the count of IPv4 addresses, then up to 512 bytes of text at 141
+//   269  the address of the server, including the port
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -37,7 +39,9 @@ let find_type     := 138
 
 let find_saved    := 141
 
-let find_words    := find_saved + 128
+let find_server   := find_saved + 128
+
+let find_words    := find_server + 7
 
 // What a question can fail with. A server that says nothing in time is as good as one that
 // is not there, 111. Another answer than these is the number 5.
@@ -84,7 +88,10 @@ let find_ready : bytes -> u32 -> bool :=
     let ready := match block_word m request 8 with
       | 0 -> start_finding m request
       | _ -> match block_word m request 6 with
-        | 0 -> hear_server m request
+        | 0 -> match block_word m request 8 with
+          | 2 -> hear_server m request
+          | 3 -> connect_server m request (block_word m request 7)
+          | phase -> transfer_frame m request phase
         | _ -> (
           let _ := end_wait m request;
           ask_again m request not_answered
@@ -98,9 +105,7 @@ let find_cancel : bytes -> u32 -> u32 :=
       let _ := match block_word m request 6 with
         | 0 -> 0
         | _ -> end_wait m request;
-      let _ := match block_word m request 8 with
-        | 0 -> 0
-        | _ -> host_close (block_word m request 7);
+      let _ := leave_server m request;
       end_finding m request 1 0
     )
     | _  -> 0

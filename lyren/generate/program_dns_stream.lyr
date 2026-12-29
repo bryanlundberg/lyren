@@ -1,0 +1,127 @@
+// When a datagram was cut before the first address, send the same question
+// to the same server over TCP. The deadline remains the one for the datagram.
+// Request word 8 identifies what must happen next. Words 10 and 12 are
+// the cursor and the end of a transfer, and 13 owns the answer in phase 6.
+//
+//   3   connect            4   send length and question
+//   5   receive length     6   receive message
+//
+// The original name has at most 254 octets. The two octets before the
+// question are therefore free for the length, in network order.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let server_address : bytes -> u32 -> u32 :=
+  | m request -> block_start m (block_word m request 9) + 4 * find_server
+
+let remember_server : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | m place at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := set_word m (at + left - 4) (word_at place (left - 4));
+      remember_server m place at (left - 4)
+    )
+
+let retry_stream : bytes -> u32 -> u32 :=
+  | m request -> match block_word m request 8 with
+    | 2 -> (
+      let _ := leave_server m request;
+      let family := get (m, server_address m request);
+      let socket := host_socket (82, family, stream_kind, 0, "");
+      match host_failed socket with
+        | true  -> ask_again m request (0 - socket)
+        | false -> (
+          let _ := block_put m request 7 socket;
+          let _ := block_put m request 8 3;
+          connect_server m request socket
+        )
+    )
+    | _ -> ask_again m request not_helpful
+
+let connect_server : bytes -> u32 -> u32 -> u32 :=
+  | m request socket -> (
+    let at := server_address m request;
+    let width := match get (m, at) with
+      | 10 -> 28
+      | _  -> 16;
+    // Darwin writes its own length and family into the address.
+    // Restore the port and family before a second call.
+    let before := word_at m at;
+    let result := host_socket (85, socket, at, width, m);
+    let _      := set_word m at before;
+    match 0 - result with
+      | 0   -> send_frame m request
+      | 56  -> send_frame m request
+      | 106 -> send_frame m request
+      | 36  -> wait_server m request
+      | 37  -> wait_server m request
+      | 114 -> wait_server m request
+      | 115 -> wait_server m request
+      | _   -> ask_again m request not_answered
+  )
+
+let frame_start : bytes -> u32 -> u32 :=
+  | m request -> block_start m (block_word m request 9) + find_question * 4 - 2
+
+let send_frame : bytes -> u32 -> u32 :=
+  | m request -> (
+    let at := frame_start m request;
+    let n  := block_word m (block_word m request 9) 4;
+    let _  := put (m, at, n / 256);
+    let _  := put (m, at + 1, n % 256);
+    begin_frame m request 4 at (n + 2)
+  )
+
+let begin_frame : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | m request stage at n -> (
+    let _ := block_put m request 8 stage;
+    let _ := block_put m request 10 at;
+    let _ := block_put m request 12 (at + n);
+    transfer_frame m request stage
+  )
+
+// A short transfer advances the cursor. Wait for the socket only when
+// there was no progress, and treat an early end as an incomplete answer.
+let transfer_frame : bytes -> u32 -> u32 -> u32 :=
+  | m request stage -> (
+    let at := block_word m request 10;
+    let end := block_word m request 12;
+    let socket := block_word m request 7;
+    let n := match stage with
+      | 4 -> host_socket (89, socket, at, end - at, m)
+      | _ -> host_socket (91, socket, at, end - at, m);
+    match true with
+      | _ when nothing_yet n -> wait_server m request
+      | _ when host_failed n -> ask_again m request not_answered
+      | _ when n = 0 -> ask_again m request not_helpful
+      | _ when at + n = end -> finish_frame m request stage
+      | _ -> (
+        let _ := block_put m request 10 (at + n);
+        transfer_frame m request stage
+      )
+  )
+
+let finish_frame : bytes -> u32 -> u32 -> u32 :=
+  | m request stage -> (
+    let at := frame_start m request;
+    match stage with
+      | 4 -> begin_frame m request 5 at 2
+      | 5 -> (
+        let n := get (m, at) * 256 + get (m, at + 1);
+        match n < block_word m (block_word m request 9) 4 with
+          | true  -> ask_again m request not_helpful
+          | false -> (
+            let block := block_new m ((n + 3) / 4);
+            let _     := block_put m request 13 block;
+            begin_frame m request 6 (block_start m block) n
+          )
+      )
+      | _ -> (
+        let from := block_start m (block_word m request 13);
+        let n    := block_word m request 12 - from;
+        match is_answer m (block_word m request 9) from n with
+          | true  -> take_answer m request from n
+          | false -> ask_again m request not_helpful
+      )
+  )

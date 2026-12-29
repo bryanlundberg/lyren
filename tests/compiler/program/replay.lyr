@@ -35,8 +35,9 @@ let main :=
     let _       := expect_call tools "levels.lyr"      "vec_index m"    true;
     let _       := expect_drop_order tools "count_inputs.lyr"
       "\nlet lr_probe :=" "let _ := slot_drop m " "let _ := cell_drop m " 2;
-    let _     := expect_dns tools runtime (arg 2);
-    let _     := expect_joined tools runtime;
+    let bits := generated tools (file (program_path (literal "bits.lyr"))) "\x18";
+    let _     := expect_dns tools runtime (arg 2) bits;
+    let _     := expect_joined tools runtime bits;
     let _     := all_leaving tools;
     let start := (0, 0, 0);
     let (failed, twice) :=
@@ -149,13 +150,18 @@ let expect_call :=
 // Exercise the resolver with the actual packed runtime. Supply the
 // packets here rather than relying on a machine's name servers.
 let expect_dns :=
-  | (tools runtime work : u32) : u32 -> (
+  | (tools runtime work bits : u32) : u32 -> (
     let name := literal "dns.txt";
     let text := file (program_path name);
-    let code := linked tools (append runtime text);
+    // Keep the generated memory layout and drop routines. Give the
+    // generated entry another name so the fixture can supply main.
+    let at := find_part (buffer bits) (buffer (literal "\nlet main :=")) 0;
+    let _  := ensure (at < length bits) "Missing generated entry.\n";
+    let support := cat (slice bits 0 (at + 5)) (literal "bits")
+      (slice bits (at + 9) (length bits));
+    let code := linked tools (cat runtime support (append (lf 0) text));
     let (output, errors, status) := ended_program work name code;
-    let expected := append (literal "YYYYYYYY YYYY YYYYYYY YYYYYYY YYYY ")
-      (literal "192.0.2.7 2001:db8:0:0:0:0:0:2\n[0]\n");
+    let expected := file (program_path (literal "dns.expected"));
     let actual := told output errors status;
     match same actual expected with
       | true  -> 0
@@ -169,8 +175,7 @@ let expect_dns :=
 // Another number in one of the sixteen digits makes a program that it does not know and
 // that needs all of them.
 let expect_joined :=
-  | (tools runtime : u32) : u32 -> (
-    let text   := generated tools (file (program_path (literal "bits.lyr"))) "\x18";
+  | (tools runtime text : u32) : u32 -> (
     let known  := length (linked tools (append runtime text));
     let other  := change_digit (buffer text) (buffer (literal "177 % (")) 0;
     let others := length (linked tools (append runtime other));

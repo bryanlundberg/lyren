@@ -36,6 +36,7 @@ Join [program.lyr](program.lyr), [program_machine.lyr](program_machine.lyr),
 [program_loop.lyr](program_loop.lyr), [program_ring.lyr](program_ring.lyr),
 [program_net.lyr](program_net.lyr), [program_talks.lyr](program_talks.lyr),
 [program_names.lyr](program_names.lyr), [program_questions.lyr](program_questions.lyr),
+[program_dns_stream.lyr](program_dns_stream.lyr),
 [program_files.lyr](program_files.lyr), [program_tree.lyr](program_tree.lyr),
 `process.lyr`, `host_process.lyr`, `report_process.lyr`, `file_process.lyr`,
 `signal_process.lyr`, `poll_process.lyr`, `queue_process.lyr`, `ring_process.lyr`,
@@ -326,7 +327,13 @@ server then. For one candidate it asks for A records first and AAAA second.
 The request keeps the IPv4 text and count while another task uses the answer window.
 A failure of the second question leaves the first addresses available. The limit of
 32 addresses applies to both families together, including entries in `/etc/hosts`.
-[The packet test](../../tests/compiler/program/dns.txt) checks both families in memory.
+For a truncated reply without a usable address,
+[program_dns_stream.lyr](program_dns_stream.lyr) retries over TCP with the same
+server and deadline. Connect and send wait for writability. The two-byte length
+and the answer each have a read cursor. Completion, timeout and cancellation
+release the socket and any partial answer.
+[The packet test](../../tests/compiler/program/dns.txt) uses loopback for both
+transports.
 A program without lookups has none of this. The drivers use no text in quotes
 where a program can come often: each evaluation takes
 [new memory](../.x/spec/s0/README.md#byte-literals-in-revision-3) that nobody gives back.

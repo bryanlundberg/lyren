@@ -49,13 +49,14 @@ Both addresses and name servers can be IPv4 or IPv6. For each candidate name the
 resolver asks for IPv4 addresses first and IPv6 addresses next. If only the first
 question yields addresses, a failure of the second still gives those addresses.
 A question goes over UDP, from a new port each time and with a number that nobody can guess.
+If a truncated reply has no usable address, the resolver asks the same server over
+TCP within the remaining time. It keeps addresses already received in a truncated
+reply. The two questions can give at most 32 addresses together.
 A server that says that there is no such name ends the search for it, and the next name of
 the search list has its turn. If no server can tell, the search stops, since a later name could be
 another host.
 
 ## What this version does not do
 
-- **Long answers.** An answer that is cut to the size of a message counts with the
-  addresses that it has. One without any is `failed`, since nothing asks again over TCP.
 - **Other sources.** `/etc/nsswitch.conf`, mDNS and the settings that macOS keeps outside
   `/etc/resolv.conf` have no part in it. Letters outside ASCII need their `xn--` form.

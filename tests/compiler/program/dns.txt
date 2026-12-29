@@ -2,7 +2,7 @@
 // system configuration is needed. Both ends run in this process.
 let main :=
   | (_ : u32) -> (
-    let m     := alloc 180000;
+    let m     := alloc machine_size;
     let place := waiting_records 8;
     let text  := "nameserver 2001:db8::53\nnameserver 192.0.2.1\n";
     let _ := check_server text place 0 10 28;
@@ -36,7 +36,11 @@ let main :=
     let _ := set_word m (1700 + find_limit) 32;
     let _ := signal (gather_addresses m (3456, 3484) (1, 28) 1700 end = end);
     let _ := write 32;
-    tell_addresses m 1700 end
+    let _ := tell_addresses m 1700 end;
+    let _ := set_word m loop_queue uses_poll;
+    let _ := stream_case m 0;
+    let _ := stream_case m 1;
+    stream_case m 2
   )
 
 let local_datagram : u32 -> u32 :=
@@ -117,4 +121,117 @@ let tell_addresses : bytes -> u32 -> u32 -> u32 :=
     | false -> (
       let _ := write (get (m, i));
       tell_addresses m (i + 1) end
+    )
+
+// A cut datagram has no address. Retry on the same loopback port over
+// TCP. Send the length in two pieces, then stop part way through the
+// message. Complete the first reply, cancel the second, close the third.
+let stream_case : bytes -> u32 -> u32 :=
+  | m mode -> (
+    let listener := host_socket (82, 2, stream_kind, 0, "");
+    let place := alloc 16;
+    let _ := local_server place;
+    let _ := signal (host_socket (99, listener, 0, 16, place) = 0);
+    let _ := signal (host_socket (100, listener, 1, 0, "") = 0);
+    let (_, port) := host_read_port m listener;
+    let _ := local_server place;
+    let _ := put (place, 2, port / 256);
+    let _ := put (place, 3, port % 256);
+    let request := cut_reply m place;
+    let _ := signal (ready_for listener 1);
+    let guest := host_socket (86, listener, 0, 0, "");
+    let _ := host_close listener;
+    let _ := sent_question m request 4;
+    let _ := signal (receive_packet m guest 3435 = 21);
+    let _ := signal (get (m, 3436) = 19);
+    let _ := put (m, 3436, 47);
+    let _ := put (m, 3439, 129);
+    let _ := put (m, 3444, 1);
+    let _ := signal (host_socket (89, guest, 3435, 1, m) = 1);
+    let _ := resume_lookup m request;
+    let _ := signal (block_word m request 8 = 5);
+    let _ := signal (host_socket (89, guest, 3436, 20, m) = 20);
+    let _ := resume_lookup m request;
+    let _ := signal (block_word m request 8 = 6);
+    let held := block_word m request 13;
+    let _ := end_case m request guest mode;
+    let _ := signal (word_at m loop_waits = 0);
+    let fresh := block_new m 12;
+    let _ := signal (fresh = held);
+    let _ := block_drop m fresh;
+    let _ := block_drop m request;
+    write 10
+  )
+
+let cut_reply : bytes -> bytes -> u32 :=
+  | m place -> (
+    let request := block_new m 14;
+    let block   := block_new m find_words;
+    let _ := block_put m request 5 11;
+    let _ := block_put m request 6 0;
+    let _ := block_put m request 7 (host_socket (82, 2, message_kind, 0, ""));
+    let _ := block_put m request 8 2;
+    let _ := block_put m request 9 block;
+    let _ := remember_server m place (server_address m request) 16;
+    // No other server may be tried, even when the stream closes early.
+    let _ := block_put m block 1 99;
+    let _ := block_put m block 139 0;
+    let _ := block_put m block find_type 28;
+    let n := put_question m block (100, 101) (0, 0);
+    let _ := block_put m block 4 n;
+    let w := answer_place m + find_room;
+    let _ := set_word m w 8585216;
+    let _ := set_word m (w + 4) 256;
+    let _ := take_answer m request w n;
+    request
+  )
+
+let ready_for : u32 -> u32 -> bool :=
+  | fd mode -> (
+    let poll := alloc 8;
+    let _ := set_word poll 0 fd;
+    let _ := set_word poll 4 mode;
+    host_poll (1000, poll) = 1
+  )
+
+let sent_question : bytes -> u32 -> u32 -> u32 :=
+  | m request left -> match true with
+    | _ when block_word m request 8 = 5 -> 0
+    | _ when left = 0 -> write 78
+    | _ -> (
+      let _ := resume_lookup m request;
+      sent_question m request (left - 1)
+    )
+
+let resume_lookup : bytes -> u32 -> u32 :=
+  | m request -> (
+    let fd := block_word m request 6 - 1;
+    match ready_for fd (wanted_mode m request) with
+      | false -> write 78
+      | true  -> (
+        let _ := end_wait m request;
+        let _ := find_ready m request;
+        0
+      )
+  )
+
+let end_case : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m request guest mode -> match mode with
+    | 0 -> (
+      let _ := signal (host_socket (89, guest, 3456, 28, m) = 28);
+      let _ := resume_lookup m request;
+      let _ := host_close guest;
+      let _ := signal (block_word m request 7 = 0);
+      let (at, n) := text_span m (block_word m request 8);
+      tell_addresses m at (at + n)
+    )
+    | 1 -> (
+      let _ := find_cancel m request;
+      let _ := host_close guest;
+      signal (block_word m request 5 = 8)
+    )
+    | _ -> (
+      let _ := host_close guest;
+      let _ := resume_lookup m request;
+      signal (block_word m request 8 = not_helpful)
     )

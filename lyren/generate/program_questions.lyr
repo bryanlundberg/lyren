@@ -67,11 +67,14 @@ let ask_again : bytes -> u32 -> u32 -> u32 :=
 
 let leave_server : bytes -> u32 -> u32 :=
   | m request -> match block_word m request 8 with
-    | 2 -> (
+    | phase when phase < 2 -> 0
+    | phase -> (
       let _ := host_close (block_word m request 7);
+      let _ := match phase with
+        | 6 -> block_drop m (block_word m request 13)
+        | _ -> 0;
       block_put m request 8 1
     )
-    | _ -> 0
 
 // The address with the port 53. A socket that has the address of the server hears nobody
 // else, and the system tells it if nobody listens there.
@@ -87,6 +90,7 @@ let send_question : bytes -> u32 -> bytes -> u32 -> u32 :=
         let _     := block_put m request 7 socket;
         let _     := block_put m request 8 2;
         let width := server_port place family;
+        let _ := remember_server m place (server_address m request) width;
         let met   := host_socket (85, socket, 0, width, place);
         let sent  := match host_failed met with
           | true  -> met
@@ -191,16 +195,16 @@ let take_answer : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m request w n -> match get (m, w + 3) % 16 with
     | 0 -> (
       let block := block_word m request 9;
-      let first := w - find_room;
+      let first := answer_place m;
       let prior := restore_four m block first;
       let count := get (m, w + 6) * 256 + get (m, w + 7);
       let start := w + block_word m block 4;
       let kind  := block_word m block find_type;
       let last  := gather_addresses m (start, w + n) (count, kind) first prior;
       match true with
-        | _ when last = 0 -> ask_again m request not_helpful
         | _ when prior < last -> finish_family m request first last
-        | _ when get (m, w + 2) / 2 % 2 = 1 -> ask_again m request not_helpful
+        | _ when get (m, w + 2) / 2 % 2 = 1 -> retry_stream m request
+        | _ when last = 0 -> ask_again m request not_helpful
         | _ -> finish_family m request first last
     )
     | 3 -> (
