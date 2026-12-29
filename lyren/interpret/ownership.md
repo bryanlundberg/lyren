@@ -319,6 +319,9 @@ can go on, and once every task waits it moves to the next deadline, as
 [RUN.UNIT.236](../.x/tests/evaluation/units/times.lyr) shows. So a run waits for no time,
 and its order is the same each time. [loops.lyr](loops.lyr) keeps the requests. Tasks
 that give their turns without an end keep the clock where it is.
+When a group drives its own rounds, the clock can advance between them.
+If several children become due together, the first in input order runs
+first, even if it submitted its request last.
 
 A `run_command`, `pour_file` or `take_text` with `async` in its row takes the answer of the
 recorded run and then pauses as `pass_time 0 0` does, see

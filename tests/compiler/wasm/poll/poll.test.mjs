@@ -202,7 +202,7 @@ test('a unit that Coda refuses gets the machine of a test', async () => {
   assert.equal(await run({ wasm: bytes('refused') }), 'value 42\n')
 })
 
-testClock({ build, bytes, file, readTasks })
+testClock({ build, bytes, file, lyr, readTasks })
 testDrafts({ build, bytes, lyr, run })
 testImports({ build, bytes, file, lyr })
 

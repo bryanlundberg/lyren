@@ -291,6 +291,10 @@ other. [loops.lyr](loops.lyr) writes the loop:
   decides, as chapter 29 says of a [batch](../.x/spec/29-concurrency.md#commitment).
 - If nothing moved on in a whole round, every task waits. The loop blocks there and
   nowhere else.
+- Before the body resumes a group, it ends the round after the queue has
+  had its turn. A later child may have submitted its request first. Starting
+  a round at that request could put it ahead of an earlier child due at the
+  same time. See [the timer races](../../tests/compiler/wasm/poll/ties.lyr).
 - A task that never goes on gives its request up.
 
 What depends on the system is a driver. Another one takes its place without a change of
