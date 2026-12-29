@@ -415,6 +415,27 @@ Transport along one meridian preserves the bit and along the other
 flips it. These two paths have the same ends and cannot be equal,
 so the circle is not a set.
 
+## Least witnesses
+
+[least.lyr](least.lyr) finds the least member of a decidable subset
+of the natural numbers. A value of `minimum p` gives the number, a
+proof of membership and a lower bound on every member. Antisymmetry
+makes the number unique, and the two proofs are propositions.
+
+Use `bounded p decide x` to test each number below the known member
+`x`. If every test fails, `x` itself is least. Uniqueness lets
+`least p decide` perform the same search under mere existence.
+The [example](../../../tests/dependent/library/least.lyr) finds two
+from a hidden witness at five.
+
+For a surjective enumeration of a small set with decidable equality,
+`locate` finds the first occurrence of each value. These positions
+give a section by `invert`. In the
+[enumeration](../../../tests/dependent/library/first_index.lyr), a witness at
+four for the bit true gives position one. A
+[proposed minimum](../../../tests/dependent/library/no_minimum.lyr)
+must also bound every other member.
+
 ## Laws of numbers
 
 [numbers.lyr](numbers.lyr) holds the laws of natural numbers that need induction. The

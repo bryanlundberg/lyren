@@ -1,0 +1,101 @@
+// Least witnesses for decidable subsets of the natural numbers.
+let env.core.(num.(nat), proof.(elim, refl), universe.(type))
+
+let env.std.(
+  proof.choice.(fiber, onto, section),
+  proof.numbers,
+  proof.path.(cong, transport),
+  proof.prop.(hprop, is_prop, is_set, pairs),
+  proof.set.(decides, decision),
+  proof.subset.(member, same, subset),
+  proof.truncation.(exists, into),
+)
+
+let {pub} decidable : subset nat -> type 0 :=
+  | p -> ∀ (n : nat) -> decision (p n).carrier
+
+let {pub} lower : subset nat -> nat -> type 0 :=
+  | p n -> ∀ (m : nat) -> (p m).carrier -> n ≤ m
+
+let order : ∀ (n m : nat) -> is_prop (n ≤ m) := opaque
+  | n m x y -> refl
+
+let bounds : ∀ (p : subset nat) (n : nat) -> is_prop (lower p n) :=
+  | p n f g i m h -> order n m (f m h) (g m h) i
+
+let holds : subset nat -> nat -> type 0 :=
+  | p n -> (p n).carrier
+
+let first : subset nat -> subset nat :=
+  | p n -> (
+    (x : (p n).carrier, lower p n),
+    pairs (p n).unique (| (x : holds p n) -> bounds p n)
+  )
+
+let {pub} minimum : subset nat -> type 0 :=
+  | p -> member (first p)
+
+let {pub} unique : ∀ (p : subset nat) -> is_prop (minimum p) := opaque
+  | p x y ->
+    same (first p) x y (numbers.same (x.1.1 y.0 y.1.0) (y.1.1 x.0 x.1.0))
+
+let move :
+  ∀ (p : subset nat) (m n : nat) -> m ≤ n -> n ≤ m -> holds p m -> holds p n :=
+  | p m n le ge -> transport (cong (holds p) (numbers.same le ge))
+
+// If n bounds all members from below but is absent, so does n + 1.
+let advance :
+  ∀ (p : subset nat) (n : nat) ->
+    lower p n -> ((p n).carrier -> 1 ≤ 0) -> lower p (n + 1) := opaque
+  | p n lo out m h ->
+    numbers.otherwise (n + 1) m (
+      | (le : m < n + 1) ->
+        out (move p m n le (lo m h) h)
+    )
+
+// Test every index below n in order. The continuation handles the
+// case where all of them were absent.
+let search : subset nat -> nat -> type 0 :=
+  | p n -> (lower p n -> minimum p) -> minimum p
+
+let consider :
+  ∀ (p : subset nat) (n : nat) -> decision (holds p n) ->
+    (lower p (n + 1) -> minimum p) -> lower p n -> minimum p :=
+  | p n d next lo ->
+    elim (| (answer : decision (holds p n)) -> minimum p) (
+      | (h : holds p n) -> (n, h, lo)
+    ) (| (out : holds p n -> 1 ≤ 0) -> next (advance p n lo out)) d
+
+let step :
+  ∀ (p : subset nat) -> decidable p -> ∀ (n : nat) -> search p n -> search p (n + 1) :=
+  | p decide n earlier next ->
+    earlier (consider p n (decide n) next)
+
+let {pub} bounded : ∀ (p : subset nat) -> decidable p -> member p -> minimum p :=
+  | p decide x ->
+    elim (| (n : nat) -> search p n) (| next -> next (| m h -> refl))
+      (step p decide) x.0 (| lo -> (x.0, x.1, lo))
+
+let result : subset nat -> hprop 0 :=
+  | p -> (minimum p, unique p)
+
+// A minimum is unique, so the bound can be hidden.
+let {pub} least :
+  ∀ (p : subset nat) -> decidable p -> (exists (member p)).carrier -> minimum p :=
+  | p decide -> into (member p) (result p) (bounded p decide)
+
+// A surjective enumeration of a discrete set has a section. Choose
+// the first occurrence of each value, even when it occurs many times.
+let {pub} locate :
+  ∀ {a : type 0} (h : is_set a) -> decides a -> ∀ (f : nat -> a) ->
+    onto h f -> ∀ (y : a) -> minimum (fiber h f y) :=
+  | h decide f all y ->
+    least (fiber h f y) (| n -> decide (f n) y) (all y)
+
+let {pub} invert :
+  ∀ {a : type 0} (h : is_set a) -> decides a -> ∀ (f : nat -> a) ->
+    onto h f -> section f :=
+  | h decide f all -> (
+    (| y -> (locate h decide f all y).0),
+    (| y -> (locate h decide f all y).1.0)
+  )
