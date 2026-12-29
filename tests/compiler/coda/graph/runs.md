@@ -302,3 +302,26 @@ operand covers the left. With inputs 170 and 3 the values are 0 and
 
 Compare the [result](modules/covering_masks_less.coda), [calls](arithmetic.txt),
 [edits](forwarding.txt) and [counts](steps.txt).
+
+## Guarded parts
+
+On a path where x < n holds for unsigned words, n cannot be zero.
+The unsigned quotient of x by n is zero and the remainder is x.
+[Ranges](../../../../coda/graph/ranges.lyr) asks the same question for
+these two operations as for a later comparison. In particular it can
+use a [window](../../../../coda/graph/bounds.md#items-of-a-window)
+or a pair of comparisons on the way to the current block.
+
+In [guarded_parts](modules/guarded_parts.coda), `again` runs both
+operations inside a loop. A zero limit skips the loop. In `via`,
+x < m and m < n imply x + 1 < n. In `near`, x + 2 can equal n.
+In `start`, n fits in a halfword, so x + 3 < n + 3. In `short`,
+x + 4 can equal n + 3. In `wrap`, n + 3 can be zero.
+
+In `loose` the comparison failed. In `merge` one edge bypasses it.
+Keep both possible traps. A signed comparison in `order` admits
+−1 < 0. Conversely the unsigned test in `signed` admits 9 and −1,
+whose signed quotient is −9.
+
+Compare the [result](modules/guarded_parts_less.coda), [edits](forwarding.txt),
+[calls](arithmetic.txt) and [counts](steps.txt).

@@ -636,8 +636,8 @@ the body and 11 on exit. Only the body may drop a check for less than 10.
 
 ## Items of a window
 
-A loop that takes four items a round asks for each of them, and `x` and `n` both
-vary. [window.lyr](window.lyr) compares such a test with the switches above it:
+[window.lyr](window.lyr) uses earlier switches to prove x < n, also for
+[division and remainder](../../tests/compiler/coda/graph/runs.md#guarded-parts).
 
 ```text
 3 < n        n is at least 4, so n - 3 does not wrap

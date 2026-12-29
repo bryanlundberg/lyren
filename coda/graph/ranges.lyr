@@ -45,8 +45,8 @@ let current := evolution.stop
 // function that it visits ends: what stands behind holds for all functions.
 let {pub} extent := current + 4
 
-// How many blocks above a comparison the pass asks for one that says as much.
-let most_above := 32
+// Limit the search for comparisons that dominate the operation.
+let levels := 32
 
 // Return how many values and switches got an answer.
 let {pub} function : bytes -> u32 -> u32 :=
@@ -361,26 +361,35 @@ let compare : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | bounds.below    -> match stand.meaning_of x with
       | stand.known -> 0
       | stand.other_value -> match stand.definition b x |> wrap_test b v y with
-        | 0 -> told_above b (cells.load b current) v x y most_above window.seeking
+        | 0 -> when_below b op v x y
         | _ -> 1
     | bounds.addition -> 0
-    | bounds.other    -> match op - 8 < 2 with
-      | false -> 0
-      | true  -> match value_facts.absorbed b op x y with
+    | bounds.other    -> match op with
+      | _ when op - 4 < 2 -> when_below b op v x y
+      | _ when op - 8 < 2 -> match value_facts.absorbed b op x y with
         | 0      -> 0
         | source -> stand_for b v (source - 1)
+      | _                 -> 0
 
-// A switch above has read a comparison. It tells about this one only where the notes say
-// that it holds, so a block with other ways in tells nothing.
-let told_above : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> window.search -> u32 :=
-  | b n v x y left found -> match n with
-    | 0               -> 0
-    | _ when left = 0 -> 0
+// x <u y implies y is nonzero. One incoming edge cannot prove this at a join.
+let when_below : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op v x y -> match is_below b (cells.load b current) x y levels window.seeking with
+    | false -> 0
+    | true  -> match op with
+      | 4  -> stand.set_literal b v 0 0
+      | 5  -> stand_for b v x
+      | 16 -> stand.set_literal b v 1 0
+      | _  -> 0
+
+let is_below : bytes -> u32 -> u32 -> u32 -> u32 -> window.search -> bool :=
+  | b n x y left found -> match n with
+    | 0               -> false
+    | _ when left = 0 -> false
     | _ -> (
       let next := window.ask b (holds b n) x y found;
       match next with
-        | window.proved -> stand.set_literal b v 1 0
-        | _             -> told_above b (flow.parent b n) v x y (left - 1) next
+        | window.proved -> true
+        | _             -> is_below b (flow.parent b n) x y (left - 1) next
     )
 
 // The instruction whose word is nonzero behind a switch, or 0.
