@@ -187,6 +187,15 @@ the tag and size initializers log before the unit clause. An explicit
 caller can supply both fields with `alias 3` for size. Replacing that
 call with `alias ()` still needs the log effect.
 
+The `retry` pins [build a fresh product](../../../lyren/.x/spec/07-defaults.md#products)
+after catching a failure. A failed initializer has already acquired a
+handle. It must drop that handle and log the acquisition again on retry.
+A failed argument never gets as far as the first acquisition. Both
+handlers supply the failure payload as the new limit, so the final field
+reads 7 or 8. A successful first call returns 9 for both fields and
+skips the handler. Only the completed item and its handle survive to
+the end of each run.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -317,3 +326,6 @@ call with `alias ()` still needs the log effect.
 | [clause_given](pins/clause_given.lyr) | order | Run the unit clause before the tag. |
 | [clause_pure](pins/clause_pure.lyr) | override | Select the pure clause. |
 | [clause_bound](pins/clause_bound.lyr) | effects | Attribute the explicit log to the caller. |
+| [retry_fill](pins/retry_fill.lyr) | failure | Acquire another handle on retry. |
+| [retry_arg](pins/retry_arg.lyr) | failure | Acquire the first handle on retry. |
+| [retry_done](pins/retry_done.lyr) | override | Keep the first item. |
