@@ -75,7 +75,8 @@ empty stdout and exit 1. Then supply a runtime ending in LF. The binder
 returns 37 and the builder must preserve that status and output the runtime,
 one more LF and the program, including bytes past both NULs. A surplus
 argument must give exit 1 with both streams empty. The same binder would
-return 37 if launched.
+return 37 if launched. Finally truncate the runtime. Both builders must
+now succeed with exactly one LF before the program and no diagnostics.
 
 To test early failure, use the [local build](README.md#run-on-apple-silicon)
 and a fresh directory. Supply the complete checker request and only

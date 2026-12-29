@@ -116,51 +116,71 @@ let invalid : string -> u32 -> command / fail str :=
       | _            -> fail "missing builder control"
   )
 
-// A failed writer and a failed reader are visible at the same boundary.
-// Run both checks through the first builder and then the observer.
+let bind_case := (
+  | missing_runtime
+  | failed_binder
+  | surplus
+  | empty_runtime
+)
+
+// Run each check through the first builder and then the observer.
 let {pub} binding : str -> () / async, diverge, fail str, process :=
   | dir -> (
-    let trial := seed_directory dir;
-    binder_cases dir trial 0
+    let trial    := seed_directory dir;
+    let consumer := program "${trial}defaults-bind" |> with_input "ok";
+    expect_output consumer "successful binder" 0 "ok";
+    builders dir trial 0
   )
 
-let binder_cases : str -> string -> u32 -> () / async, diverge, fail str, process :=
-  | _ _ 8 -> ()
+let builders : str -> string -> u32 -> () / async, diverge, fail str, process :=
+  | _ _ 10 -> ()
   | dir trial i -> (
     let path := "${trial}defaults-prefix";
     let file := "${trial}defaults-runtime.lyr";
     match i with
-      | 0 -> (
-        let consumer := program "${trial}defaults-bind" |> with_input "ok";
-        expect_output consumer "successful binder" 0 "ok"
-      )
-      | 3 -> sample path file "r\u{0}t\n"
-      | _ -> binder_step dir "${trial}" i;
-    binder_cases dir trial (i + 1)
+      | 2 -> sample path file "r\u{0}t\n"
+      | 7 -> sample path file ""
+      | _ -> (
+        let (name, probe) := binder_case i;
+        binder_step "${dir}${name}" "${trial}" probe
+      );
+    builders dir trial (i + 1)
   )
 
-let binder_step : str -> string -> u32 -> () / async, fail str, process :=
-  | dir trial i -> (
-    let tool := match i with
-      | n when (n = 1) ∨ (n = 4) ∨ (n = 6) -> "${dir}defaults-prefix"
-      | _                                  -> "${dir}defaults-run";
+let binder_case : u32 -> (str, bind_case) / fail str :=
+  | 0 -> ("defaults-prefix", missing_runtime)
+  | 1 -> ("defaults-run",    missing_runtime)
+  | 3 -> ("defaults-prefix", failed_binder)
+  | 4 -> ("defaults-run",    failed_binder)
+  | 5 -> ("defaults-prefix", surplus)
+  | 6 -> ("defaults-run",    surplus)
+  | 8 -> ("defaults-prefix", empty_runtime)
+  | 9 -> ("defaults-run",    empty_runtime)
+  | _ -> fail "missing bind case"
+
+let binder_step : string -> string -> bind_case -> () / async, fail str, process :=
+  | tool trial probe -> (
     let out   := "${trial}out";
     let child :=
       redirected "${out}" tool
         |> with_argument "--bind"
         |> with_argument "${trial}"
         |> with_input "s\u{0}c";
-    let expected := match i with
-      | n when n < 3 -> (
+    let expected := match probe with
+      | missing_runtime -> (
         expect_output
           child "bind producer" 1 "cannot copy ${trial}defaults-runtime.lyr\n";
         ""
       )
-      | n when n < 6 -> (
+      | failed_binder   -> (
         expect_output child "bind consumer" 37 "";
         "r\u{0}t\n\ns\u{0}c"
       )
-      | _ -> (
+      | empty_runtime   -> (
+        expect_output child "bind empty runtime" 0 "";
+        "\ns\u{0}c"
+      )
+      | surplus -> (
         expect_output (child |> with_argument "extra") "bind arity" 1 "";
         ""
       );
