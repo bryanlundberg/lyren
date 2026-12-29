@@ -96,7 +96,7 @@ let {pub} groups :
     when link ≤ end ∧ from ≤ end ∧ end ≤ slice.len html -> (
       let (open, close, stop) := links;
       let (head, sep, first) := titles;
-      match heading html head from end with
+      match locate html head from end with
         | none -> (
           match left with
             | 0 -> marker html stop link end
@@ -117,11 +117,11 @@ let {pub} groups :
     )
   | _ _ _ _ _ _ _ -> false
 
-let heading : bytes -> bytes -> u32 -> u32 -> option u32 / diverge :=
-  | html head i end when i < end ∧ i < slice.len html -> (
-    match u32 html[i] with
-      | 60 when marker html head i end -> some i
-      | _                              -> heading html head (i + 1) end
+let locate : bytes -> bytes -> u32 -> u32 -> option u32 / diverge :=
+  | html token i end when i < end ∧ i < slice.len html ∧ 0 < slice.len token -> (
+    match html[i] with
+      | c when decide_bool (c = token[0]) ∧ marker html token i end -> some i
+      | _ -> locate html token (i + 1) end
   )
   | _ _ _ _ -> none
 
@@ -230,18 +230,18 @@ let progress := (
 )
 
 let {pub} references :
-  bytes -> (bytes, bytes, bytes) -> (bytes, bytes) -> u32 ->
+  bytes -> (bytes, bytes, bytes) -> (bytes, bytes, bytes, bytes) -> u32 ->
     option (u32, u32, u32) / diverge :=
   | html tags links end when end ≤ slice.len html ->
     scan_links html tags links 0 end outside (0, 0, 0)
   | _ _ _ _ -> none
 
 let scan_links :
-  bytes -> (bytes, bytes, bytes) -> (bytes, bytes) -> u32 -> u32 -> progress ->
-    (u32, u32, u32) -> option (u32, u32, u32) / diverge :=
+  bytes -> (bytes, bytes, bytes) -> (bytes, bytes, bytes, bytes) -> u32 -> u32 ->
+    progress -> (u32, u32, u32) -> option (u32, u32, u32) / diverge :=
   | html tags links i end state totals when i < end ∧ i < slice.len html -> (
     let (row, close, anchor) := tags;
-    let (local, external) := links;
+    let (local, external, middle, finish) := links;
     let (a, b, both) := totals;
     let j := i + 1;
     match u32 html[i] with
@@ -256,10 +256,11 @@ let scan_links :
           | _       -> scan_links html tags links j end outside totals
       )
       | 104 when marker html local i end -> (
+        let valid := section html middle finish (i + slice.len local) end;
         match state with
-          | opened when follows html anchor i ->
+          | opened when follows html anchor i ∧ valid ->
             scan_links html tags links j end example (a + 1, b, both)
-          | _                                 -> none
+          | _                                         -> none
       )
       | 104 when marker html external i end ∧ follows html anchor i -> (
         match state with
@@ -272,3 +273,52 @@ let scan_links :
   )
   | _ _ _ _ _ outside totals -> some totals
   | _ _ _ _ _ _ _            -> none
+
+// Section numbers are decimal 1 through 44. The visible chapter number
+// must end with the same digits as the fragment in the href.
+let section : bytes -> bytes -> bytes -> u32 -> u32 -> bool / diverge :=
+  | html middle close start end when start < end -> (
+    let stop  := quote html start end;
+    let width := stop - start;
+    let label := stop + slice.len middle;
+    match width with
+      | _
+        when valid_number html start width
+          ∧ marker html middle stop end
+          ∧ width ≤ end - label
+          ∧ same_path html start label width -> marker html close (label + width) end
+      | _ -> false
+  )
+  | _ _ _ _ _ -> false
+
+let valid_number : bytes -> u32 -> u32 -> bool :=
+  | html at width when at < slice.len html -> (
+    let first := u32 html[at];
+    match width with
+      | 1 -> 49 ≤ first ∧ first ≤ 57
+      | 2 when 49 ≤ first ∧ first ≤ 52 ∧ at + 1 < slice.len html -> (
+        let last := u32 html[at + 1];
+        48 ≤ last ∧ last ≤ 57 ∧ (first - 48) * 10 + (last - 48) ≤ 44
+      )
+      | _                                                        -> false
+  )
+  | _ _ _ -> false
+
+// The example and the trait must belong to the sampled entry itself.
+let {pub} example_links :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool / diverge :=
+  | html close local method start end when end ≤ slice.len html -> (
+    match locate html close start end with
+      | some stop -> linked html local method start stop
+      | none      -> false
+  )
+  | _ _ _ _ _ _ -> false
+
+let linked : bytes -> bytes -> bytes -> u32 -> u32 -> bool / diverge :=
+  | html local method start stop -> match locate html local start stop with
+    | some at -> (
+      match locate html method (at + slice.len local) stop with
+        | some _ -> true
+        | none   -> false
+    )
+    | none    -> false
