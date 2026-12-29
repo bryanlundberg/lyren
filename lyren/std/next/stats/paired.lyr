@@ -1,0 +1,106 @@
+// env.std.stats.paired: two readings taken together, one pair at a time.
+// Keep the two ordinary samples and the sum of the products of distances
+// from the first pair. No operation keeps a row or allocates.
+let env.core.(
+  arith.(ieee),
+  mem.(ref),
+  num.(f64),
+  option.(none, option, some),
+)
+let env.std.(num.wide, stats, stats.(drawn, extent, sample, whole))
+
+let {pub} readings := (
+  x            : sample,
+  y            : sample,
+  first_x      : f64,
+  first_y      : f64,
+  products     : f64,
+  products_low : f64,
+)
+
+let {pub} empty : () -> readings :=
+  | () ->
+    readings (
+      x            := stats.empty (),
+      y            := stats.empty (),
+      first_x      := 0,
+      first_y      := 0,
+      products     := 0,
+      products_low := 0
+    )
+
+// Both counts advance together. As for stats.add, the next count must fit.
+let {pub} add : f64 -> f64 -> ref readings -> readings :=
+  | x y s -> (
+    let (a, b) := match s.x.count with
+      | 0 -> (x, y)
+      | _ -> (s.first_x, s.first_y);
+    let dx := wide.sum x (0 - a);
+    let dy := wide.sum y (0 - b);
+    let (h, l) := wide.plus (s.products, s.products_low) (wide.times dx dy);
+    readings (
+      x            := stats.add x s.x,
+      y            := stats.add y s.y,
+      first_x      := a,
+      first_y      := b,
+      products     := h,
+      products_low := l
+    )
+  )
+
+// Divide by the same count as for variance.
+let {pub} covariance : extent -> ref readings -> option f64 :=
+  | _ s when s.x.count = 0     -> none
+  | drawn s when s.x.count = 1 -> none
+  | kind s -> (
+    let n := match kind with
+      | whole -> s.x.count
+      | drawn -> s.x.count - 1;
+    some (wide.near (centered s |> wide.over (wide.of_u64 n)))
+  )
+
+// For offsets u and v from any fixed pair, the sum of centered
+// products is sum(u*v) - sum(u)*sum(v)/n. Subtract before dividing
+// so integral data can cancel exactly even when the means repeat.
+let centered : ref readings -> (f64, f64) :=
+  | s -> (
+    let n := wide.of_u64 s.x.count;
+    let a := shifted s.first_x s.x;
+    let b := shifted s.first_y s.y;
+    (s.products, s.products_low)
+      |> wide.times n
+      |> wide.less (wide.times a b)
+      |> wide.over n
+  )
+
+// Sum of the differences from a, retaining the low part of the sum.
+let shifted : f64 -> ref sample -> (f64, f64) :=
+  | a x -> (x.sum, x.sum_low) |> wide.less (wide.times (a, 0) (wide.of_u64 x.count))
+
+// Take the roots separately. Their product can fit while the
+// product of the two spreads overflows or vanishes.
+let {pub} correlation : ref readings -> option f64 :=
+  | s when s.x.count < 2 -> none
+  | s when ieee.equal s.x.spread 0 ∨ ieee.equal s.y.spread 0 -> none
+  | s -> (
+    let x := wide.root (s.x.spread, s.x.spread_low);
+    let y := wide.root (s.y.spread, s.y.spread_low);
+    let r := wide.near (centered s |> wide.over (wide.times x y));
+    match r with
+      | _ when 1 < r  -> some 1
+      | _ when r < -1 -> some (-1)
+      | _             -> some r
+  )
+
+// The fitted y at x on the least squares line. Evaluate around the
+// mean to avoid cancellation with a large intercept.
+let {pub} predict : f64 -> ref readings -> option f64 :=
+  | _ s when s.x.count < 2           -> none
+  | _ s when ieee.equal s.x.spread 0 -> none
+  | x s -> (
+    let slope := centered s |> wide.over (s.x.spread, s.x.spread_low);
+    let total := (s.y.sum, s.y.sum_low) |> wide.less (wide.times slope (shifted x s.x));
+    some (wide.near (total |> wide.over (wide.of_u64 s.x.count)))
+  )
+
+let env.module := env.std.stats.paired

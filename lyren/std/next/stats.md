@@ -83,6 +83,56 @@ excess reading in a nearly balanced pair of opposite ratings. A pair of
 numbers still has limited precision. With nearly equal counts of adjacent
 ratings, the stored sum can give a mean at either neighbor.
 
+## Paired readings
+
+Use `env.std.stats.paired` when two observations belong together. In a
+[calibration](../../../tests/next/stats/calibration.lyr), ticks on one clock
+are near 2^40 and readings on another are twice as large. The mean of
+the rounded products equals the product of the means, yet the covariance
+of the clocks is 10. Subtracting the first pair before multiplying keeps
+the small differences.
+
+```lyren
+let env.std.(stats, stats.paired)
+
+let main :=
+  | () -> (
+    let s :=
+      paired.empty ()
+        |> paired.add 1 2
+        |> paired.add 2 3
+        |> paired.add 3 5;
+    (paired.covariance stats.whole s, paired.predict 4 s)
+  )
+```
+
+Here the whole covariance is 1. The least squares line has slope 3/2
+and intercept 1/3, giving 19/3 at four.
+
+| Operation | Result |
+| --- | --- |
+| `empty ()` | No readings |
+| `add x y s` | Both samples updated with the new pair, while the count fits in a u64 |
+| `covariance extent s` | Sum of centered products divided by the same count as for variance |
+| `correlation s` | Pearson correlation, from -1 to 1 |
+| `predict x s` | Fitted y at x, minimizing the sum of squared vertical errors |
+
+The fields `s.x` and `s.y` are ordinary samples. Use the same minimum
+counts for covariance as for variance. Correlation and prediction need
+at least two pairs and a varying x. A constant y has no correlation but
+predicts that constant. Missing results give `none`. Nonfinite readings
+give NaN for defined queries. See the [edge cases](../../../tests/next/stats/paired_edges.lyr).
+
+For offsets u and v from the first pair, the sum of centered products
+is `(n * sum(u*v) - sum(u) * sum(v)) / n`. Keep both parts of each
+sum and product. Divide by the product of the separate square roots of
+the spreads for correlation, so a product of two large spreads need
+never fit. For prediction divide the centered sum by the x spread to
+find the slope, then evaluate around the means. This takes constant
+space with the same input range as a single sample. Products of mixed
+sign can still lose precision near cancellation, and extrapolation can
+leave the range of an `f64`.
+
 ## Checks
 
 [many.lyr](../../../tests/next/stats/many.lyr) compares 240 rows of up to 34 numbers

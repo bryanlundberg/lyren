@@ -393,8 +393,7 @@ root x * root x ≤ x < (root x + 1) * (root x + 1)
 digits x ≤ n + 1 if and only if x < power (n + 1) 10
 ```
 
-The [modules](../../std/next/README.md#numbers) have laws for every pair of
-[u8](../../../tests/next/num/unsigned_laws.lyr) and [i8](../../../tests/next/num/signed_laws.lyr) values.
+The [modules](../../std/next/README.md#numbers) have laws for every pair of [u8](../../../tests/next/num/unsigned_laws.lyr) and [i8](../../../tests/next/num/signed_laws.lyr) values.
 
 ## Storage, text and services
 
@@ -433,6 +432,7 @@ See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/n
 | [num.interval.over](../../std/next/exact.md#intervals) | ref interval y, ref interval x | result interval cause, the tight bounds of x / y, by_zero for an invalid ratio or zero in y, out_of_range for an unrepresentable bound |
 | [num.dual.wide_times, wide_over](../../std/next/math.md#slopes) | ref dual y, ref dual x | dual with the f64 product or quotient and a slope from scaled products with their low parts |
 | [stats.repeated](../../std/next/stats.md#frequency-counts) | u64 n, f64 x | sample, empty for zero, otherwise n copies of x with zero spread in range or NaN for nonfinite x |
+| [stats.paired](../../std/next/stats.md#paired-readings) | empty (), add x y, covariance extent, correlation, predict x | add to readings while the count fits u64. Queries borrow readings and return option f64. Covariance uses the variance divisor, Pearson correlation needs two varying samples, least squares prediction needs varying x |
 | [stats.combine](../../std/next/stats.md#combining-batches) | ref sample, ref sample | option sample, pooling both batches with empty as identity and none on count overflow |
 | proof.decide | decision evidence for P | decision P, one of the two checked alternatives |
 

@@ -60,7 +60,7 @@ the module header that gives its import path.
 | [num/dual.lyr](num/dual.lyr) and [math/term.lyr](math/term.lyr) | `env.std.num.dual` and `env.std.math.term`, see [slopes](math.md#slopes) |
 | [math/pi.lyr](math/pi.lyr) | `env.std.math.pi`, see [digits of pi](math.md#digits-of-pi) |
 | [num/wide.lyr](num/wide.lyr) | `env.std.num.wide`, see [pairs](math.md#pairs) |
-| [stats.lyr](stats.lyr) | `env.std.stats`, see [statistics](stats.md) |
+| [stats.lyr](stats.lyr) and [stats/paired.lyr](stats/paired.lyr) | `env.std.stats` for [samples](stats.md) and [paired readings](stats.md#paired-readings) |
 | [hash.lyr](hash.lyr) | `env.std.hash`, see [hashes](hash.md) |
 | [derive.lyr](derive.lyr) | `env.std.derive`, see [functions that fields tell](derive.md) |
 | [encoding/hex.lyr](encoding/hex.lyr), [encoding/base64.lyr](encoding/base64.lyr) and [encoding/html.lyr](encoding/html.lyr) | `env.std.encoding.hex`, see [hexadecimal digits](encoding.md#hexadecimal-digits), `env.std.encoding.base64`, see [Base64](encoding.md#base64), and `env.std.encoding.html`, see [texts inside of HTML](encoding.md#texts-inside-of-html) |
