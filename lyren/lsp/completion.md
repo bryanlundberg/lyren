@@ -17,6 +17,11 @@ those about [a name](README.md#sources-in-the-full-dialect) do. With `)` behind 
 is `count` and `counter`. A name that introduces something has no list, and neither has
 the label or the member of a record.
 
+Inside a name, only the letters before the cursor select the candidates. Each
+item has a `textEdit` replacing the whole name, with both columns in UTF-16
+units. For example, choosing `counter` after `coun` in `count` replaces the
+final `t` too. At the end of a name the editor gets the label and kind alone.
+
 Two clauses can bind the same name with different spellings. For instance, one
 can write `é` as a single scalar and the other as `e` followed by a combining
 accent. References use [NFC identity](../.x/spec/03-syntax.md) within each clause.

@@ -19,9 +19,12 @@ let env.s0.mem.(alloc, bytes, get, size)
 // name yet, and the names of these locals from the innermost one on.
 let completion_base : u32 := occurrence_base + syntax_end_step * occurrence_stride
 
-let completion_locals : u32 := completion_base + 12
+// The line and columns of the name to replace. A zero end means no edit.
+let replacement_range := completion_base + 12
 
-let completion_size : u32 := 12 + elaborate_binding_limit * 4
+let completion_locals : u32 := replacement_range + 12
+
+let completion_size : u32 := 24 + elaborate_binding_limit * 4
 
 // The skipped candidates form a stack, with positions counted from one.
 // A spelling records its most recent position amongst the names looked up.
@@ -55,10 +58,27 @@ let completion_result : bytes -> u32 -> u32 -> u32 :=
     match written with
       | no_name -> say_no_candidates request
       | name_at start -> (
+        let _     := keep_range b g request start cursor;
         let _     := say_opening request;
         let whole := offer b e g request start cursor 0 steps;
         say_closing request whole
       )
+  )
+
+// Only a cursor inside the name leaves a suffix. Count UTF-16 units once
+// for the whole list, including the part behind the cursor.
+let keep_range : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b g request start cursor -> (
+    let end := start + length_at g start;
+    match request with
+      | 67 when cursor < end -> (
+        let (_, line, from) := advance b 0 start 0 0;
+        let (_, _, to)      := advance b start end line from;
+        let _ := store_word g replacement_range line;
+        let _ := store_word g (replacement_range + 4) from;
+        store_word g (replacement_range + 8) to
+      )
+      | _                    -> 0
   )
 
 // The name that ends at the cursor or holds it, unless it introduces something.
@@ -230,7 +250,7 @@ let offer_row :
     | _ -> (
       let end := word_end row at;
       let _   := match word_offered b e g row at (end - at) start cursor with
-        | true  -> say_word g request row at end
+        | true  -> say_item g request row at end "word" 14
         | false -> 0;
       offer_row b e g request start cursor row (end + 1) (steps - 1)
     )
@@ -300,16 +320,38 @@ let say_closing : u32 -> bool -> u32 :=
 let say_candidate : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b g request name kind -> (
     let (word, code) := candidate_kind kind;
-    let _ := say_head g request;
-    let _ := say_source b (node_start b name) (node_end b name);
-    say_tail request word code
+    let at  := syntax_source_base + node_start b name;
+    let end := syntax_source_base + node_end   b name;
+    say_item g request b at end word code
   )
 
-let say_word : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
-  | g request row at end -> (
+// Both a source name and a prelude word use their label as the replacement.
+let say_item : bytes -> u32 -> bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | g request row at end word code -> (
     let _ := say_head g request;
     let _ := say_row row at end;
-    say_tail request "word" 14
+    match request with
+      | 67 -> (
+        let _  := say_text "\",\"kind\":" 0;
+        let _  := say_decimal code;
+        let to := load_word g (replacement_range + 8);
+        match to with
+          | 0 -> write 125
+          | _ -> (
+            let line := load_word g replacement_range;
+            let from := load_word g (replacement_range + 4);
+            let _    := say_text ",\"textEdit\":{\"range\":" 0;
+            let _    := say_range line from line to;
+            let _    := say_text ",\"newText\":\"" 0;
+            let _    := say_row row at end;
+            say_text "\"}}" 0
+          )
+      )
+      | _  -> (
+        let _ := write 32;
+        let _ := say_text word 0;
+        write 10
+      )
   )
 
 let say_head : bytes -> u32 -> u32 :=
@@ -322,28 +364,7 @@ let say_head : bytes -> u32 -> u32 :=
     )
     | _  -> 0
 
-let say_tail : u32 -> bytes -> u32 -> u32 :=
-  | request word code -> match request with
-    | 67 -> (
-      let _ := say_text "\",\"kind\":" 0;
-      let _ := say_decimal code;
-      write 125
-    )
-    | _  -> (
-      let _ := write 32;
-      let _ := say_text word 0;
-      write 10
-    )
-
 // A name has no byte that JSON escapes.
-let say_source : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match i with
-    | _ when i = end -> 0
-    | _ -> (
-      let _ := write (source_byte b i);
-      say_source b (i + 1) end
-    )
-
 let say_row : bytes -> u32 -> u32 -> u32 :=
   | row at end -> match at with
     | _ when at = end -> 0
