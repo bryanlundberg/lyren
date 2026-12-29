@@ -41,7 +41,9 @@ let refuse : bytes -> u32 :=
 
 let learn : bytes -> u32 :=
   | region -> (
-    let rows := history_text region 0 10 |> read_rows;
+    let text := history_text region 0 10;
+    let _    := check_history text;
+    let rows := rows_from text 0 [] true;
     let _    := print.text heading;
     let _    := print.text advice;
     show_rows (read_log region rows)
@@ -70,39 +72,66 @@ let history_text : bytes -> u32 -> u32 -> bytes :=
       )
   )
 
-let row := new (name : bytes, time : u32, rate : u32)
+// The learner owns each row. Keep its two numbers in one buffer so a
+// measurement can update them without copying the list up to that row.
+let row := new (name : bytes, numbers : bytes)
 
-let read_rows : bytes -> [row] :=
+// Ordering only needs validation. It looks up just the tasks in the plan.
+let check_history : bytes -> u32 :=
   | text -> match history.wrong_line text with
-    | 0 -> rows_from text 0
+    | 0 -> 0
     | n -> (
       let _ := print.text    "Expected NAME, MILLISECONDS and RATE with tabs in line ";
       let _ := print.decimal n;
-      let _ := refuse ".";
-      []
+      refuse "."
     )
 
-let rows_from : bytes -> u32 -> [row] :=
-  | text at -> match true with
-    | _ when at = size text      -> []
-    | _ when get (text, at) = 35 -> rows_from text (scan.next_line text at)
+// A strictly increasing prefix has no duplicate names, so read its numbers
+// in place. After the first inversion or tie keep the first occurrence of
+// each name, as history.known does for the scheduler.
+let rows_from : bytes -> u32 -> [row] -> bool -> [row] :=
+  | text at rows sorted -> match true with
+    | _ when at = size text      -> in_order rows []
+    | _ when get (text, at) = 35 -> rows_from text (scan.next_line text at) rows sorted
     | _ -> (
-      let name := slice at (scan.until 9 text at) text;
-      let (time, rate) := history.known text name;
-      [row (name := name, time := time, rate := rate),
-       ..rows_from text (scan.next_line text at)]
+      let tab    := scan.until 9 text at;
+      let name   := slice at tab text;
+      let unique := match sorted with
+        | false -> false
+        | true  -> follows rows name;
+      let (time, rate) := match unique with
+        | true  -> (
+          let (ms, gap) := history.number_at text (tab + 1) 0;
+          let (rate, _) := history.number_at text (gap + 1) 0;
+          (ms, rate)
+        )
+        | false -> history.known text name;
+      let one := new_row name time rate;
+      rows_from text (scan.next_line text at) [one, ..rows] unique
     )
+
+let in_order : [row] -> [row] -> [row] :=
+  | rows result -> match rows with
+    | []            -> result
+    | [one, ..rest] -> in_order rest [one, ..result]
+
+let follows : [row] -> bytes -> bool :=
+  | rows name -> match rows with
+    | [] -> true
+    | [row (name := previous, ..), .._] -> match texts previous name with
+      | less -> true
+      | _    -> false
 
 let show_rows : [row] -> u32 :=
   | rows -> match rows with
     | [] -> 0
     | [first, ..rest] -> (
-      let row (name := name, time := time, rate := rate) := first;
+      let row (name := name, numbers := values) := first;
       let _ := print.text name;
       let _ := write 9;
-      let _ := print.decimal time;
+      let _ := print.decimal (get4 (values, 0));
       let _ := write 9;
-      let _ := print.decimal rate;
+      let _ := print.decimal (get4 (values, 4));
       let _ := write 10;
       show_rows rest
     )
@@ -127,12 +156,13 @@ let skip_line : u32 -> u32 :=
 // one.
 let taught : bytes -> u32 -> [row] -> [row] :=
   | region n rows -> (
-    let at   := said_at region n;
-    let said := slice (at + size passed_mark) n region;
+    let at := said_at region n;
     match true with
       | _ when n < at + 10 -> rows
-      | _ when find.is_at passed_mark region at -> moved_by true  said rows
-      | _ when find.is_at failed_mark region at -> moved_by false said rows
+      | _ when find.is_at passed_mark region at ->
+        moved_by true (slice (at + 10) n region) rows
+      | _ when find.is_at failed_mark region at ->
+        moved_by false (slice (at + 10) n region) rows
       | _                                       -> rows
   )
 
@@ -142,16 +172,20 @@ let failed_mark : bytes := "  Failed  "
 
 // The index behind a time such as 2026-12-28T12:00:01.0000001Z and a space, or 0.
 let said_at : bytes -> u32 -> u32 :=
-  | region n -> (
-    let zone := scan.until 90 region 0;
-    match true with
-      | _ when 40 < zone    -> 0
-      | _ when n < zone + 2 -> 0
-      | _ when get (region, zone + 1) = 32 -> match get (region, 0) - 48 < 10 with
-        | true  -> zone + 2
-        | false -> 0
-      | _                                  -> 0
-  )
+  | region n -> match true with
+    | _ when n < 2 -> 0
+    | _ when get (region, 0) - 48 < 10 -> after_zone region n 1
+    | _                                -> 0
+
+// A local log can have no Z at all. Never scan the rest of the 64 KiB buffer.
+let after_zone : bytes -> u32 -> u32 -> u32 :=
+  | region n i -> match true with
+    | _ when 40 < i    -> 0
+    | _ when n < i + 2 -> 0
+    | _ when get (region, i) = 90 -> match get (region, i + 1) with
+      | 32 -> i + 2
+      | _  -> 0
+    | _                           -> after_zone region n (i + 1)
 
 // A log is a text of the branch that CI ran, so a line that does not fit says nothing.
 let moved_by : bool -> bytes -> [row] -> [row] :=
@@ -162,7 +196,7 @@ let moved_by : bool -> bytes -> [row] -> [row] :=
       let time := milliseconds said (at + 4);
       match true with
         | _ when time = history.number_limit -> rows
-        | _ when can_be_name name            -> moved_in rows name passed time
+        | _ when can_be_name name            -> moved_in rows rows name passed time
         | _                                  -> rows
     )
 
@@ -181,39 +215,63 @@ let can_be_name : bytes -> bool :=
     | _ when get (name, 0) = 35 -> false
     | _                         -> scan.until 9 name 0 = size name
 
-// The rows stay in the order of the names, so a change of one is a change of one line.
-let moved_in : [row] -> bytes -> bool -> u32 -> [row] :=
-  | rows name passed time -> match rows with
-    | [] -> [first_row name passed time]
+// Stop at the first equal or greater name, including for a hand-edited
+// history. Only a new name needs another pass to rebuild the prefix.
+let moved_in : [row] -> [row] -> bytes -> bool -> u32 -> [row] :=
+  | all rows name passed time -> match rows with
+    | [] -> insert all [] (first_row name passed time)
     | [one, ..rest] -> (
-      let row (name := other, ..) := one;
+      let row (name := other, numbers := values) := one;
       match texts name other with
-        | equal   -> [moved one passed time, ..rest]
-        | less    -> [first_row name passed time, ..rows]
-        | greater -> [one, ..moved_in rest name passed time]
+        | equal   -> (
+          let _ := move values passed time;
+          all
+        )
+        | less    -> insert all [] (first_row name passed time)
+        | greater -> moved_in all rest name passed time
+    )
+
+let insert : [row] -> [row] -> row -> [row] :=
+  | rows before one -> match rows with
+    | [] -> in_order before [one]
+    | [head, ..rest] -> (
+      let row (name := name, ..) := one;
+      let row (name := other, ..) := head;
+      match texts name other with
+        | greater -> insert rest [head, ..before] one
+        | _       -> in_order before [one, ..rows]
     )
 
 let first_row : bytes -> bool -> u32 -> row :=
   | name passed time -> (
-    let start := row (name := name, time := time, rate := history.unknown_rate);
-    moved start passed time
+    let start := new_row name time history.unknown_rate;
+    let row (numbers := values, ..) := start;
+    let _ := move values passed time;
+    start
+  )
+
+let new_row : bytes -> u32 -> u32 -> row :=
+  | name time rate -> (
+    let values := alloc 8;
+    let _      := put4 (values, 0, time);
+    let _      := put4 (values, 4, rate);
+    row (name := name, numbers := values)
   )
 
 // Go a quarter of the way to the new time and a 32nd of the way to the new outcome, so
 // the last 32 runs count about as much as all before them. A task that fails ends
 // early, which says nothing about its time. No task is sure to pass: a pass counts as a
 // thousandth of a failure.
-let moved : row -> bool -> u32 -> row :=
-  | one passed time -> (
-    let row (name := name, time := old, rate := rate) := one;
+let move : bytes -> bool -> u32 -> u32 :=
+  | values passed time -> (
+    let old  := get4 (values, 0);
+    let rate := get4 (values, 4);
     match passed with
-      | true  -> row (
-        name := name,
-        time := (3 * old + time) / 4,
-        rate := (31 * rate + 1000) / 32,
+      | true  -> (
+        let _ := put4 (values, 0, (3 * old + time) / 4);
+        put4 (values, 4, (31 * rate + 1000) / 32)
       )
-      | false ->
-        row (name := name, time := old, rate := (31 * rate + 1000000) / 32)
+      | false -> put4 (values, 4, (31 * rate + 1000000) / 32)
   )
 
 // The steps from the last one to the first. A step names those that it waits for, all
@@ -224,7 +282,7 @@ let order : bytes -> u32 :=
   | region -> (
     let steps   := read_steps region [];
     let text    := history_text region 0 10;
-    let _       := read_rows text;
+    let _       := check_history text;
     let count   := length_of steps 0;
     let chains  := alloc (4 * count);
     let chances := alloc (4 * count);

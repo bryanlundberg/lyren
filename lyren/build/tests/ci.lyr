@@ -2,7 +2,7 @@
 // run, so the expected reports have an N in their place.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, size)
 
 let ci_checks : u32 -> u32 -> u32 :=
   | dir driver -> (
@@ -12,6 +12,7 @@ let ci_checks : u32 -> u32 -> u32 :=
     let _    := stops_early driver work;
     let _    := runs_every_step driver work;
     let _    := learns driver work;
+    let _    := many_rows driver work;
     let _    := refuses_rows driver work;
     let _    := starts_empty driver work;
     mixed_after_plan driver dir
@@ -80,6 +81,35 @@ let learns : u32 -> u32 -> u32 :=
     let want := file (literal "lyren/build/tests/ci/learned.txt");
     ensure (same (file path) want) (bytes "lyr ci learned something else.\n")
   )
+
+// A long history used to exhaust the stack even with a tiny plan. Learn
+// a new task and revise a late one. A duplicate after a different name
+// keeps the initial numbers of its first occurrence.
+let many_rows : u32 -> u32 -> u32 :=
+  | driver work -> (
+    let path  := join work (literal "lyr.ci");
+    let rows  := alloc (2048 * 12);
+    let _     := fill_history rows (literal "\t5\t1000\n") 0;
+    let last  := literal "quick\t20\t2000\nz\t1\t2\nquick\t50\t600\n";
+    let _     := save path (append (literal rows) last);
+    let _     := command work (append driver (literal "\tci\tfirst\t--jobs\t1"));
+    let _     := command work (append driver (literal "\tci\t--learn\tpushed.log"));
+    let new   := buffer (file path);
+    let added := "\n3047\t5\t1000\nbroken\t9999\t40937\n";
+    let tail  := "\nquick\t30\t1968\nz\t1\t2\nquick\t20\t2000\n";
+    let _     := ensure (contains new 0 added) "Missing late insertion.\n";
+    ensure (contains new 0 tail) "Wrong repeated task.\n"
+  )
+
+// Four decimal digits and eight bytes for the two numbers and separators.
+let fill_history : bytes -> u32 -> u32 -> u32 :=
+  | rows suffix i -> match i with
+    | 2048 -> 0
+    | _    -> (
+      let _ := read_store (digits (1000 + i) + 4) rows (i * 12) 4;
+      let _ := read_store (suffix + 4) rows (i * 12 + 4) 8;
+      fill_history rows suffix (i + 1)
+    )
 
 // A run and a lesson both name the line, and the file stays as it is.
 let refuses_rows : u32 -> u32 -> u32 :=

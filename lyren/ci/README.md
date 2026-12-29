@@ -60,7 +60,14 @@ the name of a task, the milliseconds that it takes and how many of a million run
 fails, with tabs between them. A task without a line counts as one that takes five seconds
 and fails once in a hundred runs. Without the file all do, and `lyr ci` works as well.
 
-From it the [filter](ci.lyr) gives each step two numbers, and a lane takes the step with
+The scheduler validates the whole file and looks up the tasks in the plan.
+For repeated names the first row supplies the initial numbers. Keep names in
+strictly increasing byte order for faster learning. The learner reads those
+rows once, then updates each measured task in place. An out-of-order name or
+a duplicate makes it look up initial numbers from the start for the remaining
+rows.
+
+The [filter](ci.lyr) gives each step two numbers, and a lane takes the step with
 the largest one that can start:
 
 - **Every second lane, from the first on,** takes the step that is the most likely to
