@@ -147,8 +147,11 @@ five words and eight need one each. The group takes 13 words of the
 [40 available](products.lyr).
 
 The generator walks nested groups in input order. The first [retry record](taken.lyr)
-of a match names a row of widths. Each increase of their sum costs another
-record. See [625–626](../.x/tests/ownership/sharing/join_slots.lyr) for
+of a match names a row of widths. When two tagged arms disagree, the generator
+[measures the remaining arms](one_of.lyr) before retrying with their combined
+widths. In [RUN.UNIT.645](../.x/tests/evaluation/units/task_results.lyr) six
+matches use twelve records in all. Retrying at every wider arm used up all
+32 before the last match finished. See [625–626](../.x/tests/ownership/sharing/join_slots.lyr) for
 different handle types and a third arm that widens the first two. In
 [633](../.x/tests/ownership/sharing/contents.lyr), a later arm widens the
 sibling after a race even though the widest child stays the same size.

@@ -417,8 +417,9 @@ let lower_choice :
     let _      := store_word g 112 checked;
     let around := open_places g;
     let (reached, past) := enter_wrapper g direct status value;
-    let ty :=
-      lower_arms g b first subject operand first value checked checked number false;
+    let choice := match_choice g first (load_word g generate_taken_base);
+    let ty := lower_arms g b first choice subject operand first value checked checked
+      number false 0;
     let _ := cut_arms g past;
     let _ := leave_wrapper g direct false status value reached past;
     let _ := store_word g 100 marked;
@@ -437,21 +438,23 @@ let lower_choice :
 // a value of a place, see one_of.lyr. first is the first arm. A none that nothing typed
 // fixes no type, so the arms after it are read as the first one. Where seen holds and
 // agreed is zero, only such nones came before, see after_nones.
+// The choice row stays the same for all arms. A pending retry carries the
+// offset of the first disagreement until every arm has given its widths.
 let lower_arms :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
-    bool -> u32 :=
-  | g b first subject operand clause value checked agreed number seen ->
+    u32 -> bool -> u32 -> u32 :=
+  | g b first choice subject operand clause value checked agreed number seen pending ->
     match clause with
       | 0 -> match true with
-        | _ when 0 < agreed -> agreed
-        | _ when seen       -> type_option
-        | _                 -> type_never
+        | _ when 0 < pending -> request_choice g first choice pending
+        | _ when 0 < agreed  -> agreed
+        | _ when seen        -> type_option
+        | _                  -> type_never
       | _ -> (
         let body := arm_body b clause;
         // A second pass may tell a leading none the option of this instance only.
         let final  := unwrapped b (sequence_value b body);
         let height := node_height b final;
-        let choice := match_choice g first (load_word g generate_taken_base);
         let _      := expect_arm g b (0 < choice) body agreed;
         let (_, payload) := pattern_parts b (child_of b clause);
         let _   := store_word g matched_name (bare_pattern b payload);
@@ -490,13 +493,21 @@ let lower_arms :
           | _ when is_result ty        -> lacking g lacking_handler    at
           | _ when unseen              -> lacking g lacking_expression at
           | _ when ty = type_never ->
-            lower_arms g b first subject operand next value checked agreed after seen
+            lower_arms g b first choice subject operand next value checked agreed
+              after seen pending
           | _ when guessed ->
-            lower_arms g b first subject operand next value checked 0 after true
-          | _ when needs_choice ty expected -> ask_choice g first choice ty expected at
+            lower_arms g b first choice subject operand next value checked 0
+              after true pending
+          | _ when needs_choice ty expected ->
+            match gather_choice g first choice ty expected at pending with
+              | 0     -> 0
+              | retry ->
+                lower_arms g b first choice subject operand next value checked expected
+                  after true retry
           | _ when checked_type g b body ty expected = 0 -> 0
           | _ ->
-            lower_arms g b first subject operand next value checked expected after true
+            lower_arms g b first choice subject operand next value checked expected
+              after true pending
       )
 
 // One arm runs in a group whose floor is the unwind stack as the match

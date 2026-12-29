@@ -84,30 +84,31 @@ let choice_slots : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       choice_slots g ty (index + 1) next total
     )
 
-// First try exact widths. Only a disagreement widens the row. Its total
-// grows with each change, so note_taken stops a retry that made no progress.
-let ask_choice : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g first choice ty expected at -> (
-    let words := match true with
-      | _ when choice = no_choice -> 0
-      | _ when group_word ty = 0  -> 0
-      | _ -> (
-        let total := choice + row_words;
-        let _     := choice_slots g ty 0 choice total;
-        let _     := choice_slots g expected 0 choice total;
-        get (g, total)
-      );
-    request_choice g first words at
-  )
+// Once two tagged groups disagree, measure the remaining arms in this
+// pass too. Return the first mismatch offset, or zero on failure.
+let gather_choice : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g first choice ty expected at pending -> match true with
+    | _ when choice = no_choice -> request_choice g first 0 at
+    | _ when group_word ty = 0  -> request_choice g first 0 at
+    | _ -> (
+      let total := choice + row_words;
+      let _     := choice_slots g ty 0 choice total;
+      let _     := choice_slots g expected 0 choice total;
+      match true with
+        | _ when row_words < get (g, total) -> lacking g lacking_expression at
+        | _ when pending = 0                -> at
+        | _                                 -> pending
+    )
 
+// The first request reserves the row. Later requests use the sum over
+// all arms. A repeated sum stops at note_taken.
 let request_choice : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g first words at -> (
-    let _ := match row_words < words with
-      | true  -> 0
-      | false -> (
-        let _ := store_word g (generate_taken_base + 4) first;
-        store_word g (generate_taken_base + 8) (keeps_choice + words)
-      );
+  | g first choice at -> (
+    let words := match choice with
+      | 0 -> 0
+      | _ -> get (g, choice + row_words);
+    let _ := store_word g (generate_taken_base + 4) first;
+    let _ := store_word g (generate_taken_base + 8) (keeps_choice + words);
     lacking g lacking_expression at
   )
 
