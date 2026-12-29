@@ -254,22 +254,7 @@ let run_request_stress : bytes -> u32 :=
 // Step 4 over-aligned (`align 16`) values inside `box` and `vec` with drop.
 let stress_req_align16 : bytes -> u32 :=
   | dir -> (
-    let s0  := "let header := (\n  magic : u32,\n  tag   : u8,\n)\n\n";
-    let s1  := "let hdr16 := layout (align 16) (layout c header)\n\n";
-    let s2  := "let main : () -> (u32, u32) / alloc, state, fail oom :=\n";
-    let s3  := "  | () -> (\n    let b := box (hdr16 (magic := 123, tag := 9));\n";
-    let s4  := "    let box hv := b;\n    let r := arena 7;\n";
-    let s5  := "    let hs : vec hdr16 := mut (vec.empty_in r ());\n";
-    let s6  := "    let _ := vec.push (hdr16 (magic := 40, tag := 2)) hs;\n";
-    let s7  := "    let _ := vec.push (hdr16 (magic := 60, tag := 5)) hs;\n";
-    let s8  := "    let _ := vec.push (hdr16 (magic := 80, tag := 8)) hs;\n";
-    let s9  := "    let top := match vec.pop hs with\n";
-    let sa  := "      | some h -> h.magic + u32 h.tag\n      | none   -> 0;\n";
-    let sb  := "    (hv.magic + u32 hv.tag, top + vec.capacity hs)\n  )\n";
-    let p0  := append_bytes (append_bytes s0 s1) (append_bytes s2 s3);
-    let p1  := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
-    let p2  := append_bytes (append_bytes s8 s9) (append_bytes sa sb);
-    let src := append_bytes (append_bytes p0 p1) p2;
+    let src := load_within 2048 (next_file "stress/req_align16.txt");
     let hdr := "coda 2 {\n  memory 1\n";
     run_native_prog_pages dir "coda-emit" "req_align16" src 1 hdr 0
       "value (132, 92)\n" ""
@@ -347,24 +332,7 @@ let stress_in_page : bytes -> bytes -> bytes -> bytes -> u32 :=
 // 64-element vec u32 (> 25 MiB total without reuse) in 2 pages (128 KiB).
 let stress_vec_reuse : bytes -> u32 :=
   | dir -> (
-    let s0  := "let fill : mut (vec u32) -> u32 -> () / alloc, state, diverge :=\n";
-    let s1  := "  | v i -> match i with\n    | 0 -> ()\n    | _ -> (\n";
-    let s2  := "      let _ := vec.push i v;\n      fill v (i - 1)\n    )\n\n";
-    let s3  := "let sum_v : slice u32 -> u32 -> u32 -> u32 / diverge :=\n";
-    let s4  := "  | xs i acc when i < slice.len xs -> sum_v xs (i + 1) (acc + xs[i])\n";
-    let s5  := "  | _ _ acc -> acc\n\n";
-    let s6  := "let loop : u32 -> u32 -> u32 / alloc, state, diverge :=\n";
-    let s7  := "  | n acc -> match n with\n    | 0 -> acc\n    | _ -> (\n";
-    let s8  := "      let r := arena 128;\n";
-    let s9  := "      let v : vec u32 := mut (vec.empty_in r ());\n";
-    let sa  := "      fill v 64;\n      let s := sum_v (vec.view v) 0 0;\n";
-    let sb  := "      loop (n - 1) (acc + s)\n    )\n\n";
-    let sc  := "let main : () -> u32 / alloc, state, diverge :=\n";
-    let sd  := "  | () -> loop 50000 0\n";
-    let p0  := append_bytes (append_bytes s0 s1) (append_bytes s2 s3);
-    let p1  := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
-    let p2  := append_bytes (append_bytes s8 s9) (append_bytes sa sb);
-    let src := append_bytes (append_bytes p0 p1) (append_bytes p2 (append_bytes sc sd));
+    let src := load_within 2048 (next_file "stress/vec_reuse.txt");
     let hdr := "coda 2 {\n  memory 2\n";
     run_native_prog_pages dir "coda-emit" "vec_reuse" src 2 hdr 0
       "value 104000000\n" ""
@@ -401,48 +369,10 @@ let box_reuse_source : bytes -> bytes :=
 // on unwind, and verify `vec.push` rolls back on flat-memory OOM.
 let stress_heap_oom : bytes -> u32 :=
   | dir -> (
-    let src := append_bytes (heap_oom_part1 0) (heap_oom_part2 0);
+    let src := load_within 2048 (next_file "stress/heap_oom.txt");
     let hdr := "coda 2 {\n  memory 1\n";
     run_native_prog_pages dir "coda-emit" "heap_oom" src 1 hdr 0
       "value (1, 42, 1)\n" ""
-  )
-
-let heap_oom_part1 : u32 -> bytes :=
-  | _ -> (
-    let s0 := "let drain : mut (vec (box (u64, u64, u64, u64))) -> u32 -> ";
-    let s1 := "u32 / alloc, state, diverge, fail oom :=\n  | v n -> (\n";
-    let s2 := "    let b := box (u64 n, u64 n, u64 n, u64 n);\n";
-    let s3 := "    match vec.push b v with\n";
-    let s4 := "      | ok _  -> drain v (n + 1)\n      | err _ -> n\n  )\n\n";
-    let s5 := "let exhaust_boxes : () -> u32 / alloc, state, diverge, fail oom :=\n";
-    let s6 := "  | () -> (\n    let r := arena 100000;\n";
-    let s7 := "    let v : vec (box (u64, u64, u64, u64)) := ";
-    let s8 := "mut (vec.empty_in r ());\n    drain v 0\n  )\n\n";
-    let p0 := append_bytes (append_bytes s0 s1) (append_bytes s2 s3);
-    let p1 := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
-    append_bytes (append_bytes p0 p1) s8
-  )
-
-let heap_oom_part2 : u32 -> bytes :=
-  | _ -> (
-    let s0 := "let fill_huge : mut (vec u64) -> u32 -> ";
-    let s1 := "u32 / alloc, state, diverge :=\n";
-    let s2 := "  | v n -> match vec.push (u64 n) v with\n";
-    let s3 := "    | ok _       -> fill_huge v (n + 1)\n";
-    let s4 := "    | err (_, _) -> vec.len v\n\n";
-    let s5 := "let main : () -> (u32, u32, u32) / alloc, state, diverge, fail oom :=\n";
-    let s6 := "  | () -> (\n    let caught := match with attempt (exhaust_boxes ()) ";
-    let s7 := "with\n      | err oom -> u32 1\n      | ok _    -> 0;\n";
-    let s8 := "    let fresh := box (u32 42);\n    let box fv := fresh;\n";
-    let s9 := "    let r2 := arena 100000;\n";
-    let sa := "    let v2 : vec u64 := mut (vec.empty_in r2 ());\n";
-    let sb := "    let kept := fill_huge v2 0;\n";
-    let sc := "    let ok_kept := match 0 < kept with\n      | true  -> u32 1\n";
-    let sd := "      | false -> 0;\n    (caught, fv, ok_kept)\n  )\n";
-    let p0 := append_bytes (append_bytes s0 s1) (append_bytes s2 s3);
-    let p1 := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
-    let p2 := append_bytes (append_bytes s8 s9) (append_bytes sa sb);
-    append_bytes (append_bytes p0 p1) (append_bytes p2 (append_bytes sc sd))
   )
 
 // Mutate next-coda to drop the dynamic shift guard and verify `shift_left 1 32`
@@ -509,19 +439,7 @@ let test_end_control : bytes -> u32 :=
 
 let stress_generic_turn : bytes -> u32 :=
   | dir -> (
-    let s0  := "let id : a -> a :=\n  | x -> x\n\n";
-    let s1  := "let step : (a -> a) -> u32 -> a -> a / diverge :=\n";
-    let s2  := "  | f n x -> match n with\n    | 0 -> x\n";
-    let s3  := "    | _ -> step f (n - 1) (f x)\n\n";
-    let s4  := "let rot3 : array u32 3 -> array u32 3 :=\n";
-    let s5  := "  | xs -> [xs[1], xs[2], xs[0]]\n\n";
-    let s6  := "let main : () -> (u32, i64) / diverge :=\n  | () -> (\n";
-    let s7  := "    let r := step rot3 1000000 [u32 10, 20, 30];\n";
-    let s8  := "    let v := step (| (x : i64) -> x + 1) 1000000 (i64 0);\n";
-    let s9  := "    (id r[1], id v)\n  )\n";
-    let p0  := append_bytes (append_bytes s0 s1) (append_bytes s2 s3);
-    let p1  := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
-    let src := append_bytes (append_bytes p0 p1) (append_bytes s8 s9);
+    let src := load_within 2048 (next_file "stress/generic_turn.txt");
     let hdr := "coda 2 {\n  memory 1\n  room 192\n";
     run_native_prog_expect dir "gen_turn1m" src hdr "value (30, 1000000)\n"
   )
@@ -560,51 +478,21 @@ let check_instance_reuse : bytes -> u32 :=
 
 let stress_layout_packed : bytes -> u32 :=
   | dir -> (
-    let s0  := "let header := (\n  magic : u32,\n  tag   : u8,\n)\n\n";
-    let s1  := "let hdr_p := layout packed header\n";
-    let s2  := "let hdr_a := layout (align 16) (layout c header)\n\n";
-    let s3  := "let main : () -> (u32, u32) / state :=\n  | () -> (\n";
-    let s4  := "    let a := cell (hdr_p (magic := 42, tag := 7));\n";
-    let s5  := "    let b := cell (hdr_a (magic := 100, tag := 9));\n";
-    let s6a := "    let xs := [hdr_p (magic := 1, tag := 2), ";
-    let s6  := append_bytes s6a "hdr_p (magic := 3, tag := 4)];\n";
-    let s7a := "    let p := (cell.get a).magic + u32 (cell.get a).tag + ";
-    let s7  := append_bytes s7a "xs[1].magic;\n";
-    let s8a := "    let q := (cell.get b).magic + u32 (cell.get b).tag + ";
-    let s8  := append_bytes s8a "u32 xs[0].tag;\n";
-    let s9  := "    (p, q)\n  )\n";
-    let p0  := append_bytes (append_bytes s0 s1) (append_bytes s2 s3);
-    let p1  := append_bytes (append_bytes s4 s5) (append_bytes s6 s7);
-    let src := append_bytes (append_bytes p0 p1) (append_bytes s8 s9);
+    let src := load_within 2048 (next_file "stress/layout_packed.txt");
     let hdr := "coda 2 {\n  memory 1\n  room 64\n";
     run_native_prog_expect dir "layout_packed" src hdr "value (52, 111)\n"
   )
 
 let stress_turn_10m : bytes -> u32 :=
   | dir -> (
-    let s0  := "let turn : u32 -> array u32 3 -> u32 / diverge :=\n";
-    let s1  := "  | n xs -> match n with\n    | 0 -> xs[1]\n";
-    let s2  := "    | _ -> turn (n - 1) [xs[1], xs[2], xs[0]]\n\n";
-    let s3  := "let main : () -> u32 / diverge :=\n";
-    let s4  := "  | () -> turn 10000000 [10, 20, 30]\n";
-    let src := append_bytes (append_bytes (append_bytes s0 s1) s2)
-      (append_bytes s3 s4);
+    let src := load_within 2048 (next_file "stress/turn_10m.txt");
     let hdr := "coda 2 {\n  memory 1\n  room 64\n";
     run_native_prog_expect dir "turn10m" src hdr "value 30\n"
   )
 
 let stress_cells_1m : bytes -> u32 :=
   | dir -> (
-    let s0  := "let step : u32 -> u32 -> u32 / state, diverge :=\n";
-    let s1  := "  | n acc -> match n with\n    | 0 -> acc\n    | _ -> (\n";
-    let s2  := "      let c := cell (n & 7);\n";
-    let s3  := "      let a := mut (stack.array u32 4);\n";
-    let s4  := "      a[1] := cell.get c;\n";
-    let s5  := "      step (n - 1) (acc + a[0] + a[1] + a[2] + a[3])\n    )\n\n";
-    let s6  := "let main : () -> u32 / state, diverge :=\n  | () -> step 1000000 0\n";
-    let src := append_bytes
-      (append_bytes (append_bytes s0 s1) (append_bytes s2 s3))
-      (append_bytes (append_bytes s4 s5) s6);
+    let src := load_within 2048 (next_file "stress/cells_1m.txt");
     let hdr := "coda 2 {\n  memory 1\n  room 64\n";
     run_native_prog_expect dir "cells1m" src hdr "value 3500000\n"
   )

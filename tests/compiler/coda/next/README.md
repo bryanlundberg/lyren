@@ -38,7 +38,10 @@ place of `x64_linux` below, and [on_macos.lyr](on_macos.lyr) that of
    even with zero as the other operand. At `u17`, squaring 65536 gives
    2^32, so testing just the low word would miss the overflow. The two
    [calls of `ends`](cases.txt) cross opposite limits of `i63` by one.
-   [The frame tests](frames.lyr) also lower the destruction case
+   [The frame tests](frames.lyr) read the fixed [stress programs](stress/)
+   as source files. Keep them separate from the runner so that the joined
+   Linux suite stays within the ordinary C0 source limit of 122,879 bytes.
+   The frame tests also lower the destruction case
    [whole_loan](../../destruction/cases/whole_loan.lyr) in Library mode.
    For [#3915](https://github.com/ubugeeei-prod/lyren/issues/3915), passing both
    fields to `inspect` instead of the address gave `G3@grow.0.4`. In `read_stream`
