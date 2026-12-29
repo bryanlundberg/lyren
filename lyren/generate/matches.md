@@ -19,8 +19,8 @@ the subject. [Guards](guards.md) have a page of their own.
   payload of one word that copies and holds nothing takes as well. Any other
   option, of a text, a box or a pair, needs other words for the none, so the
   arms are lowered a second time against that option, as for the values that
-  arms take below. A match whose arms own what its function holds before the
-  first pass stays unsupported then.
+  arms take below, also where the arms own what their function holds from the
+  first pass on.
   After an arm of `string`, an arm of `str` is unsupported: the checker
   accepts it where a `str` is expected around the match, which the
   generator does not see, and rejects it anywhere else. The value
