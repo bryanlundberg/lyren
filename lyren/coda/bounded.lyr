@@ -315,11 +315,16 @@ let coda_log_bytes : bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 
     | _ when elaborate_failed e -> 0
     | _ when opposite (i < len) -> 0
     | _ -> (
+      let scalar := match word with
+        | 12 -> reordering_at out (8 + i) (8 + len)
+        | _  -> 0;
       let c := get (out, 8 + i);
-      let _ := match word with
-        | 12 -> coda_write_spelled e f c at
-        | _  -> coda_write_byte    e f c at;
-      coda_log_bytes e f word out (i + 1) len at
+      let _ := match scalar with
+        | 0 when word = 12 -> coda_write_spelled e f c      at
+        | 0                -> coda_write_byte    e f c      at
+        | _                -> coda_write_ctrl    e f scalar at;
+      let next := after_spelled i scalar;
+      coda_log_bytes e f word out next len at
     )
 
 let coda_write_spelled : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -362,3 +367,46 @@ let coda_write_esc : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let coda_write_byte : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f c at -> emit_write e f (emit_const32 e f c at) at
+
+// A string holds valid UTF-8, so D8 has one more byte and E2 has two.
+// Dispatch on those bytes before writing any part of the character.
+let coda_emit_reordering :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr i loop raw arabic marks -> (
+    let _    := ir_enter_block f arabic;
+    let tail := emit_load8 e f (emit_binary e f op_add addr (emit_const32 e f 1 0) 0) 0;
+    let mark := ir_new_block e f 0 0 0;
+    let cs   := ir_case_start f;
+    let _    := ir_push_case  e f    156 mark 0   0 0;
+    let _    := ir_end_switch f tail cs  1    raw 0 0;
+    let _    := coda_emit_mark e f mark i loop 1564;
+    let _    := ir_enter_block f marks;
+    let a    := emit_load8 e f (emit_binary e f op_add addr (emit_const32 e f 1 0) 0) 0;
+    let b    := emit_load8 e f (emit_binary e f op_add addr (emit_const32 e f 2 0) 0) 0;
+    let high := emit_binary e f op_mul a (emit_const32 e f 256 0) 0;
+    let key  := emit_binary e f op_add high b 0;
+    coda_mark_cases e f key i loop raw (ir_case_start f) 8206
+  )
+
+let coda_mark_cases :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f key i loop raw cs x -> match true with
+    | _ when 8297 < x -> ir_end_switch f key cs (ir_case_start f - cs) raw 0 0
+    | _ when reordering_mark x = 0 -> coda_mark_cases e f key i loop raw cs (x + 1)
+    | _ -> (
+      let block := ir_new_block e f 0 0 0;
+      let tail  := (128 + (x - 8192) / 64) * 256 + 128 + x % 64;
+      let _     := ir_push_case e f tail block 0 0 0;
+      let _     := coda_mark_cases e f key i loop raw cs (x + 1);
+      coda_emit_mark e f block i loop x
+    )
+
+let coda_emit_mark :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f block i loop x -> (
+    let _     := ir_enter_block f block;
+    let _     := coda_write_ctrl e f x 0;
+    let width := emit_const32 e f (after_spelled 0 x) 0;
+    let next  := emit_binary e f op_add i width 0;
+    ir_end_jump f loop (ir_vlist_push e f next 0) 1
+  )
