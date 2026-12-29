@@ -19,19 +19,19 @@ let found_name := (
   | name_at u32
 )
 
-// A word for each byte of the source stands behind the tables of the group filter. Where
-// a name starts it holds the offset of the name that introduces it, counted from one, in
-// 18 bits, whether that one is the label of a field, and the length of the name in 13.
-// A longer name gets no word.
-let occurrence_base  := group_arena_size
+// Each source byte has a row behind the group tables. At a name it holds
+// the offset of its origin counted from one, a field label bit and its length.
+// Both offset and length need 18 bits. The length starts at bit 19 of the
+// row, hence bit 11 of the word that starts one byte into it.
+let occurrence_base   := group_arena_size
 
-let occurrence_label := 262144
+let occurrence_label  := syntax_end_step
 
-let occurrence_unit  := 524288
+let occurrence_stride := 5
 
-let longest_name     := 8191
+let length_unit       := occurrence_label * 2 / 256
 
-let kind_clause      := 13
+let kind_clause       := 13
 
 let main : u32 -> u32 :=
   | _ -> (
@@ -124,7 +124,7 @@ let note_label : bytes -> bytes -> u32 -> u32 :=
   )
 
 let occurrence_row : u32 -> u32 :=
-  | at -> occurrence_base + at * 4
+  | at -> occurrence_base + at * occurrence_stride
 
 // Keep what a name stands for. The parse filter makes names of its own, as for the input
 // of (_ + _) or of clauses by pattern, over a piece of the source that is no name.
@@ -134,13 +134,20 @@ let note_name : bytes -> bytes -> u32 -> u32 -> u32 :=
     let from   := node_start b origin;
     let length := node_end b name - start;
     let label  := load_word g (occurrence_row from) / occurrence_label % 2;
-    let word   := (length * 2 + label) * occurrence_label + from + 1;
+    let marked := label * occurrence_label + from + 1;
     match true with
-      | _ when longest_name - 1 < length - 1 -> 0
-      | _ when wildcard b name               -> 0
+      | _ when syntax_source_limit - 1 < length - 1 -> 0
+      | _ when wildcard b name -> 0
       | _ when spells_name b start (start + length) ->
-        store_word g (occurrence_row start) word
+        set_occurrence g start marked length
       | _                                           -> 0
+  )
+
+let set_occurrence : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g at origin length -> (
+    let row := occurrence_row at;
+    let _   := put (g, row, origin % 256);
+    store_word g (row + 1) (origin / 256 + length * length_unit)
   )
 
 // Letters, digits, underscores and the bytes of other scripts. A dot stands in the name
@@ -179,7 +186,7 @@ let name_around : bytes -> u32 -> u32 -> found_name :=
   )
 
 let length_at : bytes -> u32 -> u32 :=
-  | g at -> load_word g (occurrence_row at) / occurrence_unit
+  | g at -> load_word g (occurrence_row at + 1) / length_unit
 
 // Whether a name starts there and stands for one of the document.
 let stands_at : bytes -> u32 -> bool :=
@@ -312,9 +319,9 @@ let list_name : bytes -> bytes -> u32 -> u32 :=
     let start := node_start b name;
     let end   := node_end   b name;
     match true with
-      | _ when longest_name - 1 < end - start - 1 -> 0
-      | _ when 0 < length_at g start              -> 0
-      | _ when wildcard b name -> 0
+      | _ when syntax_source_limit - 1 < end - start - 1 -> 0
+      | _ when 0 < length_at g start -> 0
+      | _ when wildcard b name       -> 0
       | _ when spells_name b start end ->
         keep_spelling b g name start (end - start)
       | _                              -> 0
@@ -336,7 +343,7 @@ let drop_members : bytes -> bytes -> u32 -> u32 :=
 let drop_member : bytes -> bytes -> u32 -> u32 :=
   | b g name -> match node_kind b name = tree_name with
     | false -> 0
-    | true  -> store_word g (occurrence_row (node_start b name)) 0
+    | true  -> set_occurrence g (node_start b name) 0 0
 
 // What an import from a module of the document gives stands for the declaration there.
 // Any other import declares its names itself.
@@ -532,9 +539,7 @@ let move_uses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when opposite (stands_at g at) -> false
         | _                                -> origin_of g at = origin;
       let _ := match moved with
-        | true  -> store_word g (occurrence_row at) (
-          length_at g at * occurrence_unit + own + 1
-        )
+        | true  -> set_occurrence g at (own + 1) (length_at g at)
         | false -> 0;
       move_uses g origin own (at + 1) end
     )
@@ -592,7 +597,7 @@ let claim_uses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when opposite (length_at g at = length) -> 0
         | _ when inside -> 0
         | _ when same_source b at origin length 0 ->
-          store_word g (occurrence_row at) (length * occurrence_unit + origin + 1)
+          set_occurrence g at (origin + 1) length
         | _                                       -> 0;
       claim_uses b g origin start (at + 1) end
     )
