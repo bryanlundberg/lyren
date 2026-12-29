@@ -1,4 +1,4 @@
-import { lessonDialect, programFragment } from './playground/lessons.js'
+import { lessonDialect, lessonProgram, programFragment } from './playground/lessons.js'
 import { moduleFor, run } from './abi.js'
 import { connectCards } from './cards.js'
 import { createClient } from './client.js'
@@ -114,8 +114,8 @@ function example(article, signal) {
   const dialect = lessonDialect(play.dataset.play)
   const slug = encodeURIComponent(play.dataset.play)
   const playground = controls.dataset.playground
-  let phase = 'V', original, job
-  const changes = () => [code.value !== source, stdin.value !== original]
+  let phase = 'V', initial = source, original, job
+  const changes = () => [code.value !== initial, stdin.value !== original]
   const dirty = () => !!request('D', [phase.charCodeAt(0), ...changes()])
 
   // Only callbacks belonging to the current set of native handles may dispatch.
@@ -127,15 +127,15 @@ function example(article, signal) {
       const response = await fetch('/playground/examples/' + slug + '.in',
         {signal:owner.controller.signal})
       if (!response.ok) throw Error(controls.dataset.loadError)
-      deliver(owner, 'l', {input:await response.text()})
+      deliver(owner, 'l', lessonProgram(play.dataset.play, source, await response.text()))
     } catch (error) { deliver(owner, 'f', error) }
   }
-  function execute(owner, input) {
+  function execute(owner, {source = code.value, input = stdin.value}) {
     try {
       const worker = owner.worker = new Worker('/playground/worker.js')
       worker.onerror = worker.onmessageerror = () => deliver(owner, 'w')
       worker.onmessage = ({data}) => deliver(owner, 'worker', data)
-      worker.postMessage({action:'run', source:code.value, input, dialect})
+      worker.postMessage({action:'run', source, input, dialect})
     } catch (error) { deliver(owner, 'f', error) }
   }
   function dispatch(event, data = {}) {
@@ -163,10 +163,11 @@ function example(article, signal) {
           break
         case 'timer': job.timer = setTimeout(deliver, Number(key), job, 't'); break
         case 'fetch': void load(job); break
-        case 'run': execute(job, data.input ?? stdin.value); break
+        case 'run': execute(job, data); break
         case 'button': button.textContent = labels[key]; break
         case 'confirm': if (confirm(edit.dataset.discard)) dispatch('d'); break
         case 'open':
+          initial = code.value = data.source
           original = stdin.value = data.input
           inputLabel.hidden = dialect === 'full'
           code.hidden = false
@@ -175,7 +176,7 @@ function example(article, signal) {
           code.focus({preventScroll:true})
           break
         case 'restore':
-          code.value = source
+          initial = code.value = source
           sample.parentElement.hidden = false
           inputLabel.hidden = code.hidden = true
           edit.textContent = editLabel

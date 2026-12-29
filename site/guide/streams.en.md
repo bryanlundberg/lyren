@@ -1,37 +1,53 @@
 # A stream of bytes
 
-Transform a whole input one byte at a time. Keep a counter and let the next call take over the work.
+Change each dot in a string to a hash. Scan the bytes one at a time and
+print the text between dots in whole pieces. This lets a single loop
+handle both ASCII and Japanese text.
 
 :::hint What happens at each dot?
-Byte 46 means a dot and 35 means #. Predict the output by replacing only the dots in the input.
+In `A..B.`, what text lies between the first two dots? Predict how many
+hashes the program will print there.
 :::
 
 ```lyren
-let env.core.num.(u32)
-let env.s0.io.(read, write)
+let env.core.(
+  array.(slice),
+  effect.(diverge, log),
+  io.(print),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str),
+)
+
+let input := "A..B.\n"
 
 let main :=
-  | () -> (
-    let count := scan 0;
+  | () -> example input
+
+let example : str -> () / log, diverge :=
+  | text -> (
+    let count := scan text 0 0;
               // ^?
-    count
+    ()
   )
 
-let scan : u32 -> u32 :=
-  | count -> (
-    let b := read 0;
-    match b with
-      | 4294967295 -> count
-      | _ -> (
-        let _ := write (pulse b);
-        scan (count + 1)
-      )
-  )
+// The bytes before start are already on the screen.
+// The bytes from start to i contain no dots.
+let scan : str -> u32 -> u32 -> u32 / log, diverge :=
+  | text start i -> match slice.get i (str.bytes text) with
+    | none -> (emit text start i; i)
+    | some b when b = 46 -> (
+      emit text start i;
+      print "#";
+      scan text (i + 1) (i + 1)
+    )
+    | some _ -> scan text start (i + 1)
 
-let pulse : u32 -> u32 :=
-  | b -> match b with
-    | 46 -> 35
-    | _  -> b
+let emit : str -> u32 -> u32 -> () / log :=
+  | text start end -> match str.slice start end text with
+    | ok part -> print "${part}"
+    | err _   -> ()
 
 ```
 
@@ -41,53 +57,83 @@ Open in Playground
 
 ## Run it {#section-1}
 
-Enter `A..B.` followed by a line break. Expect `A##B#` followed by a line break.
+Run the example. The input `"A..B.\n"` gives `A##B#` followed by a newline.
+Edit `input` to try `".A."`, then `""`. The first gives `#A#`. The empty
+string produces no output.
 
 ## Values that outlive a recursive call {#section-2}
 
-Each call reads exactly once. A full stop, byte 46, becomes a hash, byte 35. Every other byte passes through. The input's own line break passes through too.
+`scan` keeps two byte offsets. Everything before `start` has already been
+printed. From `start` up to `i`, the program has seen no dots. The next
+lookup is [at index `i`](/learn/guards/#read).
 
-At end of input the function returns the count. In the other branch `scan (count + 1)` is the last operation. S0 can release this call's frame before entering the next one. Returning `1 + scan count` would leave an addition waiting in every frame.
+- On an ordinary byte, advance only `i`.
+- At a dot, print the waiting text and a hash. Start the next piece just
+  after the dot.
+- At `none`, print the last piece and return the number of bytes visited.
+
+Each recursive call is the last operation in its arm. This is called tail
+recursion. Both offsets are ready when the next call starts. Compare that
+with returning `1 + scan ...`, which would leave an addition waiting in
+each call.
 
 ## Try a change {#section-3}
 
-Supply `A..B.` with a line break. Add a clause that converts an uppercase B to a lowercase b. Which part of the program should change?
+Replace only the dots with exclamation marks. What does `"A..B.\n"` print?
 
 :::answer Check your answer
-Put `| 66 -> 98` before the wildcard in `pulse`. You get `A##b#`. The scan loop and its end-of-input handling stay the same.
+Change `print "#"` to `print "!"`. You get `A!!B!` and the newline.
+The byte the program looks for is still 46.
 :::
 
 ## Trace a recursive call on paper {#trace}
 
-Try `A.` without a newline. The first call, `scan 0`, reads 65 and writes `A` unchanged. Then `scan 1` reads 46 and writes 35, the byte for `#`. Finally `scan 2` reaches EOF and returns 2.
+Try `"A."`. Starting at (0, 0), byte 65 advances the positions to (0, 1).
+Byte 46 ends the first piece. The slice from 0 to 1 gives `A`, then the
+program prints `#` and continues at (2, 2). The final slice is empty.
 
-The output is `A#`. The 2 counts processed bytes and stays out of the output. Starting with empty input returns 0 on the first call without writing anything.
+The return value 2 stays in `count`. To display it, change the last
+`()` in `example` to `print "${count}"`. The output becomes `A#2`.
 
 ## Count reads for a Japanese character {#utf8}
 
-Enter `あ.`. UTF-8 encodes `あ` as three bytes, 227, 129 and 130. None equals 46, so they pass through in order. Only the final dot changes. The screen shows `あ#`.
+Try `"あ."` with the counter visible. UTF-8 encodes `あ` as 227, 129 and
+130. The dot follows at byte 3. The result is `あ#4`.
 
-Without a trailing newline there are four reads of data and one final read for EOF. Reversing every byte to reverse the characters would break that three-byte sequence.
+Why can we slice at each dot? No byte of a multibyte UTF-8 character can
+equal 46. Both sides of a dot are character boundaries, as are the start
+and end of the string. Slicing at every byte would cut `あ` in the middle.
+The error arm in `emit` handles an invalid range if you change the offsets.
 
 ## Account for the last read {#last-read}
 
-Return to [the sample input](#section-1). Just before each call reads, `count` tells you how many bytes have already been written. After `A..B.` the count is 5. The next read gets 10, so `pulse` returns 10 and the program writes a newline. Only `scan 6` sees EOF. That makes seven reads, six writes and a return value of 6.
+Return to [the sample input](#section-1). After the last dot, `start` and
+`i` are both 5. The next byte is 10, a newline. At index 6, `slice.get`
+returns `none`, so `emit` prints that newline. Six bytes took seven lookups.
 
-Remove the newline. Now `scan 5` sees EOF and writes nothing. If both runs end in a trap, check whether you moved the write ahead of the match. The fallback in `pulse` would pass 4294967295 straight to `write`, which accepts at most 255. Empty input isolates that mistake in a single read.
-
-What if you start at `scan 10` with the original six bytes? The first read still gets `A`. Only the initial counter changed. After six increments the return value is 16, and the output is identical. Subtract the starting count to recover the number of writes.
+Remove the newline. The lookup at 5 now returns `none` and the last piece
+is empty. Compare the [S0 loop](/learn/s0/#eof), where `read 0` advances
+the input and a special number marks the end.
 
 ## Find the missing bytes {#extra-read}
 
-Suppose the output for `A.B.` is just `##`. Look for `write (pulse (read 0))` in the data branch. Each [read advances the stream](/learn/guards/#read). The first read binds 65 to `b`, but the write fetches 46. The next pair consumes 66 and 46. Both letters disappear.
+If `"A.B."` prints just `##`, check the first argument after `text` in
+`emit text start i`. Passing `i` twice would give an empty slice at both
+dots. The hash would still appear each time.
 
-Try `A.B` without a newline on paper. After the first pair, the match sees `B` and the extra read gets EOF. The earlier check protected only `b`. Restore `write (pulse b)` so the tested byte is the one you transform. Both lengths now work, giving `A#B#` and `A#B`.
+Try `"A.B"` too. The last `B` has no dot after it. Only the call to `emit`
+in the `none` arm can print that final piece. Restoring both calls gives
+`A#B#` and `A#B`.
 
 ## Count replacements instead of bytes {#replacements}
 
-Keep the output unchanged and return the number of dots replaced. Use `#..A` with no newline. Counting the hashes in the output `###A` gives three, but one was already there.
+How many dots are replaced in `"#..A"`? Counting hashes in the output
+`###A` gives three, but one was already there.
 
-After writing, match the original `b`. For 46 finish with `scan (count + 1)`. For every other data byte finish with `scan count`. Starting at zero, the counts after the four writes are 0, 1, 2 and 2. EOF returns 2. Both calls stay in [tail position](#section-2) because the decision to increment is complete before the next call starts.
+Give `scan` one more `u32` argument, `dots`, starting at 0. Pass
+`(dots + 1)` in the arm for 46 and `dots` in the other recursive call.
+Return `dots` after printing the final piece. The counts after each byte
+are 0, 1, 2 and 2. Both calls are still in [tail position](#section-2).
 
 ## Workshop — count words in a manuscript delivered in parts {#word-tally}
 

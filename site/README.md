@@ -130,9 +130,15 @@ sample from the program, so the companion `.in` file is empty.
 [lessons.js](public/playground/lessons.js) chooses the
 dialect for both the reader and the Playground. Keep this choice when sharing
 an edit. The `guards` and `packets` chapters use `slice.get` in full Lyren.
-Edit their string literals to try another input. The `streams` lesson still
-uses S0 for standard input. The reader journey retries its input request
-and passes the response to the worker.
+Edit their string literals to try another input.
+
+The [streams lesson](guide/streams.en.md) also runs in full Lyren. Keep
+`streams.in` equal to the value of `input`. The reader fetches that sample
+and `lessonProgram` quotes it in the initial listing. Edits and shared links
+then use the source alone. The [reader journey](tests/journey.mjs) retries
+a failed request and supplies different text. The [S0 loop](guide/s0/streams.lyr)
+still reads standard input for the [S0 reference](guide/s0.en.md#eof).
+
 For [#4409](https://github.com/ubugeeei-prod/lyren/issues/4409), compare each
 port with its original output before changing the selection. After the site
 build, run `node --test --test-name-pattern=lesson site/tests/worker.cjs`.

@@ -58,7 +58,9 @@ The original answers are `?`, `D`, `D` and `?`. The slash has value 47, so the s
 
 Try `"7A"`. The zero in `slice.get 0 input` selects the first byte. Change just the index to 1 to select `A`. You get `?`. Change it to 2 to go past both bytes and you get `-`.
 
-A lookup leaves the input unchanged. In the [S0 stream example](/learn/streams/), each call to `read 0` advances the stream. There the argument is ignored.
+A lookup leaves the input unchanged. In [streams](/learn/streams/) the
+next call receives the next index. Compare [S0](/learn/s0/#eof), where
+each call to `read 0` advances the input and ignores its argument.
 
 ## Tell an empty string from a blank line {#empty}
 

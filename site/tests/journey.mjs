@@ -1,3 +1,4 @@
+import { lessonDialect, lessonProgram } from '../public/playground/lessons.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -53,9 +54,13 @@ test('scenario stubs retry input and the actual Playground compiler runs the rep
     fetch: async name => new Response(load(name))
   })
   const source = load('examples/streams.lyr').toString()
+  const program = lessonProgram('streams', source, input)
+  const dialect = lessonDialect('streams')
+  assert.equal(dialect, 'full')
+  assert.equal(program.input, '')
   const { ok, output, error } = await new Promise(resolve => {
     self.postMessage = resolve
-    self.onmessage({ data: { action: 'run', input, source } })
+    self.onmessage({ data: { action: 'run', ...program, dialect } })
   })
   assert.ok(ok, error)
   assert.equal(output, 'Vega##Lyra#\n')

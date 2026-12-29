@@ -131,7 +131,9 @@ let env.core.(bool.(true), option.(some))
 
 ## 次に試すこと {#dialects}
 
-[チュートリアル](/ja/learn/hello/)は，ブラウザで `full` dialect を使うところから始まります．[ガード](/ja/learn/guards/)と[パケット](/ja/learn/packets/)では `main` の文字列を書き換え，添字でバイトを読みます．[ストリーム](/ja/learn/streams/)では，コンパイラのビルドに使う小さな言語 S0 で標準入力を 1 バイトずつ読みます．
+[チュートリアル](/ja/learn/hello/)は，ブラウザで `full` dialect を使うところから始まります．[ガード](/ja/learn/guards/)と[パケット](/ja/learn/packets/)では `main` の文字列を書き換え，添字でバイトを読みます．[ストリーム](/ja/learn/streams/)では
+`input` のバイトを順に調べ，文字列を区間ごとに出力します．
+コンパイラのビルドに使う [S0](/ja/learn/s0/#eof) では標準入力を扱えます．
 
 次の章からは[手元でビルドしたドライバ](/ja/learn/boot/)を使います．Lyren の `full` モードでスライスの境界，エフェクト，所有権を順に見ていきます．最後に，専用の依存型検査器を使って，ベクトルの長さを型で表せることを確かめます．
 

@@ -51,21 +51,18 @@ test('S0 source to B0 to wasm1 and standard output', async () => {
 })
 
 test('each lesson runs in its own dialect and produces the documented bytes', async () => {
-  const { lessonDialect } = await import('../public/playground/lessons.js')
+  const { lessonDialect, lessonProgram } = await import('../public/playground/lessons.js')
   for (const name of ['hello', 'functions', 'guards', 'wrappers', 'streams', 'packets']) {
     const source = example(name)
-    const input = load('examples/' + name + '.in').toString()
+    const fetched = load('examples/' + name + '.in').toString()
+    const { source: listing, input } = lessonProgram(name, source, fetched)
+    assert.equal(listing, source, name)
     const expected = fs.readFileSync(path.join(__dirname, '../guide/examples', name + '.out'), 'utf8')
     const dialect = lessonDialect(name)
-    if (dialect === 's0') {
-      const lint = await ask('lint', source)
-      assert.ok(lint.ok, name + ': ' + lint.error)
-      assert.equal(lint.total, 0, name)
-    } else {
-      assert.equal(input, '', name)
-      const check = await full('check', source)
-      assert.ok(check.ok, name + ': ' + check.error)
-    }
+    assert.equal(dialect, 'full', name)
+    assert.equal(input, '', name)
+    const check = await full('check', source)
+    assert.ok(check.ok, name + ': ' + check.error)
     const reply = await ask('run', source, input, dialect)
     assert.ok(reply.ok, name + ': ' + reply.error)
     assert.equal(reply.output, expected, name)
@@ -84,7 +81,7 @@ test('lesson edits keep their dialect when opened in the Playground', async () =
     assert.ok(reply.ok, reply.error)
     assert.equal(reply.output, name === 'hello' ? 'M\n' : '--\n')
   }
-  const legacy = programFragment(lessonDialect('streams'), example('streams'), '7')
+  const legacy = programFragment(lessonDialect('uppercase'), example('uppercase'), '7')
   const link = new URLSearchParams(legacy.slice(1))
   assert.equal(link.has('dialect'), false)
   assert.equal(link.get('input'), '7')
@@ -92,6 +89,8 @@ test('lesson edits keep their dialect when opened in the Playground', async () =
   assert.equal(bad.ok, false)
   assert.equal(bad.diagnostics[0].code, 'N30')
 })
+
+require('./worker/streams.cjs')({ test, example, ask, full })
 
 test('indexed lessons distinguish missing bytes from data', async () => {
   await checkLessons([
