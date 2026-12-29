@@ -68,6 +68,9 @@ header. The semicolon belongs to the name. If two parameters have the same
 name, the first one counts, even when its value is empty.
 Empty parameters are skipped. With `attachment; ; filename="menu;;2.csv"`,
 both semicolons inside the quotes stay in the name.
+The first header with a given name also wins. Insert an empty
+`Content-Disposition:` line before the attachment's disposition and its
+name column stays empty. Insert it after that field and `menu.csv` stays.
 
 The two hex escapes in `Caf=C3=A9` contribute
 two bytes and the soft line break contributes none. The text has 14 bytes.
