@@ -106,8 +106,10 @@ gives only `src/lib/c.lyr`. To find all three files use `fs.glob "**/*.lyr" "src
   `**/net/**/a.txt` finds `net/net/a.txt` once even though either `net` can match.
 - The last part can match a file, a directory or a link. The search skips links on
   the way down. If the [kind is missing](../../../tests/next/fs/kinds.run), it asks
-  `symlink_metadata`. The starting path follows links as `read_dir` does. Another
-  program can replace an entry between a lookup and a read.
+  `symlink_metadata`. The starting path follows links as `read_dir` does.
+- A trailing `/` on each child directory read requires a directory when it opens.
+  If a [file takes its place](../../../tests/next/fs/changed.run), the read fails.
+  A new link to another directory can still redirect a read between calls.
 - Each path is [`path.join`](path.md) of the name and its directory. The result owns
   the strings and sorts them by [`cmp.texts`](../next/README.md#orders).
 - No matches give `ok` with an empty list. An error reading a directory or looking
