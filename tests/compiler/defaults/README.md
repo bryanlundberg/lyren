@@ -234,6 +234,12 @@ Binding it without an annotation leaves it anonymous. Explicit
 construction chooses the initializer (3 or 7) and the clause (only the
 remote clause adds 10).
 
+The `custom` pins exercise `application_custom` from the same scenarios.
+An expected `server` cannot turn a literal into the wrapped record.
+Even an explicit `settings` value cannot pass through a unit-only
+constructor. The unit clause and a plain wrapper over the same payload
+return identical records with one drop each.
+
 cases.jsonl takes no new rows, since new test data stays out of JSONL.
 A pinned program in [pins/](pins/) has no expect field. Its line in
 pins.txt states the whole observation instead: the checker's verdict
@@ -294,6 +300,10 @@ suites when adding a pin.
 | [choose_saved](pins/choose_saved.lyr) | order | An anonymous binding still has no target. |
 | [choose_local](pins/choose_local.lyr) | order | The local clause reads 3. |
 | [choose_remote](pins/choose_remote.lyr) | order | The remote clause adds 10 to 7. |
+| [custom_literal](pins/custom_literal.lyr) | bypass | A literal cannot skip a unit-only entry. |
+| [custom_value](pins/custom_value.lyr) | bypass | An explicit payload is also refused. |
+| [custom_unit](pins/custom_unit.lyr) | direct | The unit entry constructs the payload. |
+| [custom_plain](pins/custom_plain.lyr) | plain | A plain wrapper takes the same record. |
 
 ## Controls
 
