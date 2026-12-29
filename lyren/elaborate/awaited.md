@@ -268,8 +268,10 @@ still waits for context to choose between `str` and `string`.
 For fixed-width addition, subtraction and multiplication, the operand that
 sets the width gives the input its type. In `(| n -> n + 1) (1 + u8 254)`
 the right operand sets it to `u8`. The result wraps to zero. Two bare
-numerals leave the width open. See
-[INF.APP.206–210](../.x/tests/inference/application/constraints.lyr).
+numerals leave the width open. A field or array element can set the width
+too, as in `1 + p.x`. Index checks still run at the argument. See
+[INF.APP.206–210](../.x/tests/inference/application/constraints.lyr) and
+[INF.APP.229–234](../.x/tests/inference/application/boundaries.lyr).
 In `| n -> (| m -> m + n) a` with `a : u32`, `m` does not wait, so the
 clause proves `n`. The arguments are still checked where they stand, after the head,
 so no move goes back with a type, see
