@@ -31,12 +31,16 @@ export async function run({
 
   function startWorker() {
     const worker = new Worker(url, node ? { execArgv: [] } : { type: 'module' })
-    const slot = { worker, job: null, ready: false }
+    // A stale script can load without ever replying. Bound the handshake
+    // alone so a long computation or a contended lock can still finish.
+    const startup = setTimeout(() => fail(new Error('Lyren worker startup timed out')), 30_000)
+    const slot = { worker, job: null, startup }
     pool.push(slot)
     const done = data => {
-      if (!slot.ready) {
+      if (slot.startup !== null) {
         if (data?.hostId !== hostId) return fail(new TypeError('Incompatible Lyren worker'))
-        slot.ready = true
+        clearTimeout(slot.startup)
+        slot.startup = null
         if (!signal.aborted) dispatch(slot)
         return
       }
@@ -86,7 +90,7 @@ export async function run({
       }
       slot.job = { promise, resolve, snapshot, result: null }
       jobs.set(id, slot)
-      if (slot.ready) dispatch(slot)
+      if (slot.startup === null) dispatch(slot)
       else slot.worker.postMessage({ hostId })
       return id
     },
@@ -107,6 +111,10 @@ export async function run({
     return await drive(module, words, host)
   } finally {
     requests.close()
-    while (pool.length) pool.pop().worker.terminate()
+    while (pool.length) {
+      const slot = pool.pop()
+      clearTimeout(slot.startup)
+      slot.worker.terminate()
+    }
   }
 }

@@ -51,8 +51,12 @@ and reuses them across scopes once the parent has read the last result word.
 Each new Worker confirms [host compatibility](poll.md#reuse-a-generated-host)
 once, before receiving the compiled module, memory snapshot or shared mutex
 table. Reuse skips that exchange. A mismatched Worker rejects the run with
-`Incompatible Lyren worker`. The parent may already have done work, so
-refresh the generated files before starting a new run.
+`Incompatible Lyren worker`. If a Worker does not confirm within 30 seconds,
+the host rejects with `Lyren worker startup timed out` and terminates the
+pool. This timer ends on confirmation. It does not limit the job or a mutex
+wait. Pass an abort signal to stop waiting sooner. The parent may already
+have done work, so check the Worker URL and refresh the generated files
+before starting a new run.
 
 The pool keeps idle Workers until the run finishes, fails or is cancelled.
 `maxWorkers` limits the number of outstanding children across scopes, from

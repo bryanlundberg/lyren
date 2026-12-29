@@ -178,3 +178,66 @@ test('a mismatched worker never receives guest memory', { timeout: 10000 }, asyn
   assert.equal(snapshots, 0)
   assert.equal(await run({ wasm, maxWorkers: 0 }), 'value ((31, 2, 3), (31, 5, 6))\n')
 })
+
+test('a silent worker times out before receiving guest memory', { timeout: 10000 }, async t => {
+  const wasm = build('silent', 'workers', source('workers'))
+  writeFileSync(dir + '/silent.worker.js', `
+    import { parentPort } from 'node:worker_threads'
+    parentPort.on('message', () => {})
+  `)
+  const { run } = await driver('silent')
+  const stop = new AbortController()
+  t.after(() => stop.abort())
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const started = Promise.withResolvers()
+  const send = Worker.prototype.postMessage
+  let snapshots = 0
+  t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
+    if (message.snapshot || message.words) snapshots++
+    started.resolve(this)
+    return send.call(this, message, ...rest)
+  })
+  const task = run({ wasm, signal: stop.signal, maxWorkers: 1 }).catch(e => e)
+  const worker = await started.promise
+  const exited = new Promise(resolve => worker.once('exit', resolve))
+  const state = () => Promise.race([task, new Promise(resolve => setImmediate(resolve, 'pending'))])
+  t.mock.timers.tick(29999)
+  assert.equal(await state(), 'pending')
+  t.mock.timers.tick(1)
+  assert.match(String(await state()), /Lyren worker startup timed out/)
+  await exited
+  assert.equal(snapshots, 0)
+})
+
+test('the startup deadline ends at the first worker reply', { timeout: 10000 }, async t => {
+  const wasm = build('ready', 'workers', source('workers'))
+  const { run } = await driver('ready')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const send = Worker.prototype.postMessage
+  let snapshots = 0
+  t.mock.method(Worker.prototype, 'postMessage', function (message, ...rest) {
+    if (message.snapshot) {
+      snapshots++
+      t.mock.timers.tick(60000)
+    }
+    return send.call(this, message, ...rest)
+  })
+  assert.equal(await run({ wasm, maxWorkers: 1 }), 'value ((31, 2, 3), (31, 5, 6))\n')
+  assert.ok(snapshots > 0)
+})
+
+test('caller cancellation wins during worker startup', { timeout: 10000 }, async t => {
+  const wasm = build('stop', 'workers', source('workers'))
+  const { run } = await driver('stop')
+  const stop = new AbortController()
+  const reason = new Error('page closed')
+  let exited
+  t.mock.method(Worker.prototype, 'postMessage', function (message) {
+    assert.equal(message.snapshot, undefined)
+    exited = new Promise(resolve => this.once('exit', resolve))
+    stop.abort(reason)
+  })
+  await assert.rejects(run({ wasm, signal: stop.signal, maxWorkers: 1 }), e => e === reason)
+  assert.ok(exited)
+  await exited
+})
