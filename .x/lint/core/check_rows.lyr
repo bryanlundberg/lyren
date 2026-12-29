@@ -5,12 +5,12 @@ let env.core.(
   effect.(fail, state),
   mem.(alloc, arena, mut, ref),
   num.(u8),
-  option.(some),
+  option.(none, some),
 )
 let env.tokens.(
   link_calls, outcome, linked, read_slot, read_rows, write_word, claim_name,
-  clear_names, open_row, register_name, row_plan, test_row, unnamed_row, offered_row,
-  helper_row, value_row, caller_label, label_byte
+  declare_row, clear_names, open_row, register_name, row_plan, test_row, unnamed_row,
+  offered_row, helper_row, value_row, caller_label, label_byte
 )
 let env.std.(
   encoding.binary.(little, problem, put_u16, put_u32, u32_at),
@@ -102,10 +102,42 @@ let collisions : () -> exit / alloc, fail problem, state :=
             (true, 1),
             some 52,
             some 65538
-          ) -> edges ()
+          ) -> declarations ()
           | _ -> failure 4
       )
       | _  -> failure 5
+  )
+
+// One slot lies before the two rows. A duplicate keeps its own
+// cleanup link, and an unnamed row needs no slot at all.
+let declarations : () -> exit / alloc, fail problem, state :=
+  | () -> (
+    let b : vec u8 := mut (vec.empty_in storage ());
+    put_u32 little 97 b;
+    blank_row b;
+    blank_row b;
+    match vec.len b with
+      | 52 -> (
+        let short := declare_row (mut b[0..27]) 1 0 1 helper_row 4 24 2 1 0 1 2 3;
+        let full  := declare_row (mut b[0..52]) 1 0 1 helper_row 4 24 2 0 0 1 2 3;
+        let skip  := declare_row (mut b[0..52]) 1 0 0 test_row   4 24 2 0 0 1 2 3;
+        let first := declare_row (mut b[0..52]) 1 0 1 helper_row 4 24 2 1 0 1 2 3;
+        let again := declare_row (mut b[0..52]) 2 0 1 value_row  4 24 2 1 0 1 2 3;
+        let owner := u32_at little 24 b[0..52];
+        let self  := u32_at little 48 b[0..52];
+        match (short, full, skip, first, again, owner, self) with
+          | (
+            none,
+            some (false, 52),
+            some (true,  0),
+            some (true,  1),
+            some (true,  1),
+            some 2,
+            some 28
+          ) -> edges ()
+          | _ -> failure 15
+      )
+      | _  -> failure 16
   )
 
 let blank_row : mut (vec u8) -> () / alloc, fail problem, state :=

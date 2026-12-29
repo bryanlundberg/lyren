@@ -5,6 +5,7 @@ let env.core.(
   effect.(state),
   mem.(mut, ref),
   num.(u8, u32),
+  option.(none, option, some),
 )
 
 // Declaration rows start with a word in the first column. Return an
@@ -109,10 +110,11 @@ let scan : u32 -> ref (slice u8) -> u32 -> u32 -> (u32, u32, u32) :=
     match x with
       | 34 -> scan (left - 1) data (quote_end data x (at + 1) false) end
       | 39 -> scan (left - 1) data (quote_end data x (at + 1) false) end
-      | 47 when slash data (at + 1) -> scan (left - 1) data (line_end data at) end
-      | _ when x < 33               -> scan (left - 1) data (at + 1) end
-      | _ when in_word x            -> (97, at, word_end data (at + 1))
-      | _                           -> (x, at, at + 1)
+      | 47 when at + 1 < slice.len data ∧ decide_bool (data[at + 1] = 47) ->
+        scan (left - 1) data (line_end data at) end
+      | _ when x < 33    -> scan (left - 1) data (at + 1) end
+      | _ when in_word x -> (97, at, word_end data (at + 1))
+      | _                -> (x, at, at + 1)
   )
   | _ _ _ end -> (0, end, end)
 
@@ -129,10 +131,6 @@ let quote_end : ref (slice u8) -> u32 -> u32 -> bool -> u32 :=
       | _                -> quote_end data quote (at + 1) false
   )
   | _ _ at _ -> at
-
-let slash : ref (slice u8) -> u32 -> bool :=
-  | data at when at < slice.len data -> decide_bool (data[at] = 47)
-  | _ _ -> false
 
 let line_end : ref (slice u8) -> u32 -> u32 :=
   | data at when at < slice.len data -> (
@@ -240,8 +238,9 @@ let {pub} declaration :
   | data at end public result -> (
     let (from, to, visible) := binding_name data at end public;
     match visible with
-      | true  -> (from, to, public_name)
-      | false -> (from, to, local_role data to end result)
+      | true -> (from, to, public_name)
+      | false when is_helper data to end result -> (from, to, local_helper)
+      | false -> (from, to, other_name)
   )
 
 let binding_name : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> (u32, u32, bool) :=
@@ -256,11 +255,6 @@ let binding_name : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> (u32, u32, 
       )
       | _   -> (name, behind, false)
   )
-
-let local_role : ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> role :=
-  | data at end result -> match is_helper data at end result with
-    | true  -> local_helper
-    | false -> other_name
 
 // A signature arrow or a leading bar introduces a helper. A bang after
 // the name denotes a macro template. Each recursive step consumes a token.
@@ -326,13 +320,26 @@ let same : ref (slice u8) -> u32 -> ref (slice u8) -> u32 -> u32 -> bool :=
   )
   | _ _ _ _ _ -> false
 
-// Slots hold one-based rows in two bytes. The first two row words bound the
-// spelling. Missing names take the first free slot. A short or full table
-// returns the end so the adapter's checked read fails.
+// Two bytes hold each one-based owner. Return the first free slot
+// for a new name or the buffer end on a short or full table.
 let {pub} name_slot : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | data start stop rows stride names count -> (
     let (place, _) := lookup data start stop rows stride names count;
     place
+  )
+
+// A missing result means the row itself is short. Otherwise return
+// the slot result, with owner zero for a declaration that has no name.
+let {pub} declare_row :
+  mut (slice u8) -> u32 -> u32 -> u32 -> row_kind -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> u32 -> u32 -> option (bool, u32) / state :=
+  | data row start stop kind rows stride names count other helper offered tests -> (
+    let (named, tag) := row_plan kind other helper offered tests;
+    match open_row data (rows + stride * (row - 1)) start stop tag with
+      | false -> none
+      | true when named ->
+        some (register_name data row start stop rows stride names count)
+      | true -> some (true, 0)
   )
 
 // Reuse the probed owner. On failure return the position for a checked read.
@@ -346,21 +353,16 @@ let {pub} register_name :
       ∧ rows ≤ slice.len data
       ∧ row ≤ div (slice.len data - rows) stride -> (
         let (place, owner) := lookup data start stop rows stride names count;
-        match place with
-          | _ when place = slice.len data -> (false, place)
-          | _ -> (
-            let link  := rows + stride * (row - 1) + 20;
-            let saved := claim_name data row link place owner;
-            (true, saved)
-          )
+        let link := rows + stride * (row - 1) + 20;
+        match claim_name data row link place owner with
+          | 0     -> (false, place)
+          | saved -> (true, saved)
       )
   | data _ _ _ _ _ _ _ -> (false, slice.len data)
 
 let lookup : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | data start stop rows stride names count when 0 < count ->
-    probe count data start stop rows stride names count (
-      rem (name_hash data start stop) count
-    )
+  | data start stop rows stride names n when 0 < n ->
+    probe n data start stop rows stride names n (rem (name_hash data start stop) n)
   | data _ _ _ _ _ _ -> (slice.len data, 0)
 
 let probe :
@@ -368,27 +370,26 @@ let probe :
     (u32, u32) :=
   | left data start stop rows stride names count key when 0 < left ∧ 0 < count -> (
     let place := names + 2 * key;
+    let end   := slice.len data;
     match place with
-      | _ when 2 ≤ slice.len data ∧ place ≤ slice.len data - 2 -> (
+      | _ when 2 ≤ end ∧ place ≤ end - 2 -> (
         let row := u32 data[place] + 256 * u32 data[place + 1];
         match row with
           | 0 -> (place, row)
           | _ -> (
-            let at := rows + stride * (row - 1);
+            let at   := rows + stride * (row - 1);
+            let from := offset data at;
+            let to   := offset data (at + 4);
             match at with
-              | _ when slice.len data < 8      -> (slice.len data, 0)
-              | _ when slice.len data - 8 < at -> (slice.len data, 0)
-              | _
-                when same_name data (offset data at) (
-                  offset data (at + 4)
-                ) start stop -> (place, row)
+              | _ when end < 8 ∨ end - 8 < at            -> (end, 0)
+              | _ when same_name data from to start stop -> (place, row)
               | _ -> (
                 let next := rem (key + 1) count;
                 probe (left - 1) data start stop rows stride names count next
               )
           )
       )
-      | _                                                      -> (slice.len data, 0)
+      | _                                -> (end, 0)
   )
   | _ data _ _ _ _ _ _ _ -> (slice.len data, 0)
 
