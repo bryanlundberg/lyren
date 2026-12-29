@@ -62,8 +62,12 @@ path is relative, so the cookie belongs to the original directory, `/account`.
 The request to `/home` has an empty Cookie field. Change the link from
 `../home` to `home` and the request to `/account/home` carries the session.
 
-[letter](letter.lyr) reads the folded boundary and simple parameters of the
-[original mail](s0/letter.lyr). The two hex escapes in `Caf=C3=A9` contribute
+[letter](letter.lyr) reads the folded boundary and quoted parameters of the
+[original mail](s0/letter.lyr). Try `filename="menu;2.csv"` in the attachment
+header. The semicolon belongs to the name. If two parameters have the same
+name, the first one counts, even when its value is empty.
+
+The two hex escapes in `Caf=C3=A9` contribute
 two bytes and the soft line break contributes none. The text has 14 bytes.
 The CSV attachment has six, including its newline. The example counts Base64
 output as bytes so that an attachment need not be text. See the

@@ -107,22 +107,52 @@ let read : list row -> str -> list row / alloc, fail oom, diverge :=
     )
 
 let field : str -> str -> string :=
-  | key head -> text.lines (value ":" key) "" head
+  | key head -> text.lines (value key) "" head
 
-let parameter : str -> str -> string :=
-  | key source -> (
-    let found := text.split ";" (value "=" key) "" source;
-    match text.drop_start "\"" (string.view found) with
-      | none -> found
-      | some rest -> match text.drop_end "\"" rest with
-        | some inside -> "${inside}"
-        | none        -> ""
-  )
-
-let value : str -> str -> string -> str -> string :=
-  | sep key found part -> match text.cut sep part with
+let value : str -> string -> str -> string :=
+  | key found part -> match text.cut ":" part with
     | some (name, data) when ascii.same key (text.trim name) -> "${text.trim data}"
     | _                                                      -> found
+
+// A semicolon starts a new parameter only outside a quoted value.
+let parameter : str -> str -> string / diverge :=
+  | key source -> match text.cut ";" source with
+    | none           -> ""
+    | some (_, rest) -> first_parameter key rest
+
+let first_parameter : str -> str -> string / diverge :=
+  | key source -> match text.cut "=" source with
+    | none -> ""
+    | some (name, data) -> match parameter_value (text.trim_start data) with
+      | none -> ""
+      | some (found, _) when ascii.same key (text.trim name) -> found
+      | some (_, rest) -> first_parameter key rest
+
+let parameter_value : str -> option (string, str) / diverge :=
+  | source -> match text.drop_start "\"" source with
+    | some rest -> in_quotes "" rest
+    | none -> match text.cut ";" source with
+      | some (first, rest) -> some ("${text.trim first}",  rest)
+      | none               -> some ("${text.trim source}", "")
+
+let in_quotes : string -> str -> option (string, str) / diverge :=
+  | _ "" -> none
+  | made source -> (
+    let (first, rest) := utf8.cut 1 source;
+    match first with
+      | "\"" -> (
+        let after := text.trim_start rest;
+        match text.drop_start ";" after with
+          | some more            -> some (made, more)
+          | none when after = "" -> some (made, "")
+          | none                 -> none
+      )
+      | "\\" -> (
+        let (literal, more) := utf8.cut 1 rest;
+        in_quotes "${made}${literal}" more
+      )
+      | _    -> in_quotes "${made}${first}" rest
+  )
 
 let length : str -> str -> string / alloc, diverge :=
   | coding body when ascii.same "base64" coding -> (
