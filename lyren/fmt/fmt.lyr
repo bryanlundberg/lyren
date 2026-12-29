@@ -2,7 +2,7 @@
 // The input has a zero sentinel. Each mark belongs to the following token.
 // The edit buffer holds the gap code of each position, from 65540 that of
 // an arm at each parenthesis level, from shift_base a byte per position
-// for a line that moves two spaces in, then four registers.
+// for a line that moves two spaces in, then five registers.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
@@ -36,6 +36,8 @@ let match_state := 196621
 let line_state  := 196622
 
 let block_state := 196623
+
+let arm_state   := 196627
 
 // The letters of env. as little.load packs them. A literal to compare with
 // would take space in the arena at every token.
@@ -168,34 +170,42 @@ let quoted_end : bytes -> u32 -> u32 :=
 let starts_clause : bytes -> u32 -> bool :=
   | edits i -> get (edits, i) = gap_code clause_line
 
-// Each parenthesis level tracks its most recent match. The high region
-// of edits holds the gap code of an arm at each level, or zero while no
-// match is open there. A bar inside a line takes the code of its level.
-let mark_arm : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
-  | b edits i depth first -> (
+// Every with on a source line starts at the same margin. Keep its arm code
+// until a line break or a declaration whose head can span several lines.
+let open_match : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b edits i depth -> (
     let slot := 65540 + depth;
-    let x    := get (b, i);
-    match starts_with b i with
-      | true  -> (
+    let base := match little.load edits arm_state with
+      | 0    -> (
         let start  := scan.back_until 10 b i;
         let word   := scan.past_layout b start;
         let margin := match starts_clause edits word with
           | true  -> 2
           | false -> word - start;
-        let width := larger (margin + arm_code) (get (edits, slot)) + 2;
-        let safe  := match width < 256 with
-          | true  -> width
-          | false -> 0;
-        put (edits, slot, safe)
+        let _ := little.store edits (margin + arm_code) arm_state;
+        margin + arm_code
       )
-      | false -> match opens_arm b i with
-        | true  -> match true with
-          | _ when starts_clause edits i -> 0
-          | _ when first                 -> arm_margin b edits i slot
-          | _                            -> put (edits, i, get (edits, slot))
-        | false -> match x = 59 with
-          | true  -> put (edits, slot, 0)
-          | false -> 0
+      | code -> code;
+    let width := larger base (get (edits, slot)) + 2;
+    let safe  := match width < 256 with
+      | true  -> width
+      | false -> 0;
+    let _ := put (edits, slot, safe);
+    match depth with
+      | 0 -> put (edits, match_state, 1)
+      | _ -> 0
+  )
+
+// An inline bar takes the most recent arm code of its parenthesis level, or zero.
+let mark_bar : bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 :=
+  | b edits i slot first variant -> (
+    let _ := match true with
+      | _ when starts_clause edits i -> 0
+      | _ when first                 -> arm_margin b edits i slot
+      | _                            -> put (edits, i, get (edits, slot));
+    match variant with
+      | true  -> put (edits, i, gap_code clause_line)
+      | false -> 0
   )
 
 let arm_margin : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -287,6 +297,7 @@ let mark : (bytes, bytes, u32, u32, bool, leader) -> bool :=
     let _ := match end with
       | 0 -> 0
       | _ when first -> (
+        let _ := little.store edits 0 arm_state;
         let _ := follow b edits i depth separate;
         match outer with
           | true  -> end_match b edits i
@@ -310,6 +321,7 @@ let mark : (bytes, bytes, u32, u32, bool, leader) -> bool :=
         let _      := put (edits, 65540, 0);
         let _      := put (edits, shift_state, 0);
         let _      := little.store edits 0 block_state;
+        let _      := little.store edits 0 arm_state;
         let name   := declared_at b i;
         let after  := scan.past_snake  b name;
         let assign := scan.past_layout b after;
@@ -385,17 +397,11 @@ let mark : (bytes, bytes, u32, u32, bool, leader) -> bool :=
           mark (b, edits, i + 1, depth - 1, keep, after_code)
         )
       | _  -> (
-        let _ := mark_arm b edits i depth first;
-        let _ := match outer with
-          | true  -> match starts_with b i with
-            | true  -> put (edits, match_state, 1)
-            | false -> 0
-          | false -> 0;
-        let _ := match opens_arm b i with
-          | true  -> match variant with
-            | true  -> put (edits, i, gap_code clause_line)
-            | false -> 0
-          | false -> 0;
+        let _ := match x with
+          | 119 when starts_with b i -> open_match b edits i depth
+          | 124 when opens_arm b i   -> mark_bar b edits i (65540 + depth) first variant
+          | 59 -> put (edits, 65540 + depth, 0)
+          | _  -> 0;
         let next := match x with
           | 39             -> 0
           | 34             -> quoted_end b (i + 1)
@@ -628,7 +634,7 @@ let restart : buffers -> u32 -> u32 :=
     let _ := copy.fill edits 0 (n + 1) 0;
     let _ := copy.fill edits 0 (n + 1) shift_base;
     let _ := put (edits, 65540, 0);
-    let _ := copy.fill edits 0 (block_state + 4 - shift_state) shift_state;
+    let _ := copy.fill edits 0 (arm_state + 4 - shift_state) shift_state;
     let _ := steps.restart source blocks.depth;
     steps.restart laid blocks.depth
   )
@@ -648,7 +654,7 @@ let batch : bytes -> buffers -> u32 -> u32 :=
 let main : u32 -> u32 :=
   | _ -> (
     let b      := alloc 65540;
-    let edits  := alloc (block_state + 4);
+    let edits  := alloc (arm_state + 4);
     let source := steps.fresh blocks.depth;
     let laid   := steps.fresh blocks.depth;
     let work   := buffers (edits, source, laid, align.new_page 0);
