@@ -307,7 +307,7 @@ let replay_one :=
         let _ := log name;
         fail " has no program.\n"
       );
-    let bound := bound_unit tools runtime (file (program_path leaf)) memory;
+    let bound := bound_unit tools runtime leaf memory;
     let plain := run_filter (under tools "link") bound;
     let (output, errors, code) := ended_program work name plain;
     let both := match has_lowerer tools with
@@ -393,7 +393,8 @@ let with_more_fuel :=
 // The generated program of a source with its runtime, bound. Without the marks in front
 // of its declarations the binder reads all of the runtime, and it has to make the same.
 let bound_unit :=
-  | (tools runtime source : u32) (memory : bytes) : u32 -> (
+  | (tools runtime leaf : u32) (memory : bytes) : u32 -> (
+    let source := file (program_path leaf);
     let text   := generated tools source memory;
     let titled := "// Generated from a full-dialect unit with floats";
     let floats := match is (slice text 0 49) titled with
@@ -404,9 +405,12 @@ let bound_unit :=
       | false -> literal "";
     let binder := under tools "bind";
     let unit   := cat runtime (append floats workers) text;
-    let bound  := run_filter binder unit;
     let marks  := literal "/usr/bin/env\tLC_ALL=C\tsed\t/^\\x01/d";
-    match run_filter marks unit |> run_filter binder |> same bound with
+    // Bind the full unit first so a diagnostic still points into the
+    // text we give the binder, before it can drop unused definitions.
+    let full  := run_filter marks unit |> compile_unit leaf binder;
+    let bound := compile_unit leaf binder unit;
+    match same full bound with
       | true  -> bound
       | false -> (
         let _ := log source;
