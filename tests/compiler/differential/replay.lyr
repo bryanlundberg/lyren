@@ -1,13 +1,15 @@
-let env.core.bool.(true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, put, size)
 let env.deps.compiler.backends.native.host_process.(host_fork)
 let env.deps.compiler.backends.native.process.(argc, process_exit, select_output)
-let env.deps.driver.native.host.(append_bytes, equal_prefix, host_error, read_file)
+let env.deps.driver.native.host.(append_bytes, host_error)
 let env.deps.driver.native.host.(exited, failed, process_result, signaled, wait_process)
 let env.package.compiler.differential.generate
-let env.package.compiler.native.checks.(checked, fail, require, show, digits)
+let env.package.compiler.differential.seeds.(
+  empty_interval, last_pair, last_seed, plus, seeds_after, wrapped_interval,
+)
+let env.package.compiler.native.checks.(expect, fail, require, show, digits)
 let env.package.compiler.native.checks.(identical, path_arg, save)
 let env.package.compiler.native.run.(make_program, observe, run)
 
@@ -16,46 +18,25 @@ let main : u32 -> u32 :=
     let stderr  := select_output 2;
     let usage   := "usage: differential DIR C0 LOWER START CASES JOBS";
     let argc_ok := require (argc 0 = 7) usage;
+    let _       := generate.seed_cases 0;
     let dir     := append_bytes (path_arg 1) "/";
     let first   := path_arg 2;
     let lower   := path_arg 3;
-    let (hi, lo) := generate.seed_number (path_arg 4) 0 0 0;
-    let (a, b) := generate.seed_number (path_arg 5) 0 0 0;
-    let (upper, jobs) := generate.seed_number (path_arg 6) 0 0 0;
+    let (hi, lo) := generate.seed_number (path_arg 4);
+    let (a, b) := generate.seed_number (path_arg 5);
+    let (upper, jobs) := generate.seed_number (path_arg 6);
     let small := require (upper = 0) "too many workers";
     let valid := require (jobs - 1 < 64) "expected 1 to 64 workers";
-    let (h, l) := last_seed hi lo a b;
+    let (h, l) := match last_seed hi lo a b with
+      | last_pair pair   -> pair
+      | empty_interval   -> (fail "empty seed range",    0)
+      | wrapped_interval -> (fail "seed range overflow", 0);
     let next  := rebuild dir first lower;
     let done  := interval dir first next lower hi lo h l jobs;
     let total := show (generate.unsigned_text a b);
     let title := show " pairs passed, last seed ";
     let last  := show (generate.unsigned_text h l);
     write 10
-  )
-
-let last_seed : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | hi lo count_hi count_lo -> (
-    let upper := match count_lo with
-      | 0 -> (
-        let nonempty := require (0 < count_hi) "empty seed range";
-        count_hi - 1
-      )
-      | _ -> count_hi;
-    let (h, l) := plus hi lo (count_lo - 1);
-    let end   := h + upper;
-    let valid := match true with
-      | _ when h < hi  -> fail "seed range overflow"
-      | _ when end < h -> fail "seed range overflow"
-      | _              -> 0;
-    (end, l)
-  )
-
-let plus : u32 -> u32 -> u32 -> (u32, u32) :=
-  | hi lo n -> (
-    let low := lo + n;
-    match low with
-      | _ when low < lo -> (hi + 1, low)
-      | _               -> (hi, low)
   )
 
 let rebuild : bytes -> bytes -> bytes -> bytes :=
@@ -85,13 +66,6 @@ let interval :
         interval dir first next lower h l end_hi end_lo jobs
       )
   )
-
-// How many seeds follow this one, or the largest word if there are more.
-let seeds_after : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | hi lo end_hi end_lo -> match end_hi - hi with
-    | 0 -> end_lo - lo
-    | 1 when end_lo < lo -> end_lo - lo
-    | _                  -> 4294967295
 
 let all_passed : u32 -> u32 :=
   | failures -> match failures with
@@ -128,10 +102,11 @@ let check_seed : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     let exe      := append_bytes dir "program";
     let built    := make_program dir lower image exe;
     let observed := observe dir exe (alloc 0) 0 (result_bytes answer);
-    let (suffix, reason) := generate.mutation lo;
+    let (suffix, reason, back) := generate.mutation lo;
     let bad       := generate.three start term suffix;
     let rejection := compare_pair dir first next bad 1;
-    diagnostic rejection reason (size bad)
+    let wanted    := generate.three reason (digits (size bad - back)) "\n";
+    expect "diagnostic" rejection wanted
   )
 
 // Each active child owns a distinct prefix. Compile both inputs twice,
@@ -157,27 +132,6 @@ let result_bytes : u32 -> bytes :=
     let last := put (b, 3, n / 16777216);
     b
   )
-
-let diagnostic : bytes -> bytes -> u32 -> u32 :=
-  | path reason limit -> (
-    let s     := alloc 32;
-    let n     := checked (read_file path s) path;
-    let start := size reason;
-    let valid := require (start + 1 < n) "short rejection";
-    let code  := require (equal_prefix s reason start) "wrong reason";
-    check_offset s start (n - 1) 0 limit
-  )
-
-let check_offset : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | s i end offset limit -> match i with
-    | _ when i = end -> require (get (s, i) = 10) "missing diagnostic LF"
-    | _ -> (
-      let d     := get (s, i) - 48;
-      let valid := require (d < 10) "invalid offset digit";
-      let next  := offset * 10 + d;
-      let fits  := require (next < limit + 1) "offset beyond source";
-      check_offset s (i + 1) end next limit
-    )
 
 let report_failure : u32 -> u32 -> process_result -> u32 :=
   | hi lo result -> (

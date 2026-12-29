@@ -1,22 +1,50 @@
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(alloc, bytes, size)
 let env.deps.driver.native.host.(append_bytes)
-let env.package.compiler.native.checks.(digits, require)
+let env.package.compiler.native.checks.(digits, fail, require)
+let env.package.compiler.differential.seeds.(
+  add_words, advance_state, divide_ten, divide_words, equal_words, exceeds_word_pair,
+  invalid_digit, less_words, multiply_words, operation, parsed_seed, read_seed,
+  remainder_words, subtract_words, last_pair, last_seed, wrapped_interval, seeds_after,
+)
 
-let {super} seed_number : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | s i hi lo -> match i with
-    | _ when i = size s -> (hi, lo)
-    | _ -> (
-      let d     := get (s, i) - 48;
-      let a     := lo % 65536 * 10 + d;
-      let b     := lo / 65536 * 10 + a / 65536;
-      let c     := hi % 65536 * 10 + b / 65536;
-      let top   := hi / 65536 * 10 + c / 65536;
-      let digit := require (d   < 10)    "invalid decimal argument";
-      let fits  := require (top < 65536) "argument exceeds u64";
-      let upper := hi * 10 + b / 65536;
-      seed_number s (i + 1) upper (lo * 10 + d)
-    )
+// The normal CI range never crosses a word boundary. Establish the
+// high word, carry and zero-divisor fallback before forking any cases.
+let {super} seed_cases : u32 -> u32 :=
+  | _ -> (
+    let max := 4294967295;
+    let (hi, lo) := seed_number "18446744073709551615";
+    let _ := require (hi = max) "upper seed word";
+    let _ := require (lo = max) "lower seed word";
+    let _ := match read_seed "18446744073709551616" with
+      | exceeds_word_pair -> 0
+      | _                 -> fail "read a seed beyond u64";
+    let _ := match last_seed max max 0 2 with
+      | wrapped_interval -> 0
+      | _                -> fail "wrapped the seed range";
+    let _ := match last_seed 0 max 0 2 with
+      | last_pair (high, low) -> (
+          let _ := require (high = 1) "lost upper word";
+          require (low = 0) "lost lower word"
+        )
+      | _                     -> fail "lost the carry of the last seed";
+    let _ := require (seeds_after 0 max 1 0 = 1) "last batch at carry";
+    let (h, l) := advance_state max max;
+    let _ := require (h = 2813201362) "high word of the draw";
+    let _ := require (l = 3010101460) "low word of the draw";
+    let _ := match operation 3 0 0 with
+      | equal_words x -> require (x = 1) "equal zero"
+      | _             -> fail "division by zero fallback";
+    match operation 4 1 0 with
+      | equal_words x -> require (x = 0) "unequal zero"
+      | _             -> fail "remainder by zero fallback"
+  )
+
+let {super} seed_number : bytes -> (u32, u32) :=
+  | s -> match read_seed s with
+    | parsed_seed pair  -> pair
+    | invalid_digit     -> (fail "invalid decimal argument", 0)
+    | exceeds_word_pair -> (fail "argument exceeds u64",     0)
 
 let {super} expression : u32 -> u32 -> u32 -> (bytes, u32, u32, u32) :=
   | hi lo depth -> match depth with
@@ -28,7 +56,7 @@ let {super} expression : u32 -> u32 -> u32 -> (bytes, u32, u32, u32) :=
       let (a, x, ah, al) := expression hi lo (depth - 1);
       let (b, y, bh, bl) := expression ah al (depth - 1);
       let (draw, next) := advance_state bh bl;
-      let (op, expected, suffix) := operation (draw % 7) x y;
+      let (op, expected, suffix) := written_operation draw x y;
       let start := match size suffix with
         | 0 -> "("
         | _ -> "(match ";
@@ -37,41 +65,16 @@ let {super} expression : u32 -> u32 -> u32 -> (bytes, u32, u32, u32) :=
       (three start term closed, expected, draw, next)
     )
 
-// Represent the 64-bit state with the most significant word first.
-// Split the low product into base-65536 limbs to retain its carry.
-let advance_state : u32 -> u32 -> (u32, u32) :=
-  | hi lo -> (
-    let a     := lo / 65536;
-    let b     := lo % 65536;
-    let p     := b * 32557 + 1;
-    let q     := a * 32557 + p / 65536;
-    let r     := b * 19605 + q % 65536;
-    let carry := a * 19605 + q / 65536 + r / 65536;
-    let high  := hi * 1284865837 + lo * 1481765933;
-    (high + carry, lo * 1284865837 + 1)
-  )
-
-// Produce the text and the observation separately. A zero divisor selects
-// equality, with exactly the same draw count as every other expression.
-let operation : u32 -> u32 -> u32 -> (bytes, u32, bytes) :=
-  | op x y -> match op with
-    | 0            -> (" + ", x + y, alloc 0)
-    | 1            -> (" - ", x - y, alloc 0)
-    | 2            -> (" * ", x * y, alloc 0)
-    | 3 when 0 < y -> (" / ", x / y, alloc 0)
-    | 4 when 0 < y -> (" % ", x % y, alloc 0)
-    | 5 -> (
-      let result := match x with
-        | _ when x < y -> 0
-        | _            -> 4294967295;
-      (" < ", result, " with | false -> 4294967295 | true -> 0")
-    )
-    | _ -> (
-      let result := match x with
-        | _ when x = y -> 1
-        | _            -> 0;
-      (" = ", result, " with | true -> 1 | false -> 0")
-    )
+// Only the renderer needs to know how C0 spells each operation.
+let written_operation : u32 -> u32 -> u32 -> (bytes, u32, bytes) :=
+  | draw x y -> match operation draw x y with
+    | add_words n       -> (" + ", n, alloc 0)
+    | subtract_words n  -> (" - ", n, alloc 0)
+    | multiply_words n  -> (" * ", n, alloc 0)
+    | divide_words n    -> (" / ", n, alloc 0)
+    | remainder_words n -> (" % ", n, alloc 0)
+    | less_words n      -> (" < ", n, " with | false -> 4294967295 | true -> 0")
+    | equal_words n     -> (" = ", n, " with | true -> 1 | false -> 0")
 
 let {super} three : bytes -> bytes -> bytes -> bytes :=
   | a b c -> append_bytes (append_bytes a b) c
@@ -92,10 +95,8 @@ let {super} unsigned_text : u32 -> u32 -> bytes :=
   | hi lo -> match hi with
     | 0 -> digits lo
     | _ -> (
-      let a   := hi % 10 * 65536 + lo / 65536;
-      let b   := a % 10 * 65536 + lo % 65536;
-      let low := a / 10 * 65536 + b / 10;
-      append_bytes (unsigned_text (hi / 10) low) (digits (b % 10))
+      let (h, l, digit) := divide_ten hi lo;
+      append_bytes (unsigned_text h l) (digits digit)
     )
 
 let {super} accepted : (bytes, bytes) -> bytes :=
@@ -106,9 +107,11 @@ let {super} accepted : (bytes, bytes) -> bytes :=
     three start body b
   )
 
-let {super} mutation : u32 -> (bytes, bytes) :=
+// The third field counts bytes back from EOF to the offending digit
+// or the start of the missing name. Type and syntax use the lookahead.
+let {super} mutation : u32 -> (bytes, bytes, u32) :=
   | lo -> match lo % 4 with
-    | 0 -> (" + true", "E11@")
-    | 1 -> (" + 4294967296", "E4@")
-    | 2 -> (" + missing", "E19@")
-    | _ -> (" + )", "E10@")
+    | 0 -> (" + true", "E11@", 0)
+    | 1 -> (" + 4294967296", "E4@", 1)
+    | 2 -> (" + missing", "E19@", 7)
+    | _ -> (" + )", "E10@", 0)

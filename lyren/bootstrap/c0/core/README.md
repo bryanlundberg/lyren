@@ -198,19 +198,32 @@ malformed neighbor against a diagnostic class and byte offset. The first
 and rebuilt compiler must produce identical bytes for both inputs. The
 cases cover depth 1–4, both line endings and all four result bytes.
 
-Build the binder, linker and C0 using the [native replay steps](../../../../tests/compiler/native/#build).
-From the root with the same variables, build the differential runner.
+The [full Lyren model](../../../../tests/compiler/differential/seeds/seeds.lyr)
+reads decimal seeds, computes the inclusive range and supplies one draw
+per leaf and operation. A zero divisor selects equality without consuming
+another draw. The [renderer](../../../../tests/compiler/differential/generate.lyr)
+gives each malformed neighbor an exact expected offset. E4 points at the
+overflowing final digit, E19 at the start of `missing`, and E10 and E11 at
+the end of the input. The runner also checks carries across a word boundary,
+the largest seed and an overflowing interval before starting the workers.
 
-```
-cat "$N/process.lyr" "$N/host_process.lyr" "$H/host.lyr" \
-  "$T/run.lyr" "$T/elf.lyr" tests/compiler/differential/generate.lyr \
-  tests/compiler/differential/replay.lyr > "$BUILD/differential.lyr"
-"$BUILD/bind" < "$BUILD/differential.lyr" > "$BUILD/differential.lrp"
-"$BUILD/link" < "$BUILD/differential.lrp" > "$BUILD/differential"
-chmod 700 "$BUILD/differential"
+On Linux x86-64, run from a fresh checkout as in
+[the differential job](../../../../.github/workflows/differential.yml).
+Use the plain lowerer to make the first compiler, since the runner compares
+it byte for byte with the generation it builds using that same lowerer.
+Join the runner so its full module is lowered before binding.
+
+```bash
+set -eo pipefail
+c=lyren/bootstrap/c0/core
+bash .x/first_stage.sh .
+./lower < "$c/compiler.b0" > plain_c0
+chmod 700 plain_c0
+bash .x/join.sh tests/compiler/differential/replay.lyr | ./bind | ./link > differential
+chmod 700 differential
 work=$(mktemp -d)
-sed '/^[[:space:]]*\/\//d' "$C"/{layout,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr "$C/b0_entry.lyr" > "$work/compiler.lyr"
-"$BUILD/differential" "$work" "$BUILD/c0" "$LOWER0" 0 64 1
+sed '/^[[:space:]]*\/\//d' "$c"/{layout,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr "$c/b0_entry.lyr" > "$work/compiler.lyr"
+./differential "$work" ./plain_c0 ./lower 0 64 1
 ```
 
 The last three arguments are the first seed, case count and maximum

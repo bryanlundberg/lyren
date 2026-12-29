@@ -1,0 +1,114 @@
+// Keep a seed in two words, most significant first. The generated
+// programs run on C0, whose only integer type is u32.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  effect.(diverge),
+  num.(u32),
+  text.(bytes),
+)
+
+let {pub} seed := (
+  | parsed_seed (u32, u32)
+  | invalid_digit
+  | exceeds_word_pair
+)
+
+let {pub} read_seed : bytes -> seed / diverge :=
+  | text when 0 < slice.len text -> read_digits text 0 0 0
+  | _                            -> invalid_digit
+
+// Carry across half words before discarding any bits of the product.
+let read_digits : bytes -> u32 -> u32 -> u32 -> seed / diverge :=
+  | text i hi lo when i < slice.len text -> (
+    match u32 text[i] with
+      | c when 48 ≤ c ∧ c ≤ 57 -> (
+        let d     := c - 48;
+        let a     := mod lo 65536 * 10 + d;
+        let b     := div lo 65536 * 10 + div a 65536;
+        let carry := div b 65536;
+        let c     := mod hi 65536 * 10 + carry;
+        match div hi 65536 * 10 + div c 65536 with
+          | top when top < 65536 ->
+            read_digits text (i + 1) (hi * 10 + carry) (lo * 10 + d)
+          | _                    -> exceeds_word_pair
+      )
+      | _                      -> invalid_digit
+  )
+  | _ _ hi lo -> parsed_seed (hi, lo)
+
+// Divide the two words by ten for the source comment and failure report.
+let {pub} divide_ten : u32 -> u32 -> (u32, u32, u32) :=
+  | hi lo -> (
+    let a := mod hi 10 * 65536 + div lo 65536;
+    let b := mod a  10 * 65536 + mod lo 65536;
+    (div hi 10, div a 10 * 65536 + div b 10, mod b 10)
+  )
+
+let {pub} interval_end := (
+  | last_pair (u32, u32)
+  | empty_interval
+  | wrapped_interval
+)
+
+// Add count minus one so a range ending at the last seed is valid.
+let {pub} last_seed : u32 -> u32 -> u32 -> u32 -> interval_end :=
+  | _ _ 0 0 -> empty_interval
+  | hi lo count_hi count_lo -> (
+    let upper := match count_lo with
+      | 0 -> count_hi - 1
+      | _ -> count_hi;
+    let (h, l) := plus hi lo (count_lo - 1);
+    match h + upper with
+      | end when hi ≤ h ∧ h ≤ end -> last_pair (end, l)
+      | _                         -> wrapped_interval
+  )
+
+let {pub} plus : u32 -> u32 -> u32 -> (u32, u32) :=
+  | hi lo n -> match lo + n with
+    | low when low < lo -> (hi + 1, low)
+    | low               -> (hi, low)
+
+// The caller needs only to know whether another whole batch fits.
+let {pub} seeds_after : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | hi lo end_hi end_lo -> match end_hi - hi with
+    | 0 -> end_lo - lo
+    | 1 when end_lo < lo -> end_lo - lo
+    | _                  -> 4294967295
+
+// Multiply by 6364136223846793005 and add one modulo 2^64.
+// The low word contributes both a cross product and a carry.
+let {pub} advance_state : u32 -> u32 -> (u32, u32) :=
+  | hi lo -> (
+    let a     := div lo 65536;
+    let b     := mod lo 65536;
+    let p     := b * 32557 + 1;
+    let q     := a * 32557 + div p 65536;
+    let r     := b * 19605 + mod q 65536;
+    let carry := a * 19605 + div q 65536 + div r 65536;
+    let high  := hi * 1284865837 + lo * 1481765933;
+    (high + carry, lo * 1284865837 + 1)
+  )
+
+let {pub} calculation := (
+  | add_words       u32
+  | subtract_words  u32
+  | multiply_words  u32
+  | divide_words    u32
+  | remainder_words u32
+  | less_words      u32
+  | equal_words     u32
+)
+
+// A zero divisor selects equality without consuming another draw.
+let {pub} operation : u32 -> u32 -> u32 -> calculation :=
+  | draw x y -> match mod draw 7 with
+    | 0            -> add_words (x + y)
+    | 1            -> subtract_words (x - y)
+    | 2            -> multiply_words (x * y)
+    | 3 when 0 < y -> divide_words (div x y)
+    | 4 when 0 < y -> remainder_words (mod x y)
+    | 5 when x < y -> less_words 0
+    | 5            -> less_words 4294967295
+    | _ when x = y -> equal_words 1
+    | _            -> equal_words 0
