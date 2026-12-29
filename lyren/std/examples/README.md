@@ -64,6 +64,11 @@ The CSV attachment has six, including its newline. The example counts Base64
 output as bytes so that an attachment need not be text. See the
 [MIME library](../encoding/mime/README.md) for the general S0 reader.
 
+The full example reads boundary lines with CRLF and no padding. A line
+before the first `--b 1` or after the first `--b 1--` is outside the parts.
+Try adding `See --b 1\r\n` before the first boundary. The inline marker
+starts no part, so the table stays the same.
+
 Try replacing the space before `filename` with `\r\n\t` in both versions of
 the letter. The name stays `menu.csv` because a tab can continue a header.
 In the body, replacing `is =\r\nopen` with `is\r\n\topen` changes 14 bytes to
