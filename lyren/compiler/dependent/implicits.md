@@ -32,6 +32,15 @@ has, as `v` for `t : type v`, and for a function type the maximum of both sides,
 input bound to its domain. So `small` fixes `a` as `type 0` and `u` as 1, and `larger`
 fixes `a` as `type 1` and `u` as 2. Each use instantiates the schema afresh.
 
+A level of the form `u + n` determines `u` when the actual level is an
+`n`-fold successor. For instance, matching `type (u + 3)` against
+`type (max (v + 4) (w + 3))` gives `u = max (v + 1) w`. Subtract the
+offset from every summand of the canonical maximum, including a constant
+if present. If even one subtraction would be negative, this match supplies
+no level. The same rule applies to the sort of an inferred type or family.
+A domain `type (max u v)` alone still fixes neither unknown. See the
+[level constraints](../../.x/tests/types/levels/constraints.lyr).
+
 A filled type must inhabit its domain (E37). The argument is then checked against the
 filled domain (E37). An implicit input that no rule determines is never guessed: the
 argument reports E36. If the type of the argument's own input names it, the message has
@@ -317,7 +326,9 @@ its domain is `type u` or a family returning `type u`. In `id {a := nat} 42`,
 `u` is the level of `nat`'s type and `nat` fills `a`. For a
 [family](../../../tests/dependent/specialize/universes.lyr) of type
 `u32 -> type u`, the checker reads the level of the result after one
-input. A different number of inputs or a fixed result universe leaves
+input. A domain or family result `type (u + n)` also works when its
+actual level admits the same subtraction as a positional argument.
+A different number of inputs or a fixed result universe leaves
 the level unknown (E36). When the level is known the whole argument
 must still fit, including the input types (E37). See the
 [named cases](../../.x/tests/types/levels/named.lyr).

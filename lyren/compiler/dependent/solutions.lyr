@@ -9,6 +9,7 @@ let env.package.dependent.kernel_calls.(bind_argument)
 let env.package.dependent.kernel_sums.(head_of, last_codomain)
 let env.package.dependent.numbers
 let env.package.dependent.substitution.(convertible, instance, opened)
+let env.package.dependent.syntax.(compare_nat, finish_nat, pending_limb, split_nat)
 let env.package.dependent.terms
 let env.package.dependent.terms.(
   carrier_at, fresh, implicit_input, rank_in, typed, universe
@@ -33,15 +34,18 @@ let {super} solving : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
       | false -> match rule with
         | true  -> matched b 0 key rest wanted
         | false -> read_off b key rest actual wanted
-      | true  -> match key with
-        | _ when level_of b (last_codomain b domain) = key -> (
-          let value := solving b env (first b rest) tail actual wanted rule;
-          let rank  := family_rank b env domain value;
-          match rank with
-            | 0 -> solving b env key tail actual wanted rule
-            | _ -> rank
-        )
-        | _ -> solving b env key tail actual wanted rule
+      | true  -> (
+        let need := rank_in b (last_codomain b domain);
+        match level_base b need = key with
+          | true  -> (
+            let value := solving b env (first b rest) tail actual wanted rule;
+            let rank  := family_rank b env domain value;
+            match unshift b rank (second b need) with
+              | 0 -> solving b env key tail actual wanted rule
+              | u -> u
+          )
+          | false -> solving b env key tail actual wanted rule
+      )
   )
 
 let read_off : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -82,11 +86,11 @@ let {super} matched : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b bound key domain actual -> (
     let depth  := arena.enter b;
     let result := match tag_of b domain with
-      | _ when arena.failed b             -> 0
-      | _ when domain = key               -> written_rows.plain b actual
-      | 3 when level_of b domain = key    -> rank_in b actual
-      | 15 when level_name b domain = key -> actual
-      | 10 when head_of b domain = key    -> matched_family b bound domain actual
+      | _ when arena.failed b -> 0
+      | _ when domain = key   -> written_rows.plain b actual
+      | 3  -> matched_rank b key (first b domain) (rank_in b actual)
+      | 15 -> matched_rank   b key   domain actual
+      | 10 when head_of b domain = key -> matched_family b bound domain actual
       | 10 when same_head b (head_of b domain) (head_of b actual) ->
         matched_call b bound key domain actual
       | 11 when tag_of b actual = 11 -> matched_function b bound key 0 domain 0 actual
@@ -128,6 +132,60 @@ let only_failure : bytes -> u32 -> u32 -> u32 :=
       | ty when convertible b seen ty -> only_failure b (second b row) seen
       | _                             -> 0
 
+let matched_rank : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b key rank actual -> match level_base b rank = key with
+    | true  -> unshift b actual (second b rank)
+    | false -> 0
+
+// Only a single shifted variable determines a level.
+let {super} level_base : bytes -> u32 -> u32 :=
+  | b rank -> match tag_of b rank with
+    | 15 -> first b rank
+    | _  -> 0
+
+// The inverse of terms.shift for one unknown u in u + n. Every summand
+// of the actual level must admit the same subtraction. This preserves
+// the order of the bases and all comparisons between their offsets.
+let {super} unshift : bytes -> u32 -> u32 -> u32 :=
+  | b rank n -> match tag_of b rank with
+    | _ when n = 0          -> rank
+    | _ when arena.failed b -> 0
+    | 15 -> match compare_nat b (second b rank) n 0 with
+      | 1 -> 0
+      | _ -> terms.level b (first b rank) (difference b (second b rank) n 0 0)
+    | 16 -> (
+      let depth  := arena.enter b;
+      let x      := unshift b (first b rank) n;
+      let result := match x with
+        | 0 -> 0
+        | _ when arena.failed b -> 0
+        | _ -> match unshift b (second b rank) n with
+          | 0 -> 0
+          | y -> node b 16 0 x y 0;
+      arena.leave b result
+    )
+    | _  -> 0
+
+// x >= y + borrow. Subtract base 10^9 limbs from low to high.
+let difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y borrow pending -> match true with
+    | _ when arena.failed b -> 0
+    | _ when y + borrow = 0 -> trimmed b pending x
+    | _ -> (
+      let (a, xs) := split_nat b x;
+      let (c, ys) := split_nat b y;
+      let low  := 1000000000 + a - c - borrow;
+      let next := pending_limb b (low % 1000000000) pending;
+      difference b xs ys (1 - low / 1000000000) next
+    )
+
+// A difference can lose several high limbs. Keep zero immediate.
+let trimmed : bytes -> u32 -> u32 -> u32 :=
+  | b pending high -> match pending with
+    | 0               -> high
+    | _ when high = 0 -> trimmed b (second b pending) (first b pending)
+    | _               -> finish_nat b pending high
+
 // A name has one record, but a component such as c.arrow can have several: the table of
 // shared records forgets one when another needs its slot. So compare what the two mean.
 let same_head : bytes -> u32 -> u32 -> bool :=
@@ -135,18 +193,6 @@ let same_head : bytes -> u32 -> u32 -> bool :=
     | _ when x = y            -> true
     | 48 when tag_of b y = 48 -> convertible b x y
     | _                       -> false
-
-// The level variable u of a domain type u, else zero.
-let {super} level_of : bytes -> u32 -> u32 :=
-  | b domain -> match tag_of b domain with
-    | 3 -> level_name b (first b domain)
-    | _ -> 0
-
-// The variable u of a level u, else zero.
-let level_name : bytes -> u32 -> u32 :=
-  | b rank -> match tag_of b rank with
-    | 15 when second b rank = 0 -> first b rank
-    | _                         -> 0
 
 // A row of failures is no type on its own, so no family gives one.
 let matched_family : bytes -> u32 -> u32 -> u32 -> u32 :=
