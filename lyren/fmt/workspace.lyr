@@ -19,9 +19,14 @@ let format_workspace : format_mode -> u32 :=
     let stamp   := literal ".work/fmt.key";
     let kept    := cache_file dir stamp 0;
     let keys    := open_keys (own_stamp kept head) (length head) 0;
-    let listed  := new_names keys (listed_files place dir patterns) (length head);
-    let root    := append dir (literal "/");
-    let files   := present_files root listed;
+    // A folder listing already has the NUL-separated names that present_files
+    // takes. Adding a Git tag to every path just to strip it again kept the
+    // whole listing in the arena inherited by every formatter lane.
+    let listed := match place with
+      | in_checkout -> new_names keys (git_files dir patterns) (length head)
+      | in_folders  -> names_in dir patterns;
+    let root  := append dir (literal "/");
+    let files := present_files root listed;
     match format_named by_place "\xfe" mode files (length root) with
       | 0 -> (
         let clean := next_stamp keys;
@@ -56,28 +61,6 @@ let verbatim_patterns : bytes -> u32 -> pieces -> u32 :=
     )
     | _ ->
       verbatim_patterns rows (line_end rows i + 1) found
-
-let listed_files : file_listing -> u32 -> u32 -> u32 :=
-  | place dir patterns -> match place with
-    | in_checkout -> git_files dir patterns
-    | in_folders  -> (
-      let names := names_in dir patterns;
-      let found := open_pieces "entries\x00";
-      let _     := new_entries (buffer names) 0 (length names) found;
-      close_pieces found
-    )
-
-// Nothing keeps the key of a file that no checkout knows, so its entry is that of a new
-// one.
-let new_entries : bytes -> u32 -> u32 -> pieces -> u32 :=
-  | names i last found -> match i < last with
-    | false -> 0
-    | true  -> (
-      let end := zero_before names i last + 1;
-      let _   := add_piece found "? "  0 2;
-      let _   := add_piece found names i end;
-      new_entries names end last found
-    )
 
 // A copy of a workspace, such as an archive of its files, need not be a checkout.
 let file_listing := (
