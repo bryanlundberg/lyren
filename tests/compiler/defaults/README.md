@@ -215,6 +215,9 @@ suites when adding a pin.
 | [make_shared](pins/make_shared.lyr) | shared | Two reads share one construction. |
 | [make_alias](pins/make_alias.lyr) | alias | Calling the alias twice logs twice. |
 | [make_direct](pins/make_direct.lyr) | alias | Two direct calls give the same trace. |
+| [alias_unit](pins/alias_unit.lyr) | alias | The alias runs the original unit entry. |
+| [wrap_unit](pins/wrap_unit.lyr) | alias | A new wrapper does not inherit that entry. |
+| [wrap_value](pins/wrap_value.lyr) | alias | Wrapping the inner value adds a second drop. |
 
 ## Controls
 
