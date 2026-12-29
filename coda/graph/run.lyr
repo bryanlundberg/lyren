@@ -19,10 +19,6 @@ let env.package.graph.flow
 
 let env.package.graph.check
 
-let env.package.graph.exported
-
-let env.package.graph.imports
-
 let env.package.graph.number
 
 let env.package.graph.floats
@@ -67,15 +63,23 @@ let env.package.graph.roots
 // for them and for the memory of the module. The rules of ownership can look at so many
 // grants.
 let {pub} link : bytes -> u32 -> places.space :=
-  | b grants -> match cells.load4 b places.memory with
+  | b grants -> match first_row b with
+    | row when state.row_room < row -> places.overflows
     | _ when state.page_room b < cells.load4 b places.memory -> places.overflows
-    | _ when state.has_objects b -> link_from b (owned_check.front b grants) 0
-    | _ -> (
-      let _ := check.data    b;
-      let _ := check.foreign b;
-      let _ := exported.module b;
-      link_from b (imports.stop b) 0
+    | _ when state.types_reach_data b -> places.overflows
+    | row -> (
+      let at := match state.has_objects b with
+        | true  -> owned_check.front b grants
+        | false -> check.front b;
+      link_from b at row
     )
+
+// A large module can reach into the block table. Skip even a partly
+// occupied row so that linking cannot overwrite a later function.
+let first_row : bytes -> u32 :=
+  | b -> match cells.load4 b places.code_end with
+    | last when state.rows < last -> (last - state.rows + 5) / 6
+    | _                           -> 0
 
 let link_from : bytes -> u32 -> u32 -> places.space :=
   | b at first -> match at with

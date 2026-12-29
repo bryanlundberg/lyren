@@ -35,7 +35,13 @@ each segment takes eight bytes more there:
 | --- | --- | --- |
 | `verify` | | It keeps none and takes all that the format allows, but for a module of much [work](README.md#refusals) |
 | `optimize`, `narrow`, `compile`, `compile_wasi` | 1,599,992 | `unsupported size` |
-| `evaluate` | 341,256 | `inconclusive room` |
+| `evaluate` | Up to 341,256 | `inconclusive room` |
+
+The interpreter keeps the segments just behind the inputs of the first frame.
+Records of [owned types](owned.md) grow down from the other end of the code space.
+The segments and their two header words must fit before the first such record.
+If even the header would overlap a record, the interpreter stops before it writes
+the block table or the inputs in front of it.
 
 The lowerers keep as many bytes as `optimize`. Their programs for Linux and macOS bring the
 segments along and [copy them](../system/README.md#start-data) before `main` runs. A program

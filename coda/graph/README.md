@@ -335,7 +335,7 @@ line such as `spent 40` if the module has spent any units.
 | `race N` | 0 | Two [threads](threads.md#in-the-interpreter) met at the byte N without an order |
 | `exhausted` | 0 | The budget had fewer units left than the module wanted to spend |
 | `inconclusive fuel` | 0 | No unit of fuel was left, or the run took more [steps](#run-a-module) than this tool can do |
-| `inconclusive room` | 0 | The frames filled the 342,304 bytes for them, or the module has more than 40,000 blocks, more than 216 pages of memory (210 with [vectors](vectors.md#in-the-interpreter), 191 with [owned memory](owned.md#in-the-interpreter)) or more [start data](data.md) than fits. A module with [threads](threads.md#in-the-interpreter) has less room for each |
+| `inconclusive room` | 0 | The frames filled the 342,304 bytes for them, the code and block table do not fit together, or the module has more than 216 pages of memory (210 with [vectors](vectors.md#in-the-interpreter), 191 with [owned memory](owned.md#in-the-interpreter)) or more [start data](data.md) than fits. A module with [threads](threads.md#in-the-interpreter) has less room for each |
 | `inconclusive import` | 0 | The module has [imports](imports.md), and this tool knows no foreign code |
 | `inconclusive stream` | 0 | The module sends to another stream than 1, which is the output. This one takes every byte |
 | `D...`, `P...`, `G...`, `unsupported size` | 1 | The [refusal](#refusals) of the module. Offsets count from its start |
@@ -343,6 +343,8 @@ line such as `spent 40` if the module has spent any units.
 | `unknown export` | 1 | The module does not export the name |
 | `wrong number of inputs` | 1 | The export takes other inputs |
 
+Code beyond 750,000 bytes uses the start of a table of 40,000 six-byte rows.
+Each block needs one whole row after the code and before the [start data](data.md).
 A frame has 16 bytes and 8 for each value of its function. A tail call
 reuses the frame, so it can repeat without end.
 

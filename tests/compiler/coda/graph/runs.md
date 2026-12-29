@@ -52,6 +52,17 @@ the interpreter the longest segment that it can keep and one with a byte more. T
 programs for [Linux](../linux/README.md) and [macOS](../machine/README.md) have start
 data as well, and the one for a [board](../board/README.md) is refused.
 
+The interpreter also runs three modules from [limits.lyr](limits.lyr). Each has
+four blocks. With `Q4992` the code takes two bytes of the first block row.
+With `Q44987` just four whole rows remain. With `Q44988` there are only
+three, so the answer is `inconclusive room`. The other two return.
+
+With `S1248` and `S1249` the code takes 750,166 bytes. Each of 436 distinct
+states needs four bytes and 128 grants of 24 bytes each. Their records start at
+1,153,072. The segment bytes start at 1,151,824, behind two header words and
+one address and length. The first module reads the last byte that fits and
+returns 7. The second needs one byte more and gives `inconclusive room`.
+
 Those of [floats.txt](floats.txt) compute with [floats](../../../../coda/graph/floats.md). They
 go the ways of flat.txt, also after the passes. The engine sets the sign of each NaN that it
 makes, as the standard permits, and the suite builds a compiler that keeps that NaN and has
