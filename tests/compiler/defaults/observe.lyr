@@ -4,16 +4,22 @@ let env.core.(
   effect.(diverge, fail),
   failure.(oom),
   mem.(alloc),
+  num.(u8, u32),
   option.(some),
-  result.(err, ok),
+  result.(err, ok, result),
   task.(async),
   text.(str, string),
 )
 
+let env.plan.(
+  empty_verdict, fixture_use, observation, only_checked, run_if_accepted, verdict_only,
+  with_run
+)
+
 let env.std.(
   host.(
-    argument, command, exit, failure, program, success, with_argument, with_input_from,
-    with_output_to
+    argument, command, exit, failure, print, print_error, program, success,
+    with_argument, with_input_from, with_output_to
   ),
   list.(cons, list, nil),
   process,
@@ -23,38 +29,54 @@ let main : () -> exit / alloc, async, diverge, fail oom, io, process :=
   | () -> match (argument 0, argument 1) with
     | (some first, some second) -> (
       match string.view first with
-        | "--check" -> check (string.view second)
-        | "--run"   -> run (string.view second)
-        | _         -> pipe (program first) (program second)
+        | "--scenario" -> (
+          match argument 2 with
+            | some id -> fixture (string.view second) (string.view id) run_if_accepted
+            | _       -> failure 1
+        )
+        | "--adjacent" -> (
+          match argument 2 with
+            | some id -> fixture (string.view second) (string.view id) only_checked
+            | _       -> failure 1
+        )
+        | "--check"    -> checked (check (string.view second))
+        | "--run" -> run (string.view second)
+        | _       -> pipe (program first) (program second)
     )
     | _                         -> failure 1
 
 // Keep the tree and the checker's image for solving an accepted fixture.
 // The directory passed by the driver ends with a slash.
-let check : str -> exit / alloc, async, diverge, fail oom, process :=
+let check : str -> result string u8 / alloc, async, diverge, fail oom, process :=
   | dir -> (
     let prefix := "${dir}defaults-prefix";
     let image  := "${dir}defaults-image";
     let parse  := program "${dir}defaults-parse" |> with_output_to image;
     match pipe (program prefix) parse with
       | success      -> check_image dir (string.view image)
-      | failure code -> failure code
+      | failure code -> err code
   )
 
-let check_image : str -> str -> exit / alloc, async, diverge, fail oom, process :=
+let check_image :
+  str -> str -> result string u8 / alloc, async, diverge, fail oom, process :=
   | dir image -> (
     let known   := "${dir}next-checked";
     let request := program "${dir}defaults-prefix" |> with_argument  "C";
     let checker := program "${dir}defaults-check"  |> with_output_to known;
     match pipe (request |> with_input_from "${image}") checker with
-      | failure code -> failure code
+      | failure code -> err code
       | success      -> settle dir image known
   )
 
-let settle : str -> str -> string -> exit / alloc, async, diverge, fail oom, process :=
+let settle :
+  str -> str -> string -> result string u8 / alloc, async, diverge, fail oom, process :=
   | dir image known -> (
-    let input := paired dir "C" known "${image}";
-    pipe input (program "${dir}defaults-settle")
+    let input   := paired dir "C" known "${image}";
+    let filters := cons (input, cons (program "${dir}defaults-settle", nil));
+    match process.pipe_output filters with
+      | err _ -> err 1
+      | ok ended when ended.status = 0 -> ok ended.text
+      | ok ended -> err ended.status
   )
 
 // Solve only after an accepted scenario or pin. E takes the checked
@@ -92,3 +114,46 @@ let paired : str -> string -> string -> string -> command :=
       |> with_argument mode
       |> with_argument second
       |> with_input_from first
+
+// The old verdict buffer had 256 bytes. Reject longer replies before
+// selecting the listing and keep the final newline out of the verdict.
+let fixture :
+  str -> str -> fixture_use -> exit / alloc, async, diverge, fail oom, io, process :=
+  | dir id use -> match check dir with
+    | err code -> failure code
+    | ok said  -> listing dir id use (string.view said)
+
+let checked : result string u8 -> exit / io :=
+  | err code -> failure code
+  | ok said  -> match print said with
+    | ok () -> success
+    | err _ -> failure 1
+
+let listing :
+  str -> str -> fixture_use -> str ->
+    exit / alloc, async, diverge, fail oom, io, process :=
+  | _ _ _ said when 256 < str.len said -> refused "verdict exceeds 256 bytes"
+  | dir id use said -> (
+    let accepted := str.bytes "accepted";
+    match observation use (str.bytes said) (str.len said) accepted with
+      | empty_verdict     -> refused "empty verdict"
+      | verdict_only stop -> prefix id said stop "\n"
+      | with_run stop     -> (
+        match prefix id said stop " " with
+          | success      -> run dir
+          | failure code -> failure code
+      )
+  )
+
+let prefix : str -> str -> u32 -> str -> exit / io :=
+  | id said stop end -> match str.slice 0 stop said with
+    | err _ -> failure 1
+    | ok verdict -> match print "${id} ${verdict}${end}" with
+      | ok () -> success
+      | err _ -> failure 1
+
+let refused : str -> exit / io :=
+  | why -> (
+    let _ := print_error "${why}\n";
+    failure 1
+  )

@@ -29,27 +29,28 @@ checker as the fixtures, [generator request P](../../../lyren/generate/program.m
 the host runtime, a wide binder and the process linker. The comparator no
 longer links the parser or the shared guard reader.
 
-For each fixture the driver runs `observe --check DIR/` with the source
-on stdin. The program writes the tree to `defaults-image` and the checked
+The driver runs `observe --scenario DIR/ ID` for scenarios and pins and
+`observe --adjacent DIR/ ID` for adjacent cases, with the fixture on stdin.
+The program writes the tree to `defaults-image` and the checked
 image to `next-checked` under that directory. The first `C` request carries
 the tree. The second carries the checked image followed by the same tree,
 read in chunks through [`env.std.fs`](../../../lyren/std/fs/README.md).
 Each pipeline must succeed before the next one starts. The settling
 filter prints the verdict. Both images remain available for request `E`.
 
-For an accepted scenario or pin, the driver immediately runs
-`observe --run DIR/` in the same directory. Request `E` takes the checked
+For an accepted scenario or pin, the same program runs the evaluator.
+Request `E` takes the checked
 image and tree, in that order. The settling filter writes its solutions
 to `defaults-solved`. Request `L` takes the tree and those solutions. The
 request filter, evaluator and observer form one pipeline. Failure of
 any stage fails the fixture.
 
-The driver imports the [observation plan](plan/plan.lyr) through
-[`next_module`](../../../lyren/modules/README.md). The plan takes the
-fixture group, the verdict buffer and the number of bytes the checker
-wrote. It gives the length without the final LF and says whether to run
-the evaluator. A short read cannot use the rest of the buffer to complete
-`accepted`. An empty verdict stops the replay.
+The full program imports the [observation plan](plan/plan.lyr) as
+`env.plan`. It captures the verdict and rejects an empty reply or one
+longer than 256 bytes. The plan gives the length without the final LF
+and decides whether to run the evaluator. The driver appends the whole
+line only after success. For separate checks, `observe --check DIR/`
+prints the verdict and `observe --run DIR/` runs the last checked image.
 
 With one argument, `rows`, `cases` or `pins`, the comparator writes that
 group's fixture ids in replay order. The driver reads each group once.

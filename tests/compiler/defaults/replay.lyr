@@ -11,17 +11,13 @@ let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
 let env.deps.compiler.backends.native.host_process.(host_close, host_fork)
 let env.deps.compiler.backends.native.process.(argc, process_exit, select_output)
-let env.deps.driver.native.host.(append_bytes, arg, argv, exited, no_args)
-let env.deps.driver.native.host.(open_file, read_file, spawn, wait_process)
-let env.package.compiler.defaults.plan.(empty_verdict, fixture_use, observation)
-let env.package.compiler.defaults.plan.(
-  only_checked, run_if_accepted, verdict_only, with_run
-)
+let env.deps.driver.native.host.(append_bytes, arg, argv, exited, failed, no_args)
+let env.deps.driver.native.host.(open_file, read_file, signaled, spawn, wait_process)
 let env.package.compiler.native.checker.(check_image, joined_checkers)
 let env.package.compiler.native.checker.(joined_tool, next_filter, next_filters)
 let env.package.compiler.native.checker.(settle_image)
-let env.package.compiler.native.checks.(checked, expect, expect_exit, fail, identical)
-let env.package.compiler.native.checks.(path_arg, require, show)
+let env.package.compiler.native.checks.(checked, expect, expect_exit, identical)
+let env.package.compiler.native.checks.(path_arg, require, show, unexpected)
 let env.package.compiler.native.run.(compile_wide, make_program, run)
 let env.package.compiler.native.texts.(list_entry_at, no_entry, one_entry, slice)
 let env.package.compiler.native.units.(append_files, join_unit, source_part)
@@ -31,8 +27,15 @@ let capture : bytes -> argv -> bytes -> bytes -> bytes -> u32 :=
   | dir args input output step -> (
     let error := append_bytes dir "stderr";
     let pid   := spawn args input output error false;
-    let _     := expect_exit pid 0 step;
-    expect step error (alloc 0)
+    match wait_process pid with
+      | failed n   -> unexpected step " errno "  n
+      | signaled n -> unexpected step " signal " n
+      | exited n   -> match n with
+        | 0 -> expect step error (alloc 0)
+        | _ -> (
+          let _ := source_part 2 (alloc 4096) error;
+          unexpected step " exit " n
+        )
   )
 
 // Ask for each group once. The same bytes select the runs and the sources
@@ -61,7 +64,7 @@ let build_programs : bytes -> bytes -> u32 :=
     let _        := build_program dir buffer tools "check"    "defaults-compare"  basic;
     let _        := build_program dir buffer tools "request"  "defaults-prefix"   files;
     let _        := build_program dir buffer tools "controls" "defaults-controls" jobs;
-    build_program dir buffer tools "observe" "defaults-run" jobs
+    build_program dir buffer tools "observe" "defaults-run" fixtures
   )
 
 // Keep the process and filesystem imports in separate parser inputs.
@@ -69,6 +72,7 @@ let library := (
   | basic
   | files
   | jobs
+  | fixtures
 )
 
 let build_program :
@@ -79,9 +83,15 @@ let build_program :
     let _     := write_part fd "I" 0 1;
     let _     := source_parts fd buffer "lyren/std/next/" "cmp list host" 0;
     let _     := match imports with
-      | basic -> 0
-      | files -> file_sources fd buffer
-      | jobs  -> process_sources fd buffer;
+      | basic    -> 0
+      | files    -> file_sources fd buffer
+      | jobs     -> process_sources fd buffer
+      | fixtures -> (
+        let end := "\nlet env.module := env.plan\n\n";
+        let _   := process_sources fd buffer;
+        let _   := source_part fd buffer "tests/compiler/defaults/plan/plan.lyr";
+        write_part fd end 0 (size end)
+      );
     let _       := source_parts fd buffer "tests/compiler/defaults/" name 0;
     let _       := checked (host_close fd) input;
     let image   := append_bytes dir "defaults-tree";
@@ -169,51 +179,26 @@ let build_tools : bytes -> bytes -> (bytes, bytes) -> bytes -> bytes -> bytes ->
       | _ -> expect_exit pid 0 "defaults tools"
   )
 
-// Write the fixture's tree image with the parse filter, run the checker's
-// filter on it with request C and write its verdict to the open listing
-// after the fixture's id. When the checker accepted a scenario program,
-// request E of the settling filter resolves the default calls, the
-// evaluator's run filter runs the same image with them and the observation
-// that its observer prints follows the verdict on the line.
-let run_fixture : bytes -> bytes -> fixture_use -> u32 -> bytes -> bytes -> u32 :=
-  | dir buffer use listing id path -> (
-    let exe     := append_bytes dir "defaults-run";
-    let args    := arg (exe, arg ("--check", arg (dir, no_args)));
-    let verdict := append_bytes dir "defaults-verdict";
-    let _       := capture dir args path verdict id;
-    let said    := alloc 256;
-    let n       := checked (read_file verdict said) verdict;
-    match observation use said n "accepted" with
-      | empty_verdict     -> fail "empty verdict"
-      | verdict_only stop -> (
-        let _ := write_verdict listing id said stop;
-        write_part listing "\n" 0 1
-      )
-      | with_run stop     -> (
-        let _        := write_verdict listing id said stop;
-        let observed := append_bytes dir "defaults-observed";
-        let run_args := arg (exe, arg ("--run", arg (dir, no_args)));
-        let _        := capture dir run_args "/dev/null" observed id;
-        let _        := write_part listing " " 0 1;
-        source_part listing buffer observed
-      )
-  )
-
-let write_verdict : u32 -> bytes -> bytes -> u32 -> u32 :=
-  | listing id said stop -> (
-    let _ := write_part listing id 0 (size id);
-    let _ := write_part listing " " 0 1;
-    write_part listing said 0 stop
+// Append only complete lines. The full program decides whether to run
+// the fixture and combines its verdict and observation.
+let run_fixture : bytes -> bytes -> bytes -> u32 -> bytes -> bytes -> u32 :=
+  | dir buffer mode listing id path -> (
+    let exe    := append_bytes dir "defaults-run";
+    let inputs := arg (dir, arg (id,   no_args));
+    let args   := arg (exe, arg (mode, inputs));
+    let line   := append_bytes dir "defaults-line";
+    let _      := capture dir args path line id;
+    source_part listing buffer line
   )
 
 let run_fixtures :
-  bytes -> bytes -> bytes -> bytes -> fixture_use -> u32 -> u32 -> u32 :=
-  | dir buffer base names use listing i -> match list_entry_at names i with
+  bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | dir buffer base names mode listing i -> match list_entry_at names i with
       | no_entry -> 0
       | one_entry (id, next) -> (
         let path := append_bytes base (append_bytes id ".lyr");
-        let _    := run_fixture dir buffer use listing id path;
-        run_fixtures dir buffer base names use listing next
+        let _    := run_fixture dir buffer mode listing id path;
+        run_fixtures dir buffer base names mode listing next
       )
 
 // The verdicts and runs come first, then the rows, then every fixture.
@@ -227,8 +212,8 @@ let comparator_input : bytes -> bytes -> bytes :=
     let fd        := checked (open_file path 577 384) path;
     let rows      := "lyren/.x/tests/defaults/";
     let cases     := "tests/compiler/defaults/cases/";
-    let _         := run_fixtures dir buffer rows  scenarios run_if_accepted fd 0;
-    let _         := run_fixtures dir buffer cases neighbors only_checked    fd 0;
+    let _         := run_fixtures dir buffer rows  scenarios "--scenario" fd 0;
+    let _         := run_fixtures dir buffer cases neighbors "--adjacent" fd 0;
     let _         := source_part fd buffer "lyren/.x/tests/defaults.jsonl";
     let _         := source_part fd buffer "tests/compiler/defaults/cases.jsonl";
     let _         := source_parts fd buffer rows  scenarios 0;
@@ -245,7 +230,7 @@ let check_pins : bytes -> bytes -> u32 :=
     let listing := append_bytes dir "defaults-pins.out";
     let fd      := checked (open_file listing 577 384) listing;
     let base    := "tests/compiler/defaults/pins/";
-    let _       := run_fixtures dir buffer base pins run_if_accepted fd 0;
+    let _       := run_fixtures dir buffer base pins "--scenario" fd 0;
     let _       := checked (host_close fd) listing;
     identical "tests/compiler/defaults/pins.txt" listing
   )
@@ -261,19 +246,8 @@ let check_rows : bytes -> bytes -> u32 :=
     let inputs  := arg (input, arg (prefix,  no_args));
     let args    := arg (exe,   arg (compare, inputs));
     let rows    := append_bytes dir "defaults-rows.out";
-    let error   := append_bytes dir "defaults-controls.err";
-    let pid     := spawn args "/dev/null" rows error false;
-    match wait_process pid with
-      | exited code -> match code with
-        | 0 -> (
-          let _ := expect exe error (alloc 0);
-          identical "tests/compiler/defaults/rows.txt" rows
-        )
-        | _ -> (
-          let _ := source_part 2 buffer error;
-          fail "defaults replay failed"
-        )
-      | _           -> fail "could not run defaults replay"
+    let _       := capture dir args "/dev/null" rows "defaults replay failed";
+    identical "tests/compiler/defaults/rows.txt" rows
   )
 
 let main : u32 -> u32 :=
