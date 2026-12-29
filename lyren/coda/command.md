@@ -94,16 +94,22 @@ the monotonic clock and waits until the resulting deadline.
 [`with scope (spawn (future work)).await`](../../tests/next/commands/rest.lyr) when
 the immediate wait is the whole scope.
 
-For an immediate `join` or `race` of [two timers](../../tests/next/commands/paired.lyr),
-[timers.lyr](timers.lyr) computes both deadlines before waiting. Each child starts
+For an immediate [join](../../tests/next/commands/batches.lyr) or a
+[race of two or more timers](../../tests/next/commands/deadlines.lyr),
+[timers.lyr](timers.lyr) computes all deadlines before waiting. Each child starts
 with a single delay. It can then print literal text and return an integer or unit.
 The delay can come from a helper. Lowering follows the checked calls to `pass_time`,
 so the library still decides how to handle negative and very large durations.
 
-After each wake the command reads the clock again. If neither timer is ready it
-waits for the time left. If both are ready the first argument runs first. A `race`
-runs only the winner's remaining steps. A `join` runs both and returns their results
-in argument order. A stored task, a second suspension in a child or a
+After each wake the command reads the clock again. If no timer is ready it
+waits for the time left until the earliest deadline. A `race` runs only the
+remaining steps of the first ready child in argument order. A `join` runs each
+ready batch in argument order and returns the results in argument order.
+[Pairs](../../tests/next/commands/paired.lyr) have two direct paths. A larger
+join carries the previous clock sample and completed results around a loop.
+Each child runs once, on the first sample that reaches its deadline.
+
+A stored task, a second suspension in a child or a
 [`spread` of timers](../../tests/next/commands/timers.lyr) uses the generator.
 
 ## Functions that can fail
