@@ -122,7 +122,8 @@ prefix. It covers string, byte and numeral hover, the counts of bytes and
 scalars, IEEE bits, fixed integer widths and the kept tree of a snapshot
 across compaction and closing.
 
-For `lsp_names_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr` and
+For `lsp_names_tests`, append `client.lyr`, `documents.lyr`, `next_client.lyr`,
+[semantic.lyr](../../../tests/compiler/lsp/semantic.lyr) and
 [names.lyr](../../../tests/compiler/lsp/names.lyr) to another copy of the prefix. It
 asks for definitions, references and highlights of locals, declarations, operations,
 imports and signatures, and at places that have none. It completes names, too, also in a
@@ -260,6 +261,26 @@ record store with `client.lyr`, `documents.lyr`, `hover.lyr` and
 Pass the absolute tool directory as the only argument. The client
 checks the default and opt-in sessions over pipes, including diagnostics
 and recovery after incremental edits.
+
+## Semantic tokens
+
+In the full dialect, `textDocument/semanticTokens/full` returns the resolved
+names of the current buffer in source order. For example, in
+`let f := | f -> f`, the first `f` declares a function, the second declares
+a variable and the third uses that variable. The response is
+`{"data":[0,4,1,1,1,0,7,1,0,1,0,5,1,0,0]}`.
+
+Each group gives the line delta, column delta, length, kind and declaration
+bit in the [relative format of LSP][relative]. Columns and lengths count UTF-16
+units. Deltas are from the previous start, with column zero on a new line.
+[The filter](../semantic.lyr) looks up the kind at the declaration of each
+name. The legend lists variables, functions, types, constructors
+(`enumMember`), field labels (`property`) and modules (`namespace`) in that
+order. Unresolved names and individual imports of unknown kind keep their
+lexical coloring. S0, configurations and snapshots without a complete tree
+return `null`. The server supports whole documents only.
+
+[relative]: https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_semanticTokens
 
 ## Resource and failure behavior
 

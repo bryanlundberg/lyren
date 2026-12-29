@@ -60,8 +60,9 @@ turns on Neovim's built-in LSP completion with `autotrigger` for the
 `lyren` client only, so the menu opens when you type a backslash, the
 server's only trigger character, and `<C-y>` accepts an item. The omnifunc
 (`<C-x><C-o>`) works too. Other languages keep their own completion. The
-server offers no rename or semantic highlighting yet. To keep the files
-but not start the server, call `vim.lsp.enable('lyren', false)` in your
+server offers [semantic highlighting](../lsp/native/README.md#semantic-tokens)
+of resolved names in the full dialect. Rename is unavailable. To keep the
+files without starting the server, call `vim.lsp.enable('lyren', false)` in your
 configuration.
 
 Vim has no built-in LSP client. Setup installs no client plugin, so Vim

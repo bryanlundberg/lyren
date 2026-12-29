@@ -331,10 +331,10 @@ inferred type on hover and as an inlay hint. The server offers to insert it
 when the [checks on the edit](pattern_types.md) establish that it preserves
 the meaning of the unit. The guide gives examples of read-only hints too.
 
-For definitions, references and highlights, [occurrences.lyr](occurrences.lyr)
-uses the checker’s [scope rules](../elaborate/README.md#binding-scopes).
-A type error still allows lookup. A syntax error leaves no answer.
-The search stops before any words added for a [template](../elaborate/templates.lyr).
+Definitions, references, highlights and [semantic tokens](native/#semantic-tokens)
+use the checker’s [scope rules](../elaborate/README.md#binding-scopes).
+[Name lookup](occurrences.lyr) survives type errors and stops on syntax errors.
+It skips words added for a [template](../elaborate/templates.lyr).
 Take this next-dialect source.
 
 ```lyren
@@ -606,17 +606,17 @@ which the renderer drops for a URI over 4,096 bytes, and byte 1 inside
 stands for the document URI, which it writes there as a JSON string.
 Operation 18 runs like 15 for a session without flag 8, and the
 renderer then drops all related information.
-Operation 16 asks for an outline: a request
-byte, S for symbols, R for folding ranges, P for selection ranges, A
-for quick fixes, N for inlay hints, H for hover, D for a definition, L for highlights, U for
-references, W for these with the declaration or C for a completion, then the
-JSON-encoded request ID. For P
+Operation 16 carries a request byte and the JSON-encoded request ID.
+S asks for symbols, R for folding ranges, P for selection ranges, A for quick
+fixes, N for inlay hints, H for hover, D for a definition, L for highlights,
+U for references, W for these with the declaration, C for a completion and T for
+semantic tokens. For P
 the byte offset of each position follows the ID, and for C, D, H, L, U and W that
 of the cursor, each after a tab. For C the number of names to look at follows that,
 and for A the offsets of both ends of the range follow the ID. For N the first and last
 requested lines follow it. For A, D, L, U and W the JSON-encoded URI comes last, after a
 tab.
-The host sends `lsp_hover` for H, `lsp_names` for C, D, L, U and W and
+The host sends `lsp_hover` for H, `lsp_names` for C, D, L, T, U and W and
 `lsp_syntax` for the others that
 byte, the rest as a packet and the tree image if the parse succeeded,
 and its output is the whole reply. The image is the one that the
