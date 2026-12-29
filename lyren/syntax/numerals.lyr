@@ -80,14 +80,23 @@ let numeral_bits :
   bytes -> bytes -> (bytes, bytes, bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 ->
     u32 -> numeral_encoding :=
   | b out work start end width mode -> (
-    let (fits, sign, tn, td) := numeral_read b out work start end 0;
+    let value := numeral_read b out work start end 0;
+    numeral_convert out work value width mode
+  )
+
+// A conversion leaves the numerator and denominator intact. To round
+// the same exact value at another width, call numeral_restart first.
+let numeral_convert :
+  bytes -> (bytes, bytes, bytes, bytes, bytes, bytes) ->
+    (bool, numeral_sign, u32, u32) -> u32 -> u32 -> numeral_encoding :=
+  | out work (fits, sign, tn, td) width mode -> (
     let (n, d, t, r, dd, q) := work;
     let (w, p) := numeral_format width;
     match w with
       | 0 -> no_bits
       | _ when numeral_toward_negative < mode -> no_bits
       | _ when fits -> match numeral_length n tn with
-        | 0 -> numeral_encode out n sign 0 w p width 0
+        | 0 -> numeral_encode out q sign 0 w p width 0
         | _ -> numeral_finish out n d t r dd q sign tn td w p width mode
       | _           -> no_bits
   )
@@ -103,12 +112,10 @@ let numeral_read :
   bytes -> bytes -> (bytes, bytes, bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 ->
     (bool, numeral_sign, u32, u32) :=
   | b out work start end shift -> (
-    let (n, d, _, _, _, q) := work;
-    let _ := store_word out 0 8;
-    let _ := store_word out 4 0;
+    let (n, d, _, _, _, _) := work;
+    let _ := numeral_restart out work;
     let _ := numeral_clear n 0 numeral_bytes;
     let _ := numeral_clear d 0 numeral_bytes;
-    let _ := numeral_clear q 0 numeral_bytes;
     let (sign, first)  := numeral_sign_at b start;
     let (radix, digit) := numeral_radix   b first end;
     let (stop, digits, fraction) := numeral_mantissa b n digit end 0 0 radix 0;
@@ -120,6 +127,15 @@ let numeral_read :
         | _  -> numeral_ratio n d digits (up + shift) (fraction + down)
       | _                 -> (false, 1, 1);
     (fits, sign, tn, td)
+  )
+
+// Reset the output and the quotient, including the bits of signed zero.
+let numeral_restart :
+  bytes -> (bytes, bytes, bytes, bytes, bytes, bytes) -> u32 :=
+  | out (_, _, _, _, _, q) -> (
+    let _ := store_word out 0 8;
+    let _ := store_word out 4 0;
+    numeral_clear q 0 numeral_bytes
   )
 
 // Read digits in radix 10 or 16 from i into n, with at most one point.

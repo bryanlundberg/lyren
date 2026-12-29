@@ -21,6 +21,13 @@ in `mode`, into `out` as lowercase hex after its eight-byte header, most
 significant digit first, and returns `encoded` with the
 [flags](../.x/spec/15-numeric.md#floating-semantics) of the conversion,
 the sum of `numeral_inexact`, `numeral_underflow` and `numeral_overflow`.
+
+For several widths of one token, the [editor](../lsp/literals.lyr) calls
+\`numeral_read b out work start end 0\` once. Each \`numeral_convert out work value
+width mode\` rounds the same exact numerator and denominator. Between conversions,
+\`numeral_restart out work\` clears the quotient and resets the output. Encoding
+the sign of zero also uses the quotient, so the numerator stays zero.
+
 A value that is not exactly representable is inexact, one that rounds to
 infinity overflows, and an inexact value underflows when it is tiny after
 rounding: rounded to the format's precision with an unbounded exponent,

@@ -3,7 +3,7 @@
 // as text.lyr and fragments.lyr of the syntax library read them, with the
 // escape under the cursor as origins.lyr leads it to the contents, or the IEEE
 // bits of the numeral there, as numerals.lyr reads them, and the fixed
-// integers that hold it, as decimal.lyr decides. Append this file after
+// integers that hold it, as integers.lyr decides. Append this file after
 // query.lyr, byte_literals.lyr and those files. The host sends
 // request H, a packet with the JSON-encoded request ID and the byte offset
 // of the cursor after a tab, then the image when the parse succeeded. The
@@ -81,9 +81,11 @@ let number_reply : bytes -> u32 -> u32 -> u32 :=
     let out   := alloc 48;
     let start := signed_start b node parent;
     let end   := node_end b node;
-    match node with
-      | _ when bits_found b out work start end 16 -> say_bits b out work start end
-      | _                                         -> say_text "null" 0
+    let value := numeral_read b out work start end 0;
+    let (fits, _, _, _) := value;
+    match fits with
+      | false -> say_text "null" 0
+      | true  -> say_widths b out work value (start, end) 16 false
   )
 
 // lyren/elaborate/tree.lyr leaves the prefix kind unnamed.
@@ -104,27 +106,40 @@ let signed_start : bytes -> u32 -> u32 -> u32 :=
       | _                                                     -> start
   )
 
-// Whether the numeral from start to end has bits at an IEEE width, from
-// width bits on.
-let bits_found :
-  bytes -> bytes -> (bytes, bytes, bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 ->
-    bool :=
-  | b out work start end width -> match width with
-    | 256 -> false
-    | _   -> match numeral_bits b out work start end width numeral_nearest_even with
-      | encoded _ -> true
-      | no_bits   -> bits_found b out work start end (width * 2)
+// Round one exact value at each width. A large exponent may leave
+// only some widths readable, so delay the header until the first one.
+let say_widths :
+  bytes -> bytes -> (bytes, bytes, bytes, bytes, bytes, bytes) ->
+    (bool, numeral_sign, u32, u32) -> (u32, u32) -> u32 -> bool -> u32 :=
+  | b out work value span width shown -> (
+    let (start, end) := span;
+    let next := match numeral_convert out work value width numeral_nearest_even with
+      | no_bits -> shown
+      | encoded flags -> (
+        let _ := match shown with
+          | true  -> 0
+          | false -> number_header b start end;
+        let _ := say_width out width flags;
+        true
+      );
+    match width with
+      | 128 when next -> number_end b start end
+      | 128           -> say_text "null" 0
+      | _ -> (
+        let _ := numeral_restart out work;
+        say_widths b out work value span (width * 2) next
+      )
+  )
 
-let say_bits :
-  bytes -> bytes -> (bytes, bytes, bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
-  | b out work start end -> (
-    let _      := say_text "{\"contents\":{\"kind\":\"plaintext\",\"value\":\"" 0;
-    let _      := say_bytes b (syntax_source_base + start) (syntax_source_base + end);
-    let _      := say_text " rounded to nearest, ties to even" 0;
-    let _      := say_width b out work start end 16;
-    let _      := say_width b out work start end 32;
-    let _      := say_width b out work start end 64;
-    let _      := say_width b out work start end 128;
+let number_header : bytes -> u32 -> u32 -> u32 :=
+  | b start end -> (
+    let _ := say_text "{\"contents\":{\"kind\":\"plaintext\",\"value\":\"" 0;
+    let _ := say_bytes b (syntax_source_base + start) (syntax_source_base + end);
+    say_text " rounded to nearest, ties to even" 0
+  )
+
+let number_end : bytes -> u32 -> u32 -> u32 :=
+  | b start end -> (
     let _      := say_integers b start end;
     let cursor := alloc 12;
     let (line, column) := position_of b cursor start;
@@ -144,20 +159,15 @@ let say_bytes : bytes -> u32 -> u32 -> u32 :=
 
 // One line for a width whose bits numerals.lyr can compute: its name, the
 // bits in hex and the flags of the rounding.
-let say_width :
-  bytes -> bytes -> (bytes, bytes, bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 ->
-    u32 :=
-  | b out work start end width ->
-    match numeral_bits b out work start end width numeral_nearest_even with
-      | no_bits -> 0
-      | encoded flags -> (
-        let _ := say_text "\\nbinary" 0;
-        let _ := say_decimal width;
-        let _ := write 32;
-        let _ := say_bytes out 8 (load_word out 0);
-        let _ := write 32;
-        say_flags flags
-      )
+let say_width : bytes -> u32 -> u32 -> u32 :=
+  | out width flags -> (
+    let _ := say_text "\\nbinary" 0;
+    let _ := say_decimal width;
+    let _ := write 32;
+    let _ := say_bytes out 8 (load_word out 0);
+    let _ := write 32;
+    say_flags flags
+  )
 
 let say_flags : u32 -> u32 :=
   | flags -> match flags with
@@ -177,39 +187,40 @@ let say_flags : u32 -> u32 :=
 // decide whether any does. A malformed numeral has no line.
 let say_integers : bytes -> u32 -> u32 -> u32 :=
   | b start end -> (
-    let x           := numeral_buffer 0;
-    let as_unsigned := numeral_integer b x start end 64 unsigned;
-    let as_signed   := numeral_integer b x start end 64 signed;
-    match as_unsigned with
-      | _ when as_unsigned = numeral_unread     -> 0
-      | _ when as_unsigned = numeral_fractional ->
+    let (sign, first) := numeral_sign_at b start;
+    let (found, bits, single) := numeral_size b (numeral_buffer 0) first end;
+    match found with
+      | _ when found = numeral_unread     -> 0
+      | _ when found = numeral_fractional ->
         say_text "\\nFixed integers: none, the value has a fraction" 0
-      | _ when as_unsigned = numeral_in_range   -> say_fixed b x start end
-      | _ when as_signed = numeral_in_range     -> say_fixed b x start end
-      | _ -> say_text "\\nFixed integers: none up to 64 bits" 0
+      | _ -> (
+        let _    := say_text "\\nFixed integers:" 0;
+        let most := greater (unsigned_most sign 64) (signed_most sign 64 single);
+        match found with
+          | _ when found = numeral_out_of_range -> say_text " none up to 64 bits" 0
+          | _ when most < bits -> say_text " none up to 64 bits" 0
+          | _ -> (
+            let _ := say_held sign bits single 8 unsigned;
+            say_held sign bits single 8 signed
+          )
+      )
   )
 
-let say_fixed : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b x start end -> (
-    let _ := say_text "\\nFixed integers:" 0;
-    let _ := say_held b x start end 8 unsigned;
-    say_held b x start end 8 signed
-  )
-
-// Each width from width to 64 bits, doubling, whose fixed integer holds the
-// value, as numeral_integer in integers.lyr decides it.
-let say_held : bytes -> bytes -> u32 -> u32 -> u32 -> signedness -> u32 :=
-  | b x start end width form -> match width with
+// The same bit count and power-of-two test answer all eight bounds.
+let say_held : numeral_sign -> u32 -> bool -> u32 -> signedness -> u32 :=
+  | sign bits single width form -> match width with
     | 128 -> 0
     | _   -> (
-      let found := numeral_integer b x start end width form;
-      let _     := match found with
-        | _ when found = numeral_in_range -> (
+      let most := match form with
+        | signed   -> signed_most sign width single
+        | unsigned -> unsigned_most sign width;
+      let _ := match most < bits with
+        | true  -> 0
+        | false -> (
           let _ := say_text (integer_prefix form) 0;
           say_decimal width
-        )
-        | _                               -> 0;
-      say_held b x start end (width * 2) form
+        );
+      say_held sign bits single (width * 2) form
     )
 
 let integer_prefix : signedness -> bytes :=
