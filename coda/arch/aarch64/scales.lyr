@@ -1,11 +1,11 @@
 // `add d, x, y, lsl #k` does two operations at once. An element of an array is there
 // where this sum says, so programs have many of them. The bitwise operations
 // and, or and xor take the same shift. All four operations commute, so the
-// product can come first or second.
+// shifted operand can come first or second.
 //
 //   mul y 4 / add x that      add x y, with k in the type of the operation
 //
-// The product has to stand in the same block, and nobody else may read it. Then nobody
+// The shift has to stand in the same block, and nobody else may read it. Then nobody
 // computes it, and y takes its place in the sum. Both have to have the same type. A
 // product of i32 loses the bits that go over its upper end, and a sum of i64 would keep
 // them.
@@ -13,7 +13,8 @@
 // A shifted add takes any count below the word width. A power of two has its
 // only bit within that width, and constants.count reduces a shift modulo it.
 // The low bit of the type byte keeps the width and the next six hold k, up to
-// 63. Neither operand is a literal, so only operations.lyr asks for this type.
+// 63. The top bit selects logical right instead of left. Neither operand is
+// a literal, so only operations.lyr asks for this type.
 //
 // The same count of readers lets a signed comparison take the place of a sum
 // and an unsigned comparison, see compare below.
@@ -137,7 +138,7 @@ let scale_operand : bytes -> u32 -> u32 -> u32 :=
       | k -> scale b at (at + 2) k
     | k -> scale b at (at + 4) k
 
-// The same as `shift` for a product of this block that nobody else reads. An operand is
+// The same as `shift` for a shift of this block that nobody else reads. An operand is
 // an earlier value of the text, by rule G1 of the verifier. So a definition behind the
 // start of the block stands between that and the sum.
 let own : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -149,7 +150,7 @@ let own : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                                       -> shift b at place
   )
 
-// Whether an operand could lose a product, or a sum could lose the sign bit.
+// Whether an operand could lose a shift, or a sum could lose the sign bit.
 let {pub} asks : bytes -> u32 -> u32 :=
   | b at -> match bias b at with
     | 0 -> match shift b at (at + 4) with
@@ -157,8 +158,8 @@ let {pub} asks : bytes -> u32 -> u32 :=
       | k -> k
     | k -> k
 
-// The k of a product that is the operand at a place, or 0. The other operand is no
-// literal, and neither is what the product scales.
+// The encoded shift of the operand at a place, or 0. The other operand is no
+// literal, and neither is the word to shift.
 let shift : bytes -> u32 -> u32 -> u32 :=
   | b at place -> (
     let from := cells.load b place |> constants.definition b;
@@ -167,8 +168,18 @@ let shift : bytes -> u32 -> u32 -> u32 :=
       | _ -> match code.operation b from with
         | 3  -> literal_of b from |> power b |> allowed b at place from
         | 11 -> counted b from |> allowed b at place from
+        | 12 -> counted b from |> right |> allowed b at place from
+        | 4  -> match literal_of b from with
+          | p when p = from + 4 -> power b p |> right |> allowed b at place from
+          | _                   -> 0
         | _  -> 0
   )
+
+// Only an unsigned quotient with a literal power of two on the right
+// can stand for shr_u. Neither a zero divisor nor a shift by zero gives k.
+let right : u32 -> u32 :=
+  | 0 -> 0
+  | k -> k + 64
 
 let allowed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at place from k -> match k with
@@ -202,7 +213,7 @@ let power : bytes -> u32 -> u32 :=
       | constants.other     -> 0
       | constants.exactly k -> k
 
-// What the product at a place scales goes behind the other operand.
+// The word to shift goes behind the other operand.
 let scale : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at place k -> (
     let from := cells.load b place |> constants.definition b;

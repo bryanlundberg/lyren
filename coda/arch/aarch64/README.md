@@ -77,10 +77,10 @@ itself, see [zeros.lyr](zeros.lyr). If something else reads the result, `extend_
 needs a move, and none if both values share a register. A literal that comes to an
 operation on 64 bits this way is never below zero.
 
-`add`, `and`, `orr` and `eor` can shift one operand left. [scales.lyr](scales.lyr)
-takes a shift by a literal or a product by a power of two from either side when
-it has the same width, stands in this block and has no other reader. For example,
-`or (mul y 4) x` becomes `orr x, y, lsl #2`. A shift before widening stays separate.
+[scales.lyr](scales.lyr) folds a logical shift by a literal into `add`, `and`, `orr`
+or `eor`. Multiplication or unsigned division by a power of two works too. The
+shift must have the same width, stand in this block and have no other reader.
+For example, `add x (div_u y 4)` becomes `add x, y, lsr #2`.
 
 The [generator](../../../lyren/generate/lowering.md) adds 2^31 to both sides of
 a signed comparison of 32 bits so S0 can compare them as unsigned words. This
@@ -632,7 +632,7 @@ The programs for this processor are in [targets](../../targets/README.md#program
 | [bank.lyr](bank.lyr) | Which registers there are, and what each is for |
 | [branches.lyr](branches.lyr) | Branches, and how one gets its distance |
 | [zeros.lyr](zeros.lyr) | Operations that read a word where a longer one is asked for |
-| [scales.lyr](scales.lyr) | Sums with a product by 2, 4 or 8 |
+| [scales.lyr](scales.lyr) | Shifted operands and signed comparisons |
 | [patterns.lyr](patterns.lyr) | Runs of ones that `and`, `orr` and `eor` can hold |
 | [forms.lyr](forms.lyr) | Which literals an instruction can hold, and switches on flags |
 | [encoder.lyr](encoder.lyr) | The instructions as numbers |

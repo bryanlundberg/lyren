@@ -107,14 +107,17 @@ let trap_of : bytes -> u32 -> trap :=
       | words.lt_u  -> never
       | words.lt_s  -> never
 
-// A division whose result nobody reads can still trap.
+// A division whose result nobody reads can still trap. For a known nonzero
+// divisor there is no test, so do not load the divisor just for that test.
 let unread : bytes -> u32 -> u32 -> u32 :=
   | b at to -> match trap_of b at with
     | never   -> to
-    | on_zero -> (
-      let (y, next) := bring.operand b (at + 4) bank.other to;
-      nonzero b at y next
-    )
+    | on_zero -> match constants.is_nonzero b (cells.load b (at + 4)) with
+      | true  -> to
+      | false -> (
+        let (y, next) := bring.operand b (at + 4) bank.other to;
+        check_divisor b at y next
+      )
 
 // Trap here if the divisor of a division is zero, unless it is a literal
 // that is not.
@@ -123,10 +126,13 @@ let nonzero : bytes -> u32 -> u32 -> u32 -> u32 :=
     let v := cells.load b (at + 4);
     match v with
       | _ when constants.is_nonzero b v -> to
-      | _ -> (
-        let (w, next) := decide.zero b (code.type b at) y to;
-        charges.trap b w next
-      )
+      | _ -> check_divisor b at y to
+  )
+
+let check_divisor : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at y to -> (
+    let (w, next) := decide.zero b (code.type b at) y to;
+    charges.trap b w next
   )
 
 // Bring the result into d. The instruction may hold one of the operands.
