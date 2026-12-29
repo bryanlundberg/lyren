@@ -39,6 +39,13 @@ as `<tea/>`. Writing a data node on its own gives escaped content.
 Inspect a tree before passing it to the writer. The writer keeps pending
 closing tags and remaining siblings together on an explicit stack.
 
+When a nested element has trailing text or siblings containing only text,
+`text_of` saves views of those pieces. It can then descend without keeping
+a call frame per level. Inner suffixes come before outer ones. The
+[mixed-content cases](../../../tests/next/encoding/xml/mixed.lyr) check
+both the complete text and serialization after 5,000 such levels. A path
+with two further branching subtrees at each level still needs call frames.
+
 ## Boundaries and failures
 
 The reader accepts an initial BOM and a version declaration. An encoding

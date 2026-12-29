@@ -232,21 +232,62 @@ let {pub} text_of : ref node -> string / alloc, fail oom :=
     normal.text_of out
   )
 
-// Descending to the final child needs no return address.
 let collect : ref node -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | (data words) out          -> add (string.view words) out
-  | (element (_, _, all)) out -> contents all out
+  | (element (_, _, all)) out -> contents all nil out
 
-let contents : ref (list node) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | nil _ -> ()
-  | (cons (data words, later)) out -> (
+// Descend in tail position even when mixed content follows the nested
+// element. Postpone only loans of text, never nodes or copies of the text.
+// Check a suffix only after a non-leaf child. Otherwise a row of leaves
+// before another branch would keep rescanning the same siblings.
+let contents :
+  ref (list node) -> list str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | nil saved out -> finish_text saved out
+  | (cons (data words, later)) saved out -> (
     add (string.view words) out;
-    contents later out
+    contents later saved out
   )
-  | (cons (element (_, _, all), nil))   out -> contents all out
-  | (cons (element (_, _, all), later)) out -> (
-    contents all   out;
-    contents later out
+  | (cons (element (_, _, all), nil)) saved out -> contents all saved out
+  | (cons (element (_, _, all), cons (data words, nil))) saved out ->
+    contents all (cons (string.view words, saved)) out
+  | (cons (element (_, _, all), later)) saved out when postpone all later ->
+    contents all (restore (save later nil) saved) out
+  | (cons (element (_, _, all), later)) saved out -> (
+    contents all   nil   out;
+    contents later saved out
+  )
+
+let postpone : ref (list node) -> ref (list node) -> bool :=
+  | all later -> match plain all with
+    | true  -> false
+    | false -> leaves later
+
+let plain : ref (list node) -> bool :=
+  | nil -> true
+  | cons (data _, later) -> plain later
+  | _                    -> false
+
+let leaves : ref (list node) -> bool :=
+  | nil -> true
+  | cons (data _, later) -> leaves later
+  | cons (element (_, _, all), later) when plain all -> leaves later
+  | _                                                -> false
+
+// Only text and elements with text-only children reach this pass.
+let save : ref (list node) -> list str -> list str / alloc, fail oom :=
+  | nil done -> done
+  | (cons (data words, later)) done -> save later (cons (string.view words, done))
+  | (cons (element (_, _, all), later)) done -> save later (save all done)
+
+let restore : list str -> list str -> list str / alloc, fail oom :=
+  | nil saved -> saved
+  | (cons (words, later)) saved -> restore later (cons (words, saved))
+
+let finish_text : list str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | nil _ -> ()
+  | (cons (words, later)) out -> (
+    add words out;
+    finish_text later out
   )
 
 // An invalid tree has a reason but no input offset. Quote the characters
