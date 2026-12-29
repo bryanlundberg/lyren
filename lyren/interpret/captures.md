@@ -109,9 +109,16 @@ the walk leaves the use untold. An input that a type letter types lends when the
 walk reads the arguments before that one as they are written, as `size` in
 `(| () -> apply size h)`: a function or a loan that the maker holds, a
 declared function, alone or with some of its arguments, or a constructor.
+For a function argument the walk also follows up to 32 plain local aliases
+in the body. In [letter_local](../../tests/compiler/execution/cases/letter_local.lyr)
+the callback passed to `apply` is the local `f := close`. It consumes the
+handle even though the function that the maker holds in `f` would lend it.
+Each step looks up the name at the initializer. A computed callback, as in
+[letter_computed](../../tests/compiler/execution/cases/letter_computed.lyr),
+leaves the use untold.
 Any other argument that may show the loan, as `view r` in
 `(| () -> left (view r) h)`, a loan that the call writes in braces and a
-name that a pattern of the body binds leave the use untold. A name that the checker
+name that another pattern of the body binds leave the use untold. A name that the checker
 [marks as lent](ownership.md), for reading or for writing, needs none of that, as `xs` in
 `(| () -> vec.push 6 (id xs))`. The walk goes past
 a local of the body, as `n` in `(| () -> (let n := size h; n + 1))`,

@@ -182,7 +182,7 @@ let shown_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // does, unless a letter types the input that is then at k.
 let function_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v argument k node -> match node_kind b argument with
-    | 1 -> named_use b v argument k node
+    | 1 -> named_use b v argument k node 32
     | 7 -> (
       let head  := first_child b argument;
       let given := siblings_from b (first_argument b head) 0;
@@ -202,20 +202,32 @@ let siblings_from : bytes -> u32 -> u32 -> u32 :=
 
 // The same for a name: a declared function, a constructor, or a function that
 // the maker of the body holds in a local or a capture.
-let named_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v name k node -> (
-    let input := named_input b v name k node;
-    let held  := held_value b v name;
-    match true with
-      | _ when bound_in_body b v name node -> 0
-      | _ when 0 < input ->
-        lent_how b (declared_clause b v name) k (use_of b input)
-      | _ when constructs b v name     -> 2
-      | _ when held = 0                -> 0
-      | _ when clauses_part b v held k -> 0
-      | _ when lends_at b v held k     -> lent_by_value b v held k
-      | _                              -> 2
-  )
+// Follow simple aliases inside the body from their initializer, where
+// the binding being defined is not in scope. An unreadable pattern or
+// a computed callback gives no evidence about how it takes an argument.
+let named_use : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v name k node left -> match bound_in_body b v name node with
+    | true  -> match inner_binding b node name 1 0 with
+      | 1               -> 0
+      | _ when left = 0 -> 0
+      | rhs -> (
+        let source := inside_parentheses b rhs;
+        match node_kind b source with
+          | 1 -> named_use b v source k node (left - 1)
+          | _ -> 0
+      )
+    | false -> (
+      let input := named_input b v name k node;
+      let held  := held_value b v name;
+      match true with
+        | _ when 0 < input ->
+          lent_how b (declared_clause b v name) k (use_of b input)
+        | _ when constructs b v name     -> 2
+        | _ when held = 0                -> 0
+        | _ when clauses_part b v held k -> 0
+        | _ when lends_at b v held k     -> lent_by_value b v held k
+        | _                              -> 2
+    )
 
 // Whether the clauses of a function value lend and take its k-th argument, so that the
 // clause that runs decides how it goes in.

@@ -181,9 +181,11 @@ Each of these changes made the replay fail when its cases were added.
 - Reading an owner beside the handle as a loan. Case letter_made then drops a
   handle in own's frame. It ends `unsupported 5` when a constructor counts as
   a function that the walk does not know.
-- Not asking whether a pattern of the body binds the function's name. Cases
-  letter_shadow and letter_local then complete, and in letter_local own's
-  frame drops the handle that `close` takes.
+- Not asking whether a pattern of the body binds the function's name. In
+  letter_local the frame of own then drops the handle that `close` takes.
+  Stopping at every pattern leaves that call unsupported. Looking through
+  a computed callback as if it were a name lets letter_computed complete.
+  Following fewer or more aliases changes letter_chain or letter_past.
 - Before the checker marked a name that a letter lends for reading, cases
   letter_untold, letter_call, letter_empty, letter_shadow and letter_given stopped
   as `unsupported 5`.

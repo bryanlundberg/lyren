@@ -304,7 +304,10 @@ Each case changes one thing next to a row or another case.
 | [letter_call](cases/letter_call.lyr) | letter_untold | So it does for `left` beside what a call gives: `value 10`. Before: `unsupported 5`. |
 | [letter_empty](cases/letter_empty.lyr) | letter_untold | And for `right` beside a `none` in a capture, which may be lent or owned: `value 10`. Before: `unsupported 5`. |
 | [letter_shadow](cases/letter_shadow.lyr) | lend_shadow | And for `f`, though an input of the clause value hides the `f` of `own`: `value 10`. Before: `unsupported 5`. |
-| [letter_local](cases/letter_local.lyr) | letter_shadow | A local of the body hides `f` and takes the handle. There is no loan to mark, and the walk cannot tell: `unsupported 5`. |
+| [letter_local](cases/letter_local.lyr) | letter_shadow | The local alias hides a reader. Its target `close` takes and drops the handle. |
+| [letter_computed](cases/letter_computed.lyr) | letter_local | A local clause is no simple alias, so the walk stops at `unsupported 5`. |
+| [letter_chain](cases/letter_chain.lyr) | letter_local | Resolving 32 aliases still reaches the consuming callback. |
+| [letter_past](cases/letter_past.lyr) | letter_chain | One more alias leaves the capture undecided at the limit. |
 | [letter_frames](cases/letter_frames.lyr) | lend_frames | The walk to such a letter fits in the frames at the depth limit, and the call then ends with `limit 7`. |
 | [letter_types](cases/letter_types.lyr) | call_budget | Calls that search long function types for a letter end with `limit 6` while native fuel is left. |
 | [letter_inputs](cases/letter_inputs.lyr) | call_budget | So do calls that search the arguments of 24 inputs for one. |
