@@ -53,7 +53,8 @@ Only the request filter itself needs the native writer for these inputs.
 The [copy controls](probes/probes.lyr) exercise each form with a
 65538-byte tree ending in NUL and LF. They check the exact bytes after
 the first full chunk on both stdin and the file, and check the partial
-output and nonzero status when the tree is missing.
+output and nonzero status for a missing tree or a read from the suite
+directory. A read error must not act as an empty tree.
 
 The same four builds use `request P TABLE SOLUTIONS` with the tree on
 stdin. The filter writes `P`, the byte 0x18 (16 MiB), the tree, its
