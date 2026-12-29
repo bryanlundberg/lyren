@@ -288,6 +288,13 @@ module without a [room](../../system/README.md#linux) can reach. An
 access at a literal address is decided when the program is lowered. An instruction holds an
 address below 2^31, so a literal behind that goes through a register.
 
+### Constant offsets
+
+[compute.lyr](compute.lyr) uses `inc` or `dec` for an in-place offset of one
+in either direction. This saves the immediate byte. Only the sum is needed.
+Both instructions preserve carry, so arithmetic that tests carry still uses
+`add` or `sub`. A sum in another register can still use `lea`.
+
 ### Scaled sums
 
 `add x (mul y 4)` is one `lea`, if nothing else reads the product and it stands in the same
