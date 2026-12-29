@@ -43,7 +43,7 @@ let env.package.arch.forms
 let reads : u32 -> u32 :=
   | v -> tables.wishes + 2 * v
 
-// Look for shifted operands and signed comparisons in a function that passed
+// Look for shifted operands, signed comparisons and narrow stores after
 // the first test in zeros.lyr. That walk recorded the relevant definitions.
 let {pub} function : bytes -> u32 -> u32 :=
   | b reached -> (
@@ -137,11 +137,53 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 :=
           | k -> k;
         combine b start (at + 6) stop
       )
+      | 33 -> (
+        let _ := narrow b start (at + 4) 256;
+        combine b start (at + 6) stop
+      )
+      | 42 -> (
+        let _ := narrow b start (at + 4) 65536;
+        combine b start (at + 6) stop
+      )
       | 16 when code.type b at = 0 -> (
         let _ := compare b start at;
         combine b start (at + 6) stop
       )
       | _                          -> combine b start (code.after b at) stop
+
+// The place of an i32 mask or unsigned remainder. Leave a shifted
+// operand alone, since it already stands for an extraction.
+let {pub} masked : bytes -> u32 -> u32 :=
+  | b place -> match cells.load b place |> constants.definition b with
+    | 0    -> 0
+    | from -> match cells.load b from with
+      | 5 -> from
+      | 8 -> from
+      | _ -> 0
+
+// A narrow store keeps only the bits below span. Use the original word
+// when the store alone reads its mask in this block. A nonzero multiple
+// of span as divisor leaves the same low bits and cannot trap.
+let narrow : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start place span -> match masked b place with
+    | from when from < start -> 0
+    | _ when cells.load b (reads (cells.load b place)) = 2 -> 0
+    | from -> match literal_of b from with
+      | 0       -> 0
+      | literal -> unmask b place span from literal
+
+let unmask : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b place span from literal -> (
+    let n := cells.load b literal |> constants.low b;
+    match code.operation b from with
+      | 8 when n % span = span - 1 ->
+        cells.load b (2 * from + 6 - literal) |> cells.store b place
+      | 5 when literal = from + 4  -> match n with
+        | 0 -> 0
+        | _ when n % span = 0 -> cells.load b (from + 2) |> cells.store b place
+        | _                   -> 0
+      | _                          -> 0
+  )
 
 let scale_operand : bytes -> u32 -> u32 -> u32 :=
   | b start at -> match own b start at (at + 4) with
