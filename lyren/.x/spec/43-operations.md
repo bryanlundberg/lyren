@@ -383,7 +383,6 @@ size x = distance x 0
 
 power 0 x = 1
 power (n + 1) x = power n x * x
-
 gcd x 0 = x
 gcd x y divides x and y, and every n that divides both divides gcd x y
 gcd x y * lcm x y = x * y
@@ -428,6 +427,7 @@ See [prelude text](14-data.md#operations-of-the-prelude) and [globs](../../std/n
 | [num.decimal.read_rounded](../../std/next/exact.md#quoted-amounts) | rounding, u32 p, str text | result decimal problem for the exact written value rounded once at p places. Reject p above 18, then malformed input, then rounded units outside i64 |
 | [num.decimal.of_f64, near](../../std/next/exact.md#binary-readings) | rounding, u32 p, f64 x or ref decimal | result decimal cause for x rounded once at p places, or result f64 cause for the nearest binary value with ties to even. Reject nonfinite inputs, scales above 18 and rounded units outside i64 with out_of_range |
 | [num.decimal.times_rounded](../../std/next/exact.md#decimals) | rounding, u32 p, ref decimal y, ref decimal x | result decimal cause, round the exact product once to p places. Return out_of_range for input or output scales above 18 or rounded units outside i64 |
+| [num.rational.limited](../../std/next/exact.md#ratios) | u64 cap, ref ratio x | result ratio cause, nearest reduced ratio with denominator at most cap. Break ties by smaller denominator then smaller magnitude. Return by_zero for a zero denominator, otherwise out_of_range for zero cap |
 | [num.interval.square, sqrt](../../std/next/exact.md#intervals) | ref interval x, with u32 p first for sqrt | result interval cause, tight bounds for the square of one value or outward multiples of 2^-p for square roots. Zero denominators give by_zero. Negative root inputs, p above 63 and unrepresentable ends give out_of_range |
 | [num.interval.over](../../std/next/exact.md#intervals) | ref interval y, ref interval x | result interval cause, the tight bounds of x / y, by_zero for an invalid ratio or zero in y, out_of_range for an unrepresentable bound |
 | [num.f64.of_u64, to_u64](../../std/next/floats.md#unsigned-counts) | u64 n or f64 x | f64 nearest to n, ties to even. The reverse gives some u64 exactly for whole x in [0, 2^64), either zero maps to 0, otherwise none |

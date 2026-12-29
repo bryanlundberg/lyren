@@ -43,6 +43,7 @@ value "4/9"
 | `absolute x` | `x` without its sign |
 | `of_f64 y` | The number that an `f64` holds, or `none` |
 | `near x` | The nearest `f64` |
+| `limited cap x` | The nearest ratio with a denominator at most `cap` |
 | `rounded n x` | The nearest ratio with `n` binary digits, for an `n` from 1 to 62 |
 | `shown x` | The text, as `"-3/2"`, and `"4"` for a whole number |
 
@@ -58,6 +59,11 @@ value "4/9"
   in doubt, it compares the ratio with the midpoint by cross multiplication.
   [A change of one](../../../tests/next/rational/midpoints.lyr) in a denominator
   close to 2^62 can decide which neighbour to take.
+- `limited` takes a positive `u64` bound and returns a reduced ratio. When
+  two answers are equally close, take the one with the smaller denominator.
+  Between consecutive integers take the one nearer zero at a tie. A zero
+  denominator gives `by_zero` even at a zero bound, which otherwise gives
+  `out_of_range`.
 - `rounded` takes a number in the middle between two to the one whose last digit is 0. So
   `rounded 3` makes 1 of 9/8 and 3/2 of 11/8.
 - Whole numbers of more than 64 bits are a [`big`](big.md), and no ratio has one yet.
@@ -75,6 +81,16 @@ value "4/9"
   of 1800000000/3600000000 and 1200000000000/3600000000000 hours.
   Their denominators multiply to more than a `u64` can hold, but the
   total of 5/6 hour at 42 units per hour still costs exactly 35.
+
+A [frame clock](../../../tests/next/rational/frames.lyr) at 30,000 ticks
+per second measures a frame as `0.03336666666666667` seconds. The exact
+ratio from `of_f64` has denominator 72057594037927936. Applying
+`limited 30000` gives 1001/30000, so 30,000 frames last exactly 1001 seconds.
+For 355/113 the best answer under a bound of 10 is 22/7, and under 100 it
+is 311/99. The search uses the quotients in Euclid's algorithm, shortening
+the last step to keep the denominator within the bound. Comparing integer
+residuals keeps the choice exact even when the two bounds round to the same
+`f64`.
 
 [many.lyr](../../../tests/next/rational/many.lyr) compares 2,500 answers with those of
 Python's `fractions`, on parts from one bit up to 63, and

@@ -7,7 +7,7 @@
 // Functions that read a ratio take a loan of it. Text goes out with shown, which
 // builds a string, and does not come in.
 let env.core.(
-  arith.(bits, checked, div, ieee, saturating),
+  arith.(bits, checked, div, ieee, mod, saturating),
   mem.(ref),
   num.(f64, i64, u32, u64, u128),
   option.(none, option, some),
@@ -131,6 +131,51 @@ let shortened : u32 -> (u128, u64) -> u64 :=
       | m when half < m    -> kept + 1
       | _ when r = 0       -> kept + (kept & 1)
       | _                  -> kept + 1
+  )
+
+// The nearest ratio with denominator at most cap. Prefer the smaller
+// denominator at a tie, then the value nearer zero.
+let {pub} limited : u64 -> ref ratio -> result ratio cause :=
+  | cap x -> match x.low with
+    | 0              -> err by_zero
+    | _ when cap = 0 -> err out_of_range
+    | d when d ≤ cap -> reduced (side x.top) (size x.top) d
+    | d -> (
+      let n := size x.top;
+      convergents d (mod n d) (side x.top) cap (1, 0) (div n d, 1)
+    )
+
+// For the magnitude n/d, a and b are the absolute residuals |n*q - d*p|
+// at successive convergents p/q. They alternate sides. Each new numerator
+// and denominator is at most the corresponding part of n/d.
+let convergents :
+  u64 -> u64 -> sign -> u64 -> (u64, u64) -> (u64, u64) -> result ratio cause :=
+  | _ 0 s _ _ (p, q) -> fitted_u64 s p q
+  | a b s cap (u, v) (p, q) -> (
+    let k    := div a b;
+    let next := v + k * q;
+    match next with
+      | _ when next ≤ cap -> convergents b (mod a b) s cap (p, q) (u + k * p, next)
+      | _ -> match q with
+        | 0 -> err out_of_range
+        | h -> (
+          let t := div (cap - v) h;
+          closest s (p, q) (u + t * p, v + t * q) b (a - t * b)
+        )
+  )
+
+// The two bounds have determinant of magnitude one and their denominators
+// sum to more than cap. No fraction inside can fit. Divide each residual
+// by its denominator to compare the distances, cancelling the common d.
+let closest : sign -> (u64, u64) -> (u64, u64) -> u64 -> u64 -> result ratio cause :=
+  | s (p, q) (u, v) a b -> (
+    let left  := u128 a * u128 v;
+    let right := u128 b * u128 q;
+    match left with
+      | _ when left < right              -> fitted_u64 s p q
+      | _ when right < left              -> fitted_u64 s u v
+      | _ when q < v ∨ ((q = v) ∧ p < u) -> fitted_u64 s p q
+      | _                                -> fitted_u64 s u v
   )
 
 // x without its sign.
