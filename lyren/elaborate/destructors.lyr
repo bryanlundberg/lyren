@@ -217,30 +217,28 @@ let check_destructors : bytes -> bytes -> u32 -> u32 :=
   | b e index -> match true with
     | _ when index = declaration_count e -> 0
     | _ when elaborate_failed e          -> 0
+    | _ when opposite (drop_word b (declaration_name e index)) ->
+      check_destructors b e (index + 1)
     | _ -> (
-      let _ := match drop_word b (declaration_name e index) with
-        | false -> 0
-        | true  -> (
-          let ty := declaration_type e index;
-          let at := node_start b (declaration_name e index);
-          match judge_destructor b e index ty with
-            | 0 -> 0
-            | 1 -> (
-              let rty   := resolve e ty;
-              let value := declaration_value e index;
-              match true with
-                | _ when opposite (type_kind e rty = type_arrow)     ->
-                  unsupported e missing_destructor at
-                | _ when opposite (node_kind b value = tree_clauses) ->
-                  unsupported e missing_destructor at
-                | _ when node_fact b value = cleanup_type -> (
-                  let owner := destroyed_index e (first_type e rty);
-                  check_owner_sites b e index owner syntax_node_base at
-                )
-                | _ -> unsupported e missing_destructor at
+      let ty := declaration_type e index;
+      let at := node_start b (declaration_name e index);
+      let _  := match judge_destructor b e index ty with
+        | 0 -> 0
+        | 1 -> (
+          let rty   := resolve e ty;
+          let value := declaration_value e index;
+          match true with
+            | _ when opposite (type_kind e rty = type_arrow)     ->
+              unsupported e missing_destructor at
+            | _ when opposite (node_kind b value = tree_clauses) ->
+              unsupported e missing_destructor at
+            | _ when node_fact b value = cleanup_type -> (
+              let owner := destroyed_index e (first_type e rty);
+              check_owner_sites b e index owner syntax_node_base at
             )
-            | _ -> reject_rule e rule_destructor at
-        );
+            | _ -> unsupported e missing_destructor at
+        )
+        | _ -> reject_rule e rule_destructor at;
       check_destructors b e (index + 1)
     )
 
@@ -443,8 +441,12 @@ let judge_destructor : bytes -> bytes -> u32 -> u32 -> u32 :=
         match is_d with
           | false -> 0
           | true  -> (
-            let row := type_effects e t;
-            let ok  := match true with
+            let row      := type_effects e t;
+            let distinct := match type_kind e input with
+              | 43 when 0 < type_first e input ->
+                distinct_parameters e (type_first e input)
+              | _                              -> true;
+            let ok := match true with
               | _ when head = 0                 -> false
               | _ when copyable e input         -> false
               | _ when row_has row effect_fail  -> false
@@ -453,10 +455,7 @@ let judge_destructor : bytes -> bytes -> u32 -> u32 -> u32 :=
               | _ when opposite (in_module b e (declaration_name e index) (head - 1)) ->
                 false
               | _ when opposite (out = type_unit) -> false
-              | _ -> match type_kind e input with
-                | 43 when 0 < type_first e input ->
-                  distinct_parameters e (type_first e input)
-                | _                              -> true;
+              | _                                 -> distinct;
             match ok with
               | true  -> 1
               | false -> 2
