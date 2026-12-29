@@ -111,15 +111,17 @@ lyr exec --dialect full ".work/nightly-packing.lyr"
 
 The [full-dialect reference reader](core/refs.lyr) tracks either the highest
 serial seen or the serial to retry. A retry is provisional until every row
-has passed. The reader checks the date and commit before returning
-serial 1 for an empty listing. For a nonempty listing `daily_row` compares
+has passed. `open_listing` validates the date and commit before
+returning serial 1 for an empty listing. On nonempty input `daily_row` compares
 the fixed prefix, date and dot in place before reading the decimal serial.
 The reader scans at most 64 hexadecimal digits for the object ID. Only
 40 or 64 digits immediately followed by LF complete a row, including
 after a match. An overlong field fails without scanning its remainder.
 `first_result` finishes a single row or rejects a malformed first row.
 Only a valid first row with more input needs a zeroed table. The
-[planner](version.lyr) passes that row straight to the insertion loop.
+[planner](version.lyr) sizes that table on demand and passes the saved
+row straight to the insertion loop. The length-only `prepare` entry point
+shares the same validation and empty-list decision.
 The loop stays there because the
 [module writer](../../lyren/modules/border.lyr) rejects a writable buffer
 alongside another buffer at the S0 boundary.

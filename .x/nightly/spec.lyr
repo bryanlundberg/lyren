@@ -206,22 +206,20 @@ let dates : () -> u32 :=
     let _ := require "leap day"         (valid_date "2024-02-29");
     let _ := require "short month"      (valid_date "2026-04-30");
     let _ := require "new year"         (valid_date "2027-01-01");
-    let _ := bad_date "0000-01-01";
-    let _ := bad_date "1900-02-29";
-    let _ := bad_date "2026-02-29";
-    let _ := bad_date "2026-02-00";
-    let _ := bad_date "2026-04-31";
-    let _ := bad_date "2026-00-01";
-    let _ := bad_date "2026-13-01";
-    let _ := bad_date "2026-1-01";
-    let _ := bad_date "2026/12/26";
-    let _ := bad_date "2026-12-26\n";
-    let _ := bad_date "2x26-12-26";
-    bad_date "2026-01-0x"
+    bad_dates [
+      "0000-01-01", "1900-02-29", "2026-02-29", "2026-02-00",
+      "2026-04-31", "2026-00-01", "2026-13-01", "2026-1-01",
+      "2026/12/26", "2026-12-26\n", "2x26-12-26", "2026-01-0x",
+    ]
   )
 
-let bad_date : bytes -> u32 :=
-  | date -> deny date (valid_date date)
+let bad_dates : [bytes] -> u32 :=
+  | cases -> match cases with
+    | [] -> 0
+    | [date, ..rest] -> (
+      let _ := deny date (valid_date date);
+      bad_dates rest
+    )
 
 let identifiers : bytes -> bytes -> u32 :=
   | sha long -> (
@@ -290,7 +288,7 @@ let versions : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _     := expect "probe across end" day a wrap 14 false;
     let retry := concat [row "6" a, row "13" b];
     let _     := expect "retry across end" day a (concat [retry, row "7" b]) 6 true;
-    let _     := reject a (concat [retry, row "13" b]);
+    let _     := reject_all a [concat [retry, row "13" b]];
     let _     := expect "gap" day a (row "420" b) 421 false;
     let _     := expect "max" day a (row "4294967294" b) 4294967295 false;
     let last  := row "4294967295" b;
@@ -307,40 +305,47 @@ let invalid : bytes -> bytes -> bytes -> u32 :=
     let _ := expect "bad day with rows" "2026-02-29" a (row "1" b) 0 false;
     let _ := expect "bad SHA with rows" day "xyz" (row "1" b) 0 false;
     let _ := expect "wrong day" "2026-12-27" a (row "1" b) 0 false;
-    let _ := reject a (row "0"  b);
-    let _ := reject a (row "01" b);
-    let _ := reject a (row ""   b);
-    let _ := reject a (row "-1" b);
-    let _ := reject a (row "+1" b);
-    let _ := reject a (row "2x" b);
-    let _ := reject a (row "4294967296" b);
-    let _ := reject a (row "123456789123456789123456789" b);
-    let _ := reject a (row "1" "abc");
-    let _ := reject a (row "1" (concat [" ", b]));
-    let _ := reject a (row "1" (concat [b,   "\x0d"]));
-    let _ := reject a (row "1" (concat [b,   " extra"]));
-    let _ := reject a (concat ["refs/tags/nightly-", day, ".1 ", b]);
-    let _ := reject a (concat [tag day 1, " ", b, "\n"]);
-    let _ := reject a (concat [row "5" a, "\n"]);
-    let _ := reject a (concat ["Refs/tags/nightly-2026-12-26.1 ", b, "\n"]);
-    let _ := reject a (concat [row "5" a, "refs/tags/nightly-2026-12-26"]);
-    let _ := reject a (concat [row "5" a, "refs/tags/nightly-2026-12-27.1 ", b, "\n"]);
-    let _ := reject a (concat [row "5" a, row "07" b]);
-    let _ := reject a (concat [row "5" a, row "4294967296" b]);
-    let _ := reject a (concat [row "5" a, row "7" b, row "8" a]);
-    let _ := reject a (concat [row "5" a, row "7" a]);
-    let _ := reject a (concat [row "5" b, row "5" b]);
-    let _ := reject a (concat [row "6" b, row "13" b, row "13" a]);
-    // 0x01020304 needs all four bytes, including the high byte.
-    let _ := reject a (concat [row "16909060" b, row "16909060" a]);
-    reject a (concat [row "1" b, row "3" b, row "1" a])
+    reject_all a [
+      row "0"  b,
+      row "01" b,
+      row ""   b,
+      row "-1" b,
+      row "+1" b,
+      row "2x" b,
+      row "4294967296" b,
+      row "123456789123456789123456789" b,
+      row "1" "abc",
+      row "1" (concat [" ", b]),
+      row "1" (concat [b,   "\x0d"]),
+      row "1" (concat [b,   " extra"]),
+      concat ["refs/tags/nightly-", day, ".1 ", b],
+      concat [tag day 1, " ", b, "\n"],
+      concat [row "5" a, "\n"],
+      concat ["Refs/tags/nightly-2026-12-26.1 ", b, "\n"],
+      concat [row "5" a, "refs/tags/nightly-2026-12-26"],
+      concat [row "5" a, "refs/tags/nightly-2026-12-27.1 ", b, "\n"],
+      concat [row "5" a, row "07" b],
+      concat [row "5" a, row "4294967296" b],
+      concat [row "5" a, row "7" b, row "8" a],
+      concat [row "5" a, row "7" a],
+      concat [row "5" b, row "5" b],
+      concat [row "6" b, row "13" b, row "13" a],
+      // 0x01020304 needs all four bytes, including the high byte.
+      concat [row "16909060" b, row "16909060" a],
+      concat [row "1" b, row "3" b, row "1" a],
+    ]
   )
+
+let reject_all : bytes -> [bytes] -> u32 :=
+  | sha cases -> match cases with
+    | [] -> 0
+    | [refs, ..rest] -> (
+      let _ := expect refs "2026-12-26" sha refs 0 false;
+      reject_all sha rest
+    )
 
 let row : bytes -> bytes -> bytes :=
   | serial sha -> concat ["refs/tags/nightly-2026-12-26.", serial, " ", sha, "\n"]
-
-let reject : bytes -> bytes -> u32 :=
-  | sha refs -> expect refs "2026-12-26" sha refs 0 false
 
 let expect : bytes -> bytes -> bytes -> bytes -> u32 -> bool -> u32 :=
   | name date sha refs want existing -> (

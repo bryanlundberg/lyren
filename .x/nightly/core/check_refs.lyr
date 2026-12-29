@@ -10,8 +10,9 @@ let env.core.(
 )
 
 let env.refs.(
-  read_row, valid_sha, daily_row, first_result, invalid, looking, record_serial, retry,
-  row, tag_layout, write_suffix
+  advance, complete, open_listing, prepare, scan_with, valid_run, read_row, valid_sha,
+  daily_row, first_result, invalid, looking, record_serial, retry, row, tag_layout,
+  write_suffix
 )
 let env.std.(encoding.binary.(little, problem, put_u32), host.(exit, failure, success))
 
@@ -119,8 +120,44 @@ let listings : () -> exit :=
     let old  := row line (str.bytes "refs/tags/nightly-2026-12-26.") 0 sha (looking 0);
     let late := daily_row line base date 0 sha (retry 7);
     match (done, more, first_result old 72, first_result late 72) with
-      | (some (9, true), none, some (9, true), some (0, false)) -> prefixes ()
+      | (some (9, true), none, some (9, true), some (0, false)) -> opening ()
       | _                                                       -> failure 4
+  )
+
+// Even one extra byte must defer a retry. The saved first row
+// supplies the offset and the serial to insert before the next read.
+let opening : () -> exit :=
+  | () -> (
+    let base  := str.bytes "refs/tags/nightly-";
+    let date  := str.bytes "2026-12-26";
+    let sha   := str.bytes "0123456789abcdef0123456789abcdef01234567";
+    let empty := str.bytes "";
+    let extra :=
+      str.bytes
+        "refs/tags/nightly-2026-12-26.9 0123456789abcdef0123456789ABCDEF01234567\nx";
+    let (done, first) := open_listing extra base date sha;
+    let (fresh, _) := open_listing empty base date sha;
+    let (bad, _) := open_listing empty base date empty;
+    match (done, first, fresh, bad) with
+      | (none, advance (9, 72, retry 9), some (1, false), some (0, false)) -> (
+        match (prepare date sha 0, prepare date sha 73, prepare empty sha 0) with
+          | (complete (1, false), scan_with (12, looking 0), complete (0, false)) ->
+            runs ()
+          | _ -> failure 14
+      )
+      | _                                                                  -> failure 13
+  )
+
+let runs : () -> exit :=
+  | () -> (
+    let empty := valid_run (str.bytes "");
+    let first := valid_run (str.bytes "0");
+    let last  := valid_run (str.bytes "00000000000000000042");
+    let long  := valid_run (str.bytes "000000000000000000042");
+    let bad   := valid_run (str.bytes "4a");
+    match (empty, first, last, long, bad) with
+      | (false, true, true, false, false) -> prefixes ()
+      | _                                 -> failure 15
   )
 
 // The day and its separator must still match at a nonzero row start.
