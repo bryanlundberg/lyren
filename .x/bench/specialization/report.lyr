@@ -118,9 +118,11 @@ let scale_construct : u32 -> u32 -> u32 -> u32 -> scale_output -> u32 :=
         let _ := save_mode dest data permissions;
         length data
       );
-    let row     := cat label (csv_cell us) (peak_cell peak);
-    let storage := append (csv_cell size) (csv_cell (scale_disk dest));
-    let _       := extend "specialization-setup.csv" (cat row storage (lf 0));
+    let fields := alloc 45;
+    let len    := setup_fields (us, peak, size, scale_disk dest) fields;
+    let _      := ensure (0 < len) "Incomplete setup row.\n";
+    let row    := append label (record_bytes fields 0 len);
+    let _      := extend "specialization-setup.csv" row;
     dest
   )
 
@@ -218,32 +220,34 @@ let scale_case : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> u32 -> u32 :=
     let _        := match twin with
       | 0 -> 0
       | _ -> ensure (same body twin) "Specialization differs from twin.\n";
-    let output  := stage_file dir "body.lyr" body;
-    let stats   := scale_check dir build request (file input) body;
+    let output := stage_file dir "body.lyr" body;
+    let (stats, size, blocks) := scale_check dir build request (file input) body;
     let disk    := scale_disk output;
     let _       := ensure (disk < 65) "Emitted S0 exceeded 64 KiB on disk.\n";
     let samples := scale_measure pass input body mode depth;
-    let prefix  := cat id     (literal  ",")  stats;
-    let row     := cat prefix (csv_cell disk) samples;
-    let _       := extend "specialization.csv" (append row (lf 0));
+    let prefix  := cat id (literal ",") stats;
+    let data    := alloc 78;
+    let len     := case_fields (size, blocks, disk) samples data;
+    let _       := ensure (0 < len) "Incomplete specialization row.\n";
+    let _ := extend "specialization.csv" (append prefix (record_bytes data 0 len));
     body
   )
 
-let scale_check : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let scale_check : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | dir build request source body -> (
-    let (sample, storage) := scale_program dir build body;
+    let (sample, bytes_used, disk) := scale_program dir build body;
     let exe    := scale_verifier dir build body;
     let data   := scale_payload request sample source body;
     let input  := stage_file dir "check.in" data;
     let result := run exe input;
     let end    := line_end (buffer result) 0;
     let _      := ensure (end + 1 = length result) "Missing verifier row.\n";
-    append (slice result 0 end) storage
+    (slice result 0 end, bytes_used, disk)
   )
 
 // Measure the executable with only a byte adapter. Compile the full
 // verifier separately so its source checks never count against code size.
-let scale_program : u32 -> u32 -> u32 -> (u32, u32) :=
+let scale_program : u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | dir build body -> (
     let ops        := scale_source "operations.lyr";
     let unit       := cat ops body (scale_source "entry.lyr");
@@ -254,22 +258,18 @@ let scale_program : u32 -> u32 -> u32 -> (u32, u32) :=
     let input      := stage_file dir "zero" (literal "\x00");
     let sample     := run exe input;
     let _          := ensure (length sample = 1) "Expected one output byte.\n";
-    let storage    := append (csv_cell bytes_used) (csv_cell (scale_disk exe));
-    (sample, storage)
+    (sample, bytes_used, scale_disk exe)
   )
 
-let scale_measure : u32 -> u32 -> u32 -> bytes -> bytes -> u32 :=
+let scale_measure : u32 -> u32 -> u32 -> bytes -> bytes -> (u32, u32, u32, u32) :=
   | pass input body mode depth -> (
     let code := 10 * get (mode, 0) + (get (depth, 0) - 48);
     let t    := alloc 28;
     let _    := scale_samples t pass input body (10 * code) 0;
     let (valid, (middle, first, last, peak)) := scale_readings t;
-    let _      := ensure valid "Incomplete specialization timing row.\n";
-    let _      := ensure (peak < 16385) "Specializer peak exceeded 16 MiB.\n";
-    let median := csv_cell middle;
-    let low    := csv_cell first;
-    let high   := csv_cell last;
-    append (cat median low high) (peak_cell peak)
+    let _ := ensure valid "Incomplete specialization timing row.\n";
+    let _ := ensure (peak < 16385) "Specializer peak exceeded 16 MiB.\n";
+    (middle, first, last, peak)
   )
 
 // One table row has a spare word, peak KiB and five sorted times. Use a

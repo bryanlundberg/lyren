@@ -39,6 +39,12 @@ fields with five commas and a final LF. Its [check](core/check_statistics.lyr)
 covers the exact O8 row and the 66-byte limit with six maximum-width values.
 Run `"$lyr" exec --dialect full .x/bench/specialization/core/check_statistics.lyr`.
 
+The [report writer](../core/csv.lyr) appends four setup fields after
+the label and seven result fields after the verifier counts. These
+suffixes take at most 45 and 78 bytes respectively, including the LF.
+Run `"$lyr" exec --dialect full .x/bench/core/check_csv.lyr` to check
+both layouts, missing RSS and the exact buffer limits.
+
 For a leaf with key k the value is 17x + k. Each join triples the left
 operand and adds the right one. Total weight is n². Each bit of a zero-based
 index is set on one quarter of the weight, so consecutive one-based keys
