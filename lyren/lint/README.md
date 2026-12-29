@@ -155,7 +155,15 @@ file cannot be opened or read in full, the reports for earlier files come first.
 | L5 | Source larger than 65535 bytes |
 | L6 | Code past byte column 88 (opt in per file) |
 
-The token scanner skips quoted text and line comments. A let that opens a sequence
+The token scanner skips quoted text and line comments. A separate `raw`
+before a quote allows spaces and tabs between the word and the quote.
+A backslash in that text cannot escape the closing quote. The checks for
+bars and width resume at the following byte. In a multiline string,
+a run of the opening length followed by a word still belongs to the
+text. After any indentation the closing run must end at whitespace,
+expression-ending punctuation or the end of the file.
+
+A let that opens a sequence
 begins a fresh expression context, in parentheses or in a
 [block](../compiler/README.md#steps-of-a-block). Behind the sequence the
 expression around it goes on. Match alignment uses the indentation of the source.
