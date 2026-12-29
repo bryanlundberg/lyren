@@ -196,6 +196,17 @@ reads 7 or 8. A successful first call returns 9 for both fields and
 skips the handler. Only the completed item and its handle survive to
 the end of each run.
 
+The `ahead` pins supply the third field of a
+[product](../../../lyren/.x/spec/07-defaults.md#products) whose second
+initializer fails. The third argument logs `arg` before the first default
+logs `first`. Both owners must be released even though the failure comes
+before the third field in declaration order. Supplying the first field
+as well reverses acquisition order. The [destruction checks](probes/probes.lyr)
+require `early,late` in the first case and `late,early` in the second.
+A failure in the argument leaves just the first owner in the caller.
+Overriding the failing initializer reaches the final field and returns
+the whole packet.
+
 ## Case list
 
 | Pin | Next to | Shows |
@@ -329,3 +340,7 @@ the end of each run.
 | [retry_fill](pins/retry_fill.lyr) | failure | Acquire another handle on retry. |
 | [retry_arg](pins/retry_arg.lyr) | failure | Acquire the first handle on retry. |
 | [retry_done](pins/retry_done.lyr) | override | Keep the first item. |
+| [ahead_fill](pins/ahead_fill.lyr) | failure | Drop the first default before the third argument. |
+| [ahead_both](pins/ahead_both.lyr) | failure | Drop both arguments in reverse order. |
+| [ahead_arg](pins/ahead_arg.lyr) | failure | Release the first argument in the caller. |
+| [ahead_done](pins/ahead_done.lyr) | override | Drop the completed packet. |
