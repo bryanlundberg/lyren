@@ -102,7 +102,10 @@ reads a 36-byte slot for each tool. The handle and peak RSS precede seven
 sorted times. The CSV row reports the fourth, first and seventh times,
 in that order. A zero handle skips the slot.
 Run `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_native.lyr`
-to check sparse slots, zero RSS and a truncated final slot.
+to check sparse slots, zero RSS and a truncated final slot. The same
+check exercises the specialization report's five timings. Its 28-byte
+row leaves the first word unused and keeps peak RSS in the second word.
+Insertion starts after those two words. The third timing is the median.
 
 See reports/native.md for the table, native.csv for machine-readable
 results and the per-language JSON files for the individual measurements.
