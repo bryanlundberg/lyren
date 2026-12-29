@@ -42,7 +42,7 @@ let emit_plain : bytes -> u32 -> u32 -> u32 :=
     let words := words_of ty;
     let _     := match operator with
       | 2 -> emit_product g words
-      | _ -> emit_sum_words g operator words 0;
+      | _ -> emit_arithmetic_words g operator words 0;
     let _ := emit_text g "\n    ";
     emit_cut_tuple g ty 114 words 0
   )
@@ -67,24 +67,32 @@ let emit_cut_letter : bytes -> u32 -> u32 -> u32 -> u32 :=
       emit_cut g ty
     )
 
-// A difference adds the flipped bits of b and one. The highest word needs no carry
-// out.
-let emit_sum_words : bytes -> u32 -> u32 -> u32 -> u32 :=
+// Sum, difference and product row all pass a carry to the next word.
+// A difference adds flipped bits and an initial one. A row multiplies
+// a by y and adds t shifted up one word. The last word needs no carry out.
+let emit_arithmetic_words : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g operator words i -> match i = words with
     | true  -> 0
     | false -> (
       let last := i + 1 = words;
-      let _    := emit_text g "\n    ";
-      let _    := match last with
-        | true  -> begin_result g i false
-        | false -> begin_result g i true;
-      let _ := match last with
-        | true  -> 0
-        | false -> emit_text g "word_sum ";
+      let _    := match operator with
+        | 2 -> emit_text g "\n      "
+        | _ -> emit_text g "\n    ";
+      let _ := begin_result g i (opposite last);
+      let _ := match operator with
+        | _ when last -> 0
+        | 2           -> emit_text g "word_row "
+        | _           -> emit_text g "word_sum ";
       let _ := emit_letter g 97 i;
-      let _ := emit_between g last;
+      let _ := match operator with
+        | 2 when last -> emit_text    g " * y + "
+        | 2           -> emit_text    g " y "
+        | _           -> emit_between g last;
       let _ := match operator with
         | 0 -> emit_letter g 98 i
+        | 2 -> match i with
+          | 0 -> emit_byte g 48
+          | _ -> emit_letter g 116 (i - 1)
         | _ -> (
           let _ := emit_text g "(4294967295 - ";
           let _ := emit_letter g 98 i;
@@ -92,10 +100,10 @@ let emit_sum_words : bytes -> u32 -> u32 -> u32 -> u32 :=
         );
       let _ := emit_between g last;
       let _ := match i with
-        | 0 -> emit_decimal g operator
+        | 0 -> emit_decimal g (operator % 2)
         | _ -> emit_letter g 99 (i - 1);
       let _ := emit_byte g 59;
-      emit_sum_words g operator words (i + 1)
+      emit_arithmetic_words g operator words (i + 1)
     )
 
 let emit_between : bytes -> bool -> u32 :=
@@ -103,11 +111,16 @@ let emit_between : bytes -> bool -> u32 :=
     | true  -> emit_text g " + "
     | false -> emit_byte g 32
 
+let bind_words : bytes -> u32 -> u32 -> u32 :=
+  | g letter words -> (
+    let _ := emit_text g "\n    let ";
+    let _ := emit_tuple g letter words;
+    emit_text g " := "
+  )
+
 let emit_product : bytes -> u32 -> u32 :=
   | g words -> (
-    let _ := emit_text g "\n    let ";
-    let _ := emit_tuple g 114 words;
-    let _ := emit_text g " := ";
+    let _ := bind_words g 114 words;
     let _ := match words with
       | 1 -> emit_text g "a0 * b0"
       | _ -> emit_rows g words words words 97 0;
@@ -173,15 +186,12 @@ let emit_exact : bytes -> u32 -> u32 :=
         let _ := emit_sign g 120 97 top;
         emit_sign g 121 98 top
       );
-    let _ := emit_text g "\n    let ";
-    let _ := emit_tuple g 112 (words * 2);
-    let _ := emit_text g " := ";
+    let _ := bind_words g 112 (words * 2);
     let _ := match signed with
       | true  -> emit_rows g (words * 2) (words * 2) words 120 0
       | false -> emit_rows g (words * 2) words words 48 0;
-    let _ := emit_text g ";\n    let ";
-    let _ := emit_tuple g 114 words;
-    let _ := emit_text g " := ";
+    let _ := emit_byte g 59;
+    let _ := bind_words g 114 words;
     let _ := emit_cut_tuple g ty 112 words 0;
     let _ := emit_byte g 59;
     let _ := match signed with
@@ -225,9 +235,7 @@ let emit_distance : bytes -> u32 -> u32 -> u32 :=
   | g ty operator -> (
     let words  := words_of ty;
     let signed := signed_integer ty;
-    let _      := emit_text g "\n    let ";
-    let _      := emit_tuple g 114 words;
-    let _      := emit_text g " := ";
+    let _      := bind_words g 114 words;
     let _      := call_helper g (helper_sum + operator) (integer_form ty);
     let _      := emit_names g words;
     let _      := emit_text  g ";\n    let passed := match ";
