@@ -161,6 +161,12 @@ names still open the S0 programs, including the machine code exercise in
 to compare the two dialects on sample edits. Record the default output
 in the [CLI transcript](guide/examples/std/transcript.txt).
 
+The other four pairs use `full/postfix`, `full/tree`, `full/example` and
+`full/unknown`. The [workshop tests](tests/worker/tutorial.cjs) also check
+postfix recovery without a final newline, the ASCII boundary in the tree
+and the source span before repairing the call. Include these tests with
+`node --test --test-name-pattern="postfix|shared rows|selected byte" site/tests/worker.cjs`.
+
 Edit `input` in the [compiler workshop](guide/ex-compiler.en.md) to try a
 translation. The [native suite](tests/compiler_project.lyr) checks 30 fixed
 cases and 2,916 generated cases against independently computed output.

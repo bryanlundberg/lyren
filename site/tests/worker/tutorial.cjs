@@ -75,6 +75,9 @@ module.exports = function tutorial({ test, example, ask, full }) {
     await compare('postfix', [
       ['', ''], ['   \n\n 8 ', '8\n'], ['1 7 3 * +\n10 2-\n7 2/', '22\n8\n3\n'],
       ['0 1 -\n999999999 9 *', '4294967295\n410065399\n'],
+      ['000000009\n1 2+3*\n7 0/ignored\n8', '9\n9\nerror: division by zero\n8\n'],
+      ['0 /\n0 0 /\n1234567890', 'error: missing operand\nerror: division by zero\n' +
+        'error: number over nine digits\n'],
       ['0000000000 1 +\n9', 'error: number over nine digits\n9\n'],
       ['1 2 0 / 3 +\n4\n+ 5\n6', 'error: division by zero\n4\nerror: missing operand\n6\n'],
       ['1 2\nx\n3\t4 +\n5', 'error: missing operator\nerror: unexpected byte\n' +
@@ -87,6 +90,7 @@ module.exports = function tutorial({ test, example, ask, full }) {
     await output(rows, 'A')
     await output(rows.replace('leaf 1,', 'leaf 2,'), 'B')
     await output(rows.replace('leaf 15', 'leaf 16'), 'C')
+    await output(rows.replace('leaf 1,', 'leaf 63,'), '\x7f')
     await output(rows.replace('leaf 1,', 'leaf 64,'), '128')
     await output(rows.replace('branch (2, 3)', 'branch (4, 3)'), 'expected an earlier row')
     await output(rows.replace('rows[0..6]', 'rows[0..0]'), 'empty tree')
