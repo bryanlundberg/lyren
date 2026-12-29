@@ -155,6 +155,18 @@ is merely inhabited. Here `h` proves that the target is a set. A
 [example](../../../tests/dependent/library/choice.lyr) applies it to the
 predecessor on naturals and checks that unique choice computes.
 
+With a preimage at each input, `section_of f` collects the inverse and
+its law. For an injection into a set, [bijection.lyr](bijection.lyr)
+proves that the type of preimages is a proposition. Thus `inverse` takes
+mere surjectivity to an actual section by unique choice. The law `left`
+shows that this section is also a left inverse.
+
+Use `equal_types` to turn an injection with a section into a path of types.
+In the [boolean example](../../../tests/dependent/library/bijection.lyr),
+transport along this path flips the bit. A
+[constant map](../../../tests/dependent/library/collision.lyr) fails the
+injectivity obligation.
+
 The library contains no choice axiom. The
 [audit fixture](../../../tests/dependent/library/admit_choice.lyr) declares
 one at levels zero and zero. Checking it without admission gives E69.
