@@ -1,15 +1,15 @@
 // One XML 1.0 document in UTF-8. Comments, processing instructions and
 // the distinction between CDATA and ordinary text disappear on input.
 let env.core.(
-  array.(vec),
+  array.(slice, vec),
   bool.(bool, false, true),
-  effect.(attempt, diverge, fail, state),
+  effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(u8, u32),
   option.(none, option, some),
   result.(err, ok),
-  text.(str, string),
+  text.(bytes, str, string),
 )
 let {pub} env.std.encoding.xml.syntax.(
   bad_character, bad_declaration, bad_markup, bad_name, bad_reference, bad_text,
@@ -17,13 +17,15 @@ let {pub} env.std.encoding.xml.syntax.(
   repeated, unknown_entity, wrong_end
 )
 let env.std.(
-  encoding.html, encoding.xml.prolog, text.normal,
-  encoding.xml.syntax.(checked, expected, name_end, octet, part, position, skip, wrong),
+  encoding.xml.prolog, text.normal,
+  encoding.xml.syntax.(
+    all_legal, expected, name_end, octet, part, position, skip, wrong
+  ),
   encoding.xml.values,
-  encoding.xml.values.(add),
+  encoding.xml.values.(add, append_slice, lines_range, next_cr),
   list,
   list.(cons, list, nil),
-  text, text.rules.substrings,
+  text.rules.substrings,
   text.rules.byte_runs.(until_either),
 )
 
@@ -117,9 +119,52 @@ let step_at : u32 -> u32 -> str -> step / alloc, fail oom, fail problem :=
     | 256 -> wrong at no_end
     | _   -> content limit at source
 
-// No element starts inside a text run. Finish its escapes and line
-// breaks in a single buffer before returning to the element stack.
+// No element starts inside a text run. Fast-path plain text runs that end
+// directly at an element boundary with no references, comments, PIs, CDATA,
+// or CR normalization so they need no temporary arena or vector.
 let content : u32 -> u32 -> str -> step / alloc, fail oom, fail problem :=
+  | limit at source -> (
+    match octet at source with
+      | 38  -> content_buf limit at source
+      | 60  -> content_buf limit at source
+      | 256 -> content_buf limit at source
+      | _   -> plain_content limit at source
+  )
+
+let plain_content : u32 -> u32 -> str -> step / alloc, fail oom, fail problem :=
+  | limit at source -> (
+    let raw  := str.bytes source;
+    let stop := until_either 38 60 raw at;
+    match ends_at_tag stop source with
+      | false -> content_buf limit at source
+      | true  -> (
+        check_text_close at stop raw;
+        match next_cr at stop raw with
+          | cr when cr = stop -> piece ("${part at stop source}", stop)
+          | _                 -> content_buf limit at source
+      )
+  )
+
+let ends_at_tag : u32 -> str -> bool :=
+  | stop source -> match octet stop source with
+    | 60  -> (
+      match octet (stop + 1) source with
+        | 33 -> false
+        | 63 -> false
+        | _  -> true
+    )
+    | 256 -> true
+    | _   -> false
+
+let check_text_close : u32 -> u32 -> bytes -> () / fail problem :=
+  | at stop raw when at < stop ∧ 3 ≤ stop - at ∧ stop ≤ slice.len raw -> (
+    match substrings.first (str.bytes "]]>") raw[at..stop] with
+      | substrings.found n -> wrong (at + n) bad_text
+      | substrings.missing -> ()
+  )
+  | _ _ _ -> ()
+
+let content_buf : u32 -> u32 -> str -> step / alloc, fail oom, fail problem :=
   | limit at source -> (
     let room := arena 4294967295;
     let out  := mut (vec.empty_in room ());
@@ -150,14 +195,11 @@ let fragment :
     )
     | 256 -> at
     | _   -> (
-      let stop  := until_either 38 60 (str.bytes source) at;
-      let words := part at stop source;
-      match substrings.first (str.bytes "]]>") (str.bytes words) with
-        | substrings.found n -> wrong (at + n) bad_text
-        | substrings.missing -> (
-          values.lines (str.len words) 0 words false out;
-          stop
-        )
+      let raw  := str.bytes source;
+      let stop := until_either 38 60 raw at;
+      check_text_close at stop raw;
+      lines_range (stop - at) at stop raw false out;
+      stop
     )
 
 let special :
@@ -167,9 +209,9 @@ let special :
     | _ -> match prolog.token "<![CDATA[" at source with
       | false -> wrong at bad_markup
       | true  -> (
-        let stop  := position "]]>" (at + 9) source;
-        let words := part (at + 9) stop source;
-        values.lines (str.len words) 0 words false out;
+        let stop := position "]]>" (at + 9) source;
+        let raw  := str.bytes source;
+        lines_range (stop - (at + 9)) (at + 9) stop raw false out;
         stop + 3
       )
 
@@ -369,19 +411,67 @@ let valid : str -> () / fail flaw :=
 let escape :
   bool -> str -> mut {r} (vec u8) -> () / alloc, fail oom, fail flaw, state r :=
   | quotes words out -> (
-    match with (attempt problem) (checked 0 (str.bytes words)) with
-      | err _ -> fail bad_character
-      | ok _  -> ();
-    let safe := html.encode words;
-    let cr   := text.replace "\r" "&#13;" (string.view safe);
-    match quotes with
-      | false -> add (string.view cr) out
+    let raw := str.bytes words;
+    match all_legal raw with
+      | false -> fail bad_character
+      | true  -> write_escaped quotes (slice.len raw) 0 raw out
+  )
+
+// Append literal spans directly to out and replace only XML markup and
+// normalized whitespace characters, avoiding intermediate string passes.
+let write_escaped :
+  bool -> u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | quotes left at raw out when 0 < left ∧ at < slice.len raw -> (
+    let end  := slice.len raw;
+    let stop := match quotes with
+      | false -> next_text_esc at end raw
+      | true  -> next_attr_esc at end raw;
+    let _ := match at < stop with
+      | true  -> append_slice at stop raw out
+      | false -> ();
+    match stop < slice.len raw with
+      | false -> ()
       | true  -> (
-        let tabs  := text.replace "\t" "&#9;"   (string.view cr);
-        let lines := text.replace "\n" "&#10;"  (string.view tabs);
-        let value := text.replace "\"" "&quot;" (string.view lines);
-        add (string.view value) out
+        add (escaped_entity raw[stop]) out;
+        write_escaped quotes (left - 1) (stop + 1) raw out
       )
   )
+  | _ _ _ _ _ -> ()
+
+let next_text_esc : u32 -> u32 -> bytes -> u32 :=
+  | at end raw when at < end ∧ at < slice.len raw -> (
+    match raw[at] with
+      | b when 62 < b -> next_text_esc (at + 1) end raw
+      | 13            -> at
+      | 38            -> at
+      | 60            -> at
+      | 62            -> at
+      | _             -> next_text_esc (at + 1) end raw
+  )
+  | at _ _ -> at
+
+let next_attr_esc : u32 -> u32 -> bytes -> u32 :=
+  | at end raw when at < end ∧ at < slice.len raw -> (
+    match raw[at] with
+      | b when 62 < b -> next_attr_esc (at + 1) end raw
+      | 9             -> at
+      | 10            -> at
+      | 13            -> at
+      | 34            -> at
+      | 38            -> at
+      | 60            -> at
+      | 62            -> at
+      | _             -> next_attr_esc (at + 1) end raw
+  )
+  | at _ _ -> at
+
+let escaped_entity : u8 -> str :=
+  | 9  -> "&#9;"
+  | 10 -> "&#10;"
+  | 13 -> "&#13;"
+  | 34 -> "&quot;"
+  | 38 -> "&amp;"
+  | 60 -> "&lt;"
+  | _  -> "&gt;"
 
 let env.module := env.std.encoding.xml

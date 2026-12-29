@@ -85,6 +85,27 @@ let main :=
       expect (again "<a><![CD") (at 8 xml.no_end)
       expect (again "<a>&#65") (at 7 xml.no_end)
       expect (again "<a>&#65 </a>") (at 3 xml.bad_reference)
+    with it "handles plain fast paths, literal CR boundaries and 4-byte ASCII checks"
+      // Empty and plain attributes, plus trailing CR right before &#10; (must not collapse).
+      let r1 := xml.parse "<a b='' c='plain_ok' d='x\r&#10;y'>x\r&#10;y</a>"
+      expect (attr "b" r1) ""
+      expect (attr "c" r1) "plain_ok"
+      expect (attr "d" r1) "x \ny"
+      expect (xml.text_of r1) "x\n\ny"
+      expect (written r1) "<a b=\"\" c=\"plain_ok\" d=\"x &#10;y\">x\n\ny</a>"
+      // Illegal control bytes at all 4 positions of a 4-byte ASCII group and U+FFFF; DEL (0x7f) is legal.
+      expect (again "<a>\u{1}</a>")     (at 3 xml.bad_character)
+      expect (again "<a>x\u{1}</a>")    (at 4 xml.bad_character)
+      expect (again "<a>xy\u{1}</a>")   (at 5 xml.bad_character)
+      expect (again "<a>xyz\u{1}</a>")  (at 6 xml.bad_character)
+      expect (again "<a>wxyz\u{1}</a>") (at 7 xml.bad_character)
+      expect (again "<a>\u{7f}</a>") "<a>\u{7f}</a>"
+      expect (again "<a>\u{ffff}</a>") (at 3 xml.bad_character)
+      expect (written (xml.data "abcd\u{ffff}")) (why xml.bad_character)
+      expect (written (xml.data "abcd\u{1}"))    (why xml.bad_character)
+      // ]]> detection inside plain-content fast path at exact offset.
+      expect (again "<a>]]></a>") (at 3 xml.bad_text)
+      expect (again "<a>abcd]]>ef</a>") (at 7 xml.bad_text)
 
 let again : str -> string / diverge, alloc, fail oom :=
   | source -> match with (attempt xml.problem) (xml.parse source) with
@@ -103,9 +124,12 @@ let why : xml.flaw -> string :=
   | what -> "${xml.explain what}"
 
 let attribute : ref xml.node -> string :=
-  | root -> match xml.attribute "b" root with
+  | root -> attr "b" root
+
+let attr : str -> ref xml.node -> string :=
+  | name root -> match xml.attribute name root with
     | none   -> "missing"
-    | some b -> b
+    | some v -> v
 
 let coalesced : ref xml.node -> string :=
   | xml.element (_, _, cons (xml.data text, nil)) -> "${text}"

@@ -2,7 +2,7 @@
 // attribute whitespace on literal runs before adding a reference.
 let env.core.(
   arith.(div),
-  array.(vec),
+  array.(slice, vec),
   bool.(bool, false, true),
   effect.(fail, state),
   failure.(oom),
@@ -10,7 +10,7 @@ let env.core.(
   num.(u8, u32),
   result.(err, ok),
   option.(none, option, some),
-  text.(str, string),
+  text.(bytes, str, string),
 )
 let env.std.(
   encoding.xml.syntax.(
@@ -20,7 +20,7 @@ let env.std.(
   list,
   list.(cons, list, nil),
   text.normal.(put_char, text_of),
-  text.rules.byte_runs.(until, until_any),
+  text.rules.byte_runs.(until_any),
 )
 
 let {package} attributes :
@@ -62,6 +62,21 @@ let value_at : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
 
 let quoted : u32 -> u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
   | quote at source -> (
+    let data := str.bytes source;
+    let stop := until_any quote 38 60 data at;
+    match octet stop source with
+      | 60  -> wrong stop bad_value
+      | 256 -> wrong stop no_end
+      | c when c = quote -> (
+        match next_attr_ws at stop data with
+          | ws when ws = stop -> ("${part at stop source}", stop + 1)
+          | _                 -> quoted_buf quote at source
+      )
+      | _                -> quoted_buf quote at source
+  )
+
+let quoted_buf : u32 -> u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
+  | quote at source -> (
     let room := arena 4294967295;
     let out  := mut (vec.empty_in room ());
     let end  := read_value (str.len source) quote at source out;
@@ -72,9 +87,9 @@ let read_value :
   u32 -> u32 -> u32 -> str -> mut {r} (vec u8) ->
     u32 / alloc, fail oom, fail problem, state r :=
   | left quote at source out when 0 < left -> (
-    let stop  := until_any quote 38 60 (str.bytes source) at;
-    let plain := part at stop source;
-    lines (str.len plain) 0 plain true out;
+    let data := str.bytes source;
+    let stop := until_any quote 38 60 data at;
+    lines_range (stop - at) at stop data true out;
     match octet stop source with
       | 60  -> wrong stop bad_value
       | 256 -> wrong stop no_end
@@ -86,38 +101,80 @@ let read_value :
   )
   | _ _ _ source _ -> wrong (str.len source) no_end
 
-// Release the temporary text before continuing the attribute loop.
+// Expand a reference directly into out without intermediate string or arena allocation.
 let {package} append_reference :
   u32 -> str -> mut {r} (vec u8) -> u32 / alloc, fail oom, fail problem, state r :=
-  | at source out -> (
-    let (word, next) := reference at source;
-    add (string.view word) out;
-    next
-  )
+  | at source out -> match octet (at + 1) source with
+    | 35 -> (
+      match octet (at + 2) source with
+        | 120 -> append_numeric at (at + 3) 16 source out
+        | _   -> append_numeric at (at + 2) 10 source out
+    )
+    | _  -> (
+      let stop := name_end (at + 1) (str.bytes source);
+      match octet stop source with
+        | 256 -> wrong stop no_end
+        | 59 when at + 1 < stop -> (
+          add (entity at (part (at + 1) stop source)) out;
+          stop + 1
+        )
+        | _                     -> wrong at bad_reference
+    )
 
-// One pass over a literal. The byte after a CR can only join that
-// line break if it is still in the same literal run.
-let {package} lines :
-  u32 -> u32 -> str -> bool -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | left at source attr out when 0 < left -> (
+// One pass over a literal slice data[at..end]. A trailing CR at end - 1
+// never joins an LF past end because line endings only normalize within one literal.
+let {package} lines_range :
+  u32 -> u32 -> u32 -> bytes -> bool -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | left at end data attr out when 0 < left ∧ at < end ∧ end ≤ slice.len data -> (
     let stop := match attr with
-      | true  -> until_any 9 10 13 (str.bytes source) at
-      | false -> until 13 (str.bytes source) at;
-    add (part at stop source) out;
-    match octet stop source with
-      | 256 -> ()
-      | c   -> (
-        let next := match c with
-          | 13 when octet (stop + 1) source = 10 -> stop + 2
-          | _                                    -> stop + 1;
+      | true  -> next_attr_ws at end data
+      | false -> next_cr at end data;
+    let _ := match at < stop with
+      | true  -> append_slice at stop data out
+      | false -> ();
+    match stop < end with
+      | false -> ()
+      | true  -> (
+        let next := match data[stop] with
+          | 13 when stop + 1 < end ∧ (data[stop + 1] = 10) -> stop + 2
+          | _                                              -> stop + 1;
         let space := match attr with
           | true  -> " "
           | false -> "\n";
         add space out;
-        lines (left - 1) next source attr out
+        lines_range (left - 1) next end data attr out
       )
   )
-  | _ _ _ _ _ -> ()
+  | _ _ _ _ _ _ -> ()
+
+let {package} next_cr : u32 -> u32 -> bytes -> u32 :=
+  | at end data when at < end ∧ at < slice.len data -> (
+    match data[at] with
+      | 13 -> at
+      | _  -> next_cr (at + 1) end data
+  )
+  | at _ _ -> at
+
+let next_attr_ws : u32 -> u32 -> bytes -> u32 :=
+  | at end data when at < end ∧ at < slice.len data -> (
+    match data[at] with
+      | b when 13 < b -> next_attr_ws (at + 1) end data
+      | 9             -> at
+      | 10            -> at
+      | 13            -> at
+      | _             -> next_attr_ws (at + 1) end data
+  )
+  | at _ _ -> at
+
+let {package} append_slice :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | from stop data out when from ≤ stop ∧ stop ≤ slice.len data -> (
+    match vec.append data[from..stop] out with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | _ _ _ _ -> ()
 
 let {package} add : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | words out -> match vec.append (str.bytes words) out with
@@ -129,22 +186,7 @@ let {package} lookup : str -> ref (list (string, string)) -> option string :=
   | name (cons ((key, value), _)) when name = string.view key -> some "${value}"
   | name (cons (_, rest)) -> lookup name rest
 
-let reference : u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
-  | at source -> match octet (at + 1) source with
-    | 35 -> (
-      match octet (at + 2) source with
-        | 120 -> numeric at (at + 3) 16 source
-        | _   -> numeric at (at + 2) 10 source
-    )
-    | _  -> (
-      let stop := name_end (at + 1) (str.bytes source);
-      match octet stop source with
-        | 256 -> wrong stop no_end
-        | 59 when at + 1 < stop -> (entity at (part (at + 1) stop source), stop + 1)
-        | _                     -> wrong at bad_reference
-    )
-
-let entity : u32 -> str -> string / fail problem :=
+let entity : u32 -> str -> str / fail problem :=
   | _ "amp"  -> "&"
   | _ "apos" -> "'"
   | _ "lt"   -> "<"
@@ -152,17 +194,16 @@ let entity : u32 -> str -> string / fail problem :=
   | _ "quot" -> "\""
   | at _     -> wrong at unknown_entity
 
-let numeric :
-  u32 -> u32 -> u32 -> str -> (string, u32) / alloc, fail oom, fail problem :=
-  | at start base source -> (
+let append_numeric :
+  u32 -> u32 -> u32 -> str -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, fail problem, state r :=
+  | at start base source out -> (
     let (code, stop) := digits start base source 0 at;
     match octet stop source with
       | 256 -> wrong stop no_end
       | 59 when start < stop ∧ legal code -> (
-        let room := arena 4;
-        let out  := mut (vec.empty_in room ());
         put_char code out;
-        (text_of out, stop + 1)
+        stop + 1
       )
       | _                                 -> wrong at bad_reference
   )

@@ -4,8 +4,7 @@ let env.core.(
   array.(slice),
   bool.(bool, false, true),
   effect.(fail),
-  num.(u32),
-  option.(none, some),
+  num.(u8, u32),
   result.(err, ok),
   text.(bytes, str),
 )
@@ -74,14 +73,86 @@ let {package} position : str -> u32 -> str -> u32 / fail problem :=
       | substrings.missing     -> wrong (str.len source) no_end
 
 let {package} skip : u32 -> str -> u32 :=
-  | at source when at < str.len source ∧ layout (octet at source) ->
-    skip (at + 1) source
+  | at source -> skip_bytes at (str.bytes source)
+
+let skip_bytes : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 32 -> skip_bytes (at + 1) data
+      | 9  -> skip_bytes (at + 1) data
+      | 10 -> skip_bytes (at + 1) data
+      | 13 -> skip_bytes (at + 1) data
+      | _  -> at
+  )
   | at _ -> at
 
 let {package} octet : u32 -> str -> u32 :=
-  | at source -> match str.get at source with
-    | some c -> u32 c
-    | none   -> 256
+  | at source -> (
+    let data := str.bytes source;
+    match at < slice.len data with
+      | true  -> u32 data[at]
+      | false -> 256
+  )
+
+let {package} checked : u32 -> bytes -> () / fail problem :=
+  | at input -> check_from (slice.len input) at input
+
+let {package} all_legal : bytes -> bool :=
+  | input -> legal_from (slice.len input) 0 input
+
+// Printable ASCII (32..127) is always legal in XML 1.0 fifth edition; scan four
+// bytes at a time before falling back to single-byte ASCII or UTF-8 validation.
+let check_from : u32 -> u32 -> bytes -> () / fail problem :=
+  | left at input
+    when 0 < left
+      ∧ 4 ≤ slice.len input
+      ∧ at ≤ slice.len input - 4
+      ∧ ((input[at] | input[at + 1]) | (input[at + 2] | input[at + 3])) < 128
+      ∧ 31 < input[at]
+      ∧ 31 < input[at + 1]
+      ∧ 31 < input[at + 2]
+      ∧ 31 < input[at + 3] -> check_from (left - 1) (at + 4) input
+  | left at input when 0 < left ∧ at < slice.len input -> (
+    let first := input[at];
+    match first < 128 with
+      | true  -> (
+        match 31 < first ∨ layout (u32 first) with
+          | true  -> check_from (left - 1) (at + 1) input
+          | false -> wrong at bad_character
+      )
+      | false -> (
+        match legal (utf8.code first at input) with
+          | false -> wrong at bad_character
+          | true  -> check_from (left - 1) (at + utf8.width first) input
+      )
+  )
+  | _ _ _ -> ()
+
+let legal_from : u32 -> u32 -> bytes -> bool :=
+  | left at input
+    when 0 < left
+      ∧ 4 ≤ slice.len input
+      ∧ at ≤ slice.len input - 4
+      ∧ ((input[at] | input[at + 1]) | (input[at + 2] | input[at + 3])) < 128
+      ∧ 31 < input[at]
+      ∧ 31 < input[at + 1]
+      ∧ 31 < input[at + 2]
+      ∧ 31 < input[at + 3] -> legal_from (left - 1) (at + 4) input
+  | left at input when 0 < left ∧ at < slice.len input -> (
+    let first := input[at];
+    match first < 128 with
+      | true  -> (
+        match 31 < first ∨ layout (u32 first) with
+          | true  -> legal_from (left - 1) (at + 1) input
+          | false -> false
+      )
+      | false -> (
+        match legal (utf8.code first at input) with
+          | false -> false
+          | true  -> legal_from (left - 1) (at + utf8.width first) input
+      )
+  )
+  | _ _ _ -> true
 
 let {package} layout : u32 -> bool :=
   | 9  -> true
@@ -89,18 +160,6 @@ let {package} layout : u32 -> bool :=
   | 13 -> true
   | 32 -> true
   | _  -> false
-
-let {package} checked : u32 -> bytes -> () / fail problem :=
-  | at input -> check_from (slice.len input) at input
-
-let check_from : u32 -> u32 -> bytes -> () / fail problem :=
-  | left at input when 0 < left ∧ at < slice.len input -> (
-    let first := input[at];
-    match legal (utf8.code first at input) with
-      | false -> wrong at bad_character
-      | true  -> check_from (left - 1) (at + utf8.width first) input
-  )
-  | _ _ _ -> ()
 
 let {package} legal : u32 -> bool :=
   | c when c < 32    -> layout c
@@ -111,20 +170,50 @@ let {package} legal : u32 -> bool :=
 let {package} name_end : u32 -> bytes -> u32 :=
   | at input when at < slice.len input -> (
     let first := input[at];
-    match starts_name (utf8.code first at input) with
-      | true  -> later (slice.len input) (at + utf8.width first) input
-      | false -> at
+    match first < 128 with
+      | true  -> (
+        match starts_ascii first with
+          | true  -> later (slice.len input) (at + 1) input
+          | false -> at
+      )
+      | false -> (
+        match starts_name (utf8.code first at input) with
+          | true  -> later (slice.len input) (at + utf8.width first) input
+          | false -> at
+      )
   )
   | at _ -> at
+
+let starts_ascii : u8 -> bool :=
+  | b when (b | 32) - 97 < 26 -> true
+  | 58 -> true
+  | 95 -> true
+  | _  -> false
 
 let later : u32 -> u32 -> bytes -> u32 :=
   | left at input when 0 < left ∧ at < slice.len input -> (
     let first := input[at];
-    match continues_name (utf8.code first at input) with
-      | true  -> later (left - 1) (at + utf8.width first) input
-      | false -> at
+    match first < 128 with
+      | true  -> (
+        match continues_ascii first with
+          | true  -> later (left - 1) (at + 1) input
+          | false -> at
+      )
+      | false -> (
+        match continues_name (utf8.code first at input) with
+          | true  -> later (left - 1) (at + utf8.width first) input
+          | false -> at
+      )
   )
   | _ at _ -> at
+
+let continues_ascii : u8 -> bool :=
+  | b when (b | 32) - 97 < 26 -> true
+  | b when b - 48 < 10        -> true
+  | b when b - 45 < 2         -> true
+  | 58 -> true
+  | 95 -> true
+  | _  -> false
 
 let starts_name : u32 -> bool :=
   | code -> match code with
