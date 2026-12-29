@@ -275,6 +275,9 @@ too, as in `1 + p.x`. Index checks still run at the argument. See
 Bitwise `&`, `|` and `^` take the width in the same way. For `<<` and `>>` only
 the left operand sets it. The shift count must still fit the width, see
 [INF.APP.235–242](../.x/tests/inference/application/boundaries.lyr).
+An ordering comparison, `∧` or `∨` tells `bool`. The operands still have to
+fit and evaluation still short-circuits, see
+[INF.APP.243–249](../.x/tests/inference/application/boundaries.lyr).
 In `| n -> (| m -> m + n) a` with `a : u32`, `m` does not wait, so the
 clause proves `n`. The arguments are still checked where they stand, after the head,
 so no move goes back with a type, see
