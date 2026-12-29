@@ -19,7 +19,7 @@ Suites 45 and 49 require one verdict line per fixture. Rows cannot reuse
 a verdict. Each non-accepting part must give a canonical decimal byte
 offset from the start of its fixture through EOF. Check that bound before
 adding the fixture position in the combined input. A dependent diagnostic
-can include a message after the offset. The [shared controls](../native/checker.lyr)
+can include a message after the offset. The [shared controls](../native/listed.lyr)
 exercise the actual comparators with malformed offsets and duplicate lines.
 
 For every [scenario program](../../../lyren/.x/tests/inference/) and
