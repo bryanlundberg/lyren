@@ -1,8 +1,9 @@
 // Column counts for the grapheme state table in unicode/cluster.lyr.
 let env.core.(
-  arith.(div),
+  arith.(div, mod),
   array.(slice),
-  mem.(ref),
+  effect.(state),
+  mem.(mut, ref),
   num.(u8, u32),
 )
 
@@ -45,3 +46,33 @@ let {pub} joined : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | state lacks _ 0 when state - pictured < 2 -> (0, lacks)
   | state lacks _ _ when state - pictured < 2 -> (lacks, 0)
   | _ _ _ own -> (shown own, div own 3)
+
+// The generator stores the kinds first and the width hints just behind
+// them. Replace every available hint with a column count, leaving the
+// kinds alone. Return the number of completed pairs.
+let {pub} settle : mut (slice u8) -> u32 -> u32 / state :=
+  | facts stride -> widths facts stride 0
+
+let widths : mut (slice u8) -> u32 -> u32 -> u32 / state :=
+  | facts stride code
+    when code < stride ∧ code < slice.len facts ∧ stride < slice.len facts - code -> (
+      let kind := u32 facts[code];
+      let hint := u32 facts[stride + code];
+      facts[stride + code] := columns code kind hint;
+      widths facts stride (code + 1)
+    )
+  | _ _ code -> code
+
+// Soft hyphen and Prepend show even when marked as invisible. Hangul
+// vowels and trailing consonants share the preceding block. A regional
+// indicator on its own does not widen like other emoji.
+let columns : u32 -> u32 -> u32 -> u8 :=
+  | 173 _ _ -> 1
+  | _ 4 _   -> 1
+  | _ kind _ when kind - 7 < 2           -> 0
+  | _ _ hint when mod hint 2 = 1         -> 0
+  | _ _ hint when mod (div hint 2) 2 = 1 -> 2
+  | _ _ hint when mod (div hint 4) 2 = 1 -> 0
+  | _ 11 _ -> 1
+  | _ _ 8  -> 3
+  | _ _ _  -> 1
