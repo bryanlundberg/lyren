@@ -276,9 +276,15 @@ snapshot, the answer of `lyr lsp dialect` and, for a snapshot in the full dialec
 that parsed, the tree image that `lsp_parse` wrote for its diagnostics. Outline, selection and quick fix
 requests send that image to `lsp_syntax`, hover requests to `lsp_hover`,
 those about a name to `lsp_names` and those about a type to the checker and `lsp_types`, instead of parsing the same snapshot again,
-and only a snapshot without one, as after a parse limit, parses per request. A new snapshot drops the image of the old one. Lookup
-compares URI bytes linearly. Closing swaps in the last entry. At a request
-boundary the host copies only live records, images included, when
+and only a snapshot without one, as after a parse limit, parses per request.
+A new snapshot drops the image of the old one.
+
+Each slot also has a one-byte mark in a separate 32 KiB table. Lookup
+combines the URI length and up to its last 64 bytes into a mark. It scans
+the marks in memory and compares the complete URI in the record store on
+every match. Closing moves the last entry and its mark together.
+
+At a request boundary the host copies only live records, images included, when
 discarded data reaches the live size plus 1 MiB. The index holds 32,768
 documents and the host stops above 512 MiB of live URIs and snapshots.
 Images are a cache with a budget of 256 MiB of their own, so an image past

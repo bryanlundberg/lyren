@@ -1,17 +1,19 @@
-// Only the handles of a URI, its snapshot, its tree and its dialect survive a
-// request. Scratch offsets 4 and 8 hold the end of the dense index and the total
-// size of its live records. The word after the shared transfer window holds the size
-// of the tree images among them, the next one the dialect of the document that the
-// current request names, and the index follows.
+// Scratch offsets 4 and 8 hold the end of the dense document index and the
+// size of its live records. After the transfer window come the total size of
+// the trees, the current dialect, a byte per URI and four handles per document.
+// The URI marks must stay outside the index. During compaction copy_live
+// treats every non-zero word in it as a record handle.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 
 let trees_word   := 32784
 
 let dialect_word := 32788
 
-let index_start  := 32792
+let marks_start  := 32792
+
+let index_start  := 65560
 
 let entry_size   := 16
 
@@ -27,17 +29,38 @@ let lookup : u32 -> (u32, u32) :=
   | uri -> (
     let b    := scratch 0;
     let end  := load_word b 4;
-    let slot := document_slot uri index_start end;
+    let slot := document_slot uri (uri_mark uri) index_start end;
     match slot with
       | _ when slot = end -> (slot, 0)
       | _                 -> (slot, load_word b (slot + 4))
   )
 
-let document_slot : u32 -> u32 -> u32 -> u32 :=
-  | uri i end -> match i with
+let document_slot : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | uri mark i end -> match i with
     | _ when i = end -> end
-    | _ when same uri (load_word (scratch 0) i) -> i
-    | _ -> document_slot uri (i + entry_size) end
+    | _ when get (scratch 0, mark_at i) = mark ->
+        match same uri (load_word (scratch 0) i) with
+          | true  -> i
+          | false -> document_slot uri mark (i + entry_size) end
+    | _ -> document_slot uri mark (i + entry_size) end
+
+let mark_at : u32 -> u32 :=
+  | slot -> marks_start + (slot - index_start) / entry_size
+
+// Many URIs share a long directory prefix. Read at most the last 64 bytes
+// to rule out most slots cheaply. Only same can establish a match.
+let uri_mark : u32 -> u32 :=
+  | uri -> (
+    let n := length_only uri;
+    let k := chunk (n, 64);
+    let i := window_at (uri + 4 + n - k) 16 k;
+    uri_bytes (scratch 0) i (i + k) n
+  )
+
+let uri_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end mark -> match i with
+    | _ when i = end -> mark % 256
+    | _              -> uri_bytes b (i + 1) end (mark * 31 + get (b, i))
 
 // The tree image that lsp_parse wrote for the snapshot in slot, or 0.
 let tree_of : u32 -> u32 :=
@@ -98,7 +121,10 @@ let remember : u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when 536870912 < total - trees -> io_fail "Document store full.\n"
       | _ -> (
         let _ := match previous with
-          | 0 -> store_word b 4 (slot + entry_size)
+          | 0 -> (
+            let _ := put (b, mark_at slot, uri_mark uri);
+            store_word b 4 (slot + entry_size)
+          )
           | _ -> 0;
         let _ := store_word b 8 total;
         let _ := store_word b trees_word trees;
@@ -156,6 +182,7 @@ let forget : u32 -> u32 -> u32 :=
       let removed := record_size uri + record_size previous + tree;
       let _       := store_word b 8 (load_word b 8 - removed);
       let _       := store_word b trees_word (load_word b trees_word - tree);
+      let _       := put (b, mark_at slot, get (b, mark_at last));
       let _       := store_word b slot (load_word b last);
       let _       := store_word b (slot + 4)  (load_word b (last + 4));
       let _       := store_word b (slot + 8)  (load_word b (last + 8));
