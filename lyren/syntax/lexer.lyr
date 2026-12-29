@@ -345,20 +345,14 @@ let lex_scalar_end : bytes -> u32 -> u32 :=
     let end := lex_source_end b i;
     match end with
       | _ when end = i -> (
-        let after := lex_refused_end b i;
-        let _     := add_token b token_error (load_word b 36) after;
+        let scalar := lex_sequence_end b i;
+        let after  := match scalar with
+          | _ when scalar = i -> i + 1
+          | _                 -> scalar;
+        let _ := add_token b token_error (load_word b 36) after;
         store_word b 36 after
       )
       | _              -> end
-  )
-
-// The end of what no source may hold at i: its scalar, or one byte of malformed UTF-8.
-let lex_refused_end : bytes -> u32 -> u32 :=
-  | b i -> (
-    let scalar := lex_sequence_end b i;
-    match scalar with
-      | _ when scalar = i -> i + 1
-      | _                 -> scalar
   )
 
 // The offset after the escape at i, short of a line break, the end of
@@ -439,8 +433,10 @@ let lex_embedded : bytes -> u32 -> u32 -> u32 :=
 // A multiline string ends on a line of spaces, tabs and exactly its opening
 // run. Too little indentation makes it one error token, and without a
 // closing line the rest of the input is one, so no line is read twice. A
-// failed hole ends the error token where it failed. What no source may hold on the
-// closing line splits the literal as on any other line, and the line still closes it.
+// failed hole ends the error token where it failed. What no source may hold at the
+// start of a line splits the literal there, as anywhere else, and the line reads on
+// behind it, so it can still close the string. The literal is an error token then,
+// whatever the indentation, so the line reads on as the first one.
 let lex_block : bytes -> u32 -> u32 -> u32 -> u32 -> text_spelling -> (u32, u32) :=
   | b first line n width text -> (
     let indent := lex_indent_end b line;
@@ -449,7 +445,10 @@ let lex_block : bytes -> u32 -> u32 -> u32 -> u32 -> text_spelling -> (u32, u32)
       | _ when lex_closes b indent run n width -> match run with
         | _ when lex_dedented b first line indent n -> (token_string, run)
         | _                                         -> (token_error,  run)
-      | _ when lex_cut_closes b indent n width -> (token_error, lex_cut_prefix b indent)
+      | _ when lex_refused b indent -> (
+        let after := lex_scalar_end b indent;
+        lex_block b after after n width text
+      )
       | _ -> (
         let (kind, stop) := lex_text b line n text to_line_feed;
         match kind with
@@ -526,23 +525,6 @@ let lex_prefixed : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when source_byte b at = source_byte b prefix ->
       lex_prefixed b (at + 1) (prefix + 1) (width - 1)
     | _                                              -> false
-
-// Whether a line from i is a closing line apart from what no source may hold in front
-// of its run: past spaces, tabs and such characters stand width quotes that close.
-let lex_cut_closes : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b i n width -> match source_byte b i with
-    | 9  -> lex_cut_closes b (i + 1) n width
-    | 32 -> lex_cut_closes b (i + 1) n width
-    | 34 -> lex_closes b i (lex_quotes_end b i) n width
-    | _ when lex_refused b i -> lex_cut_closes b (lex_refused_end b i) n width
-    | _                      -> false
-
-// Split the literal behind each such character in front of the run, then end at it.
-let lex_cut_prefix : bytes -> u32 -> u32 :=
-  | b i -> match source_byte b i with
-    | 34             -> lex_quotes_end b i
-    | c when 127 < c -> lex_cut_prefix b (lex_scalar_end b i)
-    | _              -> lex_cut_prefix b (i + 1)
 
 // Whether what stands at i is something that no source may hold.
 let lex_refused : bytes -> u32 -> bool :=
