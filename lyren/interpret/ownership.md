@@ -41,7 +41,13 @@ frame ends, in reverse order of acquisition, and a view never does.
   a declared function, which owns nothing. A local or capture can hold
   [that function](../../tests/compiler/execution/cases/letter_hidden.lyr).
   Its value distinguishes it from a closure or a partial application, even
-  when the name hides a declaration. Otherwise the call still gives
+  when the name hides a declaration. This test runs on each invocation,
+  since the same call can receive a different callback next time.
+  A [partial application](../../tests/compiler/execution/cases/letter_waiting.lyr)
+  can start with one marked owner when all the remaining inputs (up to 32)
+  have the same type parameter. Its view of the first argument tells
+  [the remaining modes](letters.lyr). A different parameter gives no such
+  evidence. Otherwise the call still gives
   `unsupported 2`. See [letter_written](../../tests/compiler/execution/cases/letter_written.lyr)
   and [letter_identity](../../tests/compiler/execution/cases/letter_identity.lyr).
 - Where no argument shows the loan, the checker does. In `some h` for an

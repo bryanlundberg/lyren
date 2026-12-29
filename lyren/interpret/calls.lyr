@@ -2,7 +2,8 @@
 // the prelude: an operation of the host, a division, a member of vec and so on. It
 // is one only where neither a local nor a declaration takes its name. The source alone
 // decides that, so the first evaluation of a call finds its form and every later one
-// reads it.
+// reads it. Form 2 still checks the arguments on each entry: a function
+// input can hold a declaration on one call and a closure on the next.
 //
 // The second word of the call's fact row, see facts.lyr, holds the form, 64 if the
 // input of a pipeline runs before the call and 128 times the number of the node that is
@@ -107,7 +108,7 @@ let numbered_node : u32 -> u32 :=
 let call_form : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v node head argument -> match argument with
     | _ when 0 < resolved_declaration v node 0   -> 5
-    | _ when writes_loan b (next_sibling b head) -> braced_form b v head argument
+    | _ when writes_loan b (next_sibling b head) -> 2
     | _ when calls_operation b head              -> 3
     | _ when 0 < attempted_type b node     -> match handler_word b v node with
       | 40 -> 32
@@ -146,17 +147,20 @@ let call_form : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // A type in braces can lend an argument where the signature alone would move it.
 // In a complete call the checker can tell us about each such use. A partial call
 // would also need to know how to take the arguments that have yet to arrive.
-let braced_form : bytes -> bytes -> u32 -> u32 -> u32 :=
+let known_loans : bytes -> bytes -> u32 -> u32 -> bool :=
   | b v head argument -> match true with
-    | _ when argument = 0 -> 2
-    | _ when opposite (node_kind b head = tree_name) -> 2
-    | _ when local_place b v head -> 2
+    | _ when argument = 0 -> false
+    | _ when opposite (node_kind b head = tree_name) -> false
+    | _ when local_place b v head -> false
     | _ -> match declared_clause b v head with
-      | 0 -> 2
-      | clause when 0 < next_sibling b clause -> 2
-      | clause -> match told_arguments b v (first_input b clause) argument false with
-        | true  -> 1
-        | false -> 2
+      | 0 -> false
+      | clause when 0 < next_sibling b clause -> false
+      | clause -> (
+        let first := first_input b clause;
+        match told_arguments b v first argument false with
+          | true  -> true
+          | false -> partial_loan b v first argument
+      )
 
 // Each argument either lends a name for reading or is a declared function,
 // which owns nothing. A local can hold that function or hide it with a
@@ -189,10 +193,37 @@ let holds_function : bytes -> bytes -> u32 -> bool :=
       | _                 -> value_kind v value = value_function
   )
 
+// The first argument must give the partial application a view. For a
+// repeated letter, left_loans can then infer each remaining loan from
+// that view. Beyond 32 inputs the partial has no digit for the mode.
+let partial_loan : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v first argument -> (
+    let name  := inside_parentheses b argument;
+    let input := input_at b first 0;
+    let next  := next_sibling b input;
+    match true with
+      | _ when 0 < next_sibling b argument -> false
+      | _ when next = 0 -> false
+      | _ when opposite (node_kind b name = tree_name)      -> false
+      | _ when opposite (lends_owner b v name take_consume) -> false
+      | _ -> match letter_written b v (input_type b input) with
+        | 0      -> false
+        | letter -> remaining_loans b next letter 32
+  )
+
+let remaining_loans : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b input letter left -> match true with
+    | _ when input = 0 -> true
+    | _ when left = 0  -> false
+    | _ when spells_letter b letter (input_type b input) ->
+      remaining_loans b (next_sibling b input) letter (left - 1)
+    | _                                                  -> false
+
 let run_form : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v last open head argument at form -> match form with
-    | 1  -> apply_node b v last open (evaluate b v head take_loan) argument at
-    | 2  -> lacking v lacking_call at
+    | 2 when opposite (known_loans b v head argument) -> lacking v lacking_call at
+    | _ when form < 3 ->
+      apply_node b v last open (evaluate b v head take_loan) argument at
     | 3  -> run_operation b v head argument open at
     | 4  -> evaluate_query b v (query_word b v head) argument at
     | 6  -> evaluate_bounded  b v head argument at
