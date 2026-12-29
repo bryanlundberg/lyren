@@ -32,6 +32,15 @@ the other leaves 31 of them idle. So the long ones do several things at a time:
 | `components` | Browser installation beside the build, the watcher in its own checkout and Wasm poll tests beside the site build |
 | `report`, `coverage` | The [measurements](../../.github/workflows/resources.yml), only on main. Those of time have a machine for themselves |
 
+The five groups of [the workspace tests](../../lyren/build/tests/workspace.lyr)
+use the same tools with tracing enabled. Run `fixtures WORK prepare` once
+on the fresh checkout. Copy the whole directory with `cp -a` so the names
+`check` and `lyr-check` still share a file inside each copy. Wait for every
+copy to finish before starting any group with `fixtures WORK GROUP --prepared`.
+A group can then replace a tool or its identity without changing another
+group's inputs. Keep the five checkouts separate too. Without `--prepared`
+a group builds its own tools as before. No files carry over from a previous job.
+
 On 29 December the median of 14 runs was 43 to 44 seconds for `programs`
 and `commands`, and 33 for `boots` and `documents`. So `boots` also took the
 [build scenarios](../../lyren/.x/tests/build/README.md) in their own clean roots,
