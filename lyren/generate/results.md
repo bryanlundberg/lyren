@@ -50,8 +50,11 @@ let main :=
   are equal words. A result goes wherever an option of that length goes.
 - `ok x` and `err x` take the type that is expected where they stand and tell `x`
   its side of it. A `let` and the subject of a match can get the type from
-  [later uses](#types-that-a-let-leaves-open). Without a type the constructor
-  is unsupported `expression`.
+  [later uses](#types-that-a-let-leaves-open). A direct argument to a
+  [clause](../.x/tests/types/clauses/types.lyr) can also get both sides
+  from its parameter. The checker records that type under the constructor
+  occurrence. A different call can have a different payload type. Without
+  a type the constructor is unsupported `expression`.
 - A match takes `ok` and `err` with a pattern for what they carry, and guards. The
   arms must cover both, but for the side of a `never`.
 
