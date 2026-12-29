@@ -1,0 +1,220 @@
+// Multiline strings. lex_quote in lexer.lyr hands each run of three or more quotes
+// here: lex_unopened takes one that no line break follows, and lex_run one before a
+// line break, which opens a string whose lines lex_block reads up to its closing run,
+// unless the run closes the text of a run that opened none.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A run that opens nothing is an error token. If blanks, also around what no source may
+// hold, end its line outside of holes, kept_width keeps its width for the closing run.
+let lex_unopened : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b opening width -> (
+    let gap  := lex_indent_end b (lex_past_refused b (lex_indent_end b opening));
+    let kept := match syntax_depth b with
+      | 0 when gap < lex_next_line b gap -> width
+      | _                                -> 0;
+    let _ := store_word b kept_width kept;
+    (token_error, opening)
+  )
+
+let lex_indent_end : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 9  -> lex_indent_end b (i + 1)
+    | 32 -> lex_indent_end b (i + 1)
+    | _  -> i
+
+// The end of the characters from at on that no source may hold.
+let lex_past_refused : bytes -> u32 -> u32 :=
+  | b at -> match lex_refused b at with
+    | false -> at
+    | true  -> (
+      let scalar := lex_sequence_end b at;
+      match scalar with
+        | _ when scalar = at -> lex_past_refused b (at + 1)
+        | _                  -> lex_past_refused b scalar
+    )
+
+// Whether what stands at i is something that no source may hold.
+let lex_refused : bytes -> u32 -> bool :=
+  | b i -> match source_byte b i with
+    | c when 127 < c -> lex_source_end b i = i
+    | _              -> false
+
+// The start of the next line when a line break starts at i, or else i.
+let lex_next_line : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 10 -> i + 1
+    | 13 when source_byte b (i + 1) = 10 -> i + 2
+    | _                                  -> i
+
+// A run before a line break opens a multiline string unless it closes the text of a
+// run of as many quotes that opened none, as the second run of """a""" does. Then it
+// is an error token too, and the lines below it stay code. The run before it is an
+// error already, so no valid source reads otherwise.
+let lex_run : bytes -> u32 -> u32 -> u32 -> u32 -> text_spelling -> (u32, u32) :=
+  | b i first n width text -> (
+    let kept := load_word b kept_width;
+    let _    := store_word b kept_width 0;
+    match lex_closes_text b i width kept with
+      | true  -> (token_error, i + width)
+      | false -> lex_block b first first n width text
+  )
+
+// Runs that opened none pair up from the start of their line, so a run closes one
+// after an odd number of them. It has to start a token, as register 36 says, so a run
+// in the hole of a well-formed literal never pairs with one outside it. A run alone on
+// its line closes the run before it if blanks kept that from opening, see lex_unopened.
+let lex_closes_text : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b i width kept -> match load_word b 36 with
+    | start when start = i -> (
+      let line := lex_line_start b i;
+      match lex_indent_end b line with
+        | indent when indent = i -> kept = width
+        | _ -> lex_refused_runs b (token_count b) line i width 0 % 2 = 1
+    )
+    | _                    -> false
+
+// The start of the line around i.
+let lex_line_start : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ when source_byte b (i - 1) = 10 -> i
+    | _                                 -> lex_line_start b (i - 1)
+
+// How many of the tokens below token k that start from line on and before i are runs
+// of width quotes that opened none, plus count. The walk ends at the first token out
+// of that span, so a line costs its own tokens once, and the tokens of a hole that the
+// parser lexes behind the table stop at the end token of the source.
+let lex_refused_runs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k line i width count -> match k with
+    | 0 -> count
+    | _ -> (
+      let token := k - 1;
+      let start := token_start b token;
+      let runs  := match lex_refused_run b token width with
+        | true  -> count + 1
+        | false -> count;
+      match true with
+        | _ when start < line -> count
+        | _ when start < i    -> lex_refused_runs b token line i width runs
+        | _                   -> count
+    )
+
+// Whether token k is an error token of width quotes alone, or of raw and them, as
+// a run that opened none is.
+let lex_refused_run : bytes -> u32 -> u32 -> bool :=
+  | b k width -> (
+    let run := lex_run_start b (token_start b k);
+    match token_kind b k with
+      | 4 when token_end b k - run = width -> lex_quotes_end b run = run + width
+      | _                                  -> false
+  )
+
+// Where the quotes of a token from start begin, past raw and the spaces and tabs
+// after it.
+let lex_run_start : bytes -> u32 -> u32 :=
+  | b start -> match load_word b (syntax_source_base + start) % 16777216 with
+    | word when word = word_raw -> lex_indent_end b (start + 3)
+    | _                         -> start
+
+let lex_quotes_end : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 34 -> lex_quotes_end b (i + 1)
+    | _  -> i
+
+// A multiline string ends on a line of spaces, tabs and exactly its opening
+// run. Too little indentation makes it one error token, and without a
+// closing line the rest of the input is one, so no line is read twice. A
+// failed hole ends the error token where it failed. What no source may hold at the
+// start of a line splits the literal there, as anywhere else, and the line reads on
+// behind it, so it can still close the string. The literal is an error token then,
+// whatever the indentation, so the line reads on as the first one.
+let lex_block : bytes -> u32 -> u32 -> u32 -> u32 -> text_spelling -> (u32, u32) :=
+  | b first line n width text -> (
+    let indent := lex_indent_end b line;
+    let run    := lex_quotes_end b indent;
+    match run with
+      | _ when lex_closes b indent run n width -> match run with
+        | _ when lex_dedented b first line (indent - line) -> (token_string, run)
+        | _                                                -> (token_error,  run)
+      | _ when lex_refused b indent -> (
+        let after := lex_scalar_end b indent;
+        lex_block b after after n width text
+      )
+      | _ -> (
+        // Neither indentation nor quotes can open a hole or end the line.
+        let (kind, stop) := lex_text b run n text to_line_feed;
+        match kind with
+          | 4               -> (token_error, stop)
+          | _ when stop = n -> (token_error, n)
+          | _               -> lex_block b first (stop + 1) n width text
+      )
+  )
+
+// Whether the quotes from indent to run close a multiline string that width
+// quotes opened. What no source may hold may follow them as an error token of its own.
+let lex_closes : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b indent run n width -> match width with
+    | _ when run - indent = width -> match run with
+      | _ when run = n           -> true
+      | _ when lex_refused b run -> true
+      | _                        -> lex_after_run (source_byte b run)
+    | _                           -> false
+
+// Besides the end of input, what may follow a closing run: a space, a tab, a
+// line break or punctuation that ends an expression.
+let lex_after_run : u32 -> bool :=
+  | c -> match c with
+    | 41  -> true
+    | 44  -> true
+    | 59  -> true
+    | 93  -> true
+    | 125 -> true
+    | _   -> lex_space c
+
+let lex_space : u32 -> bool :=
+  | 9  -> true
+  | 10 -> true
+  | 13 -> true
+  | 32 -> true
+  | _  -> false
+
+// Every nonblank line from at to the closing line starts with the closing
+// line's indentation, byte for byte. A blank line may be shorter.
+// A matched part of the prefix contains only spaces and tabs. Start both
+// the line scan and any check for a blank line behind that part.
+let lex_dedented : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at close width -> match width with
+    | 0                 -> true
+    | _ when at = close -> true
+    | _ -> (
+      let after := lex_prefix_end b at close width;
+      let stop  := lex_line_end b after close;
+      let fits  := match after with
+        | _ when after = at + width -> true
+        | _                         -> lex_blank b after stop;
+      match fits with
+        | true  -> lex_dedented b (stop + 1) close width
+        | false -> false
+    )
+
+let lex_prefix_end : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at prefix width -> match width with
+    | 0 -> at
+    | _ when source_byte b at = source_byte b prefix ->
+      lex_prefix_end b (at + 1) (prefix + 1) (width - 1)
+    | _                                              -> at
+
+let lex_line_end : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match i with
+    | _ when i = n -> n
+    | _ -> match source_byte b i with
+      | 10 -> i
+      | _  -> lex_line_end b (i + 1) n
+
+let lex_blank : bytes -> u32 -> u32 -> bool :=
+  | b i stop -> match i with
+    | _ when i = stop -> true
+    | _ when lex_space (source_byte b i) -> lex_blank b (i + 1) stop
+    | _                                  -> false

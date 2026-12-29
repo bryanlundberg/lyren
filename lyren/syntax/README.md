@@ -18,7 +18,8 @@ Join sources in this order with [join.sh](../../.x/join.sh). Append
 2. [tokens.lyr](tokens.lyr) holds the kinds of the tokens, their table, the
    failure and depth registers and the limits, which only a parse uses.
 3. [reorder.lyr](reorder.lyr) decodes UTF-8 and lists text ordering controls.
-4. [lexer.lyr](lexer.lyr) splits the source into tokens.
+4. [lexer.lyr](lexer.lyr) splits the source into tokens. [multiline.lyr](multiline.lyr)
+   reads a multiline string from its opening run to its closing line.
 5. [names.lyr](names.lyr) reads names, the reserved glyphs and their scalars, which
    [composed.lyr](composed.lyr) takes apart for the [checker](../elaborate/names.md).
 6. [blocks.lyr](blocks.lyr) adds the signs that [blocks](#blocks) leave out.
@@ -170,9 +171,8 @@ editor while `${f "` is typed. A literal in a hole that fails, as a multiline st
 short of its closing indentation does, ends an error token right after it, as a malformed
 byte does, and the hole reads on, so the literal around it still ends at its own quote or
 closing line, and the declaration after it keeps its tree.
-`\$` keeps `${` as text, and a raw multiline string has no holes. The
-lines of an embedded string must carry the closing indentation of the
-outer one too.
+`\$` keeps `${` as text, and a raw multiline string has no holes. The lines of an
+embedded string must carry the closing indentation of the outer one too.
 
 The name `raw` followed by a quote, after optional spaces and tabs on the
 same line, makes that string raw, and one string token covers both, as
