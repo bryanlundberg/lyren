@@ -38,22 +38,27 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [categories.lyr](categories.lyr) | propositions.lyr | What a category and a set are, and that functions to a set form one. The next files share this |
 | [yoneda.lyr](yoneda.lyr) | categories.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
-| [adjoints.lyr](adjoints.lyr) | categories.lyr | What functors, left adjoints and monads are. A functor with a left adjoint gives a monad. The next two files share this |
+| [adjoints.lyr](adjoints.lyr) | categories.lyr | What functors, left adjoints and monads are. A functor with a left adjoint gives a monad. The monad and list proofs share this |
 | [monads.lyr](monads.lyr) | adjoints.lyr | Each monad comes from a functor with a left adjoint, the one from its programs (Kleisli). So currying gives the monad of programs with a state, whose laws need no proof of their own |
-| [lists.lyr](lists.lyr) | adjoints.lyr | Lists are the free monoid, so a sum or another such function gives the same result for each way to cut the list into parts (map-reduce). Each function that a loop from the right and a loop from the left can compute works on parts too (third homomorphism theorem) |
+| [sequence.lyr](sequence.lyr) | none | The list shared by lists and trees at every universe level |
+| [lists.lyr](lists.lyr) | adjoints.lyr, sequence.lyr | Lists are the free monoid, so a sum or another such function gives the same result for each way to cut the list into parts (map-reduce). Each function that a loop from the right and a loop from the left can compute works on parts too (third homomorphism theorem) |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
 | [quotient.lyr](quotient.lyr) | propositions.lyr | A quotient that is a set, and maps out of it that compute |
-| [trees.lyr](trees.lyr) | none | Two maps of a tree after each other are the map of both functions, where a node has a list of trees |
+| [trees.lyr](trees.lyr) | sequence.lyr | Two maps of a tree after each other are the map of both functions, where a node has a list of trees |
 
 The proofs that follow [path.lyr](../../../lyren/std/proof/path.lyr) import
 their dependencies as [modules](../../../lyren/compiler/dependent/modules.md).
 Check any one directly from the repository root. For example, checking lists
-also checks propositions, categories and adjunctions.
+also checks propositions, categories, adjunctions and the shared list.
+The tree proof imports the same list for its nested induction and proves
+composition at three independent levels. In `lifted`, leaves start as
+natural numbers, then carry propositions and finally equations of types.
 
 ```sh
 lyr check --dependent tests/dependent/theorems/lists.lyr
+lyr check --dependent tests/dependent/theorems/trees.lyr
 lyr check --dependent tests/dependent/theorems/quotient.lyr
 ```
 

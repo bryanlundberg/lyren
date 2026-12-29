@@ -284,10 +284,12 @@ function that takes a list to the new sum first, and an induction of
 checked like the terms of a source. Types that the checker prints show the source's
 names, with ` ...` in place of the parameters of a new sum.
 
-This has a price. [trees.lyr](../../../tests/dependent/theorems/trees.lyr) proves a law
-about the map of trees and takes 146,000 of the 191,557
-[records](README.md#diagnostics-and-tests) of a unit. The same proof over a tree and a
-forest that are written as [a group](#groups) takes 69,000.
+[trees.lyr](../../../tests/dependent/theorems/trees.lyr) imports its list
+and proves composition of maps between trees at three independent levels.
+An earlier version with all three levels fixed to zero took 146,000 of
+the 191,557 [records](README.md#diagnostics-and-tests) of a unit. The
+same proof over a tree and a forest written as [a group](#groups) took
+69,000.
 
 ## Sums with paths
 

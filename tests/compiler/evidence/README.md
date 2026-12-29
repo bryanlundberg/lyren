@@ -477,7 +477,8 @@ extra claim also fits the local slots. See
 [#6933](https://github.com/ubugeeei-prod/lyren/issues/6933).
 
 [theorems.lyr](theorems.lyr) checks the [theorems](../../dependent/theorems/README.md), each
-in one unit with the files that it follows. A claim from
+in one unit with its dependencies. Both lists and trees import the same
+[sequence](../../dependent/theorems/sequence.lyr) module. A claim from
 [reject](../../dependent/theorems/reject/) then goes behind the unit and must fail in its
 last line:
 
