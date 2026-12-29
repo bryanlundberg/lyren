@@ -4,12 +4,18 @@ let env.core.(
   bool.(bool, false, true),
   effect.(attempt, fail),
   failure.(oom),
-  mem.(alloc),
+  mem.(alloc, ref),
+  num.(u8),
   option.(none, option, some),
   result.(err, ok),
   text.(str, string),
 )
-let env.std.(host.(success), io.(print, println), net.url, text, text.ascii)
+let env.std.(
+  host.(success),
+  http.grammar,
+  io.(print, println),
+  net.url, option, slice, text, text.ascii,
+)
 
 let form := "https://tea.example:8443/account/login"
 
@@ -51,7 +57,8 @@ let request : str -> str -> url.url -> string :=
     | none -> "No host.\n"
     | some host -> (
       let target  := url.request_target place;
-      let cookies := text.lines (collect base place.path) "" head;
+      let cookies := text.lines (collect base place.path) (some "") head
+        |> option.or_value "";
       "GET ${target} HTTP/1.1\nHost: ${host}\nCookie: ${cookies}\n\n"
     )
 
@@ -61,33 +68,56 @@ let location : option string -> str -> option string :=
     | some (key, value) when ascii.same "Location" key -> some "${text.trim value}"
     | _                                                -> none
 
-let collect : str -> str -> string -> str -> string :=
-  | base path sent line -> match text.cut ":" line with
+let collect : str -> str -> option string -> str -> option string :=
+  | _ _ none _ -> none
+  | base path (some sent) line -> match text.cut ":" line with
     | some (key, value) when ascii.same "Set-Cookie" key ->
       add base path sent (text.trim value)
-    | _                                                  -> sent
+    | _                                                  -> some sent
 
-let add : str -> str -> string -> str -> string :=
+let add : str -> str -> string -> str -> option string :=
   | base path sent cookie -> (
     let (pair, rest) := match text.cut ";" cookie with
       | some parts -> parts
       | none       -> (cookie, "");
     match text.cut "=" pair with
-      | none -> sent
+      | none -> some sent
       | some (key, value) -> (
         let name  := text.trim key;
         let scope := text.split ";" (attribute base) "${base}" rest;
         match name with
-          | "" -> sent
+          | "" -> some sent
           | _ when covers (string.view scope) path -> append sent name (text.trim value)
-          | _                                      -> sent
+          | _                                      -> some sent
       )
   )
 
-let append : string -> str -> str -> string :=
-  | sent name value -> match string.view sent with
-    | "" -> "${name}=${value}"
-    | _  -> "${sent}; ${name}=${value}"
+// The S0 example leaves the field empty if the writer refuses one pair.
+// Check only cookies that belong to the destination path.
+let append : string -> str -> str -> option string :=
+  | sent name value -> match (grammar.name name, valid value) with
+    | (grammar.fits, true) -> (
+      match string.view sent with
+        | "" -> some "${name}=${value}"
+        | _  -> some "${sent}; ${name}=${value}"
+    )
+    | _                    -> none
+
+// Quotes may surround a value but cannot occur inside it.
+let valid : str -> bool :=
+  | value -> match text.drop_start "\"" value with
+    | none -> slice.all octet (str.bytes value)
+    | some rest -> match text.drop_end "\"" rest with
+      | none      -> false
+      | some body -> slice.all octet (str.bytes body)
+
+// Visible ASCII except quote, comma, semicolon and backslash.
+let octet : ref u8 -> bool :=
+  | 34   -> false
+  | 44   -> false
+  | 59   -> false
+  | 92   -> false
+  | byte -> (32 < byte) ∧ (byte < 127)
 
 // The last Path wins. A relative or empty path restores the original directory.
 let attribute : str -> string -> str -> string :=
