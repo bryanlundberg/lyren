@@ -87,14 +87,6 @@ first initializer constructs left. When the final initializer fails,
 [cleanup](../../../lyren/.x/spec/07-defaults.md#products) must reverse
 each order. The failure value is always dropped last.
 
-The group program visits every index in its destruction table before
-checking the staged requests. Each entry gives the pin name, guard count
-and selected bodies, frames, destructor names, optional logs, result tag
-and result. The loop compares both lines including their final LFs.
-When adding a trace, extend the loop bound with the table. A missing
-index or a repeated pin name fails the suite. The controls try both
-prefix directions and a repeat of the first name after two other pins.
-
 With three owners, a failing explicit argument leaves only the earlier
 arguments for `main` to drop. If the last initializer fails instead,
 `packet` drops the filled fields before the supplied ones. With only
@@ -439,3 +431,26 @@ samples and both tickets. Each sample drops before its ticket.
 | [pure_owned](pins/pure_owned.lyr) | owned | Reject a second move. |
 | [pure_lent](pins/pure_lent.lyr) | owned | Lend one sample twice. |
 | [pure_fresh](pins/pure_fresh.lyr) | owned | Drop both samples in the callee. |
+
+## Checking destruction
+
+The group program visits every index in its destruction table before
+checking the staged requests. Each entry gives the pin name, guard count
+and selected bodies, frames, destructor names, optional logs, result tag
+and result. The loop compares both lines including their final LFs.
+When adding a trace, extend the loop bound with the table. A missing
+index or a repeated pin name fails the suite. The controls try both
+prefix directions and a repeat of the first name after two other pins.
+
+The last combined trace must leave a complete E request. The
+[standalone control](groups.lyr) then checks
+`pure_lent` with `observe --check DIR/`. Its one ticket distinguishes
+the saved image from the two tickets of the preceding `pure_fresh`.
+It requires exactly `accepted` and LF. Running `observe --destroy DIR/`
+on the saved image must print the same destruction line and leave E
+staged. Check both exit statuses independently.
+
+After checking the early settler exit, the group submits
+`pure_owned` to `observe --trace DIR/`. It must
+exit 1 and print just the ownership rejection. The group checks that
+the complete C request remains staged. Solving would replace it with E.
