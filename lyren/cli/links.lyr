@@ -6,6 +6,21 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
+// A file may start with the three UTF-8 bytes of U+FEFF. The source
+// buffers have a trailing zero, even when the mark is the whole file.
+let bom_bytes : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> match 2 < n with
+    | false -> 0
+    | true  -> match load_word b at % 16777216 = 12565487 with
+      | true  -> 3
+      | false -> 0
+
+// Later lines and modules in the same file do not get a second mark.
+let past_bom : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> bom_bytes b 0 (size b - 1)
+    | _ -> i
+
 // Read the lines from i on for links. An import and a header start their line with let.
 let links_of : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b i wanted known -> (
@@ -23,21 +38,24 @@ let header_block := 32768
 let header_reach := 8192
 
 let headers_of : bytes -> u32 -> u32 :=
-  | room source -> (
-    let _ := put (room, 0, 10);
-    headers_from room (source + 4) (length source) (literal "") outside_scope
-  )
+  | room source ->
+    headers_from room (source + 4) (length source) (literal "") outside_scope true
 
 let block_start := (
   | outside_scope
   | inside_scope
 )
 
-let headers_from : bytes -> u32 -> u32 -> u32 -> block_start -> u32 :=
-  | b at left own begins -> (
-    let n     := chunk (left, size b - 2);
-    let _     := read_store at b 1 n;
-    let _     := put (b, n + 1, 0);
+let headers_from : bytes -> u32 -> u32 -> u32 -> block_start -> bool -> u32 :=
+  | b at left own begins initial -> (
+    let n := chunk (left, size b - 2);
+    let _ := read_store at b 1 n;
+    let _ := put (b, n + 1, 0);
+    // In this scratch block the synthetic line break goes immediately
+    // before the first token. Later blocks keep the actual preceding byte.
+    let _ := match initial with
+      | true  -> put (b, bom_bytes b 1 n, 10)
+      | false -> 0;
     let k     := chunk (left, header_block);
     let given := match begins with
       | outside_scope -> own
@@ -54,7 +72,7 @@ let headers_from : bytes -> u32 -> u32 -> u32 -> block_start -> u32 :=
       | _ -> (
         let next := block_end b k begins;
         let _    := put (b, 0, get (b, k));
-        headers_from b (at + k) (left - k) more next
+        headers_from b (at + k) (left - k) more next false
       )
   )
 
@@ -94,9 +112,10 @@ let with_header : bytes -> u32 -> u32 -> u32 :=
 // Read declarations starting at or before end. With wanted at 0 only headers count. The
 // last answer is true after a line with a scope other than {pub} and {self}, or as given.
 let links_through : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32, bool) :=
-  | b i end wanted known narrow -> match end < i with
+  | b from end wanted known narrow -> match end < from with
     | true  -> (wanted, known, narrow)
     | false -> (
+      let i  := past_bom b from;
       let at := after_env b i end;
       let (more, own) := match at with
         | 0 -> (wanted, known)
