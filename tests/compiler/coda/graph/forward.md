@@ -37,6 +37,11 @@ then at x+4. A reload at x can take the first value. With x+3 in
 fields through the third write. In `merge`, two different states reach
 the reload, so neither branch can give the answer on its own.
 
+In `literal`, moving the word to address 3 covers the byte stored there.
+The pass removes the byte store and keeps the byte load to read the low
+byte of the new word. The report counts one change in either case, but
+removing the store saves three cells and forwarding the load saves two.
+
 [Loads](../../../../coda/graph/loads.lyr) bounds the difference between
 the addresses, including through tags as in `scaled`. For a fact about
 w bytes at x, a four-byte store at y can overlap only if `y - x` lies
